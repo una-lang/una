@@ -80,9 +80,11 @@ linux-builtins@x86_64 fma hwf.cpp.o
 # must be compiler_builtins' and `una` may not import the name) and in `libuna_rt.a` (only where
 # the same archive defines the name in a compiler_builtins member). An executable that `una build`
 # links stays strict. The toml crate's object takes `%` of an f64 and of an f32, which the x86-64
-# baseline lowers to calls of `fmod` and `fmodf` (decision (c)).
-linux-rust-builtins@x86_64 fmod toml-a2ec2fe2cccba1d6.toml.a72671b9309b829-cgu.14.rcgu.o
-linux-rust-builtins@x86_64 fmodf toml-a2ec2fe2cccba1d6.toml.a72671b9309b829-cgu.14.rcgu.o
+# baseline lowers to calls of `fmod` and `fmodf` (decision (c)). The runtime archive builds the
+# crate with other settings, so its member has another metadata hash: the first member is the one
+# of `una`, the second the one of `libuna_rt.a` (hosted run 46169358407).
+linux-rust-builtins@x86_64 fmod toml-a2ec2fe2cccba1d6.toml.a72671b9309b829-cgu.14.rcgu.o toml-2b3fcebc0dbbc524.toml.a72671b9309b829-cgu.14.rcgu.o
+linux-rust-builtins@x86_64 fmodf toml-a2ec2fe2cccba1d6.toml.a72671b9309b829-cgu.14.rcgu.o toml-2b3fcebc0dbbc524.toml.a72671b9309b829-cgu.14.rcgu.o
 #
 # `linux-rt-builtins NAME FUNCTION`: a reference to NAME, in `libuna_rt.a` only, by the member of
 # the toolchain's compiler_builtins that defines FUNCTION (its role, never its file name, which
