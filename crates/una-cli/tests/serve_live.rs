@@ -705,8 +705,6 @@ fn serve_section_drains(engine: Engine) {
         "{engine:?}"
     );
     let trace = trace(&dir);
-    // The second `next` ends at the stop while the request is in flight; its task replies
-    // after the loop's `stop`, and `on_stop` prints last, on the root task.
     let steps: Vec<(&str, &str)> = trace
         .as_array()
         .unwrap()
@@ -718,19 +716,148 @@ fn serve_section_drains(engine: Engine) {
             (step.unwrap(), event["task"].as_str().unwrap_or(""))
         })
         .collect();
-    assert_eq!(
-        steps,
-        [
+    match engine {
+        // The interpreter's schedule (`spec/27 §8` rule 2): after its `start` the driver goes on
+        // to its second `next` and parks there, and only then does the started task run and
+        // print. The stop interrupts that `next`; the driver runs at the task's next switch,
+        // ends its loop with `stop` and waits at the statement's end; the task replies, and
+        // `on_stop` prints last, on the root task.
+        Engine::Interpreter => assert_eq!(
+            steps,
+            [
+                ("next", ""),
+                ("print", "s1.1"),
+                ("next", ""),
+                ("stop", ""),
+                ("reply", "s1.1"),
+                ("print", "")
+            ],
+            "{engine:?}: {trace}"
+        ),
+        Engine::Native => assert!(native_drain_order(&steps), "{engine:?}: {trace}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether `steps`, the `(step, task)` pairs of a native run of [`serve_section_drains`] under
+/// the real clock, are in an order that some timing gives (#2455). There the order across tasks
+/// is real time and a run is compared task by task (`spec/27 §8` rules 1 and 4):
+/// - the root task has `next`, then either a second `next`, which the stop interrupts, or none,
+///   when the stop came before the driver's next iteration start (`spec/26 §6` rule 4: a `for
+///   ever` ends at the first iteration start after a host stop request, and a `next` that waits
+///   at the request, or starts after it, fails with `Interrupted`), then `stop` and `on_stop`'s
+///   `print`;
+/// - the started task `s1.1` has its `print`, then its `reply`;
+/// - and what holds under every timing: the task starts after the driver's first `next` ends,
+///   and `on_stop` runs after every started task has ended (`spec/31 §7` rule 4).
+fn native_drain_order(steps: &[(&str, &str)]) -> bool {
+    let of = |task: &str| -> Vec<&str> {
+        steps
+            .iter()
+            .filter(|(_, t)| *t == task)
+            .map(|(step, _)| *step)
+            .collect()
+    };
+    let root = of("");
+    let started = of("s1.1");
+    let roots_allowed =
+        root == ["next", "stop", "print"] || root == ["next", "next", "stop", "print"];
+    roots_allowed
+        && started == ["print", "reply"]
+        && root.len() + started.len() == steps.len()
+        && steps.first() == Some(&("next", ""))
+        && steps.last() == Some(&("print", ""))
+}
+
+#[test]
+fn the_native_drain_order_accepts_exactly_the_orders_some_timing_gives() {
+    // #2455: the trace of the hosted run that failed, and the one the interpreter's schedule
+    // gives, are accepted; the stop may also come before or after the task's events.
+    for steps in [
+        &[
+            ("next", ""),
+            ("print", "s1.1"),
+            ("stop", ""),
+            ("reply", "s1.1"),
+            ("print", ""),
+        ][..],
+        &[
             ("next", ""),
             ("print", "s1.1"),
             ("next", ""),
             ("stop", ""),
             ("reply", "s1.1"),
-            ("print", "")
+            ("print", ""),
         ],
-        "{engine:?}: {trace}"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
+        &[
+            ("next", ""),
+            ("next", ""),
+            ("print", "s1.1"),
+            ("reply", "s1.1"),
+            ("stop", ""),
+            ("print", ""),
+        ],
+    ] {
+        assert!(native_drain_order(steps), "{steps:?}");
+    }
+    // Each breaks a rule that holds under every timing.
+    for steps in [
+        // A third `next`: the loop ends at the iteration start after the stop.
+        &[
+            ("next", ""),
+            ("print", "s1.1"),
+            ("next", ""),
+            ("next", ""),
+            ("stop", ""),
+            ("reply", "s1.1"),
+            ("print", ""),
+        ][..],
+        // No `stop`.
+        &[
+            ("next", ""),
+            ("print", "s1.1"),
+            ("next", ""),
+            ("reply", "s1.1"),
+            ("print", ""),
+        ],
+        // The task's `reply` before its `print`.
+        &[
+            ("next", ""),
+            ("reply", "s1.1"),
+            ("print", "s1.1"),
+            ("stop", ""),
+            ("print", ""),
+        ],
+        // No `reply`.
+        &[("next", ""), ("print", "s1.1"), ("stop", ""), ("print", "")],
+        // The task before the driver's first `next`.
+        &[
+            ("print", "s1.1"),
+            ("next", ""),
+            ("stop", ""),
+            ("reply", "s1.1"),
+            ("print", ""),
+        ],
+        // `on_stop` before the task has drained.
+        &[
+            ("next", ""),
+            ("print", "s1.1"),
+            ("stop", ""),
+            ("print", ""),
+            ("reply", "s1.1"),
+        ],
+        // An event of another task.
+        &[
+            ("next", ""),
+            ("print", "s1.1"),
+            ("stop", ""),
+            ("reply", "s1.1"),
+            ("print", "s1.2"),
+            ("print", ""),
+        ],
+    ] {
+        assert!(!native_drain_order(steps), "{steps:?}");
+    }
 }
 
 #[test]
