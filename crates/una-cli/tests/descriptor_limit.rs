@@ -123,3 +123,112 @@ fn a_limit_too_small_for_the_runtime_is_a_usage_error_in_both_engines() {
     let _ = std::fs::remove_dir_all(&cold_dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Runs `program` with `args` in `dir` under `ulimit -n limit`, with every descriptor from 3
+/// up to `limit - free` open, so that exactly `free` of the limit's descriptors are free when
+/// it starts (#1765). `bash`, since a POSIX `sh` such as `dash` redirects only descriptors 0
+/// to 9; a missing `bash` fails the test.
+fn crowded(dir: &Path, limit: u64, free: u64, program: &Path, args: &[&str]) -> Output {
+    let script = format!(
+        "ulimit -n {limit} || exit 99; i=3; while [ $i -lt {top} ]; do eval \"exec $i</dev/null\" || exit 98; i=$((i+1)); done; exec \"$0\" \"$@\"",
+        top = limit - free
+    );
+    Command::new("bash")
+        .arg("-c")
+        .arg(script)
+        .arg(program)
+        .args(args)
+        .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+        .env("NO_COLOR", "1")
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+/// The usage error of a run whose stop handlers find too few free descriptors under a limit
+/// of 64 (#1757).
+const BUSY_64: &str = "too few of the 64 descriptors that the limit of open files (`ulimit -n`) allows are free: the runtime's stop handling needs 4";
+
+#[test]
+fn a_run_with_one_free_descriptor_starts_or_is_a_usage_error() {
+    let source = root().join("tests/conformance/runtime/for_ever_on_stop/src/alive.una");
+    let program = std::fs::read_to_string(source).unwrap();
+    let stopping = within_package("fdone", "alive", &program);
+    let plain = within_package(
+        "fdoneplain",
+        "alive",
+        "module alive\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"hello\")\n",
+    );
+    let una = Path::new(env!("CARGO_BIN_EXE_una"));
+    // `una --version` needs no descriptor of its own.
+    let version = crowded(&plain, 64, 1, una, &["--version"]);
+    assert_eq!(version.status.code(), Some(0), "{version:?}");
+    assert!(
+        String::from_utf8_lossy(&version.stdout).starts_with("una "),
+        "{version:?}"
+    );
+    // A program that handles stops: the usage error of `spec/26 §6` rule 3, in both engines.
+    let native = stopping.join("target/una/fdone");
+    for (engine, program, args) in [
+        ("una run", una, &["run", "."][..]),
+        ("native", &*native, &[][..]),
+    ] {
+        let refused = crowded(&stopping, 64, 1, program, args);
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(2), "{engine}: {refused:?}");
+        assert!(
+            stderr.contains(BUSY_64) && !stderr.contains("U8001"),
+            "{engine}: {stderr}"
+        );
+        assert!(refused.stdout.is_empty(), "{engine}: {refused:?}");
+    }
+    // A program that does not handle stops runs, in both engines.
+    let native = plain.join("target/una/fdoneplain");
+    for (engine, program, args) in [
+        ("una run", una, &["run", "."][..]),
+        ("native", &*native, &[][..]),
+    ] {
+        let ran = crowded(&plain, 64, 1, program, args);
+        assert_eq!(ran.status.code(), Some(0), "{engine}: {ran:?}");
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "hello\n", "{engine}");
+    }
+    let _ = std::fs::remove_dir_all(&stopping);
+    let _ = std::fs::remove_dir_all(&plain);
+}
+
+/// With no descriptor free, the process ends in the system's dynamic loader, before any code
+/// of `una` or of the runtime runs, so neither can report it (`spec/13 §5`, #1765): on macOS
+/// `dyld` aborts while it opens the shared cache, on Linux the loader cannot open a shared
+/// library. The test pins that boundary: should a platform start running the program there,
+/// it fails, and the runtime's own report of the case is then due.
+#[test]
+fn a_run_with_no_free_descriptor_ends_in_the_system_loader() {
+    use std::os::unix::process::ExitStatusExt;
+    let plain = within_package(
+        "fdnone",
+        "alive",
+        "module alive\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"hello\")\n",
+    );
+    let una = Path::new(env!("CARGO_BIN_EXE_una"));
+    let native = plain.join("target/una/fdnone");
+    for (what, program, args) in [
+        ("una --version", una, &["--version"][..]),
+        ("native", &*native, &[][..]),
+    ] {
+        let ended = crowded(&plain, 64, 0, program, args);
+        assert!(ended.stdout.is_empty(), "{what}: {ended:?}");
+        if cfg!(target_os = "macos") {
+            assert_eq!(ended.status.signal(), Some(6), "{what}: {ended:?}");
+            assert!(ended.stderr.is_empty(), "{what}: {ended:?}");
+        } else {
+            let stderr = String::from_utf8_lossy(&ended.stderr);
+            assert_eq!(ended.status.code(), Some(127), "{what}: {ended:?}");
+            assert!(
+                stderr.contains("error while loading shared libraries")
+                    && stderr.contains("Error 24"),
+                "{what}: {stderr}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&plain);
+}
