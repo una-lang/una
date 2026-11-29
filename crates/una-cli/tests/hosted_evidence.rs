@@ -462,6 +462,16 @@ fn the_gates_take_the_x86_64_legs_from_the_hosted_evidence_off_an_x86_64_engine(
         ],
         "the workflow changes modes beyond the checkout's three pinned lines"
     );
+    // #2430: whatever the workflow's lines say, the script itself refuses, before any leg, a
+    // checkout with an entry or a directory above it that others can write; the guard is pinned
+    // by `the_hosted_legs_refuse_a_checkout_or_ancestor_writable_by_others`.
+    let hosted = std::fs::read_to_string(root().join("scripts/hosted-x86-64.sh")).unwrap();
+    assert!(
+        hosted.contains(
+            "if [ -z \"$machine_fail\" ] && ! found=$(writable_by_others \"$root\"); then\n"
+        ),
+        "the legs check the checkout for entries writable by others"
+    );
     for line in workflow
         .lines()
         .map(str::trim)
@@ -629,4 +639,168 @@ fn no_line_of_the_runners_log_reads_as_the_checkers_own() {
         1,
         "{out}"
     );
+}
+
+/// The guard of scripts/hosted-x86-64.sh (#2430): an entry of the checkout, or a directory above
+/// it, that its group or all users can write (mode `0o022`), sticky or not, fails it, since
+/// una's search for the manifest above a loose file stops there (spec/30 §1 rule 4, #2410,
+/// #2419, #2427); a symbolic link's own mode does not count. The group bit, never the world
+/// bit, is allowed on `target` and `.git` at the top of the checkout and below them only, as
+/// the workflow leaves them. The trees are made with explicit modes, whatever the umask.
+#[cfg(unix)]
+#[test]
+fn the_hosted_legs_refuse_a_checkout_or_ancestor_writable_by_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hosted-writable-by-others");
+    if base.exists() {
+        let _ = Command::new("chmod")
+            .args(["-R", "u+rwx"])
+            .arg(&base)
+            .status();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    std::fs::create_dir_all(&base).unwrap();
+    let base = std::fs::canonicalize(&base).unwrap();
+    let mode = |path: &Path, mode: u32| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let guard = |dir: &Path| {
+        Command::new(root().join("scripts/hosted-x86-64.sh"))
+            .arg("--writable-by-others")
+            .arg(dir)
+            .output()
+            .unwrap()
+    };
+    // A checkout of directories 755 and files 644, with a link inside, a `target` and a `.git`
+    // at its top, and a `target` deeper down, which is not exempt.
+    let checkout = |name: &str| {
+        let tree = base.join(name);
+        std::fs::create_dir_all(tree.join("examples/health")).unwrap();
+        std::fs::create_dir_all(tree.join("examples/target")).unwrap();
+        std::fs::create_dir_all(tree.join("target/debug")).unwrap();
+        std::fs::create_dir_all(tree.join(".git/objects")).unwrap();
+        std::fs::write(tree.join("examples/health/ita.una"), "edition 0.4\n").unwrap();
+        std::fs::write(tree.join("target/debug/una"), "").unwrap();
+        std::fs::write(tree.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::os::unix::fs::symlink("health", tree.join("examples/link")).unwrap();
+        for dir in [
+            &base,
+            &tree,
+            &tree.join("examples"),
+            &tree.join("examples/health"),
+            &tree.join("examples/target"),
+            &tree.join("target"),
+            &tree.join("target/debug"),
+            &tree.join(".git"),
+            &tree.join(".git/objects"),
+        ] {
+            mode(dir, 0o755);
+        }
+        for file in ["examples/health/ita.una", "target/debug/una", ".git/HEAD"] {
+            mode(&tree.join(file), 0o644);
+        }
+        tree
+    };
+    // The directories above the trees, as the una search reads them: the clean cases pass only
+    // where none of them is writable by others.
+    let above_clean = base
+        .ancestors()
+        .all(|dir| std::fs::metadata(dir).unwrap().permissions().mode() & 0o022 == 0);
+    let clean_code = Some(if above_clean { 0 } else { 1 });
+
+    let clean = checkout("clean");
+    let output = guard(&clean);
+    assert_eq!(output.status.code(), clean_code, "{}", stdout(&output));
+
+    // The workflow's own modes: `target` and `.git` at the top, and what is below them, writable
+    // by the group (g+rwX), pass.
+    let exempt = checkout("exempt");
+    for (entry, bits) in [
+        ("target", 0o775),
+        ("target/debug", 0o775),
+        ("target/debug/una", 0o664),
+        (".git", 0o775),
+        (".git/objects", 0o2775),
+        (".git/HEAD", 0o664),
+    ] {
+        mode(&exempt.join(entry), bits);
+    }
+    let output = guard(&exempt);
+    assert_eq!(output.status.code(), clean_code, "{}", stdout(&output));
+
+    // Each entry writable by others fails, named by its path: g+w alone (775, 664, setgid 2775),
+    // o+w alone, 777, sticky 1777, a file, the top, a `target` that is not the top one, and the
+    // world bit under the exempt `target` and `.git`.
+    let cases = [
+        ("group", "examples", 0o775),
+        ("group-file", "examples/health/ita.una", 0o664),
+        ("setgid", "examples/health", 0o2775),
+        ("other-write", "examples", 0o757),
+        ("all", "examples/health", 0o777),
+        ("sticky", "examples/health", 0o1777),
+        ("file", "examples/health/ita.una", 0o666),
+        ("top", "", 0o775),
+        ("top-all", "", 0o777),
+        ("deep-target", "examples/target", 0o775),
+        ("target-world", "target/debug", 0o777),
+        ("git-world", ".git/HEAD", 0o666),
+        ("target-top-world", "target", 0o757),
+    ];
+    for (name, entry, bits) in cases {
+        let tree = checkout(name);
+        let path = tree.join(entry);
+        mode(&path, bits);
+        let output = guard(&tree);
+        let out = stdout(&output);
+        assert_eq!(output.status.code(), Some(1), "{name}: {out}");
+        let path = path.display().to_string();
+        let path = path.trim_end_matches('/');
+        assert!(
+            out.lines()
+                .any(|line| line == format!("writable-by-others: {path}")),
+            "{name}: {out}"
+        );
+    }
+
+    // A directory above the checkout writable by others fails it too: by its group, sticky or
+    // not, or by all; `target` and `.git` are exempt only at the top of the tree checked.
+    for bits in [0o775, 0o777, 0o1777, 0o2775] {
+        let tree = checkout("ancestor");
+        mode(&tree.join("examples"), bits);
+        let output = guard(&tree.join("examples/health"));
+        let out = stdout(&output);
+        assert_eq!(output.status.code(), Some(1), "{bits:o}: {out}");
+        assert!(
+            out.lines()
+                .any(|line| line
+                    == format!("writable-by-others: {}", tree.join("examples").display())),
+            "{bits:o}: {out}"
+        );
+        mode(&tree.join("examples"), 0o755);
+        std::fs::remove_dir_all(&tree).unwrap();
+    }
+
+    // A tree that `find` cannot read whole proves nothing and fails.
+    let unreadable = checkout("unreadable");
+    mode(&unreadable.join("examples"), 0o000);
+    let readable_anyway = std::fs::read_dir(unreadable.join("examples")).is_ok();
+    let output = guard(&unreadable);
+    if !readable_anyway {
+        let out = stdout(&output);
+        assert_eq!(output.status.code(), Some(1), "{out}");
+        assert!(
+            out.contains("find cannot read the whole tree"),
+            "unreadable: {out}"
+        );
+    }
+    mode(&unreadable.join("examples"), 0o755);
+
+    // What is not a directory proves nothing and fails.
+    let output = guard(&base.join("absent"));
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let _ = Command::new("chmod")
+        .args(["-R", "u+rwx"])
+        .arg(&base)
+        .status();
+    std::fs::remove_dir_all(&base).unwrap();
 }

@@ -27,8 +27,61 @@
 # attempt, log_sha256, and per leg library_sha256 or archive and archive_sha256.
 # scripts/hosted-evidence.sh reads it on the gate machine.
 #
+# Before any leg, the checkout is refused when an entry of it or a directory above it can be
+# written by its group or all users (#2430): una's search for the manifest above a loose file
+# stops at the first directory, or manifest, with a mode in 0o022, sticky or not (spec/30 §1
+# rule 4, #2410, #2419), so such a checkout reads every loose case as edition 0.1 (#2427),
+# whatever chmod, umask or ACL tool made it so. The workflow's own checkout leaves the group
+# write bit on `target` and `.git` at the top of the checkout, where no source lies; those two
+# paths, and only those, may be group-writable, never world-writable.
+#
 # Usage: scripts/hosted-x86-64.sh LEG OUT
+#        scripts/hosted-x86-64.sh --writable-by-others DIR   (that check alone, on DIR: exit 0
+#                                                             when nothing is, 1 if not)
 set -u
+
+# The entries of the tree DIR that its group or all users can write, and the directories so
+# among DIR's ancestors up to /, one per line, by their real paths. A symbolic link, whose own
+# mode means nothing, is not one; the entry it names is judged where it is. Exempt from the
+# group bit (never from the world bit): DIR/target and DIR/.git and what lies below them, those
+# two top-level paths only, not any other entry of that name. A directory above DIR writable by
+# others on purpose, such as /tmp (mode 1777), is refused too: una's rule makes no exception for
+# the sticky bit. Fails when there is one, and when the tree cannot be read whole or `find`
+# fails, which proves nothing. The tree is walked from inside DIR with relative paths, so no
+# character of DIR's name acts as a pattern of `-path`. O(entries of DIR + its depth).
+writable_by_others() {
+    wo_dir=$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P) || { echo "$1: not a directory"; return 1; }
+    wo_rel=$(cd "$wo_dir" && find . ! -type l \( -perm -0002 -o \( -perm -0020 \
+        ! -path ./target ! -path './target/*' ! -path ./.git ! -path './.git/*' \) \) -print) \
+        || { echo "$wo_dir: find cannot read the whole tree"; return 1; }
+    wo_found=$(printf '%s\n' "$wo_rel" | while IFS= read -r wo_line; do
+        case $wo_line in
+            ('') ;;
+            (.) printf '%s\n' "$wo_dir" ;;
+            (*) printf '%s/%s\n' "${wo_dir%/}" "${wo_line#./}" ;;
+        esac
+    done)
+    wo_up=$wo_dir
+    while [ "$wo_up" != / ]; do
+        wo_up=$(dirname -- "$wo_up")
+        wo_here=$(find "$wo_up" -maxdepth 0 \( -perm -0002 -o -perm -0020 \) -print) \
+            || { echo "$wo_up: find cannot read its mode"; return 1; }
+        [ -z "$wo_here" ] || wo_found="$wo_found${wo_found:+
+}$wo_here"
+    done
+    [ -z "$wo_found" ] && return 0
+    printf '%s\n' "$wo_found"
+    return 1
+}
+
+if [ "$#" -eq 2 ] && [ "$1" = --writable-by-others ]; then
+    if found=$(writable_by_others "$2"); then
+        echo "writable-by-others: none in or above $2"
+        exit 0
+    fi
+    printf '%s\n' "$found" | sed 's/^/writable-by-others: /'
+    exit 1
+fi
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root" || exit 2
@@ -57,6 +110,11 @@ engine=$(docker info --format '{{.Architecture}}' 2>/dev/null) || engine=""
 [ "$engine" = x86_64 ] || machine_fail="the Docker engine is ${engine:-unknown}, not x86_64"
 cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -n 1)
 commit=$(git rev-parse HEAD 2>/dev/null) || commit=""
+# The checkout, after the machine (#2430): una would read every loose case as edition 0.1.
+if [ -z "$machine_fail" ] && ! found=$(writable_by_others "$root"); then
+    printf '%s\n' "$found" | sed 's/^/writable-by-others: /' >> "$log"
+    machine_fail="the checkout or a directory above it can be written by others, where una's search for a manifest stops (#2427): $(printf '%s' "$found" | head -n 5 | tr '\n' ' ')"
+fi
 
 say "== hosted x86-64 leg $leg on $commit"
 say "== runner image ${ImageOS:-unknown} ${ImageVersion:-unknown}, kernel $(uname -srvm)"
