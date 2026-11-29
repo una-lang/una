@@ -149,7 +149,7 @@ or `sh install.sh --uninstall` with a local copy of the script.
 
 ### Archives from the releases page
 
-The [releases page](https://github.com/una-lang/una/releases) also has an archive per platform with its digest beside it: from v0.4.0, macOS arm64 and Linux arm64 (releases before v0.4.0 also have Linux x86_64; the installer installs none of those releases, as above).
+The [releases page](https://github.com/una-lang/una/releases) also has an archive per platform with its digest beside it: from v0.4.0, macOS arm64 and Linux arm64, and from v0.5.3 Linux x86_64 again (releases before v0.4.0 also have Linux x86_64; the installer installs none of those releases, as above).
 
 - **Guides.** Each archive, and an installation, also holds the guides under `docs/guide/`: [Getting started](docs/guide/getting-started.md), the [language guide](docs/guide/syntax-reference.md), [Una for agents](docs/guide/una-for-agents.md) and its [compact form](docs/guide/una-compact.md), under 2,000 tokens, so an agent can learn edition `0.2` from the archive alone, with `una explain <code>` for each diagnostic; the edition `0.4` pages are in the repository and on the site.
 - **Runtime.** An archive whose `una` has the runtime built in holds no `lib/`; with an earlier archive, keep `lib/` beside `una`.
