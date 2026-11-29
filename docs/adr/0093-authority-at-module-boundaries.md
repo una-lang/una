@@ -185,9 +185,9 @@ This closes the known limitation recorded earlier on 2026-10-14 (#669).
 - **Complexity.** A summary of (binding, boundary) pairs, closed by a worklist over its edges: one edge per `uses` entry resolved at each call, reference, lambda and installation, and each pair follows each edge out of its binding once. That is O(E × K) for E edges and K boundaries, linear in the program for a fixed `una.toml`. A scaling test runs a chain of forwarding functions at growing sizes.
 - **Formal.** It extends the obligation of #629.
 
-## Amendment (2026-11-25, Proposed): what rule 6 says a U3021 repair keeps
+## Amendment (2026-11-25, Accepted): what rule 6 says a U3021 repair keeps
 
-- Status: Proposed (2026-11-25), for the Owner's decision. The accepted text of this record above this amendment is unchanged. Once accepted, this amendment governs where the two differ.
+- Status: Accepted by the Owner on 2026-11-29 (proposed 2026-11-25). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
 - Issue: #2213, from point 2 of the review of #2207 (card #1931).
 
 ### Why
@@ -203,7 +203,7 @@ So a handler does keep both the library and the ceiling. `spec/13 §3` reads the
 ### Consequences
 
 - **Implementation.** None waits on this amendment. The handler route has been in the checker since #1931, under `spec/13 §3`'s dated reading. #2213 (PR #2241) adds one narrowed grant per requirement, which the accepted words "narrows the grant to the ceiling" already allow.
-- **Spec.** `spec/13 §3` keeps its dated sentence. Once this amendment is accepted, that sentence cites rule 6a instead of reading rule 6.
+- **Spec.** `spec/13 §3` keeps its dated sentence, which cites rule 6a instead of reading rule 6.
 - **If it is refused.** The handler route leaves U3021's repair, which then only narrows a grant, or says that nothing keeps both. U3020's handler route stays, since rule 6's U3020 bullet states it.
 - **Codes.** No new code.
 - **Formal.** None: repair texts are outside the authority confinement obligation (#562, #629).
