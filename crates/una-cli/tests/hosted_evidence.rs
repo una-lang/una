@@ -453,6 +453,32 @@ fn the_gates_take_the_x86_64_legs_from_the_hosted_evidence_off_an_x86_64_engine(
             && workflow.contains("sudo chmod -R go-w \"$GITHUB_WORKSPACE\"\n"),
         "the workflow makes the checkout writable by others than its owner"
     );
+    // The one change that gives the group write is the line naming `target` and `.git` (review
+    // 1 of #2446, L2): a later `chmod -R g+rwX "$GITHUB_WORKSPACE"` fails here.
+    let granted: Vec<&str> = workflow
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.contains("chmod") && (l.contains("+") || l.contains("=")))
+        .filter(|l| !l.contains("go-w"))
+        .collect();
+    assert_eq!(
+        granted,
+        ["sudo chmod -R g+rwX \"$GITHUB_WORKSPACE/target\" \"$GITHUB_WORKSPACE/.git\""],
+        "the workflow gives write to others than the checkout's owner beyond target and .git"
+    );
+    for line in workflow.lines().map(str::trim) {
+        let mode = line
+            .strip_prefix("sudo chmod ")
+            .or_else(|| line.strip_prefix("chmod "));
+        if let Some(rest) = mode {
+            let rest = rest.trim_start_matches("-R ");
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            assert!(
+                digits.is_empty() || digits == "755",
+                "the workflow sets an octal mode other than 755: {line}"
+            );
+        }
+    }
     for line in workflow
         .lines()
         .filter(|l| l.trim_start().starts_with("uses:"))
