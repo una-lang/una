@@ -48,6 +48,10 @@ const RAN: &str = "una cpu-time child: ran";
 /// The `time -p` utility.
 const TIME: &str = "/usr/bin/time";
 
+/// The locale variables that [`timed`] sets to `C` for `time -p`, so that its seconds have a
+/// decimal point: `LC_ALL` wins over the others, which are set too for a `time` that reads them.
+const LOCALE: [&str; 3] = ["LC_ALL", "LC_NUMERIC", "LANG"];
+
 /// The least processor time, in seconds, that one reading covers: below it, the 10 ms step of
 /// `time -p` would be more than 2.5% of the reading.
 pub const LEAST: f64 = 0.4;
@@ -144,6 +148,13 @@ pub fn in_child_output(test: &str, argument: &str) -> (Output, f64) {
 /// itself for one, else a POSIX `sh` loop that discards the runs' output and stops at a failure.
 fn timed(command: &Command, runs: usize) -> (Output, f64) {
     let mut timed = Command::new(TIME);
+    // `time -p` prints its seconds in the numeric format of its locale: `0,36` under a locale
+    // with a decimal comma (#2447). The C locale makes it `0.36` whatever the developer's shell
+    // sets; the child inherits it unless its own command sets one, and [`field_seconds`] reads a comma
+    // too for that case.
+    for name in LOCALE {
+        timed.env(name, "C");
+    }
     timed.arg("-p");
     if runs > 1 {
         timed.args([
@@ -184,7 +195,7 @@ fn split_report(stderr: &[u8]) -> (Vec<u8>, f64) {
     for line in text.get(start..).unwrap_or_default().lines() {
         let mut words = line.split_whitespace();
         if let (Some(name @ ("user" | "sys")), Some(value)) = (words.next(), words.next()) {
-            let value: Option<f64> = value.parse().ok();
+            let value = field_seconds(value);
             assert!(value.is_some(), "`time -p` {name} in: {text}");
             seconds += value.unwrap_or_default();
             fields += 1;
@@ -204,6 +215,12 @@ fn split_report(stderr: &[u8]) -> (Vec<u8>, f64) {
         }
     }
     (own.as_bytes().to_vec(), seconds)
+}
+
+/// A field of `time -p` in seconds, with a decimal point or, from a locale that a command's own
+/// environment set, a decimal comma.
+fn field_seconds(field: &str) -> Option<f64> {
+    field.replacen(',', ".", 1).parse().ok()
 }
 
 #[test]
@@ -245,4 +262,26 @@ fn the_report_of_time_p_is_taken_off_the_child_s_own_standard_error() {
     assert!((seconds - 0.5).abs() < 1e-9, "{seconds}");
     let (own, _) = split_report(b"real 0.00\nuser 0.00\nsys 0.00\n");
     assert!(own.is_empty());
+    // A locale with a decimal comma (#2447).
+    let (own, seconds) = split_report(b"real 0,52\nuser 0,36\nsys 0,04\n");
+    assert!(own.is_empty());
+    assert!((seconds - 0.4).abs() < 1e-9, "{seconds}");
+}
+
+#[test]
+fn time_p_runs_in_the_c_locale_whatever_the_shell_s_is() {
+    // `time -p` and the child it runs see the C locale, a value of this process's own
+    // environment (a shell in pt_BR, #2447) notwithstanding.
+    let mut command = Command::new("sh");
+    command.args([
+        "-c",
+        "printf '%s %s %s' \"$LC_ALL\" \"$LC_NUMERIC\" \"$LANG\"",
+    ]);
+    let (output, _) = timed(&command, 1);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "C C C");
+    // A field with a decimal comma, from a locale a command's own environment set, reads too.
+    assert_eq!(field_seconds("0,36"), Some(0.36));
+    assert_eq!(field_seconds("1.25"), Some(1.25));
+    assert_eq!(field_seconds("x"), None);
 }
