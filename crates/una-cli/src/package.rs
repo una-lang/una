@@ -357,12 +357,16 @@ pub fn load_files(files: &[(String, String)]) -> Result<Package, LoadError> {
 /// edition (#2402); so is an entry whose presence cannot be told (an error other than "not
 /// found").
 ///
-/// The search stops, with no manifest, at the first ancestor that is world-writable, such as
-/// `/tmp`, sticky or not (#2410), so a manifest that any user could leave there neither
-/// chooses the edition of a loose file below it nor makes its check fail. No owner is read: a
-/// manifest in a directory owned by another user, such as a checkout mounted in a container
-/// under another uid, gives its edition (#2427). Off Unix, where `una` reads no mode, every
-/// ancestor is searched. The manifest is read only for its edition. O(depth of the path).
+/// The search stops, with no manifest, at the first ancestor that its group or all users can
+/// write into (mode `0o022`), such as `/tmp` or a shared `2775` directory, sticky or not (#2410,
+/// #2419), so a manifest that another user could leave there neither chooses the edition of a
+/// loose file below it nor makes its check fail. It stops too at a manifest that its group or
+/// all users can write, or, for a link, whose target is so or lies in a directory so (#2419).
+/// No owner is read: a manifest in a directory owned by another user, such as a checkout
+/// mounted in a container under another uid, gives its edition (#2427). No ACL is read either
+/// (spec/30 §1 rule 4). Off Unix, where `una` reads no mode, every ancestor is searched. The
+/// manifest is read only for its edition. O(depth of the path), and O(depth of its target) for
+/// a manifest that is a link.
 fn enclosing_edition(path: &Path) -> Result<Option<Edition>, LoadError> {
     let Ok(absolute) = std::fs::canonicalize(path).or_else(|_| std::path::absolute(path)) else {
         return Ok(None);
@@ -379,6 +383,7 @@ fn enclosing_edition(path: &Path) -> Result<Option<Edition>, LoadError> {
         let ita = dir.join("ita.una");
         match entry(&ita).map_err(|e| refused(&ita, e))? {
             Entry::Absent => {}
+            Entry::Foreign => return Ok(None),
             Entry::Present => {
                 // Read within its bound (spec/30 §1 rule 4).
                 let file = una_project::read_project_file(&ita, "ita.una", ita::MAX_MANIFEST_BYTES)
@@ -398,6 +403,7 @@ fn enclosing_edition(path: &Path) -> Result<Option<Edition>, LoadError> {
         let toml = dir.join("una.toml");
         match entry(&toml).map_err(|e| refused(&toml, e))? {
             Entry::Absent => {}
+            Entry::Foreign => return Ok(None),
             Entry::Present => {
                 let text = read_toml(&toml).map_err(|reason| refused(&toml, reason))?;
                 return Ok(Some(
@@ -416,29 +422,62 @@ enum Entry {
     Absent,
     /// An entry, which is read, or refused when it does not read.
     Present,
+    /// An entry that another user could have written: the search ends there, unread (#2419).
+    Foreign,
 }
 
 /// The entry at `path`: only "not found" is absent, and any other error is returned, never
-/// taken for no manifest (#2410).
+/// taken for no manifest (#2410). An entry that its group or all users can write is
+/// [`Entry::Foreign`], and so is a link whose target is, or whose target lies below a directory
+/// that is (#2419); a link that names nothing, or whose target cannot be told, is present and
+/// then refused by its read. O(1), or O(depth of the target) for a link.
 fn entry(path: &Path) -> Result<Entry, String> {
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(Entry::Present),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Entry::Absent),
-        Err(error) => Err(error.to_string()),
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Entry::Absent),
+        Err(error) => return Err(error.to_string()),
+    };
+    if !meta.file_type().is_symlink() {
+        return Ok(if writable_by_others(&meta) {
+            Entry::Foreign
+        } else {
+            Entry::Present
+        });
     }
+    // A link's own mode means nothing (0o777 on Linux): its target, and every directory above
+    // the target, decide, as the ancestors of the loose file do.
+    let Ok(target) = std::fs::canonicalize(path) else {
+        return Ok(Entry::Present);
+    };
+    for at in target.ancestors() {
+        let Ok(meta) = std::fs::symlink_metadata(at) else {
+            return Ok(Entry::Present);
+        };
+        if writable_by_others(&meta) {
+            return Ok(Entry::Foreign);
+        }
+    }
+    Ok(Entry::Present)
 }
 
 /// Whether the search for an enclosing manifest looks into the directory of `meta`: one that
-/// is not world-writable, whoever owns it; always off Unix.
-#[cfg(unix)]
+/// neither its group nor all users can write into, whoever owns it; always off Unix.
 fn searched(meta: &std::fs::Metadata) -> bool {
+    !writable_by_others(meta)
+}
+
+/// Whether the mode of `meta` lets a user other than its owner write: the group-write or the
+/// world-write bit (`0o022`). ACLs are not read (spec/30 §1 rule 4). Never off Unix, where
+/// `una` reads no mode.
+#[cfg(unix)]
+fn writable_by_others(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    meta.mode() & 0o002 == 0
+    meta.mode() & 0o022 != 0
 }
 
 #[cfg(not(unix))]
-fn searched(_: &std::fs::Metadata) -> bool {
-    true
+fn writable_by_others(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// The bytes of `una.toml` at `path`, read as every file of a package is (spec/30 §1 rule 4):
@@ -1126,23 +1165,26 @@ mod tests {
     use super::*;
 
     /// Only "not found" makes a manifest absent: any other error, such as a path below a
-    /// file, is returned, never taken for no manifest (#2410). A world-writable directory is
-    /// not searched (#2410); any other is, whoever owns it (#2427).
+    /// file, is returned, never taken for no manifest (#2410). A directory that its group or all
+    /// users can write into is not searched (#2410, #2419); any other is, whoever owns it
+    /// (#2427).
     #[cfg(unix)]
     #[test]
-    fn the_search_for_a_manifest_skips_only_world_writable_directories() {
+    fn the_search_for_a_manifest_skips_directories_others_can_write() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("una-cli-entry-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         let file = dir.join("una.toml");
         std::fs::write(&file, "[package]\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(entry(&dir.join("ita.una")), Ok(Entry::Absent));
         assert_eq!(entry(&file), Ok(Entry::Present));
         let error = entry(&file.join("ita.una"));
         assert!(error.is_err(), "{error:?}");
         assert!(searched(&std::fs::metadata(&dir).unwrap()));
-        for mode in [0o1777, 0o777, 0o757] {
+        for mode in [0o1777, 0o777, 0o757, 0o775, 0o2775, 0o770, 0o720, 0o1775] {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
             let meta = std::fs::metadata(&dir).unwrap();
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1151,7 +1193,7 @@ mod tests {
                 "a directory of mode {mode:o} was searched"
             );
         }
-        for mode in [0o755, 0o775, 0o700, 0o1755] {
+        for mode in [0o755, 0o750, 0o700, 0o1755, 0o2755, 0o555] {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
             let meta = std::fs::metadata(&dir).unwrap();
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1160,6 +1202,75 @@ mod tests {
                 "a directory of mode {mode:o} was not searched"
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A manifest that its group or all users can write is foreign, and ends the search unread:
+    /// it gives no edition (#2419). One that only its owner writes gives its edition. A link
+    /// is judged by its target and the directories above the target, never by its own mode; a
+    /// link that names nothing is present, and its read refuses it.
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_others_can_write_is_foreign() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path, mode: u32| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let dir = std::env::temp_dir().join(format!("una-cli-writable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("pkg/src")).unwrap();
+        std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        for at in ["", "pkg", "pkg/src", "elsewhere"] {
+            mode(&dir.join(at), 0o755);
+        }
+        let ita = dir.join("pkg/ita.una");
+        std::fs::write(&ita, "ita a\n  version 0.1.0\n  edition 0.4\n").unwrap();
+        let loose = dir.join("pkg/src/x.una");
+        std::fs::write(&loose, "module x\n").unwrap();
+        for (bits, expected) in [
+            (0o644, Entry::Present),
+            (0o600, Entry::Present),
+            (0o444, Entry::Present),
+            (0o666, Entry::Foreign),
+            (0o664, Entry::Foreign),
+            (0o646, Entry::Foreign),
+        ] {
+            mode(&ita, bits);
+            assert_eq!(entry(&ita), Ok(expected), "a manifest of mode {bits:o}");
+            let edition = enclosing_edition(&loose).unwrap();
+            let wanted = (bits & 0o022 == 0).then_some(Edition::V0_4);
+            assert_eq!(edition, wanted, "a manifest of mode {bits:o}");
+        }
+        // A link to a manifest elsewhere: its target's mode, and its target's directory, decide.
+        std::fs::remove_file(&ita).unwrap();
+        let target = dir.join("elsewhere/ita.una");
+        std::fs::write(&target, "ita a\n  version 0.1.0\n  edition 0.4\n").unwrap();
+        mode(&target, 0o644);
+        std::os::unix::fs::symlink(&target, &ita).unwrap();
+        // Every directory above the target counts: under a temporary directory such as Linux's
+        // `/tmp` (1777) the link is foreign, under one such as macOS's per-user one it is not.
+        let chain = std::fs::canonicalize(&target).unwrap();
+        let trusted = chain
+            .ancestors()
+            .all(|at| searched(&std::fs::symlink_metadata(at).unwrap()));
+        let (expected, wanted) = if trusted {
+            (Entry::Present, Some(Edition::V0_4))
+        } else {
+            (Entry::Foreign, None)
+        };
+        assert_eq!(entry(&ita), Ok(expected));
+        assert_eq!(enclosing_edition(&loose).unwrap(), wanted);
+        mode(&target, 0o666);
+        assert_eq!(entry(&ita), Ok(Entry::Foreign));
+        assert_eq!(enclosing_edition(&loose).unwrap(), None);
+        mode(&target, 0o644);
+        mode(&dir.join("elsewhere"), 0o775);
+        assert_eq!(entry(&ita), Ok(Entry::Foreign));
+        mode(&dir.join("elsewhere"), 0o755);
+        // A link that names nothing is present, and refused by its read.
+        std::fs::remove_file(&target).unwrap();
+        assert_eq!(entry(&ita), Ok(Entry::Present));
+        assert!(enclosing_edition(&loose).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

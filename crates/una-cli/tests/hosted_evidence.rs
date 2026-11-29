@@ -443,11 +443,15 @@ fn the_gates_take_the_x86_64_legs_from_the_hosted_evidence_off_an_x86_64_engine(
         !workflow.contains("secrets."),
         "the workflow uses no secret"
     );
-    // #2427: a world-writable checkout ends una's search for an enclosing manifest at once, so
-    // every loose case would read as edition 0.1; the checkout is writable by its group only.
+    // #2427, #2419: a checkout that its group or all users can write ends una's search for an
+    // enclosing manifest at once, so every loose case would read as edition 0.1; only its owner
+    // writes the checkout, and its group only `target` and `.git`.
     assert!(
-        !workflow.contains("a+rwX") && !workflow.contains("a+w") && workflow.contains("o-w"),
-        "the workflow makes the checkout writable for all"
+        !workflow.contains("a+rwX")
+            && !workflow.contains("a+w")
+            && !workflow.contains("g+rwX,o-w")
+            && workflow.contains("sudo chmod -R go-w \"$GITHUB_WORKSPACE\"\n"),
+        "the workflow makes the checkout writable by others than its owner"
     );
     for line in workflow
         .lines()
