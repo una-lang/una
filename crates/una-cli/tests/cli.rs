@@ -7,6 +7,8 @@
 mod case_lists;
 #[path = "common/hermetic.rs"]
 mod hermetic;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -19,7 +21,7 @@ const EMPTY_LIST: &str = "{\"schema\":\"una.diagnostics/1\",\"diagnostics\":[],\
 
 /// Runs the `una` binary from the repository root.
 fn una(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(args)
@@ -113,14 +115,15 @@ fn json_is_a_global_flag() {
 }
 
 /// `una check --json` on `target`, a path relative to the repository root, is byte-identical
-/// across two runs and with one worker thread (`compiler/testing.md §4`).
+/// across two runs and with one worker thread (`compiler/testing.md §4`). The three runs execute
+/// one build, pinned where no relink of `una` removes it under them (#2266).
 fn check_json_is_byte_identical_across_runs(target: &str) {
     // A sealed copy of the target: no manifest above the checkout changes the edition of its
     // single files (#1560).
     let copy = hermetic::checkout_case(&[target]);
     let repository = &copy.root;
     let una = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .args(args)
@@ -130,7 +133,7 @@ fn check_json_is_byte_identical_across_runs(target: &str) {
     };
     let first = una(&["check", "--json", target]);
     let second = una(&["check", "--json", target]);
-    let single = Command::new(env!("CARGO_BIN_EXE_una"))
+    let single = Command::new(pinned_una::una())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["check", "--json", target])
@@ -148,6 +151,30 @@ fn check_json_is_byte_identical_across_runs(target: &str) {
     }
     assert_eq!(first.stdout, second.stdout, "{target}");
     assert_eq!(first.stdout, single.stdout, "{target}");
+}
+
+/// The tests run a hard link of the build under test that no relink of `una` removes (#2266):
+/// it is not `CARGO_BIN_EXE_una`, it lies under the test target's `tmp`, and it is that build.
+#[test]
+fn the_pinned_una_is_a_link_to_the_build_under_test() {
+    let pinned = pinned_una::una();
+    assert_ne!(pinned, std::path::Path::new(env!("CARGO_BIN_EXE_una")));
+    assert!(
+        pinned.starts_with(env!("CARGO_TARGET_TMPDIR")),
+        "{}",
+        pinned.display()
+    );
+    let version = |binary: &std::path::Path| {
+        let output = Command::new(binary).arg("--version").output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{}", binary.display());
+        output.stdout
+    };
+    assert_eq!(
+        version(pinned),
+        version(std::path::Path::new(env!("CARGO_BIN_EXE_una")))
+    );
+    // A second call answers the same link.
+    assert_eq!(pinned_una::una(), pinned);
 }
 
 /// One test per target of the determinism test (#1652), `determinism::<name>`: every example,
@@ -761,7 +788,7 @@ fn check_reports_project_file_errors_and_still_checks_the_modules() {
 /// Runs the `una` binary in `dir`, a directory relative to the repository root, or absolute.
 fn una_in(dir: &std::path::Path, args: &[&str]) -> Output {
     let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(args)
