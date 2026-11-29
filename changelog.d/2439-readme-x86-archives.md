@@ -1,0 +1,1 @@
+- **The README's section on the releases page names the Linux x86_64 archive of v0.5.3** (#2439): it said that only the releases before v0.4.0 have a Linux x86_64 archive; from v0.5.3 the releases page has one again (#2106). No behavior changes.
