@@ -555,7 +555,7 @@ pub fn write(tree: &Tree) -> String {
     }
 }
 
-/// [`write`], asking `within` every [`CHECK_EVERY`] values whether the run is still within its
+/// [`write()`], asking `within` every [`CHECK_EVERY`] values whether the run is still within its
 /// memory budget, and stopping with `None` when it is not (`spec/11 §7`).
 pub fn write_within(tree: &Tree, within: &mut dyn FnMut() -> bool) -> Option<String> {
     let mut hook = || if within() { Ok(()) } else { Err(()) };
