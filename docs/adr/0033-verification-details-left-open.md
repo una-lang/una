@@ -41,9 +41,9 @@ Decision log entries: D-111 to D-121, and D-131 from M10 (`docs/history/v0.1/ope
 - **One obligation per return path:** simpler queries, but identical ids for the paths of one clause, and a listing that repeats every `ensures` once per path.
 - **An interactive solver session:** fewer processes, but a hang in one query would block the others, and a script written at once is the query the cache keys.
 
-## Amendment (2026-11-28, Proposed): the sign of a product of two values
+## Amendment (2026-11-28, Accepted): the sign of a product of two values
 
-- Status: Proposed, for the project to accept (card #838). Nothing in it is implemented. The accepted text of this record above this amendment is unchanged; once accepted, this amendment governs where the two differ.
+- Status: Accepted by the Owner on 2026-11-29 (proposed 2026-11-28), for every edition, as proposed (card #838). Nothing in it is implemented yet. The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
 - Amends: rule 4 (ground facts) and rule 5 (the uninterpreted `mul!Int`); and the consequence of ADR 0054 that "a product of two `Nat`s that is negative" stays `unknown`.
 
 **Context.** Rule 5 makes the product of two values that are not literals the uninterpreted `i!mul!Int`, since QF_UFLIA has no nonlinear terms, and rule 4 gives it no ground fact. So a query cannot use the sign of a product. `line_cents(quantity: Nat, unit: Cents) -> Cents = quantity * unit` is `unknown` (U5002): the solver picks a negative value for `i!mul!Int(quantity, unit)`, which no run has, and ADR 0054 leaves the obligation `unknown`. Quantity times price is a common shape in business code. Its workaround, widening the result to `Int`, loses the guarantee the type states.
@@ -56,7 +56,7 @@ Decision log entries: D-111 to D-121, and D-131 from M10 (`docs/history/v0.1/ope
 2. **Only the non-negative case.** No other lemma is added: no sign rule for negative factors, no zero rule, and no monotonicity or bound. Each would be its own proposal, with its own argument and twins.
 3. **Inside a definition**, such as a reflect predicate's `define-fun` body, an application gets no fact: its arguments are bound variables, and a ground fact cannot name them. Such queries are unchanged, and ADR 0053 still counts their models as unchecked.
 4. **Every edition.** The fact is part of the encoding, which is not per edition. It can make an `unknown` obligation `proven` or `refuted`, but never changes a `proven` or `refuted` one (the soundness argument below). Before v1.0 the project keeps no compatibility, and accepting more correct programs needs no edition.
-5. **`spec/12 §4`**, the row of the uninterpreted arithmetic functions, states the fact on acceptance. Until then, it carries a Proposed note.
+5. **`spec/12 §4`**, the row of the uninterpreted arithmetic functions, states the fact with its implementation (#838). Until then, it carries a note that this amendment is accepted and its implementation pending.
 
 **Soundness.** The intended meaning of `i!mul!Int` is the product of mathematical integers. ADR 0054 defines it so in its second query (`(define-fun i!mul!Int ((x Int) (y Int)) Int (* x y))`), and every use of the symbol means that product:
 - **`Int` is unbounded** (`spec/11 §7`), so `a * b` in Una is the integer product, and a refinement of the result constrains that product.
