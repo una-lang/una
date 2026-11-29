@@ -794,9 +794,9 @@ No limit, filter rule or confinement step is removed by either change. The cap b
 
 **Documentation.** The Getting started guide (uninstall bullet), the release notes of 0.5.0 and the changelog already say this; `install.sh`'s own header says it. Only rule 32's "Uninstall" bullet states the opposite; this amendment replaces it.
 
-## Amendment (2026-11-29, Proposed): `x86_64-apple-darwin`, with native evidence from a hosted Intel Mac (rules 1, 22, 24, 31, #2107)
+## Amendment (2026-11-29, Accepted): `x86_64-apple-darwin`, with native evidence from a hosted Intel Mac (rules 1, 22, 24, 31, #2107)
 
-- Status: Proposed. It needs the Owner's acceptance. The accepted text above this amendment stays as it is. Once accepted, this amendment governs where the two differ. It follows the Owner's decision of 2026-11-19 on issue #2104 and applies the amendment of 2026-11-27 (#2106) to Intel Macs. The design and its parts are in `docs/plan/0124-x86-64-macos-design.md`.
+- Status: Accepted by the Owner on 2026-11-29, with the answers recorded under "Questions for acceptance" (each the recommended one). The accepted text above this amendment stays as it is; where the two differ, this amendment governs. It follows the Owner's decision of 2026-11-19 on issue #2104 and applies the amendment of 2026-11-27 (#2106) to Intel Macs. The design and its parts are in `docs/plan/0124-x86-64-macos-design.md`.
 - Issue: #2107.
 
 **Why.** Users ask for Una on Macs with Intel processors. The record ships macOS on arm64 only, for three reasons:
@@ -839,11 +839,14 @@ GitHub's hosted runners `macos-15-intel` and `macos-26-intel` are Intel machines
    - the handshake window's lateness cases;
    - the release performance benchmarks.
 
-**Questions for acceptance.**
+**Questions for acceptance, answered by the Owner on 2026-11-29.**
 
 1. **The oldest macOS on Intel.** Recommended: macOS 13 for both architectures, with native evidence on macOS 15 and 26 and the emulated `macos-oldest` leg on 13. The alternative is macOS 15 on Intel, which every supported Intel system would then have native evidence for.
+   - **Answer:** macOS 13, as recommended, for both architectures.
 2. **A release without the hosted runner.** Recommended: no. A release whose hosted Intel evidence is missing ships without the Intel archive, and the next increment carries it. The alternative is that the Owner allows, per release, a Rosetta-only record that names each test it did not run.
+   - **Answer:** no, as recommended. No release ships the Intel archive on Rosetta-only evidence.
 3. **The Xcode on the gate machine.** Recommended: install the Xcode version that `macos-26-intel` carries and build every macOS artifact with it, so that the runner can check the bytes. The alternative keeps the Command Line Tools and gives up the byte-for-byte check of the library, which is then shown reproducible only on each side.
+   - **Answer:** as recommended. The gate machine installs the Xcode version that the hosted `macos-26-intel` image carries, so that the runner checks the Z3 library and the archive byte for byte.
 
 **Trust.** The trust is the same as under the amendment of 2026-11-27. GitHub's image and hypervisor are a party outside the project, named per leg in the record. Two checks keep them from being the only party:
 - the shipped archive is the one the gate machine builds, and its bytes MUST equal the runner's;

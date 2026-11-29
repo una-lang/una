@@ -2,7 +2,7 @@
 
 - Issue: #2107 (ADR 0124 rules 1, 7, 22 to 31; its amendment of 2026-11-27 on hosted evidence, #2106)
 - Owner decision it rests on: #2104 (2026-11-19). A GitHub-hosted runner counts as native evidence for x86-64 Linux, Intel Mac and Windows.
-- Record: ADR 0124's amendment of 2026-11-29 (Proposed). This note is the plan. The amendment holds the rules that change.
+- Record: ADR 0124's amendment of 2026-11-29, accepted by the Owner on 2026-11-29 with the answers of section 4. This note is the plan. The amendment holds the rules that change.
 - Scope: no construct of the language changes. A fourth shipped target, `x86_64-apple-darwin`, built and checked the way `x86_64-unknown-linux-gnu` was in #2106.
 
 ## 1. Facts this plan starts from (checked 2026-11-29)
@@ -29,7 +29,7 @@ What this means: hosted Intel evidence is available now and should last into 202
   - the cache key holds the target triple instead of `uname -m`, so the existing arm64 key and digest stay the same.
 - **The lock line.** `[library] "x86_64-apple-darwin"` comes from two cold builds with equal digests (`--reproducible`, `ZERO_AR_DATE=1`). The toolchain is written in the line's comment, as for arm64.
 - **Byte for byte on the runner.** The hosted leg `z3-library` builds the library twice from cold, natively, and must match the lock's digest. This works only if both machines use the same Apple clang. The image ships Xcode and not Command Line Tools, so the build numbers can differ.
-  - Recommended default: the gate machine installs one Xcode version that `macos-26-intel` carries, and both sides build through `DEVELOPER_DIR` with that Xcode.
+  - Decided (the Owner, 2026-11-29, section 4): the gate machine installs one Xcode version that `macos-26-intel` carries, and both sides build through `DEVELOPER_DIR` with that Xcode.
   - The leg compares `clang --version`, `ld -v` and the SDK's `SDKSettings.json` version first. If they differ, it fails with "toolchain differs", which is never a pass.
   - The same rule covers `una` itself. The archive built on the gate machine must equal, byte for byte, the archive the runner checks, as in #2106.
 - **What gets reviewed.** The source pin, the patch and the recipe are the same as on the other targets. Only the architecture flag and the target triple are new.
@@ -84,12 +84,12 @@ What this means: hosted Intel evidence is available now and should last into 202
 
 ### 2.6 The oldest macOS
 
-- **Recommended: keep macOS 13** (rule 22, `LC_BUILD_VERSION` minimum 13.0). That means one export list and one floor for both architectures.
+- **Decided (the Owner, 2026-11-29): keep macOS 13** (rule 22, `LC_BUILD_VERSION` minimum 13.0). That means one export list and one floor for both architectures.
 - **The evidence:**
   - natively on macOS 26 (`macos-26-intel`) and macOS 15 (`macos-15-intel`, while it lasts);
   - for macOS 13 itself, the `macos-oldest` gate gains an x86-64 leg. The x86-64 corpus runs under Rosetta inside the gate machine's macOS 13 virtual machine. Apple silicon cannot virtualize Intel macOS, so this is emulated. It checks that the loader accepts the files and binds them against macOS 13's libSystem. It is not native evidence.
   - A probe confirms first that Rosetta installs in that guest.
-- **The alternative for the Owner:** a floor of macOS 15 on Intel only, which is native evidence on every supported system but two floors.
+- **The alternative, not chosen:** a floor of macOS 15 on Intel only, which is native evidence on every supported system but two floors.
 
 ### 2.7 The evidence
 
@@ -128,7 +128,7 @@ The runner is a hardware-virtualized Intel machine, not emulated.
   - the start-up targets of rule 30 (2 ms, 5 ms), which first-run translation dominates;
   - the handshake window's lateness cases;
   - the release performance benchmarks.
-- Releasing on Rosetta-only evidence is an Owner question (the amendment, Question 2). The recommended default is no: that release goes out without the Intel archive.
+- Releasing on Rosetta-only evidence: never (the Owner, 2026-11-29; the amendment, Question 2). A release whose hosted Intel evidence is missing goes out without the Intel archive.
 
 ## 3. Parts, in order (proposed cards)
 
@@ -139,3 +139,13 @@ The runner is a hardware-virtualized Intel machine, not emulated.
 5. **macOS x86-64, part 5: ship the target.** Covers: the line in `scripts/release-targets.txt`; the installer's case with the Rosetta redirect and the macOS 13 floor; the `macos-oldest` x86-64 leg (Rosetta in the macOS 13 virtual machine, after its probe); `docs/release-gates.md`, the README, the site's table of supported systems (brief to una-web) and the changelog; the planned end of the target when `macos-26-intel` retires.
 
 Parts 1 and 2 can overlap. Part 3 needs part 2's x86-64 `una`. Parts 4 and 5 come last, each in its own increment.
+
+## 4. The Owner's answers (2026-11-29)
+
+The amendment's three questions for acceptance were answered by the Owner on 2026-11-29, each with the recommended option:
+
+1. **The oldest macOS on Intel:** macOS 13, the same floor as arm64 (2.6).
+2. **A release without the hosted runner:** no release ships the Intel archive on Rosetta-only evidence (2.7).
+3. **The Xcode on the gate machine:** install the Xcode version that the hosted `macos-26-intel` image carries, and build every macOS artifact with it, so that the runner checks the bytes (2.1).
+
+No question of this plan stays open. The five parts of section 3 become cards.
