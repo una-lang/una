@@ -445,39 +445,45 @@ fn the_gates_take_the_x86_64_legs_from_the_hosted_evidence_off_an_x86_64_engine(
     );
     // #2427, #2419: a checkout that its group or all users can write ends una's search for an
     // enclosing manifest at once, so every loose case would read as edition 0.1; only its owner
-    // writes the checkout, and its group only `target` and `.git`.
-    assert!(
-        !workflow.contains("a+rwX")
-            && !workflow.contains("a+w")
-            && !workflow.contains("g+rwX,o-w")
-            && workflow.contains("sudo chmod -R go-w \"$GITHUB_WORKSPACE\"\n"),
-        "the workflow makes the checkout writable by others than its owner"
-    );
-    // The one change that gives the group write is the line naming `target` and `.git` (review
-    // 1 of #2446, L2): a later `chmod -R g+rwX "$GITHUB_WORKSPACE"` fails here.
-    let granted: Vec<&str> = workflow
+    // writes the checkout, and its group only `target` and `.git`. The workflow's mode changes
+    // are exactly these three lines, in this order (reviews 1 and 2 of #2446, L2 and L4): any
+    // other `chmod`, a combined line, or an ACL, umask or `-m` mode anywhere fails here.
+    let chmods: Vec<&str> = workflow
         .lines()
         .map(str::trim)
-        .filter(|l| l.contains("chmod") && (l.contains("+") || l.contains("=")))
-        .filter(|l| !l.contains("go-w"))
+        .filter(|l| !l.starts_with('#') && l.contains("chmod"))
         .collect();
     assert_eq!(
-        granted,
-        ["sudo chmod -R g+rwX \"$GITHUB_WORKSPACE/target\" \"$GITHUB_WORKSPACE/.git\""],
-        "the workflow gives write to others than the checkout's owner beyond target and .git"
+        chmods,
+        [
+            "sudo chmod -R go-w \"$GITHUB_WORKSPACE\"",
+            "sudo chmod -R g+rwX \"$GITHUB_WORKSPACE/target\" \"$GITHUB_WORKSPACE/.git\"",
+            "sudo chmod 755 \"$GITHUB_WORKSPACE\"",
+        ],
+        "the workflow changes modes beyond the checkout's three pinned lines"
     );
-    for line in workflow.lines().map(str::trim) {
-        let mode = line
-            .strip_prefix("sudo chmod ")
-            .or_else(|| line.strip_prefix("chmod "));
-        if let Some(rest) = mode {
-            let rest = rest.trim_start_matches("-R ");
-            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    for line in workflow
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+    {
+        for word in [
+            "setfacl",
+            "umask",
+            "chacl",
+            "install -m",
+            "mkdir -m",
+            " --mode",
+        ] {
             assert!(
-                digits.is_empty() || digits == "755",
-                "the workflow sets an octal mode other than 755: {line}"
+                !line.contains(word),
+                "the workflow sets permissions outside the pinned lines: {line}"
             );
         }
+        assert!(
+            !line.split_whitespace().any(|w| w == "-m"),
+            "the workflow sets a mode with -m: {line}"
+        );
     }
     for line in workflow
         .lines()

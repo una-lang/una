@@ -431,7 +431,8 @@ enum Entry {
 /// taken for no manifest (#2410). An entry that its group or all users can write is
 /// [`Entry::Foreign`], and so is a link whose resolution passes through a directory, or ends
 /// at an entry, that its group or all users can write (#2419, [`resolves_in_trust`]); a link
-/// whose resolution needs more than [`MAX_MANIFEST_LINKS`] links is an error. O(1), or
+/// whose resolution needs more than 40 links, or meets an error other than "not found", is an
+/// error. O(1), or
 /// O(links × components) for a link.
 fn entry(path: &Path) -> Result<Entry, String> {
     let meta = match std::fs::symlink_metadata(path) {
@@ -451,16 +452,20 @@ fn entry(path: &Path) -> Result<Entry, String> {
 
 /// The most symbolic links that the resolution of a manifest that is a link follows, Linux's
 /// own limit (`MAXSYMLINKS`); past it the manifest is refused (#2419).
+#[cfg(unix)]
 const MAX_MANIFEST_LINKS: usize = 40;
 
 /// How the link at `path` resolves, followed hop by hop (`read_link`) and component by
 /// component, as the kernel would: [`Entry::Foreign`] when a directory looked into on the way,
 /// or the entry it ends at, can be written by its group or all users, since another user could
 /// then change what the link names; [`Entry::Present`] otherwise, also when the resolution
-/// names nothing, or meets an error, in a directory no other user writes (the manifest's read
-/// then refuses it). A link's own mode means nothing (0o777 on Linux). Past
-/// [`MAX_MANIFEST_LINKS`] links, an error. A `..` goes to the directory above, which is
-/// checked when it is looked into. O(links × components).
+/// names nothing ("not found") in a directory no other user writes, or reaches a path below a
+/// file there (the manifest's read then refuses it). Any other error of a lookup or of
+/// `read_link`, a name too long for the path this walk joins included (the kernel resolves
+/// relative links component by component, so it could reach what this walk cannot see), is an
+/// error, never taken for a manifest (review 2 of #2446, M2). A link's own mode means nothing
+/// (0o777 on Linux). Past [`MAX_MANIFEST_LINKS`] links, an error. A `..` goes to the directory
+/// above, which is checked when it is looked into. O(links × components).
 #[cfg(unix)]
 fn resolves_in_trust(path: &Path) -> Result<Entry, String> {
     use std::collections::VecDeque;
@@ -479,7 +484,7 @@ fn resolves_in_trust(path: &Path) -> Result<Entry, String> {
             at.pop();
             if left.is_empty() {
                 // The resolution ends at a directory: its own mode decides.
-                return Ok(judged(&at));
+                return judged(&at);
             }
             continue;
         }
@@ -487,11 +492,16 @@ fn resolves_in_trust(path: &Path) -> Result<Entry, String> {
         match std::fs::symlink_metadata(&at) {
             Ok(meta) if writable_by_others(&meta) => return Ok(Entry::Foreign),
             Ok(_) => {}
-            Err(_) => return Ok(Entry::Present),
+            Err(error) => return Err(unresolved(&at, &error)),
         }
         let next = at.join(&part);
-        let Ok(meta) = std::fs::symlink_metadata(&next) else {
-            return Ok(Entry::Present);
+        let meta = match std::fs::symlink_metadata(&next) {
+            Ok(meta) => meta,
+            // Nothing there, in a directory only its owner writes: the read refuses it.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Entry::Present);
+            }
+            Err(error) => return Err(unresolved(&next, &error)),
         };
         if meta.file_type().is_symlink() {
             links += 1;
@@ -500,9 +510,7 @@ fn resolves_in_trust(path: &Path) -> Result<Entry, String> {
                     "its resolution follows more than {MAX_MANIFEST_LINKS} symbolic links"
                 ));
             }
-            let Ok(target) = std::fs::read_link(&next) else {
-                return Ok(Entry::Present);
-            };
+            let target = std::fs::read_link(&next).map_err(|error| unresolved(&next, &error))?;
             let mut parts = Vec::new();
             for component in target.components() {
                 match component {
@@ -520,7 +528,7 @@ fn resolves_in_trust(path: &Path) -> Result<Entry, String> {
             }
             if left.is_empty() {
                 // A link to "/" or "": the directory reached decides.
-                return Ok(judged(&at));
+                return judged(&at);
             }
             continue;
         }
@@ -537,7 +545,7 @@ fn resolves_in_trust(path: &Path) -> Result<Entry, String> {
         }
         at = next;
     }
-    Ok(judged(&at))
+    judged(&at)
 }
 
 /// Off Unix, where `una` reads no mode, a link is present and read as its target.
@@ -547,13 +555,23 @@ fn resolves_in_trust(_: &Path) -> Result<Entry, String> {
 }
 
 /// The entry for a resolution that ends at the directory `at`: foreign when another user
-/// can write it, else present (its read refuses a directory).
+/// can write it, else present (its read refuses a directory); an error when it cannot be told.
 #[cfg(unix)]
-fn judged(at: &Path) -> Entry {
+fn judged(at: &Path) -> Result<Entry, String> {
     match std::fs::symlink_metadata(at) {
-        Ok(meta) if writable_by_others(&meta) => Entry::Foreign,
-        _ => Entry::Present,
+        Ok(meta) if writable_by_others(&meta) => Ok(Entry::Foreign),
+        Ok(_) => Ok(Entry::Present),
+        Err(error) => Err(unresolved(at, &error)),
     }
+}
+
+/// Why the resolution of a manifest that is a link stopped at `at`.
+#[cfg(unix)]
+fn unresolved(at: &Path, error: &std::io::Error) -> String {
+    format!(
+        "its resolution as a symbolic link cannot be checked at {}: {error}",
+        at.display()
+    )
 }
 
 /// Whether the search for an enclosing manifest looks into the directory of `meta`: one that
@@ -1313,14 +1331,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let trusted = dir
-            .ancestors()
-            .all(|at| searched(&std::fs::symlink_metadata(at).unwrap()));
-        assert!(
-            trusted,
-            "a directory above {} can be written by its group or all users",
-            dir.display()
-        );
+        use std::os::unix::fs::MetadataExt;
+        let open = dir.ancestors().find_map(|at| {
+            let meta = std::fs::symlink_metadata(at).unwrap();
+            (!searched(&meta)).then(|| (at.to_path_buf(), meta.mode() & 0o7777))
+        });
+        if let Some((at, mode)) = open {
+            panic!(
+                "{} (mode {mode:o}), above the fixture {}, can be written by its group or all \
+                 users, so no link below it can be trusted; put CARGO_TARGET_DIR under a \
+                 directory that only its owner writes",
+                at.display(),
+                dir.display()
+            );
+        }
         dir
     }
 
@@ -1439,6 +1463,59 @@ mod tests {
         let error = entry(&ita);
         assert!(error.is_err(), "{error:?}");
         assert!(enclosing_edition(&loose).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A resolution longer than this walk can join (macOS's 1,024 bytes), reached through
+    /// relative links that the kernel follows component by component, is never taken for a
+    /// manifest (review 2 of #2446, M2): `pkg/ita.una -> ../mine/D/D/D/D/hop -> D/D/shared/
+    /// ita.una`, with names of 200 characters and `shared` of mode 0775, holds an edition-0.4
+    /// manifest the kernel reads; the search refuses it, or on a platform whose paths are
+    /// longer finds it foreign, and never gives its edition.
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_link_past_the_path_length_is_never_trusted() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let mode = |path: &Path, mode: u32| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let dir = owner_only_fixture("long");
+        let d = "d".repeat(200);
+        std::fs::create_dir_all(dir.join("pkg/src")).unwrap();
+        std::fs::create_dir_all(dir.join(format!("mine/{d}/{d}/{d}"))).unwrap();
+        // The deep part is made at a short path, `t` (the fourth `D`), then moved into place,
+        // since a path this long cannot be named whole.
+        let shared = dir.join(format!("t/{d}/{d}/shared"));
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(
+            shared.join("ita.una"),
+            "ita a\n  version 0.1.0\n  edition 0.4\n",
+        )
+        .unwrap();
+        mode(&shared.join("ita.una"), 0o644);
+        mode(&shared, 0o775);
+        symlink(format!("{d}/{d}/shared/ita.una"), dir.join("t/hop")).unwrap();
+        let deep = dir.join(format!("mine/{d}/{d}/{d}/{d}"));
+        std::fs::rename(dir.join("t"), &deep).unwrap();
+        let ita = dir.join("pkg/ita.una");
+        symlink(format!("../mine/{d}/{d}/{d}/{d}/hop"), &ita).unwrap();
+        let loose = dir.join("pkg/src/x.una");
+        std::fs::write(&loose, "module x\n").unwrap();
+        assert!(
+            std::fs::read_to_string(&ita).is_ok_and(|t| t.contains("edition 0.4")),
+            "the kernel does not reach the manifest"
+        );
+        let found = entry(&ita);
+        assert!(
+            matches!(found, Err(_) | Ok(Entry::Foreign)),
+            "a manifest in a 0775 directory, past the path length, was trusted: {found:?}"
+        );
+        let edition = enclosing_edition(&loose);
+        assert!(
+            !matches!(edition, Ok(Some(_))),
+            "a manifest in a 0775 directory gave its edition: {edition:?}"
+        );
+        std::fs::rename(&deep, dir.join("t")).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
