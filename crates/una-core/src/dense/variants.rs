@@ -5,7 +5,7 @@
 //! - [`baseline`]: no feature beyond the target's baseline, with [`super::fma::baseline`]:
 //!   the `fmadd` instruction on AArch64, whose baseline has it, and the exact emulation of
 //!   [`super::fma::emulated`] on x86-64 without FMA3.
-//! - [`x86_64_v3`] and [`x86_64_v4`], on x86-64 only: the same source under
+//! - `x86_64_v3` and `x86_64_v4`, on x86-64 only: the same source under
 //!   `#[target_feature]`, whose `fma` is the processor's `vfmadd` instruction, by
 //!   `core::arch::x86_64::_mm_fmadd_sd` on a scalar lane, and never a call.
 //!
@@ -213,7 +213,7 @@ macro_rules! variant {
 
 variant!(
     /// The kernels on the target's baseline, with no feature enabled: the `fma` of
-    /// [`fma::baseline`], the `fmadd` instruction on AArch64 and the exact emulation on x86-64.
+    /// [`fma::baseline`](crate::dense::fma::baseline), the `fmadd` instruction on AArch64 and the exact emulation on x86-64.
     /// Every processor of the target runs it, and the interpreter runs it by default.
     baseline,
     BASELINE_FEATURES = [],
