@@ -480,7 +480,10 @@ pub main() -> Unit
 ";
 
 #[test]
-fn checking_a_body_takes_linear_time_in_its_locals() {
+fn checking_a_body_takes_linear_cpu_time_in_its_locals() {
+    // Each run is measured by the processor time of `una` (`cpu::cpu_output`, #2448), which
+    // other tests and processes running beside it do not change, so the test needs no exclusive
+    // slot.
     // #326: the checker resolves a local by an index from its name, and saves the taken state
     // of the locals around a branch in proportion to the taken ones, so a body of n bindings,
     // read again under `if`s, and of editable bindings updated in loops, checks in linear
@@ -516,7 +519,8 @@ fn checking_a_body_takes_linear_time_in_its_locals() {
         }
         source.push_str("  acc\n");
         std::fs::write(root.join("src/many.una"), source).unwrap();
-        let (output, seconds) = timing::timed(|| una(&["check", "--tier", "0", dir]));
+        let (output, seconds) =
+            cpu::cpu_output(&una_command(Path::new("."), &["check", "--tier", "0", dir]));
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         seconds
     };
@@ -533,6 +537,9 @@ fn checking_a_body_takes_linear_time_in_its_locals() {
 
 #[test]
 fn checking_deeply_nested_types_is_not_cubic_in_their_depth() {
+    // Each run is measured by the processor time of `una` (`cpu::cpu_output`, #2448), which
+    // other processes running beside it do not change. The name stays the one ADRs 0077 and
+    // 0080 cite, so the test keeps its exclusive slot.
     // #331: unification and resolution follow solved variables by reference instead of
     // copying their whole value at each node, where checking was cubic in d. ADR 0077 (#335)
     // shares the checker's type nodes, keeps unchanged ones, erases each labeled node once per
@@ -572,7 +579,8 @@ fn checking_deeply_nested_types_is_not_cubic_in_their_depth() {
         }
         source.push_str("  1\n");
         std::fs::write(root.join("src/deep.una"), source).unwrap();
-        let (output, seconds) = timing::timed(|| una(&["check", "--tier", "0", dir]));
+        let (output, seconds) =
+            cpu::cpu_output(&una_command(Path::new("."), &["check", "--tier", "0", dir]));
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         seconds
     };
@@ -581,7 +589,10 @@ fn checking_deeply_nested_types_is_not_cubic_in_their_depth() {
 }
 
 #[test]
-fn checking_many_generic_functions_is_linear_in_their_number() {
+fn checking_many_generic_functions_takes_linear_cpu_time_in_their_number() {
+    // Each run is measured by the processor time of `una` (`cpu::cpu_output`, #2448), which
+    // other tests and processes running beside it do not change, so the test needs no exclusive
+    // slot.
     // #375: the least fixpoint of result summaries built each component's callers from every
     // edge, checked one function by scanning every declaration, and the index looked up each
     // recorded type's declaration by a linear search; each was quadratic in the number of
@@ -589,8 +600,11 @@ fn checking_many_generic_functions_is_linear_in_their_number() {
     // and a binary search: O((n + E) log n). A chain of n generic functions, each calling the
     // previous one, is checked at two sizes; the fixed cost is measured on 50 functions, the
     // best of three, and taken out of both. 4x the functions took about 4x as long
-    // measured, and about 8.6x before the fix; the bound of 6.5x is between them. A miss is
-    // measured twice more before it fails (#341).
+    // measured, and about 8.6x before the fix; the bound of 6.5x is between them, and a
+    // quadratic check would take 16x. In processor time the growth stays about 4.1x under a
+    // load average of 60 to 130, where the wall clock read up to 8.7x (#2448); with the pass
+    // over every edge per component of before #375 put back, it read 15.2x and failed. A miss
+    // is measured again before it fails (#341).
     let root = package("many-generics", "", &[]);
     let manifest = std::fs::read_to_string(root.join("una.toml")).unwrap();
     std::fs::write(
@@ -614,7 +628,8 @@ fn checking_many_generic_functions_is_linear_in_their_number() {
             .collect();
         let source = format!("module chain\n\n{}", functions.join("\n"));
         std::fs::write(root.join("src/chain.una"), source).unwrap();
-        let (output, seconds) = timing::timed(|| una(&["check", "--tier", "0", dir]));
+        let (output, seconds) =
+            cpu::cpu_output(&una_command(Path::new("."), &["check", "--tier", "0", dir]));
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         seconds
     };
@@ -2367,7 +2382,10 @@ fn a_list_appended_through_calls_grows_in_linear_cpu_time() {
 }
 
 #[test]
-fn appends_in_nested_loops_and_tasks_grow_in_linear_time() {
+fn appends_in_nested_loops_and_tasks_grow_in_linear_cpu_time() {
+    // Each run is measured by the processor time of `una` (`cpu::cpu_output`, #2448), which
+    // other tests and processes running beside it do not change, so the test needs no exclusive
+    // slot.
     // #263: the `later` entry of an enclosing loop or `together` block counts the bindings of
     // its own body as rebound, so a list appended in an inner loop, or in a loop inside a task
     // of `together for`, is updated in place. Each tenfold step stays under 30x, against about
@@ -2400,7 +2418,10 @@ fn appends_in_nested_loops_and_tasks_grow_in_linear_time() {
                 ),
             )
             .unwrap();
-            let (output, seconds) = timing::timed(|| una(&["run", dir, "--grant", "console"]));
+            let (output, seconds) = cpu::cpu_output(&una_command(
+                Path::new("."),
+                &["run", dir, "--grant", "console"],
+            ));
             assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
             let expected = if shape == "nested" {
                 format!("{}\n", 2 * steps)
@@ -2423,7 +2444,10 @@ fn json_round_trip(steps: usize) -> String {
 }
 
 #[test]
-fn json_parses_and_writes_in_linear_time() {
+fn json_parses_and_writes_in_linear_cpu_time() {
+    // Each run is measured by the processor time of `una` (`cpu::cpu_output`, #2448), which
+    // other tests and processes running beside it do not change, so the test needs no exclusive
+    // slot.
     // ADR 0073 J6 (#238): writing is O(n) and parsing O(n) for canonical input. Each tenfold
     // step stays under 30x, against about 100x for quadratic work. A miss is measured twice
     // more before it fails (#341).
@@ -2439,7 +2463,10 @@ fn json_parses_and_writes_in_linear_time() {
     // Writes the program of `steps` items (untimed), then times its run.
     let measure = |steps: usize| {
         std::fs::write(root.join("src/grow.una"), json_round_trip(steps)).unwrap();
-        let (output, seconds) = timing::timed(|| una(&["run", dir, "--grant", "console"]));
+        let (output, seconds) = cpu::cpu_output(&una_command(
+            Path::new("."),
+            &["run", dir, "--grant", "console"],
+        ));
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         assert!(stdout(&output).ends_with(" true\n"), "{}", stdout(&output));
         seconds
