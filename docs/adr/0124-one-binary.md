@@ -793,3 +793,73 @@ No limit, filter rule or confinement step is removed by either change. The cap b
 **Cost.** O(1): one `rm -f` and one `rmdir`.
 
 **Documentation.** The Getting started guide (uninstall bullet), the release notes of 0.5.0 and the changelog already say this; `install.sh`'s own header says it. Only rule 32's "Uninstall" bullet states the opposite; this amendment replaces it.
+
+## Amendment (2026-11-29, Proposed): `x86_64-apple-darwin`, with native evidence from a hosted Intel Mac (rules 1, 22, 24, 31, #2107)
+
+- Status: Proposed. It needs the Owner's acceptance. The accepted text above this amendment stays as it is. Once accepted, this amendment governs where the two differ. It follows the Owner's decision of 2026-11-19 on issue #2104 and applies the amendment of 2026-11-27 (#2106) to Intel Macs. The design and its parts are in `docs/plan/0124-x86-64-macos-design.md`.
+- Issue: #2107.
+
+**Why.** Users ask for Una on Macs with Intel processors. The record ships macOS on arm64 only, for three reasons:
+- rule 22's Mach-O output is arm64 only;
+- rule 31 asks for native evidence on each target;
+- the project has no Intel Mac.
+
+GitHub's hosted runners `macos-15-intel` and `macos-26-intel` are Intel machines. Their virtual machines are hardware-virtualized, not emulated. GitHub retires `macos-15-intel` in Fall 2027 and with it its x86-64 support on macOS. `macos-26-intel` has no announced date. macOS 26 is the last macOS for Intel Macs.
+
+**The change.**
+
+1. **Rule 1, the build.** On macOS, Z3 and `una` for `x86_64-apple-darwin` are built on the gate machine with Apple clang as a cross compiler (`-arch x86_64`, deployment target 13.0). The Xcode version used is the one the release record names. That version MUST also be selectable on the hosted image.
+   - The `[library]` line of `supply-chain/z3.lock` for the target comes from two cold builds with equal digests on the gate machine.
+   - The hosted runner rebuilds the library natively, twice, and the result MUST have the same digest.
+   - The archive the gate machine builds MUST be byte for byte the one the runner checks.
+   - A toolchain that differs on the runner (compiler, linker or SDK version) is FAIL, never a pass.
+2. **Rule 22, the output.** "macOS, arm64" reads "macOS, arm64 and x86-64": a Mach-O executable for macOS 13 and later, which links `/usr/lib/libSystem.B.dylib` alone and is written by `una-link`. `una build` on an Intel Mac runs no system linker. Linking through the system `cc` there was considered and rejected:
+   - it would make the Command Line Tools a requirement of `una build` on Intel Macs;
+   - it would need an exception to the `toolchain-free` gate on macOS, which has none.
+   The target ships only once the internal linker writes x86-64.
+3. **Rule 24, the relocations.** A third list is added. **Mach-O x86-64:** `X86_64_RELOC_UNSIGNED`, `SIGNED`, `SIGNED_1`, `SIGNED_2`, `SIGNED_4`, `BRANCH`, `GOT_LOAD`, `GOT`, `SUBTRACTOR` and `TLV`.
+   - A 64-bit `UNSIGNED` is allowed only in `__DATA` or `__DATA_CONST`, at an 8-byte-aligned place. Any other `UNSIGNED` is an error (U7015).
+   - A `SUBTRACTOR` pair is resolved at link time.
+   - `GOT_LOAD` to a local symbol is relaxed to an address computation.
+   - Calls to libSystem go through 6-byte stubs on GOT slots bound by chained fixups. There is no lazy binding.
+   - `__unwind_info` is built from the x86-64 compact encodings.
+   - The export list is the `x86_64-macos` target of the same pinned `libSystem.tbd`.
+   - The verifier (rule 34), the oracle and fuzzing (rule 33) cover the new output.
+4. **Rule 7, the sandbox.** The macOS profile is unchanged on x86-64. Probe P7 runs again natively on the Intel runner. A new allowance needs its own dated amendment.
+5. **Rule 31, "Native on each target".** It reads: "on an arm64 Mac, on an Intel Mac, which may be a GitHub-hosted runner, in a native `linux/arm64` container and on a native x86-64 Linux machine". The conditions of the amendment of 2026-11-27 apply with these differences:
+   - **The machine.** The image is `macos-26-intel` (`ImageOS` and `ImageVersion` recorded), or `macos-15-intel` while it lasts. `uname -m` is `x86_64`, `sysctl.proc_translated` is absent or 0, `hw.optional.arm64` is absent or 0, and the processor is an Intel one.
+   - **The workflow.** `.github/workflows/macos-x86-64.yml` runs at the gated commit, with the legs `z3-library`, `mac`, `limits-mac`, `archive` and `native`.
+   - **How it joins the release.** `scripts/hosted-evidence.sh` checks the evidence per platform, and the release record lists it in "Hosted x86-64 evidence".
+   - **The `macos-oldest` gate.** It adds an x86-64 leg: the corpus runs under Rosetta 2 in the gate machine's macOS 13 virtual machine. The record labels that leg emulated. It shows that the loader accepts the files and binds them on macOS 13. It is not native evidence.
+6. **Rosetta 2 on the gate machine.** It runs the target's tests every night as an early warning, and it is the stated fallback. It never stands in for the native evidence of the `limits` gate or the confinement cases: `scripts/limits.sh` keeps refusing a translated process. Every gate that runs under Rosetta is labelled "emulated (Rosetta 2)" in the record. These tests are not valid there, because Rosetta changes their time, processor time or memory:
+   - the timing oracles (`crates/una-cli/tests/timing_channels.rs`, `crates/una-crypto/tests/timing.rs`);
+   - the processor-time and wall-clock cases of the limits;
+   - the memory backstop;
+   - the start-up targets of rule 30;
+   - the handshake window's lateness cases;
+   - the release performance benchmarks.
+
+**Questions for acceptance.**
+
+1. **The oldest macOS on Intel.** Recommended: macOS 13 for both architectures, with native evidence on macOS 15 and 26 and the emulated `macos-oldest` leg on 13. The alternative is macOS 15 on Intel, which every supported Intel system would then have native evidence for.
+2. **A release without the hosted runner.** Recommended: no. A release whose hosted Intel evidence is missing ships without the Intel archive, and the next increment carries it. The alternative is that the Owner allows, per release, a Rosetta-only record that names each test it did not run.
+3. **The Xcode on the gate machine.** Recommended: install the Xcode version that `macos-26-intel` carries and build every macOS artifact with it, so that the runner can check the bytes. The alternative keeps the Command Line Tools and gives up the byte-for-byte check of the library, which is then shown reproducible only on each side.
+
+**Trust.** The trust is the same as under the amendment of 2026-11-27. GitHub's image and hypervisor are a party outside the project, named per leg in the record. Two checks keep them from being the only party:
+- the shipped archive is the one the gate machine builds, and its bytes MUST equal the runner's;
+- the library's digest is shown reproducible on both machines.
+
+What the runner shows is tested evidence on real Intel cores, not a proof. Solver `unknown` stays an error.
+
+**The end of the target.** When no hosted Intel image remains and the project has no Intel Mac, rule 31 can no longer be met. `x86_64-apple-darwin` then leaves `scripts/release-targets.txt`, and the installer says so. Rosetta does not extend the target: Apple keeps general Rosetta 2 only through macOS 27.
+
+**What does not change.**
+- The arm64 target, its library digest and its gates.
+- No foreign code enters a Una program.
+- `una build` runs no external program on macOS.
+- The FMA rules of ADR 0120 and their x86-64 allowlist (amendment of 2026-11-27) apply to Mach-O x86-64 as to ELF.
+
+**Cost.**
+- Linking is O(n) in the inputs' size, as on arm64.
+- The hosted legs take hours of runner time per gated commit, outside the gate machine.
+- The gate machine adds one cross build of Z3 and of `una`, an O(n) digest check, and the nightly Rosetta run.
