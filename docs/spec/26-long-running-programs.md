@@ -111,6 +111,7 @@ A program that runs until it is told to stop, such as a game loop, a server or a
 2. **Meaning.** At the start of each iteration, `c` is evaluated with the current values of the bindings, and when it holds the loop ends. `c` is a `Bool` (U2001). `stop` and `skip` work in the body as in every `for` (§3).
 3. **The measure.** `m` is an expression of an integer type (`Int`, a fixed-width type or a measured type), in the refinement language (U2014 otherwise), over the bindings in scope; another type is U2001. It is never evaluated: it exists for the verifier.
 4. **Verification** (ADR 0116 V1, V3). The loop carries the obligations `decreases_bound` and `decreases_step` of `spec/12 §3`, under the loop's invariant: the bindings the body updates are fresh at their declared types, and the facts of the enclosing context are kept (`spec/17 §5` rule 3).
+   - `c` is code that runs, not a clause (`spec/18 §2` rule 4): it carries the operation obligations of code (`spec/12 §3`: `overflow`, `division`, `precondition` and the others), at the start of an iteration, under the same invariant. (2026-11-29, #2460.)
    - When `c` is in the refinement language, `not c` is a hypothesis in the body.
    - `decreases_bound`: where the loop continues, `m >= 0`.
    - `decreases_step`: at the end of the body and at each `skip`, `m` is less than at the start of the iteration. A path that ends at `stop` carries neither obligation.
