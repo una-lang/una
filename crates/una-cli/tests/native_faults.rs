@@ -1,0 +1,343 @@
+//! Canaries of the operations that both engines fault on at a value their obligation or
+//! precondition excludes (#2461, lane S): a narrowing conversion out of range, `div` and `mod`
+//! by zero on `Int` and on a fixed-width type, a `Decimal` divided by zero, a fixed-width shift
+//! outside the width, and `rescale_exact` dropping a nonzero digit.
+//!
+//! A verified program never reaches one, so each canary is built only for this test: `una run`
+//! and `una build` of the test build of `una` take a stand-in solver child (the test hooks,
+//! `UNA_SOLVER_STAND_IN`, ADR 0124) that answers `unsat` to every query, so every obligation
+//! counts as proven, as a wrong proof would make it (#2460 showed one can reach native code).
+//! The interpreter and the executable of `una build` (Cranelift, without `--release`) must then
+//! give the same output, the same U8001 with the interpreter's message, and exit code 3, and
+//! nothing after the operation runs. Each canary has a twin inside its range that runs on, so
+//! a test that faults too eagerly fails as well. Accepted ADR 0112: division checks stay in every
+//! build.
+#![cfg(unix)]
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
+
+#[path = "common/native_build.rs"]
+mod native_build;
+#[path = "common/stand_in.rs"]
+mod stand_in;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use native_build::{hooked_una, root, runtime};
+
+/// The stand-in solver child that proves everything: it writes the handshake it is given,
+/// reads the query and answers `unsat`.
+fn lying_solver() -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-faults-solver");
+    std::fs::create_dir_all(&bin).unwrap();
+    let solver = bin.join("z3");
+    if !solver.exists() {
+        // Written under another name and renamed into place, so that no process can execute
+        // the file while it is still open for writing ("text file busy", #286).
+        let staged = bin.join(format!("z3.staged-{}", std::process::id()));
+        std::fs::write(
+            &staged,
+            "#!/bin/sh\necho \"$1\"\ncat > /dev/null\necho unsat\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&staged, &solver).unwrap();
+    }
+    solver
+}
+
+/// A package of edition 0.5 named `name` whose module `m` is `module`, run with `console`.
+fn package(name: &str, module: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("native-faults")
+        .join(format!("{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("ita.una"),
+        format!(
+            "ita {}\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry m\n  grants\n    console\n",
+            name.replace('-', "_")
+        ),
+    )
+    .unwrap();
+    std::fs::copy(
+        root().join("tests/conformance/runtime/decimal_run/ita.lock"),
+        dir.join("ita.lock"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/m.una"), module).unwrap();
+    dir
+}
+
+/// The runtime library beside the test build of `una`, which [`runtime`] builds.
+fn runtime_library() -> PathBuf {
+    Path::new(env!("CARGO_BIN_EXE_una"))
+        .parent()
+        .unwrap()
+        .join("libuna_rt.a")
+}
+
+/// `una ARGS` in `dir` with the lying solver and an empty proof cache, run again while the
+/// stand-in misses its handshake window on a loaded machine (#1573).
+fn una_lying(dir: &Path, args: &[&str]) -> Output {
+    let solver = lying_solver();
+    let mut late = 0;
+    loop {
+        let _ = std::fs::remove_dir_all(dir.join(".una"));
+        let output = Command::new(hooked_una())
+            .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+            .env_remove("UNA_PROOF_KEY")
+            .env("UNA_SOLVER_STAND_IN", &solver)
+            // The held `una` lies outside the target directory, so the runtime that `runtime`
+            // built beside `CARGO_BIN_EXE_una` is named.
+            .env("UNA_RT_LIB", runtime_library())
+            .env("NO_COLOR", "1")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if stderr.contains(stand_in::LATE) && late + 1 < stand_in::ATTEMPTS {
+            late += 1;
+            continue;
+        }
+        return output;
+    }
+}
+
+/// Runs `module` in the interpreter and as an executable of `una build`: both print `before`
+/// and the lines of `printed`, then, with `message`, stop with U8001 and exit code 3, and
+/// print nothing more; with no `message`, both complete with exit code 0.
+fn agree(name: &str, module: &str, printed: &str, message: Option<&str>) {
+    runtime();
+    let dir = package(name, module);
+    let run = una_lying(&dir, &["run", "."]);
+    let exe = dir.join("canary");
+    let built = una_lying(&dir, &["build", ".", "--out", exe.to_str().unwrap()]);
+    assert!(
+        built.status.success(),
+        "{name}: una build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let native = Command::new(&exe).current_dir(&dir).output().unwrap();
+    let expected = format!("before\n{printed}");
+    for (engine, output) in [("interpreter", &run), ("native", &native)] {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(stdout, expected, "{name}, {engine}: {stderr}");
+        match message {
+            Some(message) => {
+                assert_eq!(output.status.code(), Some(3), "{name}, {engine}: {stderr}");
+                assert!(stderr.contains("U8001"), "{name}, {engine}: {stderr}");
+                assert!(
+                    stderr.contains(&format!("evaluation stopped: {message}")),
+                    "{name}, {engine}: {stderr}"
+                );
+            }
+            None => assert_eq!(output.status.code(), Some(0), "{name}, {engine}: {stderr}"),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A module whose `main` prints `before`, then each of `lines`, `@console.print` arguments, in
+/// turn, with `helpers` above it.
+fn module(helpers: &str, lines: &[&str]) -> String {
+    let mut text = format!(
+        "module m\n\n{helpers}\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"before\")\n"
+    );
+    for line in lines {
+        text.push_str(&format!("  @console.print({line})\n"));
+    }
+    text
+}
+
+const NARROW: &str = "narrow(x: Int) -> U8 = x.to_u8()\n\nwide(x: Int) -> I64 = x.to_i64()\n\nunsigned(x: Int) -> U64 = x.to_u64()\n";
+
+#[test]
+fn a_narrowing_conversion_out_of_range_faults_in_both_engines() {
+    let fault = "`to_u8` of a value outside `U8`, which an `overflow` obligation excludes";
+    agree(
+        "narrow-over",
+        &module(NARROW, &["\"{narrow(255)}\"", "\"{narrow(256)}\""]),
+        "255\n",
+        Some(fault),
+    );
+    agree(
+        "narrow-under",
+        &module(NARROW, &["\"{narrow(-1)}\""]),
+        "",
+        Some(fault),
+    );
+    // `I64` and `U64` pass the small integers: a big integer inside them converts, one outside
+    // faults, on the runtime's path.
+    agree(
+        "wide-inside",
+        &module(
+            NARROW,
+            &[
+                "\"{wide(9223372036854775807)}\"",
+                "\"{wide(-9223372036854775808)}\"",
+                "\"{unsigned(18446744073709551615)}\"",
+            ],
+        ),
+        "9223372036854775807\n-9223372036854775808\n18446744073709551615\n",
+        None,
+    );
+    agree(
+        "wide-over",
+        &module(NARROW, &["\"{wide(9223372036854775808)}\""]),
+        "",
+        Some("`to_i64` of a value outside `I64`, which an `overflow` obligation excludes"),
+    );
+    agree(
+        "unsigned-under",
+        &module(NARROW, &["\"{unsigned(-1)}\""]),
+        "",
+        Some("`to_u64` of a value outside `U64`, which an `overflow` obligation excludes"),
+    );
+    agree(
+        "unsigned-big-over",
+        &module(NARROW, &["\"{unsigned(18446744073709551616)}\""]),
+        "",
+        Some("`to_u64` of a value outside `U64`, which an `overflow` obligation excludes"),
+    );
+}
+
+const DIVIDE: &str = "quotient(x: Int, y: Int) -> Int = x / y\n\nleft(x: Int, y: Int) -> Int = x mod y\n\nnarrow_quotient(x: U32, y: U32) -> U32 = x / y\n\nnarrow_left(x: I8, y: I8) -> I8 = x mod y\n";
+
+#[test]
+fn div_and_mod_by_zero_fault_in_both_engines() {
+    let div = "`div` by zero, which a proof obligation excludes once tier 1 verifies it";
+    let rem = "`mod` by zero, which a proof obligation excludes once tier 1 verifies it";
+    agree(
+        "int-div",
+        &module(
+            DIVIDE,
+            &["\"{quotient(-7, y: 2)}\"", "\"{quotient(7, y: 0)}\""],
+        ),
+        "-4\n",
+        Some(div),
+    );
+    agree(
+        "int-mod",
+        &module(DIVIDE, &["\"{left(-7, y: 2)}\"", "\"{left(7, y: 0)}\""]),
+        "1\n",
+        Some(rem),
+    );
+    // A big dividend takes the runtime's path; the divisor is still tested first.
+    agree(
+        "big-div",
+        &module(DIVIDE, &["\"{quotient(100000000000000000000000, y: 0)}\""]),
+        "",
+        Some(div),
+    );
+    agree(
+        "fixed-div",
+        &module(
+            DIVIDE,
+            &[
+                "\"{narrow_quotient(4000000000, y: 3)}\"",
+                "\"{narrow_quotient(4000000000, y: 0)}\"",
+            ],
+        ),
+        "1333333333\n",
+        Some(div),
+    );
+    agree(
+        "fixed-mod",
+        &module(
+            DIVIDE,
+            &["\"{narrow_left(-7, y: 3)}\"", "\"{narrow_left(5, y: 0)}\""],
+        ),
+        "2\n",
+        Some(rem),
+    );
+}
+
+#[test]
+fn a_division_by_zero_in_a_task_stops_the_run_in_both_engines() {
+    // In native code the fault stops its task, and the block ends the run with the abort, as
+    // at any other abort of a task; nothing after the block runs.
+    let module = format!(
+        "module m\n\n{DIVIDE}\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"before\")\n  together\n    const a = quotient(8, y: 2)\n    const b = quotient(7, y: 0)\n  @console.print(\"{{a}} {{b}}\")\n"
+    );
+    agree(
+        "int-div-task",
+        &module,
+        "",
+        Some("`div` by zero, which a proof obligation excludes once tier 1 verifies it"),
+    );
+}
+
+const DECIMAL: &str = "share(x: Decimal[2], y: Decimal[2]) -> Decimal[2] = x.divide(by: y, scale: 2, rounding: TowardZero)\n\nleft(x: Decimal[2], y: Decimal[2]) -> Decimal[2] = x.remainder(by: y, scale: 0)\n";
+
+#[test]
+fn a_decimal_divided_by_zero_faults_in_both_engines() {
+    let fault = "a decimal divided by zero, which its `division` obligation excludes";
+    agree(
+        "decimal-divide",
+        &module(
+            DECIMAL,
+            &["\"{share(19.99, y: 3.00)}\"", "\"{share(19.99, y: 0.00)}\""],
+        ),
+        "6.66\n",
+        Some(fault),
+    );
+    agree(
+        "decimal-remainder",
+        &module(
+            DECIMAL,
+            &["\"{left(19.99, y: 3.00)}\"", "\"{left(19.99, y: 0.00)}\""],
+        ),
+        "1.99\n",
+        Some(fault),
+    );
+}
+
+const SHIFT: &str = "right(x: U8, n: Int) -> U8 = x.shift_right(by: n)\n\nleft(x: I32, n: Int) -> I32 = x.wrapping_shift_left(by: n)\n";
+
+#[test]
+fn a_shift_outside_the_width_faults_in_both_engines() {
+    agree(
+        "shift-right-width",
+        &module(SHIFT, &["\"{right(200, n: 7)}\"", "\"{right(200, n: 8)}\""]),
+        "1\n",
+        Some("`shift_right` by 8, outside `0` to `7`, which a precondition excludes"),
+    );
+    agree(
+        "shift-left-negative",
+        &module(SHIFT, &["\"{left(3, n: 0)}\"", "\"{left(3, n: -1)}\""]),
+        "3\n",
+        Some("`wrapping_shift_left` by -1, outside `0` to `31`, which a precondition excludes"),
+    );
+    // An amount past the small integers, a big integer, faults as well.
+    agree(
+        "shift-left-big",
+        &module(
+            SHIFT,
+            &[
+                "\"{left(1, n: 31)}\"",
+                "\"{left(3, n: 100000000000000000000000)}\"",
+            ],
+        ),
+        "-2147483648\n",
+        Some(
+            "`wrapping_shift_left` by 100000000000000000000000, outside `0` to `31`, which a precondition excludes",
+        ),
+    );
+}
+
+const RESCALE: &str = "tenths(x: Decimal[2]) -> Decimal[1] = x.rescale_exact(scale: 1)\n";
+
+#[test]
+fn rescale_exact_dropping_a_nonzero_digit_faults_in_both_engines() {
+    agree(
+        "rescale-exact",
+        &module(RESCALE, &["\"{tenths(1.20)}\"", "\"{tenths(1.25)}\""]),
+        "1.2\n",
+        Some("`rescale_exact` dropped a nonzero digit, which its precondition excludes"),
+    );
+}

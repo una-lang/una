@@ -27,8 +27,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
-use una_core::Text;
 use una_core::bigint::{BigInt, Sign};
+use una_core::{Fault, Text};
 
 use crate::ffi::Code;
 
@@ -793,22 +793,66 @@ fn div_euclid(a: &BigInt, b: &BigInt) -> (BigInt, BigInt) {
     }
 }
 
-/// Euclidean `a / b`. A zero divisor, which a proof obligation excludes, gives 0.
+/// Euclidean `a / b`. The generated code tests the divisor first and aborts at its site
+/// (`fault_at`); a zero divisor that reaches here anyway, which a proof obligation excludes,
+/// aborts the run with the interpreter's fault (#2461), and gives 0 to a task that stops.
 pub fn div(a: i64, b: i64) -> i64 {
     let divisor = int_value(b);
     if divisor.sign() == Sign::NoSign {
-        return int_word(&BigInt::default());
+        return fault_at(NO_SITE_WORD, Fault::Div);
     }
     int_word(&div_euclid(&int_value(a), &divisor).0)
 }
 
-/// Euclidean `a mod b`. A zero divisor, which a proof obligation excludes, gives 0.
+/// Euclidean `a mod b`; a zero divisor aborts as in [`div`].
 pub fn rem(a: i64, b: i64) -> i64 {
     let divisor = int_value(b);
     if divisor.sign() == Sign::NoSign {
-        return int_word(&BigInt::default());
+        return fault_at(NO_SITE_WORD, Fault::Mod);
     }
     int_word(&div_euclid(&int_value(a), &divisor).1)
+}
+
+/// The site word of an abort with no call site, `runtime::NO_SITE`.
+const NO_SITE_WORD: i64 = -1;
+
+/// Aborts the run, or the task, at the call `site` with U8001 and the interpreter's message of
+/// `fault` (#2461): an operation at a value its obligation or precondition excludes, which a
+/// verified program never reaches. Returns 0, the value the caller drops.
+pub(crate) fn fault_at(site: i64, fault: Fault) -> i64 {
+    fault_message(site, fault, &BigInt::default())
+}
+
+fn fault_message(site: i64, fault: Fault, amount: &BigInt) -> i64 {
+    precondition_outside(
+        site,
+        &format!("evaluation stopped: {}", fault.message(amount)),
+    )
+}
+
+/// `una_rt_fault`: the fault of the words `kind` and `detail` (`Fault::code`) at the call
+/// `site`, which the generated code calls when its test of an operand fails (#2461); `amount`
+/// is the shift amount of a shift, an `Int` word. Words that name no fault are an internal
+/// error, which aborts with U8001 too. Returns 0; the generated code then stops the task.
+pub fn fault_word(site: i64, kind: i64, detail: i64, amount: i64) -> i64 {
+    match Fault::from_code(kind, detail) {
+        Some(fault @ Fault::Shift(..)) => fault_message(site, fault, &int_value(amount)),
+        Some(fault) => fault_at(site, fault),
+        None => precondition_outside(
+            site,
+            "evaluation stopped: internal error: a fault that names no operation",
+        ),
+    }
+}
+
+/// `una_rt_int_fits`: whether the `Int` word `a` lies in the range of the fixed-width type at
+/// position `int` of `IntType::ALL`, as a `Bool` word; the slow path of a conversion's range
+/// test for a word that is not a small integer (#2461). An unknown type fits nothing.
+pub fn int_fits(a: i64, int: i64) -> i64 {
+    let int = usize::try_from(int)
+        .ok()
+        .and_then(|i| una_core::IntType::ALL.get(i).copied());
+    bool_word(int.is_some_and(|int| crate::generic::in_range(a, int)))
 }
 
 /// The order of two integers: -1, 0 or 1.
@@ -3415,7 +3459,9 @@ pub fn or_else(o: i64, default: i64) -> i64 {
 
 /// Method `op` of the fixed-width type `int`, both by their positions in `FixedOp::ALL` and
 /// `IntType::ALL`, on `a` with the argument `b` (`spec/18 §5`), as the interpreter computes it.
-/// A shift outside the width, which a precondition excludes, gives 0.
+/// The generated code tests a shift's amount first and aborts at its site; a shift outside the
+/// width that reaches here anyway, which a precondition excludes, aborts the run with the
+/// interpreter's fault (#2461), and gives 0 to a task that stops.
 pub fn fixed(op: i64, int: i64, a: i64, b: i64) -> i64 {
     let op = usize::try_from(op)
         .ok()
@@ -3426,8 +3472,11 @@ pub fn fixed(op: i64, int: i64, a: i64, b: i64) -> i64 {
     let (Some(op), Some(int)) = (op, int) else {
         return int_word(&BigInt::default());
     };
-    let result = una_interp::fixed_method(op, int, &int_value(a), &int_value(b));
-    int_word(&result.unwrap_or_default())
+    let amount = int_value(b);
+    match una_interp::fixed_method(op, int, &int_value(a), &amount) {
+        Some(result) => int_word(&result),
+        None => fault_message(NO_SITE_WORD, Fault::Shift(op, int), &amount),
+    }
 }
 
 /// The length of a list, as an `Int` word.

@@ -4190,12 +4190,16 @@ impl<'p> Lowerer<'_, 'p, '_> {
         }
         match prim {
             // A conversion keeps the value: a narrowing one carries an `overflow` obligation that
-            // proves it fits (`spec/18 §4`).
-            Prim::Convert(_) => {
+            // proves it fits (`spec/18 §4`), and its range is tested all the same, as the
+            // interpreter tests it (#2461).
+            Prim::Convert(target) => {
                 let (a, kind) = operand(first)?;
                 // `to_int()` on a type parameter needs its type descriptor (`spec/20 §7`).
                 if kind == Kind::Any {
                     return Err(unsupported("`to_int()` on a type parameter (spec/20 §7)"));
+                }
+                if let Some(int) = target {
+                    self.convert_test(a, int, span)?;
                 }
                 self.retain(a, kind);
                 Ok(a)
@@ -4246,15 +4250,28 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     op,
                     una_core::DecimalOp::ToText(_) | una_core::DecimalOp::ToJson(_)
                 );
+                // `rescale_exact`, which takes one operand, aborts at its site when it would drop
+                // a nonzero digit, which its precondition excludes (#2461): the second word is
+                // that site, and a task stopped by it stops after the call.
+                let rescales = matches!(op, una_core::DecimalOp::RescaleExact(..));
+                // A zero divisor, which the `division` obligation excludes, aborts as in the
+                // interpreter (#2461): a decimal is zero when its coefficient is.
+                if matches!(
+                    op,
+                    una_core::DecimalOp::Divide(..) | una_core::DecimalOp::Remainder(..)
+                ) {
+                    let divisor = operand(second)?.0;
+                    self.fault_on_zero(divisor, una_core::Fault::DecimalByZero, span);
+                }
                 for i in 0..3 {
                     words.push(match args.get(i) {
                         Some((word, _)) => *word,
-                        None if writes && i == 1 => self.site(span),
+                        None if (writes || rescales) && i == 1 => self.site(span),
                         None => self.builder.ins().iconst(types::I64, 1),
                     });
                 }
                 let value = self.call("una_rt_decimal", &words)?;
-                if writes {
+                if writes || rescales {
                     return self.stopped_after(value);
                 }
                 Ok(value)
@@ -4289,6 +4306,12 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     Some((b, _)) => b,
                     None => self.builder.ins().iconst(types::I64, 1),
                 };
+                // A shift by an amount outside the width, which a precondition excludes, aborts
+                // as in the interpreter (#2461).
+                if op.shift() {
+                    let inside = self.small_in(b, 0, i128::from(int.bits()) - 1);
+                    self.fault_unless(inside, una_core::Fault::Shift(op, int), Some(b), span);
+                }
                 let op = una_core::FixedOp::ALL
                     .iter()
                     .position(|x| *x == op)
@@ -4310,12 +4333,16 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 }
                 self.arithmetic(prim, a, b)
             }
+            // A zero divisor, which the `division` obligation excludes, aborts as in the
+            // interpreter: the zero-divisor test stays in every build (ADR 0112, #2461).
             Prim::Div => {
                 let (a, b) = (operand(first)?.0, operand(second)?.0);
+                self.fault_on_zero(b, una_core::Fault::Div, span);
                 self.call("una_rt_int_div", &[a, b])
             }
             Prim::Mod => {
                 let (a, b) = (operand(first)?.0, operand(second)?.0);
+                self.fault_on_zero(b, una_core::Fault::Mod, span);
                 self.call("una_rt_int_mod", &[a, b])
             }
             Prim::Neg => {
@@ -4447,6 +4474,77 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 }
             }
         }
+    }
+
+    /// Whether the word `a` is a small integer of `[least, greatest]` ([`small_in_word`]).
+    fn small_in(&mut self, a: Value, least: i128, greatest: i128) -> Value {
+        small_in_word(&mut self.builder, a, least, greatest)
+    }
+
+    /// Continues when `ok` is not 0; otherwise aborts the run, or stops the task, at `span` with
+    /// U8001 and the interpreter's message of `fault` (`una_rt_fault`, #2461), on a cold path.
+    /// `amount` is a shift's amount word, for the message. One branch on the path taken.
+    fn fault_unless(
+        &mut self,
+        ok: Value,
+        fault: una_core::Fault,
+        amount: Option<Value>,
+        span: Span,
+    ) {
+        let failing = self.builder.create_block();
+        let next = self.builder.create_block();
+        self.builder.ins().brif(ok, next, &[], failing, &[]);
+        self.builder.switch_to_block(failing);
+        self.builder.set_cold_block(failing);
+        let site = self.site(span);
+        let (kind, detail) = fault.code();
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let detail = self.builder.ins().iconst(types::I64, detail);
+        let amount = match amount {
+            Some(amount) => amount,
+            None => self.builder.ins().iconst(types::I64, 0),
+        };
+        self.runtime("una_rt_fault", &[site, kind, detail, amount]);
+        self.builder.ins().jump(self.stop, &[]);
+        self.builder.switch_to_block(next);
+    }
+
+    /// Aborts with `fault` at `span` when the integer word `b` is zero, the tagged word 1 (a
+    /// zero is always tagged): one comparison and one branch (#2461).
+    fn fault_on_zero(&mut self, b: Value, fault: una_core::Fault, span: Span) {
+        let nonzero = nonzero_word(&mut self.builder, b);
+        self.fault_unless(nonzero, fault, None, span);
+    }
+
+    /// Aborts at `span` unless the integer word `a` lies in the range of `int`, the test of a
+    /// conversion to it (`spec/18 §4`, #2461): inline for a small integer; a type whose range
+    /// passes the tagged range (`I64`, `U64`) asks the runtime about any other word
+    /// (`una_rt_int_fits`), since a big integer may lie in it. O(1) on the inline path.
+    fn convert_test(
+        &mut self,
+        a: Value,
+        int: una_core::IntType,
+        span: Span,
+    ) -> Result<(), CodegenError> {
+        let fault = una_core::Fault::Convert(int);
+        let small = self.small_in(a, int.least(), int.greatest());
+        let tagged = TAGGED.0 <= int.least() && int.greatest() <= TAGGED.1;
+        if tagged {
+            self.fault_unless(small, fault, None, span);
+            return Ok(());
+        }
+        let slow = self.builder.create_block();
+        let next = self.builder.create_block();
+        self.builder.ins().brif(small, next, &[], slow, &[]);
+        self.builder.switch_to_block(slow);
+        self.builder.set_cold_block(slow);
+        let (_, index) = fault.code();
+        let index = self.builder.ins().iconst(types::I64, index);
+        let fits = self.call("una_rt_int_fits", &[a, index])?;
+        self.fault_unless(fits, fault, None, span);
+        self.builder.ins().jump(next, &[]);
+        self.builder.switch_to_block(next);
+        Ok(())
     }
 
     /// `a op b` over tagged words whose result is proven to fit one: plain machine arithmetic,
@@ -4692,6 +4790,44 @@ fn unchecked_word(builder: &mut FunctionBuilder<'_>, prim: Prim, a: Value, b: Va
     builder.ins().bor_imm_s(word, 1)
 }
 
+/// The least and the greatest integer of a tagged word, `2v + 1` in 64 bits.
+const TAGGED: (i128, i128) = (-(1_i128 << 62), (1_i128 << 62) - 1);
+
+/// Whether the word `a` is a small integer, a tagged word, of `[least, greatest]` clamped to
+/// the tagged range, as a word, 1 or 0 (#2461): one tag test and one unsigned comparison of `a`
+/// less the least word, O(1) with no branch. A handle, an even word other than 0, and the
+/// word 0 are never inside: a big integer, outside the tagged range, is not a small one.
+fn small_in_word(
+    builder: &mut FunctionBuilder<'_>,
+    a: Value,
+    least: i128,
+    greatest: i128,
+) -> Value {
+    let least = least.max(TAGGED.0);
+    let greatest = greatest.min(TAGGED.1);
+    // Both words lie in `[-2^63 + 1, 2^63 - 1]`, so each fits an `i64` and their difference a
+    // `u64`; an empty range tests nothing in, by a comparison with a word no offset is below.
+    let low = 2 * least + 1;
+    let high = 2 * greatest + 1;
+    if high < low {
+        return builder.ins().iconst(types::I64, 0);
+    }
+    let tag = builder.ins().band_imm_s(a, 1);
+    let offset = builder.ins().iadd_imm_s(a, (-low) as i64);
+    let width = (high - low) as u64 as i64;
+    let within = builder
+        .ins()
+        .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, offset, width);
+    let within = builder.ins().uextend(types::I64, within);
+    builder.ins().band(tag, within)
+}
+
+/// Whether the integer word `b` is not zero, as a flag: a zero is always the tagged word 1 (the
+/// canonical representation), so one comparison (#2461).
+fn nonzero_word(builder: &mut FunctionBuilder<'_>, b: Value) -> Value {
+    builder.ins().icmp_imm_s(IntCC::NotEqual, b, 1)
+}
+
 #[cfg(test)]
 mod tests {
     use una_core::IntType;
@@ -4775,6 +4911,171 @@ mod tests {
     }
 
     const PRIMS: [Prim; 3] = [Prim::Add, Prim::Sub, Prim::Mul];
+
+    /// The function of no parameter, or with `param` of one word, that returns the word `body`
+    /// builds from its argument (a constant word without `param`); with `optimized`, after the
+    /// mid-end of `una build` (opt level `speed`), which folds constants.
+    fn word_function(
+        param: Option<i64>,
+        optimized: bool,
+        body: impl FnOnce(&mut FunctionBuilder<'_>, Value) -> Value,
+    ) -> cranelift_codegen::ir::Function {
+        use cranelift_codegen::Context;
+        use cranelift_codegen::control::ControlPlane;
+        use cranelift_codegen::ir::{Function, Signature, UserFuncName};
+        use cranelift_frontend::FunctionBuilderContext;
+
+        let isa = crate::isa().unwrap();
+        let mut signature = Signature::new(isa.default_call_conv());
+        if param.is_none() {
+            signature.params.push(AbiParam::new(types::I64));
+        }
+        signature.returns.push(AbiParam::new(types::I64));
+        let mut func = Function::with_name_signature(UserFuncName::user(0, 0), signature);
+        let mut context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut func, &mut context);
+            let block = builder.create_block();
+            builder.append_block_params_for_function_params(block);
+            builder.switch_to_block(block);
+            builder.seal_block(block);
+            let a = match param {
+                Some(word) => builder.ins().iconst(types::I64, word),
+                None => builder.block_params(block)[0],
+            };
+            let result = body(&mut builder, a);
+            let result = if builder.func.dfg.value_type(result) == types::I64 {
+                result
+            } else {
+                builder.ins().uextend(types::I64, result)
+            };
+            builder.ins().return_(&[result]);
+            builder.finalize(isa.frontend_config());
+        }
+        if !optimized {
+            return func;
+        }
+        let mut context = Context::for_function(func);
+        context
+            .optimize(isa.as_ref(), &mut ControlPlane::default())
+            .unwrap();
+        context.func
+    }
+
+    /// The word `body` gives for the constant word `a`, as the mid-end of `una build` folds it:
+    /// the 64-bit semantics of the instructions emitted, without running them.
+    fn folded(a: i64, body: impl FnOnce(&mut FunctionBuilder<'_>, Value) -> Value) -> i64 {
+        use cranelift_codegen::ir::InstructionData;
+        let func = word_function(Some(a), true, body);
+        let entry = func.layout.entry_block().unwrap();
+        let last = func.layout.last_inst(entry).unwrap();
+        let returned = func.dfg.inst_args(last)[0];
+        let defined = func.dfg.value_def(returned).unwrap_inst();
+        match func.dfg.insts[defined] {
+            InstructionData::UnaryImm { imm, .. } => imm.bits(),
+            _ => panic!("not folded to a constant:\n{}", func.display()),
+        }
+    }
+
+    /// Words around each bound of `[least, greatest]` and of the tagged range: the tagged word
+    /// of each integer near them and the even words beside it, and the extreme words.
+    fn probe_words(least: i128, greatest: i128) -> Vec<i64> {
+        let mut words = vec![
+            0,
+            1,
+            -1,
+            2,
+            -2,
+            i64::MIN,
+            i64::MAX,
+            i64::MIN + 1,
+            i64::MAX - 1,
+        ];
+        for bound in [least, greatest, TAGGED.0, TAGGED.1, 0] {
+            for delta in -2..=2 {
+                let v = bound + delta;
+                let word = 2 * v + 1;
+                for w in [word - 1, word, word + 1] {
+                    if let Ok(w) = i64::try_from(w) {
+                        words.push(w);
+                    }
+                }
+            }
+        }
+        words
+    }
+
+    #[test]
+    fn the_range_test_takes_exactly_the_small_integers_of_the_range_2461() {
+        // A conversion to each fixed-width type and the amount of a shift in each width: the
+        // test is 1 exactly for a tagged word whose integer lies in the range and in the tagged
+        // range, never for a handle (even), the word 0, or a word just outside.
+        let mut ranges: Vec<(i128, i128)> = IntType::ALL
+            .into_iter()
+            .map(|int| (int.least(), int.greatest()))
+            .collect();
+        ranges.extend(IntType::ALL.map(|int| (0, i128::from(int.bits()) - 1)));
+        for (least, greatest) in ranges {
+            for word in probe_words(least, greatest) {
+                let value = i128::from(word >> 1);
+                let expected = word & 1 == 1
+                    && least <= value
+                    && value <= greatest
+                    && TAGGED.0 <= value
+                    && value <= TAGGED.1;
+                let got = folded(word, |builder, a| {
+                    small_in_word(builder, a, least, greatest)
+                });
+                assert_eq!(
+                    got,
+                    i64::from(expected),
+                    "[{least}, {greatest}] at word {word}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_range_test_is_a_tag_test_and_one_comparison_without_a_branch_2461() {
+        // O(1) per conversion or shift: `band` of the tag, the offset, one unsigned comparison,
+        // and no branch until the one that `fault_unless` adds.
+        let lowered = word_function(None, false, |builder, a| small_in_word(builder, a, 0, 255));
+        assert_eq!(
+            instructions(&lowered),
+            [
+                "iconst.i64 1",
+                "band v0, v1",
+                "iconst.i64 -1",
+                "iadd v0, v3",
+                "iconst.i64 510",
+                "icmp ule v4, v5",
+                "uextend.i64 v6",
+                "band v2, v7",
+                "return v8",
+            ],
+            "{}",
+            lowered.display()
+        );
+    }
+
+    #[test]
+    fn the_zero_test_is_one_comparison_with_the_word_of_zero_2461() {
+        for (word, nonzero) in [(1, 0), (3, 1), (-1, 1), (i64::MAX, 1), (i64::MIN + 1, 1)] {
+            assert_eq!(folded(word, nonzero_word), nonzero, "word {word}");
+        }
+        let lowered = word_function(None, false, nonzero_word);
+        assert_eq!(
+            instructions(&lowered),
+            [
+                "iconst.i64 1",
+                "icmp ne v0, v1",
+                "uextend.i64 v2",
+                "return v3"
+            ],
+            "{}",
+            lowered.display()
+        );
+    }
 
     /// The instructions of `func`'s entry block, without comments: the right-hand side of each
     /// definition, then the `return`.
