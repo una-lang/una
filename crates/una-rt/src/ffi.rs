@@ -1799,7 +1799,11 @@ mod tests {
         let _ = std::fs::remove_file(&log);
         eprintln!("{ended} runs ended in the model; the slowest took {slowest:?}");
         assert!(failures.is_empty(), "{}", failures.join("\n"));
-        assert!(ended < 5_000, "{ended} runs ended");
+        // #2461: `una_rt_int_div` and `una_rt_int_mod` by a word whose integer is 0 (a word
+        // that is no integer reads as 0) and every `una_rt_fault` end the run with U8001, as
+        // the interpreter's fault does, where they once returned 0: about 2,000 more runs
+        // end than the 5,000 this bound allowed before.
+        assert!(ended < 8_000, "{ended} runs ended");
     }
 
     /// The meta of the count-limit scenarios: one site, which no report of them names.
