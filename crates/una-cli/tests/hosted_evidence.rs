@@ -443,12 +443,48 @@ fn the_gates_take_the_x86_64_legs_from_the_hosted_evidence_off_an_x86_64_engine(
         !workflow.contains("secrets."),
         "the workflow uses no secret"
     );
-    // #2427: a world-writable checkout ends una's search for an enclosing manifest at once, so
-    // every loose case would read as edition 0.1; the checkout is writable by its group only.
-    assert!(
-        !workflow.contains("a+rwX") && !workflow.contains("a+w") && workflow.contains("o-w"),
-        "the workflow makes the checkout writable for all"
+    // #2427, #2419: a checkout that its group or all users can write ends una's search for an
+    // enclosing manifest at once, so every loose case would read as edition 0.1; only its owner
+    // writes the checkout, and its group only `target` and `.git`. The workflow's mode changes
+    // are exactly these three lines, in this order (reviews 1 and 2 of #2446, L2 and L4): any
+    // other `chmod`, a combined line, or an ACL, umask or `-m` mode anywhere fails here.
+    let chmods: Vec<&str> = workflow
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#') && l.contains("chmod"))
+        .collect();
+    assert_eq!(
+        chmods,
+        [
+            "sudo chmod -R go-w \"$GITHUB_WORKSPACE\"",
+            "sudo chmod -R g+rwX \"$GITHUB_WORKSPACE/target\" \"$GITHUB_WORKSPACE/.git\"",
+            "sudo chmod 755 \"$GITHUB_WORKSPACE\"",
+        ],
+        "the workflow changes modes beyond the checkout's three pinned lines"
     );
+    for line in workflow
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+    {
+        for word in [
+            "setfacl",
+            "umask",
+            "chacl",
+            "install -m",
+            "mkdir -m",
+            " --mode",
+        ] {
+            assert!(
+                !line.contains(word),
+                "the workflow sets permissions outside the pinned lines: {line}"
+            );
+        }
+        assert!(
+            !line.split_whitespace().any(|w| w == "-m"),
+            "the workflow sets a mode with -m: {line}"
+        );
+    }
     for line in workflow
         .lines()
         .filter(|l| l.trim_start().starts_with("uses:"))

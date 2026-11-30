@@ -1058,7 +1058,7 @@ fn a_loose_file_below_a_manifest_that_does_not_read_is_refused() {
 }
 
 /// The search for the manifest above a loose file stops at a directory any user can write
-/// into, such as `/tmp` (#2410, #2412): a directory manifest there, which another user could
+/// into, such as `/tmp` or one its group writes (#2410, #2412, #2419): a directory manifest there, which another user could
 /// leave to fail every check below it, is never looked at, and the file has the default
 /// edition. A manifest of the user's own, below that directory, is still found.
 #[cfg(unix)]
@@ -1074,6 +1074,16 @@ fn the_search_for_a_manifest_stops_at_a_world_writable_directory() {
     let loose = shared.join("mine/x.una");
     let (code, _, err) = una(&["una", "check", loose.to_str().unwrap()]);
     assert_eq!(code, 0, "a manifest in a shared directory was read: {err}");
+    // A directory that its group can write into, such as a shared `2775` project directory,
+    // ends the search too (#2419).
+    for mode in [0o775, 0o2775] {
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(mode)).unwrap();
+        let (code, _, err) = una(&["una", "check", loose.to_str().unwrap()]);
+        assert_eq!(
+            code, 0,
+            "a manifest in a directory of mode {mode:o} was read: {err}"
+        );
+    }
     // The same directory, writable by its owner only, is searched: the manifest is refused.
     std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
     let (code, _, err) = una(&["una", "check", loose.to_str().unwrap()]);
