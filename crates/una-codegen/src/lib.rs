@@ -423,6 +423,8 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("una_rt_int_mul", 2, true),
     ("una_rt_int_div", 2, true),
     ("una_rt_int_mod", 2, true),
+    ("una_rt_fault", 4, true),
+    ("una_rt_int_fits", 2, true),
     ("una_rt_int_neg", 1, true),
     ("una_rt_int_compare", 2, true),
     ("una_rt_int_text", 2, true),

@@ -319,6 +319,8 @@ exported! {
     una_rt_int_mul => values::mul, (a, b);
     una_rt_int_div => values::div, (a, b);
     una_rt_int_mod => values::rem, (a, b);
+    una_rt_fault => values::fault_word, (site, kind, detail, amount);
+    una_rt_int_fits => values::int_fits, (a, int);
     una_rt_int_neg => values::neg, (a);
     una_rt_int_compare => values::compare, (a, b);
     una_rt_int_text => runtime::int_text, (site, a);
@@ -1310,6 +1312,64 @@ mod tests {
             assert!(stderr.contains(message), "{scenario}: {stderr}");
             assert!(!stderr.contains(MARK), "{scenario}: it returned: {stderr}");
         }
+    }
+
+    #[test]
+    fn an_operand_an_obligation_excludes_is_a_fault_never_a_value_2461() {
+        // Outside a run an abort returns 0 and counts a fault (`runtime::abort_at`); in a run,
+        // the same calls end it with U8001 (`native_faults.rs` builds the programs that reach
+        // them). Each used to return a value with no fault.
+        let w = |n: i64| values::int_word(&n.into());
+        let index = |op: una_core::FixedOp| {
+            una_core::FixedOp::ALL
+                .iter()
+                .position(|x| *x == op)
+                .unwrap() as i64
+        };
+        let u8_index = una_core::IntType::ALL
+            .iter()
+            .position(|x| *x == una_core::IntType::U8)
+            .unwrap() as i64;
+        let (rescale, rescale_scales) = una_core::DecimalOp::RescaleExact(2, 1).code();
+        let (remainder, remainder_scales) = una_core::DecimalOp::Remainder(2, 2, 0).code();
+        let before = values::faults();
+        assert_eq!(values::div(w(7), w(0)), 0);
+        assert_eq!(values::rem(w(7), w(0)), 0);
+        let shift = index(una_core::FixedOp::ShiftRight);
+        assert_eq!(values::fixed(shift, u8_index, w(200), w(8)), 0);
+        assert_eq!(
+            crate::decimal::decimal(rescale, rescale_scales, w(125), 0, 1),
+            0
+        );
+        assert_eq!(
+            crate::decimal::decimal(remainder, remainder_scales, w(1999), w(0), 1),
+            0
+        );
+        assert_eq!(values::fault_word(0, 0, 0, 0), 0);
+        // Words that name no fault are an internal error, a fault too.
+        assert_eq!(values::fault_word(0, 99, 0, 0), 0);
+        assert_eq!(values::faults(), before + 7);
+        // Inside their ranges they compute, with no fault.
+        assert_eq!(values::int_value(values::div(w(-7), w(2))), (-4).into());
+        assert_eq!(
+            values::int_value(values::fixed(shift, u8_index, w(200), w(7))),
+            1.into()
+        );
+        assert_eq!(
+            values::int_value(crate::decimal::decimal(
+                rescale,
+                rescale_scales,
+                w(120),
+                0,
+                1
+            )),
+            12.into()
+        );
+        assert_eq!(values::int_fits(w(255), u8_index), 1);
+        assert_eq!(values::int_fits(w(256), u8_index), 0);
+        assert_eq!(values::int_fits(w(-1), u8_index), 0);
+        assert_eq!(values::int_fits(w(0), 99), 0);
+        assert_eq!(values::faults(), before + 7);
     }
 
     #[test]

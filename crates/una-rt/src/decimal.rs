@@ -4,16 +4,19 @@
 //! both engines compute the same digits.
 //!
 //! Every function borrows its words and returns a word the caller owns. A word that the
-//! generated code never passes gives a result of the right shape and no fault (#766): a zero
-//! divisor, which the `division` obligation excludes, gives 0, as `una_rt_int_div` does.
+//! generated code never passes gives a result of the right shape and no fault (#766). An
+//! operand that an obligation or a precondition excludes faults as in the interpreter (#2461):
+//! the generated code tests a divisor for zero before the call and aborts at its site, a zero
+//! divisor that reaches here anyway aborts with no site, and `rescale_exact` takes its site as
+//! its second word and aborts there when it would drop a nonzero digit.
 
-use una_core::DecimalOp;
 use una_core::bigint::{BigInt, Sign};
 use una_core::decimal::{self, MAX_SCALE, ParseFailure, Rounding};
+use una_core::{DecimalOp, Fault};
 
 use crate::runtime;
 use crate::values::{
-    NONE, data, f64_value, f64_word, field, int_value, int_word, is_data, push, release,
+    NONE, data, f64_value, f64_word, fault_at, field, int_value, int_word, is_data, push, release,
     some_owned, tag, text_value, text_word,
 };
 
@@ -61,7 +64,8 @@ fn written(c: &BigInt, s: u8, site: i64) -> String {
 /// `Bool` word; `to_int` and `coefficient` an `Int` word; `to_text` a text; `json_decimal` a
 /// `Json`; every other operation the result's coefficient. For `to_text` and `json_decimal`,
 /// which take one operand, `b` is the site where a text that does not fit the memory budget
-/// aborts the run with U6003 (`spec/11 §7`, #1223).
+/// aborts the run with U6003 (`spec/11 §7`, #1223); for `rescale_exact`, the site where one
+/// that would drop a nonzero digit aborts the run with U8001 (#2461).
 pub fn decimal(index: i64, packed: i64, a: i64, b: i64, r: i64) -> i64 {
     let zero = || int_word(&BigInt::default());
     let Some(op) = DecimalOp::from_code(index, packed) else {
@@ -114,17 +118,25 @@ pub fn decimal(index: i64, packed: i64, a: i64, b: i64, r: i64) -> i64 {
             Some(mode) => int_word(&decimal::rescale(&x, s, t, mode)),
             None => zero(),
         },
-        // The precondition makes the rescaling exact; truncation then drops only zeros.
+        // The precondition makes the rescaling exact, so truncation drops only zeros; a
+        // nonzero digit aborts at the call's site, `b` (#2461).
         DecimalOp::RescaleExact(s, t) => {
+            if !decimal::rescales_exactly(&x, s, t) {
+                return fault_at(b, Fault::RescaleInexact);
+            }
             int_word(&decimal::rescale(&x, s, t, Rounding::TowardZero))
         }
         DecimalOp::Divide(s, t, u) => match rounding(r) {
-            Some(mode) => int_word(&decimal::divide(&x, s, &y, t, u, mode).unwrap_or_default()),
+            Some(mode) => match decimal::divide(&x, s, &y, t, u, mode) {
+                Some(c) => int_word(&c),
+                None => fault_at(-1, Fault::DecimalByZero),
+            },
             None => zero(),
         },
-        DecimalOp::Remainder(s, t, u) => {
-            int_word(&decimal::remainder(&x, s, &y, t, u).unwrap_or_default())
-        }
+        DecimalOp::Remainder(s, t, u) => match decimal::remainder(&x, s, &y, t, u) {
+            Some(c) => int_word(&c),
+            None => fault_at(-1, Fault::DecimalByZero),
+        },
         DecimalOp::ToInt(s) => match rounding(b) {
             Some(mode) => int_word(&decimal::rescale(&x, s, 0, mode)),
             None => zero(),

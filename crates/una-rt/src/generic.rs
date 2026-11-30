@@ -126,7 +126,7 @@ fn is_int(word: i64) -> bool {
 }
 
 /// Whether `word` is an integer in the range of `int`.
-fn in_range(word: i64, int: una_core::IntType) -> bool {
+pub(crate) fn in_range(word: i64, int: una_core::IntType) -> bool {
     is_int(word) && {
         let value = int_value(word);
         BigInt::from(int.least()) <= value && value <= BigInt::from(int.greatest())

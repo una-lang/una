@@ -4735,13 +4735,7 @@ fn fixed_apply<'p>(op: FixedOp, int: IntType, args: &[Value<'p>]) -> Result<BigI
     } else {
         BigInt::from(0)
     };
-    fixed_method(op, int, &a, &b).ok_or_else(|| {
-        fault(format!(
-            "`{}` by {b}, outside `0` to `{}`, which a precondition excludes",
-            op.as_str(),
-            int.bits() - 1
-        ))
-    })
+    fixed_method(op, int, &a, &b).ok_or_else(|| fault(una_core::Fault::Shift(op, int).message(&b)))
 }
 
 /// Method `op` of the fixed-width type `int` on `a`, with the argument `b` (`spec/18 §5`), or
@@ -4800,10 +4794,12 @@ fn prim_apply<'p>(prim: Prim, args: &[Value<'p>]) -> Flow<'p> {
             let (a, b) = (int(0)?, int(1)?);
             if b.sign() == Sign::NoSign {
                 // Tier 1 proves divisors nonzero; until it runs, zero aborts.
-                return Err(fault(format!(
-                    "`{}` by zero, which a proof obligation excludes once tier 1 verifies it",
-                    prim.as_str()
-                )));
+                let kind = if prim == Prim::Div {
+                    una_core::Fault::Div
+                } else {
+                    una_core::Fault::Mod
+                };
+                return Err(fault(kind.message(&BigInt::default())));
             }
             let (q, r) = div_euclid(a, b);
             Value::Int(if prim == Prim::Div { q } else { r })
@@ -4858,11 +4854,9 @@ fn prim_apply<'p>(prim: Prim, args: &[Value<'p>]) -> Flow<'p> {
             if let Some(int) = target
                 && !in_range(value, int)
             {
-                return Err(fault(format!(
-                    "`{}` of a value outside `{}`, which an `overflow` obligation excludes",
-                    prim.as_str(),
-                    int.as_str()
-                )));
+                return Err(fault(
+                    una_core::Fault::Convert(int).message(&BigInt::default()),
+                ));
             }
             Value::Int(value.clone())
         }
@@ -5063,8 +5057,7 @@ fn decimal_apply<'p>(op: DecimalOp, args: &[Value<'p>]) -> Flow<'p> {
         let m = a.max(b);
         Ok(d::widen(coefficient(0)?, a, m).cmp(&d::widen(coefficient(1)?, b, m)))
     };
-    let division_by_zero =
-        || fault("a decimal divided by zero, which its `division` obligation excludes");
+    let division_by_zero = || fault(una_core::Fault::DecimalByZero.message(&BigInt::default()));
     Ok(match op {
         DecimalOp::Add(a, b) | DecimalOp::Sub(a, b) => {
             let m = a.max(b);
@@ -5110,7 +5103,7 @@ fn decimal_apply<'p>(op: DecimalOp, args: &[Value<'p>]) -> Flow<'p> {
             let c = coefficient(0)?;
             if !d::rescales_exactly(c, a, s) {
                 return Err(fault(
-                    "`rescale_exact` dropped a nonzero digit, which its precondition excludes",
+                    una_core::Fault::RescaleInexact.message(&BigInt::default()),
                 ));
             }
             Value::Decimal(d::rescale(c, a, s, d::Rounding::TowardZero), s)

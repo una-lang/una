@@ -11,6 +11,7 @@ pub mod dense;
 pub mod depth;
 mod descriptor;
 pub mod elementary;
+mod fault;
 pub mod float;
 pub mod float32;
 pub mod flow;
@@ -57,6 +58,7 @@ pub fn int_text_room(n: &bigint::BigInt) -> Option<usize> {
 }
 
 pub use descriptor::Descriptor;
+pub use fault::Fault;
 pub use ir::{
     Arm, Atom, Base, BinOp, BitSetOp, Bound, COLLECTIONS_MODULE, CapOp, Clause, Coll,
     ConditionEdit, ConstantCheck, Constraint, Ctor, DataVariant, DecimalOp, Decl, Example, ExitTag,
