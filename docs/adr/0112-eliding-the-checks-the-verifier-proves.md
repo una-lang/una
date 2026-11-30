@@ -207,7 +207,7 @@ With this amendment, no rule of this record depends on emitted C. It is implemen
 
 ## Amendment (2026-11-25): the range facts of the Cranelift build (EL-1, #1986)
 
-- Status: Accepted by the Owner on 2026-11-29 (proposed 2026-11-25; decision brief item 4, option 1). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs. Follow-up cards: #2460, #2461, #2462.
+- Status: Accepted by the Owner on 2026-11-29 (proposed 2026-11-25; decision brief item 4, option 1). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs. Follow-up cards: #2460, #2461, #2462, #2470.
 - Lane: S (it states a trust boundary between the verifier and the code generator)
 - Changes no accepted sentence of this record. It states how one existing part of the Cranelift build relates to EL-1, from the code on `main` at commit `540ea4c85` and, for the retag of `Lowerer::unchecked`, at commit `4e15511c1` (#2245), and gives a reading of EL-1 and its follow-ups.
 
