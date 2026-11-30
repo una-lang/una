@@ -25,7 +25,7 @@ una-project = { path = "../crates/una-project" }
 # The decoded entry of the project-file readers, `SourceFile`, which every command uses (#2282).
 una-syntax = { path = "../crates/una-syntax" }
 # Signs fuzzed documents with fixed test keys, so the targets reach past the signatures.
-ed25519-dalek = { version = "2.1", default-features = false, features = ["std", "fast"] }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
 una-rt = { path = "../crates/una-rt" }
 # The internal linker: its ELF reader and relocation engine, in safe Rust, on any bytes.
 una-link = { path = "../crates/una-link" }
