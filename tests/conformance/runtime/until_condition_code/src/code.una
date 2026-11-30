@@ -1,13 +1,22 @@
--- test: the condition of `for until` is code with its obligations proven, so a fixed-width condition near the top of its type's range and a quotient by a parameter give the same values in both engines (spec/26 §4 rules 2 and 6, #2460)
+-- test: the condition of `for until` is code with its obligations proven, so a fixed-width condition near the top of its type's range, a quotient by a parameter and a narrowing conversion past the target's range give the same values in both engines (spec/26 §4 rules 2 and 6, #2460)
 -- spec: spec/26 §4
 -- grant: console
--- expect: run-output "spin: 4000000000 3 quotient: 18"
+-- expect: run-output "spin: 4000000000 3 quotient: 18 narrow: 4 256"
 module code
 
 spin(start: U32) -> U32
 =
   let edit x = start
   for until x > 1000000000 or x * 4 > 10 decreases 4294967295 - x
+    if x == 4294967295
+      stop
+    x = x + 1
+  x
+
+narrow(start: U32) -> U32
+=
+  let edit x = start
+  for until x > 255 or x.to_u8() > 3 decreases 4294967295 - x
     if x == 4294967295
       stop
     x = x + 1
@@ -31,4 +40,6 @@ pub main() -> Unit
   let high = spin(4000000000)
   let low = spin(0)
   let q = quotient(0, d: 3)
-  @console.print("spin: {high} {low} quotient: {q}")
+  let small = narrow(0)
+  let wide = narrow(256)
+  @console.print("spin: {high} {low} quotient: {q} narrow: {small} {wide}")

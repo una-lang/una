@@ -1,9 +1,13 @@
--- test: the condition of `for until` is code that runs before each iteration, so it carries the obligations of code: an `overflow` at a fixed-width operator, a `division` at a divisor that may be 0 and a `precondition` at a call, each refused without a guard and proven with one; the twin of the division is over `Int`, since the `overflow` of a fixed-width quotient by a variable divisor stays unknown in the encoding (spec/26 §4 rules 2 and 6, spec/18 §2 rule 4, spec/12 §3, #2460)
+-- test: the condition of `for until` is code that runs before each iteration, so it carries the obligations of code: an `overflow` at a fixed-width operator, a narrowing conversion and a unary `-`, a `division` at a divisor of `/` or `mod` that may be 0, a `precondition` at a call, and the same in a nested loop's condition, each refused without a guard and proven with one; the twin of the division is over `Int`, since the `overflow` of a fixed-width quotient by a variable divisor stays unknown in the encoding (spec/26 §4 rules 2 and 6, spec/18 §2 rule 4, spec/12 §3, #2460)
 -- spec: spec/26 §4
--- expect: error U5002 at src/conditions.una:18:13
--- expect: error U5001 at src/conditions.una:36:13
--- expect: error U5002 at src/conditions.una:36:13
--- expect: error U5001 at src/conditions.una:57:13
+-- expect: error U5002 at src/conditions.una:22:13
+-- expect: error U5001 at src/conditions.una:40:13
+-- expect: error U5002 at src/conditions.una:40:13
+-- expect: error U5001 at src/conditions.una:61:13
+-- expect: error U5001 at src/conditions.una:80:13
+-- expect: error U5001 at src/conditions.una:98:13
+-- expect: error U5001 at src/conditions.una:116:13
+-- expect: error U5002 at src/conditions.una:137:15
 module conditions
 
 --- Whether `x` is past `limit`, for a positive `limit` only.
@@ -69,3 +73,82 @@ pub call_guarded(limit: Int) -> Int
       stop
     left = left - 1
   left
+
+pub narrow(start: U32) -> U32
+=
+  let edit x = start
+  for until x.to_u8() > 3 decreases 4294967295 - x
+    if x == 4294967295
+      stop
+    x = x + 1
+  x
+
+pub narrow_guarded(start: U32) -> U32
+=
+  let edit x = start
+  for until x > 255 or x.to_u8() > 3 decreases 4294967295 - x
+    if x == 4294967295
+      stop
+    x = x + 1
+  x
+
+pub negate(start: I8) -> I8
+=
+  let edit x = start
+  for until - x < 0 decreases 127 - x
+    if x == 127
+      stop
+    x = x + 1
+  x
+
+pub negate_guarded(start: I8) -> I8
+=
+  let edit x = start
+  for until x == -128 or -x < 0 decreases 127 - x
+    if x == 127
+      stop
+    x = x + 1
+  x
+
+pub remainder(n: Int, d: Int) -> Int
+=
+  let edit left: Nat = 100
+  for until left mod d == 0 decreases left
+    if left == 0
+      stop
+    left = left - 1
+  n + left
+
+pub remainder_guarded(n: Int, d: Int) -> Int
+  requires d != 0
+=
+  let edit left: Nat = 100
+  for until left mod d == 0 decreases left
+    if left == 0
+      stop
+    left = left - 1
+  n + left
+
+pub nested(start: U32) -> U32
+=
+  let edit outer: Nat = 10
+  let edit x = start
+  for until outer == 0 decreases outer
+    for until x * x > 5 decreases 4294967295 - x
+      if x == 4294967295
+        stop
+      x = x + 1
+    outer = outer - 1
+  x
+
+pub nested_guarded(start: U32) -> U32
+=
+  let edit outer: Nat = 10
+  let edit x = start
+  for until outer == 0 decreases outer
+    for until x > 1000000000 or x * 4 > 10 decreases 4294967295 - x
+      if x == 4294967295
+        stop
+      x = x + 1
+    outer = outer - 1
+  x

@@ -1,0 +1,26 @@
+-- test: in a `systems` package, an operator on `Int` in the condition of `for until` carries the `overflow` obligation of code that runs, refused without a guard and proven with one (spec/26 §4 rule 4, spec/18 §3 rule 5, spec/12 §3, #2460)
+-- spec: spec/26 §4
+-- expect: error U5001 at src/systems.una:10:13
+module systems
+
+pub grow(start: Int) -> Int
+=
+  let edit x = start
+  let edit left: U8 = 100
+  for until x + x > 10 decreases left
+    if left == 0
+      stop
+    left = left - 1
+    x = 0
+  x
+
+pub grow_guarded(start: Int) -> Int
+=
+  let edit x = start
+  let edit left: U8 = 100
+  for until x > 1000000 or x < -1000000 or x + x > 10 decreases left
+    if left == 0
+      stop
+    left = left - 1
+    x = 0
+  x
