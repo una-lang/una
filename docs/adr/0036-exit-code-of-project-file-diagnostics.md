@@ -41,3 +41,23 @@ Option A: **keep exit code `1`**, and make `spec/13 §5` say so. The owner accep
   - exit code `2` would then sometimes come with a JSON document on stdout and sometimes with none, where today it never has one;
   - `una run` and `una test` would need a second meaning of `rejected`, or a new status, since they carry these diagnostics in their documents.
 - **Option C: leave the wording as it is.** Not chosen: the ambiguity is what the review found.
+
+## Amendment (2026-11-29, Accepted): the exit codes hold once `una` or an executable runs (#1765)
+
+- Status: Accepted by the Owner on 2026-11-29. The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs. It records in this record what PR #2444 (#1765) put in `spec/13 §5` and `spec/26 §6` rule 3.
+- Issue: #1765.
+
+**Why.** Rule 2 gives exit code `2` to every problem of the invocation that is not a diagnostic, and `spec/26 §6` rule 3 makes a soft limit of open files too small for the stop handlers such a usage error (#1757). Card #1765 asked for exit code `2` also when a process starts with every descriptor under its soft limit (`ulimit -n`) already open. That case cannot reach any code of `una` or of the runtime: `una` and every executable that `una build` links are linked against the system's shared libraries, and the system's dynamic loader needs a free descriptor to open them before `main` runs. `/bin/echo` behaves the same. No code of the project can report it, so the exit code the card wanted cannot be given.
+
+**The change.** The exit codes of `spec/13 §5` (this record's rules 1 to 4) are those of `una` and of executables once they run.
+
+1. **No descriptor free.** With no descriptor free under the soft limit at the start, the system's dynamic loader ends the process before any of their code runs, in either engine. On macOS, `dyld` ends it with SIGABRT and writes nothing (exit status 134 under a shell). On Linux, the loader writes `error while loading shared libraries: ... Error 24` and exits with `127`. Neither is a usage error, since neither `una` nor the runtime can report it, and neither is an exit code of this record.
+2. **One descriptor free.** With one descriptor free at the start, `una` and executables run, and a run that installs the stop handlers reports the usage error of `spec/26 §6` rule 3, exit code `2`, which names the limit and the descriptors the stop handling needs.
+
+**What does not change.** Rules 1 to 4: a diagnostic with a registered code exits with `1` (or `3` for U8001), and exit code `2` is a problem of the invocation printed to stderr with no diagnostic document. No guarantee of the language is weakened: the end in the loader is a fact of the environment before any Una code runs, and nothing of the program has run when it happens.
+
+**Where it is stated and checked.**
+- `spec/13 §5` (the exit codes) and `spec/26 §6` rule 3 (the stop handlers' limits) state both cases; `docs/guide/known-limits.md` lists the missing message.
+- `crates/una-cli/tests/descriptor_limit.rs` pins both: `a_run_with_no_free_descriptor_ends_in_the_system_loader` (the loader's end, per system) and `a_run_with_one_free_descriptor_starts_or_is_a_usage_error` (the usage error of rule 3, or a start when the handlers are not installed).
+
+**Cost.** None: no code changes.
