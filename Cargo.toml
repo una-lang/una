@@ -58,7 +58,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.10.8"
 # Ed25519 for the registry client (ADR 0122 rule 38): pure Rust, no C, strict verification.
-ed25519-dalek = { version = "2.1", default-features = false, features = ["std", "fast"] }
+# 3.0 on curve25519-dalek >= 5.1.0 (RUSTSEC-2026-0620, #2472). `fast` is the precomputed
+# basepoint tables; `zeroize` wipes a signing key when it is dropped.
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
 # Allowed by ADR 0055 for una-codegen and una-rt only.
 target-lexicon = "0.13.5"
 # Allowed by ADR 0074 for una-http only: the TLS stack of the `Http` capability. The provider
@@ -77,7 +79,7 @@ zeroize = { version = "1", default-features = false }
 # own code is compared with until the provider switch removes ring.
 ring = { version = "0.17", default-features = false }
 # A dev-dependency of una-crypto only: a second independent X25519 for the differential tests.
-curve25519-dalek = { version = "4.1", default-features = false }
+curve25519-dalek = { version = "5.1.0", default-features = false }
 
 # The Rust rules of compiler/conventions.md §1, enforced for every target of
 # every crate. clippy.toml relaxes them inside tests, which may unwrap freely.
