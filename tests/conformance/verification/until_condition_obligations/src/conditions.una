@@ -95,7 +95,7 @@ pub narrow_guarded(start: U32) -> U32
 pub negate(start: I8) -> I8
 =
   let edit x = start
-  for until - x < 0 decreases 127 - x
+  for until -x < 0 decreases 127 - x
     if x == 127
       stop
     x = x + 1
