@@ -2015,11 +2015,19 @@ impl<'p, 'i> Walker<'p, 'i> {
                     // is in the refinement language, and `m` is at least 0 there.
                     let measure = match source.as_ref() {
                         LoopSource::Until {
+                            cond,
                             holds,
                             measure,
                             decreases,
-                            ..
                         } => {
+                            // `c` is code that runs before each iteration (`spec/26 §4` rules 2
+                            // and 6), not a clause (`spec/18 §2` rule 4): it carries the
+                            // obligations of code, `overflow`, `division`, `precondition` and the
+                            // rest (`spec/12 §3`), at the start of an iteration, where the state
+                            // is fresh at its declared types and the context of the loop is kept
+                            // (#2460). Its value gives no fact here: `holds` gives it below.
+                            let mut cond_leaves = Vec::new();
+                            self.walk(cond, &body_ctx, &mut cond_leaves);
                             let lookup = |name: &str| {
                                 body_ctx
                                     .types

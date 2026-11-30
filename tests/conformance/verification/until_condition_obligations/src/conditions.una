@@ -1,0 +1,71 @@
+-- test: the condition of `for until` is code that runs before each iteration, so it carries the obligations of code: an `overflow` at a fixed-width operator, a `division` at a divisor that may be 0 and a `precondition` at a call, each refused without a guard and proven with one; the twin of the division is over `Int`, since the `overflow` of a fixed-width quotient by a variable divisor stays unknown in the encoding (spec/26 §4 rules 2 and 6, spec/18 §2 rule 4, spec/12 §3, #2460)
+-- spec: spec/26 §4
+-- expect: error U5002 at src/conditions.una:18:13
+-- expect: error U5001 at src/conditions.una:36:13
+-- expect: error U5002 at src/conditions.una:36:13
+-- expect: error U5001 at src/conditions.una:57:13
+module conditions
+
+--- Whether `x` is past `limit`, for a positive `limit` only.
+past(x: Int, limit: Int) -> Bool
+  requires limit > 0
+=
+  x > limit
+
+pub spin(start: U32) -> U32
+=
+  let edit x = start
+  for until x * x > 5 decreases 4294967295 - x
+    if x == 4294967295
+      stop
+    x = x + 1
+  x
+
+pub spin_guarded(start: U32) -> U32
+=
+  let edit x = start
+  for until x > 1000000000 or x * 4 > 10 decreases 4294967295 - x
+    if x == 4294967295
+      stop
+    x = x + 1
+  x
+
+pub zero(start: U8, d: U8) -> U8
+=
+  let edit x = start
+  for until x / d > 5 decreases 255 - x
+    if x == 255
+      stop
+    x = x + 1
+  x
+
+pub zero_guarded(start: Int, d: Int) -> Int
+  requires d != 0
+=
+  let edit x = start
+  let edit left: Nat = 100
+  for until x / d > 5 decreases left
+    if left == 0
+      stop
+    left = left - 1
+    x = x + 1
+  x
+
+pub call(limit: Int) -> Int
+=
+  let edit left: Nat = 100
+  for until past(left, limit: limit) decreases left
+    if left == 0
+      stop
+    left = left - 1
+  left
+
+pub call_guarded(limit: Int) -> Int
+  requires limit > 0
+=
+  let edit left: Nat = 100
+  for until past(left, limit: limit) decreases left
+    if left == 0
+      stop
+    left = left - 1
+  left
