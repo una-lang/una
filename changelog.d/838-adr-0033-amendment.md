@@ -1,0 +1,1 @@
+- **ADR 0033 accepts the sign of a product as a ground fact** (#838). A dated amendment of 2026-11-28, accepted by the Owner on 2026-11-29 for every edition: each application `i!mul!Int(a, b)` outside a definition will add the fact that the product of two non-negative values is non-negative. Implementation pending; until then no fact is added and `spec/12 §4` says so.
