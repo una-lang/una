@@ -3,7 +3,7 @@ module wordfreq
 --- The words of a line: the parts between spaces, without the empty ones.
 pub words(line: Text) -> List[Text]
 =
-  let space = " "
+  const space = " "
   line.split(on: space).filter(keep: fn(part) -> part.len > 0)
 
 --- The first letter of a word.
@@ -15,9 +15,9 @@ pub initial(word: Text) -> Text
 --- How often each word occurs, in ascending order of the words.
 pub counts(words: List[Text]) -> Map[Text, Int]
 =
-  let edit counts: Map[Text, Int] = empty_map()
+  var counts: Map[Text, Int] = empty_map()
   for word in words
-    let seen = counts.get(key: word)
+    const seen = counts.get(key: word)
       if none use 0
     edit counts.set(key: word, value: seen + 1)
   counts
@@ -25,7 +25,7 @@ pub counts(words: List[Text]) -> Map[Text, Int]
 --- The counts as one JSON object.
 pub report(counts: Map[Text, Int]) -> Text
 =
-  let edit fields: Map[Text, Json] = empty_map()
+  var fields: Map[Text, Json] = empty_map()
   for entry in counts.entries()
     edit fields.set(key: entry.key, value: Number(entry.value))
   Object(fields).to_json()
@@ -33,13 +33,13 @@ pub report(counts: Map[Text, Int]) -> Text
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let text = "the cat and the hat and the bat"
+  const text = "the cat and the hat and the bat"
   @console.print(report(counts(words(text))))
 
-example "a word's first letter"
+test "a word's first letter"
   do initial("una")
   expect result == "u"
 
-example "each word is counted"
+test "each word is counted"
   do counts(words("a b a"))
   expect result == empty_map().with(key: "a", value: 2).with(key: "b", value: 1)

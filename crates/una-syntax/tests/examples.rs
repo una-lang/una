@@ -44,20 +44,60 @@ fn example_files() -> Vec<(String, PathBuf)> {
 }
 
 /// The keywords of the edition of the example package that holds `name`, a path relative to
-/// `examples/`: its `una.toml`, or from edition 0.4 its `ita.una`, says (`spec/13 §7`).
+/// `examples/`: the edition its `ita.una`, or before edition 0.4 its `una.toml`, declares
+/// (`spec/13 §7`). A package with neither manifest fails the test.
 fn keywords(name: &str) -> KeywordSet {
     let package = name.split('/').next().unwrap_or("");
-    let ita = fs::read_to_string(examples_root().join(package).join("ita.una")).unwrap_or_default();
-    if ita.contains("\n  edition 0.4\n") {
-        return KeywordSet::V0_4;
+    let dir = examples_root().join(package);
+    let ita = fs::read_to_string(dir.join("ita.una")).ok();
+    let toml = fs::read_to_string(dir.join("una.toml")).ok();
+    let edition = declared_edition(ita.as_deref(), toml.as_deref());
+    assert!(
+        edition.is_some(),
+        "{package}: no manifest declares its edition"
+    );
+    keyword_set(&edition.unwrap(), package)
+}
+
+/// The keyword set of a declared edition, `0.1` to `0.5`; any other edition fails the test, so
+/// an example of a new edition is never read with an older edition's keywords.
+fn keyword_set(edition: &str, package: &str) -> KeywordSet {
+    match edition {
+        "0.1" => KeywordSet::V0_1,
+        "0.2" => KeywordSet::V0_2,
+        "0.3" => KeywordSet::V0_3,
+        "0.4" => KeywordSet::V0_4,
+        "0.5" => KeywordSet::V0_5,
+        other => {
+            let known = false;
+            assert!(
+                known,
+                "{package}: edition {other} has no keyword set in this test"
+            );
+            KeywordSet::V0_1
+        }
     }
-    let manifest =
-        fs::read_to_string(examples_root().join(package).join("una.toml")).unwrap_or_default();
-    if manifest.contains("edition = \"0.2\"") {
-        KeywordSet::V0_2
-    } else {
-        KeywordSet::V0_1
+}
+
+/// The edition that a manifest declares: the `edition` line of `ita.una` (from edition 0.4,
+/// ADR 0122), or `edition = "..."` of `una.toml`; a `una.toml` without one is edition 0.1.
+fn declared_edition(ita: Option<&str>, toml: Option<&str>) -> Option<String> {
+    if let Some(ita) = ita {
+        let edition = ita
+            .lines()
+            .find_map(|line| line.strip_prefix("  edition "))
+            .expect("an `ita.una` declares its edition");
+        return Some(edition.trim().to_owned());
     }
+    let toml = toml?;
+    Some(
+        toml.lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once('=')?;
+                (key.trim() == "edition").then(|| value.trim().trim_matches('"').to_owned())
+            })
+            .unwrap_or_else(|| "0.1".to_owned()),
+    )
 }
 
 #[test]

@@ -2,9 +2,11 @@
 //! `syntax-reference.md` is a whole module, checked as the only module of a package of edition
 //! `0.2`, or of `0.1` when a leading `-- edition 0.1` line says so. It checks clean at tier 1 in
 //! canonical form (`una fmt --check`), or yields only the code of its leading
-//! `-- fails with U####` line. Blocks introduced by file paths form a package. Each `json` block
-//! parses and names a schema the CLI prints. Each `una` or `./` line of a `sh` block exits with
-//! 0, or with the code of its `# exit N`, from the repository root, the directory of its
+//! `-- fails with U####` line. Blocks introduced by file paths form a package; a package of a
+//! guide a reader follows file by file (`READER_GUIDES`) shows its manifest and its lock, which
+//! the check never adds for it, and the `ita.lock` it shows is what `una ita lock` writes. Each
+//! `json` block parses and names a schema the CLI prints. Each `una` or `./` line of a `sh` block
+//! exits with 0, or with the code of its `# exit N`, from the repository root, the directory of its
 //! `# in <dir>`, or a fresh copy of the directory of a `# copy <dir>` earlier in the block.
 //! Each example package's `README.md` holds only such `sh` blocks and `text` blocks, each of
 //! which names what it shows: a command's output or an excerpt of a file of the package (#586,
@@ -354,6 +356,53 @@ fn complete(dir: &Path, edition: &str) {
     }
 }
 
+/// The guides that a reader follows file by file (#2064): each package they show is checked as
+/// shown, never completed with a default manifest or lock, since a reader who copies it gets no
+/// such file either.
+const READER_GUIDES: [&str; 2] = [
+    "docs/guide/getting-started.md",
+    "docs/guide/first-program.md",
+];
+
+/// Checks that a package of a reader's guide, written at `dir`, shows its manifest and its lock,
+/// and that the `ita.lock` it shows is the one `una ita lock` writes for it.
+fn shows_manifest_and_lock(dir: &Path, files: &[&Block], path: &str, at: usize) {
+    let shown = |name: &str| files.iter().any(|file| file.path.as_deref() == Some(name));
+    assert!(
+        shown("ita.una") || shown("una.toml"),
+        "{path}, package at line {at}: shows no manifest, `ita.una` or `una.toml`"
+    );
+    assert!(
+        shown("ita.lock") || shown("verification.lock"),
+        "{path}, package at line {at}: shows no lock; a reader's package without one stops with \
+         U7009 or U7004, so the page shows it (or the command that writes it and its result)"
+    );
+    if shown("ita.lock") {
+        let fresh = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("guide-lock")
+            .join(format!("{}-{at}", path.replace('/', "-")));
+        let _ = std::fs::remove_dir_all(&fresh);
+        copy_dir(dir, &fresh);
+        std::fs::remove_file(fresh.join("ita.lock")).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+            .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+            .env_remove("UNA_PROOF_KEY")
+            .args(["ita", "lock", fresh.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{path}, package at line {at}: `una ita lock` failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            std::fs::read_to_string(fresh.join("ita.lock")).unwrap(),
+            std::fs::read_to_string(dir.join("ita.lock")).unwrap(),
+            "{path}, package at line {at}: the `ita.lock` shown is not what `una ita lock` writes"
+        );
+    }
+}
+
 /// Whether `una fmt --check` accepts the package at `dir`.
 fn canonical(dir: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_una"))
@@ -520,7 +569,11 @@ fn check_guide(path: &str, scratch_base: usize) -> [usize; 4] {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, &file.body).unwrap();
         }
-        complete(&dir, "0.2");
+        if READER_GUIDES.contains(&path) {
+            shows_manifest_and_lock(&dir, files, path, at);
+        } else {
+            complete(&dir, "0.2");
+        }
         let (output, found) = check(&dir);
         // A package may show a failure, named by a leading `-- fails with` line of one of its
         // modules.
@@ -619,14 +672,37 @@ fn the_readme_shows_only_checked_code() {
 }
 
 #[test]
-fn every_block_of_the_getting_started_tutorial_is_checked() {
-    // #245: the tutorial's packages, from the first to the finished program, and its commands,
-    // which run in fresh copies of `examples/wordfreq`.
+fn every_block_of_the_getting_started_quickstart_is_checked() {
+    // #245, #2064: the quickstart's two packages, the contract that fails and its repair, each
+    // with the manifest and the lock a reader writes, and its commands.
+    assert_eq!(GUIDES[2], READER_GUIDES[0]);
     let checked = check_guide(GUIDES[2], 400_000);
-    assert!(checked[2] > 0 && checked[3] >= 4, "{checked:?}");
+    assert!(checked[2] > 0 && checked[3] >= 2, "{checked:?}");
+}
+
+#[test]
+#[should_panic(expected = "shows no lock")]
+fn a_package_of_a_readers_guide_without_its_lock_fails() {
+    // #2064, review 1 H1: the check adds no lock for a reader's guide, so a page that drops the
+    // lock fails here rather than in a reader's hands.
+    let text = "`ita.una`\n```una\nita demo\n  version 0.1.0\n  edition 0.5\n```\n`src/demo.una`\n```una\nmodule demo\n```\n";
+    let blocks = blocks(text);
+    let files: Vec<&Block> = blocks.iter().collect();
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|file| file.package == Some(1)));
+    shows_manifest_and_lock(&scratch(990_000), &files, READER_GUIDES[0], 1);
+}
+
+#[test]
+fn every_block_of_the_first_program_tutorial_is_checked() {
+    // #2064: the tutorial that grows the quickstart's package into `wordfreq`, with its packages
+    // and its commands, which run in fresh copies of `examples/wordfreq`.
+    let path = READER_GUIDES[1];
+    let checked = check_guide(path, 700_000);
+    assert!(checked[2] > 0 && checked[3] >= 2, "{checked:?}");
     // The finished program, the tutorial's last package, is `examples/wordfreq`, which the
     // tests of the examples check and run in both engines.
-    let text = std::fs::read_to_string(repository().join(GUIDES[2])).unwrap();
+    let text = std::fs::read_to_string(repository().join(path)).unwrap();
     let blocks = blocks(&text);
     let last = blocks.iter().filter_map(|b| b.package).max().unwrap();
     for block in blocks.iter().filter(|b| b.package == Some(last)) {
