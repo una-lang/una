@@ -361,9 +361,11 @@ pub fn load_files(files: &[(String, String)]) -> Result<Package, LoadError> {
 /// The search stops, with no manifest, at the first ancestor that its group or all users can
 /// write into (mode `0o022`), such as `/tmp` or a shared `2775` directory, sticky or not (#2410,
 /// #2419), so a manifest that another user could leave there neither chooses the edition of a
-/// loose file below it nor makes its check fail. It stops too at a manifest that its group or
-/// all users can write, or, for a link, whose resolution passes through a directory so, link by
-/// link, or ends at an entry so (#2419).
+/// loose file below it nor makes its check fail. A manifest that its group or all users can
+/// write, or, for a link, whose resolution passes through a directory so, link by link, or ends
+/// at an entry so (#2419), is in a directory only its owner writes, so its owner put it there:
+/// it is an error naming it, never the default edition (#2420). A path whose absolute form
+/// cannot be made is an error too.
 /// No owner is read: a manifest in a directory owned by another user, such as a checkout
 /// mounted in a container under another uid, gives its edition (#2427). No ACL is read either
 /// (spec/30 §1 rule 4). Off Unix, where `una` reads no mode, every ancestor is searched. The
@@ -378,9 +380,11 @@ pub fn load_files(files: &[(String, String)]) -> Result<Package, LoadError> {
 fn enclosing_edition(path: &Path, file: Option<EntryId>) -> Result<Option<Edition>, LoadError> {
     #[cfg(test)]
     walk_hook::fire(&walk_hook::Step::Started);
-    let Ok(absolute) = std::fs::canonicalize(path).or_else(|_| std::path::absolute(path)) else {
-        return Ok(None);
-    };
+    // A path whose absolute form cannot be made is refused, never given the default edition
+    // (#2420).
+    let absolute = std::fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .map_err(|error| refused(path, format!("its absolute path cannot be formed: {error}")))?;
     // The file the path names now must be the one whose bytes were read, so that the
     // directories pinned are the ones it was read from (#2449, review 1 of #2503, L1).
     let pinned_file = PinnedFile {
@@ -477,6 +481,19 @@ fn refused(file: &Path, reason: String) -> LoadError {
     }
 }
 
+/// The refusal of the search for an enclosing manifest at the manifest `at`, which is there but
+/// [`Entry::Foreign`] (#2420): another user could have written it, or what it names, so it does
+/// not choose the edition, and the loose file below it is not given the default one either.
+fn foreign(at: &Path) -> LoadError {
+    refused(
+        at,
+        "it is a manifest that its group or all users can write, or a link that resolves \
+         through a directory or to an entry they can write, so it cannot choose the edition of \
+         the loose file below it, and the default edition is not assumed either"
+            .to_owned(),
+    )
+}
+
 /// The refusal of the search for an enclosing manifest when `at` changed while it ran (#2449).
 fn changed(at: &Path) -> LoadError {
     refused(
@@ -496,7 +513,7 @@ fn search_manifests(
         let ita = dir.path.join("ita.una");
         match observe(&ita, seen)? {
             Entry::Absent => {}
-            Entry::Foreign => return Ok(None),
+            Entry::Foreign => return Err(foreign(&ita)),
             Entry::Present => {
                 #[cfg(test)]
                 walk_hook::fire(&walk_hook::Step::Listed(&ita));
@@ -525,7 +542,7 @@ fn search_manifests(
         let toml = dir.path.join("una.toml");
         match observe(&toml, seen)? {
             Entry::Absent => {}
-            Entry::Foreign => return Ok(None),
+            Entry::Foreign => return Err(foreign(&toml)),
             Entry::Present => {
                 #[cfg(test)]
                 walk_hook::fire(&walk_hook::Step::Listed(&toml));
@@ -668,7 +685,8 @@ enum Entry {
     Absent,
     /// An entry, which is read, or refused when it does not read.
     Present,
-    /// An entry that another user could have written: the search ends there, unread (#2419).
+    /// An entry that another user could have written (#2419): unread, and an error naming it,
+    /// never the default edition (#2420).
     Foreign,
 }
 
@@ -1605,8 +1623,9 @@ mod tests {
         dir
     }
 
-    /// A manifest that its group or all users can write is foreign, and ends the search unread:
-    /// it gives no edition (#2419). One that only its owner writes gives its edition.
+    /// A manifest that its group or all users can write is foreign, and refused unread: it gives
+    /// no edition (#2419), and the loose file below it is refused, never given the default
+    /// edition (#2420). One that only its owner writes gives its edition.
     #[cfg(unix)]
     #[test]
     fn a_manifest_others_can_write_is_foreign() {
@@ -1627,10 +1646,26 @@ mod tests {
         ] {
             std::fs::set_permissions(&ita, std::fs::Permissions::from_mode(bits)).unwrap();
             assert_eq!(entry(&ita), Ok(expected), "a manifest of mode {bits:o}");
-            let edition = enclosing(&loose).unwrap();
-            let wanted = (bits & 0o022 == 0).then_some(Edition::V0_4);
-            assert_eq!(edition, wanted, "a manifest of mode {bits:o}");
+            let edition = enclosing(&loose);
+            if bits & 0o022 == 0 {
+                assert_eq!(edition.unwrap(), Some(Edition::V0_4), "mode {bits:o}");
+            } else {
+                // Never the default edition (#2420).
+                assert!(
+                    is_foreign(&edition),
+                    "a manifest of mode {bits:o}: {edition:?}"
+                );
+            }
         }
+        // A `una.toml` that its group can write, with no `ita.una`, is refused the same way.
+        std::fs::remove_file(&ita).unwrap();
+        let toml = dir.join("pkg/una.toml");
+        std::fs::write(&toml, "[package]\nname = \"a\"\nedition = \"0.4\"\n").unwrap();
+        std::fs::set_permissions(&toml, std::fs::Permissions::from_mode(0o664)).unwrap();
+        let edition = enclosing(&loose);
+        assert!(is_foreign(&edition), "{edition:?}");
+        std::fs::set_permissions(&toml, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1659,13 +1694,13 @@ mod tests {
         let target = dir.join("mine/ita.una");
         std::fs::write(&target, "ita a\n  version 0.1.0\n  edition 0.4\n").unwrap();
         mode(&target, 0o644);
-        // A direct link to an owner-only manifest gives its edition; to a 0666 one, none.
+        // A direct link to an owner-only manifest gives its edition; to a 0666 one, a refusal.
         symlink(&target, &ita).unwrap();
         assert_eq!(entry(&ita), Ok(Entry::Present));
         assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
         mode(&target, 0o666);
         assert_eq!(entry(&ita), Ok(Entry::Foreign));
-        assert_eq!(enclosing(&loose).unwrap(), None);
+        assert!(is_foreign(&enclosing(&loose)));
         mode(&target, 0o644);
         // The target's own directory, writable by the group: foreign.
         mode(&dir.join("mine"), 0o775);
@@ -1679,7 +1714,7 @@ mod tests {
         assert_eq!(entry(&ita), Ok(Entry::Present));
         mode(&dir.join("shared"), 0o775);
         assert_eq!(entry(&ita), Ok(Entry::Foreign));
-        assert_eq!(enclosing(&loose).unwrap(), None);
+        assert!(is_foreign(&enclosing(&loose)));
         // A relative hop through `..` is checked the same way.
         std::fs::remove_file(&ita).unwrap();
         symlink("../shared/hop", &ita).unwrap();
@@ -1710,7 +1745,7 @@ mod tests {
         assert!(enclosing(&loose).is_err());
         mode(&dir.join("shared"), 0o775);
         assert_eq!(entry(&ita), Ok(Entry::Foreign));
-        assert_eq!(enclosing(&loose).unwrap(), None);
+        assert!(is_foreign(&enclosing(&loose)));
         mode(&dir.join("shared"), 0o755);
         // A loop is refused, never followed forever.
         std::fs::remove_file(&ita).unwrap();
@@ -1737,6 +1772,13 @@ mod tests {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
         };
         let dir = owner_only_fixture("long");
+        // Moves the deep part back to its short path and removes the fixture when the test
+        // ends, also when an assertion fails: a path this long cannot be removed by its name
+        // on macOS (#2454).
+        let mut guard = Removed {
+            dir: dir.clone(),
+            moved: None,
+        };
         let d = "d".repeat(200);
         std::fs::create_dir_all(dir.join("pkg/src")).unwrap();
         std::fs::create_dir_all(dir.join(format!("mine/{d}/{d}/{d}"))).unwrap();
@@ -1754,6 +1796,7 @@ mod tests {
         symlink(format!("{d}/{d}/shared/ita.una"), dir.join("t/hop")).unwrap();
         let deep = dir.join(format!("mine/{d}/{d}/{d}/{d}"));
         std::fs::rename(dir.join("t"), &deep).unwrap();
+        guard.moved = Some((deep.clone(), dir.join("t")));
         let ita = dir.join("pkg/ita.una");
         symlink(format!("../mine/{d}/{d}/{d}/{d}/hop"), &ita).unwrap();
         let loose = dir.join("pkg/src/x.una");
@@ -1767,37 +1810,210 @@ mod tests {
             matches!(found, Err(_) | Ok(Entry::Foreign)),
             "a manifest in a 0775 directory, past the path length, was trusted: {found:?}"
         );
+        // Refused either way, never an edition, the default one included (#2420).
         let edition = enclosing(&loose);
         assert!(
-            !matches!(edition, Ok(Some(_))),
-            "a manifest in a 0775 directory gave its edition: {edition:?}"
+            edition.is_err(),
+            "a manifest in a 0775 directory gave an edition: {edition:?}"
         );
-        std::fs::rename(&deep, dir.join("t")).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        drop(guard);
+        assert!(
+            !dir.exists(),
+            "the fixture {} was not removed",
+            dir.display()
+        );
     }
 
-    /// A manifest in an ancestor owned by another user gives its edition (#2427): the search
-    /// reads no owner, so a checkout mounted in a container under another uid keeps its
-    /// edition. The real case, a checkout of the runner's uid tested as another user, is the
-    /// Linux CI leg; here the directory is this user's, and its decisions take no user at all.
+    /// Removes the fixture `dir` when dropped, also when a test fails, after moving a part of it
+    /// that was moved to a path too long to name back to its short path (#2454).
+    struct Removed {
+        /// The fixture.
+        dir: PathBuf,
+        /// Where a part of it is now, and the short path it goes back to first.
+        moved: Option<(PathBuf, PathBuf)>,
+    }
+
+    impl Drop for Removed {
+        fn drop(&mut self) {
+            if let Some((deep, short)) = self.moved.take() {
+                let _ = std::fs::rename(deep, short);
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// The guard of #2454 restores and removes a fixture whose deep part is still moved when its
+    /// test panics: the panic of a failed assertion, caught here, leaves nothing behind.
     #[cfg(unix)]
     #[test]
-    fn a_manifest_of_another_users_ancestor_gives_its_edition() {
-        let dir = std::env::temp_dir().join(format!("una-cli-foreign-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(
-            dir.join("ita.una"),
+    fn a_long_path_fixture_is_removed_when_its_test_fails() {
+        let dir = owner_only_fixture("long-guard");
+        let d = "d".repeat(200);
+        let deep = dir.join(format!("{d}/{d}/{d}/{d}"));
+        let caught = std::panic::catch_unwind(|| {
+            let mut guard = Removed {
+                dir: dir.clone(),
+                moved: None,
+            };
+            std::fs::create_dir_all(dir.join(format!("{d}/{d}/{d}"))).unwrap();
+            std::fs::create_dir_all(dir.join(format!("t/{d}/{d}"))).unwrap();
+            std::fs::rename(dir.join("t"), &deep).unwrap();
+            guard.moved = Some((deep.clone(), dir.join("t")));
+            assert!(
+                guard.moved.is_none(),
+                "an assertion that fails, as this test intends"
+            );
+        });
+        assert!(caught.is_err());
+        assert!(!dir.exists(), "the fixture {} was left", dir.display());
+    }
+
+    /// The user that owns a file this process makes in `dir`: its effective user, read with no
+    /// call of the system's user database.
+    #[cfg(unix)]
+    fn own_uid(dir: &Path) -> u32 {
+        use std::os::unix::fs::MetadataExt;
+        let probe = dir.join(".uid-probe");
+        std::fs::write(&probe, b"").unwrap();
+        let uid = std::fs::metadata(&probe).unwrap().uid();
+        std::fs::remove_file(&probe).unwrap();
+        uid
+    }
+
+    /// A package whose directories and manifest another user owns gives its edition (#2427,
+    /// #2429): the search reads no owner, so a checkout mounted in a container under another
+    /// uid keeps its edition. Only a privileged user can give a file to another user, so the
+    /// package is made and handed to uid 65534 (`nobody`) when the test runs as root, and the
+    /// case is then real: an owner check of the directories or of the manifest, such as the
+    /// rule of #2416 that trusted only this user and root, fails it. As an ordinary user no
+    /// such package can be made, and the test says so on stderr and checks nothing:
+    /// [`the_search_looks_into_a_directory_of_another_user`] is the case such a user can make.
+    #[cfg(unix)]
+    #[test]
+    fn as_root_a_package_of_another_user_gives_its_edition() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = owner_only_fixture("other-user");
+        let _guard = Removed {
+            dir: dir.clone(),
+            moved: None,
+        };
+        if own_uid(&dir) != 0 {
+            eprintln!(
+                "not run: only root can make a package that another user owns; see \
+                 the_search_looks_into_a_directory_of_another_user"
+            );
+            return;
+        }
+        let pkg = dir.join("pkg");
+        std::fs::create_dir_all(pkg.join("src")).unwrap();
+        manifest_at(
+            &pkg.join("ita.una"),
             "ita a\n  version 0.1.0\n  edition 0.4\n",
-        )
-        .unwrap();
-        std::fs::write(dir.join("src/x.una"), "module x\n").unwrap();
-        let meta = std::fs::metadata(&dir).unwrap();
-        assert!(searched(&meta));
-        assert_eq!(entry(&dir.join("ita.una")), Ok(Entry::Present));
-        let edition = enclosing(&dir.join("src/x.una")).unwrap();
-        assert_eq!(edition, Some(Edition::V0_4));
-        let _ = std::fs::remove_dir_all(&dir);
+        );
+        let loose = pkg.join("src/x.una");
+        std::fs::write(&loose, "module x\n").unwrap();
+        for at in [&pkg, &pkg.join("src"), &pkg.join("ita.una"), &loose] {
+            std::os::unix::fs::chown(at, Some(65534), Some(65534)).unwrap();
+            assert_eq!(
+                std::fs::metadata(at).unwrap().uid(),
+                65534,
+                "{}",
+                at.display()
+            );
+        }
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
+    }
+
+    /// A readable file in a directory that a user other than this one and root owns, and that
+    /// neither its group nor all users can write, with every directory above it so too: macOS's
+    /// `/private/var/at` (daemon) holds one. `None` when the machine has none.
+    #[cfg(unix)]
+    fn a_file_of_another_user(me: u32) -> Option<(PathBuf, PathBuf)> {
+        use std::os::unix::fs::MetadataExt;
+        let roots = ["/private/var", "/var", "/usr", "/opt", "/Library", "/etc"];
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for root in roots {
+            dirs.push(PathBuf::from(root));
+            let Ok(entries) = std::fs::read_dir(root) else {
+                continue;
+            };
+            let mut below: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+            below.sort();
+            dirs.extend(below);
+        }
+        for dir in dirs {
+            let Ok(dir) = std::fs::canonicalize(&dir) else {
+                continue;
+            };
+            let Ok(meta) = std::fs::symlink_metadata(&dir) else {
+                continue;
+            };
+            if !meta.is_dir() || meta.uid() == me || meta.uid() == 0 {
+                continue;
+            }
+            // By the mode alone, never by `searched`, which this file's test is a check of.
+            let all_searched = dir
+                .ancestors()
+                .all(|at| std::fs::symlink_metadata(at).is_ok_and(|meta| meta.mode() & 0o022 == 0));
+            if !all_searched {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut files: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+            files.sort();
+            let readable = files.into_iter().find(|file| {
+                std::fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file())
+                    && std::fs::File::open(file).is_ok()
+            });
+            if let Some(file) = readable {
+                return Some((dir, file));
+            }
+        }
+        None
+    }
+
+    /// The search looks into a directory that another user owns (#2427, #2429): for a real
+    /// file of the system in a directory of another user, such as macOS's
+    /// `/private/var/at/cron.deny` (daemon), the search looks for a manifest in that directory
+    /// and in every one above it, up to the root, and finds none. An owner check of the
+    /// directories searched, such as the rule of #2416 that trusted only this user and root,
+    /// stops at the first and fails it. No manifest can be put there without privilege, so the
+    /// edition of a manifest of another user is [`as_root_a_package_of_another_user_gives_its_
+    /// edition`]'s case; on a machine with no such directory, this test says so on stderr and
+    /// checks nothing.
+    #[cfg(unix)]
+    #[test]
+    fn the_search_looks_into_a_directory_of_another_user() {
+        let dir = owner_only_fixture("other-dir");
+        let _guard = Removed {
+            dir: dir.clone(),
+            moved: None,
+        };
+        let me = own_uid(&dir);
+        let Some((theirs, file)) = a_file_of_another_user(me) else {
+            eprintln!("not run: this machine has no readable file in a directory of another user");
+            return;
+        };
+        let _unhooked = Unhooked;
+        let searched_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let record = std::rc::Rc::clone(&searched_dirs);
+        walk_hook::set(move |step| {
+            if let walk_hook::Step::Searched(at) = step {
+                record.borrow_mut().push(at.to_path_buf());
+            }
+        });
+        let found = enclosing(&file);
+        walk_hook::clear();
+        assert_eq!(found.unwrap(), None, "{}", file.display());
+        let wanted: Vec<PathBuf> = theirs.ancestors().map(Path::to_path_buf).collect();
+        assert_eq!(
+            *searched_dirs.borrow(),
+            wanted,
+            "the search did not look into {} and every directory above it",
+            theirs.display()
+        );
     }
 
     /// The race fixture of #2449: `shared` (0775, where the search stops), `shared/mine`
@@ -1844,6 +2060,18 @@ mod tests {
         fn drop(&mut self) {
             walk_hook::clear();
         }
+    }
+
+    /// Whether `result` is the refusal of a manifest that is [`Entry::Foreign`], naming the
+    /// manifest (#2420).
+    fn is_foreign(result: &Result<Option<Edition>, LoadError>) -> bool {
+        matches!(
+            result,
+            Err(LoadError::Unreadable { path, reason })
+                if reason.contains("its group or all users can write")
+                    && reason.contains("the default edition is not assumed")
+                    && path.file_name().is_some_and(|name| name == "ita.una" || name == "una.toml")
+        )
     }
 
     /// Whether `result` is the refusal of a search whose tree changed (#2449).
