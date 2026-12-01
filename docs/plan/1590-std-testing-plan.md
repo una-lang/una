@@ -2,8 +2,8 @@
 
 - Issue: #1590
 - Date: 2026-11-30
-- Status: proposed, for the Owner's review. Planning only: the execution order of the testing family is on hold until the Owner confirms it (issue #1590).
-- Related: ADR 0142 (data-driven and multi-step tests, issue #1591, Proposed), issue #1592 (test lifecycle), issue #1593 (contract testing in Pact v4), ADR 0043 and `spec/14 §4` (`std.testing` is test code only), ADR 0116 rule 19 and `spec/26 §8` (virtual time), ADR 0123 rule 21 and `spec/31 §8` (`test_request`, `test_exchange`, scripts of connections), ADR 0126 (module constants), ADR 0139 (edition `0.6`, closed by R0.6, holds the testing family).
+- Status: accepted by the Owner on 2026-12-01: option B for where a fake keeps its state (a test-only store, §3), with the plan's other defaults (§6, answered). Planning only: each phase that changes the surface is decided by its own record (§5).
+- Related: ADR 0142 (data-driven and multi-step tests, issue #1591, accepted by the Owner on 2026-12-01), issue #1592 (test lifecycle), issue #1593 (contract testing in Pact v4), ADR 0043 and `spec/14 §4` (`std.testing` is test code only), ADR 0116 rule 19 and `spec/26 §8` (virtual time), ADR 0123 rule 21 and `spec/31 §8` (`test_request`, `test_exchange`, scripts of connections), ADR 0126 (module constants), ADR 0139 (edition `0.6`, closed by R0.6, holds the testing family).
 
 The card asks for an inventory of what `std.testing` offers and a plan for the library, "and an ADR if the surface changes". This document is the plan. It changes no rule: each phase that adds a name to `std.testing` or a key to an output is decided by its own record, named in §5, written once the Owner confirms the phase. No new reserved word is proposed anywhere (issue #1590).
 
@@ -138,12 +138,21 @@ Each record states the complexity of its options, its diagnostics, its edition s
 
 **Security across the phases.** U3015 is unchanged and covers every new name: no fake, no store and no script is reachable from production code. The production trusted base is unchanged; the test-only trusted additions (the store, the virtual-clock reading, `fail_test`) are listed by record A, so that a test verdict states what it trusts. No capability or function value can enter the store or a script.
 
-## 6. Questions for the Owner
+## 6. Questions for the Owner, answered by the Owner on 2026-12-01
+
+The Owner chose option B for question 2 and the plan's recommended default for every other question.
 
 1. **Plan, then records.** Confirm that this card's output is this plan, with record A (and B) written once the phases are confirmed, rather than one ADR now. Recommended: yes, since record A's soundness point (§3) deserves its own review.
+   - **Answer:** yes, as recommended: this plan is the card's output; record A (and B) are written once their phases start.
 2. **Where a fake keeps its state** (§3): B, a primitive store with fakes in Una (recommended), A, built-in fakes, or C, stateful handlers in the language.
+   - **Answer:** B, a primitive test-only store with the fakes written in Una.
 3. **The label of the store** (§3): `internal` for every get, puts up to `internal` (recommended), or a label per key.
+   - **Answer:** as recommended: `internal` for every get, puts up to `internal`.
 4. **A script that does not match** (§4.1): fail the test through `fail_test` (recommended), or fail the operation with an `HttpError`.
+   - **Answer:** as recommended: the test fails through `fail_test`.
 5. **Comparators as tooling only** (§4.4), with no `assert_equal`: recommended. And whether approximate equality of `F64` should be planned, and where.
+   - **Answer:** as recommended: comparators are tooling only, with no `assert_equal`. The plan states no default for approximate equality of `F64`; it is not planned now and stays open for record B.
 6. **The recorder belongs to issue #1593** (§4.5), with nothing added to `std.testing`: recommended.
+   - **Answer:** as recommended: the recorder belongs to issue #1593, with nothing added to `std.testing`.
 7. **The order:** phases 0 and 1 in R0.6 with ADR 0142, phase 2 with them if it fits the week, phase 3 with issue #1593 (R0.9). The execution order of the family stays the Owner's decision.
+   - **Answer:** as recommended: phases 0 and 1 in R0.6 with ADR 0142, phase 2 with them if it fits the week, phase 3 with issue #1593 (R0.9).
