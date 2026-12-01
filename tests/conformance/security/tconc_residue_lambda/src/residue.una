@@ -1,6 +1,7 @@
--- test: a request written directly in a lambda reaches `Http` for the residue label (ADR 0116 P1, P9): the lambda, written as the argument of a `start`, since an effectful lambda is passed directly (U3004), is passed to `run_with`, an effect-polymorphic started function that calls it, so the statement's tasks can leave its request on a helper; every lambda is one node of the call graph, whose edges include the operations its bodies perform, so `L_res` is the statement's label, `⊤` from the call of a function value, and the outcome of a later `within` over pure work, in a function no task reaches, is above the `internal` binding (U4001)
+-- test: a request written directly in a lambda reaches `Http` for the residue label (ADR 0116 P1, P9): the lambda, written as the argument of a `start`, since an effectful lambda is passed directly (U3004), is passed to `run_with`, an effect-polymorphic started function that calls it, so the statement's tasks can leave its request on a helper; every lambda is one node of the call graph, whose edges include the operations its bodies perform, so `L_res` is the statement's label, `⊤` from the call of a function value, and the outcome of a later `within` over pure work, in a function no task reaches, is above the `internal` binding (U4001); under the proposed ADR 0117 amendment of 2026-12-01 (#1717, review 1 H1), a request whose history is above `internal` is refused with U4001 too, since a deadline's cut of an earlier request of its zone can delay it and its `internal` failure would carry that history
 -- spec: spec/26 §7
--- expect: error U4001 at src/residue.una:28:25
+-- expect: error U4001 at src/residue.una:29:25
+-- expect: error U4001 at src/residue.una:21:43
 module residue
 
 import std.time (millisecond)

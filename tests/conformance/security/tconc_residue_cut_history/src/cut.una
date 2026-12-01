@@ -1,6 +1,8 @@
--- test: ADR 0117 amendment of 2026-11-28, item 2, the history term: the term that `L_res` gains in a package that performs an operation of `Http` is `internal` joined with when its requests are made, `L⁰_lim`; here the code between two requests works on a `secret` (P11 and P10 agree), so a deadline that cuts it leaves its zone's place held at a time the `secret` decides, and the `within` around pure work on `public` data elsewhere is `secret`, which `w`, declared `internal`, cannot hold (U4001)
+-- test: ADR 0117 amendment of 2026-11-28, item 2, the history term: the term that `L_res` gains in a package that performs an operation of `Http` is `internal` joined with when its requests are made, `L⁰_lim`; here the code between two requests works on a `secret` (P11 and P10 agree), so a deadline that cuts it leaves its zone's place held at a time the `secret` decides, and the `within` around pure work on `public` data elsewhere is `secret`, which `w`, declared `internal`, cannot hold (U4001); under the proposed ADR 0117 amendment of 2026-12-01 (#1717, review 1 H1), a request whose history is above `internal` is refused with U4001 too, since a deadline's cut of an earlier request of its zone can delay it and its `internal` failure would carry that history
 -- spec: spec/26 §7
--- expect: error U4001 at src/cut.una:25:27
+-- expect: error U4001 at src/cut.una:27:27
+-- expect: error U4001 at src/cut.una:19:25
+-- expect: error U4001 at src/cut.una:21:26
 module cut
 
 import std.time (millisecond)

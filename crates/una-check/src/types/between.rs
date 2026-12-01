@@ -249,12 +249,24 @@ pub(crate) fn limit_label(
     });
     // Every function that makes a request has its unit; a request outside a function (a
     // handler's operation) counts as missing, fail-closed.
+    // The units' names are hashed once and each requesting function looked up once: O(U + R)
+    // on average for `U` units and `R` requests, never a scan of the units per request.
+    let names: std::collections::HashSet<&str> = summaries
+        .units
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let mut seen: std::collections::HashSet<Option<usize>> = std::collections::HashSet::new();
     let complete = findings.http_sites.iter().all(|site| {
+        if !seen.insert(site.function) {
+            return true;
+        }
+        una_core::label_counters::pass_step();
         site.function
             .and_then(|id| env.functions.get(id))
             .is_some_and(|def| {
                 let module = env.modules.get(def.module).map_or("", |m| m.path.as_str());
-                summaries.find(&format!("{module}.{}", def.name)).is_some()
+                names.contains(format!("{module}.{}", def.name).as_str())
             })
     });
     (label, culprit, raised, complete)

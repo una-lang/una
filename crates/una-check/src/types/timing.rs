@@ -2539,13 +2539,21 @@ fn internal_label() -> Label {
 /// `P10⁰` from [`site_labels`] with [`Residue::none`], `P11⁰` from `p11`, which is called only
 /// when `P10⁰` is above `internal`, since the meet is `internal` at most otherwise. Neither
 /// reads the `L_res` this computes, so there is no cycle; the labels of the deadlines that P11
-/// reads come from the probe's previous round, which only rises. Core IR leaves out a body in
+/// reads come from the probe's previous round, which only rises; `P10⁰` reads that round's
+/// labels too, through the `within`s in the bodies, a join with `L_res` that reaches the same
+/// least fixpoint. Core IR leaves out a body in
 /// error, so in a round of the probe whose checks found errors P11 could miss the gaps of a
 /// function that makes a request; `p11` is then `⊤`, fail-closed, and the meet is `P10⁰`.
 ///
 /// **Sources.** One per function that holds a request, in source order, labeled
 /// `internal ⊔ (P10⁰ of its requests ⊓ P11⁰)`, whose join is the term (labels form a
-/// distributive lattice), so a message names the request whose deadline leaves the residue. A
+/// distributive lattice), so a message names the request whose deadline leaves the residue.
+/// **Limit of the name.** The message names the first function, in source order, whose source
+/// is above the bound, not the code that raised it: `P10⁰` reads `τ⁰` of the bodies, which hold
+/// the results of `within`s whose labels the probe's previous round joined with `L_res`, so a
+/// function that reads nothing `secret` itself can rise with the package's history and be the
+/// one named (`within_http`, review 1 L1 of #1717). The label is right; only the name is
+/// coarse. A
 /// request in a handler's operation is named as such. A package with no request has no term:
 /// its `L_res` is unchanged.
 ///

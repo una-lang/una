@@ -145,7 +145,9 @@ fn the_history_of_a_limit_scales_linearly() {
     let sizes = [250, 500, 1_000, 2_000, 4_000];
     let judged = |n: usize, raised: bool, codes: &[String]| {
         assert!(raised, "`L_lim` of {n} functions stays at most `internal`");
-        assert_eq!(codes, Vec::<String>::new());
+        // With no limits, the only refusal is that of the requests' `secret` history (proposed
+        // ADR 0117 amendment of 2026-12-01, #1717), U4001 at requests.
+        assert!(codes.iter().all(|code| code == "U4001"), "{codes:?}");
     };
     let counts: Vec<usize> = sizes
         .iter()

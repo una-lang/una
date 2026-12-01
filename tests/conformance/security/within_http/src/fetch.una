@@ -1,13 +1,15 @@
--- test: a time-out over `Http` is at least `internal` (ADR 0117 IF2): it can be recovered from with `attempt` or `if error use`, never failed on publicly (U4002), and an expression over `Http` that reads a `secret` binding makes `Http`'s `internal` failure too low (U4001 at the `within`, ADR 0116 IF8), and the request, which accepts `internal` data, runs under the timing floor (U4003); since the ADR 0117 amendment of 2026-11-28 (item 2, #1717), a package that performs an operation of `Http` has `L_res` at least `internal` joined with when its requests are made, and the request of `leaky`, made at a time its `secret` argument decides, makes the deadlines of `strict` and `tolerant` `secret` too: their requests run under that floor (U4003) their deadlines' `TimedOut` is above the `internal` that `Http.get`'s failure carries (U4001 at each `within`), and `tolerant`'s `internal` result cannot hold its outcome (U4001)
+-- test: a time-out over `Http` is at least `internal` (ADR 0117 IF2): it can be recovered from with `attempt` or `if error use`, never failed on publicly (U4002), and an expression over `Http` that reads a `secret` binding makes `Http`'s `internal` failure too low (U4001 at the `within`, ADR 0116 IF8), and the request, which accepts `internal` data, runs under the timing floor (U4003); since the ADR 0117 amendment of 2026-11-28 (item 2, #1717), a package that performs an operation of `Http` has `L_res` at least `internal` joined with when its requests are made, and the request of `leaky`, made at a time its `secret` argument decides, makes the deadlines of `strict` and `tolerant` `secret` too: their requests run under that floor (U4003) their deadlines' `TimedOut` is above the `internal` that `Http.get`'s failure carries (U4001 at each `within`), and `tolerant`'s `internal` result cannot hold its outcome (U4001); under the proposed ADR 0117 amendment of 2026-12-01 (#1717, review 1 H1), a request whose history is above `internal` is refused with U4001 too, since a deadline's cut of an earlier request of its zone can delay it and its `internal` failure would carry that history
 -- spec: spec/27 §5
--- expect: error U4002 at src/fetch.una:22:5
--- expect: error U4001 at src/fetch.una:36:17
--- expect: error U4003 at src/fetch.una:36:25
--- expect: error U4001 at src/fetch.una:29:8
--- expect: error U4003 at src/fetch.una:21:15
--- expect: error U4003 at src/fetch.una:28:25
--- expect: error U4001 at src/fetch.una:21:15
--- expect: error U4001 at src/fetch.una:28:17
+-- expect: error U4002 at src/fetch.una:24:5
+-- expect: error U4001 at src/fetch.una:38:17
+-- expect: error U4003 at src/fetch.una:38:25
+-- expect: error U4001 at src/fetch.una:31:8
+-- expect: error U4003 at src/fetch.una:23:15
+-- expect: error U4003 at src/fetch.una:30:25
+-- expect: error U4001 at src/fetch.una:23:15
+-- expect: error U4001 at src/fetch.una:30:17
+-- expect: error U4001 at src/fetch.una:30:25
+-- expect: error U4001 at src/fetch.una:38:25
 module fetch
 
 import std.time (second)

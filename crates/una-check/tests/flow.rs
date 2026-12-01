@@ -859,10 +859,19 @@ fn the_residue_of_a_cut_request_takes_the_meet_of_p10_and_p11() {
     );
     let between = "  const first = attempt @http.get(url, headers: [], key_name: None)\n  const spent = crunch(key)\n";
     let refused = timing_errors(&cut_package(params, between, "", "internal Int"));
-    assert_eq!(refused.len(), 1, "{refused:?}");
+    // The `within` of `probe`, and, under the proposed amendment of 2026-12-01 (review 1 H1),
+    // each of the two requests, whose `secret` history their `internal` failures would carry.
+    assert_eq!(refused.len(), 3, "{refused:?}");
     assert!(
         refused[0].contains("a flow from `secret` to `internal`")
             && refused[0].contains("the requests in `app.fetch` that a deadline can cut"),
+        "{refused:?}"
+    );
+    assert!(
+        refused[1..].iter().all(
+            |message| message.starts_with("every request of `Http` fails")
+                && message.contains("the code between two requests in `app.fetch`")
+        ),
         "{refused:?}"
     );
 }

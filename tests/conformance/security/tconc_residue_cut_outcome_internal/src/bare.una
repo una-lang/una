@@ -1,0 +1,16 @@
+-- test: the twin of `tconc_residue_cut_outcome` whose work between the two requests is on `internal` data: the history of when the requests are made is `internal`, which the `internal` failure of the second request may carry, so the program is accepted (proposed ADR 0117 amendment of 2026-12-01, #1717)
+-- spec: spec/24 §5
+-- expect: ok
+module bare
+
+crunch(key: internal Int) -> internal Int = key * 3
+
+pub fetch(key: internal Int, url: Text) -> internal Bool
+  uses @http: Http[get]
+=
+  const first = attempt @http.get(url, headers: [], key_name: None)
+  const spent = crunch(key)
+  const second = attempt @http.get(url, headers: [], key_name: None)
+  when second
+    is Ok(response) -> true
+    is Err(failure) -> false

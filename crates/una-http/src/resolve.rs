@@ -39,9 +39,10 @@
 //!   such steps, which code without tasks can leave one after the other, delay a later request
 //!   of their zone, possibly past that request's deadline (k is 1 for pools of fewer than 8
 //!   threads; the default `--io-threads` 64 gives a lookup pool of 16 with k = 4 and a connect
-//!   pool of 64 with k = 16). That is residue (`spec/26 §7` rule 5), which `L_res` does not
-//!   yet count for a deadline's cut: ADR 0117's amendment of 2026-11-28 (Proposed, #1717) makes
-//!   it count, item 2, and this share MUST NOT ship before that is accepted and implemented.
+//!   pool of 64 with k = 16). That is residue (`spec/26 §7` rule 5), which `L_res` counts for a
+//!   deadline's cut too: ADR 0117's amendment of 2026-11-28 (accepted, #1717), item 2,
+//!   implemented by the checker's `timing::cut_requests`; this share MUST NOT ship apart from
+//!   it.
 //! - **The hand-off.** Each pool job costs, on average, O(1) map operations on the name and the
 //!   zone (linear in the name's length), one push and one pop under the pool's mutex, a wake of
 //!   one pool thread, and a reply on the request's own channel: about two thread wakes per step,

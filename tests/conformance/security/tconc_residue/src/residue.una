@@ -1,7 +1,9 @@
--- test: the residue of a cancelled request (ADR 0116 P9): a started task works on a `secret` before its request, so whether that request had left when its `tasks` statement cancelled it, and holds a helper beside later code, depends on the `secret`; `L_res` is `secret`, and the deadline of a later request in a function no task reaches carries it, above the `internal` that the failure of `Http.get` carries: U4001 at the `within`, and the request, which accepts `internal` data, runs under the timing floor (U4003)
+-- test: the residue of a cancelled request (ADR 0116 P9): a started task works on a `secret` before its request, so whether that request had left when its `tasks` statement cancelled it, and holds a helper beside later code, depends on the `secret`; `L_res` is `secret`, and the deadline of a later request in a function no task reaches carries it, above the `internal` that the failure of `Http.get` carries: U4001 at the `within`, and the request, which accepts `internal` data, runs under the timing floor (U4003); under the proposed ADR 0117 amendment of 2026-12-01 (#1717, review 1 H1), a request whose history is above `internal` is refused with U4001 too, since a deadline's cut of an earlier request of its zone can delay it and its `internal` failure would carry that history
 -- spec: spec/27 §5
--- expect: error U4001 at src/residue.una:31:15
--- expect: error U4003 at src/residue.una:31:23
+-- expect: error U4001 at src/residue.una:33:15
+-- expect: error U4003 at src/residue.una:33:23
+-- expect: error U4001 at src/residue.una:18:25
+-- expect: error U4001 at src/residue.una:33:23
 module residue
 
 import std.time (millisecond)

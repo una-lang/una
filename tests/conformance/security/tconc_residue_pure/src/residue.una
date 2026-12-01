@@ -1,6 +1,7 @@
--- test: the residue of a cancelled request beside a site that makes no request (ADR 0116 P9): a started task works on a `secret` before its request, and a helper that its cancellation leaves working spends the machine's cores beside any later code, so `L_res` is `secret` and joins the timing label of every site; a `within` over pure work, in a function no task reaches, then has a `secret` outcome, which an `internal` binding refuses (U4001)
+-- test: the residue of a cancelled request beside a site that makes no request (ADR 0116 P9): a started task works on a `secret` before its request, and a helper that its cancellation leaves working spends the machine's cores beside any later code, so `L_res` is `secret` and joins the timing label of every site; a `within` over pure work, in a function no task reaches, then has a `secret` outcome, which an `internal` binding refuses (U4001); under the proposed ADR 0117 amendment of 2026-12-01 (#1717, review 1 H1), a request whose history is above `internal` is refused with U4001 too, since a deadline's cut of an earlier request of its zone can delay it and its `internal` failure would carry that history
 -- spec: spec/27 §5
--- expect: error U4001 at src/residue.una:31:25
+-- expect: error U4001 at src/residue.una:32:25
+-- expect: error U4001 at src/residue.una:16:25
 module residue
 
 import std.time (millisecond)

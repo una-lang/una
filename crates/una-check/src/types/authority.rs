@@ -3422,7 +3422,188 @@ pub(crate) fn limit_timing(
 ) -> Label {
     let graph = super::timing::graph(env, findings);
     let concurrency = super::timing::concurrency(env, findings, &graph);
-    let limits = super::timing::limit_labels(env, findings, &graph, &concurrency, residue);
+    let label = limited_timing(
+        env,
+        findings,
+        settings,
+        residue,
+        sources,
+        (&graph, &concurrency),
+        report,
+    );
+    cut_timing(
+        env,
+        findings,
+        settings,
+        sources,
+        (&graph, &concurrency),
+        report,
+    );
+    label
+}
+
+/// The proposed amendment of ADR 0117 of 2026-12-01 (#1717, review 1 H1): every failure of an
+/// `Http` operation is `internal` (`spec/24 §5` rule 3), and the share per zone lets a
+/// deadline's cut of an earlier request of a zone delay a later one, possibly past its own
+/// deadline, so its `TimedOut` would carry the timing of when the earlier requests were made.
+/// That timing is the cut term's `L⁰_lim = P10⁰ ⊓ P11⁰` ([`super::timing::cut_requests`]), so
+/// in a package that performs an operation of `Http`, whatever limits the grants carry, it MUST
+/// be at most `internal`, as `L_lim` must under limits: U4001 at each request whose own `P10⁰`
+/// is above `internal`, in the bodies whose `Gap` raised P11 when there are some, otherwise at
+/// every such request, as for `L_lim`. P11 counts as `⊤` when Core IR misses the body of a
+/// function that makes a request. Linear, as [`limit_timing`] is: one pass of the ancestors'
+/// labels, P11 only when `P10⁰` is above `internal`, and O(R log R) for the requests.
+fn cut_timing(
+    env: &Env<'_>,
+    findings: &Findings,
+    settings: &Manifest,
+    sources: (&una_syntax::SourceDb, &una_syntax::SourceDb),
+    (graph, concurrency): (&super::timing::Graph, &super::timing::Concurrency),
+    report: &mut Report<'_>,
+) {
+    if findings.http_sites.is_empty() {
+        return;
+    }
+    let internal = Label {
+        level: una_syntax::ast::Level::Internal,
+        ..Label::public()
+    };
+    let none = super::timing::Residue::none();
+    let p10 = super::timing::site_labels(env, graph, concurrency, &none, &findings.http_sites);
+    if p10.label.flows_to(&internal) {
+        return;
+    }
+    let (between, gap, raised, complete) = super::between::limit_label(
+        env,
+        findings,
+        settings,
+        concurrency,
+        &none,
+        sources,
+        &internal,
+        None,
+    );
+    let (p11, gap, raised) = if complete {
+        (between, gap, raised)
+    } else {
+        (
+            Label::top(&env.categories),
+            None,
+            std::collections::BTreeMap::new(),
+        )
+    };
+    if p10.label.meet(&p11).flows_to(&internal) {
+        return;
+    }
+    let sites = history_sites(env, findings, &p10.sites, &raised, &internal);
+    for (site, by, label) in history_names(&sites, gap.as_ref(), &raised) {
+        // A request that the rule of limits refused is not named twice.
+        if report.has(Code::U4001, site) {
+            continue;
+        }
+        let mut diagnostic = report.make(
+            Code::U4001,
+            site,
+            format!(
+                "every request of `Http` fails with `internal` failures, `TimedOut` at its deadline included, and a deadline's cut of an earlier request of its zone can delay this one, so it must be made at a time `internal` data at most decides, but when it is made depends on {by}, labeled `{label}`"
+            ),
+        );
+        diagnostic.repairs.push(Report::advice(
+            "move the work on data above `internal` out of the functions that lead to this request, or out of the code between two requests",
+        ));
+        report.push(diagnostic);
+    }
+}
+
+/// The requests that a history above `internal` refuses (`spec/27 §9` rule 5): those whose own
+/// label is above `internal`, one per span, in source order, and of them those in the bodies
+/// whose `Gap` raised P11, when there are some.
+fn history_sites<'s>(
+    env: &Env<'_>,
+    findings: &Findings,
+    sites: &'s [super::timing::LimitSite],
+    raised: &std::collections::BTreeMap<String, Label>,
+    internal: &Label,
+) -> Vec<(&'s super::timing::LimitSite, Option<String>)> {
+    let functions: std::collections::HashMap<Span, String> = findings
+        .http_sites
+        .iter()
+        .filter_map(|site| {
+            let def = env.functions.get(site.function?)?;
+            let module = env.modules.get(def.module).map_or("", |m| m.path.as_str());
+            Some((site.span, format!("{module}.{}", def.name)))
+        })
+        .collect();
+    let mut sites: Vec<(&super::timing::LimitSite, Option<String>)> = sites
+        .iter()
+        .filter(|site| !site.label.flows_to(internal))
+        .map(|site| (site, functions.get(&site.span).cloned()))
+        .collect();
+    sites.sort_by_key(|(site, _)| (site.span.file, site.span.start, site.span.end));
+    sites.dedup_by_key(|(site, _)| site.span);
+    let inside: Vec<(&super::timing::LimitSite, Option<String>)> = sites
+        .iter()
+        .filter(|(_, f)| f.as_ref().is_some_and(|f| raised.contains_key(f)))
+        .cloned()
+        .collect();
+    if inside.is_empty() { sites } else { inside }
+}
+
+/// What each request of [`history_sites`] names as the source of its history, and that
+/// source's label: the code between two requests in its own function when that raised P11,
+/// else P11's first source, else the ancestor of P10, else the tasks beside it.
+fn history_names(
+    sites: &[(&super::timing::LimitSite, Option<String>)],
+    gap: Option<&(String, Label)>,
+    raised: &std::collections::BTreeMap<String, Label>,
+) -> Vec<(Span, String, Label)> {
+    sites
+        .iter()
+        .map(|(site, function)| {
+            let own = function
+                .as_ref()
+                .and_then(|f| raised.get(f).map(|label| (f, label)));
+            let (by, label) = match (&site.raiser, gap, own) {
+                (Some(super::timing::Raiser::Ancestor(..)), _, Some((f, label))) => (
+                    format!("the code between two requests in `{f}`"),
+                    label.clone(),
+                ),
+                (Some(super::timing::Raiser::Ancestor(..)), Some((source, label)), None) => {
+                    (source.clone(), label.clone())
+                }
+                (Some(super::timing::Raiser::Ancestor(name, label, own)), None, _) => {
+                    let how = if *own {
+                        "which makes it"
+                    } else {
+                        "which leads to it"
+                    };
+                    (format!("the work of {name}, {how}"), label.clone())
+                }
+                (Some(super::timing::Raiser::Residue(source, label)), _, _) => {
+                    (source.clone(), label.clone())
+                }
+                (Some(super::timing::Raiser::Beside) | None, _, _) => (
+                    "tasks that can run beside it".to_owned(),
+                    site.label.clone(),
+                ),
+            };
+            (site.span, by, label)
+        })
+        .collect()
+}
+
+/// The rule of limits of [`limit_timing`], on the graph and [`super::timing::Concurrency`] it
+/// built: `L_lim`, with U4001 at the requests it refuses when a grant carries limits.
+fn limited_timing(
+    env: &Env<'_>,
+    findings: &Findings,
+    settings: &Manifest,
+    residue: &super::timing::Residue,
+    sources: (&una_syntax::SourceDb, &una_syntax::SourceDb),
+    (graph, concurrency): (&super::timing::Graph, &super::timing::Concurrency),
+    report: &mut Report<'_>,
+) -> Label {
+    let limits = super::timing::limit_labels(env, findings, graph, concurrency, residue);
     let internal = Label {
         level: una_syntax::ast::Level::Internal,
         ..Label::public()
@@ -3436,7 +3617,7 @@ pub(crate) fn limit_timing(
         env,
         findings,
         settings,
-        &concurrency,
+        concurrency,
         residue,
         sources,
         &internal,
