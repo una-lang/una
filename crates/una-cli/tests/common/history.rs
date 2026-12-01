@@ -151,7 +151,12 @@ pub fn observe_history(
     server.take();
     let output = if native {
         let built = una(&dir, &["build", "."]);
-        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        if built.status.code() != Some(0) {
+            // A program that `una check` refuses has no executable: what the outside sees is
+            // the build's refusal (`http_limits.rs`, the `secret` half).
+            let _ = std::fs::remove_dir_all(&dir);
+            return (built.status.code(), String::new(), server.take());
+        }
         Command::new(dir.join("target/una/history"))
             .args(["--grant", &limited])
             .current_dir(&dir)

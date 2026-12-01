@@ -124,6 +124,15 @@ impl Summaries {
     }
 }
 
+/// What [`limit_label`] returns: the label, the source a message names, the units whose `Gap`
+/// is above the bound with that `Gap`, and whether Core IR holds every requesting body.
+pub(crate) type LimitLabel = (
+    Label,
+    Option<(String, Label)>,
+    std::collections::BTreeMap<String, Label>,
+    bool,
+);
+
 /// P11's `L_lim` of the checked package (ADR 0117 IF4, ADR 0116 P11): the join of `Gap` over
 /// every unit that reaches a request, of the driver's gaps in a driven run (all of `τ⁰(step)`,
 /// `Suf(init) ⊔ Pre(step)` and `Pre(on_stop)`), of `τ_conc` at every request, and of `L_res`;
@@ -133,7 +142,10 @@ impl Summaries {
 /// checks gave its time-out (`τ` of the `within`, of the body of a `for ever within`), `L_res`
 /// joined; a driver whose `step` Core IR does not hold counts as `⊤`. A `within` that
 /// [`super::env::Env::within_timing`] does not hold yet counts as `absent` when it is given, the
-/// bottom of the probe's least fixpoint (`public`), and as `⊤` otherwise.
+/// bottom of the probe's least fixpoint (`public`), and as `⊤` otherwise. The last value is
+/// whether Core IR holds the body of every function that makes a request: Core IR leaves out a
+/// body in error, and P11 then misses its gaps, so a caller that needs P11 to be sound in a
+/// round with errors (the probe of pass 2) takes `⊤` for P11 when it is `false`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn limit_label(
     env: &super::env::Env<'_>,
@@ -144,11 +156,7 @@ pub(crate) fn limit_label(
     sources: (&una_syntax::SourceDb, &una_syntax::SourceDb),
     bound: &Label,
     absent: Option<&Label>,
-) -> (
-    Label,
-    Option<(String, Label)>,
-    std::collections::BTreeMap<String, Label>,
-) {
+) -> LimitLabel {
     let top = Label::top(&env.categories);
     let (program, _) = super::elab::program(env, findings, sources.0, sources.1);
     // The label of each deadline's decision, by the span of the whole `e within d` and by that
@@ -239,7 +247,17 @@ pub(crate) fn limit_label(
             |(_, s)| s.clone(),
         )
     });
-    (label, culprit, raised)
+    // Every function that makes a request has its unit; a request outside a function (a
+    // handler's operation) counts as missing, fail-closed.
+    let complete = findings.http_sites.iter().all(|site| {
+        site.function
+            .and_then(|id| env.functions.get(id))
+            .is_some_and(|def| {
+                let module = env.modules.get(def.module).map_or("", |m| m.path.as_str());
+                summaries.find(&format!("{module}.{}", def.name)).is_some()
+            })
+    });
+    (label, culprit, raised, complete)
 }
 
 /// A unit's name as a message shows it.

@@ -2491,8 +2491,10 @@ pub(crate) fn residue_of(env: &Env<'_>, findings: &Findings, history: History<'_
     let concurrent = concurrent_functions(findings);
     let concurrency = concurrency(env, findings, &graph);
     let mut residue = residue(env, findings, &graph, &concurrency);
+    // P11 over a Core IR that misses the body of a function that makes a request (a body in
+    // error, in a round of the probe) would miss its gaps: `⊤` then, so the meet is P10's.
     let p11 = |concurrency: &Concurrency| {
-        super::between::limit_label(
+        let (label, _, _, complete) = super::between::limit_label(
             env,
             findings,
             history.settings,
@@ -2501,8 +2503,12 @@ pub(crate) fn residue_of(env: &Env<'_>, findings: &Findings, history: History<'_
             history.sources,
             &internal_label(),
             history.absent,
-        )
-        .0
+        );
+        if complete {
+            label
+        } else {
+            Label::top(&env.categories)
+        }
     };
     cut_requests(env, findings, &graph, &concurrency, &p11, &mut residue);
     server_label(env, findings, &graph, &concurrent, residue)
@@ -2533,7 +2539,9 @@ fn internal_label() -> Label {
 /// `P10⁰` from [`site_labels`] with [`Residue::none`], `P11⁰` from `p11`, which is called only
 /// when `P10⁰` is above `internal`, since the meet is `internal` at most otherwise. Neither
 /// reads the `L_res` this computes, so there is no cycle; the labels of the deadlines that P11
-/// reads come from the probe's previous round, which only rises.
+/// reads come from the probe's previous round, which only rises. Core IR leaves out a body in
+/// error, so in a round of the probe whose checks found errors P11 could miss the gaps of a
+/// function that makes a request; `p11` is then `⊤`, fail-closed, and the meet is `P10⁰`.
 ///
 /// **Sources.** One per function that holds a request, in source order, labeled
 /// `internal ⊔ (P10⁰ of its requests ⊓ P11⁰)`, whose join is the term (labels form a

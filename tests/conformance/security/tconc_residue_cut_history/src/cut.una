@@ -1,6 +1,6 @@
 -- test: ADR 0117 amendment of 2026-11-28, item 2, the history term: the term that `L_res` gains in a package that performs an operation of `Http` is `internal` joined with when its requests are made, `L⁰_lim`; here the code between two requests works on a `secret` (P11 and P10 agree), so a deadline that cuts it leaves its zone's place held at a time the `secret` decides, and the `within` around pure work on `public` data elsewhere is `secret`, which `w`, declared `internal`, cannot hold (U4001)
 -- spec: spec/26 §7
--- expect: error U4001 at src/cut.una:25:25
+-- expect: error U4001 at src/cut.una:25:27
 module cut
 
 import std.time (millisecond)
@@ -14,14 +14,14 @@ double(n: Int) -> Int = n * 2
 pub fetch(key: secret Int, url: Text) -> Unit
   uses @http: Http[get]
 =
-  let first = attempt @http.get(url, headers: [], key_name: None)
-  let spent = crunch(key)
-  let second = attempt @http.get(url, headers: [], key_name: None)
+  const first = attempt @http.get(url, headers: [], key_name: None)
+  const spent = crunch(key)
+  const second = attempt @http.get(url, headers: [], key_name: None)
   unit
 
 --- A deadline around pure work on `public` data, in a function that makes no request.
 pub probe(n: Int) -> internal Int
 =
-  let w: internal Int = double(n) within 10 * millisecond
+  const w: internal Int = double(n) within 10 * millisecond
     if error use 0
   w

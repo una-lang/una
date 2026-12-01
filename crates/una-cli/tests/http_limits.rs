@@ -543,8 +543,11 @@ fn the_history_of_a_limit_does_not_depend_on_a_secret() {
     // covered only `fetch`, whose timing is `internal`, so both runs started, and the server
     // received 1 request when `key` was 0 and 2 when it was large, as the positive control of
     // `timing_channels.rs` shows of the `public` twin. Now `run`, an ancestor of the request,
-    // makes `L_lim` `secret`, and both runs are refused before `main`, exit code 2, the same way,
-    // which is deterministic: this half runs in the ordinary suite.
+    // makes `L_lim` `secret`, and both runs are refused before `main` the same way, which is
+    // deterministic: this half runs in the ordinary suite. Since the ADR 0117 amendment of
+    // 2026-11-28, item 2 (#1717), `L_res` joins that `secret` history too, so `una check`
+    // refuses the program already (U4001 at the `within` of `fetch`): `una run` exits with 1,
+    // and `una build` makes no executable, exit code 1 as well.
     let server = history::CountingServer::start();
     for native in [false, true] {
         let large = history::large_key(native);
@@ -553,7 +556,7 @@ fn the_history_of_a_limit_does_not_depend_on_a_secret() {
             history::observe_history(&server, large, true, native),
         ];
         assert_eq!(secret[0], secret[1], "native {native}: {secret:?}");
-        assert_eq!(secret[0], (Some(2), String::new(), 0), "native {native}");
+        assert_eq!(secret[0], (Some(1), String::new(), 0), "native {native}");
     }
 }
 

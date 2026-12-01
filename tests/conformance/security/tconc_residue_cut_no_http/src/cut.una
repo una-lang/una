@@ -10,6 +10,6 @@ double(n: Int) -> Int = n * 2
 --- A deadline around pure work on `public` data, in a function that makes no request.
 pub probe(n: Int) -> Int
 =
-  let w: Int = double(n) within 10 * millisecond
+  const w: Int = double(n) within 10 * millisecond
     if error use 0
   w

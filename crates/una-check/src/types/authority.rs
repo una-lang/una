@@ -3432,7 +3432,7 @@ pub(crate) fn limit_timing(
     }
     // ADR 0116 P11 (#1155): the code between two requests. P10's label and P11's are both
     // sound bounds of the history, so their meet is; P11 needs Core IR, built only here.
-    let (between, gap, raised) = super::between::limit_label(
+    let (between, gap, raised, _) = super::between::limit_label(
         env,
         findings,
         settings,

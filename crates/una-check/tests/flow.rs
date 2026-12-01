@@ -801,9 +801,9 @@ fn a_for_ever_within_beside_secret_tasks_names_the_tasks_beside_it() {
     );
 }
 
-/// The U4001 messages of a package of edition 0.4 whose one module is `text`, at `src/app.una`.
+/// The U4001 messages of a package of edition 0.5 whose one module is `text`, at `src/app.una`.
 fn timing_errors(text: &str) -> Vec<String> {
-    let manifest = "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"0.4\"\n";
+    let manifest = "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"0.5\"\n";
     let (names, types) = run(&[("una.toml", manifest), ("src/app.una", text)], false);
     assert!(names.is_empty(), "{names:?}");
     types
@@ -818,7 +818,7 @@ fn timing_errors(text: &str) -> Vec<String> {
 /// a `within` over pure work on `public` data bound to a `let` of type `ty` in `probe`.
 fn cut_package(fetch_params: &str, before: &str, after: &str, ty: &str) -> String {
     format!(
-        "module app\n\nimport std.time (millisecond)\n\ncrunch(key: secret Int) -> secret Int = key * 3\n\ndouble(n: Int) -> Int = n * 2\n\npub fetch({fetch_params}url: Text) -> Unit\n  uses @http: Http[get]\n=\n{before}  let reply = attempt @http.get(url, headers: [], key_name: None)\n{after}  unit\n\npub probe(n: Int) -> {ty}\n=\n  let w: {ty} = double(n) within 10 * millisecond\n    if error use 0\n  w\n"
+        "module app\n\nimport std.time (millisecond)\n\ncrunch(key: secret Int) -> secret Int = key * 3\n\ndouble(n: Int) -> Int = n * 2\n\npub fetch({fetch_params}url: Text) -> Unit\n  uses @http: Http[get]\n=\n{before}  const reply = attempt @http.get(url, headers: [], key_name: None)\n{after}  unit\n\npub probe(n: Int) -> {ty}\n=\n  const w: {ty} = double(n) within 10 * millisecond\n    if error use 0\n  w\n"
     )
 }
 
@@ -841,7 +841,7 @@ fn a_package_that_makes_requests_has_internal_residue() {
         Vec::<String>::new()
     );
     // No request in the package: no term.
-    let without = "module app\n\nimport std.time (millisecond)\n\ndouble(n: Int) -> Int = n * 2\n\npub probe(n: Int) -> Int\n=\n  let w: Int = double(n) within 10 * millisecond\n    if error use 0\n  w\n";
+    let without = "module app\n\nimport std.time (millisecond)\n\ndouble(n: Int) -> Int = n * 2\n\npub probe(n: Int) -> Int\n=\n  const w: Int = double(n) within 10 * millisecond\n    if error use 0\n  w\n";
     assert_eq!(timing_errors(without), Vec::<String>::new());
 }
 
@@ -851,13 +851,13 @@ fn a_package_that_makes_requests_has_internal_residue() {
 /// stays `internal`; `secret` work between two requests raises both, and the term is `secret`.
 #[test]
 fn the_residue_of_a_cut_request_takes_the_meet_of_p10_and_p11() {
-    let before = "  let spent = crunch(key)\n";
+    let before = "  const spent = crunch(key)\n";
     let params = "key: secret Int, ";
     assert_eq!(
         timing_errors(&cut_package(params, before, "", "internal Int")),
         Vec::<String>::new()
     );
-    let between = "  let first = attempt @http.get(url, headers: [], key_name: None)\n  let spent = crunch(key)\n";
+    let between = "  const first = attempt @http.get(url, headers: [], key_name: None)\n  const spent = crunch(key)\n";
     let refused = timing_errors(&cut_package(params, between, "", "internal Int"));
     assert_eq!(refused.len(), 1, "{refused:?}");
     assert!(

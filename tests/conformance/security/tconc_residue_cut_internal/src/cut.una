@@ -11,12 +11,12 @@ double(n: Int) -> Int = n * 2
 pub fetch(url: Text) -> Unit
   uses @http: Http[get]
 =
-  let reply = attempt @http.get(url, headers: [], key_name: None)
+  const reply = attempt @http.get(url, headers: [], key_name: None)
   unit
 
 --- A deadline around pure work on `public` data, in a function that makes no request.
 pub probe(n: Int) -> internal Int
 =
-  let w: internal Int = double(n) within 10 * millisecond
+  const w: internal Int = double(n) within 10 * millisecond
     if error use 0
   w
