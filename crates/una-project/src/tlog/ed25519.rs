@@ -1,12 +1,18 @@
-//! Strict Ed25519 verification, one rule for every implementation (ADR 0122 rule 38): RFC 8032
-//! encodings; a canonical `S`, below the group order; public keys and `R` that are canonical
-//! encodings of points not of small order; and the cofactorless equation.
+//! Strict Ed25519 verification, one rule for every implementation (ADR 0122 rule 38 and its
+//! amendment of 2026-12-01): RFC 8032 encodings; a canonical `S`, below the group order; public
+//! keys and `R` that are canonical encodings of points of the prime-order subgroup (neither of
+//! small order nor of mixed order); and the cofactorless equation. With `A` and `R` in the
+//! prime-order subgroup, the cofactored and the cofactorless equations agree on every signature
+//! accepted, so no two conforming verifiers disagree.
 //!
 //! The equation is `ed25519-dalek`'s `verify_strict`, pure Rust with no C: it also refuses a
 //! non-canonical `S`, weak keys and a small-order `R`. The checks on the encodings of `A` and
-//! `R` and on `S` are this module's too, before the library is asked, so the rule does not
-//! depend on what one library version accepts. O(1) per signature.
+//! `R`, on their order and on `S` are this module's too, before the library is asked, so the
+//! rule does not depend on what one library version accepts. O(1) per signature: the order test
+//! is one decompression and one scalar multiplication by the group order per point, two per
+//! signature, on top of the equation's.
 
+use curve25519_dalek::edwards::CompressedEdwardsY;
 use ed25519_dalek::{Signature, VerifyingKey};
 
 /// The order of the group, little-endian: L = 2^252 + 27742317777372353535851937790883648493.
@@ -52,9 +58,11 @@ const SMALL_ORDER_Y: [[u8; 32]; 5] = [
 pub enum Refusal {
     /// A key or signature of the wrong length.
     Length,
-    /// The public key is not a canonical encoding, or is a point of small order.
+    /// The public key is not a canonical encoding, or is a point not of prime order (of small
+    /// or of mixed order).
     Key,
-    /// `R` is not a canonical encoding, or is a point of small order.
+    /// `R` is not a canonical encoding, or is a point not of prime order (of small or of mixed
+    /// order).
     R,
     /// `S` is not below the group order.
     S,
@@ -84,6 +92,17 @@ fn acceptable_point(encoding: &[u8; 32]) -> bool {
     below(&y, &PRIME) && !SMALL_ORDER_Y.contains(&y)
 }
 
+/// Whether the point that `encoding` decodes to lies in the prime-order subgroup: `[L]P` is the
+/// identity, so it has no torsion component (ADR 0122 rule 38, amendment of 2026-12-01). This
+/// refuses the points of mixed order, which [`acceptable_point`] lets through. One scalar
+/// multiplication by the group order, O(1). A `y` with no point is left to the equation, which
+/// refuses it, as in [`acceptable_point`].
+fn prime_order(encoding: &[u8; 32]) -> bool {
+    CompressedEdwardsY(*encoding)
+        .decompress()
+        .is_none_or(|point| point.is_torsion_free())
+}
+
 /// Verifies `signature` (64 bytes, `R` then `S`) of `message` under `key` (32 bytes) by the
 /// strict rule of ADR 0122 rule 38.
 pub fn verify(key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), Refusal> {
@@ -94,10 +113,10 @@ pub fn verify(key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), Refusa
     let (r, s) = signature.split_at(32);
     let r: &[u8; 32] = r.try_into().map_err(|_| Refusal::Length)?;
     let s: &[u8; 32] = s.try_into().map_err(|_| Refusal::Length)?;
-    if !acceptable_point(key32) {
+    if !acceptable_point(key32) || !prime_order(key32) {
         return Err(Refusal::Key);
     }
-    if !acceptable_point(r) {
+    if !acceptable_point(r) || !prime_order(r) {
         return Err(Refusal::R);
     }
     if !below(s, &ORDER) {
