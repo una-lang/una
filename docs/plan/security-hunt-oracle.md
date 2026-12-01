@@ -92,7 +92,7 @@ Every run happens inside a sandbox:
    - a channel outside the model that the projection did not exempt, which is a fix to the projection, with a note;
    - a release that a policy explains, which is a fix to the generator.
 3. **Record.** Every candidate is kept with its seed, the program, the variation and both runs' evidence.
-4. **A confirmed leak** follows the S-xx process: a repro under `tests/conformance/security`, an ADR when a rule changes, the fix in both editions, and patch releases.
+4. **A confirmed leak** follows the S-xx process: a repro under `tests/conformance/security`, an ADR when a rule changes, the fix in every edition it affects, released in the next release (no fix is backported to an earlier line, #2483).
 
 ## 8. Cost
 
