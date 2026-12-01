@@ -84,6 +84,7 @@ Text works on Unicode scalar values: `.len` counts them; `is_digits` holds when 
 - `sum(xs)` is the exact sum of the elements as an `Int`, and `0` when `xs` is empty. `Int` has no bound, so the sum never overflows. Edition `0.2` keeps this meaning for its generic `sum` (`spec/20 §6` rule 1).
 - `or_else(o, default)` is the value `v` when `o` is `Some(v)`, and `default` when `o` is `None`. `default` is an argument like any other, a value by the time of the call whatever `o` is (`spec/11 §4`); a call with effects is bound with `let` before it is given (U3013).
 - `to_int(t)` is `Some(n)` when `t` is an optional `-` followed by one or more ASCII digits, leading zeros allowed, where `n` is the integer they write (`"-0"` is `0`). It is `None` for any other text, among them the empty text, `"-"`, a leading `+`, whitespace and digits outside ASCII. (Security fix, 2026-10-18, #914, in every edition.) A text of more than 4300 digits, the sign excluded and leading zeros included, is `None`, the bound of `parse_int` (`spec/22 §4`) and of a JSON integer (`spec/23 §3`): converting d digits takes more than linear time, O(d²) up to the bound and O(M(d) log d) beyond, so a longer text is refused before any conversion, and the work a text asks for stays linear in its length (the reason restated 2026-11-26, #1223). Writing has no such bound (`spec/11 §7`).
+- (ADR 0132.) Each function's time and space are bounded as §5 states.
 
 The prelude's types mean:
 
@@ -148,3 +149,243 @@ Usable only in test code (ADR 0028, ADR 0043):
 | `test_exchange(request: Request) -> Exchange` | (Edition 0.4, ADR 0123 rule 21.) An exchange of `request` with a fresh reply right (`spec/31 §8`) |
 
 (Edition 0.4, ADR 0123 rule 21.) `std.testing` also declares `pub kind TestRequestError = | Refused`.
+
+## 5. Costs
+
+(ADR 0132, in every edition.) Each operation of the standard library has a stated cost: an upper bound on the time of one call and on the extra space it allocates, its result included, in the sizes of its arguments. A bound holds in the interpreter and in native code alike (`spec/16 §5`); constant factors are not part of it. A bound states what each engine MUST achieve: an engine that misses one has a defect, never a different specification.
+
+**The model.**
+
+1. **Steps.** One step is a constant amount of work: an instruction, a reference-count update, an allocation of a bounded size, a check of the memory budget (`spec/11 §7`), which adds O(1) per allocation and changes no bound.
+2. **Sizes.** n is the length of a list `xs`, the number of entries of a map or the items of a collection, and for a `BitSet` its size; b is the length of a text `t` in UTF-8 bytes, and m the length in bytes of the other text argument, as in `spec/22 §2`, or the items of the other collection of a set operation, as in `spec/28`; d is the number of 64-bit limbs of an `Int` or of a decimal's coefficient, 1 for one that fits a machine word; \|k\| is the size of a key or an item of a hash table (`spec/28 §1`); result is the size of the result, in UTF-8 bytes for a text. s(x), the size of a value x, is 1 for a value of a fixed size (`Bool`, `Unit`, a fixed-width integer, `F64`, `F32`, a variant without fields), d for an `Int`, b for a `Text`, and one plus the sizes of its parts for a value with parts; size(xs) is n plus the sizes of the elements of `xs`. A row defines any other symbol it uses.
+3. **Passing values.** An argument or a result is passed by reference, in O(1), except an `Int`, which an engine MAY copy to read or return, in O(d). Every bound includes that cost.
+4. **Comparisons.** `==` and the order of `spec/03 §1` on two values x and y take O(min(s(x), s(y))) steps. A bound counted in comparisons multiplies by that cost.
+5. **Function parameters.** For `map`, `filter`, `first_where`, `fold` and the `update` of a map, a bound counts the calls of the function parameter; each call costs what its body costs.
+6. **Held once and given up.** An update of a value that no other binding holds, or that the caller gives up at the call, its last use, happens in place (`spec/16 §4` rule 7, `spec/17 §7` rule 3, ADR 0072); otherwise the value is copied first, in O(n). The table gives both bounds.
+7. **Amortized and expected.** A bound is for the worst case of one call unless it says otherwise. An **amortized** bound holds for the total of any sequence of k calls on one value, divided by k. An **expected** bound holds on average over the hashing key of a table (`spec/28 §1`), for every input, and applies to `HashMap` and `HashSet` only.
+8. **Host calls.** An operation of a host capability is counted in the time and space it spends on the program's side, and in host calls (a request to the operating system or the network). The time the host takes for a call is outside the model. Each operation also records one trace event (`spec/11 §5`), in O(the size of its arguments and outcome). An operation that a user handler serves costs what the handler's body costs.
+
+**The cost table.** Every public operation of the standard library has exactly one row in the tables of this section headed `| Operation | Cost | Space |`, and every row names one. The operations are the functions and predicates of the prelude and of `std.testing`, the operations of the host capabilities, and the built-in methods on each receiver type: the items that `docs/std/listing.json` and `docs/std/builtins.json` list from the checker's own sources. A kind, its constructors and a constant are values, not operations. The rows have a fixed form, so that a tool can read them (ADR 0132 rule 23):
+
+- The first cell is one code span, the operation's name: `name` for a function of the prelude, `module.name` for one of another module (`std.testing.elapse`), `Capability.op` for an operation of a host capability (`Files.read`), and `Receiver.name` for a built-in method, `Receiver` being the receiver's type without its type arguments (`Map.has`), `F` for every fixed-width integer type (`spec/18`).
+- The cost and the space are each one or more clauses separated by `; `. Each clause starts with a bound, `O(...)`, `amortized O(...)`, `expected O(...)` or `expected amortized O(...)`, and what follows the bound in the clause says when it holds or what it counts (`comparisons`, `when xs is held once`). A `|` inside a cell is written `\|`.
+
+The prelude: lists, options and maps (§1, `spec/17 §8`, `spec/20 §6`, `spec/21 §2`).
+
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `abs` | O(d) | O(d) |
+| `min` | O(1) comparisons | O(1) |
+| `max` | O(1) comparisons | O(1) |
+| `is_empty` | O(1) | O(1) |
+| `first` | O(1) | O(1) |
+| `at` | O(1) | O(1) |
+| `append` | amortized O(1) when `xs` is held once or given up at the call, through any number of call levels (ADR 0072, ADR 0107); O(n) otherwise | amortized O(1) when `xs` is held once or given up at the call; O(n) otherwise |
+| `set` | O(1) when `xs` is held once (ADR 0107); O(n) otherwise | O(1) when `xs` is held once; O(n) otherwise |
+| `contains` | O(size(xs)), stopping at the first element equal to `item` | O(1) |
+| `map` | O(n) and n calls of `each` | O(n) |
+| `filter` | O(n) and n calls of `keep` | O(n) |
+| `first_where` | O(n) and at most n calls of `keep`, stopping at the first element it accepts | O(1) |
+| `fold` | O(n) and n calls of `step` | O(1) beyond the accumulator |
+| `sum` | O(size(xs)) | O(d), d the limbs of the result |
+| `sort` | O(n log n) comparisons; O(n) comparisons when `xs` is already in order | O(n) |
+| `is_some` | O(1) | O(1) |
+| `is_ok` | O(1) | O(1) |
+| `or_else` | O(1) | O(1) |
+| `empty_map` | O(1) | O(1) |
+
+The prelude: text (§1, `spec/22 §2`, whose times come from ADR 0070).
+
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `is_digits` | O(b) | O(1) |
+| `starts_with` | O(m), m the bytes of `prefix` | O(1) |
+| `trim` | O(b) | O(b) |
+| `to_int` | O(b), a text of more than 4300 digits being refused before any conversion (§1) | O(b) |
+| `split` | O(b + m) | O(b) |
+| `join` | O(result) | O(result) |
+| `ends_with` | O(m) | O(1) |
+| `contains_text` | O(b + m) | O(1) |
+| `find` | O(b + m) | O(1) |
+| `replace` | O(b + m + result) | O(result) |
+| `slice` | O(result) once the text has its index of positions (`spec/22 §6` rule 1); O(b) for the first call that builds it | O(result) |
+| `to_upper` | O(b) | O(b) |
+| `to_lower` | O(b) | O(b) |
+| `chars` | O(b) | O(b) |
+| `bytes` | O(b) | O(b) |
+| `parse_int` | O(b) | O(b) |
+| `trim_start` | O(result + trimmed), trimmed the bytes of white space removed | O(result) |
+| `trim_end` | O(result + trimmed), trimmed the bytes of white space removed | O(result) |
+
+The prelude: JSON and numbers (`spec/23 §6`, `spec/29`).
+
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `parse_json` | O(n + Σ k log k), n the scalar values of `t` and k the keys of each object; O(n) when the keys of every object are in order | O(n) |
+| `to_json` | O(n), n the scalar values of the result, beyond its numbers; O(M(d) log d) for each `Number` of d digits, M(d) the cost of a product of two d-digit integers | O(n) |
+| `quote_json` | O(b) | O(b), at most 6b + 2 bytes |
+| `is_json_number` | O(b) | O(1) |
+| `nan` | O(1) | O(1) |
+| `infinity` | O(1) | O(1) |
+| `f64_from_bits` | O(1) | O(1) |
+| `parse_f64` | O(b) | O(1) |
+| `as_f64` | O(d) for a `Number` of d limbs; O(b) for a `Decimal` of b bytes | O(1) |
+| `json_number` | O(1) | O(1) |
+| `f32_from_bits` | O(1) | O(1) |
+| `parse_f32` | O(b) | O(1) |
+| `parse_decimal` | O(b + d²), d the limbs of the coefficient, a coefficient of more than 4,300 digits being refused in O(b) (`spec/29 §16` rule 6) | O(d) |
+| `as_decimal` | O(d) for a `Number`, as `widen`; O(b + d²) for a `Decimal` of b bytes, as `parse_decimal` | O(d) |
+| `json_decimal` | O(d²) | O(d) |
+| `array` | O(n) | O(n) |
+| `array_filled` | O(n), n the `length` | O(n) |
+| `matrix` | O(r · c), r the `rows` and c the `columns` | O(r · c) |
+| `matrix_filled` | O(r · c), r the `rows` and c the `columns` | O(r · c) |
+| `matrix_diagonal` | O(n²), n the length of `values` | O(n²) |
+| `tensor` | O(r + n), r the rank and n the elements | O(r + n) |
+| `tensor_filled` | O(r + n), r the rank and n the elements | O(r + n) |
+
+`std.testing` (§4, `spec/31 §8`).
+
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `std.testing.fake_hash` | O(d) | O(d), the result 32 bytes |
+| `std.testing.elapse` | O(1), a deadline it passes being found by what waits on it | O(1) |
+| `std.testing.test_request` | O(t + b), t the bytes of `target` and b those of `body` | O(t + b) |
+| `std.testing.test_exchange` | O(1) | O(1) |
+
+The host capabilities (§3, `spec/24`, `spec/31`), with g the grants of the capability that allow the operation, c the components of a path once §3 normalizes it, and p its bytes. A path whose located resolution and the canonicalization of its prefix disagree (a spelling in another letter case on a file system that ignores case, or a limit of the host) is resolved prefix by prefix, in O(c²) lookups for each grant, which the host's limit on the length of a path bounds.
+
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `Console.print` | O(b) and one write of b + 1 bytes to standard output | O(b) |
+| `Clock.now` | O(1) and one read of the clock, none under virtual time (`spec/26 §8`) | O(1) |
+| `Env.get` | O(m + r) and one lookup of the variable, m the bytes of `name` and r those of its value | O(r) |
+| `Files.read` | O(g · p) and O(g · c) lookups of directory entries, then one read of the file; O(r) for its r bytes and their UTF-8 check | O(p + r) |
+| `Files.write` | O(g · p) and O(g · c) lookups of directory entries, then one write; O(b) for the b bytes of `content` | O(p + b) |
+| `Keys.hmac` | O(q log K + b), q the bytes of `key_name`, K the keys of the grant and b the bytes of `data`, with no host call, the keys being read once, before `main` | O(1), the result 32 bytes |
+| `Http.get` | O(s + r + G) and at most 6 requests with its redirects (`spec/24 §2` rule 3), s the bytes it sends, r those of the responses it reads, which `spec/24 §4` rule 1 bounds, and G its grants (`spec/27 §9` rule 7) | O(s + r) |
+| `Http.post` | O(s + r + G) and at most 6 requests with its redirects, as `Http.get` | O(s + r) |
+| `Http.put` | O(s + r + G) and at most 6 requests with its redirects, as `Http.get` | O(s + r) |
+| `Http.delete` | O(s + r + G) and at most 6 requests with its redirects, as `Http.get` | O(s + r) |
+| `HttpServer.next` | expected O(1) to deliver a request the host has read; O(r) to read its r bytes (`spec/31 §6` rule 12) | O(r) |
+| `HttpServer.reply` | O(r) to check and write a reply of r bytes; O(log c) for each connection closed for pressure over c with a reply pending (`spec/31 §6` rule 12) | O(r) |
+| `HttpServer.close` | expected O(1) | O(1) |
+
+The built-in methods (§2, `spec/18 §4` and `§5`, `spec/21 §2`, `spec/28`).
+
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `Text.len` | O(1) | O(1) |
+| `List.len` | O(1) | O(1) |
+| `Map.len` | O(1) | O(1) |
+| `Set.len` | O(1) | O(1) |
+| `HashMap.len` | O(1) | O(1) |
+| `HashSet.len` | O(1) | O(1) |
+| `BitSet.len` | O(1) | O(1) |
+| `BitSet.size` | O(1) | O(1) |
+| `Map.has` | O(log n) comparisons (ADR 0069) | O(1) |
+| `Map.get` | O(log n) comparisons (ADR 0069) | O(1) |
+| `Map.set` | O(log n) comparisons when `m` is held once (ADR 0069); O(n) otherwise | O(log n) when `m` is held once; O(n) otherwise |
+| `Map.remove` | O(log n) comparisons when `m` is held once (ADR 0069); O(n) otherwise | O(log n) when `m` is held once; O(n) otherwise |
+| `Map.with` | O(log n) comparisons when `m` is given up at the call; O(n) otherwise | O(log n) when `m` is given up at the call; O(n) otherwise |
+| `Map.without` | O(log n) comparisons when `m` is given up at the call; O(n) otherwise | O(log n) when `m` is given up at the call; O(n) otherwise |
+| `Map.update` | O(log n) comparisons and one call of `change` when `m` is held once; O(n) otherwise | O(log n) when `m` is held once; O(n) otherwise |
+| `Map.keys` | O(n) | O(n) |
+| `Map.values` | O(n) | O(n) |
+| `Map.entries` | O(n) | O(n) |
+| `Set.has` | O(log n) comparisons | O(1) |
+| `Set.add` | O(log n) comparisons when `s` is held once; O(n) otherwise | O(log n) when `s` is held once; O(n) otherwise |
+| `Set.remove` | O(log n) comparisons when `s` is held once; O(n) otherwise | O(log n) when `s` is held once; O(n) otherwise |
+| `Set.with` | O(log n) comparisons when `s` is given up at the call; O(n) otherwise | O(log n) when `s` is given up at the call; O(n) otherwise |
+| `Set.without` | O(log n) comparisons when `s` is given up at the call; O(n) otherwise | O(log n) when `s` is given up at the call; O(n) otherwise |
+| `Set.first` | O(log n) | O(1) |
+| `Set.last` | O(log n) | O(1) |
+| `Set.between` | O(log n + l) comparisons, l the items listed | O(l), l the items listed |
+| `Set.items` | O(n) | O(n) |
+| `Set.union` | O(n + m) comparisons | O(n + m) |
+| `Set.intersection` | O(n + m) comparisons | O(min(n, m)) |
+| `Set.difference` | O(n + m) comparisons | O(n) |
+| `Set.is_subset` | O(n + m) comparisons | O(1) |
+| `HashMap.has` | expected O(\|k\|) | O(1) |
+| `HashMap.get` | expected O(\|k\|) | O(1) |
+| `HashMap.set` | expected amortized O(\|k\|) when `m` is held once; O(n) otherwise | amortized O(1) when `m` is held once; O(n) otherwise |
+| `HashMap.remove` | expected amortized O(\|k\|) when `m` is held once; O(n) otherwise | amortized O(1) when `m` is held once; O(n) otherwise |
+| `HashMap.with` | expected amortized O(\|k\|) when `m` is given up at the call; O(n) otherwise | amortized O(1) when `m` is given up at the call; O(n) otherwise |
+| `HashMap.without` | expected amortized O(\|k\|) when `m` is given up at the call; O(n) otherwise | amortized O(1) when `m` is given up at the call; O(n) otherwise |
+| `HashMap.update` | expected amortized O(\|k\|) and one call of `change` when `m` is held once; O(n) otherwise | amortized O(1) when `m` is held once; O(n) otherwise |
+| `HashMap.keys` | O(n) | O(n) |
+| `HashMap.values` | O(n) | O(n) |
+| `HashMap.entries` | O(n) | O(n) |
+| `HashMap.same_entries` | expected O(n · \|k\|) | O(1) |
+| `HashSet.has` | expected O(\|k\|) | O(1) |
+| `HashSet.add` | expected amortized O(\|k\|) when `s` is held once; O(n) otherwise | amortized O(1) when `s` is held once; O(n) otherwise |
+| `HashSet.remove` | expected amortized O(\|k\|) when `s` is held once; O(n) otherwise | amortized O(1) when `s` is held once; O(n) otherwise |
+| `HashSet.with` | expected amortized O(\|k\|) when `s` is given up at the call; O(n) otherwise | amortized O(1) when `s` is given up at the call; O(n) otherwise |
+| `HashSet.without` | expected amortized O(\|k\|) when `s` is given up at the call; O(n) otherwise | amortized O(1) when `s` is given up at the call; O(n) otherwise |
+| `HashSet.items` | O(n) | O(n) |
+| `HashSet.union` | expected O(m · \|k\|) when `s` is given up at the call; expected O((n + m) · \|k\|) otherwise | O(n + m) |
+| `HashSet.intersection` | expected O(min(n, m) · \|k\| + r log r), r the items of the result, or O(n · \|k\|) when that is smaller | O(r), r the items of the result |
+| `HashSet.difference` | expected O(m · \|k\|) when `s` is given up at the call; expected O(n · \|k\|) otherwise | O(n) |
+| `HashSet.is_subset` | expected O(n · \|k\|); O(1) when n > m | O(1) |
+| `HashSet.same_items` | expected O(n · \|k\|) | O(1) |
+| `Stack.push` | amortized O(1) when `s` is held once; O(n) otherwise | amortized O(1) when `s` is held once; O(n) otherwise |
+| `Stack.pop` | amortized O(1) when `s` is held once; O(n) otherwise | amortized O(1) when `s` is held once; O(n) otherwise |
+| `Stack.peek` | O(1) | O(1) |
+| `Stack.items` | O(n) | O(n) |
+| `Queue.push` | amortized O(1) when `q` is held once; O(n) otherwise | amortized O(1) when `q` is held once; O(n) otherwise |
+| `Queue.pop` | amortized O(1) when `q` is held once; O(n) otherwise | amortized O(1) when `q` is held once; O(n) otherwise |
+| `Queue.push_front` | amortized O(1) when `q` is held once; O(n) otherwise | amortized O(1) when `q` is held once; O(n) otherwise |
+| `Queue.pop_back` | amortized O(1) when `q` is held once; O(n) otherwise | amortized O(1) when `q` is held once; O(n) otherwise |
+| `Queue.peek` | O(1) | O(1) |
+| `Queue.peek_back` | O(1) | O(1) |
+| `Queue.items` | O(n) | O(n) |
+| `PriorityQueue.push` | amortized O(log n) comparisons when `q` is held once; O(n) otherwise | amortized O(1) when `q` is held once; O(n) otherwise |
+| `PriorityQueue.pop` | amortized O(log n) comparisons when `q` is held once; O(n) otherwise | amortized O(1) when `q` is held once; O(n) otherwise |
+| `PriorityQueue.pop_ranked` | amortized O(log n) comparisons when `q` is held once; O(n) otherwise | amortized O(1) when `q` is held once; O(n) otherwise |
+| `PriorityQueue.peek` | O(1) | O(1) |
+| `PriorityQueue.peek_priority` | O(1) | O(1) |
+| `PriorityQueue.items` | O(n log n) comparisons | O(n) |
+| `BitSet.has` | O(1) | O(1) |
+| `BitSet.add` | O(1) when `b` is held once; O(n / 64) otherwise | O(1) when `b` is held once; O(n / 64) otherwise |
+| `BitSet.remove` | O(1) when `b` is held once; O(n / 64) otherwise | O(1) when `b` is held once; O(n / 64) otherwise |
+| `BitSet.with` | O(1) when `b` is given up at the call; O(n / 64) otherwise | O(1) when `b` is given up at the call; O(n / 64) otherwise |
+| `BitSet.without` | O(1) when `b` is given up at the call; O(n / 64) otherwise | O(1) when `b` is given up at the call; O(n / 64) otherwise |
+| `BitSet.union` | O(n / 64) | O(n / 64) |
+| `BitSet.intersection` | O(n / 64) | O(n / 64) |
+| `BitSet.difference` | O(n / 64) | O(n / 64) |
+| `BitSet.is_subset` | O(n / 64) | O(1) |
+| `BitSet.first` | O(n / 64) | O(1) |
+| `BitSet.last` | O(n / 64) | O(1) |
+| `BitSet.items` | O(n / 64 + l), l the members | O(l), l the members |
+| `Int.to_i8` | O(1), the `overflow` obligation bounding `x` to 64 bits | O(1) |
+| `Int.to_i16` | O(1), the `overflow` obligation bounding `x` to 64 bits | O(1) |
+| `Int.to_i32` | O(1), the `overflow` obligation bounding `x` to 64 bits | O(1) |
+| `Int.to_i64` | O(1), the `overflow` obligation bounding `x` to 64 bits | O(1) |
+| `Int.to_u8` | O(1), the `overflow` obligation bounding `x` to 64 bits | O(1) |
+| `Int.to_u16` | O(1), the `overflow` obligation bounding `x` to 64 bits | O(1) |
+| `Int.to_u32` | O(1), the `overflow` obligation bounding `x` to 64 bits | O(1) |
+| `Int.to_u64` | O(1), the `overflow` obligation bounding `x` to 64 bits | O(1) |
+| `Int.to_int` | O(d) | O(d) |
+| `F.to_i8` | O(1) | O(1) |
+| `F.to_i16` | O(1) | O(1) |
+| `F.to_i32` | O(1) | O(1) |
+| `F.to_i64` | O(1) | O(1) |
+| `F.to_u8` | O(1) | O(1) |
+| `F.to_u16` | O(1) | O(1) |
+| `F.to_u32` | O(1) | O(1) |
+| `F.to_u64` | O(1) | O(1) |
+| `F.to_int` | O(1) | O(1) |
+| `F.wrapping_add` | O(1) | O(1) |
+| `F.wrapping_sub` | O(1) | O(1) |
+| `F.wrapping_mul` | O(1) | O(1) |
+| `F.saturating_add` | O(1) | O(1) |
+| `F.saturating_sub` | O(1) | O(1) |
+| `F.saturating_mul` | O(1) | O(1) |
+| `F.bit_and` | O(1) | O(1) |
+| `F.bit_or` | O(1) | O(1) |
+| `F.bit_xor` | O(1) | O(1) |
+| `F.bit_not` | O(1) | O(1) |
+| `F.shift_right` | O(1) | O(1) |
+| `F.wrapping_shift_left` | O(1) | O(1) |
+
+The tables of `spec/21 §2`, `spec/22 §2` and `spec/28`, and the cost rules of `spec/23 §6` and `spec/29`, state the same bounds in their chapters' words. The operators, methods and conversions of the numeric types of `spec/29`, and the functions of the standard modules `std.time`, `std.drive`, `std.limit` and `std.collections`, cost what their chapters state.
