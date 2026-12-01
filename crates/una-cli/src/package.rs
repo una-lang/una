@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use una_diag::{Code, Diagnostic};
 use una_project::ita::{check_consent, check_lock_consistency, parse_ita_lock, parse_ita_manifest};
 use una_project::itaoca::Itaoca;
+use una_project::tree::{EntryId, entry_id};
 use una_project::vendor::Problem;
 use una_project::{
     Edition, Format, Manifest, ProjectError, Role, discover, parse_lock, parse_manifest,
@@ -162,7 +163,7 @@ fn load_within(
         modules: Vec::new(),
         disk_paths: BTreeMap::new(),
         enclosing_edition: if loaded.single {
-            enclosing_edition(path)?
+            enclosing_edition(path, loaded.single_id)?
         } else {
             None
         },
@@ -374,10 +375,19 @@ pub fn load_files(files: &[(String, String)]) -> Result<Package, LoadError> {
 /// [`unchanged`] checks that nothing the result rests on changed meanwhile, and an error
 /// naming what changed is returned otherwise. O(depth of the path), and O(links × components)
 /// for a manifest that is a link.
-fn enclosing_edition(path: &Path) -> Result<Option<Edition>, LoadError> {
+fn enclosing_edition(path: &Path, file: Option<EntryId>) -> Result<Option<Edition>, LoadError> {
+    #[cfg(test)]
+    walk_hook::fire(&walk_hook::Step::Started);
     let Ok(absolute) = std::fs::canonicalize(path).or_else(|_| std::path::absolute(path)) else {
         return Ok(None);
     };
+    // The file the path names now must be the one whose bytes were read, so that the
+    // directories pinned are the ones it was read from (#2449, review 1 of #2503, L1).
+    let pinned_file = PinnedFile {
+        path: absolute.clone(),
+        identity: file,
+    };
+    pinned_file.holds()?;
     // Pass 1, before any manifest is looked at: the directories from the file's own up to the
     // first that others can write, each with its identity and whether it is searched (#2449).
     let mut chain = Vec::new();
@@ -386,7 +396,7 @@ fn enclosing_edition(path: &Path) -> Result<Option<Edition>, LoadError> {
         let searched = searched(&meta);
         chain.push(Pinned {
             path: dir.to_path_buf(),
-            identity: una_project::tree::identity_of(&meta),
+            identity: entry_id(&meta),
             searched,
         });
         if !searched {
@@ -394,34 +404,69 @@ fn enclosing_edition(path: &Path) -> Result<Option<Edition>, LoadError> {
         }
     }
     #[cfg(test)]
-    walk_hook::fire(&absolute);
+    walk_hook::fire(&walk_hook::Step::Pinned);
     // Pass 2: the manifests of the directories searched, nearest first.
     let mut seen = Vec::new();
     let found = search_manifests(&chain, &mut seen)?;
     // Whatever was found holds only if nothing it rests on changed meanwhile.
-    unchanged(&chain, &seen)?;
+    unchanged(&pinned_file, &chain, &seen)?;
     Ok(found)
+}
+
+/// The loose file whose enclosing manifest [`enclosing_edition`] searches for.
+struct PinnedFile {
+    /// Its path, canonical when it could be made so.
+    path: PathBuf,
+    /// The identity of the file whose bytes were read, from the opened descriptor; `None` off
+    /// Unix, where no identity is read, or when the caller read none.
+    identity: Option<EntryId>,
+}
+
+impl PinnedFile {
+    /// Whether `path` still names, with no link followed, the file whose bytes were read; true
+    /// when no identity is known. O(1).
+    fn holds(&self) -> Result<(), LoadError> {
+        let Some(identity) = self.identity else {
+            return Ok(());
+        };
+        match std::fs::symlink_metadata(&self.path) {
+            Ok(meta) if entry_id(&meta) == Some(identity) => Ok(()),
+            Ok(_) => Err(changed(&self.path)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(changed(&self.path)),
+            Err(error) => Err(refused(&self.path, error.to_string())),
+        }
+    }
 }
 
 /// A directory above a loose file, as the first pass of [`enclosing_edition`] found it.
 struct Pinned {
     /// Its path.
     path: PathBuf,
-    /// Its identity, read with no link followed.
-    identity: una_project::tree::Identity,
+    /// Its identity, read with no link followed; `None` off Unix, where only its presence is
+    /// checked again.
+    identity: Option<EntryId>,
     /// Whether the search looks into it ([`searched`]).
     searched: bool,
+}
+
+/// What a manifest's path listed, with no link followed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Listed {
+    /// Nothing ("not found").
+    Nothing,
+    /// An entry, with its identity; `None` off Unix, where only its presence is compared.
+    Entry(Option<EntryId>),
 }
 
 /// A manifest's path that the second pass of [`enclosing_edition`] looked at.
 struct Observed {
     /// The path, `ita.una` or `una.toml` of a directory searched.
     path: PathBuf,
-    /// The identity of its entry, read with no link followed; `None` when there was none.
-    listed: Option<una_project::tree::Identity>,
+    /// What it listed.
+    listed: Listed,
     /// The identity of the file whose bytes were read through it, from the opened descriptor,
-    /// when it was read.
-    read: Option<una_project::tree::Identity>,
+    /// when it was read and an identity is known (never off Unix).
+    read: Option<EntryId>,
 }
 
 /// The refusal of the search for an enclosing manifest at `file`.
@@ -430,6 +475,14 @@ fn refused(file: &Path, reason: String) -> LoadError {
         path: file.to_path_buf(),
         reason,
     }
+}
+
+/// The refusal of the search for an enclosing manifest when `at` changed while it ran (#2449).
+fn changed(at: &Path) -> LoadError {
+    refused(
+        at,
+        "it changed while the search for the manifest above a loose file ran".to_owned(),
+    )
 }
 
 /// The second pass of [`enclosing_edition`]: in each directory of `chain` that is searched,
@@ -445,6 +498,8 @@ fn search_manifests(
             Entry::Absent => {}
             Entry::Foreign => return Ok(None),
             Entry::Present => {
+                #[cfg(test)]
+                walk_hook::fire(&walk_hook::Step::Listed(&ita));
                 // Read within its bound (spec/30 §1 rule 4).
                 let (file, read) = una_project::read_project_file_identified(
                     &ita,
@@ -454,7 +509,7 @@ fn search_manifests(
                 .map_err(|error| refused(&ita, error.to_string()))?;
                 mark_read(seen, read);
                 #[cfg(test)]
-                walk_hook::fire(&ita);
+                walk_hook::fire(&walk_hook::Step::Read(&ita));
                 if file.unread_len().is_some() {
                     return Err(refused(
                         &ita,
@@ -472,22 +527,24 @@ fn search_manifests(
             Entry::Absent => {}
             Entry::Foreign => return Ok(None),
             Entry::Present => {
+                #[cfg(test)]
+                walk_hook::fire(&walk_hook::Step::Listed(&toml));
                 let (text, read) = read_toml(&toml).map_err(|reason| refused(&toml, reason))?;
                 mark_read(seen, read);
                 #[cfg(test)]
-                walk_hook::fire(&toml);
+                walk_hook::fire(&walk_hook::Step::Read(&toml));
                 return Ok(Some(
                     parse_manifest(&String::from_utf8_lossy(&text)).0.edition,
                 ));
             }
         }
         #[cfg(test)]
-        walk_hook::fire(&dir.path);
+        walk_hook::fire(&walk_hook::Step::Searched(&dir.path));
     }
     Ok(None)
 }
 
-/// [`entry`] of `path`, recorded in `seen` with the identity of what was listed there.
+/// [`entry`] of `path`, recorded in `seen` with what was listed there.
 fn observe(path: &Path, seen: &mut Vec<Observed>) -> Result<Entry, LoadError> {
     let (found, listed) = listed_entry(path).map_err(|e| refused(path, e))?;
     seen.push(Observed {
@@ -499,34 +556,28 @@ fn observe(path: &Path, seen: &mut Vec<Observed>) -> Result<Entry, LoadError> {
 }
 
 /// Records `read`, the identity of the file just read, on the last path observed.
-fn mark_read(seen: &mut [Observed], read: una_project::tree::Identity) {
+fn mark_read(seen: &mut [Observed], read: Option<EntryId>) {
     if let Some(last) = seen.last_mut() {
-        last.read = Some(read);
+        last.read = read;
     }
 }
 
-/// Whether the search of [`enclosing_edition`] can stand (#2449): every directory of `chain`
-/// still has its identity and is still searched or not as it was, every path of `seen` still
-/// lists the same entry or still none, and a path read still names the file whose bytes were
-/// read. The directories are checked before the paths and again after them, so a directory
-/// swapped for another and swapped back while the search ran is seen by a path that names
-/// another entry, and one left swapped by its own identity. Anything else is an error naming
-/// what changed, never an edition: the search fails closed. Off Unix, where no identity is
-/// read, only the presence of each entry is compared. O(depth).
-fn unchanged(chain: &[Pinned], seen: &[Observed]) -> Result<(), LoadError> {
-    let changed = |at: &Path| {
-        refused(
-            at,
-            "it changed while the search for the manifest above a loose file ran".to_owned(),
-        )
-    };
+/// Whether the search of [`enclosing_edition`] can stand (#2449): the loose file's path still
+/// names the file read, every directory of `chain` still has its identity and is still
+/// searched or not as it was, every path of `seen` still lists the same entry or still none,
+/// and a path read still names the file whose bytes were read. The file and the directories
+/// are checked before the paths and again after them, so a directory swapped for another and
+/// swapped back while the search ran is seen by a path that names another entry, and one left
+/// swapped by its own identity. Anything else is an error naming what changed, never an
+/// edition: the search fails closed. Off Unix, where no identity is read, only the presence of
+/// each entry is compared. O(depth).
+fn unchanged(file: &PinnedFile, chain: &[Pinned], seen: &[Observed]) -> Result<(), LoadError> {
     let chain_holds = || -> Result<(), LoadError> {
+        file.holds()?;
         for dir in chain {
             let meta = std::fs::symlink_metadata(&dir.path)
                 .map_err(|e| refused(&dir.path, e.to_string()))?;
-            if una_project::tree::identity_of(&meta) != dir.identity
-                || searched(&meta) != dir.searched
-            {
+            if entry_id(&meta) != dir.identity || searched(&meta) != dir.searched {
                 return Err(changed(&dir.path));
             }
         }
@@ -535,8 +586,8 @@ fn unchanged(chain: &[Pinned], seen: &[Observed]) -> Result<(), LoadError> {
     chain_holds()?;
     for observed in seen {
         let now = match std::fs::symlink_metadata(&observed.path) {
-            Ok(meta) => Some(una_project::tree::identity_of(&meta)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Ok(meta) => Listed::Entry(entry_id(&meta)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Listed::Nothing,
             Err(error) => return Err(refused(&observed.path, error.to_string())),
         };
         if now != observed.listed {
@@ -545,7 +596,7 @@ fn unchanged(chain: &[Pinned], seen: &[Observed]) -> Result<(), LoadError> {
         if let Some(read) = observed.read {
             let named = std::fs::metadata(&observed.path)
                 .map_err(|e| refused(&observed.path, e.to_string()))?;
-            if una_project::tree::identity_of(&named) != read {
+            if entry_id(&named) != Some(read) {
                 return Err(changed(&observed.path));
             }
         }
@@ -553,22 +604,37 @@ fn unchanged(chain: &[Pinned], seen: &[Observed]) -> Result<(), LoadError> {
     chain_holds()
 }
 
-/// A seam of the tests (#2449): a closure that runs at each step of [`enclosing_edition`],
-/// given the path just passed (the file after the first pass, each directory searched, each
-/// manifest read), so that a test can change the tree at that instant, as a racing writer would.
+/// A seam of the tests (#2449): a closure that runs at each [`walk_hook::Step`] of
+/// [`enclosing_edition`], so that a test can change the tree at that instant, as a racing
+/// writer would.
 #[cfg(test)]
 mod walk_hook {
     use std::cell::RefCell;
     use std::path::Path;
 
-    type Hook = Box<dyn FnMut(&Path)>;
+    /// A step of the search.
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum Step<'a> {
+        /// The search starts: the loose file was read before, and nothing is pinned yet.
+        Started,
+        /// The first pass pinned the file and its directories.
+        Pinned,
+        /// A manifest was listed as present, and is not read yet.
+        Listed(&'a Path),
+        /// A manifest was read.
+        Read(&'a Path),
+        /// A directory was searched and holds no manifest.
+        Searched(&'a Path),
+    }
+
+    type Hook = Box<dyn FnMut(&Step<'_>)>;
 
     thread_local! {
         static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
     }
 
     /// Runs `hook` at each step of the walks this thread makes until [`clear`].
-    pub(super) fn set(hook: impl FnMut(&Path) + 'static) {
+    pub(super) fn set(hook: impl FnMut(&Step<'_>) + 'static) {
         HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }
 
@@ -577,11 +643,11 @@ mod walk_hook {
         HOOK.with(|slot| *slot.borrow_mut() = None);
     }
 
-    /// Runs the hook of this thread, if any, at `at`.
-    pub(super) fn fire(at: &Path) {
+    /// Runs the hook of this thread, if any, at `step`.
+    pub(super) fn fire(step: &Step<'_>) {
         HOOK.with(|slot| {
             if let Some(hook) = slot.borrow_mut().as_mut() {
-                hook(at);
+                hook(step);
             }
         });
     }
@@ -610,17 +676,17 @@ fn entry(path: &Path) -> Result<Entry, String> {
     listed_entry(path).map(|(found, _)| found)
 }
 
-/// [`entry`], with the identity of the entry listed at `path` (with no link followed), `None`
-/// when there is none (#2449).
-fn listed_entry(path: &Path) -> Result<(Entry, Option<una_project::tree::Identity>), String> {
+/// [`entry`], with what is listed at `path` (with no link followed): nothing, or an entry with
+/// its identity (#2449).
+fn listed_entry(path: &Path) -> Result<(Entry, Listed), String> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((Entry::Absent, None));
+            return Ok((Entry::Absent, Listed::Nothing));
         }
         Err(error) => return Err(error.to_string()),
     };
-    let listed = Some(una_project::tree::identity_of(&meta));
+    let listed = Listed::Entry(entry_id(&meta));
     if !meta.file_type().is_symlink() {
         let found = if writable_by_others(&meta) {
             Entry::Foreign
@@ -780,7 +846,7 @@ fn writable_by_others(_: &std::fs::Metadata) -> bool {
 /// a regular file, checked before and after a non-blocking open, of at most 256 MiB, never held
 /// whole past it; with the identity of the file read, from the opened descriptor (#2449).
 /// O(min(n, 256 MiB)).
-fn read_toml(path: &Path) -> Result<(Vec<u8>, una_project::tree::Identity), String> {
+fn read_toml(path: &Path) -> Result<(Vec<u8>, Option<EntryId>), String> {
     una_project::tree::read_regular_identified(path, una_project::content::MAX_BYTES)
 }
 
@@ -1553,7 +1619,7 @@ mod tests {
         ] {
             std::fs::set_permissions(&ita, std::fs::Permissions::from_mode(bits)).unwrap();
             assert_eq!(entry(&ita), Ok(expected), "a manifest of mode {bits:o}");
-            let edition = enclosing_edition(&loose).unwrap();
+            let edition = enclosing(&loose).unwrap();
             let wanted = (bits & 0o022 == 0).then_some(Edition::V0_4);
             assert_eq!(edition, wanted, "a manifest of mode {bits:o}");
         }
@@ -1588,10 +1654,10 @@ mod tests {
         // A direct link to an owner-only manifest gives its edition; to a 0666 one, none.
         symlink(&target, &ita).unwrap();
         assert_eq!(entry(&ita), Ok(Entry::Present));
-        assert_eq!(enclosing_edition(&loose).unwrap(), Some(Edition::V0_4));
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
         mode(&target, 0o666);
         assert_eq!(entry(&ita), Ok(Entry::Foreign));
-        assert_eq!(enclosing_edition(&loose).unwrap(), None);
+        assert_eq!(enclosing(&loose).unwrap(), None);
         mode(&target, 0o644);
         // The target's own directory, writable by the group: foreign.
         mode(&dir.join("mine"), 0o775);
@@ -1605,14 +1671,14 @@ mod tests {
         assert_eq!(entry(&ita), Ok(Entry::Present));
         mode(&dir.join("shared"), 0o775);
         assert_eq!(entry(&ita), Ok(Entry::Foreign));
-        assert_eq!(enclosing_edition(&loose).unwrap(), None);
+        assert_eq!(enclosing(&loose).unwrap(), None);
         // A relative hop through `..` is checked the same way.
         std::fs::remove_file(&ita).unwrap();
         symlink("../shared/hop", &ita).unwrap();
         assert_eq!(entry(&ita), Ok(Entry::Foreign));
         mode(&dir.join("shared"), 0o755);
         assert_eq!(entry(&ita), Ok(Entry::Present));
-        assert_eq!(enclosing_edition(&loose).unwrap(), Some(Edition::V0_4));
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
         // A directory reached through a link, writable by the group, is passed through too.
         std::fs::remove_file(&ita).unwrap();
         symlink(dir.join("shared"), dir.join("mine/via")).unwrap();
@@ -1633,10 +1699,10 @@ mod tests {
         std::fs::remove_file(&ita).unwrap();
         symlink(dir.join("shared/missing"), &ita).unwrap();
         assert_eq!(entry(&ita), Ok(Entry::Present));
-        assert!(enclosing_edition(&loose).is_err());
+        assert!(enclosing(&loose).is_err());
         mode(&dir.join("shared"), 0o775);
         assert_eq!(entry(&ita), Ok(Entry::Foreign));
-        assert_eq!(enclosing_edition(&loose).unwrap(), None);
+        assert_eq!(enclosing(&loose).unwrap(), None);
         mode(&dir.join("shared"), 0o755);
         // A loop is refused, never followed forever.
         std::fs::remove_file(&ita).unwrap();
@@ -1645,7 +1711,7 @@ mod tests {
         symlink(dir.join("mine/a"), &ita).unwrap();
         let error = entry(&ita);
         assert!(error.is_err(), "{error:?}");
-        assert!(enclosing_edition(&loose).is_err());
+        assert!(enclosing(&loose).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1693,7 +1759,7 @@ mod tests {
             matches!(found, Err(_) | Ok(Entry::Foreign)),
             "a manifest in a 0775 directory, past the path length, was trusted: {found:?}"
         );
-        let edition = enclosing_edition(&loose);
+        let edition = enclosing(&loose);
         assert!(
             !matches!(edition, Ok(Some(_))),
             "a manifest in a 0775 directory gave its edition: {edition:?}"
@@ -1721,7 +1787,7 @@ mod tests {
         let meta = std::fs::metadata(&dir).unwrap();
         assert!(searched(&meta));
         assert_eq!(entry(&dir.join("ita.una")), Ok(Entry::Present));
-        let edition = enclosing_edition(&dir.join("src/x.una")).unwrap();
+        let edition = enclosing(&dir.join("src/x.una")).unwrap();
         assert_eq!(edition, Some(Edition::V0_4));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1777,6 +1843,114 @@ mod tests {
         matches!(result, Err(LoadError::Unreadable { reason, .. }) if reason.contains("changed while the search"))
     }
 
+    /// [`enclosing_edition`] of the loose file `path`, with the identity of the file as it is
+    /// now, as [`load`] passes the one `discover` read.
+    fn enclosing(path: &Path) -> Result<Option<Edition>, LoadError> {
+        let read = std::fs::metadata(path)
+            .ok()
+            .and_then(|meta| entry_id(&meta));
+        enclosing_edition(path, read)
+    }
+
+    /// The directory of the loose file swapped after its bytes were read and before the first
+    /// pass, and left so, is an error (review 1 of #2503, L1): the first pass would otherwise
+    /// pin the group member's directory, whose manifest says edition 0.4, as the file's own,
+    /// and every later check would hold. Both with no `x.una` in the swapped-in directory and
+    /// with one of its own. Through [`load`] too, whose read of the file gives the identity.
+    #[cfg(unix)]
+    #[test]
+    fn the_file_directory_swapped_before_the_first_pass_is_an_error() {
+        let (dir, mine, fake, loose) = race_fixture("race-gap");
+        manifest_at(
+            &fake.join("ita.una"),
+            "ita a\n  version 0.1.0\n  edition 0.4\n",
+        );
+        let read = entry_id(&std::fs::metadata(&loose).unwrap());
+        assert!(read.is_some());
+        for planted in [false, true] {
+            if planted {
+                std::fs::write(fake.join("x.una"), "module x\n").unwrap();
+            }
+            let _unhooked = Unhooked;
+            let (a, b) = (mine.clone(), fake.clone());
+            walk_hook::set(move |step| {
+                if *step == walk_hook::Step::Started {
+                    swap(&a, &b);
+                }
+            });
+            let result = enclosing_edition(&loose, read);
+            assert!(changed(&result), "planted {planted}: {result:?}");
+            walk_hook::clear();
+            swap(&mine, &fake);
+            assert_eq!(enclosing(&loose).unwrap(), None, "planted {planted}");
+        }
+        // The same through `load`, which reads the file and passes its identity.
+        let _unhooked = Unhooked;
+        let (a, b) = (mine.clone(), fake.clone());
+        walk_hook::set(move |step| {
+            if *step == walk_hook::Step::Started {
+                swap(&a, &b);
+            }
+        });
+        let loaded = load(&loose);
+        assert!(
+            matches!(&loaded, Err(LoadError::Unreadable { reason, .. }) if reason.contains("changed while the search")),
+            "{:?}",
+            loaded.as_ref().map(|package| package.enclosing_edition)
+        );
+        walk_hook::clear();
+        swap(&mine, &fake);
+        assert_eq!(load(&loose).unwrap().enclosing_edition, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A directory swapped in between the listing of its manifest and the read, and swapped
+    /// back after the read, is an error (review 1 of #2503, L2): the real `mine` holds its own
+    /// manifest (`ita.una` of edition 0.4, `una.toml` of 0.3), so every directory and every listed entry is the same again
+    /// after the swap back, and only the identity of the file read, from its descriptor, shows
+    /// that the bytes read were the group member's (an edition one higher). For `ita.una` and
+    /// `una.toml`.
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_swapped_between_its_listing_and_its_read_is_an_error() {
+        let (dir, mine, fake, loose) = race_fixture("race-listed");
+        for (name, real, planted, edition) in [
+            (
+                "ita.una",
+                "ita a\n  version 0.1.0\n  edition 0.4\n",
+                "ita a\n  version 0.1.0\n  edition 0.5\n",
+                Edition::V0_4,
+            ),
+            (
+                "una.toml",
+                "[package]\nedition = \"0.3\"\n",
+                "[package]\nedition = \"0.4\"\n",
+                Edition::V0_3,
+            ),
+        ] {
+            for at in [&mine, &fake] {
+                let _ = std::fs::remove_file(at.join("ita.una"));
+            }
+            manifest_at(&mine.join(name), real);
+            manifest_at(&fake.join(name), planted);
+            assert_eq!(enclosing(&loose).unwrap(), Some(edition), "{name}");
+            let _unhooked = Unhooked;
+            let (a, b, manifest) = (mine.clone(), fake.clone(), mine.join(name));
+            walk_hook::set(move |step| {
+                if *step == walk_hook::Step::Listed(&manifest)
+                    || *step == walk_hook::Step::Read(&manifest)
+                {
+                    swap(&a, &b);
+                }
+            });
+            let result = enclosing(&loose);
+            assert!(changed(&result), "{name}: {result:?}");
+            walk_hook::clear();
+            assert_eq!(enclosing(&loose).unwrap(), Some(edition), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A directory below one that others can write, swapped for another after the first pass
     /// and left so, is an error, never the other directory's edition (#2449): `shared/mine`
     /// becomes the group member's `shared/fake`, whose `ita.una` says edition 0.4. The control,
@@ -1789,19 +1963,19 @@ mod tests {
             &fake.join("ita.una"),
             "ita a\n  version 0.1.0\n  edition 0.4\n",
         );
-        assert_eq!(enclosing_edition(&loose).unwrap(), None);
+        assert_eq!(enclosing(&loose).unwrap(), None);
         let _unhooked = Unhooked;
-        let (at, a, b) = (loose.clone(), mine.clone(), fake.clone());
+        let (a, b) = (mine.clone(), fake.clone());
         walk_hook::set(move |step| {
-            if step == at {
+            if *step == walk_hook::Step::Pinned {
                 swap(&a, &b);
             }
         });
-        let result = enclosing_edition(&loose);
+        let result = enclosing(&loose);
         assert!(changed(&result), "{result:?}");
         walk_hook::clear();
         swap(&mine, &fake);
-        assert_eq!(enclosing_edition(&loose).unwrap(), None);
+        assert_eq!(enclosing(&loose).unwrap(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1819,16 +1993,16 @@ mod tests {
             let _ = std::fs::remove_file(fake.join("ita.una"));
             manifest_at(&fake.join(name), text);
             let _unhooked = Unhooked;
-            let (at, a, b, read) = (loose.clone(), mine.clone(), fake.clone(), mine.join(name));
+            let (a, b, read) = (mine.clone(), fake.clone(), mine.join(name));
             walk_hook::set(move |step| {
-                if step == at || step == read {
+                if *step == walk_hook::Step::Pinned || *step == walk_hook::Step::Read(&read) {
                     swap(&a, &b);
                 }
             });
-            let result = enclosing_edition(&loose);
+            let result = enclosing(&loose);
             assert!(changed(&result), "{name}: {result:?}");
             walk_hook::clear();
-            assert_eq!(enclosing_edition(&loose).unwrap(), None, "{name}");
+            assert_eq!(enclosing(&loose).unwrap(), None, "{name}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1845,18 +2019,19 @@ mod tests {
             &mine.join("ita.una"),
             "ita a\n  version 0.1.0\n  edition 0.4\n",
         );
-        assert_eq!(enclosing_edition(&loose).unwrap(), Some(Edition::V0_4));
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
         let _unhooked = Unhooked;
-        let (at, a, b, searched_dir) = (loose.clone(), mine.clone(), fake.clone(), mine.clone());
+        let (a, b, searched_dir) = (mine.clone(), fake.clone(), mine.clone());
         walk_hook::set(move |step| {
-            if step == at || step == searched_dir {
+            if *step == walk_hook::Step::Pinned || *step == walk_hook::Step::Searched(&searched_dir)
+            {
                 swap(&a, &b);
             }
         });
-        let result = enclosing_edition(&loose);
+        let result = enclosing(&loose);
         assert!(changed(&result), "{result:?}");
         walk_hook::clear();
-        assert_eq!(enclosing_edition(&loose).unwrap(), Some(Edition::V0_4));
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1872,36 +2047,36 @@ mod tests {
             "ita a\n  version 0.1.0\n  edition 0.4\n",
         );
         let _unhooked = Unhooked;
-        let (at, a, b) = (loose.clone(), mine.clone(), fake.clone());
+        let (a, b) = (mine.clone(), fake.clone());
         walk_hook::set(move |step| {
-            if step == at {
+            if *step == walk_hook::Step::Pinned {
                 std::fs::rename(&a, a.with_extension("aside")).unwrap();
                 symlink(&b, &a).unwrap();
             }
         });
-        let result = enclosing_edition(&loose);
+        let result = enclosing(&loose);
         assert!(changed(&result), "{result:?}");
         walk_hook::clear();
         std::fs::remove_file(&mine).unwrap();
         std::fs::rename(mine.with_extension("aside"), &mine).unwrap();
-        assert_eq!(enclosing_edition(&loose).unwrap(), None);
+        assert_eq!(enclosing(&loose).unwrap(), None);
         // `mine` made writable by the group after the first pass: the search it rests on no
         // longer holds.
         manifest_at(
             &mine.join("ita.una"),
             "ita a\n  version 0.1.0\n  edition 0.4\n",
         );
-        let (at, a) = (loose.clone(), mine.clone());
+        let a = mine.clone();
         walk_hook::set(move |step| {
-            if step == at {
+            if *step == walk_hook::Step::Pinned {
                 std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o775)).unwrap();
             }
         });
-        let result = enclosing_edition(&loose);
+        let result = enclosing(&loose);
         assert!(changed(&result), "{result:?}");
         walk_hook::clear();
         std::fs::set_permissions(&mine, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(enclosing_edition(&loose).unwrap(), Some(Edition::V0_4));
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1920,17 +2095,17 @@ mod tests {
             &mine.join("ita.una"),
             "ita a\n  version 0.1.0\n  edition 0.4\n",
         );
-        assert_eq!(enclosing_edition(&loose).unwrap(), None);
+        assert_eq!(enclosing(&loose).unwrap(), None);
         std::fs::set_permissions(&mine, std::fs::Permissions::from_mode(0o755)).unwrap();
         // A sibling replaced while the search runs changes nothing it rests on.
         let _unhooked = Unhooked;
-        let (at, b) = (loose.clone(), fake.clone());
+        let b = fake.clone();
         walk_hook::set(move |step| {
-            if step == at {
+            if *step == walk_hook::Step::Pinned {
                 std::fs::rename(&b, b.with_extension("gone")).unwrap();
             }
         });
-        assert_eq!(enclosing_edition(&loose).unwrap(), Some(Edition::V0_4));
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
         walk_hook::clear();
         // No directory that others can write above: the first pass reaches the root.
         let open = dir.join("open/pkg/src");
@@ -1945,20 +2120,19 @@ mod tests {
         std::fs::write(open.join("y.una"), "module y\n").unwrap();
         let steps = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let record = std::rc::Rc::clone(&steps);
-        walk_hook::set(move |step| record.borrow_mut().push(step.to_path_buf()));
-        assert_eq!(
-            enclosing_edition(&open.join("y.una")).unwrap(),
-            Some(Edition::V0_4)
-        );
+        walk_hook::set(move |step| record.borrow_mut().push(format!("{step:?}")));
+        assert_eq!(enclosing(&open.join("y.una")).unwrap(), Some(Edition::V0_4));
         walk_hook::clear();
-        assert_eq!(
-            steps.borrow().as_slice(),
-            [
-                open.join("y.una"),
-                open.clone(),
-                dir.join("open/pkg/ita.una")
-            ]
-        );
+        let manifest = dir.join("open/pkg/ita.una");
+        let expected = [
+            walk_hook::Step::Started,
+            walk_hook::Step::Pinned,
+            walk_hook::Step::Searched(&open),
+            walk_hook::Step::Listed(&manifest),
+            walk_hook::Step::Read(&manifest),
+        ]
+        .map(|step| format!("{step:?}"));
+        assert_eq!(steps.borrow().as_slice(), expected);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
