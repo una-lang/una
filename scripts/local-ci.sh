@@ -32,7 +32,7 @@ if [ "${1:-}" = --linux ] || [ "${1:-}" = --linux-arm64 ]; then
     # mounted alone into the container cannot reach: the check runs here, on the host, and the
     # container's run skips it, visibly (#645).
     echo "== Released sections of CHANGELOG.md (on the host)"
-    env -u UNA_SKIP_RELEASED_SECTIONS scripts/check-released-sections.sh \
+    env -u UNA_SKIP_RELEASED_SECTIONS UNA_RELEASED_SECTIONS_SCOPE=ancestors scripts/check-released-sections.sh \
         || fail "Released sections of CHANGELOG.md"
     # The security advisories' releases (#649) need the same tags and history: their test runs
     # here, on the host, and only once it passes is the container told so, in
@@ -119,13 +119,17 @@ step "Check the solver version" scripts/check-solver.sh
 # Every released section of CHANGELOG.md is the one its tag published (#645): an entry that a
 # rebase carried under a released heading fails here, before it merges. The run's evidence never
 # skips it: UNA_SKIP_RELEASED_SECTIONS from the caller is dropped, and only the container, whose
-# host checked the same tree before starting it, skips it, visibly.
+# host checked the same tree before starting it, skips it, visibly. On this release line the
+# scope is the tags the checked commit contains (#2478): the tags of main's later releases are
+# never ancestors here and have no section in this line's CHANGELOG.md, while every release of
+# this line (v0.3.0 and later, all ancestors of a commit of the line) stays checked, as
+# scripts/release-gates.sh checks a release.
 if [ -n "${UNA_LOCAL_CI_RELEASED_SECTIONS_ON_HOST:-}" ] && [ -f /.dockerenv ]; then
     echo "== Released sections of CHANGELOG.md"
     echo "skipped: checked on the host before the container"
 else
     step "Released sections of CHANGELOG.md" \
-        env -u UNA_SKIP_RELEASED_SECTIONS scripts/check-released-sections.sh
+        env -u UNA_SKIP_RELEASED_SECTIONS UNA_RELEASED_SECTIONS_SCOPE=ancestors scripts/check-released-sections.sh
 fi
 # Likewise the security advisories' releases (#715): the host ran their test with the tags
 # before starting the container, which checks the page alone. Said here, since a passing test's
