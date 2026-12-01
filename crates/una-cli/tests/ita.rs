@@ -1057,6 +1057,35 @@ fn a_loose_file_below_a_manifest_that_does_not_read_is_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A manifest that its group or all users can write, in a directory only its owner writes, is
+/// refused with the loose file below it, naming it, never checked under the default edition
+/// (#2420); made writable by its owner only, its edition holds again.
+#[cfg(unix)]
+#[test]
+fn a_loose_file_below_a_manifest_others_can_write_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("una-foreign-manifest-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join("x.una"), MODULE).unwrap();
+    std::fs::write(dir.join("ita.una"), MANIFEST).unwrap();
+    let loose = dir.join("x.una");
+    let loose = loose.to_str().unwrap();
+    for mode in [0o664, 0o666] {
+        std::fs::set_permissions(dir.join("ita.una"), std::fs::Permissions::from_mode(mode))
+            .unwrap();
+        let (code, _, err) = una(&["una", "check", loose]);
+        assert_ne!(code, 0, "a manifest of mode {mode:o}: {err}");
+        assert!(err.contains("ita.una"), "{err}");
+        assert!(err.contains("its group or all users can write"), "{err}");
+    }
+    std::fs::set_permissions(dir.join("ita.una"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let (code, _, err) = una(&["una", "check", loose]);
+    assert_eq!(code, 0, "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The search for the manifest above a loose file stops at a directory any user can write
 /// into, such as `/tmp` or one its group writes (#2410, #2412, #2419): a directory manifest there, which another user could
 /// leave to fail every check below it, is never looked at, and the file has the default
