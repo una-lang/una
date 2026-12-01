@@ -25,6 +25,8 @@ own-provider = ["own-crypto"]
 [dependencies]
 una-core.workspace = true
 una-sys.workspace = true
+# The error number `ENOBUFS`, of a write the serve engine retries (#2496): a constant only.
+libc.workspace = true
 una-hash.workspace = true
 rustls.workspace = true
 webpki-roots.workspace = true

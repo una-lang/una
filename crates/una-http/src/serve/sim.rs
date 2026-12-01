@@ -70,6 +70,10 @@ pub struct Wire {
     pub closed_at: Option<u64>,
     /// The next write to the socket panics, as a socket's own code could.
     panic_on_write: bool,
+    /// The next writes to the socket that fail, and the error number they fail with
+    /// ([`Sim::fail_writes`]).
+    failing_writes: u64,
+    write_errno: i32,
 }
 
 impl Wire {
@@ -114,6 +118,10 @@ impl Socket for SimSocket {
         if std::mem::take(&mut wire.panic_on_write) {
             drop(wire);
             panic!("a socket's write fails by a fault, for a test");
+        }
+        if wire.failing_writes > 0 {
+            wire.failing_writes -= 1;
+            return Err(io::Error::from_raw_os_error(wire.write_errno));
         }
         if wire.allowance == 0 {
             return Err(io::ErrorKind::WouldBlock.into());
@@ -394,6 +402,16 @@ impl Sim {
     pub fn panic_on_next_write(&mut self, k: u64) {
         if let Some(peer) = self.peers.get(&k) {
             lock(&peer.wire).panic_on_write = true;
+        }
+    }
+
+    /// The next `n` writes of the server to connection `k` fail with the operating system's
+    /// error number `errno`, as a refused `write` would (#2496); `u64::MAX` fails them all.
+    pub fn fail_writes(&mut self, k: u64, n: u64, errno: i32) {
+        if let Some(peer) = self.peers.get(&k) {
+            let mut wire = lock(&peer.wire);
+            wire.failing_writes = n;
+            wire.write_errno = errno;
         }
     }
 
