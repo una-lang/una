@@ -287,9 +287,11 @@ The bound on a wrong operand proof, the gap that this amendment first reported, 
 
    This record's Consequences say that division checks "stay in every build", so the zero divisor of `Int`, fixed-width and `Decimal` division is a departure from accepted text, not a reading of it. All five cost a wrong value under a wrong proof, never an access out of bounds, and all five are in the trusted base of the Cranelift build until #2461 adds the checks.
 
+   Since #2461 (v0.5.4, merged as `18364dbf4`), none of the five is unchecked: native code tests the operand and aborts at the operation with U8001, the interpreter's message (shared by both engines, `una_core::Fault`) and exit code 3, and the runtime functions behind them abort instead of returning 0. Reading 1's exception for item 5, reading 2's "except those" for item 5, and their place in reading 3's trusted base no longer apply, and the zero divisor no longer departs from the Consequences. The line references above are to `15d955b04`, before that change.
+
 ### Follow-ups
 
 - **Retag the result:** done in #2245 (commit `4e15511c1`, shipped in v0.5.2). `Lowerer::unchecked` forces bit 0 of its result with one `bor`, the form EL-2 gives the release path.
 - **The `for until` condition:** #2460 (PR #2463, lane S): the verifier walks the condition as code.
-- **The five unchecked operations of reading 5** (the narrowing conversion, `div` and `mod` on `Int` and fixed-width types, `Decimal` divide and remainder by zero, fixed-width shifts outside the width, `rescale_exact` dropping a nonzero digit): #2461 (lane S): add the checks to the Cranelift build.
+- **The five unchecked operations of reading 5** (the narrowing conversion, `div` and `mod` on `Int` and fixed-width types, `Decimal` divide and remainder by zero, fixed-width shifts outside the width, `rescale_exact` dropping a nonzero digit): #2461 (lane S): add the checks to the Cranelift build. Since #2461 (v0.5.4, `18364dbf4`): done.
 - **Assert the canonical representation** as EL-2a asks of the release path: #2462, a debug assertion at each runtime entry point and a test, so that the premise above is tested as well as held by construction.
