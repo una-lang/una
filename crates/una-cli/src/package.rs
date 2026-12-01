@@ -569,14 +569,22 @@ fn mark_read(seen: &mut [Observed], read: Option<EntryId>) {
 /// are checked before the paths and again after them, so a directory swapped for another and
 /// swapped back while the search ran is seen by a path that names another entry, and one left
 /// swapped by its own identity. Anything else is an error naming what changed, never an
-/// edition: the search fails closed. Off Unix, where no identity is read, only the presence of
-/// each entry is compared. O(depth).
+/// edition: the search fails closed. The chain runs up to the first directory that is not
+/// searched, or the root, even when the manifest is found below it, so a rename or a mode
+/// change of any of these directories while the search runs is an error too. Off Unix, where
+/// no identity is read, only that each directory still exists and still is searched, and the
+/// presence of each manifest entry, are compared. O(depth).
 fn unchanged(file: &PinnedFile, chain: &[Pinned], seen: &[Observed]) -> Result<(), LoadError> {
     let chain_holds = || -> Result<(), LoadError> {
         file.holds()?;
         for dir in chain {
-            let meta = std::fs::symlink_metadata(&dir.path)
-                .map_err(|e| refused(&dir.path, e.to_string()))?;
+            let meta = match std::fs::symlink_metadata(&dir.path) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(changed(&dir.path));
+                }
+                Err(error) => return Err(refused(&dir.path, error.to_string())),
+            };
             if entry_id(&meta) != dir.identity || searched(&meta) != dir.searched {
                 return Err(changed(&dir.path));
             }
@@ -2081,12 +2089,14 @@ mod tests {
     }
 
     /// Boundaries of the first pass (#2449): a loose file whose own directory others can write
-    /// is not searched at all, with no error, whatever changes in it then; a change in a
-    /// directory above the one holding the manifest, or in a sibling, is no error; and a walk
-    /// with nothing to stop it reaches the root and gives the edition found on the way.
+    /// is not searched at all, with no error, whatever changes in it then; a sibling, which is
+    /// not in the chain, renamed while the search runs is no error; and a walk with nothing to
+    /// stop it pins every directory up to the root, even with the manifest found below them,
+    /// so a mode change or a rename of an ancestor above the package while the search runs is
+    /// an error (review 2 of #2503, L5), and with nothing changed it gives the edition found.
     #[cfg(unix)]
     #[test]
-    fn the_first_pass_pins_only_what_the_search_rests_on() {
+    fn the_first_pass_pins_every_directory_up_to_the_stop_or_the_root() {
         use std::os::unix::fs::PermissionsExt;
         let (dir, mine, fake, loose) = race_fixture("race-bounds");
         // The file's own directory writable by the group: the chain is that directory alone.
@@ -2118,12 +2128,36 @@ mod tests {
             "ita a\n  version 0.1.0\n  edition 0.4\n",
         );
         std::fs::write(open.join("y.una"), "module y\n").unwrap();
+        // An ancestor above the package, `open`, made writable by its group, then renamed, while
+        // the search runs (after the manifest is read): the edition does not rest on it, but
+        // it was pinned, so the search fails closed.
+        let manifest = dir.join("open/pkg/ita.una");
+        let ancestor = dir.join("open");
+        let (at, above) = (manifest.clone(), ancestor.clone());
+        walk_hook::set(move |step| {
+            if *step == walk_hook::Step::Read(&at) {
+                std::fs::set_permissions(&above, std::fs::Permissions::from_mode(0o775)).unwrap();
+            }
+        });
+        let result = enclosing(&open.join("y.una"));
+        assert!(changed(&result), "{result:?}");
+        walk_hook::clear();
+        std::fs::set_permissions(&ancestor, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (at, above) = (manifest.clone(), ancestor.clone());
+        walk_hook::set(move |step| {
+            if *step == walk_hook::Step::Read(&at) {
+                std::fs::rename(&above, above.with_extension("moved")).unwrap();
+            }
+        });
+        let result = enclosing(&open.join("y.una"));
+        assert!(changed(&result), "{result:?}");
+        walk_hook::clear();
+        std::fs::rename(ancestor.with_extension("moved"), &ancestor).unwrap();
         let steps = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let record = std::rc::Rc::clone(&steps);
         walk_hook::set(move |step| record.borrow_mut().push(format!("{step:?}")));
         assert_eq!(enclosing(&open.join("y.una")).unwrap(), Some(Edition::V0_4));
         walk_hook::clear();
-        let manifest = dir.join("open/pkg/ita.una");
         let expected = [
             walk_hook::Step::Started,
             walk_hook::Step::Pinned,
