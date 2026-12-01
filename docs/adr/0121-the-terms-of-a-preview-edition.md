@@ -484,3 +484,10 @@ Release `v0.4.0` ships edition `0.4` as a preview. No rule of this record change
 **What does not change.** Rules 1 to 20, as the amendment of 2026-11-06 and the note of 2026-11-13 read them: the terms of a preview edition, the stabilizing record, the quiet period, and rule 17, which binds every release.
 
 **Cost.** Not applicable: no algorithm and no run-time or check-time work.
+
+## Amendment (2026-12-01, Accepted): editions `0.1` and `0.2` leave `main` (ADR 0140)
+
+- Status: Accepted by the Owner on 2026-12-01, with ADR 0140 (proposed 2026-11-29). The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs. The text is ADR 0140's Appendix A, unchanged.
+- Issue: #1585.
+
+In the Target, Question 3, rule 16, rule 18 and the Glossary, "the promise of editions `0.1` and `0.2`" is the promise of a stable edition as rule 16 states it, which a later stable edition gains; for editions `0.1` and `0.2` themselves, from the release that ADR 0140 rule 1 names, it binds the releases that served them, which stay published and unchanged, and no later release serves them (this record's amendment of 2026-11-30, item 2; ADR 0140 rule 4). The Glossary's "Today `0.1` and `0.2`" reads: until the release that ADR 0140 rule 1 names; from it, no supported release serves a stable edition until a release declares one stable (ADR 0140 rule 7). In rule 2, "A single file keeps edition `0.1`" reads: a single file has the edition that ADR 0140 rule 10 names. Rule 11's edition test compares each edition `main` serves with the edition before it, from `0.3` against `0.4` (ADR 0140 rule 20). The benchmark baseline, pinned to edition `0.1`, does not move.

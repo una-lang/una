@@ -1,14 +1,14 @@
 # 0140. Retiring editions 0.1 and 0.2 from `main` before 1.0
 
-- Status: Proposed
-- Date: 2026-11-29; revised 2026-11-30 after the Owner's forward-only decision (#2483)
-- Deciders: the Owner (proposed; not accepted). The Owner decided on 2026-11-05 that editions `0.1` and `0.2` may be retired before 1.0, and on 2026-11-29 that the plan is written first, as documents only: nothing is removed before the Owner accepts this record. On 2026-11-30 the Owner decided that only `main` is long-lived, that no fix is ever backported, and that the v0.1.x and v0.3.x lines are retired (#2483); this record follows that decision.
+- Status: Accepted by the Owner on 2026-12-01
+- Date: 2026-12-01 (proposed 2026-11-29; revised 2026-11-30 after the Owner's forward-only decision, #2483)
+- Deciders: the Owner, who accepted this record on 2026-12-01: question 1 answered yes, questions 2 to 4 on their recommended defaults (Questions for the Owner). The Owner decided on 2026-11-05 that editions `0.1` and `0.2` may be retired before 1.0, and on 2026-11-29 that the plan is written first, as documents only: nothing is removed before the Owner accepts this record. On 2026-11-30 the Owner decided that only `main` is long-lived, that no fix is ever backported, and that the v0.1.x and v0.3.x lines are retired (#2483); this record follows that decision.
 - Resolves: issue #1585
 - Related:
   - ADR 0056 rule 16 (the editions, a single file has edition `0.1`, the Gate 1 benchmark stays on edition `0.1`) and its amendment of 2026-10-13 ("Editions `0.1` and `0.2` keep their promise");
   - ADR 0121 (the terms of a preview edition): its Target, Question 3, rule 2, rule 16, rule 18 and the Glossary entry "Stable edition";
   - ADR 0139 rule 4 (at most two editions on `main`; an older edition leaves `main` only by an accepted plan, "the plan of issue #1585 does so for editions `0.1` and `0.2`"), rule 5 and rule 8;
-  - the amendments of 2026-11-30 to ADR 0139 and ADR 0121 (Proposed, issue #2485, PR #2486), which record the Owner's forward-only decision (#2483): only `main` is long-lived, no release lines, no backports, `release/v0.1` frozen as the Gate 1 pin, `release/v0.3` kept as history;
+  - the amendments of 2026-11-30 to ADR 0139 and ADR 0121 (accepted by the Owner on 2026-12-01, issue #2485, PR #2486), which record the Owner's forward-only decision (#2483): only `main` is long-lived, no release lines, no backports, `release/v0.1` frozen as the Gate 1 pin, `release/v0.3` kept as history;
   - ADR 0105 and its amendment of 2026-11-05 (`test` and `example`), issue #1584 (`example` is an ordinary name from edition `0.4`);
   - ADR 0122 and `spec/30 §8` (`una migrate`), ADR 0138 (Proposed: how a manifest with an invalid entry falls back);
   - `spec/13 §5` (`una --version`), `spec/13 §7` (the editions and `una.toml`), `spec/30` (the edition of a single file, #1175), `spec/01 §5` (the reserved words).
@@ -183,14 +183,20 @@ No new code. U7002 gains the message, help and explanation of rules 13 and 17 fo
 
 ## Questions for the Owner
 
+Decided by the Owner on 2026-12-01. Question 1 was answered yes; questions 2 to 4 took their recommended defaults, stated to the Owner for correction. Each decision follows its question.
+
 1. Accept the plan, after or together with the amendments of 2026-11-30 to ADRs 0121 and 0139 (rule 5, PR #2486)? **Recommended: yes.** (The Gate 1 pin is no longer a question: the forward-only decision keeps `release/v0.1` frozen as the pin, rule 8.)
+    - **Decision (2026-12-01): yes.** The plan is accepted with the amendments of 2026-11-30 to ADRs 0121 and 0139 (PR #2486), accepted the same day.
 2. The default edition of a loose file: `0.5` (rule 10, recommended) or `0.3` (the alternative)?
+    - **Decision (2026-12-01): `0.5`**, the recommended default (rule 10).
 3. A package that names `0.1` or `0.2`: U7002 and still checked in edition `0.3` (rule 13, recommended: the diagnostics that follow are the migration steps of rule 3, which is now the only way out), or U7002 and no module checked?
+    - **Decision (2026-12-01): U7002, and the package is still checked in edition `0.3`**, the recommended default (rule 13).
 4. Free no reserved word in this plan (rule 27)? **Recommended: yes**; the candidates go to the record of the next preview edition.
+    - **Decision (2026-12-01): no reserved word is freed**, the recommended default (rule 27).
 
 ## Appendix A. Amendments to accepted records, appended on acceptance
 
-Each amendment below is appended, with the same text, to the record it amends, dated the day of acceptance. The decided text of each record does not change.
+Each amendment below is appended, with the same text, to the record it amends, dated the day of acceptance. The decided text of each record does not change. They were appended on 2026-12-01, as `## Amendment (2026-12-01, Accepted)` at the end of ADRs 0056, 0121 and 0139.
 
 **ADR 0056, Amendment: editions `0.1` and `0.2` leave `main` (ADR 0140).** From the release that ADR 0140 rule 1 names, no supported release serves editions `0.1` and `0.2`: the releases from `main` do not, and the v0.1.x and v0.3.x lines that served them are retired, with no more releases and no fixes (ADR 0139, amendment of 2026-11-30). Their users move their packages to an edition `main` serves (ADR 0140 rule 3). In rule 16, "A single file has edition `0.1`" holds for the releases before that one, which stay published and unchanged; from it, a single file has the edition of ADR 0140 rule 10. In the amendment of 2026-10-13, "Editions `0.1` and `0.2` keep their promise" reads: the published releases that served them stay unchanged, and no later release serves them or fixes them (ADR 0140 rule 4). The Gate 1 benchmark stays on edition `0.1`, on tag `v0.1.9` of `release/v0.1`, which is frozen (ADR 0140 rule 8). Edition `0.3` stays cumulative over `0.2`: a rule this record states for edition `0.2` holds in every later edition, unless it says otherwise.
 
