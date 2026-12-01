@@ -58,7 +58,7 @@ It serves editions 0.1 and 0.2, which are stable, and editions 0.3, 0.4 and 0.5,
 - archives for macOS on arm64 and Linux on arm64 and x86-64 with glibc 2.28 or later, each listed with its digest in the validation record `docs/validation/0.5.3.md`:
   - the glibc floor (#2105): tested on Ubuntu 22.04, Debian 12 and AlmaLinux 8; Ubuntu 20.04, Debian 10 and 11 and RHEL 8 and later are inferred from the glibc symbol versions `una` needs; the releases 0.4.0 to 0.5.1 need glibc 2.39 or later;
   - Linux on x86-64 is a target again from v0.5.3, after none of 0.4.0 to 0.5.2 (#2106: its solver confinement and Linux legs run natively on a hosted x86-64 runner before each release);
-  - Windows is not a target yet (ADR 0141, Proposed): on Windows, Una runs in WSL 2 with Ubuntu 24.04, from the Linux archive (Getting started, "Windows: through WSL 2").
+  - Windows is not a target yet (ADR 0143, Proposed): on Windows, Una runs in WSL 2 with Ubuntu 24.04, from the Linux archive (Getting started, "Windows: through WSL 2").
 
 ### Releases, versions and editions
 
