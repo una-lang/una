@@ -1,8 +1,8 @@
 # 0142. Data-driven tests (`for case in cases`) and multi-step tests
 
-- Status: Proposed
-- Date: 2026-11-30
-- Deciders: Owner (the shape decided on 2026-11-05, issue #1591; this record awaits acceptance)
+- Status: Accepted by the Owner on 2026-12-01, every recommended default ("Questions for acceptance", answered)
+- Date: 2026-12-01 (proposed 2026-11-30)
+- Deciders: Owner (the shape decided on 2026-11-05, issue #1591; this record accepted on 2026-12-01)
 - Resolves: issue #1591
 - Related:
   - ADR 0105 (the test declaration), whose `test_decl` this record extends, and whose rule 6 introduced `una.test/2`;
@@ -18,42 +18,50 @@
 > - **Several steps, one machine.** A test can have more than one `do` line, each with its own `expect` lines. The steps share one machine: the same handlers, the same virtual clock, one trace. A step can name its value with `do const x = e` for the steps after it. `expect fails` on a step accepts that failure, and the test goes on.
 > - **What stays.** A test with one `do` line is written and runs exactly as today. No word is reserved: `for`, `in`, `const` and `var` are keywords already (`const` and `var` from edition `0.5`), and `case` is an ordinary name.
 
-## Questions for acceptance
+## Questions for acceptance, answered by the Owner on 2026-12-01
 
-Each question states its recommendation; the Decision follows the recommendations. The shape decided on 2026-11-05 (issue #1591) is not reopened here; these are the points it left open.
+Each question states its recommendation; the Decision follows the recommendations. The shape decided on 2026-11-05 (issue #1591) is not reopened here; these are the points it left open. The Owner accepted every recommendation on 2026-12-01; each answer is recorded under its question.
 
 1. **What may the list of cases be?**
    - **Recommended:** the name of a module constant (ADR 0126) or a list literal whose elements are constant expressions (ADR 0126 rule 3). The compiler then knows every case at check time: their number, their ids and their values. That gives a duplicate id as a compile error (rule 5), the ids in `una test` output before anything runs, and a proof of each case's obligations with the case as a literal (rule 8).
    - **Alternative:** any expression without effects, evaluated when the test runs. A computed list could not be checked for duplicate ids or verified case by case; the verifier would have to prove the body for an unknown element, which it does only as precisely as a `for` loop's body (`spec/17 §5`), so obligations that a literal would prove become `unknown`, an error (charter P8).
    - **Cost to the programmer:** a list built by a function is written out as a constant. ADR 0126's caps apply: 1,000,000 elements.
+   - **Answer:** the name of a module constant or a list literal of constant expressions, as recommended.
 
 2. **The id of a case.**
    - **Recommended:** when the element type is a record kind with a field `name: Text`, the id is that field's value; when it is `Text`, the value itself; otherwise the case has no name, and only its 0-based index identifies it, as `List.at(index: 0)` counts. Every case also has its index. The human line writes the name, or `#<index>` without one.
    - **Alternative:** always the index. Not recommended: the card asks for a name, and a name survives the insertion of a case where an index shifts.
+   - **Answer:** as recommended: the `name: Text` field of a record kind, the value of a `Text`, otherwise the 0-based index; every case also has its index.
 
 3. **An empty list of cases.**
-   - **Recommended:** an error at check time (a new code, proposed U1012 below). A test that runs nothing passes with no evidence, which is the silent pass the project rules out.
+   - **Recommended:** an error at check time (a new code, U1012, rule 14). A test that runs nothing passes with no evidence, which is the silent pass the project rules out.
    - **Alternative:** the test passes with zero cases and the output says so. Not recommended: a constant edited to `[]` would turn a test green.
+   - **Answer:** as recommended: an error at check time (U1012, rule 14).
 
 4. **What `expect performed` sees in a test with steps.**
    - **Recommended:** the events of its own step only, from the step's `do` to the next step's `do`. A step's expectations then read as a single-step test's do, and `expect not performed @audit.record` after step 2 says that step 2 did not audit, whatever step 1 did.
    - **Alternative:** every event since the start of the run. Not recommended: a step's `expect not performed` would fail because of an earlier step, and the meaning of a line would change when a step is added before it.
+   - **Answer:** as recommended: the events of its own step only.
 
 5. **Where `given` lines may stand in a test with steps.**
    - **Recommended:** before the first step only (and, in a data-driven test, before the `for` line or right after it). The handlers of the machine are fixed for the whole run, as they are today.
    - **Alternative:** a `given` before any step, rebinding a capability from then on. Deferred: it is the per-step lifecycle of issue #1592, which decides setups.
+   - **Answer:** as recommended: before the first step only (in a data-driven test, before the `for` line or right after it); per-step `given` is left to issue #1592.
 
 6. **`do var` in the first landing.**
    - **Recommended:** yes, as ADR 0137 rule 8 already writes it: a later step changes the value only through an `edit` argument (`spec/17 §3`), as `do advance(edit meter)`. A `do` line stays an expression; it never assigns.
    - **Alternative:** `do const` only, `do var` later. It saves a little implementation, and leaves the form ADR 0137 rule 8 reserved without a meaning.
+   - **Answer:** as recommended: yes, `do var` lands with `do const`.
 
 7. **The output schema.**
    - **Recommended:** a package of edition `0.6` prints `una.test/3`: the document of `una.test/2` where each object of `tests` is one result (one per case), with the added keys `case`, `case_index` and `steps`, and `passed` and `failed` counting results. The identity of a result changes from (module, name) to (module, name, case), which a consumer that indexes by name must know, so the version changes (ADR 0076 rule 2), per edition, as ADR 0105 rule 6 did. Packages of editions `0.3` to `0.5` keep `una.test/2` byte for byte.
    - **Alternative:** add the keys to `una.test/2`. Not recommended: no key changes, so ADR 0076 rule 1 would allow it, but a reader that keys results by test name would silently merge the cases of one test.
+   - **Answer:** as recommended: `una.test/3` for edition `0.6` packages; editions `0.3` to `0.5` keep `una.test/2` byte for byte.
 
 8. **How the cases are verified.**
    - **Recommended:** the body is type-checked and flow-checked once, with the case name at the element type, so each diagnostic is reported once; the obligations of the `do` and `expect` lines (`spec/12 §3`) are generated once per case, with that case's value substituted as a literal, as ADR 0126 rule 8 substitutes a constant.
    - **Alternative:** one obligation set for an unknown element, with the hypothesis that it is one of the list's values. It is a disjunction of k equalities in every query, slower than k small queries for the solver, and it fails where a function's precondition holds for each case for a different reason.
+   - **Answer:** as recommended: checked once, obligations generated once per case with the case's value substituted as a literal.
 
 ## Context
 
@@ -148,7 +156,7 @@ The second test states a state that the program is supposed to reach, instead of
    - The expectations of a step are checked in order, after its `do` line; the first that does not hold fails the test, and no later step runs.
    - A step whose `do` fails and that has `expect fails V` holds that expectation when the failure is `V`, and the test continues with the next step. `expect fails V` after a `do` that cannot fail is U1001 (ADR 0044), per step.
    - A step whose `do` fails without an `expect fails` line fails the test; no later step runs.
-   - A step that binds a name and has an `expect fails` line is an error (proposed U2042, below): when the expected failure happens, the name has no value for the steps after it.
+   - A step that binds a name and has an `expect fails` line is an error (U2042, rule 14): when the expected failure happens, the name has no value for the steps after it.
    - `expect e` with `result` in a step whose `do` failed fails the test with the failure shown, as rule 2 of `spec/08 §2`.
    - `expect performed @x.op` and `expect not performed @x.op` look at the events of their own step: those appended from the start of the step's `do` to the start of the next step's `do`, or to the end of the run.
    - `stop after N`, the last line, bounds every loop instance of the whole run, as today; a `diverges` call is allowed in any step's `do` under it, and never in an `expect` (U3027).
@@ -182,7 +190,7 @@ The second test states a state that the program is supposed to reach, instead of
 
 13. **The language server** (ADR 0063). The outline lists a data-driven test once, with its cases as children by id; a code lens may run one case. Completion offers `for` and a second `do` only in edition `0.6`.
 
-14. **Codes.** Proposed, numbered at acceptance from the free ends of their domains:
+14. **Codes.** Numbered at acceptance (2026-12-01) from the free ends of their domains; both were free on `main` at `90dabc3db`:
     - **U1012** (`names`): "the test `<name>` has no cases: its list `<s>` is empty". Error. No repair: the author adds a case or removes the test.
     - **U2042** (`types`): "the step binds `<x>` and expects a failure: when it fails, `<x>` has no value for the next steps". Error. Its first repair, a description, removes the binding or the `expect fails` line.
     - Existing codes take the other cases: U0101 (a `for` or a second step in editions up to `0.5`, with advice that names edition `0.6`, a description that `una fix` does not apply; a misplaced `for`), U1001 (an unknown name, `expect fails` after a `do` that cannot fail), U1002 (duplicate ids, names and capabilities), U2001 (a source that is not a list, types), U2041 (a source that is not a constant expression), U3014, U3015 and U3027 unchanged.
