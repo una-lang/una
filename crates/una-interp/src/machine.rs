@@ -3945,7 +3945,11 @@ impl<'p, 'w> Machine<'p, 'w> {
                 env.extend(implementation.params.iter().map(String::as_str).zip(args));
                 let shield = std::mem::replace(&mut self.within_shield, self.withins.len());
                 let cancel_shield = std::mem::replace(&mut self.cancel_shield, self.cancels.len());
+                // A handler's operation is code that runs, as native code compiles it, whatever
+                // its caller's code does (#2482).
+                let exact = std::mem::replace(&mut self.exact, false);
                 let result = self.eval(&mut env, own, &implementation.body);
+                self.exact = exact;
                 self.cancel_shield = cancel_shield;
                 self.within_shield = shield;
                 self.leave(result)

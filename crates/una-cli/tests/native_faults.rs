@@ -350,7 +350,7 @@ fn rescale_exact_dropping_a_nonzero_digit_faults_in_both_engines() {
     );
 }
 
-const OVERFLOW: &str = "quotient64(x: I64, y: I64) -> I64 = x / y\n\nleft64(x: I64, y: I64) -> I64 = x mod y\n\nquotient8(x: I8, y: I8) -> I8 = x / y\n\nleft8(x: I8, y: I8) -> I8 = x mod y\n\nquotient32(x: I32, y: I32) -> I32 = x / y\n\nsum8(x: U8, y: U8) -> U8 = x + y\n\ndifference8(x: U8, y: U8) -> U8 = x - y\n\nproduct8(x: I8, y: I8) -> I8 = x * y\n\nnegated8(x: I8) -> I8 = -x\n\nproduct_u32(x: U32, y: U32) -> U32 = x * y\n\nproduct_i32(x: I32, y: I32) -> I32 = x * y\n\nsum64(x: U64, y: U64) -> U64 = x + y\n\ndifference64(x: I64, y: I64) -> I64 = x - y\n\nwrapped(x: U32, y: U32) -> U32 = x.wrapping_mul(by: y)\n\nclamped(x: U8, y: U8) -> U8 = x.saturating_add(by: y)\n";
+const OVERFLOW: &str = "quotient64(x: I64, y: I64) -> I64 = x / y\n\nleft64(x: I64, y: I64) -> I64 = x mod y\n\nquotient8(x: I8, y: I8) -> I8 = x / y\n\nleft8(x: I8, y: I8) -> I8 = x mod y\n\nquotient32(x: I32, y: I32) -> I32 = x / y\n\nsum8(x: U8, y: U8) -> U8 = x + y\n\ndifference8(x: U8, y: U8) -> U8 = x - y\n\nproduct8(x: I8, y: I8) -> I8 = x * y\n\nnegated8(x: I8) -> I8 = -x\n\nproduct_u32(x: U32, y: U32) -> U32 = x * y\n\nproduct_i32(x: I32, y: I32) -> I32 = x * y\n\nsum64(x: U64, y: U64) -> U64 = x + y\n\nnegated64(x: I64) -> I64 = -x\n\nsum_i64(x: I64, y: I64) -> I64 = x + y\n\nnegated_u8(x: U8) -> U8 = -x\n\nsum16(x: I16, y: I16) -> I16 = x + y\n\nproduct_u16(x: U16, y: U16) -> U16 = x * y\n\nproduct64(x: I64, y: I64) -> I64 = x * y\n\nproduct_u64(x: U64, y: U64) -> U64 = x * y\n\ndifference64(x: I64, y: I64) -> I64 = x - y\n\nwrapped(x: U32, y: U32) -> U32 = x.wrapping_mul(by: y)\n\nclamped(x: U8, y: U8) -> U8 = x.saturating_add(by: y)\n";
 
 /// The message of a fixed-width result outside its type (#2482).
 fn outside(op: &str, int: &str) -> String {
@@ -518,4 +518,80 @@ fn wrapping_and_saturating_methods_never_fault_2482() {
         "145474192\n255\n",
         None,
     );
+}
+
+#[test]
+fn the_other_edges_of_the_fixed_width_types_fault_in_both_engines_2482() {
+    // Each with an in-range twin that runs on (review 1 of PR #2511, L2).
+    let cases: [(&str, &str, &str, &str, &str, &str); 7] = [
+        // The negation of the least `I64` is 2^63, the runtime's path.
+        (
+            "i64-negated",
+            "negated64(-9223372036854775807)",
+            "negated64(-9223372036854775808)",
+            "9223372036854775807",
+            "neg",
+            "I64",
+        ),
+        (
+            "i64-sum",
+            "sum_i64(9223372036854775806, y: 1)",
+            "sum_i64(9223372036854775807, y: 1)",
+            "9223372036854775807",
+            "+",
+            "I64",
+        ),
+        // Unary `-` on an unsigned value holds only for 0 (`spec/18 §3`).
+        (
+            "u8-negated",
+            "negated_u8(0)",
+            "negated_u8(1)",
+            "0",
+            "neg",
+            "U8",
+        ),
+        (
+            "i16-sum",
+            "sum16(32766, y: 1)",
+            "sum16(32767, y: 1)",
+            "32767",
+            "+",
+            "I16",
+        ),
+        (
+            "u16-product",
+            "product_u16(255, y: 257)",
+            "product_u16(256, y: 256)",
+            "65535",
+            "*",
+            "U16",
+        ),
+        (
+            "i64-product",
+            "product64(-4294967296, y: 2147483648)",
+            "product64(4294967296, y: 2147483648)",
+            "-9223372036854775808",
+            "*",
+            "I64",
+        ),
+        (
+            "u64-product",
+            "product_u64(4294967297, y: 4294967295)",
+            "product_u64(4294967296, y: 4294967296)",
+            "18446744073709551615",
+            "*",
+            "U64",
+        ),
+    ];
+    for (name, inside, past, printed, op, int) in cases {
+        agree(
+            name,
+            &module(
+                OVERFLOW,
+                &[&format!("\"{{{inside}}}\""), &format!("\"{{{past}}}\"")],
+            ),
+            &format!("{printed}\n"),
+            Some(&outside(op, int)),
+        );
+    }
 }

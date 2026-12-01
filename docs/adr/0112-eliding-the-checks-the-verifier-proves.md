@@ -257,6 +257,8 @@ The facts change generated code in these ways only:
 
 Unary `-`, `div`, `mod`, conversions, and every memory-safety, resource, cancellation and `when` check are not affected by `range.rs`.
 
+Update (2026-12-01): since #2482 (v0.5.4, PR #2511), both engines test the result of each fixed-width `+`, `-`, `*`, `div`, `mod` and unary `-` outside `exact` code against its type's range. Outside it, the run aborts at the operation with U8001 (`una_core::Fault::Overflow`, the same message in both engines) and exit code 3. The unchecked machine operation stays only where any two operands of the type give a result in the tagged range (`+` and `-` up to 32 bits, `*` up to 16 bits), and its result is tested too; `*` on `I32` and `U32` and every operation on `I64` and `U64`, refined or not, take the checked path of `Int`. So, for fixed-width types, the first row of the table above no longer removes the only overflow handling the operation has, and a wrong result fact there costs an abort, not a wrong value. The row stands as written for `Int`.
+
 ### What a wrong fact would cost
 
 The removed checks rest on the verifier (encoding, generator, pinned solver, proof cache), on the trusted reading of refinements above, and on the canonical representation. This is the trust that EL-7 states for release elision, here for the Cranelift build, with no `--no-elision` to take it out.
