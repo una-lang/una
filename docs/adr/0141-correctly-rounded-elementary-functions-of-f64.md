@@ -1,8 +1,8 @@
 # 0141. Correctly rounded elementary functions of `F64` (ADR 0114 step 2)
 
-- Status: Proposed
-- Date: 2026-11-30
-- Deciders: the Owner (proposed; not accepted). This record is the "later record" that ADR 0114 rule 18 asks for. It replaces the draft that was held for decision in `docs/plan/1061-transcendentals-record-draft.md` (#1736), which this change moves here; every decision the draft held is restated below, with the edition updated to ADR 0139's plan and the questions that remain open listed for the Owner in the last section.
+- Status: Accepted by the Owner on 2026-12-01, every recommended default ("Questions for the Owner", answered)
+- Date: 2026-12-01 (proposed 2026-11-30)
+- Deciders: the Owner (accepted on 2026-12-01). This record is the "later record" that ADR 0114 rule 18 asks for. It replaces the draft that was held for decision in `docs/plan/1061-transcendentals-record-draft.md` (#1736), which this change moves here; every decision the draft held is restated below, with the edition updated to ADR 0139's plan and the questions that were open listed in the last section with the Owner's answers.
 - Resolves: issue #1061 (the record; the implementation parts stay on the card).
 - Builds on: ADR 0114 rules 3.7, 6.1, 6.4, 6.5, 8.3, 8.5, 8.6, 11, 17, 18 and 19, and its amendment of 2026-10-19 (the Core export as one `float` primitive); ADR 0053 and its note of 2026-10-16 (the model check of uninterpreted float functions); ADR 0120 (the numeric foundation: `F32`, `Complex[F64]`, whose `abs`, `arg` and `exp` wait for this record) and its amendment of 2026-11-06 (target edition `0.5`); ADR 0121 rules 2, 9, 10, 11 and 13 (the terms of a preview edition); ADR 0139 rules 3 and 6 (an edition is named by the release that closes it); ADR 0104 (units of measure).
 - Target: edition `0.5` (Question E). Editions `0.1` to `0.4` do not change. The Gate 1 pin does not move.
@@ -162,7 +162,9 @@ The parts of card #1061, after acceptance: (3) `log` in `una_core::elementary`; 
 - **A constant-time variant.** Rejected (rule 9.3): it would run every input at the hardest input's precision, for a channel the model does not cover.
 - **Only Group A, `hypot` and `atan2` later.** Possible (Question G); not recommended, since `Complex[F64]` has waited on them since ADR 0120 and `hypot` needs no loop.
 
-## Questions for the Owner (open decisions; the recommended default is applied above)
+## Questions for the Owner, answered by the Owner on 2026-12-01
+
+The Owner accepted the recommended default of every question below (option (a) of the batch of 2026-12-01): each **Applied** answer is the accepted one.
 
 - **E. The edition.** (a) Edition `0.5`, the current preview, where ADR 0139 puts the numeric foundation and `Complex[F64]`, which needs `hypot` and `atan2`. (b) Edition `0.6`, if edition `0.5` should close without new constructs. (c) Edition `0.3` or `0.4` is excluded by ADR 0121 rule 13 and by the clash of rule 11, which would change the result of an accepted program. **Applied: (a).**
 - **G. The set.** (a) The six of Group A and the two of Group B in this record. (b) Group A only. (c) Also some of rule 1.4 (`log2`, `log10`, `exp2`, `expm1`, `log1p`, `atan`, ...) now. And whether a later function joins by a dated amendment of this record (recommended, since the contract is fixed here) or by a record of its own. **Applied: (a), later functions by amendment.**
@@ -177,7 +179,7 @@ The parts of card #1061, after acceptance: (3) `log` in `una_core::elementary`; 
 - **F32.** The `F32` functions: by the same evaluator, with an exhaustive test of all 2^32 inputs (feasible once the fast round exists), in a record or an amendment of this one after the `F64` functions. **Applied: deferred.**
 - **Cost.** Whether a release may ship a function whose fast round has not landed, at about 18 µs per call (Question F answers yes), and whether a measured bar for the fast round (for example, within 10 times the platform's `exp` on the Gate 2 machine) should be a condition of exposing it. **Applied: no bar; the cost is stated.**
 
-## Appendix A. Notes on other records, appended on acceptance
+## Appendix A. Notes on other records, appended on acceptance (2026-12-01)
 
 - **ADR 0114:** "Note (date of acceptance): ADR 0141 is the record of rule 18. Rule 3.7's functions, with `atan2` and `hypot`, are methods of edition `0.5`. Two departures from rule 18.3: the implementation is the project's own evaluator in `una_core::elementary`, not CORE-MATH or LLVM's libc; and MPFR is not the test reference, since it is C and the project runs no foreign code in its tests or tools: the reference is an oracle in the project's own code (ADR 0141 rule 7)."
 - **ADR 0120:** "Note (date of acceptance): with ADR 0141's `hypot` and `atan2`, `abs` and `arg` of `Complex[F64]` are `re.hypot(with: im)` and `im.atan2(x: re)`, correctly rounded; the complex `exp` is not added by ADR 0141."

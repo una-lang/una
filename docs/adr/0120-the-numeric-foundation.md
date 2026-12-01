@@ -992,3 +992,7 @@ The Target line reads: edition `0.5`. Editions `0.1` to `0.4` do not change, exc
   - **Answer:** as recommended: a static library that is not shipped is not scanned; the executable linked from it is.
 - **A. The assumption in `una`.** Whether the release check records "the toolchain's `fma` paths compute the IEEE `fma`" as an assumed guarantee (recommended), or whether a test should exercise both paths of compiler_builtins' `fma` against TestFloat's `f64_mulAdd` vectors, which needs a way to call the toolchain's `fma` on a machine with and without FMA (the x86-64 hosted runner has FMA, so the software path would need a second runner or an emulator).
   - **Answer:** as recommended: the release check records "the toolchain's `fma` paths compute the IEEE `fma`" as an assumed guarantee; no test of both paths against TestFloat's vectors is added now.
+
+## Note (2026-12-01): `abs` and `arg` of `Complex[F64]` with ADR 0141 (#1061)
+
+ADR 0141, accepted by the Owner on 2026-12-01: with its `hypot` and `atan2`, `abs` and `arg` of `Complex[F64]` are `re.hypot(with: im)` and `im.atan2(x: re)`, correctly rounded; the complex `exp` is not added by ADR 0141. The accepted text of this record above is unchanged.
