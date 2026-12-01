@@ -1,0 +1,8 @@
+ita unsigned_remainder_run
+  version 0.1.0
+  edition 0.5
+
+run
+  entry remainders
+  grants
+    console

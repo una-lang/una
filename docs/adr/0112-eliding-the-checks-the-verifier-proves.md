@@ -303,3 +303,52 @@ The bound on a wrong operand proof, the gap that this amendment first reported, 
 - **The `for until` condition:** #2460 (PR #2463, lane S): the verifier walks the condition as code. Update (2026-11-30): since #2460 (v0.5.4, PR #2463, `48c603398`): done.
 - **The five unchecked operations of reading 5** (the narrowing conversion, `div` and `mod` on `Int` and fixed-width types, `Decimal` divide and remainder by zero, fixed-width shifts outside the width, `rescale_exact` dropping a nonzero digit): #2461 (lane S): add the checks to the Cranelift build. Update (2026-11-30): since #2461 (v0.5.4, `18364dbf4`): done.
 - **Assert the canonical representation** as EL-2a asks of the release path: #2462, a debug assertion at each runtime entry point and a test, so that the premise above is tested as well as held by construction.
+
+## Amendment (2026-12-01, Accepted): the unsigned remainder on a proven non-negative dividend (#1983)
+
+- Status: Accepted by the Owner on 2026-12-01. Implemented with it, in the pull request of #1983. The accepted text of this record and of the amendment of 2026-11-25 above is unchanged; once accepted, this amendment governs where they differ.
+- Lane: S (a new use of the range facts of `range.rs` in the Cranelift build, which reading 4 of the amendment of 2026-11-25 says needs an amendment of this record)
+- Source: ADR 0106 RB-7 and its measurement (variant 5 of K2, `docs/adr/evidence/0106/result-k2-v5-2026-10-15.json`); EL-2 of this record ("the sign correction of the Euclidean remainder is not a check, and RB-7's unsigned form already removes it where the dividend is proven non-negative"); the performance track, PT-2.5.
+
+### Context
+
+The amendment of 2026-11-25 lists every way the facts of `range.rs` change the code of `una build` without `--release`, and says that `div` and `mod` "are not affected by `range.rs`". Every `mod` calls `una_rt_int_mod`, which computes the truncated remainder and corrects its sign. ADR 0106 measured that the unsigned remainder, on a dividend proven non-negative, gives the whole difference between C and Rust on K2 (0.73x C) in a form that stays defined if the fact were wrong (RB-7). This amendment adds that form to the Cranelift build, and adds one row to the table of uses.
+
+### The rule
+
+A `mod` outside `exact` code whose two operands are each F1 or `machine_width` (the condition of the comparison row), and whose dividend is proven non-negative, is lowered as:
+
+1. the zero-divisor test of #2461, unchanged, first;
+2. `x = a >> 1` (arithmetic shift of the dividend's word); the divisor's magnitude `m`: for a literal divisor, the constant `|k|`; otherwise `|b >> 1|`, computed as `(y ^ s) - s` with `s` the sign mask, then forced to at least 1 by `m | (m == 0)`;
+3. `r = x urem m`, the unsigned remainder, and the result word `(r << 1) | 1`;
+4. for a fixed-width result, the range test of #2482, unchanged.
+
+"Proven non-negative" means: an integer literal at least 0, or a variable whose type's `proven_range` (facts F2 to F4, as `range.rs` reads them) has a least value of 0 or more. A literal divisor 0 keeps the runtime's path, behind the zero-divisor test that always faults there. A negative literal divisor, such as `-7`, is currently lowered as the negation of a literal into an `Int` with no proven range, so it is not a literal operand here and keeps the runtime's path. Every other `mod` keeps the runtime's path.
+
+For a dividend `x >= 0` and a divisor `y != 0`, the Euclidean remainder of `spec/11 §4` lies in `[0, |y|)` and equals the remainder of `x` by `|y|`, which the unsigned remainder computes. So for a correct fact the result is the interpreter's.
+
+### The table of uses, one row added
+
+| Use | Condition | What changes | Kind of change |
+| --- | --- | --- | --- |
+| `mod` (`Lowerer::prim`, `unsigned_remainder_word`) | Every operand is F1 or `machine_width`, and the dividend is proven non-negative, outside `exact` code | The tag test of both operands, the call of `una_rt_int_mod` and its sign correction are left out; the zero-divisor test and, for a fixed-width result, the range test stay | **A choice of instruction, on the operand facts** (as the comparison row): the sign correction is not a check (EL-2), and a `mod` of two tagged words never promotes, so no promotion path is removed. |
+
+### What a wrong fact would cost
+
+The form is defined at every pair of words (RP-5):
+
+- The divisor's magnitude is at least 1 for every word, so the unsigned remainder never divides by zero and never traps, even on the word 0 or a handle. A tagged zero divisor is stopped before, by the zero-divisor test.
+- The remainder is below the magnitude, at most 2^62, so `(r << 1) | 1` is always an odd word in the tagged range: an `Int` immediate, never a word the runtime would read, retain or release as an object. Nothing is retained or released on this path.
+- **A wrong sign fact** (a tagged negative dividend) reads the dividend as an unsigned 64-bit number: a wrong remainder in `[0, |y|)`, not the interpreter's. **A wrong operand fact** (a handle) gives a wrong value derived from the handle's word, the covert channel of the heap's history that the amendment of 2026-11-25 already states for the other rows, within EL-2's bar.
+
+The trusted base of these sites is the one reading 3 of the amendment of 2026-11-25 states; `docs/security/tcb.md` §3.5 names `mod` among the uses.
+
+### Evidence
+
+- Unit tests of `crates/una-codegen/src/lower.rs`: the form, folded by Cranelift's own mid-end at opt level `speed`, gives the tagged Euclidean remainder for non-negative dividends and divisors of both signs at the edges of the tagged range, with a variable and with a literal divisor; for every pair of probe words (negative dividends, handles, the word 0, the extreme words) it gives an odd word whose value lies in `[0, m)`; a literal divisor leaves no `urem` and no call after the mid-end; and the selection takes only proven non-negative dividends.
+- `tests/conformance/runtime/unsigned_remainder_run`: the outputs at the edges, in both engines through the differential run of `native.rs`, with twins whose dividend may be negative.
+- `crates/una-cli/tests/native_faults.rs`: the zero-divisor test stays on this path in both engines, and a wrong sign fact (a stand-in solver that proves everything) costs a wrong value in `[0, |y|)` in the executable, with exit code 0: the values of the unsigned form (`(2^64 - 7) mod 3` is 0), which also shows that the executable takes it at a variable divisor of each sign and at a positive literal one.
+
+### Complexity
+
+O(1) per `mod`: two shifts, four ALU instructions for the magnitude (none for a literal), one unsigned remainder (by a literal, a multiplication by the reciprocal after Cranelift's mid-end), one shift and one `or`. No call, no allocation.
