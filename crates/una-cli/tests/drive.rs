@@ -312,6 +312,55 @@ fn a_state_hand_off_compares_units_at_every_position() {
     assert!(state_unit_messages("drive_state_units_equal").is_empty());
 }
 
+/// Issue #1794, `spec/26 §2` rule 2: a precondition of a function the host calls, a `requires`
+/// (even `requires true`), a refined input or a refined state, is U7008, and `una run` and
+/// `una build` refuse it before `init` runs or an executable is written, in both engines.
+#[test]
+fn a_precondition_of_a_driven_function_is_refused_by_both_engines() {
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("drive-precondition-{}", std::process::id()));
+    std::fs::create_dir_all(&out).unwrap();
+    for case in [
+        "drive_init_requires_true",
+        "drive_step_requires",
+        "drive_step_refined_input",
+        "drive_state_refined",
+    ] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/conformance/project")
+            .join(case);
+        let executable = out.join(case);
+        let runs: [Vec<std::ffi::OsString>; 2] = [
+            vec![
+                "run".into(),
+                "--virtual-time".into(),
+                "--stop-after-iterations".into(),
+                "2".into(),
+                dir.clone().into(),
+            ],
+            vec![
+                "build".into(),
+                dir.clone().into(),
+                "--out".into(),
+                executable.clone().into(),
+            ],
+        ];
+        for args in runs {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_una"))
+                .env("NO_COLOR", "1")
+                .args(&args)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{case} {args:?}: {stderr}");
+            assert!(stderr.contains("U7008"), "{case} {args:?}: {stderr}");
+            assert!(output.stdout.is_empty(), "{case} {args:?}: {output:?}");
+        }
+        assert!(!executable.exists(), "{case}: no executable is written");
+    }
+    let _ = std::fs::remove_dir_all(&out);
+}
+
 /// Issue #1647, end to end: `una run` of a module whose state changes units at a hand-off
 /// prints nothing of the steps and exits with the checker's error, where it printed `8`, `9`
 /// and `10` before.

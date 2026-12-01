@@ -1362,3 +1362,27 @@ Each is under 250 changed lines and one area; 1 and 4 can go in parallel, 2 afte
 2. **The accounting** (`serve/peer.rs`, `serve/grant.rs`, `serve/thread.rs`): the two counters of `Peer`, taking them in `complete`, giving them back wherever `/once`, `delivered` or a `waiting` place is given back, the refusal at a head that cannot fit; unit and race tests, `is_quiet` with the peers.
 3. **Adversarial runs** (`crates/una-http/src/serve/tests.rs`, `tests/serve_runs`): one peer, many peers, slow peers, keys, scaling, both engines; the grants of loopback tests that fill a global budget get `none`.
 4. **Text** (`docs/spec/31-http-servers.md` §2 and §6 rules 4, 5, 7 and 12; the guide; a changelog fragment): the items, where they are taken and given back, the answers, the costs; rule 13's worst case per peer.
+
+## Amendment (2026-12-01, Proposed): the host-called functions of [serve] take no precondition
+
+- Status: Proposed, for the project to accept. It records a rule that `spec/31 §7` rule 2 already states and the checker already applies; it changes no behavior. The accepted text of this record above this amendment is unchanged; once accepted, this amendment governs where the two differ.
+- Issue: #1794. Related: the matching amendment of ADR 0116 of the same date, for `[drive]`.
+
+### Why
+
+Rule 16 gives the shapes `pub handle(request: internal Request) -> internal Reply` and `pub on_stop() -> Unit`, but does not say whether they may carry a precondition. The host calls `handle` for every request it reads and `on_stop` at every stop, with no fact about the request: a `requires` on either, or a refined `Request`, would be a fact the verifier assumes in the body and nothing proves, for a request any peer can send.
+
+### Decision
+
+1. `handle` and `on_stop` of the `[serve]` module MUST NOT declare `requires`, whatever its condition.
+2. The parameter of `handle` and the results of both MUST carry no refinement: neither a `where` written there nor a refined kind of `Request` or `Reply`, such as `kind Full = Request where it.body != ""`, nor an alias of one (`kind Filled = Full`). A refined result is refused as well, so that the shape stays exact.
+3. Each is U7008 at the section's `module`, with the clause or the type as the related span, in `una check` (`spec/31 §7` rule 2). `una run` and `una build` run the checks first, so the host never calls such a `handle`; as defense in depth their run-time shape check accepts only the kinds `Request` and `Reply` of `std.host` with no refinement, and refuses anything else as the usage error of the shape, exit code 2.
+4. An `ensures` is allowed, and labels are not refinements: the shape's `internal` labels are part of it.
+
+### Soundness and cost
+
+Without the rule the verifier would assume, for every request, a fact the peer chose. The check is syntactic over the clauses and declared types of two functions, O(size of their signatures), with nothing at run time.
+
+### Tests
+
+The conformance cases `serve_handle_requires`, `serve_on_stop_requires`, `serve_handle_refined_request`, `serve_handle_refined_result` and `serve_handle_refined_alias` (all U7008), and `crates/una-cli/tests/serve_section.rs` (`una check`, `una run` and `una build` refuse a `requires true`, a refined alias of `Request` and a refined `Reply` before anything serves or is written) with the unit test of the run-time shape check in `crates/una-cli/src/runtime.rs`.

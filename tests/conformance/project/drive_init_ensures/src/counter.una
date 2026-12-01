@@ -1,0 +1,25 @@
+-- test: an `ensures` on `init` is allowed: the body of `init` proves it, so it states a fact of the start where a refined result would be refused; a refined field inside the kind of the state is an invariant each construction proves, not looked into (spec/26 §2)
+-- spec: spec/26 §2
+-- expect: ok
+module counter
+
+import std.drive (Tick)
+
+--- A count and its step, whose step is never negative.
+kind Count
+  value: Int
+  by: Nat
+
+--- Starts the count at zero.
+pub init() -> Count
+  ensures result.value == 0
+=
+  Count(value: 0, by: 1)
+
+--- Counts each tick.
+pub step(edit count: Count, input: Tick) -> Unit
+=
+  count = Count(value: count.value + count.by, by: count.by)
+
+--- Stops.
+pub on_stop(count: Count) -> Unit = unit
