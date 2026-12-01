@@ -1658,9 +1658,9 @@ Without the rule the verifier would assume, at the entry of a host-called functi
 
 The conformance cases `drive_init_requires`, `drive_init_requires_true`, `drive_step_requires`, `drive_on_stop_requires`, `drive_step_refined_input`, `drive_state_refined`, `drive_state_refined_kind_argument`, `drive_state_refined_list`, `drive_state_refined_option` and `drive_on_stop_refined_argument` (all U7008), `drive_init_ensures` (accepted, with an `ensures` and a kind with a refined field as `S`), and `crates/una-cli/tests/drive.rs` (`una run` and `una build` refuse each before anything runs).
 
-## Amendment (2026-12-01, Proposed): the precise `τ_conc` at the limiter site, in `L_srv` and at the driver of `[serve]`
+## Amendment (2026-12-01, Accepted): the precise `τ_conc` at the limiter site, in `L_srv` and at the driver of `[serve]`
 
-- Status: Proposed on 2026-12-01; for the Owner's decision. The accepted text of this record above this amendment is unchanged, and so are ADR 0098, ADR 0117 and ADR 0123; where they differ, this amendment governs once accepted.
+- Status: Accepted by the Owner on 2026-12-01 (proposed the same day), together with the stricter rule for a `via` result reached from `handle`. The accepted text of this record above this amendment is unchanged, and so are ADR 0098, ADR 0117 and ADR 0123; where they differ, this amendment governs.
 - Issue: #1804 (lane S, an information-flow rule). Related: #1087 (the plan of the precise `τ_conc`), #1717 and PR #2379 (the rule on the history of `Http` requests, which needs low labels in servers), #1154.
 
 ### Why
