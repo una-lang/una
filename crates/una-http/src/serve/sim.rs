@@ -74,6 +74,9 @@ pub struct Wire {
     /// ([`Sim::fail_writes`]).
     failing_writes: u64,
     write_errno: i32,
+    /// The bytes the socket still takes before its failing writes start
+    /// ([`Sim::fail_writes_after`]); `None` when they start at the next write.
+    fail_after: Option<u64>,
 }
 
 impl Wire {
@@ -119,16 +122,23 @@ impl Socket for SimSocket {
             drop(wire);
             panic!("a socket's write fails by a fault, for a test");
         }
-        if wire.failing_writes > 0 {
+        if wire.failing_writes > 0 && wire.fail_after.is_none_or(|left| left == 0) {
             wire.failing_writes -= 1;
+            if wire.failing_writes == 0 {
+                wire.fail_after = None;
+            }
             return Err(io::Error::from_raw_os_error(wire.write_errno));
         }
         if wire.allowance == 0 {
             return Err(io::ErrorKind::WouldBlock.into());
         }
-        let n = usize::try_from(wire.allowance)
+        let mut n = usize::try_from(wire.allowance)
             .unwrap_or(usize::MAX)
             .min(buf.len());
+        if let Some(left) = wire.fail_after {
+            n = n.min(usize::try_from(left).unwrap_or(usize::MAX));
+            wire.fail_after = Some(left - n as u64);
+        }
         if wire.allowance != u64::MAX {
             wire.allowance -= n as u64;
         }
@@ -412,6 +422,31 @@ impl Sim {
             let mut wire = lock(&peer.wire);
             wire.failing_writes = n;
             wire.write_errno = errno;
+            wire.fail_after = None;
+        }
+    }
+
+    /// The server's writes to connection `k` go through for `bytes` more bytes, the last of
+    /// them cut short at that count; then its next `n` writes fail with `errno`, as a `write`
+    /// refused after part of a reply was sent would (#2505).
+    pub fn fail_writes_after(&mut self, k: u64, bytes: u64, n: u64, errno: i32) {
+        if let Some(peer) = self.peers.get(&k) {
+            let mut wire = lock(&peer.wire);
+            wire.failing_writes = n;
+            wire.write_errno = errno;
+            wire.fail_after = (n > 0).then_some(bytes);
+        }
+    }
+
+    /// Connection `k` loses its timer, as no connection does outside tests
+    /// ([`Thread::drop_timer`]).
+    pub fn drop_timer(&mut self, k: u64) {
+        let now = self.clock.now();
+        if let Some(peer) = self.peers.get(&k)
+            && let Some(token) = peer.token
+            && let Some(thread) = self.threads.get_mut(peer.thread)
+        {
+            thread.drop_timer(token, now);
         }
     }
 
@@ -591,7 +626,8 @@ impl Sim {
         }
     }
 
-    /// The next timer a connection of serve thread `thread` arms fails, as with a full wheel.
+    /// The next timer a connection of serve thread `thread` arms, or the next wake after a
+    /// write refused for buffer space, fails, as with a full wheel.
     pub fn fail_next_arm(&mut self, thread: usize) {
         if let Some(serve) = self.threads.get_mut(thread) {
             serve.fail_next_arm();
