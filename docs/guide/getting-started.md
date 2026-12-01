@@ -33,16 +33,27 @@ It prints the release, the editions it serves and the version of the prover buil
 
 A contract says what a function needs and what it promises. Una proves it for every input, before the program runs.
 
-Make a directory `wordfreq` with two files: `una.toml` names the package and its edition, and `src/wordfreq.una` holds the module.
+Make a directory `wordfreq` and write two files in it: `ita.una` names the package and its edition, `0.5`, the newest (a preview), and `src/wordfreq.una` holds the module. Then, in the `wordfreq` directory, run `una ita lock`. It writes the third file, `ita.lock`, which pins the prover's version and settings, so a check that passes on your machine passes on every other. Without it, `una check` stops with U7009 and asks for it. The three files:
 
-`una.toml`
-```toml
-[package]
-name = "wordfreq"
-version = "0.1.0"
-edition = "0.2"
+`ita.una`
+```una
+ita wordfreq
+  version 0.1.0
+  edition 0.5
 ```
+`ita.lock`
+```una
+-- Written by `una ita`; do not edit.
+lock 1
 
+solver
+  encoding "una-smt-1"
+  name "z3"
+  version "5.1.0"
+  logic "QF_UFLIA"
+  steps 5000000
+  seed 0
+```
 `src/wordfreq.una`
 ```una
 -- fails with U5001
@@ -55,33 +66,44 @@ pub initial(word: Text) -> Text
   word.slice(start: 0, end: 1)
 ```
 
-The line `ensures result.len == 1` is the promise: the result is one character long. In the `wordfreq` directory, run `una check .`:
+The first line of the module is only a comment. The line `ensures result.len == 1` is the promise: the result is one character long. In the `wordfreq` directory, run `una check .`:
 
 ```text
 [U5001] Error: precondition `0 <= 0 and 0 <= 1 and 1 <= word.len` of this call is refuted
-    ╭─[ src/wordfreq.una:7:3 ]
-    │
-  7 │   word.slice(start: 0, end: 1)
-    │   ──────────────┬─────────────
-    │                 ╰─────────────── precondition `0 <= 0 and 0 <= 1 and 1 <= word.len` of this call is refuted
-    │
-    │ Note 2: counterexample: word = Text#0, word.len = 0
+   ╭─[ src/wordfreq.una:8:3 ]
+   │
+ 8 │   word.slice(start: 0, end: 1)
+   │   ──────────────┬─────────────
+   │                 ╰─────────────── precondition `0 <= 0 and 0 <= 1 and 1 <= word.len` of this call is refuted
+   │
+   │ Note 2: counterexample: word = Text#0, word.len = 0
 ```
 
-Una found the input that breaks the function: an empty word, `word.len = 0`. The call of `slice` requires its positions to lie in the text, and an empty word has no first letter.
+The output is shortened here: it also ranks repairs to try. Una found the input that breaks the function: an empty word, `word.len = 0`. The call of `slice` requires its positions to lie in the text, and an empty word has no first letter.
 
 ## 3. The repair, and the proof
 
-Say what `initial` needs, with `requires`, and add an `example`:
+Say what `initial` needs, with `requires`, and add a `test`. Only `src/wordfreq.una` changes; `ita.una` and `ita.lock` stay as they are:
 
-`una.toml`
-```toml
-[package]
-name = "wordfreq"
-version = "0.1.0"
-edition = "0.2"
+`ita.una`
+```una
+ita wordfreq
+  version 0.1.0
+  edition 0.5
 ```
+`ita.lock`
+```una
+-- Written by `una ita`; do not edit.
+lock 1
 
+solver
+  encoding "una-smt-1"
+  name "z3"
+  version "5.1.0"
+  logic "QF_UFLIA"
+  steps 5000000
+  seed 0
+```
 `src/wordfreq.una`
 ```una
 module wordfreq
@@ -93,7 +115,7 @@ pub initial(word: Text) -> Text
 =
   word.slice(start: 0, end: 1)
 
-example "a word's first letter"
+test "a word's first letter"
   do initial("una")
   expect result == "u"
 ```
@@ -101,7 +123,7 @@ example "a word's first letter"
 Run `una check .` again. It prints nothing: the contract is proven for every word of one letter or more.
 
 - **Every caller now has to prove the `requires`**, and the body may assume it.
-- **The `example` is a test.** `una test .` runs it, and `una check` proves that `"una"` meets the `requires`.
+- **The `test` is executable evidence.** `una test .` runs it, and `una check` proves that `"una"` meets the `requires`.
 - **`una explain U5001`** explains a diagnostic code, with a failing example and its fix.
 
 ## 4. Hand it to your agent
@@ -110,10 +132,10 @@ An agent runs the same loop: `una fmt .`, `una fix .`, then `una --json check .`
 
 ## Where next
 
-- **A whole program:** [Your first program](first-program.md) grows `wordfreq` into a program that counts words, prints JSON, runs with only the authority you grant it and builds into a native executable.
-- **A construct:** [the syntax reference](syntax-reference.md) lists the constructs of edition `0.2`, and some of what editions `0.3` and `0.4` add.
+- **A whole program:** [Your first program](https://github.com/una-lang/una/blob/main/docs/guide/first-program.md) grows `wordfreq` into a program that counts words, prints JSON, runs with only the authority you grant it and builds into a native executable.
+- **A construct:** [the syntax reference](syntax-reference.md) lists the constructs of edition `0.2`, and some of what the later editions add.
 - **A diagnostic:** `una explain <code>` explains any code, with examples.
-- **What does not work yet:** [Known limits](known-limits.md).
+- **What does not work yet:** [Known limits](https://github.com/una-lang/una/blob/main/docs/guide/known-limits.md).
 
 ## More about installing
 
