@@ -1,4 +1,4 @@
-# 0141. Data-driven tests (`for case in cases`) and multi-step tests
+# 0142. Data-driven tests (`for case in cases`) and multi-step tests
 
 - Status: Proposed
 - Date: 2026-11-30
