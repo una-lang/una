@@ -202,6 +202,26 @@ fn small_order_encodings() -> Vec<[u8; 32]> {
     all
 }
 
+/// A known answer whose public key and `R` both have the sign bit (bit 255) set: seed `[3; 32]`
+/// and `MESSAGE`, made with `ed25519-dalek 3.0.0` and recomputed independently by the RFC 8032
+/// §5.1.6 algorithm outside the library. The strict checks clear the sign bit before they
+/// compare `y`, so a point with odd `x` is accepted.
+const SIGN_BIT_PUBLIC: &str = "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1";
+const SIGN_BIT_SIGNATURE: &str = "bf93bb71420503f4ce5b52bd4768ffbd7872c2fa70b3165cae9290323de85bae\
+                                  44dce8943fad232b2f4c1a7b9b4027baeeb748e8da80eb92ac87c7d67944760d";
+
+#[test]
+fn a_key_and_r_with_the_sign_bit_set_verify() {
+    let public = unhex(SIGN_BIT_PUBLIC);
+    let signature = unhex(SIGN_BIT_SIGNATURE);
+    assert_eq!(public[31] & 0x80, 0x80);
+    assert_eq!(signature[31] & 0x80, 0x80);
+    let library = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+    assert_eq!(library.verifying_key().to_bytes().to_vec(), public);
+    assert_eq!(library.sign(MESSAGE).to_bytes().to_vec(), signature);
+    assert_eq!(verify(&public, MESSAGE, &signature), Ok(()));
+}
+
 #[test]
 fn s_at_or_above_the_order_is_refused_though_the_equation_holds() {
     let public = unhex(PUBLIC);
@@ -304,8 +324,10 @@ fn a_small_order_key_is_refused_though_the_equation_holds() {
             );
         }
     }
-    // Some of them the cofactorless equation takes too; they are refused all the same.
-    assert!(held > 0);
+    // The library's non-strict, cofactorless `verify` takes exactly 12 of the 196 (those whose
+    // `R` is the canonical encoding of -[k]A); they are refused all the same. The count was
+    // recomputed independently from the curve arithmetic, outside the library.
+    assert_eq!(held, 12);
 }
 
 #[test]
