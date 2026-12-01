@@ -3,7 +3,7 @@
 - Issue: #1590
 - Date: 2026-11-30
 - Status: proposed, for the Owner's review. Planning only: the execution order of the testing family is on hold until the Owner confirms it (issue #1590).
-- Related: ADR 0141 (data-driven and multi-step tests, issue #1591, Proposed), issue #1592 (test lifecycle), issue #1593 (contract testing in Pact v4), ADR 0043 and `spec/14 §4` (`std.testing` is test code only), ADR 0116 rule 19 and `spec/26 §8` (virtual time), ADR 0123 rule 21 and `spec/31 §8` (`test_request`, `test_exchange`, scripts of connections), ADR 0126 (module constants), ADR 0139 (edition `0.6`, closed by R0.6, holds the testing family).
+- Related: ADR 0142 (data-driven and multi-step tests, issue #1591, Proposed), issue #1592 (test lifecycle), issue #1593 (contract testing in Pact v4), ADR 0043 and `spec/14 §4` (`std.testing` is test code only), ADR 0116 rule 19 and `spec/26 §8` (virtual time), ADR 0123 rule 21 and `spec/31 §8` (`test_request`, `test_exchange`, scripts of connections), ADR 0126 (module constants), ADR 0139 (edition `0.6`, closed by R0.6, holds the testing family).
 
 The card asks for an inventory of what `std.testing` offers and a plan for the library, "and an ADR if the surface changes". This document is the plan. It changes no rule: each phase that adds a name to `std.testing` or a key to an output is decided by its own record, named in §5, written once the Owner confirms the phase. No new reserved word is proposed anywhere (issue #1590).
 
@@ -84,7 +84,7 @@ Written in Una over the store of §3, shipped in `std.testing`:
 - **`virtual_clock`** needs one primitive, the reading of the virtual clock, since a handler of `Clock` cannot read the host's (`spec/14 §3`, labels of `Clock` readings). Its label is the record's to state, from the timing rules of ADR 0116's amendment of 2026-11-09.
 - **A script that does not match.** When `scripted_http` gets a request its script does not expect, or one after the last, the recommended behavior is to fail the test with a reason that names the request, through a primitive `fail_test(reason: Text)`, rather than to fail the operation with an `HttpError` variant the program may handle and hide.
 
-With the steps of ADR 0141, a test acts and then inspects (the orders of `examples/orders`, with a stateful fake of the user's own `Orders` written over the store):
+With the steps of ADR 0142, a test acts and then inspects (the orders of `examples/orders`, with a stateful fake of the user's own `Orders` written over the store):
 
 ```una
 -- edition 0.6
@@ -108,7 +108,7 @@ test "an order is created, then read back"
 The language already has what builders need:
 - a module constant for the typical value (ADR 0126): `const sample_order: Order = Order(id: 7, item: "apples", quantity: 2)`;
 - a function that edits a copy (`spec/17 §2`): `var order = sample_order`, `order.quantity = q`, `order`;
-- the cases of ADR 0141 for tables of inputs.
+- the cases of ADR 0142 for tables of inputs.
 
 The plan adds a page to the guide's testing chapter, with these patterns. A record-update expression, if the Owner wants one later, is a language record, not a testing one.
 
@@ -117,12 +117,12 @@ The plan adds a page to the guide's testing chapter, with these patterns. A reco
 - **No new function.** An `assert_equal(a, b)` would be a second way to write `expect a == b` (charter §6).
 - **The runner explains a failed equality.** When an expectation of the form `expect a == b` fails, `una test` adds a `difference` to the failed expectation: the path of the first position where the values differ (field names, list indexes, map keys in their order), the two values there in Una form, and the number of differing leaves. The human output prints the path and the two sides. Values are redacted exactly as the result is (`spec/11 §5`).
 - **Complexity:** one lockstep walk of both values, O(size of the smaller value up to the first difference) for the path, and O(size) for the count; no allocation beyond the path.
-- **The output key** is additive (ADR 0076 rule 1), so it stays within the schema of the package's edition, `una.test/3` in edition `0.6` (ADR 0141).
+- **The output key** is additive (ADR 0076 rule 1), so it stays within the schema of the package's edition, `una.test/3` in edition `0.6` (ADR 0142).
 - **Approximate equality of `F64`** is not part of this plan; whether a tolerance belongs in the language or the library is a question for the Owner (§6).
 
 ### 4.5 The recorder (issue #1593; no change to `std.testing`)
 
-- **The trace already is the recording.** Each test's trace lists every operation on its `given` instances, in order, with the instance, the capability, the operation, the arguments and the outcome (`spec/11 §5`); ADR 0141 adds the case and the step of each event.
+- **The trace already is the recording.** Each test's trace lists every operation on its `given` instances, in order, with the instance, the capability, the operation, the arguments and the outcome (`spec/11 §5`); ADR 0142 adds the case and the step of each event.
 - **The consumer contract is an export of it,** decided by the record of issue #1593 (Pact v4 interactions, provider states mapped to `given` setups). This plan fixes only what that export may rely on from tests: stable instance names (`given:<name>`), the capability and operation of each event, and redaction. A labeled argument is written `<redacted:level>`, so the contract records its shape (a Pact matcher by type), never its value, and no `internal` data leaves through a contract.
 
 ## 5. Phases and the records they need
@@ -130,9 +130,9 @@ The plan adds a page to the guide's testing chapter, with these patterns. A reco
 | Phase | Content | Record | Depends on | Edition |
 | --- | --- | --- | --- | --- |
 | 0 | Guide: the testing page, builders (§4.3), the inventory of §1 | none (documentation) | none | |
-| 1 | The store of §3, `fail_test`, the fakes of §4.1, `scripted_server` of §4.2 | **Record A**, "stateful fakes in `std.testing`" (Proposed after confirmation) | ADR 0141 for act-then-inspect tests; ADR 0126 for scripts as constants | `0.6` |
-| 2 | Differences of §4.4 | **Record B**, a short record or an amendment of ADR 0141 rule 10 | ADR 0141 (`una.test/3`) | output of `0.6` |
-| 3 | The recorder and the contract export of §4.5 | the record of issue #1593 | ADR 0141, phase 1 | issue #1593's |
+| 1 | The store of §3, `fail_test`, the fakes of §4.1, `scripted_server` of §4.2 | **Record A**, "stateful fakes in `std.testing`" (Proposed after confirmation) | ADR 0142 for act-then-inspect tests; ADR 0126 for scripts as constants | `0.6` |
+| 2 | Differences of §4.4 | **Record B**, a short record or an amendment of ADR 0142 rule 10 | ADR 0142 (`una.test/3`) | output of `0.6` |
+| 3 | The recorder and the contract export of §4.5 | the record of issue #1593 | ADR 0142, phase 1 | issue #1593's |
 
 Each record states the complexity of its options, its diagnostics, its edition section (ADR 0121 rule 10) and its conformance cases. The new names of record A are added to the edition ledger as names of a standard module (ADR 0121 rule 9); a package sees them only through `import std.testing (...)`, so no existing program gains a clash.
 
@@ -146,4 +146,4 @@ Each record states the complexity of its options, its diagnostics, its edition s
 4. **A script that does not match** (§4.1): fail the test through `fail_test` (recommended), or fail the operation with an `HttpError`.
 5. **Comparators as tooling only** (§4.4), with no `assert_equal`: recommended. And whether approximate equality of `F64` should be planned, and where.
 6. **The recorder belongs to issue #1593** (§4.5), with nothing added to `std.testing`: recommended.
-7. **The order:** phases 0 and 1 in R0.6 with ADR 0141, phase 2 with them if it fits the week, phase 3 with issue #1593 (R0.9). The execution order of the family stays the Owner's decision.
+7. **The order:** phases 0 and 1 in R0.6 with ADR 0142, phase 2 with them if it fits the week, phase 3 with issue #1593 (R0.9). The execution order of the family stays the Owner's decision.
