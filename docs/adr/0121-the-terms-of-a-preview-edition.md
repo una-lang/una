@@ -466,3 +466,21 @@ ADR 0139's amendment of 2026-11-10, accepted on 2026-11-13 (#1897), asks for thi
 > When edition `0.4` becomes stable is not decided here. A later dated amendment of this record names that release; the stabilizing record of ADR 0121 rule 15, with every check and gate it lists, quiet period included, still governs it. Until then, the sentence "That release is a minor release, `v0.4.0`" of ADR 0121 rule 15, and its reading "with `v0.N.0` in place of `v0.4.0`" in the amendment of 2026-11-06 (Appendix A), do not bind edition `0.4` to `v0.4.0`.
 
 Release `v0.4.0` ships edition `0.4` as a preview. No rule of this record changes: rules 1 to 19 bind edition `0.4` as before, and rule 15's stabilizing record and quiet period still govern the release that makes it stable.
+
+## Amendment (2026-11-30, Accepted): releases are tags on `main`, with no patch releases of an earlier version (ADR 0139)
+
+- Status: Accepted by the Owner on 2026-12-01 (proposed 2026-11-30), as written. The accepted text of this record above this amendment, its amendment of 2026-11-06 and its note of 2026-11-13 are unchanged; where they differ, this amendment governs. It applies to this record ADR 0139's amendment of the same date, which records the Owner's decision of 2026-11-30 on issue #2483. No rule of an edition changes.
+- Issue: #2485.
+
+**Why.** The Owner decided on 2026-11-30: "Only `main` is long-lived. No fix is ever backported to an older line. The v0.3.x and v0.1.x lines are retired and get no more releases. `release/v0.1` stays frozen only as the pin of the Gate 1 evaluation, and `release/v0.3` is kept as history. Every fix ships in the next release from `main`, and the advisories tell users of older releases to upgrade." The glossary that the amendment of 2026-11-06 appended to this record says "its patch releases are `v0.N.x`", which describes patch releases on release lines.
+
+**The change.**
+
+1. **Glossary.** In the amendment of 2026-11-06, "A release R0.N is the release whose compiler version is `v0.N.0`; its patch releases are `v0.N.x`" reads: "Release R0.N is published in increments `v0.N.0`, `v0.N.1` and so on (ADR 0139, amendment of 2026-11-20), each a tag on `main`; there are no release lines and no patch releases of an earlier version (ADR 0139, amendment of 2026-11-30)". The glossary entry **Release** ("A version of the `una` program, such as `v0.3.15`") is unchanged; `v0.3.15` stays a published release of a line that is now retired.
+2. **Rules 16 and 18, and the glossary entry Stable edition.** "A later release" is a later release from `main`. The exception "except to fix a soundness or security error" is a fix that ships in the next release from `main`; no fix is released for an earlier version. For an edition that a plan of ADR 0139 rule 4 removes from `main`, the promise binds the releases that served it, which stay published and unchanged, and no later release serves it.
+
+**Consequences.** No patch release of an earlier version is published, for a preview or a stable edition. A user of an older release gets a fix by upgrading to the latest release, as `SECURITY.md` and `docs/security/advisories.md` say (#2483). The Gate 1 pin, a tag of the frozen `release/v0.1`, does not move, so "the benchmark baseline, pinned to edition `0.1`, does not move" (Target, rule 18, Appendix A) stays true. ADR 0140 (Proposed, PR #2469), which proposes amendments to this record that keep the promise of editions `0.1` and `0.2` on the release lines, needs a revision before its acceptance (ADR 0139, amendment of 2026-11-30, Consequences).
+
+**What does not change.** Rules 1 to 20, as the amendment of 2026-11-06 and the note of 2026-11-13 read them: the terms of a preview edition, the stabilizing record, the quiet period, and rule 17, which binds every release.
+
+**Cost.** Not applicable: no algorithm and no run-time or check-time work.
