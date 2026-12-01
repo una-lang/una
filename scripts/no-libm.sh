@@ -39,20 +39,22 @@
 # the link inside una-z3's rlib; where an archive holds several members of that name, every one of
 # them must be, since the trace does not say which the link took, #2239), and one that
 # scripts/no-libm-una.txt names for that name on Linux, a versioned reference counting as its
-# name's; a reference by a file that is an ELF shared object by its header is that library's own,
-# outside UNA, whose loading scripts/load-commands.sh checks; any other object (a member of
-# libstdc++.a, of a Rust library, the binary's own code) is a finding. A definition of one of those
-# names outside a shared library (a math library linked in statically) is a finding too; a shared
-# library is a file that is an ELF shared object by its header and whose SONAME
-# scripts/load-commands.txt or scripts/load-commands-una.txt lets a Linux artifact load, never a
-# file by its `.so` name alone (#2239). The exception is a definition by the pinned toolchain's
-# compiler_builtins of a name of the list's `linux-builtins` entries, which only Z3's listed objects
-# may refer to, or of its `linux-rust-builtins` entries, which only the Rust objects they name
-# exactly may refer to (#2354). The runtime's `linux-rust-builtins` references, and its
-# `linux-rt-builtins` ones by the compiler_builtins member that defines the function the entry
-# names, are allowed only where the same archive defines the name in a compiler_builtins member
-# (#2354). Each solver name `una` imports must have such a reference. The trace names each object,
-# so this mode needs no `una` built without the solver; it has no UNA_WITHOUT_SOLVER argument.
+# name's; a reference by a shared library's own code is accepted only from a file that is an ELF
+# shared object by its header whose SONAME is a `linux needed` entry of scripts/load-commands.txt or
+# scripts/load-commands-una.txt, or a `linux trace-referrer` entry of the latter (review 2 of
+# #2552); any other object (a member of libstdc++.a, of a Rust library, the binary's own code) is a
+# finding. A definition of one of those names outside a shared library (a math library linked in
+# statically) is a finding too; a shared library is a file that is an ELF shared object by its
+# header and whose SONAME scripts/load-commands.txt or scripts/load-commands-una.txt lets a Linux
+# artifact load, never a file by its `.so` name alone (#2239). The exception is a definition by the
+# pinned toolchain's compiler_builtins of a name of the list's `linux-builtins` entries, which only
+# Z3's listed objects may refer to, or of its `linux-rust-builtins` entries, which only the Rust
+# objects they name exactly may refer to (#2354). The runtime's `linux-rust-builtins` references,
+# and its `linux-rt-builtins` ones by the compiler_builtins member that defines the function the
+# entry names, are allowed only where the same archive defines the name in a compiler_builtins
+# member (#2354). Each solver name `una` imports must have such a reference. The trace names each
+# object, so this mode needs no `una` built without the solver; it has no UNA_WITHOUT_SOLVER
+# argument.
 #
 # First it asserts the release dependency graph (`cargo tree --locked -e normal -p una-cli -p
 # una-rt`): it holds none of num-bigint, num-integer and num-traits, whose `std` code called the
@@ -475,6 +477,11 @@ if [ -n "$trace" ]; then
     # `libm.so.6` (glibc 2.28 on aarch64), and a file can take any name.
     cat "$root/scripts/load-commands.txt" "$root/scripts/load-commands-una.txt" 2> /dev/null \
         | sed 's/#.*//' | awk '$1 == "linux" && $2 == "needed" && NF == 3 { print $3 }' | LC_ALL=C sort -u > "$tmp/needed"
+    # The shared objects whose own references are allowed (review 2 of #2552, M1): those that
+    # may be NEEDED, and the `linux trace-referrer` entries of scripts/load-commands-una.txt,
+    # each with its reason.
+    { cat "$tmp/needed"; sed 's/#.*//' "$root/scripts/load-commands-una.txt" 2> /dev/null \
+        | awk '$1 == "linux" && $2 == "trace-referrer" && NF == 3 { print $3 }'; } | LC_ALL=C sort -u > "$tmp/referrers-allowed"
     [ -s "$tmp/needed" ] || {
         echo "no-libm: scripts/load-commands.txt and scripts/load-commands-una.txt list no shared library for Linux"
         findings=1
@@ -495,23 +502,33 @@ if [ -n "$trace" ]; then
     }
     : > "$tmp/shared"
     sed -n '3,$s/^definition [^ ]* \(.*\)$/\1/p' "$body" | LC_ALL=C sort -u > "$tmp/definers"
+    # soname FILE: the one SONAME of FILE (`readelf -d`), or a failure.
+    soname() {
+        soname_value=$(readelf -d -- "$1" 2> /dev/null | sed -n 's/^.*(SONAME).*\[\(.*\)\]$/\1/p')
+        [ -n "$soname_value" ] && [ "$(printf '%s\n' "$soname_value" | wc -l)" -eq 1 ] || return 1
+        printf '%s\n' "$soname_value"
+    }
     while IFS= read -r definer; do
         elf_shared "$definer" || continue
-        soname=$(readelf -d -- "$definer" 2> /dev/null | sed -n 's/^.*(SONAME).*\[\(.*\)\]$/\1/p')
-        [ -n "$soname" ] && [ "$(printf '%s\n' "$soname" | wc -l)" -eq 1 ] || continue
-        grep -qxF -- "$soname" "$tmp/needed" || continue
+        name=$(soname "$definer") || continue
+        grep -qxF -- "$name" "$tmp/needed" || continue
         printf '%s\n' "$definer" >> "$tmp/shared"
     done < "$tmp/definers"
     # The shared objects that refer to a name (review 1 of #2552, M1): glibc's libmvec.so.1
     # refers to libm's versioned names, which are now traced. A shared object's code is not
-    # linked into `una`: it is loaded at run time only if `una` names it, which
-    # scripts/load-commands.sh checks against its lists, so its own references are not this
-    # check's. Only a file that is an ELF shared object by its header counts, never an archive
-    # member or an object file.
+    # linked into `una`, and its own references are allowed only when it is a file that is an
+    # ELF shared object by its header whose SONAME the lists allow (review 2 of #2552, M1): a
+    # `linux needed` entry of scripts/load-commands.txt or scripts/load-commands-una.txt, or a
+    # `linux trace-referrer` entry of the latter. Any other shared object that refers to a name
+    # of the list is a finding, whether `una` would load it or not; scripts/check-release.sh
+    # also holds the packed `una`'s NEEDED entries to those lists (scripts/load-commands.sh).
     : > "$tmp/sharedrefs"
     sed -n '3,$s/^reference [^ ]* \(.*\)$/\1/p' "$body" | grep -v '([^()]*)$' | LC_ALL=C sort -u > "$tmp/referrers"
     while IFS= read -r referrer; do
-        elf_shared "$referrer" && printf '%s\n' "$referrer" >> "$tmp/sharedrefs"
+        elf_shared "$referrer" || continue
+        name=$(soname "$referrer") || continue
+        grep -qxF -- "$name" "$tmp/referrers-allowed" || continue
+        printf '%s\n' "$referrer" >> "$tmp/sharedrefs"
     done < "$tmp/referrers"
     # The pinned toolchain's compiler_builtins, which may define a name of the `linux-builtins`
     # entries.

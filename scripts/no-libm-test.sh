@@ -346,6 +346,7 @@ if [ "$os" = linux ]; then
         for lib in $libs; do
             case $lib in
             *.rlib) set -- "$@" -l "static:+verbatim=$lib" ;;  # a Rust library, by its file name
+            *.so) lib=${lib#lib}; set -- "$@" -l "dylib=${lib%.so}" ;;  # a shared library, $work/libNAME.so
             *) set -- "$@" -l "static=${lib#lib}" ;;
             esac
         done
@@ -533,6 +534,24 @@ if [ "$os" = linux ]; then
     traced_exe t_dupforeign libdupforeign "" una_libz3y_1
     treject trace-duplicate-member-foreign-taken "$work/libdupforeign.a($tobject) references $tname, and is not, byte for byte" \
         "$work/libz3t.a" "$work/t_dupforeign.trace" "$work/t_dupforeign"
+
+    # A shared library whose SONAME no list allows, which calls $tname itself (review 2 of
+    # #2552, M1): its reference is refused, though its code is not linked into `una`. glibc's
+    # libmvec.so.1, whose own references the clean traces hold on some hosts, is allowed by its
+    # `linux trace-referrer` entry.
+    {
+        echo '#![no_builtins]'
+        printf '#[link(name = "m")]\nextern "C" {\n    fn %s(x: f64) -> f64;\n}\n' "$tname"
+        printf '#[unsafe(no_mangle)]\npub extern "C" fn una_foreign_1(x: f64) -> f64 {\n    unsafe { %s(x) }\n}\n' "$tname"
+    } > "$work/foreign.rs"
+    compile --crate-type cdylib -C link-arg=-Wl,-soname,libforeign.so.1 -o "$work/libforeign.so" "$work/foreign.rs"
+    readelf -d "$work/libforeign.so" | grep -qF '[libforeign.so.1]' \
+        || { echo "error: libforeign.so has no SONAME libforeign.so.1" >&2; status=1; }
+    traced_exe t_foreignso "libz3t libforeign.so" "" "una_libz3t_1 una_foreign_1"
+    grep -q "^reference $tname[@ ].*/libforeign\.so$" "$work/t_foreignso.trace" \
+        || { echo "error: the trace of t_foreignso names no reference of libforeign.so to $tname" >&2; status=1; }
+    treject trace-unlisted-shared-referrer "$work/libforeign.so references $tname" \
+        "$work/libz3t.a" "$work/t_foreignso.trace" "$work/t_foreignso"
 
     # A versioned reference (review 1 of #2552, M1): `una`'s own object refers to
     # $tname@VERSION, a version of $tname that glibc defines, by its link name, which GNU ld

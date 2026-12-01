@@ -123,16 +123,18 @@ written=1
 # what ld wrote may be cut short too (a full disk).
 printf 'link-trace: end of the trace\n' >> "$trace.err" || written=0
 [ "$(tail -n 1 "$trace.err")" = "link-trace: end of the trace" ] || written=0
-{
+# ld's lines, picked in a step of their own so that a failure of sed is seen (review 2 of
+# #2552, L2), then made absolute.
+sed -n -e 's/^[^ :]*: \(.*\): reference to \([^ ]*\)$/reference \2 \1/p' \
+    -e 's/^[^ :]*: \(.*\): definition of \([^ ]*\)$/definition \2 \1/p' "$trace.err" > "$trace.lines" || written=0
+[ "$written" = 1 ] && {
     printf 'output: %s\n' "$out" \
         && printf 'traced: %s\n' "$(printf '%s\n' $names $versioned | tr '\n' ' ' | sed 's/ $//')" \
-        && sed -n -e 's/^[^ :]*: \(.*\): reference to \([^ ]*\)$/reference \2 \1/p' \
-        -e 's/^[^ :]*: \(.*\): definition of \([^ ]*\)$/definition \2 \1/p' "$trace.err" \
-        | awk -v cwd="$cwd" '{
+        && awk -v cwd="$cwd" '{
             file = substr($0, length($1) + length($2) + 3)
             if (substr(file, 1, 1) != "/") file = cwd "/" file
             print $1 " " $2 " " file
-        }'
+        }' "$trace.lines"
 } > "$trace.body" || written=0
 if [ "$written" = 1 ]; then
     lines=$(wc -l < "$trace.body" | tr -d ' ') && [ -n "$lines" ] \
@@ -140,7 +142,7 @@ if [ "$written" = 1 ]; then
 fi
 grep -v -e '^[^ :]*: .*: reference to [^ ]*$' -e '^[^ :]*: .*: definition of [^ ]*$' \
     -e '^link-trace: end of the trace$' "$trace.err" >&2
-rm -f "$trace.err" "$trace.body"
+rm -f "$trace.err" "$trace.lines" "$trace.body"
 if [ "$written" = 0 ]; then
     echo "link-trace: the trace of $out could not be written whole to $trace" >&2
     rm -f "$trace"

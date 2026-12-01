@@ -8,6 +8,12 @@
 # --trace-symbol=NAME@VERSION does. scripts/link-trace.sh traces these names too, and
 # scripts/no-libm.sh --link-trace requires that every one of them was traced.
 #
+# Only glibc's versions are listed: a foreign shared library's own tag (`sin@FOO_1`) is not
+# traced. Such a library is in the link only if something names it, and scripts/check-release.sh
+# holds the packed `una`'s NEEDED entries to scripts/load-commands.txt and
+# scripts/load-commands-una.txt (scripts/load-commands.sh), so it cannot be loaded by what ships
+# (review 2 of #2552, L1).
+#
 # It fails closed (exit 2): a library the driver does not resolve to a file, a `readelf` that
 # fails, or a libm.so.6 that defines no versioned name of the list.
 #
