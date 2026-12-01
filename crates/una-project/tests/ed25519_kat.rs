@@ -94,9 +94,12 @@ fn rfc_8032_test_1() {
     assert_eq!(verify(&public, b"", &signature), Ok(()));
 }
 
-// The strict rule (ADR 0122 rule 38, #2477): signatures whose cofactorless equation holds, or
-// that a library's decompression takes, but that break a strict check. Each assertion names
-// the `Refusal` it expects, so a library or code change that loosens one check fails here.
+// The strict rule (ADR 0122 rule 38 and its amendment of 2026-12-01, #2477, #2508): signatures
+// whose cofactorless equation holds, or that a library's decompression takes, but that break a
+// strict check. Keys and `R` must be canonical and of prime order (neither small nor mixed);
+// the mixed-order cases of the order test itself are in `ed25519_prime_order.rs`. Each
+// assertion names the `Refusal` it expects, so a library or code change that loosens one check
+// fails here.
 
 /// The group order L, little-endian; a copy of `ORDER` in `src/tlog/ed25519.rs:13` (private).
 const ORDER: [u8; 32] = [
@@ -276,9 +279,11 @@ fn a_non_canonical_r_is_refused() {
             Err(Refusal::R)
         );
     }
-    // `y` + p of points not of small order: the library decompresses them, so only the
-    // canonical check refuses the encoding. No valid signature with such an `R` can be made
-    // without its discrete log, so with the check removed the equation refuses instead.
+    // `y` + p of points not of small order: the library decompresses them. Every one of the
+    // ten `y` decodes to a point of mixed order (computed offline: [L]P is not the identity),
+    // so since the amendment of 2026-12-01 the order test refuses them as `R` too, and the
+    // canonical check is no longer their only barrier. The non-canonical identity above is
+    // the vector that pins the canonical check alone: the identity is torsion-free.
     for y in NON_CANONICAL_Y_LARGE {
         for sign in [false, true] {
             let r = above_prime(y, sign);
@@ -334,8 +339,8 @@ fn a_small_order_key_is_refused_though_the_equation_holds() {
 fn a_non_canonical_key_is_refused() {
     let (r, s) = kat_halves();
     let kat = signature(&r, &s);
-    // `y` + p of points not of small order: the library takes each as a key; only the
-    // canonical check refuses it (a signature under it would need its discrete log).
+    // `y` + p of points not of small order: the library takes each as a key. All are of mixed
+    // order, so the order test (amendment of 2026-12-01) refuses them as `Key` too.
     for y in NON_CANONICAL_Y_LARGE {
         for sign in [false, true] {
             let key = above_prime(y, sign);
@@ -358,7 +363,9 @@ fn a_non_canonical_key_is_refused() {
 /// `cases.json` of https://github.com/novifinancial/ed25519-speccheck at
 /// 65519336fda78a3d016e947df6d82848aca0c9da (SHA-256 of the file
 /// 08e47a36d9aead288664930505584f353fff113ab854f2800db1e4f5b3540450): message, key,
-/// signature, and the answer of the strict rule of ADR 0122 rule 38.
+/// signature, and the answer of the strict rule of ADR 0122 rule 38 as amended on 2026-12-01
+/// (keys and `R` of prime order). The key check runs first, so a mixed-order key is refused as
+/// `Key` whatever its `R` and `S` (cases 2 to 5, 8 and 9: their keys are of mixed order).
 const SPECCHECK: [(&str, &str, &str, Result<(), Refusal>); 12] = [
     // 0: small A and small R, S = 0.
     (
@@ -374,34 +381,36 @@ const SPECCHECK: [(&str, &str, &str, Result<(), Refusal>); 12] = [
         "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43a5bb704786be79fc476f91d3f3f89b03984d8068dcf1bb7dfc6637b45450ac04",
         Err(Refusal::Key),
     ),
-    // 2: small R only.
+    // 2: small R; A of mixed order (speccheck's "mixed"), so refused for the key first.
     (
         "aebf3f2601a0c8c5d39cc7d8911642f740b78168218da8471772b35f9d35b9ab",
         "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43",
         "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa8c4bd45aecaca5b24fb97bc10ac27ac8751a7dfe1baff8b953ec9f5833ca260e",
-        Err(Refusal::R),
+        Err(Refusal::Key),
     ),
-    // 3: A and R of mixed order (neither small nor prime), the equation holds. Rule 38 refuses
-    // only small order, so this one verifies, as with `verify_strict` and libsodium.
+    // 3: A and R of mixed order (neither small nor prime), the cofactorless equation holds.
+    // Accepted by rule 38 as first written; refused for its key since the amendment of
+    // 2026-12-01 (#2508).
     (
         "9bd9f44f4dcc75bd531b56b2cd280b0bb38fc1cd6d1230e14861d861de092e79",
         "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d",
         "9046a64750444938de19f227bb80485e92b83fdb4b6506c160484c016cc1852f87909e14428a7a1d62e9f22f3d3ad7802db02eb2e688b6c52fcd6648a98bd009",
-        Ok(()),
+        Err(Refusal::Key),
     ),
-    // 4: mixed order, only the cofactored equation holds.
+    // 4: mixed order, only the cofactored equation holds; refused for the mixed-order key.
     (
         "e47d62c63f830dc7a6851a0b1f33ae4bb2f507fb6cffec4011eaccd55b53f56c",
         "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d",
         "160a1cb0dc9c0258cd0a7d23e94d8fa878bcb1925f2c64246b2dee1796bed5125ec6bc982a269b723e0668e540911a9a6a58921d6925e434ab10aa7940551a09",
-        Err(Refusal::Equation),
+        Err(Refusal::Key),
     ),
-    // 5: mixed-order A, only the cofactored equation holds (with 8h pre-reduced).
+    // 5: mixed-order A, only the cofactored equation holds (with 8h pre-reduced); refused for
+    // the key.
     (
         "e47d62c63f830dc7a6851a0b1f33ae4bb2f507fb6cffec4011eaccd55b53f56c",
         "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d",
         "21122a84e0b5fca4052f5b1235c80a537878b38f3142356b2c2384ebad4668b7e40bc836dac0f71076f9abe3a53f9c03c1ceeeddb658d0030494ace586687405",
-        Err(Refusal::Equation),
+        Err(Refusal::Key),
     ),
     // 6: S > L.
     (
@@ -417,19 +426,20 @@ const SPECCHECK: [(&str, &str, &str, Result<(), Refusal>); 12] = [
         "8ce5b96c8f26d0ab6c47958c9e68b937104cd36e13c33566acd2fe8d38aa19427e71f98a473474f2f13f06f97c20d58cc3f54b8bd0d272f42b695dd7e89a8c22",
         Err(Refusal::S),
     ),
-    // 8: non-canonical small-order R, reduced for the hash.
+    // 8: non-canonical small-order R, reduced for the hash; A of mixed order, refused first.
     (
         "9bedc267423725d473888631ebf45988bad3db83851ee85c85e241a07d148b41",
         "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43",
         "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff03be9678ac102edcd92b0210bb34d7428d12ffc5df5f37e359941266a4e35f0f",
-        Err(Refusal::R),
+        Err(Refusal::Key),
     ),
-    // 9: non-canonical small-order R, not reduced for the hash.
+    // 9: non-canonical small-order R, not reduced for the hash; A of mixed order, refused
+    // first.
     (
         "9bedc267423725d473888631ebf45988bad3db83851ee85c85e241a07d148b41",
         "f7badec5b8abeaf699583992219b7b223f1df3fbbea919844e3f7c554a43dd43",
         "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffca8c5b64cd208982aa38d4936621a4775aa233aa0505711d8fdcfdaa943d4908",
-        Err(Refusal::R),
+        Err(Refusal::Key),
     ),
     // 10: non-canonical small-order A, reduced for the hash.
     (
