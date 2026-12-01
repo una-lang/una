@@ -41,6 +41,8 @@ Counts on `origin/main` at `15d955b04`, by `git grep` only (no program was run).
 | `docs/spec/` | 20 files with 66 such mentions; the edition rules of `spec/13 §7`, `spec/01 §5`, `spec/17` to `spec/20` | | |
 | `crates/` | `Edition::V0_1`/`V0_2` and `KeywordSet::V0_1`/`V0_2`: 121 references in 36 files (una-check 18 files, una-syntax 9, una-cli 4, una-project 3, una-fmt 2, una-itaty 1); `RESERVED_IN_0_2` in 3 files; 139 inline manifests naming `0.1` or `0.2` in 53 files (tests) | | |
 
+Update (2026-12-01): since #2064 (PR #2487, merged as `c92b4efdc`), `examples/wordfreq` is a package of edition `0.5`, described by `ita.una` and pinned by `ita.lock`, with no `una.toml`. The `examples/` row above therefore reads, on `main` from that merge: 7 manifests of edition `0.1` (events, greenhouse, hello, journal, pantry, shortlinks, toolshelf), none of edition `0.2`, and 5 `ita.una` packages, 4 of edition `0.4` and 1 of edition `0.5`. The examples that rule 19 and card 4 of §9 move are those 7 packages, not 8. The other rows, and the decided text of this record, are unchanged.
+
 The code that depends on the two editions, beyond the counts:
 
 - **`una-project`:** `Edition::V0_1` is `#[default]`, the edition of a loose file and of a `una.toml` that is not TOML (`spec/13 §7`); `Edition::parse`, `name`, `listed`, `is_preview`, `test_word` and `tests_word` (`example`/`examples` in editions `0.1` and `0.2`).

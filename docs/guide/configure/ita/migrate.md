@@ -97,3 +97,4 @@ From editions `0.1` to `0.3`, and a `una.toml` that names `0.4`, to edition `0.4
 ## Normative source
 
 - `spec/30 §8`: `una migrate`; `spec/13 §7`: the settings of `una.toml`.
+- Decision record: ADR 0105, the test declaration (`example` becomes `test` from edition `0.3`).
