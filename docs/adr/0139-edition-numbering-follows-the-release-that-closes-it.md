@@ -173,3 +173,10 @@ Each amendment below is appended, with the same text, to the record it amends. T
 **Cost.** Not applicable: no algorithm and no run-time or check-time work.
 
 **The documents.** `SECURITY.md`, `docs/security/advisories.md` and the security-hunt plans (#2483, PR #2484) state the policy. `README.md`, `docs/release-gates.md` and other documents that still describe patch releases of the release lines follow it when they are next edited.
+
+## Amendment (2026-12-01, Accepted): the plan of issue #1585 is accepted (ADR 0140)
+
+- Status: Accepted by the Owner on 2026-12-01, with ADR 0140 (proposed 2026-11-29). The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs. The text is ADR 0140's Appendix A, unchanged.
+- Issue: #1585.
+
+Rule 4's plan for editions `0.1` and `0.2` is ADR 0140. In the Target, "Editions `0.1` to `0.3` keep their names, their terms and their promise" holds on `main` until the release that ADR 0140 rule 1 names; after it, editions `0.1` and `0.2` are served by no supported release (the amendment of 2026-11-30, item 2), the releases that served them stay published and unchanged, and their users move to an edition `main` serves (ADR 0140 rule 3). Edition `0.3` keeps its name, terms and promise. Rules 5 and 8 are unchanged; the benchmark baseline stays on the frozen `release/v0.1` (the amendment of 2026-11-30, item 3).

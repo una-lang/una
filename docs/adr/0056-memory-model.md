@@ -113,3 +113,10 @@ The erasure clause of the second amendment of 2026-10-13, that a construct editi
 - A program that edition `0.2` can express keeps its result in edition `0.3`, or gains errors. The errors that `F64` adds to such a program are U1002 for a declaration named `F64`, and U1002 for a package function named `to_f64` whose first parameter has an integer type or is a type parameter, or an import of one, since the built-in `to_f64()` resolves ahead of it in edition `0.3`. The queries of a program without `F64` are unchanged.
 - The edition test lists each edition `0.2` package that declares a name `F64` or such a `to_f64`, with the exact result of both editions.
 - A later `0.3.x` release MAY accept these constructs in a package of edition `0.3`. Editions `0.1` and `0.2` never do.
+
+## Amendment (2026-12-01, Accepted): editions `0.1` and `0.2` leave `main` (ADR 0140)
+
+- Status: Accepted by the Owner on 2026-12-01, with ADR 0140 (proposed 2026-11-29). The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs. The text is ADR 0140's Appendix A, unchanged.
+- Issue: #1585.
+
+From the release that ADR 0140 rule 1 names, no supported release serves editions `0.1` and `0.2`: the releases from `main` do not, and the v0.1.x and v0.3.x lines that served them are retired, with no more releases and no fixes (ADR 0139, amendment of 2026-11-30). Their users move their packages to an edition `main` serves (ADR 0140 rule 3). In rule 16, "A single file has edition `0.1`" holds for the releases before that one, which stay published and unchanged; from it, a single file has the edition of ADR 0140 rule 10. In the amendment of 2026-10-13, "Editions `0.1` and `0.2` keep their promise" reads: the published releases that served them stay unchanged, and no later release serves them or fixes them (ADR 0140 rule 4). The Gate 1 benchmark stays on edition `0.1`, on tag `v0.1.9` of `release/v0.1`, which is frozen (ADR 0140 rule 8). Edition `0.3` stays cumulative over `0.2`: a rule this record states for edition `0.2` holds in every later edition, unless it says otherwise.
