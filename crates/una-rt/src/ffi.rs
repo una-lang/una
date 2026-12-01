@@ -1104,6 +1104,60 @@ mod tests {
         static CALLS: Cell<usize> = const { Cell::new(0) };
     }
 
+    #[test]
+    fn el2a_a_small_int_arrives_tagged_through_every_integer_entry_point() {
+        // ADR 0112 §2, EL-2a (#2462): a small value fed through each entry point of the
+        // generated code that makes an `Int` comes back tagged, and 2^62 as a handle. The
+        // boundary values of each one are in `values::tests::el2a_*`.
+        let tagged = |word: i64, at: &str| assert_eq!(word & 1, 1, "{at}: {word:#x}");
+        let handle = |word: i64, at: &str| assert_eq!(word & 1, 0, "{at}: {word:#x}");
+        let literal = |digits: &str| {
+            // SAFETY: `digits` is a live slice of `len` bytes for the call; the literal is
+            // copied before the call returns, so the whole-process lifetime is not needed.
+            unsafe { super::una_rt_int_literal(digits.as_ptr(), digits.len()) }
+        };
+        for digits in [
+            "5",
+            "-0",
+            "0005",
+            "-4611686018427387904",
+            "4611686018427387903",
+        ] {
+            tagged(literal(digits), digits);
+        }
+        let big = literal("4611686018427387904");
+        handle(big, "literal 2^62");
+        let five = (5 << 1) | 1;
+        let one = (1 << 1) | 1;
+        tagged(super::una_rt_int_add(five, five), "add");
+        tagged(super::una_rt_int_sub(big, big), "sub of 2^62");
+        tagged(super::una_rt_int_sub(big, one), "2^62 - 1");
+        tagged(super::una_rt_int_mul(five, five), "mul");
+        tagged(super::una_rt_int_div(big, big), "div of 2^62");
+        tagged(super::una_rt_int_mod(big, five), "mod of 2^62");
+        tagged(super::una_rt_int_neg(big), "neg of 2^62");
+        handle(
+            super::una_rt_int_neg(literal("-4611686018427387904")),
+            "neg of -2^62",
+        );
+        tagged(super::una_rt_abs(five), "abs");
+        tagged(super::una_rt_list_len(values::list()), "list_len");
+        let text = values::text_word("-0005".to_owned());
+        tagged(super::una_rt_parse_int(text), "parse_int");
+        tagged(values::field(super::una_rt_to_int(text), 0), "to_int");
+        let int = una_core::Descriptor::Int.word();
+        tagged(super::una_rt_generic_to_int(int, five), "generic_to_int");
+        let i64_type = una_core::IntType::ALL
+            .iter()
+            .position(|x| *x == una_core::IntType::I64)
+            .and_then(|i| i64::try_from(i).ok())
+            .unwrap();
+        tagged(super::una_rt_fixed(0, i64_type, five, five), "fixed");
+        let (neg, packed) = una_core::DecimalOp::Neg.code();
+        tagged(super::una_rt_decimal(neg, packed, five, 0, 1), "decimal");
+        tagged(super::una_rt_clock_now(), "clock_now");
+    }
+
     /// A lambda with no parameter, as `together` makes, returning a value that no other
     /// word has and the status of a failure, so that two words crossed in order show.
     extern "C" fn no_parameter(_closure: i64) -> Returned {
