@@ -5,7 +5,7 @@ In about ten minutes you install Una, write a function with a contract, watch `u
 You write `wordfreq`, a program that counts the words of a text and prints the counts as JSON. Every code block here is tested against this release, except that the outputs shown in `text` blocks are not compared with a run, and the finished program is `examples/wordfreq`.
 
 > [!NOTE]
-> Una runs on macOS and Linux on arm64. [More about installing](#more-about-installing) lists the supported systems.
+> Una runs on macOS on arm64, on Linux on arm64 and x86-64, and on Windows through WSL 2. [More about installing](#more-about-installing) lists the supported systems.
 
 ## 1. Install
 
@@ -353,9 +353,27 @@ The pages on edition `0.4` are [Tasks and time](https://github.com/una-lang/una/
 | Linux with musl, such as Alpine | No | |
 | Linux on x86-64, glibc 2.28 or later, from 0.5.3 (#2106) | Yes | The same as on arm64 |
 | Linux on x86-64 with 0.4.0 to 0.5.2 | No | |
-| Windows | No | |
+| Windows, natively | No (ADR 0143 plans a target) | |
+| Windows through WSL 2 with Ubuntu 24.04 | Yes, with the Linux archive of the machine's architecture ([below](#windows-through-wsl-2)) | The same as on Linux |
 
 `una check`, `una test` and `una run` need no other program. On Linux, `una` is a dynamic executable against the system's glibc, with the C++ runtime of the solver linked into it. The installer refuses an unsupported Linux before any download, a 32-bit userland on a 64-bit kernel included.
+
+### Windows: through WSL 2
+
+Una has no native Windows release yet; ADR 0143 plans one. On Windows, run Una in WSL 2, the Windows Subsystem for Linux, with Ubuntu 24.04. WSL 2 runs a real Linux kernel, so the Linux archive runs there unchanged, with the solver confined as on any Linux machine.
+
+1. In PowerShell, install WSL with Ubuntu 24.04 (Windows 10 version 2004 or later, or Windows 11), then restart if asked:
+
+   ```powershell
+   wsl --install -d Ubuntu-24.04
+   ```
+
+2. Check that the distribution runs under WSL 2, not WSL 1: `wsl -l -v` lists it with `VERSION` 2. If it says 1, run `wsl --set-version Ubuntu-24.04 2`. WSL 1 runs no Linux kernel and does not provide the system call filter that confines the solver, so `una check` fails there with U5003 rather than run the solver unconfined.
+3. Open the Ubuntu shell and follow [Install](#1-install) from the start: the installer picks the archive for the machine's architecture, x86-64 or arm64.
+4. For `una build`, install a C compiler as on any Linux: `sudo apt install build-essential`.
+5. Keep your packages in the Linux file system, under your home directory (`~/`), not under `/mnt/c`. The Windows drives are mounted with emulated permissions, where files and directories usually show as writable by every user; Una treats such a directory as one another user could change, so the search for a loose file's edition stops there ([spec/30 §1](../spec/30-packages.md)). Files there are also much slower to read from Linux.
+
+What is tested: the Linux archives, on Linux machines (natively on arm64 and on a hosted x86-64 runner, [release gates](../release-gates.md)). The release gates do not yet run a WSL 2 leg; WSL 2 runs the same Linux kernel interfaces, and ADR 0143 plans a smoke test of this path.
 
 ### What the installer does
 
