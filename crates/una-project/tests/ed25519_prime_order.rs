@@ -106,8 +106,9 @@ fn the_order_of_refusals_is_kept() {
 }
 
 /// Honest signatures still verify, with every combination of the sign bits (bit 255) of the
-/// key and of `R`: the order test reads the point, not only its `y`. The seeds are found by a
-/// deterministic search, and the first ones of each kind are pinned so a change shows.
+/// key and of `R`: the order test reads the point, not only its `y`. Every seed from 0 to 255
+/// is checked; the first seed of each of the four sign-bit kinds is found by that search and
+/// compared to its fixed value, so a change to the signer or to the message shows.
 #[test]
 fn honest_signatures_still_verify_whatever_the_sign_bits() {
     let mut found = [None::<u8>; 4];
@@ -119,7 +120,9 @@ fn honest_signatures_still_verify_whatever_the_sign_bits() {
         let kind = usize::from(key[31] >> 7) * 2 + usize::from(signature[31] >> 7);
         found[kind].get_or_insert(seed);
     }
-    assert!(found.iter().all(Option::is_some), "{found:?}");
+    // The first seed of each kind, pinned: indexed by (key sign bit) * 2 + (R sign bit). A
+    // change to the signer, the message or the search shows here (#2514).
+    assert_eq!(found, [Some(1), Some(0), Some(2), Some(16)]);
     // Both sign bits set: the vector that L1 of the review of #2507 asks for.
     let seed = found[3].unwrap();
     let signing = SigningKey::from_bytes(&[seed; 32]);

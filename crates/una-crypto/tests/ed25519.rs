@@ -264,3 +264,130 @@ fn a_key_that_is_not_a_point_is_refused() {
         assert!(verify(&pk, msg, &sig).is_err());
     }
 }
+
+/// Speccheck case 3 of "Taming the many EdDSAs" (Chalkias, Garillot, Nikolaenko, SSR 2020),
+/// `cases.json` of https://github.com/novifinancial/ed25519-speccheck at
+/// 65519336fda78a3d016e947df6d82848aca0c9da: `A` and `R` of mixed order, and the cofactorless
+/// equation holds (the same vector as `una-project`'s `ed25519_prime_order.rs`, #2508, #2514).
+const SPECCHECK_CASE_3: (&str, &str, &str) = (
+    "9bd9f44f4dcc75bd531b56b2cd280b0bb38fc1cd6d1230e14861d861de092e79",
+    "cdb267ce40c5cd45306fa5d2f29731459387dbf9eb933b7bd5aed9a765b88d4d",
+    "9046a64750444938de19f227bb80485e92b83fdb4b6506c160484c016cc1852f87909e14428a7a1d62e9f22f3d3ad7802db02eb2e688b6c52fcd6648a98bd009",
+);
+
+/// Decodes `encoding` and checks that it is a canonical point of mixed order: neither of small
+/// order nor in the prime-order subgroup.
+fn assert_mixed_order(encoding: &[u8; 32]) {
+    use curve25519_dalek::edwards::CompressedEdwardsY;
+    let p = CompressedEdwardsY(*encoding).decompress().unwrap();
+    assert!(!p.is_small_order());
+    assert!(!p.is_torsion_free());
+    assert_eq!(p.compress().as_bytes(), encoding);
+}
+
+#[test]
+fn speccheck_case_3_is_refused() {
+    let (msg, pk, sig) = (
+        hex(SPECCHECK_CASE_3.0),
+        hex(SPECCHECK_CASE_3.1),
+        hex(SPECCHECK_CASE_3.2),
+    );
+    let pk: [u8; 32] = pk.try_into().unwrap();
+    let sig: [u8; 64] = sig.try_into().unwrap();
+    assert_mixed_order(&pk);
+    assert_mixed_order(&sig[..32].try_into().unwrap());
+    // `ring` (cofactorless, no order test) accepts it: the refusal is the order test's.
+    assert!(ring_verify(&pk, &msg, &sig));
+    assert!(verify(&pk, &msg, &sig).is_err());
+}
+
+/// The signature `(R, S)` of `msg` under the secret scalar `a`, with nonce `r` and `R = [r]B +
+/// T`: `S = r + H(R || A || M) a`. With `T` of small order, `[8][S]B = [8]R + [8][k]A` holds
+/// (the cofactored equation) while `[S]B = R + [k]A` does not (the cofactorless one).
+fn sign_with_torsion_r(
+    a: &curve25519_dalek::Scalar,
+    r: &curve25519_dalek::Scalar,
+    t: &curve25519_dalek::EdwardsPoint,
+    msg: &[u8],
+) -> ([u8; 32], [u8; 64]) {
+    use curve25519_dalek::{EdwardsPoint, Scalar};
+    use sha2::{Digest, Sha512};
+    let pk = EdwardsPoint::mul_base(a).compress().to_bytes();
+    let big_r = (EdwardsPoint::mul_base(r) + t).compress().to_bytes();
+    let mut hash = Sha512::new();
+    hash.update(big_r);
+    hash.update(pk);
+    hash.update(msg);
+    let k = Scalar::from_bytes_mod_order_wide(&hash.finalize().into());
+    let s = r + k * a;
+    let mut sig = [0u8; 64];
+    sig[..32].copy_from_slice(&big_r);
+    sig[32..].copy_from_slice(s.as_bytes());
+    (pk, sig)
+}
+
+/// A key of prime order with an `R` of mixed order, in a signature that the cofactored
+/// equation accepts: the module's cofactorless equation refuses it, for every torsion
+/// component. Without a torsion component the same construction verifies, so the refusal is
+/// the mixed `R`'s (#2514, ADR 0133).
+#[test]
+fn a_mixed_order_r_that_the_cofactored_equation_accepts_is_refused() {
+    use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
+    use curve25519_dalek::{EdwardsPoint, Scalar};
+    let msg = b"una #2514: mixed-order R";
+    let a = Scalar::from_bytes_mod_order([0x5a; 32]);
+    let r = Scalar::from_bytes_mod_order([0xa5; 32]);
+    let (pk, honest) = sign_with_torsion_r(&a, &r, &EIGHT_TORSION[0], msg);
+    assert!(verify(&pk, msg, &honest).is_ok());
+    assert!(ring_verify(&pk, msg, &honest));
+    let eight = Scalar::from(8u8);
+    for t in &EIGHT_TORSION[1..] {
+        let (pk, sig) = sign_with_torsion_r(&a, &r, t, msg);
+        let big_r: [u8; 32] = sig[..32].try_into().unwrap();
+        assert_mixed_order(&big_r);
+        // The cofactored equation holds: the vector is one a cofactored verifier accepts.
+        let s = Scalar::from_canonical_bytes(sig[32..].try_into().unwrap()).unwrap();
+        let k = {
+            use sha2::{Digest, Sha512};
+            let mut hash = Sha512::new();
+            hash.update(big_r);
+            hash.update(pk);
+            hash.update(msg);
+            Scalar::from_bytes_mod_order_wide(&hash.finalize().into())
+        };
+        let a_point = EdwardsPoint::mul_base(&a);
+        let r_point = curve25519_dalek::edwards::CompressedEdwardsY(big_r)
+            .decompress()
+            .unwrap();
+        assert_eq!(
+            eight * (s * ED25519_BASEPOINT_POINT),
+            eight * (r_point + k * a_point)
+        );
+        assert!(!ring_verify(&pk, msg, &sig));
+        assert!(verify(&pk, msg, &sig).is_err());
+    }
+}
+
+/// An honest signature whose `R` has a torsion component added, under its own prime-order key:
+/// refused for every component.
+#[test]
+fn an_honest_signature_with_a_torsion_component_added_to_r_is_refused() {
+    use curve25519_dalek::constants::EIGHT_TORSION;
+    use curve25519_dalek::edwards::CompressedEdwardsY;
+    use ring::signature::KeyPair;
+    let kp = keypair(&[13u8; 32]);
+    let pk: [u8; 32] = kp.public_key().as_ref().try_into().unwrap();
+    let msg = b"mixed R";
+    let sig: [u8; 64] = kp.sign(msg).as_ref().try_into().unwrap();
+    assert!(verify(&pk, msg, &sig).is_ok());
+    let r = CompressedEdwardsY(sig[..32].try_into().unwrap())
+        .decompress()
+        .unwrap();
+    for t in &EIGHT_TORSION[1..] {
+        let mixed = (r + t).compress().to_bytes();
+        assert_mixed_order(&mixed);
+        let mut forged = sig;
+        forged[..32].copy_from_slice(&mixed);
+        assert!(verify(&pk, msg, &forged).is_err());
+    }
+}
