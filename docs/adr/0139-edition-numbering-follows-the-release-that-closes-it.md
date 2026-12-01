@@ -142,3 +142,34 @@ Each amendment below is appended, with the same text, to the record it amends. T
 **Cost.** Not applicable: no algorithm and no run-time or check-time work.
 
 **The documents.** The changelog section and the release notes of the work planned as `v0.4.1` are renamed `v0.5.0`. The plan of increments, the board and the website follow this amendment.
+
+## Amendment (2026-11-30, Proposed): only `main` is long-lived; no release lines and no backports
+
+- Status: Proposed. It needs the Owner's acceptance. The accepted text of this record above this amendment, and its amendments of 2026-11-10 and 2026-11-20, are unchanged; once this amendment is accepted, it governs where they differ. It records the Owner's decision of 2026-11-30 on issue #2483. No code, rule of the language, guarantee or check changes with it.
+- Issue: #2485 (this amendment); #2483 (the decision, applied to `SECURITY.md` and `docs/security/advisories.md`).
+
+**Why.** The Owner decided on 2026-11-30: "Only `main` is long-lived. No fix is ever backported to an older line. The v0.3.x and v0.1.x lines are retired and get no more releases. `release/v0.1` stays frozen only as the pin of the Gate 1 evaluation, and `release/v0.3` is kept as history. Every fix ships in the next release from `main`, and the advisories tell users of older releases to upgrade." Three sentences of this record state the opposite policy: rule 1 ("Patch releases `v0.N.x` follow it on its release line, as today"), rule 4 ("An edition that leaves `main` stays served by the release lines that already serve it (`release/v0.1`, `release/v0.3`)"), and the glossary of Appendix A, appended to ADR 0121 ("its patch releases are `v0.N.x`"). Accepted text is not edited, so this amendment replaces their reading.
+
+**The change.**
+
+1. **Rule 1.** Every release is a tag on a commit of `main` that passed the release gates (`docs/release-gates.md`). Release R0.N is published in the increments of the amendment of 2026-11-20, `v0.N.0`, `v0.N.1` and so on, each from `main`. There are no release lines and no patch releases of an earlier version: a fix, a security fix included, ships only in the next release from `main`, and it is never backported to an earlier version or branch.
+2. **Rule 4.** The sentence "An edition that leaves `main` stays served by the release lines that already serve it (`release/v0.1`, `release/v0.3`), which this rule does not touch" no longer holds. From this amendment, no branch other than `main` serves an edition. The lines v0.1.x (last release v0.1.13) and v0.3.x (last release v0.3.17) are retired: their published releases stay published and unchanged, but they get no more releases and no fixes. An edition that leaves `main` by an accepted plan is therefore served by no supported release from the release that removes it; the plan that removes it states what its users do, which is to move their packages to an edition that `main` serves and upgrade. The rest of rule 4 is unchanged: at most two editions on `main`, an older edition leaves only by an accepted plan, and until its plan lands an edition stays on `main` with its terms and its promise.
+3. **The branches.** `release/v0.1` stays frozen as the pin of the Gate 1 evaluation: una-bench builds its toolchain from a tag of that line (`v0.1.9`), so the branch and its tags are kept and receive no commits. `release/v0.3` is kept as history only and receives no commits. The fixes that `release/v0.3` holds and that no release published stay unreleased (`CHANGELOG.md` and `docs/security/advisories.md` name them, #2483).
+4. **Appendix A, the glossary appended to ADR 0121.** "Its patch releases are `v0.N.x`" reads: "its increments publish `v0.N.0`, `v0.N.1` and so on, each a tag on `main`; there are no patch releases of an earlier version". ADR 0121 gets the dated amendment of the same date that says so.
+5. Rules 2, 3, 5, 6, 7 and 8 are unchanged, as the amendments of 2026-11-10 and 2026-11-20 read them.
+
+**Consequences.**
+
+- **No patch releases.** No `v0.3.18` or `v0.1.14` is published, and no later version gets a patch release beside `main`. A user on any release older than the latest is not supported.
+- **Upgrade notices.** `SECURITY.md` states that only the latest release is supported and that every fix ships only in the next release from `main`. Each advisory in `docs/security/advisories.md` whose fix no release of a retired line carries says that the line is retired and that its users should upgrade to the latest release (#2483).
+- **Gate 1.** The Gate 1 pin does not move: `release/v0.1` and its tags stay as they are, frozen, so every run, baseline and pre-registered result of una-bench is reproducible as before. "The benchmark baseline does not move" (rule 8) stays true. A later move of the pin is a decision of the una-bench pre-registration, not of this record.
+- **Stable editions.** The promise of a stable edition (ADR 0121 rule 16, `spec/13 §7`) is kept by the releases from `main` for each edition `main` serves, with its exception for soundness and security fixes, which ship in the next release from `main`. The retired lines keep the promise in the sense that nothing changes what their published releases accept or reject; they get no more fixes.
+- **ADR 0140 (Proposed, #1585, PR #2469).** Its rules 3, 4 and 7, its rule 13 and its Appendix A say that `release/v0.1` and `release/v0.3` keep serving editions `0.1` and `0.2` after they leave `main`, and that a user who needs a stable edition uses a release line. Under this amendment those lines are retired, so ADR 0140 needs a revision before its acceptance: after editions `0.1` and `0.2` leave `main`, no supported release serves them, and their users move to an edition `main` serves. Its Gate 1 recommendation (rule 8, the pin stays on `release/v0.1`) agrees with item 3. This amendment does not decide ADR 0140.
+
+**What does not change.** No rule of the language, no guarantee and no check. Which editions `main` serves, and their terms and promise, are unchanged. The release gates bind every release as before.
+
+**Security.** None of the properties of ADR 0121 rule 17 changes. A security fix reaches users only through the next release from `main`, so a user of an older release, of any line, gets it only by upgrading; the advisories say so. A fix is never held back for a line, and no release is published from a branch whose gates no nightly run checks.
+
+**Cost.** Not applicable: no algorithm and no run-time or check-time work.
+
+**The documents.** `SECURITY.md`, `docs/security/advisories.md` and the security-hunt plans (#2483, PR #2484) state the policy. `README.md`, `docs/release-gates.md` and other documents that still describe patch releases of the release lines follow it when they are next edited.
