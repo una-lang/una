@@ -104,9 +104,18 @@ fn read_request(stream: &mut TcpStream) -> String {
     head + &String::from_utf8_lossy(&body)
 }
 
+/// The backlog of the test server's listener. `TcpListener::bind` asks for 128, and the scaling
+/// tests below connect up to thousands of parked requests at once on a system whose limit of
+/// open descriptors allows them (each holds its socket until answered): a full accept queue
+/// drops the connection's packets, and the client's retransmissions wait 1, 2, 4 and 8 s, a
+/// stall of the server, not of the runtime it measures (#2530). The kernel caps this at its own
+/// limit (`somaxconn`).
+const SERVER_BACKLOG: u32 = 4096;
+
 impl Server {
     fn start() -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener =
+            una_sys::server::listen("127.0.0.1:0".parse().unwrap(), SERVER_BACKLOG).unwrap();
         let port = listener.local_addr().unwrap().port();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&requests);
@@ -1390,24 +1399,40 @@ pub main() -> Unit
     dir
 }
 
-/// Runs the executable of [`started_requests`] for `count` tasks under a memory budget that
-/// grows linearly with them, 32 MiB and 64 KiB a task, and returns how long it took: a run
-/// whose memory grew faster than its tasks would stop with U6003.
+/// How many times the scaling tests below run each size: each size counts its fastest run, so
+/// one run that a loaded machine stalls does not fail the check, while a cost that grows faster
+/// than the tasks slows every run and still does (#2530).
+const RUNS_PER_SIZE: usize = 3;
+
+/// Builds the executable of [`started_requests`] for `count` tasks and runs it
+/// [`RUNS_PER_SIZE`] times, each under a memory budget that grows linearly with them, 32 MiB
+/// and 64 KiB a task, and returns the time of its fastest run: every run must end well, so a
+/// run whose memory grew faster than its tasks would stop with U6003.
 fn run_started(port: u16, count: usize) -> Duration {
     let name = format!("started{count}");
     let dir = started_requests(&name, port, "/ok", count);
     let budget = (32 + count * 64 / 1024).to_string();
-    let started = std::time::Instant::now();
-    let native = Command::new(dir.join(format!("target/una/{name}")))
-        .args(["--max-memory", &budget, "--http-timeout", "30"])
-        .current_dir(&dir)
-        .output()
+    let fastest = (0..RUNS_PER_SIZE)
+        .map(|run| {
+            let started = std::time::Instant::now();
+            let native = Command::new(dir.join(format!("target/una/{name}")))
+                .args(["--max-memory", &budget, "--http-timeout", "30"])
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            let took = started.elapsed();
+            assert_eq!(
+                native.status.code(),
+                Some(0),
+                "{count} tasks, run {run}: {native:?}"
+            );
+            assert_eq!(String::from_utf8_lossy(&native.stdout), "done\n");
+            took
+        })
+        .min()
         .unwrap();
-    let took = started.elapsed();
-    assert_eq!(native.status.code(), Some(0), "{count} tasks: {native:?}");
-    assert_eq!(String::from_utf8_lossy(&native.stdout), "done\n");
     let _ = std::fs::remove_dir_all(&dir);
-    took
+    fastest
 }
 
 #[test]
@@ -1415,13 +1440,14 @@ fn a_thousand_and_ten_thousand_started_tasks_parked_on_requests_grow_linearly() 
     // ADR 0117 rules 2, 3 and 7, Conformance (scale): each started task parks on a request,
     // on the helper pool or in its queue, so thousands of tasks wait at once on a few
     // workers; their memory stays within a budget linear in their number, and the time to
-    // serve ten times as many stays within a linear bound with generous slack.
+    // serve ten times as many stays within a linear bound with generous slack. Each size
+    // counts the fastest of its runs (#2530).
     let server = Server::start();
     let one = run_started(server.port, 1_000);
     let ten = run_started(server.port, 10_000);
     assert!(
         ten < one * 30 + Duration::from_secs(5),
-        "1,000 tasks took {one:?}, and 10,000 took {ten:?}"
+        "1,000 tasks took {one:?}, and 10,000 took {ten:?} (fastest of {RUNS_PER_SIZE} runs each)"
     );
 }
 
@@ -1433,7 +1459,7 @@ fn fifteen_thousand_started_tasks_parked_on_requests_run_within_a_linear_budget(
     let fifteen = run_started(server.port, 15_000);
     assert!(
         fifteen < one * 45 + Duration::from_secs(10),
-        "1,000 tasks took {one:?}, and 15,000 took {fifteen:?}"
+        "1,000 tasks took {one:?}, and 15,000 took {fifteen:?} (fastest of {RUNS_PER_SIZE} runs each)"
     );
 }
 
