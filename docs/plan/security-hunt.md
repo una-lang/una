@@ -93,7 +93,7 @@ Any difference outside §1's exemptions is a concrete leak witness, with no mode
 ## 4. Triage
 
 - Candidates are deduplicated by rule, construct and outcome, and each is kept with its seed and its minimized source.
-- A confirmed leak follows the S-xx process. It is reported privately first, with the minimized repro, before any fix. Then come a repro in `tests/conformance/security`, an ADR when a rule changes, a fix in both editions, and patch releases.
+- A confirmed leak follows the S-xx process. It is reported privately first, with the minimized repro, before any fix. Then come a repro in `tests/conformance/security`, an ADR when a rule changes, a fix in every edition it affects, released in the next release (no fix is backported to an earlier line, #2483).
 - A bug of the model or the importer is an issue of the formal track.
 - A channel outside the model gets a note in `spec/07 §1`, or an ADR if it should enter the model.
 
