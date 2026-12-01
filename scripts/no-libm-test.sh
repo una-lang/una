@@ -445,6 +445,57 @@ if [ "$os" = linux ]; then
     { sed -n 1p "$work/t_una.trace" | sed 's/^output: /output- /'; sed -n '2,$p' "$work/t_una.trace"; } > "$work/t_nooutput.trace"
     treject trace-no-output "its first line names no linked file" \
         "$work/libz3t.a" "$work/t_nooutput.trace" "$work/t_una"
+    # A trace that GNU ld did not write (#2239): without its reference to __libc_start_main,
+    # which scripts/link-trace.sh traces for that purpose, the trace is refused.
+    grep -q "^reference __libc_start_main " "$work/t_una.trace" \
+        || { echo "error: the trace of t_una holds no reference to __libc_start_main" >&2; status=1; }
+    sed "/^reference __libc_start_main /d" "$work/t_una.trace" > "$work/t_notgnu.trace"
+    treject trace-not-gnu-ld "holds no reference to __libc_start_main" \
+        "$work/libz3t.a" "$work/t_notgnu.trace" "$work/t_una"
+    # A definition is a shared library's only when the file is an ELF shared object whose
+    # SONAME the load-commands lists name (#2239), whatever the file is called: a static archive
+    # named libm.so.6, and a shared object named libm.so.6 whose SONAME is libother.so.1, are
+    # refused. (trace-clean passes with glibc's libm, which the link may name libm.so.)
+    rm -rf "${work:?}/fakeso" "$work/othershared"
+    mkdir "$work/fakeso" "$work/othershared"
+    cp "$work/libz3t.a" "$work/fakeso/libm.so.6"
+    { cat "$work/t_una.trace"; echo "definition $tname $work/fakeso/libm.so.6"; } > "$work/t_fakeso.trace"
+    treject trace-so-name-not-shared "$work/fakeso/libm.so.6 defines $tname, outside a shared library" \
+        "$work/libz3t.a" "$work/t_fakeso.trace" "$work/t_una"
+    echo 'pub fn other() {}' > "$work/othershared/other.rs"
+    compile --crate-type cdylib -C link-arg=-Wl,-soname,libother.so.1 -o "$work/othershared/libm.so.6" "$work/othershared/other.rs"
+    readelf -d "$work/othershared/libm.so.6" | grep -qF '[libother.so.1]' \
+        || { echo "error: the canary's shared object has no SONAME libother.so.1" >&2; status=1; }
+    { cat "$work/t_una.trace"; echo "definition $tname $work/othershared/libm.so.6"; } > "$work/t_othershared.trace"
+    treject trace-shared-not-listed "$work/othershared/libm.so.6 defines $tname, outside a shared library" \
+        "$work/libz3t.a" "$work/t_othershared.trace" "$work/t_una"
+    # Archives with two members of one name (#2239; the Linux Z3 library holds four such pairs):
+    # libz3dup.a holds $tobject twice, the stand-in's and another object of that name;
+    # libbundledup.a holds the same two in the other order, as another archive of the same
+    # objects may, and a reference from it is a Z3 object's whichever instance the link took;
+    # libdupother.a holds the stand-in's and a third object of that name that the Z3 library
+    # does not hold, and since the trace cannot say which of the two the link took, a
+    # reference from it is refused.
+    z3lib libz3n "$tobject:"
+    z3lib libz3x "$tobject:"
+    rm -f "$work/libz3dup.a" "$work/libbundledup.a" "$work/libdupother.a"
+    { (cd "$work/members-libz3t" && ar q "$work/libz3dup.a" "$tobject") \
+        && (cd "$work/members-libz3n" && ar q "$work/libz3dup.a" "$tobject") \
+        && (cd "$work/members-libz3n" && ar q "$work/libbundledup.a" "$tobject") \
+        && (cd "$work/members-libz3t" && ar q "$work/libbundledup.a" "$tobject") \
+        && (cd "$work/members-libz3t" && ar q "$work/libdupother.a" "$tobject") \
+        && (cd "$work/members-libz3x" && ar q "$work/libdupother.a" "$tobject") \
+        && ranlib "$work/libz3dup.a" && ranlib "$work/libbundledup.a" && ranlib "$work/libdupother.a"; } \
+        > "$work/ar.log" 2>&1 || { cat "$work/ar.log" >&2; echo "error: cannot make the archives with duplicate members" >&2; exit 1; }
+    [ "$(ar t "$work/libz3dup.a" | grep -cxF "$tobject")" = 2 ] \
+        || { echo "error: libz3dup.a does not hold $tobject twice" >&2; status=1; }
+    traced_exe t_dup libz3dup "" una_libz3t_1
+    traced_exe t_bundledup libbundledup "" una_libz3t_1
+    traced_exe t_dupother libdupother "" una_libz3t_1
+    tpass trace-duplicate-members "$work/libz3dup.a" "$work/t_dup.trace" "$work/t_dup"
+    tpass trace-duplicate-members-other-order "$work/libz3dup.a" "$work/t_bundledup.trace" "$work/t_bundledup"
+    treject trace-duplicate-member-not-from-z3 "$work/libdupother.a($tobject) references $tname, and is not, byte for byte" \
+        "$work/libz3dup.a" "$work/t_dupother.trace" "$work/t_dupother"
 
     # The runtime's entries of the Owner's decisions of 2026-11-27 (#2354): a Rust object's
     # reference that resolves to compiler_builtins (`linux-rust-builtins`, by the exact member)

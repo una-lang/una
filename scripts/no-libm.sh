@@ -26,22 +26,27 @@
 #
 # With --link-trace TRACE (Linux only), UNA is the shipped `una`, which scripts/release.sh links
 # with libstdc++.a and libgcc.a inside it, and TRACE is the record of that very link that
-# scripts/link-trace.sh wrote (GNU ld's --trace-symbol for every name of scripts/no-libm.txt):
-# its first line names the linked file, which must be byte for byte UNA, and its second the
-# traced names, which must be all of scripts/no-libm.txt. Each object of the link that refers to
-# one of those names must then be an archive member that is, byte for byte (`ar p`), the member
-# of the same name of the Z3 library UNA_Z3_LIB names (the Z3 objects reach the link inside
-# una-z3's rlib), and one that scripts/no-libm-una.txt names for that name on Linux; any other
-# object (a member of libstdc++.a, of a Rust library, the binary's own code) is a finding. A
-# definition of one of those names outside a shared library (a math library linked in
-# statically) is a finding too, except one by the pinned toolchain's compiler_builtins of a name
-# of the list's `linux-builtins` entries, which only Z3's listed objects may refer to, or of its
-# `linux-rust-builtins` entries, which only the Rust objects they name exactly may refer to
-# (#2354). The runtime's `linux-rust-builtins` references, and its `linux-rt-builtins` ones by
-# the compiler_builtins member that defines the function the entry names, are allowed only where
-# the same archive defines the name in a compiler_builtins member (#2354). Each
-# solver name `una` imports must have such a reference. The trace names each object, so this mode needs no
-# `una` built without the solver; it has no UNA_WITHOUT_SOLVER argument.
+# scripts/link-trace.sh wrote (GNU ld's --trace-symbol for every name of scripts/no-libm.txt): its
+# first line names the linked file, which must be byte for byte UNA, and its second the traced
+# names, which must be all of scripts/no-libm.txt, and it must hold GNU ld's reference to
+# __libc_start_main, which scripts/link-trace.sh traces too, so that a trace another linker wrote
+# fails (#2239). Each object of the link that refers to one of those names must then be an archive
+# member that is, byte for byte (`ar xN`), a member of the same name of the Z3 library UNA_Z3_LIB
+# names (the Z3 objects reach the link inside una-z3's rlib; where an archive holds several members
+# of that name, every one of them must be, since the trace does not say which the link took, #2239),
+# and one that scripts/no-libm-una.txt names for that name on Linux; any other object (a member of
+# libstdc++.a, of a Rust library, the binary's own code) is a finding. A definition of one of those
+# names outside a shared library (a math library linked in statically) is a finding too; a shared
+# library is a file that is an ELF shared object by its header and whose SONAME
+# scripts/load-commands.txt or scripts/load-commands-una.txt lets a Linux artifact load, never a
+# file by its `.so` name alone (#2239). The exception is a definition by the pinned toolchain's
+# compiler_builtins of a name of the list's `linux-builtins` entries, which only Z3's listed objects
+# may refer to, or of its `linux-rust-builtins` entries, which only the Rust objects they name
+# exactly may refer to (#2354). The runtime's `linux-rust-builtins` references, and its
+# `linux-rt-builtins` ones by the compiler_builtins member that defines the function the entry
+# names, are allowed only where the same archive defines the name in a compiler_builtins member
+# (#2354). Each solver name `una` imports must have such a reference. The trace names each object,
+# so this mode needs no `una` built without the solver; it has no UNA_WITHOUT_SOLVER argument.
 #
 # First it asserts the release dependency graph (`cargo tree --locked -e normal -p una-cli -p
 # una-rt`): it holds none of num-bigint, num-integer and num-traits, whose `std` code called the
@@ -352,6 +357,14 @@ if [ -n "$trace" ]; then
         echo "no-libm: $trace does not trace $missing"
         findings=1
     fi
+    # The trace must be GNU ld's (#2239): scripts/link-trace.sh also traces __libc_start_main,
+    # which the start-up object of every glibc executable refers to, and GNU ld writes that
+    # reference; another linker (rust-lld, gold) writes no such line, and its trace, which would
+    # show no reference to any name, is refused here too, whatever wrote it.
+    if ! sed -n '3,$p' "$trace" | grep -q '^reference __libc_start_main '; then
+        echo "no-libm: $trace holds no reference to __libc_start_main, which GNU ld writes for every glibc executable: it is not a trace that GNU ld wrote"
+        findings=1
+    fi
     if [ -z "${UNA_Z3_LIB:-}" ] || [ ! -f "$UNA_Z3_LIB" ]; then
         echo "no-libm: $trace: UNA_Z3_LIB names no Z3 library to tie the trace's references to"
         findings=1
@@ -359,22 +372,101 @@ if [ -n "$trace" ]; then
     else
         z3_digest=present
     fi
-    # The archive members that the trace's references name and that are, byte for byte, the
-    # member of that name of the Z3 library (`ar p`): the Z3 library's objects reach the link
-    # inside una-z3's rlib, so an object is matched by its bytes, not by the archive's path.
+    # The archive members that the trace's references name and that are, byte for byte, a
+    # member of that name of the Z3 library: the Z3 library's objects reach the link inside
+    # una-z3's rlib, so an object is matched by its bytes, not by the archive's path. An archive
+    # may hold several members of one name (the Linux Z3 library holds four such pairs, #2239),
+    # and the trace does not say which of them the link took, so each instance is read on its own
+    # (`ar xN COUNT`, GNU ar; `ar p` reads the first one only), and the reference is matched only
+    # when every instance of its name in the trace's archive is, byte for byte, an instance of
+    # that name in the Z3 library.
+    # instance ARCHIVE MEMBER COUNT OUT: the COUNT-th member named MEMBER of ARCHIVE, into OUT;
+    # fails when there is none, or it is empty.
+    instance() {
+        rm -rf "${tmp:?}/x" && mkdir "$tmp/x" || return 1
+        case $1 in
+        /*) instance_archive=$1 ;;
+        *) instance_archive=$(pwd)/$1 ;;
+        esac
+        (cd "$tmp/x" && ar xN "$3" "$instance_archive" "$2") > /dev/null 2>&1 || return 1
+        [ -f "$tmp/x/$2" ] && [ -s "$tmp/x/$2" ] && mv "$tmp/x/$2" "$4"
+    }
     : > "$tmp/z3members"
     sed -n '3,$s/^reference [^ ]* \(.*\)$/\1/p' "$trace" | grep '([^()]*)$' | LC_ALL=C sort -u > "$tmp/members"
+    if [ "$z3_digest" != none ]; then
+        ar t "$UNA_Z3_LIB" > "$tmp/z3list" 2> /dev/null || {
+            echo "no-libm: ar cannot list the Z3 library $UNA_Z3_LIB"
+            findings=1
+            z3_digest=none
+        }
+    fi
     while IFS= read -r object_file; do
         [ "$z3_digest" != none ] || break
         member=$(printf '%s\n' "$object_file" | sed 's/^.*(\([^()]*\))$/\1/')
         archive_file=$(printf '%s\n' "$object_file" | sed 's/([^()]*)$//')
         [ -f "$archive_file" ] || continue
-        if ar p "$archive_file" "$member" > "$tmp/member" 2> /dev/null && [ -s "$tmp/member" ] \
-            && ar p "$UNA_Z3_LIB" "$member" > "$tmp/z3member" 2> /dev/null && [ -s "$tmp/z3member" ] \
-            && cmp -s "$tmp/member" "$tmp/z3member"; then
-            printf '%s\n' "$object_file" >> "$tmp/z3members"
-        fi
+        ar t "$archive_file" > "$tmp/list" 2> /dev/null || continue
+        count=$(grep -cxF -- "$member" "$tmp/list")
+        z3count=$(grep -cxF -- "$member" "$tmp/z3list")
+        [ "$count" -ge 1 ] && [ "$z3count" -ge 1 ] || continue
+        i=1
+        while [ "$i" -le "$z3count" ]; do
+            instance "$UNA_Z3_LIB" "$member" "$i" "$tmp/z3member.$i" || : > "$tmp/z3member.$i"
+            i=$((i + 1))
+        done
+        matched=1
+        i=1
+        while [ "$i" -le "$count" ]; do
+            found=0
+            if instance "$archive_file" "$member" "$i" "$tmp/member"; then
+                j=1
+                while [ "$j" -le "$z3count" ]; do
+                    if [ -s "$tmp/z3member.$j" ] && cmp -s "$tmp/member" "$tmp/z3member.$j"; then
+                        found=1
+                        break
+                    fi
+                    j=$((j + 1))
+                done
+            fi
+            [ "$found" = 1 ] || { matched=0; break; }
+            i=$((i + 1))
+        done
+        rm -f "$tmp"/z3member.*
+        [ "$matched" = 0 ] || printf '%s\n' "$object_file" >> "$tmp/z3members"
     done < "$tmp/members"
+    # The shared libraries a definition may come from (#2239): a file that the trace names for
+    # a definition of a name of the list, that is an ELF shared object (`e_type` ET_DYN, read
+    # from its header in the byte order the header declares, so not a static object, an archive
+    # or a linker script that only has a shared library's name), and whose SONAME (`readelf -d`)
+    # is one that scripts/load-commands.txt or scripts/load-commands-una.txt lets a Linux
+    # artifact load (`linux needed`), the name its NEEDED entry would carry. The file name is not
+    # read: GNU ld names the file it opened, `libm.so` for `-lm` where that is a link to
+    # `libm.so.6` (glibc 2.28 on aarch64), and a file can take any name.
+    cat "$root/scripts/load-commands.txt" "$root/scripts/load-commands-una.txt" 2> /dev/null \
+        | sed 's/#.*//' | awk '$1 == "linux" && $2 == "needed" && NF == 3 { print $3 }' | LC_ALL=C sort -u > "$tmp/needed"
+    [ -s "$tmp/needed" ] || {
+        echo "no-libm: scripts/load-commands.txt and scripts/load-commands-una.txt list no shared library for Linux"
+        findings=1
+    }
+    : > "$tmp/shared"
+    sed -n '3,$s/^definition [^ ]* \(.*\)$/\1/p' "$trace" | LC_ALL=C sort -u > "$tmp/definers"
+    while IFS= read -r definer; do
+        [ -f "$definer" ] || continue
+        # The first 18 bytes: the magic, EI_CLASS, EI_DATA (1 little-endian, 2 big-endian), the
+        # rest of e_ident, then e_type, 3 for ET_DYN.
+        od -An -tx1 -N18 -- "$definer" 2> /dev/null | awk '
+            { for (i = 1; i <= NF; i++) b[++n] = $i }
+            END {
+                if (n != 18 || b[1] != "7f" || b[2] != "45" || b[3] != "4c" || b[4] != "46") exit 1
+                if (b[6] == "01") exit !(b[17] == "03" && b[18] == "00")
+                if (b[6] == "02") exit !(b[17] == "00" && b[18] == "03")
+                exit 1
+            }' || continue
+        soname=$(readelf -d -- "$definer" 2> /dev/null | sed -n 's/^.*(SONAME).*\[\(.*\)\]$/\1/p')
+        [ -n "$soname" ] && [ "$(printf '%s\n' "$soname" | wc -l)" -eq 1 ] || continue
+        grep -qxF -- "$soname" "$tmp/needed" || continue
+        printf '%s\n' "$definer" >> "$tmp/shared"
+    done < "$tmp/definers"
     # The pinned toolchain's compiler_builtins, which may define a name of the `linux-builtins`
     # entries.
     sysroot=$(cd "$root" && rustc --print sysroot 2> /dev/null) || sysroot=""
@@ -389,6 +481,7 @@ if [ -n "$trace" ]; then
     : > "$tmp/referenced"
     awk -v trace="$trace" -v denyfile="$tmp/deny" -v allowedfile="$tmp/allowed" \
         -v builtinsfile="$tmp/builtins" -v rustfile="$tmp/rustbuiltins" -v membersfile="$tmp/z3members" -v cb="$builtins_prefix" \
+        -v sharedfile="$tmp/shared" \
         -v referenced="$tmp/referenced" '
         BEGIN {
             while ((getline line < denyfile) > 0) denied[line] = 1
@@ -411,6 +504,8 @@ if [ -n "$trace" ]; then
             close(rustfile)
             while ((getline line < membersfile) > 0) z3member[line] = 1
             close(membersfile)
+            while ((getline line < sharedfile) > 0) shared[line] = 1
+            close(sharedfile)
         }
         NR <= 2 { next }
         /^[ \t]*$/ { next }
@@ -425,9 +520,9 @@ if [ -n "$trace" ]; then
             }
             if (!(sym in denied)) next
             if (kind == "definition") {
-                if (file ~ /\.so(\.[0-9]+)*$/) next
+                if (file in shared) next
                 if ((sym in builtin_name) && cb != "none" && index(file, cb) == 1 && file ~ /\.rlib\([^()]*\)$/) next
-                print "no-libm: " trace ": " file " defines " sym ", outside a shared library, and not by the compiler_builtins of the pinned toolchain for a name of the linux-builtins entries"
+                print "no-libm: " trace ": " file " defines " sym ", outside a shared library that scripts/load-commands.txt or scripts/load-commands-una.txt lists, and not by the compiler_builtins of the pinned toolchain for a name of the linux-builtins entries"
                 bad = 1
                 next
             }
