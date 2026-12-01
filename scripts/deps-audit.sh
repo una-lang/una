@@ -7,7 +7,11 @@
 # 2. The RustSec advisory database, fetched now; its commit and date are printed for the record.
 #    A fetch can succeed and leave an old database (a cached clone, a stalled mirror), so the
 #    database's last commit must be at most MAX_AGE_DAYS old by the current UTC time.
-# 3. cargo deny, against that database with no further fetch: advisories (deny.toml has no
+# 3. The crates that Cargo.lock and fuzz/Cargo.lock name, fetched with `cargo fetch --locked`
+#    (every platform's, as deny.toml's graph has every feature), so that the offline audit reads
+#    every package even on a cold cargo cache (#2480). `--locked` cannot change either lock; a
+#    failed fetch fails the gate.
+#    Then cargo deny, against that database with no further fetch: advisories (deny.toml has no
 #    ignore without a ruling), licenses, bans and sources (crates.io only), with Cargo.lock as is;
 #    then the same for the fuzz targets' crate (fuzz/, #766), with fuzz/Cargo.lock as is.
 # 4. The supply-chain review record: crates/una-cli/tests/dependencies.rs, which checks that
@@ -47,6 +51,10 @@ age=$(($(date -u +%s) - committed))
 echo "advisory-db age: $((age / 86400)) days $((age % 86400 / 3600)) hours (at most $MAX_AGE_DAYS days)"
 [ "$age" -le $((MAX_AGE_DAYS * 86400)) ] \
     || fail "the advisory database's last commit is older than $MAX_AGE_DAYS days: a stale fetch"
+
+echo "== cargo fetch (the locked crates, so the offline audit reads every package)"
+cargo fetch --locked || fail "cargo fetch of Cargo.lock"
+cargo fetch --locked --manifest-path fuzz/Cargo.toml || fail "cargo fetch of fuzz/Cargo.lock"
 
 echo "== cargo deny"
 cargo deny --locked --offline check advisories bans licenses sources || fail "cargo deny"
