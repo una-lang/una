@@ -462,15 +462,36 @@ fn the_gates_take_the_x86_64_legs_from_the_hosted_evidence_off_an_x86_64_engine(
         ],
         "the workflow changes modes beyond the checkout's three pinned lines"
     );
-    // #2430: whatever the workflow's lines say, the script itself refuses, before any leg, a
-    // checkout with an entry or a directory above it that others can write; the guard is pinned
-    // by `the_hosted_legs_refuse_a_checkout_or_ancestor_writable_by_others`.
+    // #2430: whatever the workflow's lines say, the script itself refuses, before any leg and
+    // again after it, a checkout with an entry or a directory above it that others can write;
+    // the guard is pinned by `the_hosted_legs_refuse_a_checkout_or_ancestor_writable_by_others`.
+    // The calls are pinned in place (review 1 of #2443, L2): the one before the leg sets
+    // `machine_fail` ahead of the test that keeps every leg from running, the one after sits
+    // between the leg's run and the verdict, and there is no other.
     let hosted = std::fs::read_to_string(root().join("scripts/hosted-x86-64.sh")).unwrap();
+    let at = |text: &str| {
+        hosted
+            .find(text)
+            .unwrap_or_else(|| panic!("the script lacks {text}"))
+    };
+    let before =
+        at("if [ -z \"$machine_fail\" ] && ! found=$(writable_by_others \"$root\"); then\n");
+    let gate = at("\nif [ -n \"$machine_fail\" ]; then\n");
+    let run = at("{ \"$step\" 2>&1; echo \"$?\" > \"$out/status\"; } | tee -a \"$log\"\n");
+    let after = at("    if ! found=$(writable_by_others \"$root\"); then\n");
+    let verdict = at("    say \"hosted x86-64: $result ($leg on $commit)\"\n");
     assert!(
-        hosted.contains(
-            "if [ -z \"$machine_fail\" ] && ! found=$(writable_by_others \"$root\"); then\n"
-        ),
-        "the legs check the checkout for entries writable by others"
+        before < gate && gate < run && run < after && after < verdict,
+        "the guard runs before every leg and after it, ahead of the verdict"
+    );
+    assert_eq!(
+        hosted.matches("$(writable_by_others ").count(),
+        3,
+        "the guard is called on the checkout before and after the leg, and in its own mode"
+    );
+    assert!(
+        hosted[after..verdict].contains("        result=FAIL\n"),
+        "a hit after the leg fails it"
     );
     for line in workflow
         .lines()
@@ -708,9 +729,24 @@ fn the_hosted_legs_refuse_a_checkout_or_ancestor_writable_by_others() {
         .all(|dir| std::fs::metadata(dir).unwrap().permissions().mode() & 0o022 == 0);
     let clean_code = Some(if above_clean { 0 } else { 1 });
 
+    // Whatever the ancestors are, no line may name a path of a tree that should pass (review 1
+    // of #2443, L1).
+    let names_none_in = |tree: &Path, out: &str| {
+        let tree = tree.display().to_string();
+        !out.lines().any(|line| {
+            line.strip_prefix("writable-by-others: ")
+                .is_some_and(|path| path == tree || path.starts_with(&format!("{tree}/")))
+        })
+    };
+
     let clean = checkout("clean");
+    // Links that stay inside the tree, to an entry beside them and from `target` within itself.
+    std::os::unix::fs::symlink("debug/una", clean.join("target/una")).unwrap();
+    std::os::unix::fs::symlink("../health", clean.join("examples/target/up")).unwrap();
     let output = guard(&clean);
-    assert_eq!(output.status.code(), clean_code, "{}", stdout(&output));
+    let out = stdout(&output);
+    assert_eq!(output.status.code(), clean_code, "{out}");
+    assert!(names_none_in(&clean, &out), "clean: {out}");
 
     // The workflow's own modes: `target` and `.git` at the top, and what is below them, writable
     // by the group (g+rwX), pass.
@@ -726,7 +762,9 @@ fn the_hosted_legs_refuse_a_checkout_or_ancestor_writable_by_others() {
         mode(&exempt.join(entry), bits);
     }
     let output = guard(&exempt);
-    assert_eq!(output.status.code(), clean_code, "{}", stdout(&output));
+    let out = stdout(&output);
+    assert_eq!(output.status.code(), clean_code, "{out}");
+    assert!(names_none_in(&exempt, &out), "exempt: {out}");
 
     // Each entry writable by others fails, named by its path: g+w alone (775, 664, setgid 2775),
     // o+w alone, 777, sticky 1777, a file, the top, a `target` that is not the top one, and the
@@ -779,6 +817,86 @@ fn the_hosted_legs_refuse_a_checkout_or_ancestor_writable_by_others() {
         mode(&tree.join("examples"), 0o755);
         std::fs::remove_dir_all(&tree).unwrap();
     }
+
+    // A symbolic link whose real path leaves the checkout is refused, wherever it points, since
+    // una canonicalizes a loose file before its search (review 1 of #2443, M1); so is one that
+    // names nothing, and one from outside the exempt paths into them.
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    mode(&outside, 0o775);
+    let links: [(&str, &str, PathBuf, &str); 5] = [
+        (
+            "link-out",
+            "examples/ext",
+            outside.clone(),
+            "outside the checkout",
+        ),
+        (
+            "link-target-out",
+            "target",
+            outside.clone(),
+            "outside the checkout",
+        ),
+        (
+            "link-into-target",
+            "examples/built",
+            PathBuf::from("../target/debug"),
+            "under the exempt target or .git",
+        ),
+        (
+            "link-dangling",
+            "examples/gone",
+            PathBuf::from("nothing"),
+            "a symbolic link that cannot be resolved",
+        ),
+        (
+            "link-git-out",
+            ".git/hooks",
+            outside.clone(),
+            "outside the checkout",
+        ),
+    ];
+    for (name, entry, to, says) in links {
+        let tree = checkout(name);
+        let path = tree.join(entry);
+        if entry == "target" {
+            let _ = Command::new("chmod")
+                .args(["-R", "u+rwx"])
+                .arg(&path)
+                .status();
+            std::fs::remove_dir_all(&path).unwrap();
+        }
+        std::os::unix::fs::symlink(&to, &path).unwrap();
+        let output = guard(&tree);
+        let out = stdout(&output);
+        assert_eq!(output.status.code(), Some(1), "{name}: {out}");
+        let named = format!("writable-by-others: {} (", path.display());
+        assert!(
+            out.lines()
+                .any(|line| line.starts_with(&named) && line.contains(says)),
+            "{name}: {out}"
+        );
+    }
+
+    // A name with a newline cannot be named by a line of output, in the tree or as the directory
+    // checked, and fails (review 1 of #2443, L5): a directory `nl\n` beside a clean `nl` is not
+    // judged as `nl`.
+    let odd = checkout("newline-entry");
+    std::fs::create_dir(odd.join("examples/a\nb")).unwrap();
+    mode(&odd.join("examples/a\nb"), 0o755);
+    let output = guard(&odd);
+    let out = stdout(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(out.contains("an entry's name holds a newline"), "{out}");
+    let plain = checkout("nl");
+    let trailing = base.join("nl\n");
+    std::fs::create_dir(&trailing).unwrap();
+    mode(&trailing, 0o777);
+    assert_eq!(guard(&plain).status.code(), clean_code);
+    let output = guard(&trailing);
+    let out = stdout(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(out.contains("holds a newline"), "{out}");
 
     // A tree that `find` cannot read whole proves nothing and fails.
     let unreadable = checkout("unreadable");

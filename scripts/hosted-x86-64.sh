@@ -27,30 +27,47 @@
 # attempt, log_sha256, and per leg library_sha256 or archive and archive_sha256.
 # scripts/hosted-evidence.sh reads it on the gate machine.
 #
-# Before any leg, the checkout is refused when an entry of it or a directory above it can be
-# written by its group or all users (#2430): una's search for the manifest above a loose file
-# stops at the first directory, or manifest, with a mode in 0o022, sticky or not (spec/30 §1
-# rule 4, #2410, #2419), so such a checkout reads every loose case as edition 0.1 (#2427),
-# whatever chmod, umask or ACL tool made it so. The workflow's own checkout leaves the group
-# write bit on `target` and `.git` at the top of the checkout, where no source lies; those two
-# paths, and only those, may be group-writable, never world-writable.
+# Before any leg, and again after it, the checkout is refused when an entry of it or a
+# directory above it can be written by its group or all users (#2430): una's search for the
+# manifest above a loose file stops at the first directory, or manifest, with a mode in 0o022,
+# sticky or not (spec/30 §1 rule 4, #2410, #2419), so such a checkout reads every loose case as
+# edition 0.1 (#2427), whatever chmod, umask or ACL tool made it so. The workflow's own checkout
+# leaves the group write bit on `target` and `.git` at the top of the checkout, where no source
+# lies; those two paths, and only those, may be group-writable, never world-writable. A
+# symbolic link in the checkout whose real path leaves it is refused, since una canonicalizes a
+# loose file before its search and would search from where the link leads (review 1 of #2443,
+# M1); the repository tracks no link.
 #
 # Usage: scripts/hosted-x86-64.sh LEG OUT
 #        scripts/hosted-x86-64.sh --writable-by-others DIR   (that check alone, on DIR: exit 0
 #                                                             when nothing is, 1 if not)
 set -u
 
+nl='
+'
+
 # The entries of the tree DIR that its group or all users can write, and the directories so
-# among DIR's ancestors up to /, one per line, by their real paths. A symbolic link, whose own
-# mode means nothing, is not one; the entry it names is judged where it is. Exempt from the
-# group bit (never from the world bit): DIR/target and DIR/.git and what lies below them, those
-# two top-level paths only, not any other entry of that name. A directory above DIR writable by
+# among DIR's ancestors up to /, one per line, by their real paths. Exempt from the group bit
+# (never from the world bit): DIR/target and DIR/.git and what lies below them, those two
+# top-level paths only, not any other entry of that name. A directory above DIR writable by
 # others on purpose, such as /tmp (mode 1777), is refused too: una's rule makes no exception for
-# the sticky bit. Fails when there is one, and when the tree cannot be read whole or `find`
-# fails, which proves nothing. The tree is walked from inside DIR with relative paths, so no
-# character of DIR's name acts as a pattern of `-path`. O(entries of DIR + its depth).
+# the sticky bit. A symbolic link's own mode means nothing; each link is resolved to its real
+# path instead, and refused when that path cannot be resolved or names nothing, lies outside
+# DIR, or lies under the exempt `target` or `.git` while the link does not (una would search
+# from there); a real path that stays inside DIR is an entry of the tree, judged by the walk like
+# any other. Fails when there is one, when the tree cannot be read whole or `find` fails, which
+# proves nothing, and when DIR's real path or an entry's name holds a newline, which a line of
+# output cannot name faithfully. The tree is walked from inside DIR with relative paths, so no
+# character of DIR's name acts as a pattern of `-path`. O(entries of DIR + its depth + links ×
+# their depth).
 writable_by_others() {
-    wo_dir=$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P) || { echo "$1: not a directory"; return 1; }
+    case $1 in (*"$nl"*) echo "the directory's name holds a newline"; return 1 ;; esac
+    # The sentinel keeps a real path's trailing newline, which `$(...)` would strip.
+    wo_dir=$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P && echo x) || { echo "$1: not a directory"; return 1; }
+    wo_dir=${wo_dir%"$nl"x}
+    case $wo_dir in (*"$nl"*) echo "the real path of $1 holds a newline"; return 1 ;; esac
+    wo_odd=$(cd "$wo_dir" && find . -name "*$nl*" -print) || { echo "$wo_dir: find cannot read the whole tree"; return 1; }
+    [ -z "$wo_odd" ] || { echo "$wo_dir: an entry's name holds a newline"; return 1; }
     wo_rel=$(cd "$wo_dir" && find . ! -type l \( -perm -0002 -o \( -perm -0020 \
         ! -path ./target ! -path './target/*' ! -path ./.git ! -path './.git/*' \) \) -print) \
         || { echo "$wo_dir: find cannot read the whole tree"; return 1; }
@@ -61,6 +78,30 @@ writable_by_others() {
             (*) printf '%s/%s\n' "${wo_dir%/}" "${wo_line#./}" ;;
         esac
     done)
+    wo_links=$(cd "$wo_dir" && find . -type l -print) || { echo "$wo_dir: find cannot read the whole tree"; return 1; }
+    wo_bad=$(printf '%s\n' "$wo_links" | while IFS= read -r wo_line; do
+        [ -n "$wo_line" ] || continue
+        wo_link=${wo_dir%/}/${wo_line#./}
+        wo_real=$(realpath "$wo_link" 2>/dev/null && echo x) && wo_real=${wo_real%"$nl"x}
+        if [ -z "$wo_real" ] || [ ! -e "$wo_real" ]; then
+            printf '%s (a symbolic link that cannot be resolved)\n' "$wo_link"
+            continue
+        fi
+        case $wo_real in
+            ("$wo_dir" | "${wo_dir%/}"/*) ;;
+            (*) printf '%s (a symbolic link to %s, outside the checkout)\n' "$wo_link" "$wo_real"; continue ;;
+        esac
+        wo_in=${wo_real#"${wo_dir%/}"/}
+        case $wo_line in
+            (./target | ./target/* | ./.git | ./.git/*) ;;
+            (*) case $wo_in in
+                    (target | target/* | .git | .git/*)
+                        printf '%s (a symbolic link to %s, under the exempt target or .git)\n' "$wo_link" "$wo_real" ;;
+                esac ;;
+        esac
+    done)
+    [ -z "$wo_bad" ] || wo_found="$wo_found${wo_found:+
+}$wo_bad"
     wo_up=$wo_dir
     while [ "$wo_up" != / ]; do
         wo_up=$(dirname -- "$wo_up")
@@ -83,7 +124,8 @@ if [ "$#" -eq 2 ] && [ "$1" = --writable-by-others ]; then
     exit 1
 fi
 
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd && echo x) || exit 2
+root=${root%"$nl"x}
 cd "$root" || exit 2
 
 [ "$#" -eq 2 ] || { echo "usage: scripts/hosted-x86-64.sh z3-library|linux|limits-linux|archive OUT" >&2; exit 2; }
@@ -258,6 +300,13 @@ archive_sha256=$(digest "$out/$name")"
         else
             result=FAIL
         fi
+    fi
+    # The checkout again, after the leg (review 1 of #2443, L4): nothing the leg did may leave
+    # it writable by others.
+    if ! found=$(writable_by_others "$root"); then
+        printf '%s\n' "$found" | sed 's/^/writable-by-others: /' >> "$log"
+        say "hosted x86-64: after the leg, the checkout or a directory above it can be written by others"
+        result=FAIL
     fi
     rm -f "$out/status"
     say "hosted x86-64: $result ($leg on $commit)"
