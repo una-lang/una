@@ -314,7 +314,7 @@ fn enter<'p>(
     let key = (module, name);
     if let Some(fun) = index.functions.get(&key) {
         pending.push(&fun.body);
-    } else if let Some((_, body)) = index.predicates.get(&key) {
+    } else if let Some((_, body, _)) = index.predicates.get(&key) {
         pending.push(*body);
     } else if let Some(handler) = index.handlers.get(&key) {
         pending.extend(handler.ops.iter().map(|op| &op.body));

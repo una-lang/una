@@ -1,0 +1,29 @@
+-- test: fixed-width results at the edges of their types run on in both engines, which test each result against its type's range: the least value mod -1 is 0, the least value plus one divided by -1 is the greatest, a sum, a difference, a product and a negation that reach an end of the type (spec/18 §3, #2482)
+-- spec: spec/18 §3
+-- grant: console
+-- expect: run-output "0 0 9223372036854775807 127"
+-- expect: run-output "255 0 -128 127 4294967295 -2147483648"
+module edges
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let least: I64 = -9223372036854775808
+  let least8: I8 = -128
+  let a = least mod -1
+  let b = least8 mod -1
+  let c = (least + 1) / -1
+  let d = (least8 + 1) / -1
+  @console.print("{a} {b} {c} {d}")
+  let x: U8 = 200
+  let y: U8 = 55
+  let s = x + y
+  let t = y - y
+  let h: I8 = -64
+  let p = h * 2
+  let n = -(least8 + 1)
+  let u: U32 = 65535
+  let w = u * 65537
+  let i: I32 = -2147483648
+  let j = i * 1
+  @console.print("{s} {t} {p} {n} {w} {j}")

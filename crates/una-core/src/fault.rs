@@ -9,7 +9,18 @@
 //! [`Fault::from_code`] reads back.
 
 use crate::bigint::BigInt;
-use crate::{FixedOp, IntType};
+use crate::{FixedOp, IntType, Prim};
+
+/// The operations whose result on a fixed-width type carries an `overflow` obligation
+/// (`spec/18 §3`), in the order of [`Fault::Overflow`]'s code.
+pub const OVERFLOW_OPS: [Prim; 6] = [
+    Prim::Add,
+    Prim::Sub,
+    Prim::Mul,
+    Prim::Div,
+    Prim::Mod,
+    Prim::Neg,
+];
 
 /// An operation at a value its obligation or precondition excludes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +38,10 @@ pub enum Fault {
     DecimalByZero,
     /// `rescale_exact` that would drop a nonzero digit (`spec/29 §16`).
     RescaleInexact,
+    /// `+`, `-`, `*`, `div`, `mod` or unary `-` (one of [`OVERFLOW_OPS`]) whose exact result
+    /// lies outside the range of its fixed-width type, which the operation's `overflow`
+    /// obligation excludes (`spec/18 §3`, #2482).
+    Overflow(Prim, IntType),
 }
 
 impl Fault {
@@ -55,12 +70,19 @@ impl Fault {
                 "`rescale_exact` dropped a nonzero digit, which its precondition excludes"
                     .to_owned()
             }
+            Fault::Overflow(op, int) => format!(
+                "`{}` of `{}` gave a result outside `{}`, which an `overflow` obligation excludes",
+                op.as_str(),
+                int.as_str(),
+                int.as_str()
+            ),
         }
     }
 
     /// The fault as two words: its kind, and for a conversion the position of its type in
     /// [`IntType::ALL`], for a shift the position of its method in [`FixedOp::ALL`] times 16
-    /// plus that of its type; 0 otherwise.
+    /// plus that of its type, for an overflow the position of its operation in
+    /// [`OVERFLOW_OPS`] times 16 plus that of its type; 0 otherwise.
     pub fn code(self) -> (i64, i64) {
         let int_index = |int: IntType| IntType::ALL.iter().position(|x| *x == int);
         let op_index = |op: FixedOp| FixedOp::ALL.iter().position(|x| *x == op);
@@ -75,6 +97,16 @@ impl Fault {
             ),
             Fault::DecimalByZero => (4, 0),
             Fault::RescaleInexact => (5, 0),
+            Fault::Overflow(op, int) => (
+                6,
+                word(
+                    OVERFLOW_OPS
+                        .iter()
+                        .position(|x| *x == op)
+                        .zip(int_index(int))
+                        .map(|(o, i)| o * 16 + i),
+                ),
+            ),
         }
     }
 
@@ -98,6 +130,13 @@ impl Fault {
             }
             4 => Some(Fault::DecimalByZero),
             5 => Some(Fault::RescaleInexact),
+            6 => {
+                let op = usize::try_from(detail.checked_div(16)?)
+                    .ok()
+                    .and_then(|i| OVERFLOW_OPS.get(i).copied())?;
+                let int = int(detail.checked_rem(16)?)?;
+                Some(Fault::Overflow(op, int))
+            }
             _ => None,
         }
     }
@@ -120,6 +159,9 @@ mod tests {
             for op in FixedOp::ALL.into_iter().filter(|op| op.shift()) {
                 all.push(Fault::Shift(op, int));
             }
+            for op in OVERFLOW_OPS {
+                all.push(Fault::Overflow(op, int));
+            }
         }
         for fault in all {
             let (kind, detail) = fault.code();
@@ -131,7 +173,11 @@ mod tests {
     fn words_that_name_no_fault_read_as_none() {
         for (kind, detail) in [
             (-1, 0),
-            (6, 0),
+            (7, 0),
+            (6, -1),
+            (6, 8),
+            // No seventh operation.
+            (6, 6 * 16),
             (i64::MAX, 0),
             (2, 8),
             (2, -1),
@@ -158,6 +204,10 @@ mod tests {
         assert_eq!(
             Fault::Shift(FixedOp::ShiftRight, IntType::U8).message(&BigInt::from(8)),
             "`shift_right` by 8, outside `0` to `7`, which a precondition excludes"
+        );
+        assert_eq!(
+            Fault::Overflow(Prim::Div, IntType::I64).message(&BigInt::default()),
+            "`div` of `I64` gave a result outside `I64`, which an `overflow` obligation excludes"
         );
     }
 }

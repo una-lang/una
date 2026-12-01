@@ -47,6 +47,7 @@ Status: Normative, v0.2 (ADR 0057).
 1. **The obligation.** Each `+`, `-`, `*`, `/`, `mod` and unary `-` on a fixed-width type generates an obligation of kind `overflow`: the exact mathematical result lies in the type's range. So does each narrowing conversion (§4). Clauses and the bodies of `reflect` predicates (§2.4) are the exceptions: they compute exactly and generate none.
    - A refuted obligation is U5001, with a counterexample.
    - An undecided one is U5002.
+   - (#2482.) **At run time.** A verified program never computes a result outside the type. The interpreter and an executable of `una build` still test the result of each operation that carries the obligation against the type's range, as they test a narrowing conversion (#2461), and outside it abort the run at the operation with U8001, the same message in both engines, and exit code 3: an obligation that was not proven never leaves a value outside its type, such as `I64` minimum divided by `-1`. Only a release build may leave the test out, where the obligation is proven (ADR 0112 EL-2). Clauses, the bodies of `reflect` predicates and the predicate of `checked` compute exactly and test nothing, and the methods of §5 are not tested, since their contracts put their results in the type.
 2. **Examples.**
    - Unary `-` on an unsigned value holds only for `0`.
    - `I64` minimum divided by `-1` is refuted.
@@ -110,7 +111,7 @@ A bare `by` or `mask` is punned. A missing label is U2004, and another label is 
 
 ## 7. Native representation
 
-The native backend (ADR 0055) holds a fixed-width value as it holds an `Int` (`spec/16 §4`): a tagged 63-bit integer in a machine word, not an untagged machine integer of the type's width. Where a type's range fits a tagged word (`I8` to `I32`, `U8` to `U32`, and a refinement of `I64` or `U64` that bounds it inside), arithmetic among its values is a plain machine instruction with no check, since the `overflow` obligations prove that no result leaves the range. A value of `I64` or `U64` outside a tagged word's range is an arbitrary-precision integer, and its arithmetic takes the checked path of `Int`. The representation is not observable. (Clarified on 2026-10-06, #185.)
+The native backend (ADR 0055) holds a fixed-width value as it holds an `Int` (`spec/16 §4`): a tagged 63-bit integer in a machine word, not an untagged machine integer of the type's width. Where a type's range fits a tagged word (`I8` to `I32`, `U8` to `U32`, and a refinement of `I64` or `U64` that bounds it inside), arithmetic among its values is a plain machine instruction with no check, since the `overflow` obligations prove that no result leaves the range. A value of `I64` or `U64` outside a tagged word's range is an arbitrary-precision integer, and its arithmetic takes the checked path of `Int`. The representation is not observable. (Clarified on 2026-10-06, #185.) (Clarified on 2026-12-01, #2482.) The result of each such operation is tested against its type's range all the same, in both engines (§3 rule 1). The plain machine instruction stays only where any two operands of the type give a result in a tagged word: `+` and `-` up to 32 bits, and `*` up to 16 bits. `*` on `I32` and `U32`, and every operation on `I64` and `U64`, refined or not, take the checked path of `Int`. In each case, the range test sees the exact result.
 
 ## 8. Diagnostic codes
 

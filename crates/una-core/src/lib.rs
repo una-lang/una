@@ -58,7 +58,7 @@ pub fn int_text_room(n: &bigint::BigInt) -> Option<usize> {
 }
 
 pub use descriptor::Descriptor;
-pub use fault::Fault;
+pub use fault::{Fault, OVERFLOW_OPS};
 pub use ir::{
     Arm, Atom, Base, BinOp, BitSetOp, Bound, COLLECTIONS_MODULE, CapOp, Clause, Coll,
     ConditionEdit, ConstantCheck, Constraint, Ctor, DataVariant, DecimalOp, Decl, Example, ExitTag,
