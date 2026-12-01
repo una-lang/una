@@ -794,6 +794,32 @@ class Oracle(unittest.TestCase):
         moved = dict(EVENT, args={"message": "<redacted:secret>"})
         self.assertNotEqual(self.views([EVENT]), self.views([moved]))
 
+    def test_a_redacted_outcome_is_compared_as_itself_in_the_liveness_view_only(self):
+        # S-45 (`spec/11 §5`): a run's outcome above `public` is `{"kind": "redacted", ...}`,
+        # fixed by the site, never by a value (#1556).
+        redacted = dict(EVENT, outcome={"kind": "redacted", "level": "secret"})
+        doc = json.loads(run_doc("ok", ["done"], trace=[redacted]))
+        live = oracle.project(doc, "secret", self.TABLE, keep_outcome=True)
+        self.assertEqual(live["trace"][0]["outcome"], {"kind": "redacted", "level": "secret"})
+        self.assertEqual(live["violations"], [])
+        # Not dropped: a redacted outcome against a clear one, or at another level, differs.
+        for other in ({"kind": "ok", "value": "unit"}, {"kind": "redacted", "level": "internal"}):
+            other_doc = json.loads(run_doc("ok", ["done"], trace=[dict(EVENT, outcome=other)]))
+            self.assertNotEqual(
+                live, oracle.project(other_doc, "secret", self.TABLE, keep_outcome=True))
+        # Every other view leaves `outcome` out, redacted or not.
+        for observer in ("public", "internal"):
+            for cost in (False, True):
+                view = oracle.project(doc, observer, self.TABLE, cost=cost)
+                self.assertTrue(all("outcome" not in ev for ev in view["trace"]))
+                self.assertEqual(view, self.views([EVENT], observer))
+        # The cost mode leaves out only `timeout` and `cancelled`: an event with no operation is
+        # never redacted, but one that were would stay in every view, never set aside.
+        bare = {"seq": 1, "outcome": {"kind": "redacted", "level": "secret"}}
+        with_bare = json.loads(run_doc("ok", ["done"], trace=[EVENT, bare]))
+        self.assertNotEqual(oracle.project(with_bare, "public", self.TABLE, cost=True),
+                            self.views([EVENT]))
+
     def h3(self, accepts):
         """The trace shapes of H3: a user operation called only when the secret is true."""
         table = oracle.accepts_table(self.core(("Vault", "note", accepts)))
@@ -1640,6 +1666,23 @@ class Native(unittest.TestCase):
         # Only its value: another kind is a difference.
         failed = [dict(ev, outcome={"kind": "failed", "value": "1700000000999"})]
         self.assertEqual(self.compare(doc, stdout="", ntrace=failed), ["the trace differs"])
+
+    def test_a_redacted_clock_outcome_is_compared_as_written(self):
+        # S-45 (`spec/11 §5`): a redacted outcome has no value to set aside (#1556).
+        redacted = {"kind": "redacted", "level": "internal"}
+        ev = {"seq": 1, "task": None, "instance": "host:Clock", "capability": "Clock", "op": "now",
+              "args": {}, "outcome": redacted}
+        self.assertEqual(native.timeless([ev]), [ev])
+        self.assertEqual(ev["outcome"], {"kind": "redacted", "level": "internal"})
+        doc = self.doc(output=(), trace=[ev])
+        self.assertEqual(self.compare(doc, stdout="", ntrace=[dict(ev)]), [])
+        # A value written into a redacted outcome, another level, or a clear outcome against a
+        # redacted one is a divergence.
+        for other in (dict(redacted, value="1700000000999"),
+                      {"kind": "redacted", "level": "secret"},
+                      {"kind": "ok", "value": "1700000000999"}):
+            self.assertEqual(self.compare(doc, stdout="", ntrace=[dict(ev, outcome=other)]),
+                             ["the trace differs"], other)
 
     def test_standard_error(self):
         # Empty on ok.
