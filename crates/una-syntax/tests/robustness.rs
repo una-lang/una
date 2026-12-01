@@ -191,26 +191,63 @@ fn examples() -> Vec<(String, String)> {
         .collect()
 }
 
-/// The keywords of the edition of the example file at `path`, which its package's `una.toml`
-/// names, or from edition 0.4 its `ita.una` (`spec/13 §7`).
+/// The keywords of the edition of the example file at `path`: the edition that the nearest
+/// manifest above it declares, its `ita.una` from edition 0.4 or its `una.toml` before
+/// (`spec/13 §7`). A file with no manifest above it fails the test.
 fn edition_of(path: &str) -> KeywordSet {
     let mut dir = std::path::Path::new(path).parent();
     while let Some(here) = dir {
-        if let Ok(ita) = std::fs::read_to_string(here.join("ita.una")) {
-            if ita.contains("\n  edition 0.4\n") {
-                return KeywordSet::V0_4;
-            }
-            return KeywordSet::V0_1;
-        }
-        if let Ok(manifest) = std::fs::read_to_string(here.join("una.toml")) {
-            if manifest.contains("edition = \"0.2\"") {
-                return KeywordSet::V0_2;
-            }
-            return KeywordSet::V0_1;
+        let ita = std::fs::read_to_string(here.join("ita.una")).ok();
+        let toml = std::fs::read_to_string(here.join("una.toml")).ok();
+        if let Some(edition) = declared_edition(ita.as_deref(), toml.as_deref()) {
+            return keyword_set(&edition, path);
         }
         dir = here.parent();
     }
+    let found = false;
+    assert!(found, "{path}: no manifest declares its edition");
     KeywordSet::V0_1
+}
+
+/// The keyword set of a declared edition, `0.1` to `0.5`; any other edition fails the test, so
+/// an example of a new edition is never read with an older edition's keywords.
+fn keyword_set(edition: &str, package: &str) -> KeywordSet {
+    match edition {
+        "0.1" => KeywordSet::V0_1,
+        "0.2" => KeywordSet::V0_2,
+        "0.3" => KeywordSet::V0_3,
+        "0.4" => KeywordSet::V0_4,
+        "0.5" => KeywordSet::V0_5,
+        other => {
+            let known = false;
+            assert!(
+                known,
+                "{package}: edition {other} has no keyword set in this test"
+            );
+            KeywordSet::V0_1
+        }
+    }
+}
+
+/// The edition that a manifest declares: the `edition` line of `ita.una` (from edition 0.4,
+/// ADR 0122), or `edition = "..."` of `una.toml`; a `una.toml` without one is edition 0.1.
+fn declared_edition(ita: Option<&str>, toml: Option<&str>) -> Option<String> {
+    if let Some(ita) = ita {
+        let edition = ita
+            .lines()
+            .find_map(|line| line.strip_prefix("  edition "))
+            .expect("an `ita.una` declares its edition");
+        return Some(edition.trim().to_owned());
+    }
+    let toml = toml?;
+    Some(
+        toml.lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once('=')?;
+                (key.trim() == "edition").then(|| value.trim().trim_matches('"').to_owned())
+            })
+            .unwrap_or_else(|| "0.1".to_owned()),
+    )
 }
 
 /// The line boundaries of `text` where a prefix must yield a diagnostic: right after the first
