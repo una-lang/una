@@ -7341,6 +7341,8 @@ impl<'p, 'i> Walker<'p, 'i> {
                         | FunRole::Collection
                         | FunRole::Frame { .. }
                         | FunRole::Combine { .. }
+                        // The sign facts of the products follow the rounds, below.
+                        | FunRole::Mul
                         | FunRole::Other => {}
                     },
                     F::Const(Const {
@@ -7365,6 +7367,10 @@ impl<'p, 'i> Walker<'p, 'i> {
             }
             pending = next;
         }
+        // ADR 0033, amendment of 2026-11-28: the sign of each product of two values that the
+        // query's assertions apply, these facts included.
+        let signs = product_signs(facts.iter().chain(&query.assertions));
+        facts.extend(signs);
         (facts, listed)
     }
 
@@ -7710,7 +7716,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         let shown: Vec<String> = args.iter().map(|a| operand(a, 10)).collect();
                         (format!("contains_text({})", shown.join(", ")), 1)
                     }
-                    FunRole::Other => {
+                    FunRole::Other | FunRole::Mul => {
                         let (op, level) = match base {
                             "mul" => ("*", 3),
                             "div" => ("/", 3),
@@ -8504,6 +8510,76 @@ fn clamped(value: F, int: IntType) -> F {
     )
 }
 
+/// The sign lemma of ADR 0033's amendment of 2026-11-28, one ground fact for each distinct
+/// application `i!mul!Int(a, b)` in `assertions`, in the order the applications first occur
+/// when the assertions are read in order, left to right, an application before its arguments:
+/// `(=> (and (>= a 0) (>= b 0)) (>= (i!mul!Int a b) 0))`, with `a` and `b` the application's own
+/// argument terms. It is an implication, true of every pair of integers when `i!mul!Int` is the
+/// integer product, so it holds in every run and never contradicts a model that agrees with
+/// real arithmetic (ADR 0053). The assertions only: a product inside a definition's body applies
+/// bound variables, which a ground fact cannot name (decision 3). Nothing else is added: no
+/// rule for negative factors, zero or monotonicity (decision 2). O(n) in the size of the
+/// assertions, with O(log k) per application for the k distinct ones.
+fn product_signs<'a>(assertions: impl IntoIterator<Item = &'a F>) -> Vec<F> {
+    fn walk<'a>(term: &'a F, seen: &mut BTreeSet<&'a F>, out: &mut Vec<&'a F>) {
+        // Iterative, an application before its arguments, so that a deep term cannot exhaust
+        // the stack.
+        let mut stack = vec![term];
+        while let Some(term) = stack.pop() {
+            match term {
+                F::App { fun, args } => {
+                    if fun.role == FunRole::Mul && args.len() == 2 && seen.insert(term) {
+                        out.push(term);
+                    }
+                    stack.extend(args.iter().rev());
+                }
+                F::Op { args, .. } => stack.extend(args.iter().rev()),
+                _ => {}
+            }
+        }
+    }
+    // A bound variable outside a definition would make the fact name what it cannot; the
+    // encoder binds none in an assertion, and an assertion that held one would get no fact.
+    let bound = |term: &F| {
+        let mut stack = vec![term];
+        while let Some(term) = stack.pop() {
+            match term {
+                F::Local { .. } => return true,
+                F::App { args, .. } | F::Op { args, .. } => stack.extend(args),
+                _ => {}
+            }
+        }
+        false
+    };
+    let mut seen = BTreeSet::new();
+    let mut products = Vec::new();
+    for assertion in assertions {
+        if !bound(assertion) {
+            walk(assertion, &mut seen, &mut products);
+        }
+    }
+    let zero = || F::Int("0".to_owned());
+    products
+        .into_iter()
+        .filter_map(|product| match product {
+            F::App { args, .. } => match args.as_slice() {
+                [a, b] => Some(F::op(
+                    "=>",
+                    vec![
+                        F::and(vec![
+                            F::op(">=", vec![a.clone(), zero()]),
+                            F::op(">=", vec![b.clone(), zero()]),
+                        ]),
+                        F::op(">=", vec![product.clone(), zero()]),
+                    ],
+                )),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 /// Arithmetic in QF_UFLIA: multiplication, division and remainder stay linear only with a
 /// literal operand (a nonzero divisor); otherwise they are uninterpreted functions, since the
 /// logic has no nonlinear terms (`spec/12 §2`).
@@ -8524,7 +8600,11 @@ fn arithmetic(op: BinOp, left: F, right: F) -> F {
                 name: format!("i!{name}!Int"),
                 args: vec!["Int".to_owned(), "Int".to_owned()],
                 result: "Int".to_owned(),
-                role: FunRole::Other,
+                role: if op == BinOp::Mul {
+                    FunRole::Mul
+                } else {
+                    FunRole::Other
+                },
             },
             args: vec![left, right],
         }
@@ -10132,5 +10212,106 @@ mod tests {
         assert!(!restorable(true, Some(false)));
         assert!(!restorable(false, None));
         assert!(!restorable(false, Some(true)));
+    }
+
+    fn mul(a: F, b: F) -> F {
+        arithmetic(BinOp::Mul, a, b)
+    }
+
+    /// The sign fact of ADR 0033's amendment of 2026-11-28 for the product `product`.
+    fn sign_fact(product: &F) -> F {
+        let F::App { args, .. } = product else {
+            panic!("not an application: {product:?}");
+        };
+        F::op(
+            "=>",
+            vec![
+                F::and(vec![
+                    F::op(">=", vec![args[0].clone(), int("0")]),
+                    F::op(">=", vec![args[1].clone(), int("0")]),
+                ]),
+                F::op(">=", vec![product.clone(), int("0")]),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_product_of_two_values_gets_one_sign_fact_in_the_order_of_first_occurrence() {
+        // ADR 0033, amendment of 2026-11-28, decision 1: one ground fact per distinct
+        // application of `i!mul!Int`, in the order the applications first occur, an application
+        // before its arguments, with the application's own argument terms.
+        let (a, b, c) = (var("a", "Int"), var("b", "Int"), var("c", "Int"));
+        let ab = mul(a.clone(), b.clone());
+        let abc = mul(ab.clone(), c.clone());
+        let ca = mul(c.clone(), a.clone());
+        let assertions = vec![
+            F::op(">=", vec![abc.clone(), int("0")]),
+            F::not(F::op("=", vec![ab.clone(), ca.clone()])),
+            F::op("<", vec![ab.clone(), int("7")]),
+        ];
+        let facts = product_signs(&assertions);
+        assert_eq!(facts, [sign_fact(&abc), sign_fact(&ab), sign_fact(&ca)]);
+        let text = facts[0].text();
+        assert_eq!(
+            text,
+            "(=> (and (>= (i!mul!Int |u!v!a| |u!v!b|) 0) (>= |u!v!c| 0)) \
+             (>= (i!mul!Int (i!mul!Int |u!v!a| |u!v!b|) |u!v!c|) 0))"
+        );
+        // Two equal applications give one fact.
+        let twice = vec![
+            F::op(">=", vec![ab.clone(), int("0")]),
+            F::op("<=", vec![ab.clone(), mul(a.clone(), b.clone())]),
+        ];
+        assert_eq!(product_signs(&twice), [sign_fact(&ab)]);
+    }
+
+    #[test]
+    fn only_a_product_of_two_values_gets_a_sign_fact() {
+        // Decision 2: nothing for a linear product (a literal factor), a quotient, a remainder
+        // or a float product; decision 3: nothing for an assertion with a bound variable,
+        // which only a definition's body has.
+        let (a, b) = (var("a", "Int"), var("b", "Int"));
+        let linear = arithmetic(BinOp::Mul, a.clone(), int("3"));
+        assert!(matches!(&linear, F::Op { op: "*", .. }), "{linear:?}");
+        let quotient = arithmetic(BinOp::Div, a.clone(), b.clone());
+        let remainder = arithmetic(BinOp::Mod, a.clone(), b.clone());
+        let float = F::op("fp.mul", vec![var("x", "Float64"), var("y", "Float64")]);
+        let assertions = vec![
+            F::op(">=", vec![linear, int("0")]),
+            F::op(">=", vec![quotient, remainder]),
+            F::op("fp.isNegative", vec![float]),
+        ];
+        assert_eq!(product_signs(&assertions), Vec::<F>::new());
+        let local = F::Local {
+            name: "x".to_owned(),
+            sort: "Int".to_owned(),
+        };
+        let bound = vec![F::op(">=", vec![mul(local, b.clone()), int("0")])];
+        assert_eq!(product_signs(&bound), Vec::<F>::new());
+    }
+
+    #[test]
+    fn the_sign_facts_grow_linearly_with_the_products() {
+        // O(1) per application: n distinct products give n facts, and n repetitions of one
+        // give one.
+        for n in [1_000usize, 10_000] {
+            let a = var("a", "Int");
+            let products: Vec<F> = (0..n)
+                .map(|i| mul(a.clone(), var(&format!("b{i}"), "Int")))
+                .collect();
+            let assertions: Vec<F> = products
+                .iter()
+                .map(|p| F::op(">=", vec![p.clone(), int("0")]))
+                .collect();
+            let facts = product_signs(&assertions);
+            assert_eq!(facts.len(), n);
+            let implications = facts
+                .iter()
+                .filter(|f| matches!(f, F::Op { op: "=>", .. }))
+                .count();
+            assert_eq!(implications, n);
+            let repeated = vec![F::op(">=", vec![products[0].clone(), int("0")]); n];
+            assert_eq!(product_signs(&repeated).len(), 1);
+        }
     }
 }

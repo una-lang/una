@@ -1419,10 +1419,13 @@ pub closed_call() -> Int = inv(zero(1))
 fn a_refutation_through_uninterpreted_arithmetic_is_validated_ui004() {
     // Issue #72 (UI-004), ADR 0053: `a * b` of two values is the uninterpreted `i!mul!Int`
     // (`spec/12 §2`). A model whose products disagree with real arithmetic is no execution,
-    // so the obligation is unknown (U5002), with no counterexample and the same repairs.
+    // so the obligation is unknown (U5002), with no counterexample and the same repairs. The
+    // square of an `Int`: the sign lemma of ADR 0033's amendment of 2026-11-28 speaks only of
+    // two non-negative factors, so `a * a >= 0` for a negative `a` stays unknown, while the
+    // product of two `Nat`s that this case used before is now proven (#838).
     let product = only_diagnostic(
         "uninterpreted-product",
-        "module app\n\npub product(a: Nat, b: Nat) -> Nat = a * b\n",
+        "module app\n\npub square(a: Int) -> Nat = a * a\n",
     );
     assert_eq!(product["code"], "U5002");
     assert_eq!(
@@ -3538,4 +3541,254 @@ fn a_wrapped_line_keeps_the_ids_and_the_shown_text_of_its_obligations() {
     assert_ne!(shown(&as_joined), shown(&joined));
     std::fs::remove_dir_all(&joined_root).unwrap();
     std::fs::remove_dir_all(&wrapped_root).unwrap();
+}
+
+/// The scripts of the obligations of the package at `root`, with the declaration and the goal
+/// of each, generated but not solved.
+fn scripts_of(root: &Path) -> Vec<(String, String, String)> {
+    let (checked, obligations) = generated(root);
+    assert_eq!(checked.diagnostics, [], "{}", root.display());
+    let text = std::fs::read_to_string(root.join("verification.lock")).unwrap();
+    let (lock, _) = una_project::parse_lock(&text);
+    let lock = una_verify::Lock {
+        text,
+        solver_version: lock.solver_version,
+        step_budget: lock.step_budget,
+        random_seed: lock.random_seed,
+    };
+    let queries = una_verify::queries(&obligations, &lock);
+    obligations
+        .iter()
+        .zip(queries)
+        .map(|(o, q)| (o.declaration.clone(), o.goal.clone(), q))
+        .collect()
+}
+
+/// The assertions of `script` that are sign facts of products (ADR 0033 amendment of
+/// 2026-11-28).
+fn sign_facts(script: &str) -> Vec<&str> {
+    script
+        .lines()
+        .filter(|line| line.starts_with("(assert (=> (and (>= ") && line.contains("(i!mul!Int "))
+        .collect()
+}
+
+/// The distinct applications of `i!mul!Int` in the assertions of `script`, as text.
+fn products_of(script: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for line in script.lines().filter(|l| l.starts_with("(assert ")) {
+        let mut rest = line;
+        while let Some(at) = rest.find("(i!mul!Int ") {
+            let tail = &rest[at..];
+            let mut depth = 0usize;
+            let mut end = tail.len();
+            for (i, c) in tail.char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = i + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            found.insert(tail[..end].to_owned());
+            rest = &tail[1..];
+        }
+    }
+    found
+}
+
+#[test]
+fn a_product_of_two_values_has_one_sign_fact_per_distinct_application_838() {
+    // ADR 0033, amendment of 2026-11-28: one ground fact per distinct application of
+    // `i!mul!Int` in a query's assertions, in the order of first occurrence, and none for a
+    // query without one. A reflect predicate cannot hold such a product (U2015), so no
+    // definition's body has one; the encoder's own guard (decision 3) has a unit test.
+    let root = package(
+        "product-sign-facts",
+        &[(
+            "src/app.una",
+            "module app
+
+pub kind Cents = Int where it >= 0
+
+pub line_cents(quantity: Nat, price: Cents) -> Cents = quantity * price
+
+pub twice(a: Nat, b: Nat) -> Int
+  ensures result >= 0
+=
+  a * b + a * b
+
+pub nested(a: Nat, b: Nat, c: Nat) -> Nat = a * b * c
+
+pub plain(a: Nat, b: Nat) -> Nat = a + b * 3
+",
+        )],
+    );
+    let scripts = scripts_of(&root);
+    let of = |declaration: &str| -> Vec<&String> {
+        scripts
+            .iter()
+            .filter(|(d, _, _)| d.ends_with(declaration))
+            .map(|(_, _, q)| q)
+            .collect()
+    };
+    let [line_cents] = of("line_cents")[..] else {
+        panic!("{scripts:#?}")
+    };
+    assert_eq!(
+        sign_facts(line_cents),
+        [
+            "(assert (=> (and (>= |u!v!quantity| 0) (>= |u!v!price| 0)) (>= (i!mul!Int |u!v!quantity| |u!v!price|) 0)))"
+        ],
+        "{line_cents}"
+    );
+    // Every query with products has exactly one fact for each distinct one.
+    for (declaration, goal, script) in &scripts {
+        let products = products_of(script);
+        let facts = sign_facts(script);
+        let expected = products.len();
+        assert_eq!(facts.len(), expected, "{declaration} {goal}\n{script}");
+    }
+    let [twice] = of("twice")[..] else {
+        panic!("{scripts:#?}")
+    };
+    assert_eq!(sign_facts(twice).len(), 1, "{twice}");
+    // `a * b * c` is `(a * b) * c`, and Core IR binds `a * b` to a temporary first: two
+    // applications, two facts, in the order the assertions apply them.
+    let nested: Vec<&String> = of("nested");
+    assert!(!nested.is_empty());
+    for script in nested {
+        assert_eq!(
+            sign_facts(script),
+            [
+                "(assert (=> (and (>= |u!v!a| 0) (>= |u!v!b| 0)) (>= (i!mul!Int |u!v!a| |u!v!b|) 0)))",
+                "(assert (=> (and (>= |u!v!%t0| 0) (>= |u!v!c| 0)) (>= (i!mul!Int |u!v!%t0| |u!v!c|) 0)))",
+            ],
+            "{script}"
+        );
+    }
+    // No product of two values: no fact (`b * 3` is linear).
+    for script in of("plain") {
+        assert!(!script.contains("i!mul!Int"), "{script}");
+        assert_eq!(sign_facts(script), Vec::<&str>::new());
+    }
+}
+
+#[test]
+fn a_float_product_has_no_sign_fact_838() {
+    // ADR 0033 amendment of 2026-11-28, soundness: `F64` uses `fp.mul`, which is not
+    // `i!mul!Int`, so its queries are unaffected.
+    let root = package_of_edition(
+        "product-sign-float",
+        "0.3",
+        &[(
+            "src/app.una",
+            "module app
+
+pub scaled(a: F64, b: F64) -> F64
+  requires a >= 1.0 and b >= 1.0
+  ensures result >= 1.0
+=
+  a * b
+",
+        )],
+    );
+    let scripts = scripts_of(&root);
+    assert!(!scripts.is_empty());
+    for (_, _, script) in &scripts {
+        assert!(script.contains("fp.mul"), "{script}");
+        assert!(!script.contains("i!mul!Int"), "{script}");
+    }
+}
+
+/// The integer value of the binding `name` of a counterexample.
+fn binding(diagnostic: &Value, name: &str) -> i128 {
+    let bindings = diagnostic["counterexample"]["bindings"].as_array().unwrap();
+    let found = bindings.iter().find(|b| b["name"] == name);
+    assert!(found.is_some(), "{name}: {diagnostic}");
+    let value = &found.unwrap()["value"];
+    let parsed = match value {
+        Value::Number(n) => n.as_i64().map(i128::from),
+        Value::String(s) => s.parse().ok(),
+        _ => None,
+    };
+    assert!(parsed.is_some(), "{name}: {diagnostic}");
+    parsed.unwrap()
+}
+
+#[test]
+fn counterexamples_through_a_product_agree_with_the_sign_fact_838() {
+    // ADR 0033 amendment of 2026-11-28, negative tests: a refuted product query shows a real
+    // product, never a negative product of non-negative factors; a factor that may be
+    // negative still refutes; a wrapped product of two non-negative values stays refuted.
+    let cases = [
+        (
+            "bounded",
+            "pub bounded(a: Nat, b: Nat) -> Int\n  ensures result <= 100\n=\n  a * b\n",
+            "0.1",
+        ),
+        (
+            "positive",
+            "pub positive(a: Nat, b: Nat) -> Int\n  ensures result > 0\n=\n  a * b\n",
+            "0.1",
+        ),
+        (
+            "signed",
+            "pub kind Cents = Int where it >= 0\n\npub line_cents(quantity: Int, price: Cents) -> Cents = quantity * price\n",
+            "0.1",
+        ),
+        (
+            "wrapped",
+            "pub wrapped(a: I32, b: I32) -> I32\n  requires a >= 0 and b >= 0\n  ensures result >= 0\n=\n  a.wrapping_mul(by: b)\n",
+            "0.2",
+        ),
+    ];
+    for (name, body, edition) in cases {
+        let source = format!("module app\n\n{body}");
+        let root = package_of_edition(
+            &format!("product-sign-{name}"),
+            edition,
+            &[("src/app.una", &source)],
+        );
+        let output = una(&["--json", "check", root.to_str().unwrap()]);
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+        let document: Value = serde_json::from_str(stdout(&output)).unwrap();
+        let diagnostics = document["diagnostics"].as_array().unwrap();
+        assert_eq!(diagnostics.len(), 1, "{name}: {}", stdout(&output));
+        let diagnostic = &diagnostics[0];
+        assert_eq!(diagnostic["code"], "U5001", "{name}: {diagnostic}");
+        match name {
+            "bounded" | "positive" => {
+                let (a, b) = (binding(diagnostic, "a"), binding(diagnostic, "b"));
+                let result = binding(diagnostic, "result");
+                assert!(a >= 0 && b >= 0, "{diagnostic}");
+                assert_eq!(result, a * b, "{diagnostic}");
+                assert!(result >= 0, "{diagnostic}");
+                if name == "positive" {
+                    assert!(a == 0 || b == 0, "{diagnostic}");
+                }
+            }
+            "signed" => {
+                let quantity = binding(diagnostic, "quantity");
+                let price = binding(diagnostic, "price");
+                let result = binding(diagnostic, "result");
+                assert!(quantity < 0 && price >= 0, "{diagnostic}");
+                assert_eq!(result, quantity * price, "{diagnostic}");
+                assert!(result < 0, "{diagnostic}");
+            }
+            _ => {
+                let (a, b) = (binding(diagnostic, "a"), binding(diagnostic, "b"));
+                let result = binding(diagnostic, "result");
+                assert!(a >= 0 && b >= 0, "{diagnostic}");
+                assert!(a * b > i128::from(i32::MAX), "{diagnostic}");
+                assert_eq!(result, i128::from((a * b) as u32 as i32), "{diagnostic}");
+                assert!(result < 0, "{diagnostic}");
+            }
+        }
+    }
 }

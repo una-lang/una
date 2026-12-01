@@ -196,6 +196,10 @@ pub(crate) enum FunRole {
     },
     /// A predicate; a reflect one has a definition.
     Predicate,
+    /// The uninterpreted product of two values, `i!mul!Int` (`spec/12 §2`): each application
+    /// outside a definition has the ground fact that the product of two non-negative values is
+    /// non-negative (ADR 0033, amendment of 2026-11-28).
+    Mul,
     /// Any other function, without facts: nonlinear arithmetic, text ordering.
     Other,
 }
