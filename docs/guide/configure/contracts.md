@@ -22,7 +22,7 @@ Learn more: [Locking a contract: contracts](/learn/authority/locking-a-contract-
 "<module path>.<function>" = ["@<binding>: <Capability>[<op> [gives <label>] [where <condition>], ...]", ...]
 ```
 
-Each key is the qualified name of a public function of the package: its module path, then the function name. Each value is an array of `uses` clauses written as a header writes them, with the operations listed in brackets; an entry must list at least one operation. A condition applies to the operation immediately before its `where`, and is a `Bool` of the refinement language over the function's parameters. A label after `gives` is the least label the header must read that operation's answers at (ADR 0094): a header that reads it lower is U3023, and `una fix` writes the label back. Its categories must be declared in `[labels] categories`.
+Each key is the qualified name of a public function of the package: its module path, then the function name. Each value is an array of `uses` clauses written as a header writes them, with the operations listed in brackets; an entry must list at least one operation. A condition applies to the operation immediately before its `where`, and is a `Bool` of the refinement language over the function's parameters. A label after `gives` is the least label the header must read that operation's answers at: a header that reads it lower is U3023, and `una fix` writes the label back. Its categories must be declared in `[labels] categories`.
 
 ## Examples
 
@@ -73,7 +73,7 @@ If the header is changed to `Catalog[price, set_price]` while the manifest still
 
 ## Edge cases
 
-The checker verifies two separate relations: the function body must stay within its declared header (`spec/05 §3` rule 4), and the header must stay within the lock (rule 5). A lock is not a run-time guard; the implementation expresses the condition in its control flow, and the verifier proves that each operation runs only where its condition holds.
+The checker verifies two separate relations: the function body must stay within its declared header, and the header must stay within the lock. A lock is not a run-time guard; the implementation expresses the condition in its control flow, and the verifier proves that each operation runs only where its condition holds.
 
 Only public functions are locked. A handler is not locked: its operations are checked against its own header. The repair of U3023 brings the header back to its lock; changing the lock is never the repair.
 

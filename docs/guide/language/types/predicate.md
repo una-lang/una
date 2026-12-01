@@ -191,7 +191,7 @@ Further rules:
 
 ## Edition
 
-Predicates are the same in editions `0.1` and `0.2`, and editions `0.3` and `0.4` keep the rules of edition `0.2` (`spec/13 §7`).
+Predicates are the same in editions `0.1` and `0.2`, and editions `0.3` and `0.4` keep the rules of edition `0.2`.
 
 ## Normative source
 

@@ -71,9 +71,9 @@ pub start() -> Point
 constant_decl = [ "pub" ] "const" lower_ident ":" type "=" line_expr NEWLINE ;
 ```
 
-- The type is required. The value is a **constant expression**: literals, `-`, the arithmetic of integers, of `F64` and of decimals of one scale, `and`, `or`, `not`, comparisons, constructors and lists of constant expressions, parentheses, and the names of other constants, declared before or after (`spec/10 §8`).
-- A constant is a lower-case name of the module, like a function (`spec/10 §11`). `pub` exports it, and `import m (name)` brings it in.
-- A constant of a scalar type (an integer, a float, a decimal, a `Bool`, a `Text` or `Unit`) may appear in `requires`, `ensures` and `where`, where it is its literal, and as a bound of a type's range, as in `Int in 1..max_items` (`spec/02 §2`). A record or list constant there is U2014, as the record or list it stands for is: the refinement language has no records or lists (`spec/12 §3`).
+- The type is required. The value is a **constant expression**: literals, `-`, the arithmetic of integers, of `F64` and of decimals of one scale, `and`, `or`, `not`, comparisons, constructors and lists of constant expressions, parentheses, and the names of other constants, declared before or after.
+- A constant is a lower-case name of the module, like a function. `pub` exports it, and `import m (name)` brings it in.
+- A constant of a scalar type (an integer, a float, a decimal, a `Bool`, a `Text` or `Unit`) may appear in `requires`, `ensures` and `where`, where it is its literal, and as a bound of a type's range, as in `Int in 1..max_items`. A record or list constant there is U2014, as the record or list it stands for is: the refinement language has no records or lists.
 
 ## Examples
 
@@ -152,8 +152,8 @@ pub const height: Int = width - 1
 ## Edge cases
 
 - **Exact values.** `1 / 0`, a value that does not fit a fixed-width type (`const n: I32 = 3_000_000_000`), an integer of more than 4,300 digits and a value of more than 1,000,000 elements, fields and characters are U2041 when the program is checked, never at run time.
-- **Refinements.** A refined type, as `Int in 1..1000`, is proven of the value once (`spec/12 §3`); `= 0` there is U5001.
-- **Ownership.** A constant is not a binding of any function: assigning to it, or passing it with `edit`, is U2019, and `take` of it is U2020; copy it to a local `const` first (`spec/17 §2`).
+- **Refinements.** A refined type, as `Int in 1..1000`, is proven of the value once; `= 0` there is U5001.
+- **Ownership.** A constant is not a binding of any function: assigning to it, or passing it with `edit`, is U2019, and `take` of it is U2020; copy it to a local `const` first.
 - **Authority.** A constant's type holds no function type, and its value no capability reference (U3005): a constant never carries authority.
 
 ## Diagnostics
@@ -163,7 +163,7 @@ pub const height: Int = width - 1
 
 ## Edition
 
-Edition `0.5`, a preview (`spec/13 §7`). In editions `0.1` to `0.4`, `const` at the top level is U0101, and in edition `0.4` `std.time`'s `millisecond`, `second` and `minute` are built-in names; edition `0.5` declares them as constants.
+Edition `0.5`, a preview. In editions `0.1` to `0.4`, `const` at the top level is U0101, and in edition `0.4` `std.time`'s `millisecond`, `second` and `minute` are built-in names; edition `0.5` declares them as constants.
 
 ## Normative source
 
