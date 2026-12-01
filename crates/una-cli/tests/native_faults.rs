@@ -27,24 +27,30 @@ use native_build::{hooked_una, root, runtime};
 
 /// The stand-in solver child that proves everything: it writes the handshake it is given,
 /// reads the query and answers `unsat`.
+///
+/// Every test of this binary is a thread of one process, so the file is created once per
+/// process (#2495: threads that staged it under the same name renamed it from under each
+/// other). It is written under a name of its own and renamed into place, so that no process
+/// can execute the file while it is still open for writing ("text file busy", #286).
 fn lying_solver() -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    let bin = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-faults-solver");
-    std::fs::create_dir_all(&bin).unwrap();
-    let solver = bin.join("z3");
-    if !solver.exists() {
-        // Written under another name and renamed into place, so that no process can execute
-        // the file while it is still open for writing ("text file busy", #286).
-        let staged = bin.join(format!("z3.staged-{}", std::process::id()));
-        std::fs::write(
-            &staged,
-            "#!/bin/sh\necho \"$1\"\ncat > /dev/null\necho unsat\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::rename(&staged, &solver).unwrap();
-    }
-    solver
+    static SOLVER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    SOLVER
+        .get_or_init(|| {
+            let bin = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-faults-solver");
+            std::fs::create_dir_all(&bin).unwrap();
+            let solver = bin.join("z3");
+            let staged = bin.join(format!("z3.staged-{}", std::process::id()));
+            std::fs::write(
+                &staged,
+                "#!/bin/sh\necho \"$1\"\ncat > /dev/null\necho unsat\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(&staged, &solver).unwrap();
+            solver
+        })
+        .clone()
 }
 
 /// A package of edition 0.5 named `name` whose module `m` is `module`, run with `console`.
