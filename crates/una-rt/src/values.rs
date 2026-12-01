@@ -10,6 +10,15 @@
 //!   closure. Every integer result is normalized, so an integer that fits is always tagged, and
 //!   two equal integers have equal words when both are tagged.
 //!
+//! **The canonical `Int` (ADR 0112 EL-2a).** An `Int` in `[-2^62, 2^62)` is always held tagged,
+//! and only an `Int` outside it is an `Object::Int`: so a fact about an `Int`'s value is a fact
+//! about its word, which verifier-justified elision rests on. [`int_word`] is the normalizing
+//! constructor that every result and every entry point (literals, `parse_int`, `to_int`, JSON's
+//! `Number`, Decimal, fixed-width methods, host operations, an import) goes through. A debug
+//! build asserts the invariant at its single creation point, `alloc` of an `Object::Int`, and
+//! at its single consumption point, [`int_value`] of a handle; both checks are O(1) and absent
+//! from a release build.
+//!
 //! The heap counts references, non-atomically (NB-2): an object is freed when its last
 //! reference is released. Values are immutable and never form a cycle, so nothing leaks.
 //!
@@ -472,6 +481,13 @@ fn slot(word: i64) -> Option<usize> {
 
 /// A new object, with one reference, which the caller owns.
 fn alloc(object: Object) -> i64 {
+    // INVARIANT: EL-2a (ADR 0112 §2): an `Int` that fits a tagged word is never a heap object.
+    // Every `Object::Int` is made by `int_word`, which tags what fits, so a debug build that
+    // stops here found a creation path that bypasses it.
+    debug_assert!(
+        !matches!(&object, Object::Int(value) if tagged_int(value).is_some()),
+        "an Int that fits a tagged word was made a heap object (EL-2a)"
+    );
     HEAP.with(|heap| {
         let mut heap = heap.borrow_mut();
         // A debug build reuses a slot only once `QUARANTINE` slots were freed after it, so
@@ -718,11 +734,20 @@ pub fn faults() -> usize {
     HEAP.with(|heap| heap.borrow().faults)
 }
 
-/// The word of an integer: tagged when it fits, else a new handle.
-pub fn int_word(value: &BigInt) -> i64 {
+/// The tagged word of `value` when it lies in `[SMALL_MIN, SMALL_MAX]`, else `None`. O(1).
+fn tagged_int(value: &BigInt) -> Option<i64> {
     match i64::try_from(value) {
-        Ok(small) if (SMALL_MIN..=SMALL_MAX).contains(&small) => (small << 1) | 1,
-        _ => alloc(Object::Int(value.clone())),
+        Ok(small) if (SMALL_MIN..=SMALL_MAX).contains(&small) => Some((small << 1) | 1),
+        _ => None,
+    }
+}
+
+/// The word of an integer: tagged when it fits, else a new handle. The normalizing constructor
+/// of EL-2a (ADR 0112 §2): the only maker of an `Object::Int`.
+pub fn int_word(value: &BigInt) -> i64 {
+    match tagged_int(value) {
+        Some(word) => word,
+        None => alloc(Object::Int(value.clone())),
     }
 }
 
@@ -732,7 +757,16 @@ pub fn int_value(word: i64) -> BigInt {
         BigInt::from(word >> 1)
     } else {
         with(word, |object| match object {
-            Object::Int(value) => value.clone(),
+            Object::Int(value) => {
+                // INVARIANT: EL-2a (ADR 0112 §2): a handle names an `Int` only outside the
+                // tagged range, so a word that reaches the runtime from generated code as a
+                // handle to a small `Int` is a non-canonical word some path made.
+                debug_assert!(
+                    tagged_int(value).is_none(),
+                    "a handle names an Int that fits a tagged word (EL-2a)"
+                );
+                value.clone()
+            }
             _ => BigInt::default(),
         })
         .unwrap_or_default()
@@ -2463,7 +2497,15 @@ fn import_node(node: &Node, words: &[i64]) -> Result<i64, Refused> {
     let made = match node {
         Node::Int(value) => {
             let _step = step(value.iter_u64_digits().len() * 8)?;
-            alloc(Object::Int(value.clone()))
+            // INVARIANT: EL-2a (ADR 0112 §2): a `Node::Int` is made only from an `Object::Int`,
+            // which is outside the tagged range, so the import makes a handle. The import still
+            // goes through the normalizing constructor, so a release build keeps the invariant
+            // whatever the node holds.
+            debug_assert!(
+                tagged_int(value).is_none(),
+                "a portable Int fits a tagged word (EL-2a)"
+            );
+            int_word(value)
         }
         Node::Text(text) => {
             let _step = step(text.len())?;
@@ -4680,6 +4722,286 @@ mod tests {
             int(mul(n(99_999_999_999), n(99_999_999_999))),
             "9999999999800000000001"
         );
+    }
+
+    /// The values at and around the edges of the tagged range, and 0 (EL-2a).
+    fn edges() -> Vec<BigInt> {
+        let min = BigInt::from(SMALL_MIN);
+        let max = BigInt::from(SMALL_MAX);
+        vec![
+            &min - 1,
+            min.clone(),
+            &min + 1,
+            BigInt::from(-1),
+            BigInt::default(),
+            BigInt::from(1),
+            &max - 1,
+            max.clone(),
+            &max + 1,
+            BigInt::from(i64::MAX),
+            BigInt::from(i64::MIN),
+        ]
+    }
+
+    /// Checks that `word` holds `value` in its canonical form (ADR 0112 EL-2a): tagged exactly
+    /// when `value` lies in `[SMALL_MIN, SMALL_MAX]`, else a handle to the integer.
+    #[track_caller]
+    fn assert_canonical(word: i64, value: &BigInt, at: &str) {
+        let small = (BigInt::from(SMALL_MIN)..=BigInt::from(SMALL_MAX)).contains(value);
+        assert_eq!(
+            word & 1 == 1,
+            small,
+            "{at}: {value} arrived as {word:#x}, tagged must be {small}"
+        );
+        assert!(small || is_handle(word), "{at}: {value} is no handle");
+        assert_eq!(&int_value(word), value, "{at}");
+    }
+
+    #[test]
+    fn el2a_every_arithmetic_result_is_canonical() {
+        // ADR 0112 §2, EL-2a (#2462, #1984): `una_rt_int_add/sub/mul/div/mod/neg` and the
+        // prelude's `abs`, `min`, `max`, `sum`, normalize their results, including a big
+        // operand whose result shrinks back into the tagged range.
+        for value in edges() {
+            let x = int_word(&value);
+            assert_canonical(x, &value, "int_word");
+            let zero = BigInt::default();
+            assert_canonical(sub(x, x), &zero, "x - x");
+            assert_canonical(add(x, n(0)), &value, "x + 0");
+            assert_canonical(mul(x, n(1)), &value, "x * 1");
+            assert_canonical(mul(x, n(0)), &zero, "x * 0");
+            assert_canonical(div(x, n(1)), &value, "x / 1");
+            if value != zero {
+                // A zero divisor aborts the run, so only a nonzero `x` divides itself.
+                assert_canonical(div(x, x), &BigInt::from(1), "x / x");
+                assert_canonical(rem(x, x), &zero, "x mod x");
+            }
+            assert_canonical(neg(x), &-value.clone(), "-x");
+            assert_canonical(neg(neg(x)), &value, "-(-x)");
+            assert_canonical(
+                abs(x),
+                &BigInt::from_biguint(Sign::Plus, value.magnitude().clone()),
+                "abs",
+            );
+            assert_canonical(min(x, x), &value, "min");
+            assert_canonical(max(x, x), &value, "max");
+            let xs = list();
+            push(xs, x);
+            push(xs, neg(x));
+            assert_canonical(sum(xs), &zero, "sum");
+            assert_canonical(sub(add(x, n(1)), n(1)), &value, "(x + 1) - 1");
+            assert_canonical(add(sub(x, n(1)), n(1)), &value, "(x - 1) + 1");
+            assert_canonical(div(mul(x, n(2)), n(2)), &value, "(x * 2) / 2");
+            assert_canonical(rem(mul(x, n(2)), n(2)), &zero, "(x * 2) mod 2");
+        }
+        // The two edges where negation crosses the range: -(-2^62) = 2^62 is a handle, and
+        // -(2^62) = -2^62 is tagged.
+        let big = add(n(SMALL_MAX), n(1));
+        assert_canonical(neg(n(SMALL_MIN)), &(-BigInt::from(SMALL_MIN)), "-(-2^62)");
+        assert_canonical(neg(big), &BigInt::from(SMALL_MIN), "-(2^62)");
+        assert_canonical(sub(big, n(1)), &BigInt::from(SMALL_MAX), "2^62 - 1");
+        assert_canonical(
+            div(mul(big, big), big),
+            &(BigInt::from(SMALL_MAX) + 1),
+            "2^124 / 2^62",
+        );
+        assert_canonical(div(big, big), &BigInt::from(1), "2^62 / 2^62");
+        assert_canonical(
+            rem(mul(big, n(3)), big),
+            &BigInt::default(),
+            "3 * 2^62 mod 2^62",
+        );
+        let xs = list();
+        for _ in 0..3 {
+            push(xs, big);
+        }
+        assert_canonical(list_len(xs), &BigInt::from(3), "list_len");
+    }
+
+    /// The decimal texts of the edges, and texts of small values in non-canonical spellings:
+    /// `-0`, leading zeros, and 100 digits that parse to 5.
+    fn edge_texts() -> Vec<(String, BigInt)> {
+        let mut texts: Vec<(String, BigInt)> = edges()
+            .into_iter()
+            .map(|value| (value.to_string(), value))
+            .collect();
+        let padded = format!("{}5", "0".repeat(99));
+        texts.extend([
+            ("-0".to_owned(), BigInt::default()),
+            ("-000".to_owned(), BigInt::default()),
+            ("007".to_owned(), BigInt::from(7)),
+            (format!("-{padded}"), BigInt::from(-5)),
+            (padded, BigInt::from(5)),
+            (format!("000{}", SMALL_MAX), BigInt::from(SMALL_MAX)),
+            (
+                format!("-000{}", BigInt::from(SMALL_MIN).magnitude()),
+                BigInt::from(SMALL_MIN),
+            ),
+        ]);
+        texts
+    }
+
+    #[test]
+    fn el2a_every_integer_that_enters_from_text_is_canonical() {
+        // ADR 0112 §2, EL-2a: `una_rt_int_literal` (a literal's word is cached, so each text is
+        // asked twice), `una_rt_parse_int`, `una_rt_to_int` and JSON's `Number`.
+        for (text, value) in edge_texts() {
+            assert_canonical(int_literal(&text), &value, &format!("literal {text}"));
+            assert_canonical(
+                int_literal(&text),
+                &value,
+                &format!("cached literal {text}"),
+            );
+            let t = text_word(text.clone());
+            assert_eq!(parse_failure(t), 0, "{text}");
+            assert_canonical(parse_int(t), &value, &format!("parse_int {text}"));
+            let option = to_int(t);
+            assert!(is_data(option), "to_int {text}");
+            assert_canonical(field(option, 0), &value, &format!("to_int {text}"));
+            if !text.starts_with("-0") && !text.starts_with('0') {
+                // JSON admits no leading zero.
+                let json = crate::json::parse_json(t, 0);
+                assert!(is_data(json), "json {text}");
+                assert_canonical(field(json, 0), &value, &format!("json {text}"));
+            }
+        }
+        let json = crate::json::parse_json(text_word("[-0, 0, 4611686018427387904]".to_owned()), 0);
+        let items = field(json, 0);
+        assert_eq!(count(items), 3);
+        for (at, value) in [0, 0, SMALL_MAX].into_iter().enumerate() {
+            let value = BigInt::from(value) + i64::from(at == 2);
+            let number = field(items, i64::try_from(at).unwrap_or(0));
+            assert_canonical(field(number, 0), &value, &format!("json array {at}"));
+        }
+    }
+
+    #[test]
+    fn el2a_fixed_width_decimal_generic_and_host_results_are_canonical() {
+        // ADR 0112 §2, EL-2a: `una_rt_fixed`, `una_rt_decimal`, `una_rt_generic_to_int`,
+        // `una_rt_generic_sum` and a host operation that returns an `Int`.
+        let position = |op: una_core::FixedOp| {
+            una_core::FixedOp::ALL
+                .iter()
+                .position(|x| *x == op)
+                .and_then(|i| i64::try_from(i).ok())
+                .unwrap_or(-1)
+        };
+        let int_type = |int: una_core::IntType| {
+            una_core::IntType::ALL
+                .iter()
+                .position(|x| *x == int)
+                .and_then(|i| i64::try_from(i).ok())
+                .unwrap_or(-1)
+        };
+        let add = position(una_core::FixedOp::WrappingAdd);
+        let saturating = position(una_core::FixedOp::SaturatingAdd);
+        let (i64_type, u64_type) = (
+            int_type(una_core::IntType::I64),
+            int_type(una_core::IntType::U64),
+        );
+        for value in edges() {
+            let x = int_word(&value);
+            if i64::try_from(&value).is_ok() {
+                assert_canonical(fixed(add, i64_type, x, n(0)), &value, "I64 wrapping_add");
+                let generic = crate::generic::to_int(
+                    una_core::Descriptor::Fixed(una_core::IntType::I64).word(),
+                    x,
+                );
+                assert_canonical(generic, &value, "generic to_int");
+            }
+            let generic = crate::generic::to_int(una_core::Descriptor::Int.word(), x);
+            assert_canonical(generic, &value, "generic to_int of Int");
+            let xs = list();
+            push(xs, x);
+            push(xs, n(0));
+            assert_canonical(
+                crate::generic::sum(una_core::Descriptor::Int.word(), xs),
+                &value,
+                "generic sum",
+            );
+            for (op, at) in [
+                (una_core::DecimalOp::Neg, "decimal neg"),
+                (una_core::DecimalOp::Coefficient, "decimal coefficient"),
+                (una_core::DecimalOp::FromInt, "decimal from_int"),
+            ] {
+                let (index, packed) = op.code();
+                let expected = if matches!(op, una_core::DecimalOp::Neg) {
+                    -value.clone()
+                } else {
+                    value.clone()
+                };
+                assert_canonical(
+                    crate::decimal::decimal(index, packed, x, n(0), 1),
+                    &expected,
+                    at,
+                );
+            }
+            let (to_int, packed) = una_core::DecimalOp::ToInt(2).code();
+            let scaled = mul(x, n(100));
+            assert_canonical(
+                crate::decimal::decimal(to_int, packed, scaled, 1, 1),
+                &value,
+                "decimal to_int",
+            );
+        }
+        // `U64` values past 2^62 are handles, and its wrap to 0 is tagged.
+        let u64_max = int_word(&BigInt::from(u64::MAX));
+        assert_canonical(u64_max, &BigInt::from(u64::MAX), "U64::MAX");
+        assert_canonical(
+            fixed(add, u64_type, u64_max, n(1)),
+            &BigInt::default(),
+            "U64 wrap",
+        );
+        assert_canonical(
+            fixed(saturating, i64_type, n(SMALL_MAX), n(SMALL_MAX)),
+            &BigInt::from(i64::MAX - 1),
+            "I64 saturating_add",
+        );
+        let now = crate::host::clock_now();
+        assert_eq!(now & 1, 1, "clock_now is tagged");
+    }
+
+    #[test]
+    fn el2a_an_import_keeps_every_integer_canonical() {
+        // ADR 0112 §2, EL-2a: a value carried to another task (ADR 0113) is made again by
+        // `import`, whose `Node::Int` goes through `int_word`.
+        let xs = list();
+        let values: Vec<BigInt> = edges();
+        for value in &values {
+            push(xs, int_word(value));
+        }
+        let copy = import(&export(xs).unwrap()).unwrap();
+        assert_eq!(usize::try_from(count(copy)).ok(), Some(values.len()));
+        for (at, value) in values.iter().enumerate() {
+            let word = field(copy, i64::try_from(at).unwrap_or(0));
+            assert_canonical(word, value, &format!("import {value}"));
+        }
+        assert_eq!(faults(), 0, "I9 found no mismatch");
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "EL-2a")]
+    fn el2a_a_heap_int_that_fits_a_tagged_word_is_a_debug_assertion() {
+        // The assertion fires: no path may make a non-canonical `Int` (ADR 0112 §2).
+        let _ = alloc(Object::Int(BigInt::from(5)));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "EL-2a")]
+    fn el2a_a_handle_to_a_small_int_is_a_debug_assertion() {
+        // A handle that names a small `Int`, as a non-canonical word from generated code would,
+        // is caught where the runtime reads it. The heap is edited in place to build one, since
+        // `alloc` refuses to.
+        let big = add(n(SMALL_MAX), n(1));
+        let index = slot(big).unwrap();
+        HEAP.with(|heap| {
+            if let Some(found) = heap.borrow_mut().slots.get_mut(index) {
+                found.object = Some(Object::Int(BigInt::from(5)));
+            }
+        });
+        let _ = int_value(big);
     }
 
     #[test]
