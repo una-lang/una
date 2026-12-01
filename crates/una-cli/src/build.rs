@@ -114,9 +114,9 @@ pub(crate) fn build_command(
         let module = serve.module.value.as_str();
         let refused = match crate::runtime::served_module(&analysis, &package.sources, module) {
             Err(message) => Some(message),
-            // `within` is U4003 under the preview's `L_srv` (`spec/31 §7` rule 3 item 7), so a
-            // package that checks has none; the driver never runs without the deadline it
-            // names.
+            // A `within` whose timing is above `internal` is U4003 (`spec/31 §7` rule 3 item 7);
+            // one that checks is a usage error until the driver runs it, so the driver never
+            // runs without the deadline it names.
             Ok(()) if serve.within.is_some() => Some(format!(
                 "the `within` of the `serve` section of module `{module}` does not run in this release yet"
             )),

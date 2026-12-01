@@ -27,7 +27,7 @@ A server that takes its exchanges itself, with `next` and `reply` of `HttpServer
 ```text
 serve
   module <module>                -- required: a module of the package
-  within <milliseconds>          -- optional: 1 to 86,400,000; U4003 when handle's timing is above internal
+  within <milliseconds>          -- optional: 1 to 86,400,000; not run in this release (usage error)
 ```
 
 The section comes last in `ita.una`. It needs a `serve:` grant, in `run grants` or given with `--grant`, and stands in place of a `run entry` or a `drive` section, since a package runs one program. The grant opens the address and carries the server's limits, one per line below it:
@@ -147,7 +147,7 @@ pub handle(request: internal Request) -> internal Reply
 
 ## Edge cases
 
-- **`within`.** With `within w`, each call of `handle` would be cut at `w` milliseconds and answered `503`. The host answers that `503`, which accepts `internal` data, so the deadline's timing label (the timing of `handle`, of the other requests' `handle` beside it, and of the serve threads, `L_srv`) MUST be at most `internal`: a `handle` that computes on `secret` data makes the `within` U4003 at its value. Without it, the grant's `answer` bounds what each peer waits, and `handle` cannot run for ever, since it cannot say `diverges`.
+- **`within`.** With `within w`, each call of `handle` would be cut at `w` milliseconds and answered `503`. The host answers that `503`, which accepts `internal` data, so the deadline's timing label (the timing of `handle`, of the other requests' `handle` beside it, and of the serve threads, `L_srv`) MUST be at most `internal`: a `handle` that computes on `secret` data makes the `within` U4003 at its value. The driver does not run a `within` in this release: `una run` and `una build` of a package that has one stop with a usage error, exit code 2. Without it, the grant's `answer` bounds what each peer waits, and `handle` cannot run for ever, since it cannot say `diverges`.
 - **No grant.** A run of a `serve` package with no `serve:` grant, in `run grants` or by `--grant`, is a usage error, exit code 2, before anything starts.
 - **What `handle` may not do.** It may not say `diverges` (U3027), and `on_stop` may not declare `fails` (U3029). Neither may name `HttpServer` in its `uses`, or a capability whose handlers can perform one of its operations (U3033). Neither may have a `requires` or a refined parameter or result (U7008 at the section's `module`), since no call of the host establishes one.
 - **The host's own answers.** A request the host refuses (a malformed head, a limit) is answered by the host with an empty body and never reaches `handle`. So is a request that waits past `answer` (`503` with `Retry-After: 1`). A connection idle past `idle` is closed. A peer that half-closes right after a complete request gets no reply.
