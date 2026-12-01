@@ -109,6 +109,20 @@ pub fn read_project_file(
     Ok(decode(name.into(), &bytes, unread))
 }
 
+/// [`read_project_file`], with the [`EntryId`](crate::tree::EntryId) of the file read, taken
+/// from the opened descriptor (`None` off Unix), so a caller can tell later whether its path
+/// still names the file whose bytes were read (#2449). O(min(n, limit)).
+pub fn read_project_file_identified(
+    path: &Path,
+    name: impl Into<String>,
+    limit: usize,
+) -> std::io::Result<(SourceFile, Option<crate::tree::EntryId>)> {
+    let limit = u64::try_from(limit).unwrap_or(u64::MAX);
+    let (bytes, unread, identity) =
+        crate::tree::read_regular_within_identified(path, limit).map_err(std::io::Error::other)?;
+    Ok((decode(name.into(), &bytes, unread), identity))
+}
+
 /// The bound of the project file named `name` (its last component), if it is one: 1 MiB for
 /// `ita.una` and `itaty.una`, 16 MiB for `ita.lock` (`spec/30 §1` rule 4).
 pub fn project_file_bound(name: &str) -> Option<usize> {
@@ -133,6 +147,10 @@ pub struct Loaded {
     pub both_manifests: bool,
     /// The files.
     pub files: Vec<LoadedFile>,
+    /// For a single file, the identity of the file read, from the opened descriptor, so that
+    /// the search for its enclosing manifest can tell that the directory it searches is the one
+    /// the file was read from (#2449); `None` for a directory or off Unix.
+    pub single_id: Option<crate::tree::EntryId>,
 }
 
 /// Loads the package at `path`: a directory with `una.toml` and `src/`, whose modules are
@@ -143,11 +161,19 @@ pub fn discover(path: &Path) -> Result<Loaded, LoadError> {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let (bytes, single_id) =
+            crate::tree::read_regular_identified(path, crate::content::MAX_BYTES).map_err(
+                |reason| LoadError::Unreadable {
+                    path: path.to_path_buf(),
+                    reason,
+                },
+            )?;
         return Ok(Loaded {
             single: true,
             format: Format::Toml,
             both_manifests: false,
-            files: vec![loaded(name, path.to_path_buf(), read(path)?, Role::Module)],
+            files: vec![loaded(name, path.to_path_buf(), bytes, Role::Module)],
+            single_id,
         });
     }
     if !path.is_dir() {
@@ -239,6 +265,7 @@ pub fn discover(path: &Path) -> Result<Loaded, LoadError> {
         format,
         both_manifests,
         files,
+        single_id: None,
     })
 }
 
@@ -322,6 +349,7 @@ pub fn discover_dependency_within(
         format: Format::Ita,
         both_manifests: false,
         files,
+        single_id: None,
     })
 }
 
