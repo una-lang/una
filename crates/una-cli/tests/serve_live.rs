@@ -669,6 +669,35 @@ pub on_stop() -> Unit
   @console.print("stopped")
 "#;
 
+/// [`SERVED`] for the native engine, whose `handle` waits for the test instead of computing
+/// (#2457): after it says `handling` it reads the file `go` of its grant `gate/` until it exists, at most
+/// `LIMIT` times, and only then answers. The test makes the file only once the host has taken
+/// the stop, so the stop is under way before the reply, whatever the load of the machine.
+const SERVED_GATED: &str = r#"module srv
+
+import std.host (Reply, Request)
+
+gate(limit: Int) -> Unit
+  uses @files: Files[read]
+=
+  for i in 1..limit
+    let opened = attempt @files.read("go")
+    stop when opened.is_ok()
+
+pub handle(request: internal Request) -> internal Reply
+  uses @console: Console[print]
+  uses @files: Files[read]
+=
+  @console.print("handling")
+  gate(LIMIT)
+  Reply(status: 200, headers: [], body: "done")
+
+pub on_stop() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("stopped")
+"#;
+
 #[test]
 fn a_serve_section_drains_a_request_in_flight_then_runs_on_stop() {
     // `spec/31 §7` rule 4: at a host stop the driver's `next` fails with `Interrupted`, the
@@ -681,20 +710,41 @@ fn a_serve_section_drains_a_request_in_flight_then_runs_on_stop() {
 /// [`a_serve_section_drains_a_request_in_flight_then_runs_on_stop`] in `engine`.
 fn serve_section_drains(engine: Engine) {
     let port = free_port();
-    // Native code computes faster: a longer computation keeps its request in flight.
-    let count = match engine {
-        Engine::Interpreter => "500000",
-        Engine::Native => "5000000",
+    let dir = match engine {
+        Engine::Interpreter => {
+            let program = SERVED.replace("COUNT", "500000");
+            package_with("served_drain", port, &program, engine, true)
+        }
+        // The request's first byte may come late under load (`read`), and the handler waits
+        // for the test (`answer`); neither timer may end the exchange first. The poll is bounded
+        // so that a run whose test failed before it made the file still ends.
+        Engine::Native => {
+            let program = SERVED_GATED.replace("LIMIT", "2000000");
+            let grants = format!(
+                "    serve \"http://127.0.0.1:{port}\"\n      read within 3600 seconds\n      answer within 3600 seconds\n    files \"gate/\" read\n"
+            );
+            package_granted("served_drain", &grants, &program, engine, true)
+        }
     };
-    let program = SERVED.replace("COUNT", count);
-    let dir = package_with("served_drain", port, &program, engine, true);
+    let gate = dir.join("gate");
+    if engine == Engine::Native {
+        std::fs::create_dir_all(&gate).unwrap();
+    }
     let mut run = start(&dir, "served_drain", engine, &["--stop-grace", "60"]);
+    // A connection that sends nothing, accepted before the request's (one acceptor takes the
+    // kernel's queue in order): the host stop closes it, as an idle connection, only after the
+    // run is stopping (`spec/31 §6` rules 3 and 9), so its end is the event that says so.
+    let idle = (engine == Engine::Native).then(|| connect(port));
     let mut stream = connect(port);
     stream
         .write_all(b"GET /work HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
         .unwrap();
     run.expect("handling");
     run.terminate();
+    if let Some(mut idle) = idle {
+        stopping_observed(&mut idle);
+        std::fs::write(gate.join("go"), "go").unwrap();
+    }
     let answer = read_reply(&mut stream);
     let (code, lines, stderr) = run.end();
     assert_eq!(code, Some(0), "{engine:?}: {stderr}");
@@ -734,9 +784,44 @@ fn serve_section_drains(engine: Engine) {
             ],
             "{engine:?}: {trace}"
         ),
-        Engine::Native => assert!(native_drain_order(&steps), "{engine:?}: {trace}"),
+        // The gate's reads of `go` are the started task's, between its `print` and its
+        // `reply`; the order is checked without them.
+        Engine::Native => {
+            let read = ("read", "s1.1");
+            let first = steps.iter().position(|step| *step == read);
+            let last = steps.iter().rposition(|step| *step == read);
+            let (Some(first), Some(last)) = (first, last) else {
+                panic!("{engine:?}: the gate read nothing: {trace}");
+            };
+            assert!(
+                steps[first..=last]
+                    .iter()
+                    .all(|step| step.1 != "s1.1" || *step == read),
+                "{engine:?}: {trace}"
+            );
+            let ungated: Vec<(&str, &str)> =
+                steps.iter().copied().filter(|step| *step != read).collect();
+            assert!(native_drain_order(&ungated), "{engine:?}: {trace}");
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Waits until the host closes `idle`, a connection it accepted and that sent no byte: at a host
+/// stop a serve thread closes such a connection only after the run is stopping, so that every
+/// reply from then on carries `Connection: close` (`spec/31 §6` rule 9). It panics on any other
+/// end: bytes (no answer is due to a connection that sent nothing), a reset (a connection the
+/// listener still held when it closed, so not a sign that the run is stopping) or the read
+/// timeout of [`connect`].
+fn stopping_observed(idle: &mut TcpStream) {
+    let mut rest = Vec::new();
+    match idle.read_to_end(&mut rest) {
+        Ok(0) => {}
+        other => panic!(
+            "the idle connection did not end by the host stop: {other:?}, {:?}",
+            String::from_utf8_lossy(&rest)
+        ),
+    }
 }
 
 /// Whether `steps`, the `(step, task)` pairs of a native run of [`serve_section_drains`] under
