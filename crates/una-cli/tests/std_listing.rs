@@ -15,6 +15,9 @@
 //! - a capability's operations (#903) are those of its declaration, with their failures, the
 //!   label they accept and a grant spec of `spec/13 §5`, which the checker confirms is needed,
 //!   gives the operation, and is the narrowest grant spec that does.
+//! - every operation of the standard library (#1352, ADR 0132 rules 23 and 24), as the standard
+//!   modules and the checker's built-in methods give them, has exactly one row in the cost table
+//!   of `spec/14 §5`, in its fixed form, and every row names one.
 
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(
@@ -3453,5 +3456,212 @@ fn write_manifest(dir: &std::path::Path, edition: Edition) {
             ),
         )
         .unwrap();
+    }
+}
+
+/// The header of a cost table of `spec/14 §5` (ADR 0132 rule 23): its rows have a fixed form
+/// that a tool reads, one row per operation of the standard library.
+const COST_TABLE: [&str; 3] = ["Operation", "Cost", "Space"];
+
+/// The bounds a clause of a cost or a space cell starts with (`spec/14 §5`).
+const BOUNDS: [&str; 4] = ["expected amortized O(", "expected O(", "amortized O(", "O("];
+
+/// Whether `clause` starts with a bound of `BOUNDS` whose parentheses close.
+fn starts_with_a_bound(clause: &str) -> bool {
+    let Some(prefix) = BOUNDS.iter().find(|prefix| clause.starts_with(**prefix)) else {
+        return false;
+    };
+    let mut depth = 1;
+    for c in clause[prefix.len()..].chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The operations that the rows of the cost tables in `text` name, each with its cost and its
+/// space, in order, and every row that does not have the fixed form of `spec/14 §5`.
+fn cost_rows(text: &str) -> (Vec<(String, String, String)>, Vec<String>) {
+    let mut rows = Vec::new();
+    let mut problems = Vec::new();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut at = 0;
+    while at < lines.len() {
+        let starts = lines[at].starts_with('|') && (at == 0 || !lines[at - 1].starts_with('|'));
+        if !starts || cells(lines[at]) != COST_TABLE {
+            at += 1;
+            continue;
+        }
+        // The header, then the delimiter row, then the rows up to the table's end.
+        at += 2;
+        while at < lines.len() && lines[at].starts_with('|') {
+            let row = cells(lines[at]);
+            at += 1;
+            let [operation, cost, space] = row.as_slice() else {
+                problems.push(format!("`{}`: not three cells", lines[at - 1]));
+                continue;
+            };
+            let name = operation
+                .strip_prefix('`')
+                .and_then(|rest| rest.strip_suffix('`'))
+                .filter(|name| {
+                    !name.is_empty()
+                        && !name.starts_with('.')
+                        && !name.ends_with('.')
+                        && !name.contains("..")
+                        && name
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+                });
+            let Some(name) = name else {
+                problems.push(format!(
+                    "`{operation}`: the first cell is not one code span naming an operation"
+                ));
+                continue;
+            };
+            for (what, cell) in [("cost", cost), ("space", space)] {
+                if cell.split("; ").any(|clause| !starts_with_a_bound(clause)) {
+                    problems.push(format!(
+                        "`{name}`: its {what} `{cell}` has a clause that does not start with a bound"
+                    ));
+                }
+            }
+            rows.push((name.to_owned(), cost.clone(), space.clone()));
+        }
+    }
+    (rows, problems)
+}
+
+/// Every operation of the standard library, named as a row of the cost table of `spec/14 §5`
+/// names it, from the standard modules and the checker's built-in methods themselves: each
+/// function and predicate of the listing (`name` in the prelude, `module.name` elsewhere), each
+/// `op` of a capability in any edition (`Capability.op`), and each built-in method on each
+/// receiver (`Receiver.name`, the receiver's type without its type arguments, `F` for the
+/// fixed-width integers).
+fn std_operations() -> std::collections::BTreeSet<String> {
+    let mut found = std::collections::BTreeSet::new();
+    for item in std_items() {
+        match item.kind {
+            "function" | "predicate" if item.module == "prelude" => {
+                found.insert(item.name.clone());
+            }
+            "function" | "predicate" => {
+                found.insert(format!("{}.{}", item.module, item.name));
+            }
+            "capability" => {
+                for variant in &item.variants {
+                    for op in operations(&variant.declaration) {
+                        found.insert(format!("{}.{}", item.name, op.name));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for builtin in builtins() {
+        let receiver = builtin
+            .receiver
+            .split(['[', ','])
+            .next()
+            .unwrap_or("")
+            .trim();
+        found.insert(format!("{receiver}.{}", builtin.name));
+    }
+    found
+}
+
+/// ADR 0132 (#1352): every public operation of the standard library has exactly one row in the
+/// cost tables of `spec/14 §5`, in their fixed form, and every row names an operation that
+/// exists. The operations come from the standard modules and the checker (`std_operations`),
+/// never from a written list, so a new function, capability operation or built-in method
+/// without a stated cost fails here, and so does a row left behind by a removed one.
+#[test]
+fn every_std_operation_has_exactly_one_stated_cost() {
+    let text = section("spec/14 §5").expect("spec/14 has a §5");
+    let (rows, mut problems) = cost_rows(&text);
+    assert!(
+        !rows.is_empty(),
+        "spec/14 §5 has no table headed `| Operation | Cost | Space |`"
+    );
+    let operations = std_operations();
+    let mut stated = std::collections::BTreeSet::new();
+    for (name, _, _) in &rows {
+        if !stated.insert(name.clone()) {
+            problems.push(format!("`{name}`: more than one row"));
+        }
+        if !operations.contains(name) {
+            problems.push(format!(
+                "`{name}`: a row of spec/14 §5 for an operation the standard library does not have"
+            ));
+        }
+    }
+    for name in operations.difference(&stated) {
+        problems.push(format!(
+            "`{name}`: an operation of the standard library with no row in spec/14 §5"
+        ));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// The fixed form of the cost table refuses each case: a first cell that is not one code span
+/// naming an operation, a cell with a clause that does not start with a closed bound, and a row
+/// that is not three cells. A table under another header is not read.
+#[test]
+fn the_cost_table_is_read_in_its_fixed_form_and_refuses_each_case() {
+    let table = "\
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `abs` | O(d) | O(d) |
+| `Map.set` | O(log n) comparisons when `m` is held once; O(n) otherwise | O(log n) |
+| `HashMap.has` | expected O(\\|k\\|) | O(1) |
+| `Stack.push` | amortized O(1) when `s` is held once; O(n) otherwise | O(1) |
+| `HashMap.set` | expected amortized O(\\|k\\|) | O(1) |
+| abs | O(1) | O(1) |
+| `a b` | O(1) | O(1) |
+| `Map.` | O(1) | O(1) |
+| `trim` | linear | O(b) |
+| `trim_end` | O(b; O(1) | O(1) |
+| `trim_start` | O(b) | O(1); one comparison |
+| `chars` | O(b) |
+
+| Operation | Time | Space |
+| --- | --- | --- |
+| `ignored` | anything | anything |
+";
+    let (rows, problems) = cost_rows(table);
+    let names: Vec<&str> = rows.iter().map(|(name, _, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "abs",
+            "Map.set",
+            "HashMap.has",
+            "Stack.push",
+            "HashMap.set",
+            "trim",
+            "trim_end",
+            "trim_start"
+        ]
+    );
+    assert_eq!(rows[2].1, "expected O(|k|)");
+    assert_eq!(problems.len(), 7, "{problems:#?}");
+    for (problem, wanted) in problems.iter().zip([
+        "abs`: the first cell",
+        "a b``: the first cell",
+        "Map.``: the first cell",
+        "`trim`: its cost",
+        "`trim_end`: its cost",
+        "`trim_start`: its space",
+        "not three cells",
+    ]) {
+        assert!(problem.contains(wanted), "{problem} does not say {wanted}");
     }
 }
