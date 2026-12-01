@@ -161,7 +161,7 @@ The second test states a state that the program is supposed to reach, instead of
    - `expect performed @x.op` and `expect not performed @x.op` look at the events of their own step: those appended from the start of the step's `do` to the start of the next step's `do`, or to the end of the run.
    - `stop after N`, the last line, bounds every loop instance of the whole run, as today; a `diverges` call is allowed in any step's `do` under it, and never in an `expect` (U3027).
 
-5. **Ids of cases.** The id of a case is the value of its field `name` when `T` is a record kind with a field `name: Text`, its value when `T` is `Text`, and none otherwise. Every case has its 0-based index. Two cases with the same id are U1002 at the second element, with the first as a related span. A test whose list of cases is empty is an error (proposed U1012, below).
+5. **Ids of cases.** The id of a case is the value of its field `name` when `T` is a record kind with a field `name: Text`, its value when `T` is `Text`, and none otherwise. Every case has its 0-based index. Two cases with the same id are U1002 at the second element, with the first as a related span. A test whose list of cases is empty is an error (U1012, rule 14).
 
 6. **Independence.** Each case runs in a fresh abstract machine, with fresh handler instances, a virtual clock at 0 and an empty trace. Cases run in list order, and their results are reported in that order. No case can observe another: a case is a constant, handlers hold no state across machines, and `std.testing` has no channel between runs.
 
