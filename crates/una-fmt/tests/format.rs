@@ -318,6 +318,57 @@ fn a_line_inside_a_nested_block_wraps_from_its_own_indentation() {
 }
 
 #[test]
+fn a_minus_after_a_contextual_word_is_unary() {
+    // `spec/15`: no space after a unary `-`. The words `until` after `for`, `decreases`,
+    // `within` and `most` are names to the lexer (`spec/01 §5`); where they introduce an
+    // expression, a `-` after them starts an operand (#2474).
+    let cases = [
+        (
+            "f(start: Int) -> Int\n=\n  let edit x = start\n  for until - x < 0 and - x > 1 decreases 127 - x\n    x = x + 1\n  x\n",
+            "f(start: Int) -> Int\n=\n  let edit x = start\n  for until -x < 0 and -x > 1 decreases 127 - x\n    x = x + 1\n  x\n",
+        ),
+        (
+            "f(start: Int) -> Int\n=\n  let edit x = start\n  for until x - 1 < 0 decreases - x\n    x = x + 1\n  x\n",
+            "f(start: Int) -> Int\n=\n  let edit x = start\n  for until x - 1 < 0 decreases -x\n    x = x + 1\n  x\n",
+        ),
+        (
+            "f(d: Int) -> Unit\n=\n  for ever within - d\n    stop\n",
+            "f(d: Int) -> Unit\n=\n  for ever within -d\n    stop\n",
+        ),
+        (
+            "f(n: Int) -> Unit\n=\n  tasks at most - n at once\n    g()\n",
+            "f(n: Int) -> Unit\n=\n  tasks at most -n at once\n    g()\n",
+        ),
+        (
+            "f(d: Int) -> Unit\n=\n  let r = attempt g() within - d\n  r\n",
+            "f(d: Int) -> Unit\n=\n  let r = attempt g() within -d\n  r\n",
+        ),
+        // A name spelled like a contextual word stays an operand.
+        (
+            "f(until: Int, decreases: Int) -> Int = until - decreases - 1\n",
+            "f(until: Int, decreases: Int) -> Int = until - decreases - 1\n",
+        ),
+        (
+            "f(at: Int, most: Int) -> Int = at - 1 + most - 1\n",
+            "f(at: Int, most: Int) -> Int = at - 1 + most - 1\n",
+        ),
+        (
+            "f(xs: List[Int]) -> Unit\n=\n  for until in xs\n    g(until - 1)\n",
+            "f(xs: List[Int]) -> Unit\n=\n  for until in xs\n    g(until - 1)\n",
+        ),
+        // Keywords that introduce an expression were already right; keep them so.
+        (
+            "f(x: Int) -> Int\n  requires - x < 0\n  ensures - result > 0\n=\n  if - x > 0 then - x else - 1\n",
+            "f(x: Int) -> Int\n  requires -x < 0\n  ensures -result > 0\n=\n  if -x > 0 then -x else -1\n",
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(decls_0_4(source), expected, "{source}");
+        assert_eq!(decls_0_4(expected), expected, "{expected}");
+    }
+}
+
+#[test]
 fn soft_wrapping_is_the_canonical_form_of_edition_0_4_only() {
     // ADR 0125, amendment of 2026-10-25: editions 0.1 to 0.3 keep their canonical form, so a
     // long line that was canonical stays canonical there, and the same file wraps in 0.4.

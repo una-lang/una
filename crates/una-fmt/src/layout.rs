@@ -59,6 +59,7 @@ pub fn format_with(
         lines: &lines,
         rewrites: &rewrites,
         soft_wrap: lexed.keywords >= KeywordSet::V0_4,
+        interner,
     };
     layout.render(file, interner)
 }
@@ -156,6 +157,8 @@ struct Layout<'a> {
     /// (ADR 0125, amendment of 2026-10-25). Editions 0.1 to 0.3 keep each logical line without
     /// comments on one line, whatever its width.
     soft_wrap: bool,
+    /// The names of the file's words, for the spacing of contextual keywords.
+    interner: &'a Interner,
 }
 
 fn is_layout(kind: &TokenKind) -> bool {
@@ -400,7 +403,7 @@ impl Layout<'_> {
             let space = match (previous, spacer.as_mut()) {
                 (Some(previous), Some(spacer)) => spacer.space(previous, &token.kind),
                 _ => {
-                    spacer = Some(Spacer::new(&token.kind));
+                    spacer = Some(Spacer::new(&token.kind, self.interner));
                     false
                 }
             };
@@ -483,7 +486,7 @@ impl Layout<'_> {
             let space = match (previous, spacer.as_mut()) {
                 (Some(previous), Some(spacer)) => spacer.space(previous, &token.kind),
                 _ => {
-                    spacer = Some(Spacer::new(&token.kind));
+                    spacer = Some(Spacer::new(&token.kind, self.interner));
                     false
                 }
             };

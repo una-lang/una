@@ -1,6 +1,6 @@
 //! Spacing between the tokens of a line (ADR 0020, rule 3).
 
-use una_syntax::{Keyword, TokenKind};
+use una_syntax::{Interner, Keyword, TokenKind};
 
 /// Whether a token ends an operand, which makes a following `-` binary.
 fn ends_operand(kind: &TokenKind) -> bool {
@@ -41,27 +41,55 @@ fn is_level(kind: &TokenKind) -> bool {
 }
 
 /// The spacing context of one line.
-pub(crate) struct Spacer {
+pub(crate) struct Spacer<'a> {
+    /// The names of the line's words, to recognize its contextual keywords.
+    interner: &'a Interner,
     /// Whether the line is an import, which keeps a space before its `(`.
     import: bool,
     /// Whether the previous token is a unary `-`.
     unary: bool,
+    /// Whether the token before the previous one ends an operand.
+    before_operand: bool,
+    /// Whether the token before the previous one is `for`.
+    before_for: bool,
 }
 
-impl Spacer {
+impl<'a> Spacer<'a> {
     /// The context of a line starting with `first`.
-    pub(crate) fn new(first: &TokenKind) -> Spacer {
+    pub(crate) fn new(first: &TokenKind, interner: &'a Interner) -> Spacer<'a> {
         Spacer {
+            interner,
             import: matches!(first, TokenKind::Keyword(Keyword::Import)),
             unary: matches!(first, TokenKind::Minus),
+            before_operand: false,
+            before_for: false,
         }
     }
 
     /// Whether one space separates `previous` from `next`, the next token of the line.
     pub(crate) fn space(&mut self, previous: &TokenKind, next: &TokenKind) -> bool {
         let space = self.decide(previous, next);
-        self.unary = matches!(next, TokenKind::Minus) && !ends_operand(previous);
+        let operand = ends_operand(previous) && !self.introduces_operand(previous);
+        self.unary = matches!(next, TokenKind::Minus) && !operand;
+        self.before_operand = operand;
+        self.before_for = matches!(previous, TokenKind::Keyword(Keyword::For));
         space
+    }
+
+    /// Whether `previous`, a word the lexer gives as a name, is a contextual keyword followed
+    /// by an expression (`spec/01 §5`), so that a `-` after it is unary: `until` right after
+    /// `for` (`spec/26 §4`), and `decreases` (`spec/26 §4`), `within` (`spec/26 §7`, `spec/27
+    /// §5`) and `most` (`spec/27 §7`) right after an operand, where a name cannot stand. Each
+    /// word elsewhere is a name, an operand. O(1) per token.
+    fn introduces_operand(&self, previous: &TokenKind) -> bool {
+        let TokenKind::LowerIdent(word) = previous else {
+            return false;
+        };
+        match self.interner.resolve(*word) {
+            "until" => self.before_for,
+            "decreases" | "within" | "most" => self.before_operand,
+            _ => false,
+        }
     }
 
     fn decide(&self, previous: &TokenKind, next: &TokenKind) -> bool {
