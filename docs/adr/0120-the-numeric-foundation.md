@@ -947,9 +947,9 @@ The Target line reads: edition `0.5`. Editions `0.1` to `0.4` do not change, exc
 
 **Cost.** None at run time. The gate reads one more list of exact names.
 
-## Amendment (2026-11-30, Proposed): what the FMA gate accepts in each artifact, and the toolchain's `fma` unreachable in the runtime (#2231)
+## Amendment (2026-11-30, Accepted): what the FMA gate accepts in each artifact, and the toolchain's `fma` unreachable in the runtime (#2231)
 
-- Status: Proposed, for the Owner. The accepted text of this record above this amendment, the amendment of 2026-11-27 included, is unchanged; where they differ from this amendment, this amendment governs once it is accepted. Until then the gate is as `scripts/check-fma.sh` and `scripts/check-release.sh` run it today.
+- Status: Accepted by the Owner on 2026-12-01 (proposed 2026-11-30), with the answers recorded under "Questions for the Owner" (each the recommended one: R (a), S and A). The accepted text of this record above this amendment, the amendment of 2026-11-27 included, is unchanged; where they differ from this amendment, this amendment governs. Until its implementation lands (#2231), the gate is as `scripts/check-fma.sh` and `scripts/check-release.sh` run it today.
 - Issue: #2231. Related: #2106 and the amendment of 2026-11-27 above, #2366 (the scan of the programs `una build` writes), #1228 and PR #2230 (the contraction canary), #2354 (the runtime's references to compiler_builtins in the no-libm gate), #2239 (the link trace).
 
 **Why.** #2231 found, while building the contraction canary, that an x86-64 Rust static library carries the four FMA paths of the pinned toolchain's `compiler_builtins` (`compiler_builtins::math::libm_math::arch::x86::fma::fma_with_fma`, `fma_with_fma4`, `fmaf_with_fma`, `fmaf_with_fma4`), which the gate refuses, and asked the Owner to choose between allowing them "when they are unreachable from Una code, with a proof of unreachability", and scanning only linked executables on x86-64. Since then, the amendment of 2026-11-27 allowed the four names, exactly, in `una` and `libuna_rt.a`, on the ground of what they compute (each path is the IEEE `fma`, correctly rounded, so its bits do not depend on the processor); and #2366 made the gate scan, without that allowance, the executables that the packed `una` writes in the release check. What neither did:
@@ -985,7 +985,10 @@ The Target line reads: edition `0.5`. Editions `0.1` to `0.4` do not change, exc
 
 **Cost.** One `nm -A` of the archive, which `scripts/no-libm.sh` already runs, and a search over its members and symbols, linear in their number; a few seconds in the release check. No cost at run time.
 
-**Questions for the Owner** (the recommended default is applied above):
+**Questions for the Owner, answered by the Owner on 2026-12-01** (the recommended default is applied above):
 - **R. The proof.** (a) The reachability check of item 2 for `libuna_rt.a` (recommended: it is the proof #2231 asked for, checked on every release). (b) Keep the names alone, as today, and rely on `scripts/no-libm.sh` and its lists for reachability. (c) Remove compiler_builtins' four paths from the archive before it ships (a link-time or archive edit), which changes the toolchain's output and is not recommended.
+  - **Answer:** (a), as recommended: the reachability check of item 2 runs on `libuna_rt.a` in every release check.
 - **S. Static libraries that are not shipped.** Not scanned, their executables are (recommended), or scanned with the rule of `libuna_rt.a`.
+  - **Answer:** as recommended: a static library that is not shipped is not scanned; the executable linked from it is.
 - **A. The assumption in `una`.** Whether the release check records "the toolchain's `fma` paths compute the IEEE `fma`" as an assumed guarantee (recommended), or whether a test should exercise both paths of compiler_builtins' `fma` against TestFloat's `f64_mulAdd` vectors, which needs a way to call the toolchain's `fma` on a machine with and without FMA (the x86-64 hosted runner has FMA, so the software path would need a second runner or an emulator).
+  - **Answer:** as recommended: the release check records "the toolchain's `fma` paths compute the IEEE `fma`" as an assumed guarantee; no test of both paths against TestFloat's vectors is added now.
