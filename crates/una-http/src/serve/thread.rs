@@ -11,6 +11,15 @@
 //! reading to the reply, `write` while a reply is written, and one second while it drains
 //! after a refusal.
 //!
+//! A write the kernel refuses for want of buffer space (`ENOBUFS`, which macOS returns on
+//! loopback under memory pressure) is transient: the connection waits a short time, 1 ms
+//! doubling to [`BACKOFF_CAP_NANOS`], and tries again (#2496). The wait is a second, separate
+//! wake in the wheel that never replaces the connection's one timer, so every retry counts
+//! against the deadline the connection already has (`write` for a reply): when that timer
+//! fires, the connection is cut as before. A connection with no timer, or whose wake cannot be
+//! armed, is cut at once, as is any other write error. Each retry costs O(1): one wheel arm and
+//! at most one cancel.
+//!
 //! A connection that used up its [`PUMP_STEPS`] with work left yields to the others and is
 //! queued to be pumped again on the thread's next pass ([`Thread::advance`]), whether or not
 //! its socket signals again: the bytes it already read and has not fed may hold the rest of a
@@ -48,6 +57,12 @@ pub const LINGER_NANOS: u64 = 1_000_000_000;
 /// The body bytes a chunked body reserves before each step (rule 13).
 pub const CHUNK_STEP: u64 = 64 * 1024;
 
+/// The first wait after a write refused for want of buffer space (`ENOBUFS`).
+pub const BACKOFF_FIRST_NANOS: u64 = 1_000_000;
+/// The longest wait between two tries of a write refused for want of buffer space; the waits
+/// double from [`BACKOFF_FIRST_NANOS`] up to it.
+pub const BACKOFF_CAP_NANOS: u64 = 32_000_000;
+
 /// The work one pump of a connection does before it yields to the others.
 const PUMP_STEPS: usize = 64;
 
@@ -79,6 +94,13 @@ enum Timer {
     Peer {
         grant: usize,
         key: PeerKey,
+    },
+    /// The wake of a connection whose write the kernel refused for want of buffer space: it
+    /// tries the write again. Separate from the connection's one timer (`Conn::retry`).
+    Retry {
+        slot: u32,
+        generation: u32,
+        sequence: u64,
     },
 }
 
@@ -144,6 +166,11 @@ struct Conn {
     finished: bool,
     /// The connection yielded with work left and is in `Core::yielded`, once.
     yielded: bool,
+    /// The last wait after a write refused for want of buffer space, in nanoseconds; zero when
+    /// the last write was not refused (#2496).
+    backoff: u64,
+    /// The armed wake that tries a refused write again, with its sequence.
+    retry: Option<(TimerId, u64)>,
     /// Why the connection is closing while it writes, when a step that ends a write closed it:
     /// what the placement probe of the toolchain's tests records for a reply cut short (#2273).
     #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
@@ -243,6 +270,12 @@ pub struct Thread {
 
 fn token(slot: u32, generation: u32) -> u64 {
     (u64::from(slot) << 32) | u64::from(generation)
+}
+
+/// Whether a write failed because the kernel had no buffer space for it at that moment
+/// (`ENOBUFS`): transient, unlike every other write error but `WouldBlock` and `Interrupted`.
+fn no_buffer_space(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(libc::ENOBUFS)
 }
 
 fn seconds(n: u64) -> u64 {
@@ -395,6 +428,24 @@ impl Thread {
                         });
                     }
                 }
+                Timer::Retry {
+                    slot,
+                    generation,
+                    sequence,
+                } => {
+                    let live = self
+                        .slots
+                        .get(slot as usize)
+                        .is_some_and(|entry| entry.generation == generation);
+                    if live {
+                        self.run(slot, now, |core, c, now| {
+                            if c.retry.is_some_and(|(_, s)| s == sequence) {
+                                c.retry = None;
+                                core.pump(c, now);
+                            }
+                        });
+                    }
+                }
             }
         }
         let resumed = self.resume(now);
@@ -526,8 +577,9 @@ impl Thread {
         self.core.yielded.clear();
         for slot in 0..self.slots.len() {
             self.run(slot as u32, now, |core, c, now| {
-                // Its timer was in the old wheel.
+                // Its timer and its wake were in the old wheel.
                 c.timer = None;
+                c.retry = None;
                 c.cut.get_or_insert(Cut::Abandoned);
                 core.close(c, now);
             });
@@ -679,6 +731,8 @@ impl Thread {
             forgot: false,
             finished: false,
             yielded: false,
+            backoff: 0,
+            retry: None,
             cut: None,
         });
         // In its slot before any step, so a fault in the steps is contained by `run` and an
@@ -790,6 +844,58 @@ impl Core {
         }
     }
 
+    /// A write of the connection was refused for want of buffer space (`ENOBUFS`): arms the
+    /// wake that tries it again after a wait, 1 ms doubling to [`BACKOFF_CAP_NANOS`] over the
+    /// refusals in a row. `false` when the connection must be cut as for any other write error:
+    /// it has no timer, so no deadline would bound the retries, or the wake cannot be armed.
+    /// The connection's own timer stays armed, so the retries count against its deadline. A
+    /// wake already armed is kept, so a connection has at most one. O(1).
+    fn back_off(&mut self, c: &mut Conn, now: u64) -> bool {
+        if c.timer.is_none() {
+            return false;
+        }
+        if c.retry.is_some() {
+            return true;
+        }
+        let wait = if c.backoff == 0 {
+            BACKOFF_FIRST_NANOS
+        } else {
+            c.backoff.saturating_mul(2).min(BACKOFF_CAP_NANOS)
+        };
+        c.sequence = c.sequence.wrapping_add(1);
+        let timer = Timer::Retry {
+            slot: c.slot,
+            generation: c.generation,
+            sequence: c.sequence,
+        };
+        self.critical += 1;
+        let loud = Loud::enter();
+        let armed = self.wheel.arm(now.saturating_add(wait), timer);
+        drop(loud);
+        self.critical -= 1;
+        match armed {
+            Ok(id) => {
+                c.backoff = wait;
+                c.retry = Some((id, c.sequence));
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// A write of the connection went through, or it closes: the waits after refused writes
+    /// start again from the first, and a wake still armed is cancelled. O(1).
+    fn calm(&mut self, c: &mut Conn) {
+        c.backoff = 0;
+        if let Some((id, _)) = c.retry.take() {
+            self.critical += 1;
+            let loud = Loud::enter();
+            self.wheel.cancel(id);
+            drop(loud);
+            self.critical -= 1;
+        }
+    }
+
     /// Times the expiry of a peer's entry. When the thread ends, `Thread::abandon` hands the
     /// timers still armed to a live thread.
     fn arm_peer(&mut self, grant: usize, key: PeerKey, at: u64) {
@@ -836,6 +942,7 @@ impl Core {
                         return none;
                     }
                     Ok(n) => {
+                        self.calm(c);
                         c.own_off += n;
                         if c.own_off >= c.own.len() {
                             c.own.clear();
@@ -849,6 +956,9 @@ impl Core {
                             read: false,
                             write: true,
                         };
+                    }
+                    Err(error) if no_buffer_space(&error) && self.back_off(c, now) => {
+                        return none;
                     }
                     Err(error) => {
                         c.cut = Some(Cut::failed(&error));
@@ -892,6 +1002,9 @@ impl Core {
     /// Writes the pending reply. `None` to go round again, `Some` when it must wait.
     fn write_reply(&mut self, c: &mut Conn, now: u64) -> Option<Interest> {
         let step = c.shared.write_front(|bytes| c.sock.write(bytes));
+        if matches!(step, Ok(super::pressure::Step::Wrote { written, .. }) if written > 0) {
+            self.calm(c);
+        }
         match step {
             Ok(super::pressure::Step::Wrote { written: 0, .. }) => {
                 c.cut = Some(Cut::WroteZero);
@@ -921,6 +1034,10 @@ impl Core {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Some(Interest {
                 read: false,
                 write: true,
+            }),
+            Err(error) if no_buffer_space(&error) && self.back_off(c, now) => Some(Interest {
+                read: false,
+                write: false,
             }),
             Err(error) => {
                 c.cut = Some(Cut::failed(&error));
@@ -1322,6 +1439,7 @@ impl Core {
         }
         c.closed = true;
         self.disarm(c);
+        self.calm(c);
         if let Some(exch) = c.exch.take() {
             if exch.expire_queued(&c.grant.health) {
                 c.grant.unqueue_waiting();
