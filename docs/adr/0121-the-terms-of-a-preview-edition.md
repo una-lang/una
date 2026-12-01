@@ -467,9 +467,9 @@ ADR 0139's amendment of 2026-11-10, accepted on 2026-11-13 (#1897), asks for thi
 
 Release `v0.4.0` ships edition `0.4` as a preview. No rule of this record changes: rules 1 to 19 bind edition `0.4` as before, and rule 15's stabilizing record and quiet period still govern the release that makes it stable.
 
-## Amendment (2026-11-30, Proposed): releases are tags on `main`, with no patch releases of an earlier version (ADR 0139)
+## Amendment (2026-11-30, Accepted): releases are tags on `main`, with no patch releases of an earlier version (ADR 0139)
 
-- Status: Proposed. It needs the Owner's acceptance. The accepted text of this record above this amendment, its amendment of 2026-11-06 and its note of 2026-11-13 are unchanged; once this amendment is accepted, it governs where they differ. It applies to this record ADR 0139's amendment of the same date, which records the Owner's decision of 2026-11-30 on issue #2483. No rule of an edition changes.
+- Status: Accepted by the Owner on 2026-12-01 (proposed 2026-11-30), as written. The accepted text of this record above this amendment, its amendment of 2026-11-06 and its note of 2026-11-13 are unchanged; where they differ, this amendment governs. It applies to this record ADR 0139's amendment of the same date, which records the Owner's decision of 2026-11-30 on issue #2483. No rule of an edition changes.
 - Issue: #2485.
 
 **Why.** The Owner decided on 2026-11-30: "Only `main` is long-lived. No fix is ever backported to an older line. The v0.3.x and v0.1.x lines are retired and get no more releases. `release/v0.1` stays frozen only as the pin of the Gate 1 evaluation, and `release/v0.3` is kept as history. Every fix ships in the next release from `main`, and the advisories tell users of older releases to upgrade." The glossary that the amendment of 2026-11-06 appended to this record says "its patch releases are `v0.N.x`", which describes patch releases on release lines.

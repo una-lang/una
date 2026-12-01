@@ -143,9 +143,9 @@ Each amendment below is appended, with the same text, to the record it amends. T
 
 **The documents.** The changelog section and the release notes of the work planned as `v0.4.1` are renamed `v0.5.0`. The plan of increments, the board and the website follow this amendment.
 
-## Amendment (2026-11-30, Proposed): only `main` is long-lived; no release lines and no backports
+## Amendment (2026-11-30, Accepted): only `main` is long-lived; no release lines and no backports
 
-- Status: Proposed. It needs the Owner's acceptance. The accepted text of this record above this amendment, and its amendments of 2026-11-10 and 2026-11-20, are unchanged; once this amendment is accepted, it governs where they differ. It records the Owner's decision of 2026-11-30 on issue #2483. No code, rule of the language, guarantee or check changes with it.
+- Status: Accepted by the Owner on 2026-12-01 (proposed 2026-11-30), as written. The accepted text of this record above this amendment, and its amendments of 2026-11-10 and 2026-11-20, are unchanged; where they differ, this amendment governs. It records the Owner's decision of 2026-11-30 on issue #2483. No code, rule of the language, guarantee or check changes with it.
 - Issue: #2485 (this amendment); #2483 (the decision, applied to `SECURITY.md` and `docs/security/advisories.md`).
 
 **Why.** The Owner decided on 2026-11-30: "Only `main` is long-lived. No fix is ever backported to an older line. The v0.3.x and v0.1.x lines are retired and get no more releases. `release/v0.1` stays frozen only as the pin of the Gate 1 evaluation, and `release/v0.3` is kept as history. Every fix ships in the next release from `main`, and the advisories tell users of older releases to upgrade." Three sentences of this record state the opposite policy: rule 1 ("Patch releases `v0.N.x` follow it on its release line, as today"), rule 4 ("An edition that leaves `main` stays served by the release lines that already serve it (`release/v0.1`, `release/v0.3`)"), and the glossary of Appendix A, appended to ADR 0121 ("its patch releases are `v0.N.x`"). Accepted text is not edited, so this amendment replaces their reading.
