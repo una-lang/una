@@ -238,7 +238,8 @@ struct Core {
     /// raised may have left them half-updated, so it is not contained: the thread ends and the
     /// connections it owns are closed against a fresh wheel (`Thread::abandon`).
     critical: usize,
-    /// The next timer of a connection fails to be armed, as with a full wheel, in tests.
+    /// The next timer of a connection, or the next wake of a write refused for buffer space,
+    /// fails to be armed, as with a full wheel, in tests.
     #[cfg(feature = "test-hooks")]
     fail_next_arm: bool,
     /// The next timer a connection arms panics inside the wheel, in tests.
@@ -602,10 +603,27 @@ impl Thread {
         }
     }
 
-    /// The next timer a connection arms fails, as when the wheel is full, in tests.
+    /// The next timer a connection arms, or the next wake after a write refused for buffer
+    /// space, fails, as when the wheel is full, in tests.
     #[cfg(feature = "test-hooks")]
     pub fn fail_next_arm(&mut self) {
         self.core.fail_next_arm = true;
+    }
+
+    /// The connection of `token_value` loses its timer, which no connection does between its
+    /// accept and its close outside tests: a write refused for buffer space must then cut it,
+    /// since no deadline would bound the retries (#2505).
+    #[cfg(feature = "test-hooks")]
+    pub fn drop_timer(&mut self, token_value: u64, now: u64) {
+        let slot = (token_value >> 32) as u32;
+        let generation = (token_value & 0xffff_ffff) as u32;
+        if self
+            .slots
+            .get(slot as usize)
+            .is_some_and(|entry| entry.generation == generation)
+        {
+            self.run(slot, now, |core, c, _| core.disarm(c));
+        }
     }
 
     /// The next timer a connection arms panics inside the wheel, in tests.
@@ -870,6 +888,13 @@ impl Core {
         };
         self.critical += 1;
         let loud = Loud::enter();
+        #[cfg(feature = "test-hooks")]
+        let armed = if std::mem::take(&mut self.fail_next_arm) {
+            Err(crate::wheel::WheelFull)
+        } else {
+            self.wheel.arm(now.saturating_add(wait), timer)
+        };
+        #[cfg(not(feature = "test-hooks"))]
         let armed = self.wheel.arm(now.saturating_add(wait), timer);
         drop(loud);
         self.critical -= 1;

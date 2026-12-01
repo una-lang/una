@@ -131,3 +131,104 @@ fn a_host_answer_refused_for_buffer_space_is_tried_again() {
         Some(3 * MS)
     );
 }
+
+/// The wake after a refused write cannot be armed, as with a full wheel: the connection is cut
+/// at that refusal as for any other write error, not left without a retry (#2505).
+#[test]
+fn a_refusal_whose_wake_cannot_be_armed_cuts_at_once() {
+    let mut sim = answered(3, libc::ENOBUFS, "unarmed");
+    // Refused at 0; the wake at 1 ms is armed beside the `write` timer.
+    assert!(!sim.closed(1));
+    assert_eq!(sim.timers(), 2);
+    sim.fail_next_arm(0);
+    // Tried at 1 ms and refused again: the next wake fails to be armed, so the connection goes.
+    sim.run_to_ms(1);
+    assert!(sim.closed(1));
+    assert_eq!(sim.wire(1).unwrap().closed_at, Some(MS));
+    assert!(sim.received(1).is_empty());
+    assert_eq!(sim.timers(), 0);
+    assert_eq!(sim.open(), 0);
+}
+
+/// A connection with no timer would retry without a deadline: a refusal cuts it at once
+/// (#2505). No connection is without a timer while it writes outside tests, so the test takes
+/// it away (`Sim::drop_timer`).
+#[test]
+fn a_refusal_on_a_connection_with_no_timer_cuts_at_once() {
+    let mut sim = answered(3, libc::ENOBUFS, "untimed");
+    assert_eq!(sim.timers(), 2);
+    sim.drop_timer(1);
+    // The wake is still armed, the `write` timer gone.
+    assert_eq!(sim.timers(), 1);
+    assert!(!sim.closed(1));
+    sim.run_to_ms(1);
+    assert!(sim.closed(1));
+    assert_eq!(sim.wire(1).unwrap().closed_at, Some(MS));
+    assert!(sim.received(1).is_empty());
+    assert_eq!(sim.timers(), 0);
+    assert_eq!(sim.open(), 0);
+    // Without the cut, the retries would have gone on and written the reply at 7 ms.
+    sim.run_to_ms(10);
+    assert!(sim.received(1).is_empty());
+}
+
+/// After a write that goes through, the waits start again from the first: a later series of
+/// refusals waits 1 ms, not the double of the last wait of the series before (#2505).
+#[test]
+fn a_write_that_goes_through_resets_the_wait() {
+    let mut sim = answered(4, libc::ENOBUFS, "first");
+    // Refused at 0, 1, 3 and 7 ms; written at 15 ms, after a wait of 8 ms.
+    sim.run_to_ms(14);
+    assert!(sim.received(1).is_empty());
+    sim.run_to_ms(15);
+    assert_eq!(
+        sim.wire(1).unwrap().out.first().map(|(at, _)| *at),
+        Some(15 * MS)
+    );
+    assert!(sim.received(1).ends_with(b"first"));
+    let before = sim.wire(1).unwrap().out.len();
+    // The next reply is refused once, at 15 ms: tried again 1 ms later, not 16 ms later.
+    sim.fail_writes(1, 1, libc::ENOBUFS);
+    sim.send(1, &get("/again"));
+    let mut exchange = sim.deliver().unwrap();
+    exchange.reply(&reply("second")).unwrap();
+    sim.flush();
+    assert_eq!(sim.wire(1).unwrap().out.len(), before);
+    sim.run_to(16 * MS - 1);
+    assert_eq!(sim.wire(1).unwrap().out.len(), before);
+    sim.run_to_ms(16);
+    let wire = sim.wire(1).unwrap();
+    assert_eq!(wire.out.get(before).map(|(at, _)| *at), Some(16 * MS));
+    assert!(sim.received(1).ends_with(b"second"));
+    assert!(!sim.closed(1));
+}
+
+/// A refusal after part of the reply was written: the rest follows after the waits, and every
+/// byte reaches the peer once, in order, as when nothing was refused (#2505).
+#[test]
+fn a_refusal_after_part_of_the_reply_writes_the_rest_once() {
+    let body = "y".repeat(100_000);
+    let reference = answered(0, libc::ENOBUFS, &body).received(1);
+    let mut sim = Sim::new(&[GRANT], 1);
+    assert!(sim.connect(1, 0, "192.0.2.1:10001", Reads::Eager));
+    sim.fail_writes_after(1, 1_000, 3, libc::ENOBUFS);
+    sim.send(1, &get("/big"));
+    let mut exchange = sim.deliver().unwrap();
+    exchange.reply(&reply(&body)).unwrap();
+    sim.flush();
+    // 1000 bytes at 0, then refused at 0, 1 and 3 ms; the rest is written at 7 ms.
+    let wire = sim.wire(1).unwrap();
+    assert_eq!(wire.out.len(), 1);
+    assert_eq!(wire.out[0].0, 0);
+    assert_eq!(wire.out[0].1.len(), 1_000);
+    assert!(!sim.closed(1));
+    sim.run_to(7 * MS - 1);
+    assert_eq!(sim.wire(1).unwrap().out.len(), 1);
+    sim.run_to_ms(7);
+    let wire = sim.wire(1).unwrap();
+    assert_eq!(wire.out.get(1).map(|(at, _)| *at), Some(7 * MS));
+    assert!(wire.out.iter().skip(1).all(|(at, _)| *at == 7 * MS));
+    assert_eq!(sim.received(1), reference);
+    assert!(!sim.closed(1));
+    assert_eq!(sim.timers(), 1);
+}
