@@ -1491,3 +1491,24 @@ Options compared:
 - **D. Refusing root metadata that carries a line of an unknown key.** Rejected: it departs from the signed note's rule for no gain, since dropping or reordering valid lines still changes the whole note's digest.
 
 **Consequences.** A place, a mirror or a bundle that holds no key can no longer move the root-version floor to something the honest registry does not match, nor leave a stored provenance that the floor refuses: every form of one root text compares equal. The claim of U7010 for a floor becomes exact: another digest at the floor's version is another root text of that version, which a threshold of root keys signed. The floor file has a third form. A client older than the release that carries this amendment cannot read it, which for that client is what `spec/30 §14` and `§9` rule 7 state for any floor that cannot be read: offline the load is unavailable (U7013), and online a note says so and the place is read without the floor for that run. Going back to an older client is not supported before v1.0. The whole-note digest keeps every use that a signed document binds. With item 7, a failure to take the floor lock in time can still come from a local process that holds the lock file, never from a place.
+
+## Amendment (2026-12-01, #2508): Ed25519 keys and `R` of prime order (rule 38)
+
+- Status: Accepted by the Owner on 2026-12-01.
+- Card #2508, from finding M1 of the lane S review of PR #2507 (card #2477), which pinned speccheck case 3 (a key and `R` of mixed order, accepted by the cofactorless equation) as accepted under rule 38 as written.
+- Implementation: on the branch of #2508, in the same pull request, with the spec sentence below.
+- This amendment adds to the accepted text above, which is unchanged. It tightens the **Keys** item of rule 38.
+
+**Context.** Rule 38 refuses public keys and `R` of small order and uses the cofactorless equation. A point of mixed order, the sum of a point of the prime-order subgroup and a nonzero point of small order, is neither of small order nor of prime order, and honest key generation and signing never produce one. Accepting such points is the exact precondition for a cofactored verifier (`[8][S]B = [8]R + [8][k]A`, which a batch verifier must use) and a cofactorless one (`[S]B = R + [k]A`) to disagree on a signature (speccheck cases 3, 4 and 5). Rule 38's "one rule for every implementation" then holds only while every implementation uses the cofactorless equation; a later batch verifier, or a second implementation that follows ZIP 215, would split from it on such inputs, and the log and witness design depends on every client agreeing on what is valid.
+
+**Decision.**
+1. **Keys and `R` are of prime order.** A public key, and the `R` of a signature, MUST be canonical encodings of points of the prime-order subgroup: besides the refusals of rule 38 (a non-canonical encoding, a point of small order), a point that is not torsion-free, `[L]P` not the identity, is refused. A key is refused as a key, `R` as `R`, in rule 38's order: the key, then `R`, then `S`, then the equation.
+2. **Consequence.** With `A` and `R` in the prime-order subgroup, `[8]` is injective on the points involved, so the cofactored and the cofactorless equations accept exactly the same signatures, and every conforming verifier, batched or not, agrees on every signature it accepts.
+3. **Cost.** One decompression and one scalar multiplication by the group order `L` per point, two per signature, on top of the equation's two: O(1) per signature. A client may check a key once and keep the result with the key.
+
+**Options compared.**
+- **A. Refuse keys and `R` not of prime order (chosen).** The most secure option: no input separates the two equations. Cost as above.
+- **B. Keep rule 38 as written.** Rejected: correct only while every implementation is cofactorless; it forbids a batch verifier and leaves a split between implementations a matter of convention.
+- **C. Refuse mixed-order keys only.** With a key of prime order, a mixed-order `R` can never satisfy the cofactorless equation, so B and C accept the same signatures today; but the cofactored equation accepts some of them. Rejected for the same reason as B, and the refusal kind would not say why.
+
+**Spec sentence, applied with the implementation:** `spec/30 §11` rule 2 reads "the public key and `R` canonical encodings (`y` below p) of points of the prime-order subgroup (neither of small order nor of mixed order)".
