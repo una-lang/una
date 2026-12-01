@@ -304,9 +304,9 @@ The bound on a wrong operand proof, the gap that this amendment first reported, 
 - **The five unchecked operations of reading 5** (the narrowing conversion, `div` and `mod` on `Int` and fixed-width types, `Decimal` divide and remainder by zero, fixed-width shifts outside the width, `rescale_exact` dropping a nonzero digit): #2461 (lane S): add the checks to the Cranelift build. Update (2026-11-30): since #2461 (v0.5.4, `18364dbf4`): done.
 - **Assert the canonical representation** as EL-2a asks of the release path: #2462, a debug assertion at each runtime entry point and a test, so that the premise above is tested as well as held by construction.
 
-## Amendment (2026-12-01, Proposed): the unsigned remainder on a proven non-negative dividend (#1983)
+## Amendment (2026-12-01, Accepted): the unsigned remainder on a proven non-negative dividend (#1983)
 
-- Status: Proposed, for the Owner to accept. Implemented with it, in the pull request of #1983, which must not merge before this amendment is accepted. The accepted text of this record and of the amendment of 2026-11-25 above is unchanged; once accepted, this amendment governs where they differ.
+- Status: Accepted by the Owner on 2026-12-01. Implemented with it, in the pull request of #1983. The accepted text of this record and of the amendment of 2026-11-25 above is unchanged; once accepted, this amendment governs where they differ.
 - Lane: S (a new use of the range facts of `range.rs` in the Cranelift build, which reading 4 of the amendment of 2026-11-25 says needs an amendment of this record)
 - Source: ADR 0106 RB-7 and its measurement (variant 5 of K2, `docs/adr/evidence/0106/result-k2-v5-2026-10-15.json`); EL-2 of this record ("the sign correction of the Euclidean remainder is not a check, and RB-7's unsigned form already removes it where the dividend is proven non-negative"); the performance track, PT-2.5.
 
