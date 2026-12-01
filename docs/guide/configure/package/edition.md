@@ -168,3 +168,8 @@ The constructs of editions `0.4` and `0.5` are the entries of the compiler's edi
 - `spec/28 §2` and `spec/29 §16` to `§19`: the constructs of edition `0.5`.
 - `spec/05 §3`: conditions on operations; `spec/03 §3`: refined type arguments in edition `0.3`; `spec/25 §1`: units of measure.
 - Decision record: ADR 0056, which introduced edition `0.2`, and its amendment of 2026-10-13, which introduced edition `0.3`.
+- Decision record: ADR 0121, the terms of a preview edition (rule 5: unsettled points; rule 9: the edition ledger; rule 15: the stabilizing record).
+- Decision record: ADR 0139, the numbering of editions, and its amendment of 2026-11-10 (release R0.4 ships edition `0.4` as a preview).
+- Decision record: ADR 0105, the test declaration, and its amendment of 2026-11-05 (`example` in edition `0.4`).
+- Decision record: ADR 0137, `const` and `var` in edition `0.5`.
+- Issue #914: the variant `TooLong` of `ParseError`, a security fix that changed editions `0.2` and `0.3`.

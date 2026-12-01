@@ -43,7 +43,7 @@ run
       answer within 30 seconds
 ```
 
-Every limit has a default, so a grant with no lines is a server with limits too. The specification lists each item, its default and its range.
+Every limit has a default, so a grant with no lines is a server with limits too. The section of the specification on grants, named under "Normative source" below, lists each item in a table, with its default and its range.
 
 ## Examples
 

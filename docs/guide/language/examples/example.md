@@ -196,3 +196,4 @@ Examples are the same in editions `0.1` and `0.2`. In edition `0.3` the declarat
 - `spec/07 §4`: the sink exemption; `spec/04 §4`: one effect per line.
 - `spec/11 §5`: traces; `spec/13 §5`: `una test`.
 - Decision record: ADR 0032, for the order of expectations after a failed `do`.
+- Decision record: ADR 0105, the test declaration, and its amendment of 2026-11-05 (`example` in edition `0.4`).

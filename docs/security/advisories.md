@@ -2,7 +2,7 @@
 
 Every security fix of a published Una release that affected an earlier published release, newest first. Each entry says what an accepted program could do, which releases were affected, which release of each line fixed it, and where the fix is described. The source of every entry is the release's section of `CHANGELOG.md` and the specification and design decisions it cites; this page paraphrases them and links them. To report a vulnerability, see `SECURITY.md`.
 
-Fixes are released only in new releases, made from `main`; no fix is backported to an earlier line. Only the latest release is supported, and the lines v0.3.x and v0.1.x are retired and get no more releases (Owner decision of 2026-11-30, `SECURITY.md`). Users of an affected release, of any line, should upgrade to the latest release, which carries every released fix on this page.
+Fixes are released only in new releases, made from `main`; no fix is backported to an earlier line. Only the latest release is supported, and the lines v0.3.x and v0.1.x are retired and get no more releases (Owner decision of 2026-11-30, ADR 0139, amendment of 2026-11-30, `SECURITY.md`). Users of an affected release, of any line, should upgrade to the latest release, which carries every released fix on this page.
 
 A fix made before any release that it would affect is not an advisory. Neither is hardening that no accepted program reaches. Both are in `CHANGELOG.md`, and the cases this page considered and left out are listed at the end.
 

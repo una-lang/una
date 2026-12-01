@@ -148,3 +148,4 @@ Edition `0.4` and later, a preview.
 ## Normative source
 
 - `spec/30 §6`: commands; `spec/30 §10`: resolution, the review, `update`, `add` and `verify`; `spec/30 §12`: path dependencies and the lock; `spec/30 §14`: the registry client, mirrors and owners' keys; `spec/30 §15`: publishing, yanks, audit, watch and bundles.
+- Decision record: ADR 0122, `ita` packages and the registry (the design of `publish` and `yank`).

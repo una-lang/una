@@ -8518,8 +8518,12 @@ fn clamped(value: F, int: IntType) -> F {
 /// integer product, so it holds in every run and never contradicts a model that agrees with
 /// real arithmetic (ADR 0053). The assertions only: a product inside a definition's body applies
 /// bound variables, which a ground fact cannot name (decision 3). Nothing else is added: no
-/// rule for negative factors, zero or monotonicity (decision 2). O(n) in the size of the
-/// assertions, with O(log k) per application for the k distinct ones.
+/// rule for negative factors, zero or monotonicity (decision 2). Cost: one walk of the
+/// assertions, O(n) in their size, and for each application met an insertion into the set of
+/// the k distinct ones, O(log k) comparisons of terms, each linear in the size of the terms it
+/// compares. Each fact copies its application and both arguments, so where products nest, the
+/// facts have a total size quadratic in the nesting depth of the products in one clause, which
+/// the clause bounds.
 fn product_signs<'a>(assertions: impl IntoIterator<Item = &'a F>) -> Vec<F> {
     fn walk<'a>(term: &'a F, seen: &mut BTreeSet<&'a F>, out: &mut Vec<&'a F>) {
         // Iterative, an application before its arguments, so that a deep term cannot exhaust
