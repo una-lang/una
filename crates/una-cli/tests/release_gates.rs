@@ -4323,3 +4323,129 @@ fn the_x86_64_linux_release_links_with_gnu_ld_and_the_trace_refuses_lld() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_deps_gate_fetches_the_locked_crates_before_the_offline_audit_and_fails_on_a_failed_fetch() {
+    // #2480: scripts/deps-audit.sh runs `cargo fetch --locked` for Cargo.lock and
+    // fuzz/Cargo.lock before `cargo deny --locked --offline`, so a cold cargo cache cannot fail
+    // the audit; a failed fetch fails the gate before any audit, never skips it. A stand-in
+    // `cargo`, first on PATH, records each call and fails `cargo fetch` of the lock that
+    // STUB_FETCH_FAIL names.
+    let want = std::fs::read_to_string(root().join("supply-chain/tools.lock"))
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("cargo-deny = \""))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap()
+        .to_owned();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("deps-audit-fetch");
+    let _ = std::fs::remove_dir_all(&dir);
+    let bin = dir.join("bin");
+    let work = dir.join("work");
+    let db = dir.join("cargo-home/advisory-dbs/advisory-db-0000");
+    for path in [&bin, &work.join("supply-chain"), &db] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    std::fs::copy(
+        root().join("supply-chain/tools.lock"),
+        work.join("supply-chain/tools.lock"),
+    )
+    .unwrap();
+    // The advisory database: a clone with one commit made now, so it passes the age rule.
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "-c",
+            "user.name=gate",
+            "-c",
+            "user.email=gate@invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "db",
+        ][..],
+    ] {
+        let status = Command::new("git")
+            .args(args)
+            .current_dir(&db)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    std::fs::write(
+        bin.join("cargo"),
+        format!(
+            "#!/bin/sh\necho \"$*\" >> \"$STUB_LOG\"\n\
+             [ \"$*\" = 'deny --version' ] && {{ echo 'cargo-deny {want}'; exit 0; }}\n\
+             case \"$*\" in\n\
+             fetch*fuzz/Cargo.toml) [ \"$STUB_FETCH_FAIL\" = fuzz ] && exit 101 ;;\n\
+             fetch*) [ \"$STUB_FETCH_FAIL\" = root ] && exit 101 ;;\n\
+             esac\nexit 0\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(bin.join("cargo-deny"), "#!/bin/sh\nexit 0\n").unwrap();
+    let status = Command::new("chmod")
+        .arg("755")
+        .arg(bin.join("cargo"))
+        .arg(bin.join("cargo-deny"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    #[allow(clippy::disallowed_methods)]
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let fetch = "fetch --locked";
+    let fetch_fuzz = "fetch --locked --manifest-path fuzz/Cargo.toml";
+    let deny = "deny --locked --offline check advisories bans licenses sources";
+    let deny_fuzz = "deny --manifest-path fuzz/Cargo.toml --config deny.toml --locked --offline \
+                     check advisories bans licenses sources";
+    let record = "test --locked -p una-cli --test dependencies";
+    for (fail, code, says, calls) in [
+        (
+            "",
+            0,
+            "deps: PASS",
+            &[fetch, fetch_fuzz, deny, deny_fuzz, record][..],
+        ),
+        (
+            "root",
+            1,
+            "deps: FAIL: cargo fetch of Cargo.lock",
+            &[fetch][..],
+        ),
+        (
+            "fuzz",
+            1,
+            "deps: FAIL: cargo fetch of fuzz/Cargo.lock",
+            &[fetch, fetch_fuzz][..],
+        ),
+    ] {
+        let log = dir.join(format!("log-{fail}"));
+        let _ = std::fs::remove_file(&log);
+        let output = Command::new("bash")
+            .arg(root().join("scripts/deps-audit.sh"))
+            .env("PATH", &path)
+            .env("CARGO_HOME", dir.join("cargo-home"))
+            .env("STUB_LOG", &log)
+            .env("STUB_FETCH_FAIL", fail)
+            .current_dir(&work)
+            .output()
+            .unwrap();
+        let both = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(code), "{fail}: {both}");
+        assert!(both.contains(says), "{fail}: {both}");
+        let logged = std::fs::read_to_string(&log).unwrap();
+        let after_db: Vec<&str> = logged
+            .lines()
+            .skip_while(|line| *line != "deny fetch db")
+            .skip(1)
+            .collect();
+        assert_eq!(after_db, calls, "{fail}: {logged}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
