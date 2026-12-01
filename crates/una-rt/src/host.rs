@@ -1106,27 +1106,7 @@ fn http(
         crate::deadline::timed_out();
     }
     match sent {
-        Ok(response) => {
-            let list = values::list();
-            for (name, value) in response.headers {
-                let header = values::data(0);
-                let (name, value) = (values::text_word(name), values::text_word(value));
-                values::push(header, name);
-                values::push(header, value);
-                values::release(name);
-                values::release(value);
-                values::push(list, header);
-                values::release(header);
-            }
-            let record = values::data(0);
-            let status = values::int_word(&una_core::bigint::BigInt::from(response.status));
-            let body = values::text_word(response.body);
-            for field in [status, list, body] {
-                values::push(record, field);
-                values::release(field);
-            }
-            record
-        }
+        Ok(response) => response_word(response),
         // The run, or the task, aborts with U6004 at the operation; a task's caller
         // stops it ([`crate::runtime::stopped`]).
         Err(Error::HeaderValue) => crate::runtime::abort_at(
@@ -1186,9 +1166,53 @@ pub fn http_delete(site: i64, url: i64, headers: i64, key_name: i64) -> i64 {
     )
 }
 
+/// The `Response` record of `response`: its status, an `Int` made by `int_word` (ADR 0112
+/// EL-2a), its headers in order and its body. A new reference.
+fn response_word(response: una_http::client::Response) -> i64 {
+    let list = values::list();
+    for (name, value) in response.headers {
+        let header = values::data(0);
+        let (name, value) = (values::text_word(name), values::text_word(value));
+        values::push(header, name);
+        values::push(header, value);
+        values::release(name);
+        values::release(value);
+        values::push(list, header);
+        values::release(header);
+    }
+    let record = values::data(0);
+    let status = values::int_word(&una_core::bigint::BigInt::from(response.status));
+    let body = values::text_word(response.body);
+    for field in [status, list, body] {
+        values::push(record, field);
+        values::release(field);
+    }
+    record
+}
+
 #[cfg(test)]
 mod tests {
     use super::http_error_index;
+    use super::response_word;
+
+    #[test]
+    fn el2a_an_http_status_arrives_tagged() {
+        // ADR 0112 §2, EL-2a: the status of a response, a host operation's `Int`, is tagged.
+        for status in [0_u16, 200, 404, u16::MAX] {
+            let record = response_word(una_http::client::Response {
+                status,
+                headers: vec![("a".to_owned(), "b".to_owned())],
+                body: "body".to_owned(),
+            });
+            let word = crate::values::field(record, 0);
+            assert_eq!(word & 1, 1, "{status}");
+            assert_eq!(
+                crate::values::int_value(word),
+                una_core::bigint::BigInt::from(status)
+            );
+            crate::values::release(record);
+        }
+    }
     use una_http::client::Error;
 
     /// `Keys.hmac` over the key in the run's table (#1481): the HMAC of RFC 4231 test case 2,

@@ -1881,6 +1881,69 @@ mod tests {
         result
     }
 
+    /// A task's code for the EL-2a test: element `k` returns, made in the task's heap, 2^62
+    /// (a handle), 2^62 - 1 and -2^62 (tagged, the first from a big difference), -2^62 - 1 (a
+    /// handle) or `k` itself.
+    fn edge_ints(_closure: i64, arg: Option<i64>, _site: usize) -> (i64, i64) {
+        let number = arg.map_or(0, |word| word >> 1);
+        if let Some(arg) = arg {
+            values::release(arg);
+        }
+        let big = values::int_word(&una_core::bigint::BigInt::from(1_i64 << 62));
+        let one = (1 << 1) | 1;
+        let word = match number {
+            0 => {
+                values::retain(big);
+                big
+            }
+            1 => values::sub(big, one),
+            2 => values::neg(big),
+            3 => {
+                let negated = values::neg(big);
+                let word = values::sub(negated, one);
+                values::release(negated);
+                word
+            }
+            _ => values::int_word(&una_core::bigint::BigInt::from(number)),
+        };
+        values::release(big);
+        (word, 0)
+    }
+
+    #[test]
+    fn el2a_an_int_a_task_returns_arrives_canonical() {
+        // ADR 0112 §2, EL-2a: an `Int` made in a task's heap and carried to the block's caller
+        // (export and import, ADR 0113) is tagged exactly when it fits.
+        let found = std::thread::spawn(|| {
+            runtime::install_panic_hook();
+            runtime::install_test_state_as("1".to_owned(), false, String::new());
+            TEST_WAVE.with(|wave| wave.set(Some(2)));
+            let (value, status) = over(&[0, 1, 2, 3, 4], edge_ints);
+            let words: Vec<(i64, String)> = values::list_items(value)
+                .into_iter()
+                .map(|word| (word & 1, values::int_value(word).to_string()))
+                .collect();
+            values::release(value);
+            (status, words)
+        })
+        .join()
+        .unwrap();
+        let big = (1_i128 << 62).to_string();
+        assert_eq!(
+            found,
+            (
+                0,
+                vec![
+                    (0, big.clone()),
+                    (1, ((1_i128 << 62) - 1).to_string()),
+                    (1, format!("-{big}")),
+                    (0, (-(1_i128 << 62) - 1).to_string()),
+                    (1, "4".to_owned()),
+                ]
+            )
+        );
+    }
+
     /// Whether [`waits`] saw its task cancelled, in the test that checks it.
     static SAW_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     /// Whether [`waits`] runs: its task passed its go signal, so a cancellation from now on

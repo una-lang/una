@@ -245,6 +245,8 @@ Two parts are trusted local analysis, not proofs:
 
 A fifth premise is a runtime invariant. Every `Int` whose value lies in the tagged range is held tagged: `int_word` in `crates/una-rt/src/values.rs` is the one place that makes an arbitrary-precision object from a computed value, and it makes one only outside the tagged range. Copying between heaps (`import_node`) copies only such objects. This is EL-2a's canonical representation, held by construction in `una-rt`, which is in the trusted base (`spec/16 §4` rule 8). It has no debug assertion or entry-point test yet of the kind EL-2a asks of the release path (#2462).
 
+Update (2026-12-01): #2462 and #1984 (PR #2504) add the debug assertion in `alloc` and `int_value` and the entry-point tests.
+
 The facts change generated code in these ways only:
 
 | Use | Condition | What changes | Kind of change |

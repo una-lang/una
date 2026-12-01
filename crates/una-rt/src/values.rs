@@ -14,10 +14,15 @@
 //! and only an `Int` outside it is an `Object::Int`: so a fact about an `Int`'s value is a fact
 //! about its word, which verifier-justified elision rests on. [`int_word`] is the normalizing
 //! constructor that every result and every entry point (literals, `parse_int`, `to_int`, JSON's
-//! `Number`, Decimal, fixed-width methods, host operations, an import) goes through. A debug
-//! build asserts the invariant at its single creation point, `alloc` of an `Object::Int`, and
-//! at its single consumption point, [`int_value`] of a handle; both checks are O(1) and absent
-//! from a release build.
+//! `Number`, Decimal, fixed-width methods, host operations, an import) goes through. Built with
+//! Rust debug assertions, the runtime asserts the invariant at its single creation point,
+//! `alloc` of an `Object::Int`, and at its main consumption point, [`int_value`] of a handle.
+//! Equality, map keys, export, comparisons and `is_big_int` read an `Object::Int` directly, and
+//! rely on the creation check, since nothing changes an `Object::Int` in place. Both checks are
+//! O(1). They run in `cargo test` and in executables that a development `una` links against
+//! its debug `libuna_rt.a`; a shipped `una` embeds a release-built `libuna_rt.a`, so what
+//! `una build` makes runs without them. There the invariant holds by construction (every maker
+//! goes through [`int_word`]) and is tested, not enforced.
 //!
 //! The heap counts references, non-atomically (NB-2): an object is freed when its last
 //! reference is released. Values are immutable and never form a cycle, so nothing leaks.
@@ -759,8 +764,9 @@ pub fn int_value(word: i64) -> BigInt {
         with(word, |object| match object {
             Object::Int(value) => {
                 // INVARIANT: EL-2a (ADR 0112 §2): a handle names an `Int` only outside the
-                // tagged range, so a word that reaches the runtime from generated code as a
-                // handle to a small `Int` is a non-canonical word some path made.
+                // tagged range, so a handle to a small `Int` read here is a non-canonical word
+                // some path made. Defense in depth: `alloc` asserts every creation, and the
+                // other readers of an `Object::Int` (equality, map keys, export) rely on it.
                 debug_assert!(
                     tagged_int(value).is_none(),
                     "a handle names an Int that fits a tagged word (EL-2a)"
@@ -4873,6 +4879,22 @@ mod tests {
             let number = field(items, i64::try_from(at).unwrap_or(0));
             assert_canonical(field(number, 0), &value, &format!("json array {at}"));
         }
+    }
+
+    #[test]
+    fn el2a_a_json_error_position_arrives_tagged() {
+        // ADR 0112 §2, EL-2a: the position a `JsonError` carries is an `Int` the runtime makes.
+        for text in ["[1,", "{\"a\": 1, \"a\": 2}", "x"] {
+            let failure = crate::json::parse_json(text_word(text.to_owned()), 0);
+            assert!(is_data(failure), "{text}");
+            let at = field(failure, 0);
+            assert_eq!(at & 1, 1, "{text}: {at:#x}");
+            assert!(int_value(at) >= BigInt::default(), "{text}");
+        }
+        let deep = format!("{}{}", "[".repeat(10_000), "]".repeat(10_000));
+        let failure = crate::json::parse_json(text_word(deep), 0);
+        assert!(is_data(failure));
+        assert_eq!(field(failure, 0) & 1, 1, "TooDeep");
     }
 
     #[test]
