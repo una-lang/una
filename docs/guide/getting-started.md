@@ -353,14 +353,14 @@ The pages on edition `0.4` are [Tasks and time](https://github.com/una-lang/una/
 | Linux with musl, such as Alpine | No | |
 | Linux on x86-64, glibc 2.28 or later, from 0.5.3 (#2106) | Yes | The same as on arm64 |
 | Linux on x86-64 with 0.4.0 to 0.5.2 | No | |
-| Windows, natively | No (ADR 0143, Proposed) | |
+| Windows, natively | No (ADR 0143 plans a target) | |
 | Windows through WSL 2 with Ubuntu 24.04 | Yes, with the Linux archive of the machine's architecture ([below](#windows-through-wsl-2)) | The same as on Linux |
 
 `una check`, `una test` and `una run` need no other program. On Linux, `una` is a dynamic executable against the system's glibc, with the C++ runtime of the solver linked into it. The installer refuses an unsupported Linux before any download, a 32-bit userland on a 64-bit kernel included.
 
 ### Windows: through WSL 2
 
-Una has no native Windows release yet; ADR 0143 (Proposed) plans one. On Windows, run Una in WSL 2, the Windows Subsystem for Linux, with Ubuntu 24.04. WSL 2 runs a real Linux kernel, so the Linux archive runs there unchanged, with the solver confined as on any Linux machine.
+Una has no native Windows release yet; ADR 0143 plans one. On Windows, run Una in WSL 2, the Windows Subsystem for Linux, with Ubuntu 24.04. WSL 2 runs a real Linux kernel, so the Linux archive runs there unchanged, with the solver confined as on any Linux machine.
 
 1. In PowerShell, install WSL with Ubuntu 24.04 (Windows 10 version 2004 or later, or Windows 11), then restart if asked:
 
@@ -373,7 +373,7 @@ Una has no native Windows release yet; ADR 0143 (Proposed) plans one. On Windows
 4. For `una build`, install a C compiler as on any Linux: `sudo apt install build-essential`.
 5. Keep your packages in the Linux file system, under your home directory (`~/`), not under `/mnt/c`. The Windows drives are mounted with emulated permissions, where files and directories usually show as writable by every user; Una treats such a directory as one another user could change, so the search for a loose file's edition stops there ([spec/30 §1](../spec/30-packages.md)). Files there are also much slower to read from Linux.
 
-What is tested: the Linux archives, on Linux machines (natively on arm64 and on a hosted x86-64 runner, [release gates](../release-gates.md)). The release gates do not yet run a WSL 2 leg; WSL 2 runs the same Linux kernel interfaces, and ADR 0143 proposes a smoke test of this path.
+What is tested: the Linux archives, on Linux machines (natively on arm64 and on a hosted x86-64 runner, [release gates](../release-gates.md)). The release gates do not yet run a WSL 2 leg; WSL 2 runs the same Linux kernel interfaces, and ADR 0143 plans a smoke test of this path.
 
 ### What the installer does
 
