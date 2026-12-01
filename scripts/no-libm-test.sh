@@ -316,9 +316,13 @@ if [ "$os" = linux ]; then
     cp "$work/libz3other.a" "$work/copy/libz3t.a"  # another library at a path of the same name
     # traced_exe NAME LIBS DIRECT [CALLS]: `una` at $work/NAME, its link trace at $work/NAME.trace,
     # linked with the stand-in libraries LIBS; it calls the functions CALLS (by default the first
-    # one of each library of LIBS), and DIRECT (a name or nothing) itself.
+    # one of each library of LIBS), and DIRECT (a name or nothing) itself; a DIRECT of the form
+    # NAME@VERSION is declared by that link name (`#[link_name]`), as Rust code can refer to a
+    # versioned symbol of glibc.
     traced_exe() {
         tout=$1 libs=$2 direct=$3 calls=${4:-}
+        callee=$direct
+        case $direct in *@*) callee=una_versioned ;; esac
         if [ -z "$calls" ]; then
             for lib in $libs; do calls="$calls una_${lib}_1"; done
         fi
@@ -327,10 +331,14 @@ if [ "$os" = linux ]; then
             echo '#![no_builtins]'
             if [ -n "${NOLM:-}" ]; then printf 'extern "C" {\n'; else printf '#[cfg_attr(target_os = "linux", link(name = "m"))]\nextern "C" {\n'; fi
             for call in $calls; do printf '    fn %s(x: f64) -> f64;\n' "$call"; done
-            [ -z "$direct" ] || printf '    fn %s(x: f64) -> f64;\n' "$direct"
+            case $direct in
+            '') ;;
+            *@*) printf '    #[link_name = "%s"]\n    fn %s(x: f64) -> f64;\n' "$direct" "$callee" ;;
+            *) printf '    fn %s(x: f64) -> f64;\n' "$direct" ;;
+            esac
             printf '}\nfn main() {\n    let mut y = std::hint::black_box(2.0f64);\n'
             for call in $calls; do printf '    y += unsafe { %s(y) };\n' "$call"; done
-            [ -z "$direct" ] || printf '    y += unsafe { %s(y) };\n' "$direct"
+            [ -z "$direct" ] || printf '    y += unsafe { %s(y) };\n' "$callee"
             echo '    println!("{y}");'
             echo '}'
         } > "$work/$tout.rs"
@@ -350,6 +358,14 @@ if [ "$os" = linux ]; then
         set -- "$work/traces-$tout"/link.*
         [ "$#" -eq 1 ] && [ -f "$1" ] || { echo "error: the link of $tout left not exactly one trace" >&2; exit 1; }
         cp "$1" "$work/$tout.trace"
+        # The trace without its last line, `end: N`, for the canaries that change it (`seal`).
+        sed '$d' "$1" > "$work/$tout.body"
+    }
+    # seal OUT: the lines of the standard input, then `end: N` for their number, as
+    # scripts/link-trace.sh ends a trace (review 1 of #2552, L1), into OUT.
+    seal() {
+        cat > "$1.body"
+        { cat "$1.body"; printf 'end: %s\n' "$(wc -l < "$1.body" | tr -d ' ')"; } > "$1"
     }
     # The Z3 objects reach the shipped link inside una-z3's rlib: libbundle.a holds libz3t.a's
     # member, the same bytes, in another archive. libz3b's member refers to a name of the
@@ -408,14 +424,14 @@ if [ "$os" = linux ]; then
     tpass trace-builtins "$work/libz3b.a" "$work/t_builtin.trace" "$work/t_builtin"
     treject trace-builtins-own-reference "rcgu.o references $bname" \
         "$work/libz3t.a" "$work/t_own_builtin.trace" "$work/t_own_builtin"
-    sed "s|^definition $bname .*|definition $bname /elsewhere/libcompiler_builtins-0.rlib(a.o)|" "$work/t_builtin.trace" > "$work/t_builtin_elsewhere.trace"
+    sed "s|^definition $bname .*|definition $bname /elsewhere/libcompiler_builtins-0.rlib(a.o)|" "$work/t_builtin.body" | seal "$work/t_builtin_elsewhere.trace"
     treject trace-builtins-elsewhere "/elsewhere/libcompiler_builtins-0.rlib(a.o) defines $bname" \
         "$work/libz3b.a" "$work/t_builtin_elsewhere.trace" "$work/t_builtin"
     # compiler_builtins' definition of the builtins name, given as the definition of the solver's.
     cbdef=$(awk -v n="$bname" '$1 == "definition" && $2 == n && $3 ~ /libcompiler_builtins-/ { print $3; exit }' "$work/t_builtin.trace")
     [ -n "$cbdef" ] || { echo "error: the trace of t_builtin shows no definition of $bname by compiler_builtins" >&2; status=1; }
-    { awk -v n="$tname" '!($1 == "definition" && $2 == n)' "$work/t_builtin.trace"; echo "definition $tname $cbdef"; } \
-        > "$work/t_builtin_solver.trace"
+    { awk -v n="$tname" '!($1 == "definition" && $2 == n)' "$work/t_builtin.body"; echo "definition $tname $cbdef"; } \
+        | seal "$work/t_builtin_solver.trace"
     treject trace-builtins-not-for-solver-name "defines $tname" \
         "$work/libz3b.a" "$work/t_builtin_solver.trace" "$work/t_builtin"
     treject trace-own-reference "rcgu.o references $tname" \
@@ -430,26 +446,30 @@ if [ "$os" = linux ]; then
         "$work/copy/libz3t.a" "$work/t_una.trace" "$work/t_una"
     treject trace-not-this-una "which is not $work/t_cxx byte for byte" \
         "$work/libz3t.a" "$work/t_una.trace" "$work/t_cxx"
-    sed "2s/ $denied / /" "$work/t_una.trace" > "$work/t_untraced.trace"
+    sed "2s/ $denied / /" "$work/t_una.body" | seal "$work/t_untraced.trace"
     treject trace-name-not-traced "does not trace $denied" \
         "$work/libz3t.a" "$work/t_untraced.trace" "$work/t_una"
-    sed "/^reference $tname /d" "$work/t_una.trace" > "$work/t_noref.trace"
+    sed "/^reference $tname /d" "$work/t_una.body" | seal "$work/t_noref.trace"
     treject trace-no-reference "shows no reference of an object of the Z3 library to $tname" \
         "$work/libz3t.a" "$work/t_noref.trace" "$work/t_una"
-    { cat "$work/t_una.trace"; echo "definition $tname $work/libmstatic.a(e_$tname.o)"; } > "$work/t_static.trace"
+    { cat "$work/t_una.body"; echo "definition $tname $work/libmstatic.a(e_$tname.o)"; } | seal "$work/t_static.trace"
     treject trace-static-definition "$work/libmstatic.a(e_$tname.o) defines $tname, outside a shared library" \
         "$work/libz3t.a" "$work/t_static.trace" "$work/t_una"
-    { cat "$work/t_una.trace"; echo "relocation $tname somewhere"; } > "$work/t_garbled.trace"
+    { cat "$work/t_una.body"; echo "relocation $tname somewhere"; } | seal "$work/t_garbled.trace"
     treject trace-garbled "a line that is not a reference or a definition" \
         "$work/libz3t.a" "$work/t_garbled.trace" "$work/t_una"
-    { sed -n 1p "$work/t_una.trace" | sed 's/^output: /output- /'; sed -n '2,$p' "$work/t_una.trace"; } > "$work/t_nooutput.trace"
+    { sed -n 1p "$work/t_una.body" | sed 's/^output: /output- /'; sed -n '2,$p' "$work/t_una.body"; } | seal "$work/t_nooutput.trace"
     treject trace-no-output "its first line names no linked file" \
         "$work/libz3t.a" "$work/t_nooutput.trace" "$work/t_una"
+    # The clean trace resolves $tname to a shared library (review 1 of #2552, L2): a definition
+    # by a file that is no archive member, which trace-clean accepts as libm.so.6's.
+    awk -v n="$tname" '$1 == "definition" && $2 == n && $3 !~ /\(/ { found = 1 } END { exit !found }' "$work/t_una.body" \
+        || { echo "error: the trace of t_una names no definition of $tname by a shared library" >&2; status=1; }
     # A trace that GNU ld did not write (#2239): without its reference to __libc_start_main,
     # which scripts/link-trace.sh traces for that purpose, the trace is refused.
     grep -q "^reference __libc_start_main " "$work/t_una.trace" \
         || { echo "error: the trace of t_una holds no reference to __libc_start_main" >&2; status=1; }
-    sed "/^reference __libc_start_main /d" "$work/t_una.trace" > "$work/t_notgnu.trace"
+    sed "/^reference __libc_start_main /d" "$work/t_una.body" | seal "$work/t_notgnu.trace"
     treject trace-not-gnu-ld "holds no reference to __libc_start_main" \
         "$work/libz3t.a" "$work/t_notgnu.trace" "$work/t_una"
     # A definition is a shared library's only when the file is an ELF shared object whose
@@ -459,14 +479,19 @@ if [ "$os" = linux ]; then
     rm -rf "${work:?}/fakeso" "$work/othershared"
     mkdir "$work/fakeso" "$work/othershared"
     cp "$work/libz3t.a" "$work/fakeso/libm.so.6"
-    { cat "$work/t_una.trace"; echo "definition $tname $work/fakeso/libm.so.6"; } > "$work/t_fakeso.trace"
+    { cat "$work/t_una.body"; echo "definition $tname $work/fakeso/libm.so.6"; } | seal "$work/t_fakeso.trace"
     treject trace-so-name-not-shared "$work/fakeso/libm.so.6 defines $tname, outside a shared library" \
         "$work/libz3t.a" "$work/t_fakeso.trace" "$work/t_una"
+    # A reference is a shared object's own, outside `una`, only when the file is an ELF shared
+    # object (review 1 of #2552, M1): the archive named libm.so.6 is refused as a referrer too.
+    { cat "$work/t_una.body"; echo "reference $tname $work/fakeso/libm.so.6"; } | seal "$work/t_fakesoref.trace"
+    treject trace-so-name-not-shared-reference "$work/fakeso/libm.so.6 references $tname, and is not" \
+        "$work/libz3t.a" "$work/t_fakesoref.trace" "$work/t_una"
     echo 'pub fn other() {}' > "$work/othershared/other.rs"
     compile --crate-type cdylib -C link-arg=-Wl,-soname,libother.so.1 -o "$work/othershared/libm.so.6" "$work/othershared/other.rs"
     readelf -d "$work/othershared/libm.so.6" | grep -qF '[libother.so.1]' \
         || { echo "error: the canary's shared object has no SONAME libother.so.1" >&2; status=1; }
-    { cat "$work/t_una.trace"; echo "definition $tname $work/othershared/libm.so.6"; } > "$work/t_othershared.trace"
+    { cat "$work/t_una.body"; echo "definition $tname $work/othershared/libm.so.6"; } | seal "$work/t_othershared.trace"
     treject trace-shared-not-listed "$work/othershared/libm.so.6 defines $tname, outside a shared library" \
         "$work/libz3t.a" "$work/t_othershared.trace" "$work/t_una"
     # Archives with two members of one name (#2239; the Linux Z3 library holds four such pairs):
@@ -496,6 +521,50 @@ if [ "$os" = linux ]; then
     tpass trace-duplicate-members-other-order "$work/libz3dup.a" "$work/t_bundledup.trace" "$work/t_bundledup"
     treject trace-duplicate-member-not-from-z3 "$work/libdupother.a($tobject) references $tname, and is not, byte for byte" \
         "$work/libz3dup.a" "$work/t_dupother.trace" "$work/t_dupother"
+    # The instance the link takes is a foreign object of the Z3 member's name that refers to
+    # $tname itself (review 1 of #2552, L2): libdupforeign.a holds the stand-in's member, then
+    # libz3y's of the same name, which defines the function the executable calls. Refused.
+    z3lib libz3y "$tobject:$tname"
+    rm -f "$work/libdupforeign.a"
+    { (cd "$work/members-libz3t" && ar q "$work/libdupforeign.a" "$tobject") \
+        && (cd "$work/members-libz3y" && ar q "$work/libdupforeign.a" "$tobject") \
+        && ranlib "$work/libdupforeign.a"; } \
+        > "$work/ar.log" 2>&1 || { cat "$work/ar.log" >&2; echo "error: cannot make libdupforeign.a" >&2; exit 1; }
+    traced_exe t_dupforeign libdupforeign "" una_libz3y_1
+    treject trace-duplicate-member-foreign-taken "$work/libdupforeign.a($tobject) references $tname, and is not, byte for byte" \
+        "$work/libz3t.a" "$work/t_dupforeign.trace" "$work/t_dupforeign"
+
+    # A versioned reference (review 1 of #2552, M1): `una`'s own object refers to
+    # $tname@VERSION, a version of $tname that glibc defines, by its link name, which GNU ld
+    # reports only to --trace-symbol=$tname@VERSION. Refused as the bare name's reference is.
+    tversion=$(cd "$root" && scripts/libm-versioned.sh | awk -v n="$tname" 'index($0, n "@") == 1 { print; exit }')
+    if [ -z "$tversion" ]; then
+        echo "error: scripts/libm-versioned.sh names no version of $tname" >&2
+        status=1
+    else
+        traced_exe t_versioned libz3t "$tversion"
+        grep -q "^reference $tversion .*t_versioned.*rcgu\.o$" "$work/t_versioned.trace" \
+            || { echo "error: the trace of t_versioned names no reference of its own object to $tversion" >&2; status=1; }
+        treject trace-versioned-reference "rcgu.o references $tversion, and is not" \
+            "$work/libz3t.a" "$work/t_versioned.trace" "$work/t_versioned"
+        # The same trace without the versioned names on its `traced:` line is refused too.
+        awk 'NR == 2 { n = split($0, w, " "); line = w[1]; for (i = 2; i <= n; i++) if (index(w[i], "@") == 0) line = line " " w[i]; print line; next } { print }' \
+            "$work/t_una.body" | seal "$work/t_unversioned.trace"
+        treject trace-versioned-not-traced "does not trace the versioned names" \
+            "$work/libz3t.a" "$work/t_unversioned.trace" "$work/t_una"
+    fi
+
+    # A trace cut short (review 1 of #2552, L1): one line fewer than its `end: N` says, and no
+    # `end:` line at all, are refused.
+    { sed '$d' "$work/t_una.body"; tail -n 1 "$work/t_una.trace"; } > "$work/t_short.trace"
+    treject trace-cut-short "is cut short" "$work/libz3t.a" "$work/t_short.trace" "$work/t_una"
+    cp "$work/t_una.body" "$work/t_noend.trace"
+    treject trace-no-end "is cut short" "$work/libz3t.a" "$work/t_noend.trace" "$work/t_una"
+    # A relative path for a denied name's input (review 1 of #2552, L3): scripts/link-trace.sh
+    # writes none, and one is refused rather than read from this directory.
+    { cat "$work/t_una.body"; echo "definition $tname libm.so.6"; } | seal "$work/t_relative.trace"
+    treject trace-relative-path "libm.so.6, a relative path, for $tname" \
+        "$work/libz3t.a" "$work/t_relative.trace" "$work/t_una"
 
     # The runtime's entries of the Owner's decisions of 2026-11-27 (#2354): a Rust object's
     # reference that resolves to compiler_builtins (`linux-rust-builtins`, by the exact member)

@@ -4245,18 +4245,30 @@ fn the_x86_64_linux_release_links_with_gnu_ld_and_the_trace_refuses_lld() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     // A stand-in `cc`, first on PATH, that succeeds and writes GNU ld's trace line of the start
-    // of every glibc executable when STUB_GNU is set, and nothing otherwise.
+    // of every glibc executable when STUB_GNU is set, and nothing otherwise. Asked for a
+    // library's file (`-print-file-name`), it names one in its directory, whose dynamic symbols
+    // the stand-in `readelf` lists: `exp` in two versions (scripts/libm-versioned.sh, review 1
+    // of #2552, M1).
     std::fs::write(
         dir.join("cc"),
-        "#!/bin/sh\n[ -z \"${STUB_GNU:-}\" ] || echo '/usr/bin/ld: /usr/lib64/Scrt1.o: reference to __libc_start_main' >&2\nexit 0\n",
+        "#!/bin/sh\ncase $1 in -print-file-name=*) echo \"$(dirname \"$0\")/${1#-print-file-name=}\"; exit 0 ;; esac\n[ -z \"${STUB_GNU:-}\" ] || echo '/usr/bin/ld: /usr/lib64/Scrt1.o: reference to __libc_start_main' >&2\nexit 0\n",
     )
     .unwrap();
-    let status = Command::new("chmod")
-        .arg("755")
-        .arg(dir.join("cc"))
-        .status()
-        .unwrap();
-    assert!(status.success());
+    std::fs::write(
+        dir.join("readelf"),
+        "#!/bin/sh\necho '    35: 0000000000010100   136 FUNC    GLOBAL DEFAULT   13 exp@GLIBC_2.17'\necho '    36: 0000000000031450   396 FUNC    GLOBAL DEFAULT   13 exp@@GLIBC_2.29'\necho '    37: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND sin@GLIBC_2.17'\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("libm.so.6"), "").unwrap();
+    std::fs::write(dir.join("libc.so.6"), "").unwrap();
+    for tool in ["cc", "readelf"] {
+        let status = Command::new("chmod")
+            .arg("755")
+            .arg(dir.join(tool))
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
     std::fs::write(dir.join("args"), "-o\nout\n\"-fuse-ld=lld\"\n").unwrap();
     #[allow(clippy::disallowed_methods)]
     let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
@@ -4338,6 +4350,56 @@ fn the_x86_64_linux_release_links_with_gnu_ld_and_the_trace_refuses_lld() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+    // The trace (review 1 of #2552): it traces the versioned names that the libraries define,
+    // not an undefined one; its paths are absolute against the link's directory; and its last
+    // line counts the lines before it.
+    let _ = std::fs::remove_dir_all(dir.join("traces"));
+    std::fs::create_dir_all(dir.join("traces")).unwrap();
+    let output = Command::new("sh")
+        .arg(root().join("scripts/link-trace.sh"))
+        .args(["-o", "out"])
+        .env("UNA_LINK_TRACE_DIR", dir.join("traces"))
+        .env("PATH", &path)
+        .env("STUB_GNU", "1")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let traces: Vec<_> = std::fs::read_dir(dir.join("traces"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(traces.len(), 1, "{traces:?}");
+    let text = std::fs::read_to_string(&traces[0]).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let traced: Vec<&str> = lines[1].split(' ').collect();
+    assert!(traced.contains(&"exp@GLIBC_2.17"), "{}", lines[1]);
+    assert!(traced.contains(&"exp@GLIBC_2.29"), "{}", lines[1]);
+    assert!(
+        !traced.iter().any(|name| name.starts_with("sin@")),
+        "{}",
+        lines[1]
+    );
+    assert!(
+        lines[2].starts_with("reference __libc_start_main /"),
+        "{}",
+        lines[2]
+    );
+    assert!(lines[2].ends_with("/usr/lib64/Scrt1.o"), "{}", lines[2]);
+    assert_eq!(
+        lines.last(),
+        Some(&format!("end: {}", lines.len() - 1).as_str())
+    );
+    // A driver that resolves no libm.so.6 stops the link: nothing versioned could be traced.
+    std::fs::remove_file(dir.join("libm.so.6")).unwrap();
+    let output = trace(&["-o", "out"], true);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("no versioned names"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
