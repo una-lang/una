@@ -279,7 +279,12 @@ def project(doc, observer, table, keep_outcome=False, cost=False):
     `violations` lists the visible events whose sink arguments the run redacted at a level above
     the observer: the run itself says the argument is above what the operation accepts, so the
     checks let a labeled value reach the sink, a finding whatever the other variants do.
-    `keep_outcome` keeps outcomes too, for the liveness view at the literal's own level. `cost`,
+    `keep_outcome` keeps outcomes too, for the liveness view at the literal's own level. A run's
+    outcome above `public` is `{"kind": "redacted", "level": L}` (S-45, `spec/11 §5`), whether it
+    is redacted fixed by the operation's site, never by a value: the liveness view keeps it as that
+    object, compared as itself, never dropped and never read as a failure, so a secret that changes
+    the host's answer above `public` is not live through the run's trace (the probe's outcomes are
+    in clear, ADR 0078) (#1556). `cost`,
     the cost-clock mode, leaves out the events with no operation whose outcome is in
     `TIMING_OUTCOMES`.
     Raises `UnknownOperation` for an event of an operation `table` does not have."""

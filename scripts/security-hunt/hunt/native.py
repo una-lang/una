@@ -129,13 +129,19 @@ def unsupported():
 
 
 def timeless(trace):
-    """`trace` with the result of each `Clock.now` replaced, as the native test does."""
+    """`trace` with the result of each `Clock.now` replaced, as the native test does.
+
+    A redacted outcome, `{"kind": "redacted", "level": L}` (S-45, `spec/11 §5`), is left as it
+    is: it carries no value to set aside, whether an outcome is redacted depends on its site alone,
+    and adding a `value` to both sides would hide a redacted outcome that one engine writes with a
+    value (#1556)."""
     if not isinstance(trace, list):
         return trace
     out = []
     for event in trace:
         if (isinstance(event, dict) and event.get("capability") == "Clock"
-                and event.get("op") == "now" and isinstance(event.get("outcome"), dict)):
+                and event.get("op") == "now" and isinstance(event.get("outcome"), dict)
+                and event["outcome"].get("kind") != "redacted"):
             event = dict(event, outcome=dict(event["outcome"], value="<now>"))
         out.append(event)
     return out
