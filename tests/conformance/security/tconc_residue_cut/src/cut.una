@@ -1,0 +1,22 @@
+-- test: ADR 0117 amendment of 2026-11-28, item 2: every request of `Http` has a deadline, which can cut it while its lookup or connection still holds a place of its zone's share, so in a package that performs an operation of `Http`, `L_res` is at least `internal`; the `within` around a pure computation then has an `internal` timing label, and `w`, declared `public`, cannot hold its outcome (U4001); the message names the request
+-- spec: spec/26 §7
+-- expect: error U4001 at src/cut.una:20:16
+module cut
+
+import std.time (millisecond)
+
+double(n: Int) -> Int = n * 2
+
+--- A request whose deadline can cut it before the resolver answers.
+pub fetch(url: Text) -> Unit
+  uses @http: Http[get]
+=
+  let reply = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+--- A deadline around pure work on `public` data, in a function that makes no request.
+pub probe(n: Int) -> Int
+=
+  let w: Int = double(n) within 10 * millisecond
+    if error use 0
+  w

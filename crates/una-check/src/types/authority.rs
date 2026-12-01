@@ -3440,6 +3440,7 @@ pub(crate) fn limit_timing(
         residue,
         sources,
         &internal,
+        None,
     );
     let label = limits.label.meet(&between);
     if label.flows_to(&internal) {
@@ -3888,6 +3889,7 @@ pub(crate) fn clock_timing(
 pub(crate) fn within_labels(
     env: &Env<'_>,
     findings: &Findings,
+    history: super::timing::History<'_>,
 ) -> (BTreeMap<Span, Label>, super::timing::Residue) {
     if findings.withins.is_empty() {
         return (BTreeMap::new(), super::timing::Residue::none());
@@ -3895,7 +3897,7 @@ pub(crate) fn within_labels(
     let concurrency = super::timing::concurrency_of(env, findings);
     let summaries = super::timing::summaries(env, findings);
     let timings = summaries.frames(env, &findings.frames);
-    let residue = super::timing::residue_of(env, findings);
+    let residue = super::timing::residue_of(env, findings, history);
     let mut labels: BTreeMap<Span, Label> = BTreeMap::new();
     for site in &findings.withins {
         let timing = within_site_timing(findings, site, &concurrency, &timings);

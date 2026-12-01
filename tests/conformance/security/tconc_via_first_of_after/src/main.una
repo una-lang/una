@@ -1,6 +1,6 @@
--- test: the twin of `tconc_via_first_of`: the same policy is called outside the construct, where no task runs beside it, so `L_lim` stays `internal`
+-- test: the twin of `tconc_via_first_of`: the same policy is called outside the construct, where no task runs beside it, so `L_lim` stays `internal`; since the ADR 0117 amendment of 2026-11-28 (item 2, #1717), a package that performs an operation of `Http` has `L_res` at least `internal` joined with when its requests are made, and the race's outcome is `internal`, which the `public` result of `both` cannot hold (U4001), while `L_lim` itself stays `internal`
 -- spec: spec/07 §5
--- expect: ok
+-- expect: error U4001 at src/main.una:28:3
 module main
 
 import release (key_of)

@@ -1,0 +1,15 @@
+-- test: the twin of `tconc_residue_cut` without a request: a package that performs no operation of `Http` has no deadline that can leave a lookup or connection behind, so `L_res` stays `public`, the `within` around pure work on `public` data is `public`, and `w`, declared `public`, holds its outcome (ADR 0117 amendment of 2026-11-28, item 2)
+-- spec: spec/26 §7
+-- expect: ok
+module cut
+
+import std.time (millisecond)
+
+double(n: Int) -> Int = n * 2
+
+--- A deadline around pure work on `public` data, in a function that makes no request.
+pub probe(n: Int) -> Int
+=
+  let w: Int = double(n) within 10 * millisecond
+    if error use 0
+  w

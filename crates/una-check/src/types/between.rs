@@ -131,7 +131,10 @@ impl Summaries {
 /// `bound`, with that `Gap`. Core IR is elaborated for it, so
 /// it runs only when P10's label is above `internal`. A deadline's decision is the label the
 /// checks gave its time-out (`τ` of the `within`, of the body of a `for ever within`), `L_res`
-/// joined; a driver whose `step` Core IR does not hold counts as `⊤`.
+/// joined; a driver whose `step` Core IR does not hold counts as `⊤`. A `within` that
+/// [`super::env::Env::within_timing`] does not hold yet counts as `absent` when it is given, the
+/// bottom of the probe's least fixpoint (`public`), and as `⊤` otherwise.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn limit_label(
     env: &super::env::Env<'_>,
     findings: &super::Findings,
@@ -140,6 +143,7 @@ pub(crate) fn limit_label(
     residue: &super::timing::Residue,
     sources: (&una_syntax::SourceDb, &una_syntax::SourceDb),
     bound: &Label,
+    absent: Option<&Label>,
 ) -> (
     Label,
     Option<(String, Label)>,
@@ -151,7 +155,7 @@ pub(crate) fn limit_label(
     // of a `for ever within` loop, as Core IR keeps them.
     let mut deadlines: HashMap<Span, Label> = HashMap::new();
     for site in &findings.withins {
-        if let Some(label) = env.within_timing.get(&site.key) {
+        if let Some(label) = env.within_timing.get(&site.key).or(absent) {
             deadlines.insert(site.span, label.join(&residue.label));
         }
     }

@@ -1,6 +1,8 @@
--- test: the driver's gaps (ADR 0116 P11): `Pre(on_stop)` lies after the last step's requests, and `on_stop` works on a `secret` before its request: U4001 at the request in `on_stop`
+-- test: the driver's gaps (ADR 0116 P11): `Pre(on_stop)` lies after the last step's requests, and `on_stop` works on a `secret` before its request: U4001 at the request in `on_stop`; since the ADR 0117 amendment of 2026-11-28 (item 2, #1717), a package that performs an operation of `Http` has `L_res` at least `internal` joined with when its requests are made, and the `secret` history of the request in `on_stop` reaches the tick of `step` and its request too (U4001)
 -- spec: spec/27 §9
--- expect: error U4001 at src/counter.una:21:25
+-- expect: error U4001 at src/counter.una:23:25
+-- expect: error U4001 at src/counter.una:12:34
+-- expect: error U4001 at src/counter.una:15:25
 module counter
 
 import std.drive (Tick)
