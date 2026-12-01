@@ -4716,29 +4716,35 @@ enum Divisor {
     Word,
 }
 
-/// The divisor of the unsigned form of `dividend mod divisor`, whose operands are proven to fit
-/// a tagged word, when the dividend is proven non-negative: a literal at least 0, or a variable
+/// The divisor of the unsigned form of `dividend mod divisor`, when both operands are proven to
+/// fit a tagged word (a literal of the tagged range, or a variable whose type is
+/// `machine_width`) and the dividend is proven non-negative: a literal at least 0, or a variable
 /// whose type's proven range (`range.rs`, facts F2 to F4 of ADR 0112's amendment of 2026-11-25)
-/// starts at 0 or above. A zero literal divisor keeps the runtime's path, behind the
-/// zero-divisor test that always faults there.
+/// starts at 0 or above. The function tests the operands itself, so no caller can take the form
+/// for a `U64` or a wider range, whose words may be handles. A zero literal divisor keeps the
+/// runtime's path, behind the zero-divisor test that always faults there.
 fn unsigned_remainder(dividend: &Atom, divisor: &Atom, env: &Env) -> Option<Divisor> {
-    let non_negative = match dividend {
-        Atom::Int(digits) => digits.parse::<i64>().is_ok_and(|n| n >= 0),
-        Atom::Var(name) => env
-            .get(name.as_str())
+    let literal = |digits: &str| digits.parse::<i64>().ok().filter(|n| SMALL.contains(n));
+    let tagged = |name: &str| {
+        env.get(name)
+            .filter(|(_, ty)| range::machine_width(ty))
             .and_then(|(_, ty)| range::proven_range(ty))
-            .is_some_and(|(least, _)| least >= 0),
+    };
+    let non_negative = match dividend {
+        Atom::Int(digits) => literal(digits).is_some_and(|n| n >= 0),
+        Atom::Var(name) => tagged(name).is_some_and(|(least, _)| least >= 0),
         _ => false,
     };
     if !non_negative {
         return None;
     }
     match divisor {
-        Atom::Int(digits) => match digits.parse::<i64>() {
-            Ok(n) if n != 0 => Some(Divisor::Literal(n.unsigned_abs())),
+        Atom::Int(digits) => match literal(digits) {
+            Some(n) if n != 0 => Some(Divisor::Literal(n.unsigned_abs())),
             _ => None,
         },
-        _ => Some(Divisor::Word),
+        Atom::Var(name) => tagged(name).map(|_| Divisor::Word),
+        _ => None,
     }
 }
 
@@ -5701,9 +5707,17 @@ mod tests {
         assert_eq!(take(&var("i"), &var("u")), None);
         assert_eq!(take(&var("m"), &var("u")), None);
         assert_eq!(take(&var("z"), &var("u")), None);
-        // `U64` is non-negative, but its operands do not fit a tagged word, which the caller
-        // tests first (`machine`): the selection alone does not exclude it.
-        assert_eq!(take(&var("w"), &var("u")), Some(Divisor::Word));
+        // `U64` is non-negative, but its words may be handles: neither operand takes the form,
+        // nor does a literal outside the tagged range or an `Int` with no proven range.
+        assert_eq!(take(&var("w"), &var("u")), None);
+        assert_eq!(take(&var("u"), &var("w")), None);
+        assert_eq!(take(&var("u"), &var("z")), None);
+        assert_eq!(take(&int("4611686018427387904"), &var("u")), None);
+        assert_eq!(take(&var("u"), &int("-4611686018427387905")), None);
+        assert_eq!(
+            take(&var("u"), &int("-4611686018427387904")),
+            Some(Divisor::Literal(1 << 62))
+        );
         assert_eq!(take(&int("-7"), &var("u")), None);
         assert_eq!(take(&var("u"), &int("0")), None);
     }

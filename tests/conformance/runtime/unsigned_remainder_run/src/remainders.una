@@ -1,10 +1,26 @@
--- test: `mod` on a dividend proven non-negative, which native code computes as an unsigned remainder (RB-7 of ADR 0106, #1983), gives the Euclidean remainder of both engines at the edges of the tagged range, by a variable divisor of either sign, by a literal divisor of either sign and on `U32`; its twins with a dividend that may be negative keep the signed path
+-- test: `mod` on a dividend proven non-negative, which native code computes as an unsigned remainder (RB-7 of ADR 0106, #1983), gives the Euclidean remainder of both engines at the edges of the tagged range, by a variable divisor of either sign, by a literal divisor of either sign and on `U32`, with variable dividends at the edges by literal divisors at the edges, so that native code runs the multiplication by each reciprocal; its twins with a dividend that may be negative keep the signed path
 -- spec: spec/11 §4
 -- grant: console
 -- expect: run-output "natural 0 1 0 4611686018427387903 4611686018427387902 0 0"
 -- expect: run-output "literal 145586001 0 1000000006 6 0"
 -- expect: run-output "narrow 1 0 0 4294967294"
 -- expect: run-output "signed 1 1 2 2 0"
+-- expect: run-output "edge 0: 0 0 0 0 0 0 0 0 0 0 0"
+-- expect: run-output "edge 1: 0 0 1 1 1 1 1 1 1 1 1"
+-- expect: run-output "edge 2: 0 0 0 2 2 2 2 2 2 2 2"
+-- expect: run-output "edge 4611686018427387903: 0 0 1 0 3 0 1 4611686018427387903 0 2305843009213693951 145586001"
+-- expect: run-output "edge 4611686018427387902: 0 0 0 2 2 4611686018427387902 0 4611686018427387902 4611686018427387902 2305843009213693950 145586000"
+-- expect: run-output "edge 4611686018427387901: 0 0 1 1 1 4611686018427387901 4611686018427387901 4611686018427387901 4611686018427387901 2305843009213693949 145585999"
+-- expect: run-output "edge 2305843009213693952: 0 0 0 2 2 2305843009213693952 2305843009213693952 2305843009213693952 2305843009213693952 0 72793001"
+-- expect: run-output "edge 2305843009213693951: 0 0 1 1 1 2305843009213693951 2305843009213693951 2305843009213693951 2305843009213693951 2305843009213693951 72793000"
+-- expect: run-output "edge 1000000006: 0 0 0 1 5 1000000006 1000000006 1000000006 1000000006 1000000006 1000000006"
+-- expect: run-output "edge 3000000021: 0 0 1 0 4 3000000021 3000000021 3000000021 3000000021 3000000021 0"
+-- expect: run-output "edge32 0: 0 0 0"
+-- expect: run-output "edge32 1: 1 1 0"
+-- expect: run-output "edge32 65536: 65536 65536 0"
+-- expect: run-output "edge32 65537: 65537 0 0"
+-- expect: run-output "edge32 4294967294: 4294967294 65536 0"
+-- expect: run-output "edge32 4294967295: 0 0 0"
 module remainders
 
 -- The non-negative integers of a tagged word, and all of them.
@@ -29,6 +45,12 @@ narrow(x: U32, y: U32) -> U32
 =
   if x.to_int() mod y.to_int() in 0..4294967295 then x mod y else 0
 
+-- A variable dividend by each literal divisor at the edges: in native code, a multiplication by
+-- the divisor's reciprocal.
+edges(x: Natural) -> Text = "edge {x}: {x mod 1} {x mod -1} {x mod 2} {x mod 3} {x mod -7} {x mod 4611686018427387903} {x mod 4611686018427387902} {x mod -4611686018427387904} {x mod -4611686018427387903} {x mod 2305843009213693952} {x mod 1000000007}"
+
+edges32(x: U32) -> Text = "edge32 {x}: {x mod 4294967295} {x mod 65537} {x mod 1}"
+
 -- The twins: a dividend that may be negative keeps the signed path.
 signed(x: Word, y: Word) -> Int
   requires y != 0
@@ -47,3 +69,19 @@ pub main() -> Unit
   @console.print("literal {prime(4611686018427387903)} {prime(1000000007)} {prime(1000000006)} {seven(20)} {seven(0)}")
   @console.print("narrow {narrow(4294967295, y: 4294967294)} {narrow(0, y: 5)} {narrow(4294967295, y: 1)} {narrow(4294967294, y: 4294967295)}")
   @console.print("signed {signed(-7, y: 2)} {signed(-7, y: -2)} {signed(-4611686018427387904, y: 3)} {signed_narrow(-7, y: 3)} {signed_narrow(-2147483648, y: -1)}")
+  @console.print(edges(0))
+  @console.print(edges(1))
+  @console.print(edges(2))
+  @console.print(edges(4611686018427387903))
+  @console.print(edges(4611686018427387902))
+  @console.print(edges(4611686018427387901))
+  @console.print(edges(2305843009213693952))
+  @console.print(edges(2305843009213693951))
+  @console.print(edges(1000000006))
+  @console.print(edges(3000000021))
+  @console.print(edges32(0))
+  @console.print(edges32(1))
+  @console.print(edges32(65536))
+  @console.print(edges32(65537))
+  @console.print(edges32(4294967294))
+  @console.print(edges32(4294967295))
