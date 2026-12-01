@@ -1,0 +1,15 @@
+-- test: the twin of `serve_within_internal` whose `handle` computes on a `secret` key: the deadline's timing label, and `κ` of the driver's implicit `tasks` statement, are `secret`, so the `503` of a cut would reveal it: U4003 at the `within` line (spec/31 §2 rule 3, spec/27 §11, #1804)
+-- spec: spec/31 §2
+-- expect: error U4003 at ita.una:11:10
+module srv
+
+import std.host (Reply, Request)
+
+crunch(key: secret Int) -> secret Int = key * 3
+
+--- Answers every request with 200, after work on a `secret` key.
+pub handle(request: internal Request) -> internal Reply
+=
+  const key: secret Int = 3000000
+  const spent = crunch(key)
+  Reply(status: 200, headers: [], body: "ok")

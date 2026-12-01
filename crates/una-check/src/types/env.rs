@@ -511,6 +511,11 @@ pub(crate) struct Env<'a> {
     /// The `serve` section of `ita.una`, at its header, when the package has one: the driver
     /// of ADR 0123 rule 16 is a hand-off site of `L_srv` (IF-S1).
     pub(crate) serve_driver: Option<Span>,
+    /// The functions `handle` and `on_stop` of the served module, when the package has a
+    /// `serve` section and its module declares them: the code the driver runs, for the precise
+    /// `τ_conc` of the driver's implicit `tasks` statement (`spec/27 §11`, #1804).
+    pub(crate) serve_handle: Option<usize>,
+    pub(crate) serve_on_stop: Option<usize>,
     /// The `drive` section of `ita.una`, at its header, when the package has one: the
     /// diagnostics of its module's shapes point at its `module` line (`spec/26 §2`).
     pub(crate) drive_driver: Option<Span>,
@@ -675,6 +680,8 @@ impl<'a> Env<'a> {
             holds_reply_kinds: Vec::new(),
             serving_capabilities: BTreeSet::new(),
             serve_driver: None,
+            serve_handle: None,
+            serve_on_stop: None,
             drive_driver: None,
             server_imported: false,
             reply_rights: false,

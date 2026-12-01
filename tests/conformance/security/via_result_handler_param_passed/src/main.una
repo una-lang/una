@@ -1,4 +1,4 @@
--- test: a handler whose parameter holds a function value, installed by the policy's caller, hands it to a package function that calls it, so a call of a function value in the `via`'s reach may run a value made outside it (#1710): every function named as a value counts, and `spin`'s `within`, beside the tasks of `pair`, is refused (U4001 at the `within`, spec/07 §5 rule 7); its twin `via_result_handler_param_passed_alone` has no task beside it
+-- test: a handler whose parameter holds a function value, installed by the policy's caller, hands it to a package function that calls it, so a call of a function value in the `via`'s reach may run a value made outside it (#1710): every function named as a value counts, and `spin`'s `within`, beside the tasks of `pair`, one of which calls a function value (so its `κ` is `⊤` and every function named as a value and every lambda can run beside it, `spec/27 §11`), is refused (U4001 at the `within`, spec/07 §5 rule 7); its twin `via_result_handler_param_passed_alone` has no task beside it
 -- spec: spec/07 §5
 -- expect: error U4001 at src/main.una:11:27
 module main
@@ -16,9 +16,9 @@ pub once(n: internal Int) -> Int
 =
   key_of(n) with @tool = with_fn(f: spin)
 
-pub pair(a: Int, b: Int) -> Int
+pub pair(a: Int, g: fn(Int) -> Int) -> Int
 =
   together
     let x = a + 1
-    let y = b + 1
+    let y = g(a)
   x + y

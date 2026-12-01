@@ -1,0 +1,15 @@
+-- test: the label-only twin of `serve_within_secret`, the same code with an `internal` key: with `within`, the driver's tasks are cut by a deadline whose timing label is `τ` of `handle` joined with `L_res`, which holds `L_srv`; the precise `τ_conc` at the driver is `κ` of its implicit `tasks` statement, `internal` for a `handle` that works on `internal` data, so the `503` of a cut reveals nothing above `internal` and the section is accepted (spec/31 §2 rule 3, spec/27 §11, #1804)
+-- spec: spec/31 §2
+-- expect: ok
+module srv
+
+import std.host (Reply, Request)
+
+crunch(key: internal Int) -> internal Int = key * 3
+
+--- Answers every request with 200, after work on a `internal` key.
+pub handle(request: internal Request) -> internal Reply
+=
+  const key: internal Int = 3000000
+  const spent = crunch(key)
+  Reply(status: 200, headers: [], body: "ok")

@@ -390,14 +390,24 @@ fn una_run_serves_and_so_does_the_executable_una_build_makes() {
 }
 
 #[test]
-fn una_run_refuses_a_serve_section_with_within_before_it_serves() {
-    // `spec/31 §7` rule 3 item 7: every `within` of a section is U4003 under the preview's
-    // `L_srv`, so `una run` refuses the package before any listener is bound.
+fn una_run_refuses_a_serve_section_with_a_secret_within_before_it_serves() {
+    // `spec/31 §7` rule 3 item 7: a `within` of a section whose `handle` computes on `secret`
+    // data is U4003 (the deadline's label, with `L_srv` and the precise `τ_conc` at the driver,
+    // is `secret`, #1804), so `una run` refuses the package before any listener is bound.
     let port = free_port();
+    let secret = HEALTH
+        .replace(
+            "pub handle(",
+            "crunch(key: secret Int) -> secret Int = key * 3\n\n--- Answers after work on a `secret` key.\npub handle(",
+        )
+        .replace(
+            "=\n  if request.method",
+            "=\n  let key: secret Int = 3000000\n  let spent = crunch(key)\n  if request.method",
+        );
     let dir = package(
         "within-run",
         &format!("    serve \"http://127.0.0.1:{port}\""),
-        HEALTH,
+        &secret,
     );
     let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
     std::fs::write(
@@ -408,6 +418,41 @@ fn una_run_refuses_a_serve_section_with_within_before_it_serves() {
     let run = una(&dir, &["run", "."]);
     assert_eq!(run.status.code(), Some(1), "{}", stderr(&run));
     assert!(stderr(&run).contains("U4003"), "{}", stderr(&run));
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
+        "a listener is open"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn una_run_stops_a_checked_serve_within_before_it_serves() {
+    // `spec/31 §7` rules 3 and 5: a `within` whose `handle` works on `internal` data checks
+    // (#1804), and the driver does not run one yet, so `una run` is a usage error, exit code 2,
+    // before any listener is bound: the driver never serves without the deadline it names.
+    let port = free_port();
+    let dir = package(
+        "within-checked-run",
+        &format!("    serve \"http://127.0.0.1:{port}\""),
+        HEALTH,
+    );
+    let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
+    std::fs::write(
+        dir.join("ita.una"),
+        manifest.replace("  module health\n", "  module health\n  within 5000\n"),
+    )
+    .unwrap();
+    let checked = una(&dir, &["check", "."]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+    let run = una(&dir, &["run", "."]);
+    assert_eq!(run.status.code(), Some(2), "{}", stderr(&run));
+    assert!(
+        stderr(&run).contains(
+            "the `within` of the `serve` section of module `health` does not run in this release yet"
+        ),
+        "{}",
+        stderr(&run)
+    );
     assert!(
         std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
         "a listener is open"
@@ -618,8 +663,9 @@ fn an_executable_without_a_serve_grant_is_the_usage_error_of_rule_1() {
 
 #[test]
 fn a_serve_section_with_within_is_refused_by_the_build_and_the_executable() {
-    // `spec/31 §7` rule 3 item 7: every `within` of a section is U4003 today, so the test build
-    // never writes a driver that would run without the deadline it names.
+    // `spec/31 §7` rule 3 item 7: a `within` whose `handle` works on `internal` data checks
+    // (#1804), but the driver does not run it yet, so the build is a usage error and never
+    // writes a driver that would run without the deadline it names.
     let dir = package("within-build", LOOPBACK, HEALTH);
     let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
     std::fs::write(
@@ -628,8 +674,12 @@ fn a_serve_section_with_within_is_refused_by_the_build_and_the_executable() {
     )
     .unwrap();
     let built = plain_build(&dir);
-    assert_eq!(built.status.code(), Some(1), "{}", stderr(&built));
-    assert!(stderr(&built).contains("U4003"), "{}", stderr(&built));
+    assert_eq!(built.status.code(), Some(2), "{}", stderr(&built));
+    assert!(
+        stderr(&built).contains("does not run in this release yet"),
+        "{}",
+        stderr(&built)
+    );
     assert!(!dir.join("app").exists(), "no executable is written");
     let _ = std::fs::remove_dir_all(&dir);
     // An executable whose description names a `within` is no description: the runtime refuses

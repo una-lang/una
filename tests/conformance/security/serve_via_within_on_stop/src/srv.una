@@ -1,0 +1,18 @@
+-- test: the twin of `serve_via_within`: the policy is called in `on_stop`, which runs after the driver's `tasks` statement has drained, beside none of its tasks, so the `within` of the `via` function has the concurrent label `public` and is accepted (spec/07 §5 rule 7, spec/27 §11, #1804)
+-- spec: spec/07 §5
+-- expect: ok
+module srv
+
+import release (size_of)
+import std.host (Reply, Request)
+
+--- Answers every request with 200.
+pub handle(request: internal Request) -> internal Reply = Reply(status: 200, headers: [],
+  body: "ok"
+)
+
+--- Runs once, after every request has drained: nothing runs beside it.
+pub on_stop() -> Unit
+=
+  const size = size_of(7)
+  unit

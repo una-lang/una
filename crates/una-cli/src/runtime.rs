@@ -492,8 +492,9 @@ pub(crate) fn run_command(
             writeln!(stderr, "error: {}", una_interp::unserved_section(module))?;
             return Ok(ExitStatus::Usage);
         }
-        // `within` is U4003 under the preview's `L_srv` (`spec/31 §7` rule 3 item 7), so a
-        // package that checks has none; the driver never runs without the deadline it names.
+        // A `within` whose timing is above `internal` is U4003 (`spec/31 §7` rule 3 item 7);
+        // one that checks is a usage error until the driver runs it, so the driver never runs
+        // without the deadline it names.
         if serve.within.is_some() {
             writeln!(
                 stderr,

@@ -620,6 +620,22 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         .as_ref()
         .zip(package.manifest)
         .map(|(serve, manifest)| Span::new(manifest, serve.at.start, serve.at.end));
+    if let Some(serve) = &package.settings.serve {
+        let served = |name: &str| {
+            (0..env.prelude)
+                .find(|m| {
+                    env.modules
+                        .get(*m)
+                        .is_some_and(|m| m.path == serve.module.value)
+                })
+                .and_then(|module| match env.modules.get(module)?.lower.get(name) {
+                    Some(env::Entity::Function(id)) => Some(*id),
+                    _ => None,
+                })
+        };
+        env.serve_handle = served("handle");
+        env.serve_on_stop = served("on_stop");
+    }
     env.drive_driver = package
         .settings
         .drive

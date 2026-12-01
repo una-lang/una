@@ -42,8 +42,6 @@ pub(crate) struct StartSite {
     pub(crate) keyword: Span,
     /// The function whose body holds it.
     pub(crate) function: Option<usize>,
-    /// Whether it lies inside a lambda, a task or outside a function, for `τ_conc`.
-    pub(crate) unplaced: bool,
     /// The program counter at the `start`, joined with the effect floor and the timing floor
     /// around it: what the auto-answer of its task would reveal.
     pub(crate) pc: Label,
@@ -237,7 +235,6 @@ impl Checker<'_, '_, '_> {
         let site = super::timing::HttpSite {
             span,
             function: self.current,
-            unplaced: self.unplaced(),
             node: self.caller(),
             construct: self.parts.last().copied(),
         };
@@ -310,7 +307,6 @@ impl Checker<'_, '_, '_> {
         self.findings.server_starts.push(StartSite {
             keyword,
             function: self.current,
-            unplaced: self.unplaced(),
             pc,
             within,
             reply: frame.reply,

@@ -1,0 +1,17 @@
+trusted module release
+
+import std.time (millisecond)
+
+pub policy size_of
+  from internal Int
+  to Int
+  via reveal_it
+  purpose "a test"
+  owner privacy
+
+--- The `via` function, which a call of `size_of` runs: a deadline's outcome becomes its result.
+reveal_it(t: internal Int) -> Int
+=
+  const w: Int = t * 2 within 10 * millisecond
+    if error use 0
+  w

@@ -1,12 +1,16 @@
--- test: in a package with a `serve` section, `L_srv` of the preview is the top label (`spec/31 §7` rule 6), and it joins every reading of `Clock.now` (ADR 0116 amendment of 2026-11-09, C1 item 3): `handle` cannot put the time in its `internal` reply (U4001)
+-- test: in a package with a `serve` section, `L_srv` joins every reading of `Clock.now` (ADR 0116 amendment of 2026-11-09, C1 item 3); `handle` computes on a `secret` key, so `κ` of the driver's implicit `tasks` statement, `τ_conc` at the reading and `L_srv` are `secret` (`spec/31 §7` rule 3 item 6, `spec/27 §11`, #1804): `handle` cannot put the time in its `internal` reply (U4001); its twin `clock_reading_serve_internal` is accepted
 -- spec: spec/14 §3
--- expect: error U4001 at src/srv.una:12:41
+-- expect: error U4001 at src/srv.una:16:41
 module srv
 
 import std.host (Reply, Request)
 
+crunch(key: secret Int) -> secret Int = key * 3
+
 pub handle(request: internal Request) -> internal Reply
   uses @clock: Clock[now]
 =
-  let now = @clock.now()
+  const key: secret Int = 3000000
+  const spent = crunch(key)
+  const now = @clock.now()
   Reply(status: 200, headers: [], body: "{now}")

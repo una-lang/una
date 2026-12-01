@@ -3356,14 +3356,17 @@ pub(crate) fn serve_within(
         unplaced: true,
         ..super::timing::TimingSeed::default()
     };
-    let concurrent = super::timing::concurrent_functions(findings);
-    let timing = super::timing::timing(
+    // `τ_conc` at the started expression is `ctx` in the driver's implicit `tasks` statement,
+    // its `κ`: the other tasks run `handle` too (`spec/27 §11`, #1804).
+    let concurrency = super::timing::concurrency_of(env, findings);
+    let timing = super::timing::timing_with(
         env,
         findings,
         &seed,
-        None,
         super::timing::HostHandlers::Installed,
-        &concurrent,
+        concurrency
+            .driver()
+            .or_else(|| Some(Label::top(&env.categories))),
     );
     let timing = residue.join_into(timing);
     let internal = Label {
@@ -3626,10 +3629,11 @@ pub(crate) fn deadline_timing(
 /// `τ_conc`, the program's other tasks. `Limited` is labeled `internal`, so `τ` of that
 /// statement MUST flow to `internal`; U4001 at the binding otherwise, naming what raised it
 /// (`spec/27 §10`). The label is joined with the residue label `L_res` (ADR 0116 P9), as at
-/// every timing site. O(V + E) and O((V + E) · h) once for the summaries
-/// ([`super::timing::Summaries`]), then every frame's label bottom up ([`super::timing::FrameTimings`]),
-/// O(N + (R + F) log F), O(1) per site, and one search per site
-/// that is reported.
+/// every timing site. `τ_conc` is the precise one of `spec/27 §11` (#1804,
+/// [`super::timing::Concurrency::limiter_conc`]). O(V + E + F) once for it, O(V + E) and
+/// O((V + E) · h) once for the summaries ([`super::timing::Summaries`]), then every frame's
+/// label bottom up ([`super::timing::FrameTimings`]), O(N + (R + F) log F), O(1) per site, and
+/// one search per site that is reported.
 pub(crate) fn limiter_timing(
     env: &Env<'_>,
     findings: &Findings,
@@ -3639,7 +3643,7 @@ pub(crate) fn limiter_timing(
     if findings.limiter_sites.is_empty() {
         return;
     }
-    let concurrent = super::timing::concurrent_functions(findings);
+    let concurrency = super::timing::concurrency_of(env, findings);
     let internal = Label {
         level: una_syntax::ast::Level::Internal,
         ..Label::public()
@@ -3647,29 +3651,22 @@ pub(crate) fn limiter_timing(
     let mut sites: Vec<&super::LimiterSite> = findings.limiter_sites.iter().collect();
     sites.sort_by_key(|site| (site.span.file, site.span.start, site.span.end));
     sites.dedup_by_key(|site| site.span);
-    // `τ` from the summaries (slice 7 of #1087), with the preview's `τ_conc`; the search runs
-    // only for a site it reports.
+    // `τ` from the summaries (slice 7 of #1087), with the precise `τ_conc` (#1804); the search
+    // runs only for a site it reports.
     let summaries = super::timing::summaries(env, findings);
     // Every frame's label bottom up, with no seed rebuilt (slice 8b of #1087).
     let timings = summaries.frames(env, &findings.frames);
-    let top = Label::top(&env.categories);
     let count = sites.len();
     for site in sites {
-        let beside = super::timing::preview_concurrent(
-            &findings.frames.own(site.frame),
-            site.function,
-            &concurrent,
-        )
-        .then(|| top.clone());
-        let fast = timings.timing(site.frame, beside);
+        let beside = concurrency.limiter_conc(&findings.frames.own(site.frame));
+        let fast = timings.timing(site.frame, beside.clone());
         super::timing::cross_check(env, count, &fast, || {
-            super::timing::timing(
+            super::timing::timing_with(
                 env,
                 findings,
                 &findings.frames.seed(site.frame),
-                site.function,
                 super::timing::HostHandlers::All,
-                &concurrent,
+                beside.clone(),
             )
         });
         let timing = residue.join_into(fast);
@@ -3677,13 +3674,12 @@ pub(crate) fn limiter_timing(
             continue;
         }
         let tau = &timing.label;
-        let explained = residue.join_into(super::timing::timing(
+        let explained = residue.join_into(super::timing::timing_with(
             env,
             findings,
             &findings.frames.seed(site.frame),
-            site.function,
             super::timing::HostHandlers::All,
-            &concurrent,
+            beside,
         ));
         // INVARIANT: the labels bottom up give the label of the search (`timing::FrameTimings`).
         debug_assert_eq!(&explained.label, tau, "summary and search disagree");
@@ -3802,7 +3798,6 @@ fn driver_label(env: &Env<'_>, graph: &super::timing::Graph, settings: &Manifest
         .map(|(f, span)| super::timing::HttpSite {
             span,
             function: Some(f),
-            unplaced: false,
             node: Some(super::timing::Caller::Function(f)),
             construct: None,
         })
@@ -4018,26 +4013,25 @@ pub(crate) fn within_timing(
 /// reaches along the graph of ADR 0116 P1, is U4001 at the site when its concurrent label is
 /// above `public`.
 ///
-/// The concurrent label is the site's `τ_conc`, the preview's ([`timing::preview_concurrent`]),
-/// as every timing site's label uses it until the precise one of ADR 0116's amendment of
-/// 2026-10-25 lands: `⊤` inside a lambda, a task or a handler's operation, or in a function a
-/// part of a task construct can reach, `public` otherwise. `L_res` is not joined, and nothing
-/// else of the site's timing label is checked: the rest is the `via`'s own data, which rule 3
-/// trusts it to release.
+/// The concurrent label is the site's precise `τ_conc` of ADR 0116's amendment of 2026-10-25
+/// (P4, `spec/27 §11`, [`timing::Concurrency::tau_conc`]), which the amendment of ADR 0098 names
+/// (#1804): `conc` of the site's node joined with `ctx` at it, `⊤` for a site in no node.
+/// `L_res` is not joined, and nothing else of the site's timing label is checked: the rest is
+/// the `via`'s own data, which rule 3 trusts it to release.
 ///
 /// **Reach** ([`timing::via_reach`]): a lambda's code counts with the function or handler it is
 /// written in, and the code of every lambda, with every function named as a value, only when
 /// a reached node calls a function value or applies one whose code is not known at the call.
 ///
 /// O(F + H + C + O + E) for the graph and one search of it from every `via` function at once,
-/// O(F + E) for [`timing::concurrent_functions`], and O(S log S + S log F) to sort the `S`
+/// O(V + E + F) for [`timing::Concurrency`], and O(S log S + S log F) to sort the `S`
 /// sites and look each up. A site that would be reported first scans the diagnostics reported
 /// so far for a U4001 at its span, O(D) for `D` of them, so the reported sites cost O(R × D)
 /// more, on the error path only. No work at all in a package without a `via` function.
 ///
-/// [`timing::preview_concurrent`]: super::timing::preview_concurrent
+/// [`timing::Concurrency::tau_conc`]: super::timing::Concurrency::tau_conc
 /// [`timing::via_reach`]: super::timing::via_reach
-/// [`timing::concurrent_functions`]: super::timing::concurrent_functions
+/// [`timing::Concurrency`]: super::timing::Concurrency
 pub(crate) fn via_timing(env: &Env<'_>, findings: &Findings, report: &mut Report<'_>) {
     if env.vias.is_empty() {
         return;
@@ -4090,8 +4084,7 @@ pub(crate) fn via_timing(env: &Env<'_>, findings: &Findings, report: &mut Report
     sites.sort_by_key(|(_, _, span, _, _)| (span.file, span.start, span.end));
     sites.dedup_by_key(|(_, _, span, _, _)| *span);
     let reach = super::timing::via_reach(env, findings);
-    let concurrent = super::timing::concurrent_functions(findings);
-    let top = Label::top(&env.categories);
+    let concurrency = super::timing::concurrency_of(env, findings);
     let qualified = |id: usize| {
         env.functions
             .get(id)
@@ -4101,17 +4094,20 @@ pub(crate) fn via_timing(env: &Env<'_>, findings: &Findings, report: &mut Report
             })
             .unwrap_or_default()
     };
-    for (words, what, span, function, frame) in sites {
+    for (words, what, span, _, frame) in sites {
         let seed = &findings.frames.own(frame);
         let Some((via, path)) = reach.via_of(seed) else {
             continue;
         };
-        if !super::timing::preview_concurrent(seed, function, &concurrent) {
+        let Some(conc) = concurrency
+            .tau_conc(seed)
+            .filter(|label| !label.is_public())
+        else {
             continue;
-        }
+        };
         // A site already refused with U4001 at its own span keeps that one diagnostic: a
-        // `limiter` that can run beside other tasks always is, by `spec/27 §10`, since the
-        // preview's `τ_conc` there is `⊤`, above `internal`. A flow of a site's outcome into a
+        // `limiter` whose `τ_conc` is above `internal` always is, by `spec/27 §10`. A flow of a
+        // site's outcome into a
         // binding labeled too low is reported at the operand, not at the site, so it does not
         // match here, and the site gets the U4001 of this rule beside it.
         if report.has(Code::U4001, span) {
@@ -4133,7 +4129,7 @@ pub(crate) fn via_timing(env: &Env<'_>, findings: &Findings, report: &mut Report
             Code::U4001,
             span,
             format!(
-                "this `{words}` can run beside other tasks of the program, so its concurrent label is `{top}`, above `public`: {what} depends on their timing, and its outcome can reach the result of the `via` function `{via_name}`{through}; no label is checked there, so the policy `{policy_name}` would release that timing (`spec/07 §5` rule 7)"
+                "this `{words}` can run beside other tasks of the program, so its concurrent label is `{conc}`, above `public`: {what} depends on their timing, and its outcome can reach the result of the `via` function `{via_name}`{through}; no label is checked there, so the policy `{policy_name}` would release that timing (`spec/07 §5` rule 7)"
             ),
         );
         if let Some(FnAst::Policy(decl)) = policy
