@@ -264,9 +264,13 @@ The removed checks rest on the verifier (encoding, generator, pinned solver, pro
 
 **History: v0.2.0-alpha.3 to v0.5.1.** Before #2245, `Lowerer::unchecked` did not retag its result. A handle in the operation could give an even word, which the rest of the program read as a handle, and could later release. The runtime refuses any word that is not a live handle, and has no `unsafe` code outside `ffi.rs`, so this stayed memory safe (`docs/security/tcb.md` §3.3). But the word could name a live object: a later read returned another value's contents, possibly from a higher label, and a release could free that object early. Because a release build of the runtime reuses a freed slot last in, first out, and a handle has no generation (a debug build quarantines freed slots and reuses them first in, first out: `crates/una-rt/src/values.rs:481-486`), an early free could also make the word name an object allocated later in that slot, such as a closure with captured capabilities: a confusion of authority. This was more than EL-2 allows a wrong proof to cost. It needed a bug in the verifier, in the trusted reading above or in `una-rt`, and never arose from a correct proof. The unretagged path came with #116 (commit `4946a2674`), so every release from v0.2.0-alpha.3 to v0.5.1 has it: v0.2.0-alpha.3, v0.3.0 to v0.3.17, v0.4.0, v0.5.0 and v0.5.1. v0.5.2 and later do not. The release line `release/v0.3` is not patched: its `Lowerer::unchecked` has no retag. Whether to backport #2245 there is a decision for the Owner (#2470).
 
+Since the Owner decision of 2026-11-30 (#2483), no fix is ever backported to an older line: `release/v0.3` is kept as history only and the v0.3 line gets no release, so #2470 was closed with no backport of #2245.
+
 ### Finding
 
 The facts that `range.rs` uses to remove a check rest on proven obligations (F2, F3, F4), on literals (F1) and on two trusted local premises (the reading of refinements, the canonical representation), with one exception found by the lane S review of this amendment: **the condition of `for until`**. The verifier read that condition only as a formula, so an operation in it got no `overflow` and no `division` obligation, while the code generator lowers it as code with `exact = false` and the loop state at its fixed-width type. So F2 was taken there with no proof: on `U32` loop state, `x * x` in the condition became the wrapping unchecked multiply, and a verified program printed 4000000000 under `una run` and 4294967295 as a Cranelift executable; with `x / d` and `d: U8` equal to 0, the interpreter stopped with U8001 and the executable used 0. `stop when` was not affected. The fix (the verifier walks the condition as code, with every obligation of code) is #2460, PR #2463, pending at the time of acceptance. Until it is merged, the claim above does not hold of a `for until` condition.
+
+Since #2460 (v0.5.4, PR #2463, merged as `48c603398`), the verifier walks the condition of `for until` as code, with every obligation of code, so the claim above holds of that condition as well.
 
 The bodies of the standard library are not verified (ADR 0033), so a fact used inside them rests on the trusted prelude, as everything inside them does.
 
@@ -292,6 +296,6 @@ The bound on a wrong operand proof, the gap that this amendment first reported, 
 ### Follow-ups
 
 - **Retag the result:** done in #2245 (commit `4e15511c1`, shipped in v0.5.2). `Lowerer::unchecked` forces bit 0 of its result with one `bor`, the form EL-2 gives the release path.
-- **The `for until` condition:** #2460 (PR #2463, lane S): the verifier walks the condition as code.
+- **The `for until` condition:** #2460 (PR #2463, lane S): the verifier walks the condition as code. Since #2460 (v0.5.4, PR #2463, `48c603398`): done.
 - **The five unchecked operations of reading 5** (the narrowing conversion, `div` and `mod` on `Int` and fixed-width types, `Decimal` divide and remainder by zero, fixed-width shifts outside the width, `rescale_exact` dropping a nonzero digit): #2461 (lane S): add the checks to the Cranelift build. Since #2461 (v0.5.4, `18364dbf4`): done.
 - **Assert the canonical representation** as EL-2a asks of the release path: #2462, a debug assertion at each runtime entry point and a test, so that the premise above is tested as well as held by construction.
