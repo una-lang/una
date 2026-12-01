@@ -1,0 +1,1 @@
+- **The yanked `sha2` 0.11.2 is replaced by 0.11.3** (#2500): crates.io yanked 0.11.2, which `ed25519-dalek` brings in, so the `deps` gate failed on a fresh index; 0.11.3 only fixes the big-endian aarch64 and 32-bit RISC-V backends, which no shipped target uses.
