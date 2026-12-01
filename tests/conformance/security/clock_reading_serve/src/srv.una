@@ -10,7 +10,7 @@ crunch(key: secret Int) -> secret Int = key * 3
 pub handle(request: internal Request) -> internal Reply
   uses @clock: Clock[now]
 =
-  let key: secret Int = 3000000
-  let spent = crunch(key)
-  let now = @clock.now()
+  const key: secret Int = 3000000
+  const spent = crunch(key)
+  const now = @clock.now()
   Reply(status: 200, headers: [], body: "{now}")

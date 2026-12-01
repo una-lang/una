@@ -1,12 +1,16 @@
--- test: the twin of `clock_reading_serve`: `handle` works on `internal` data only, so `L_srv`, with the precise `τ_conc` at the driver of the `serve` section (`spec/31 §7` rule 3 item 6, `spec/27 §11`, #1804), is `internal`, and so is the reading of `Clock.now`, which `handle` may put in its `internal` reply (spec/14 §3)
+-- test: the label-only twin of `clock_reading_serve`, the same code with an `internal` key: `handle` works on `internal` data only, so `L_srv`, with the precise `τ_conc` at the driver of the `serve` section (`spec/31 §7` rule 3 item 6, `spec/27 §11`, #1804), is `internal`, and so is the reading of `Clock.now`, which `handle` may put in its `internal` reply (spec/14 §3)
 -- spec: spec/14 §3
 -- expect: ok
 module srv
 
 import std.host (Reply, Request)
 
+crunch(key: internal Int) -> internal Int = key * 3
+
 pub handle(request: internal Request) -> internal Reply
   uses @clock: Clock[now]
 =
+  const key: internal Int = 3000000
+  const spent = crunch(key)
   const now = @clock.now()
   Reply(status: 200, headers: [], body: "{now}")

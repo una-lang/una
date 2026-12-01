@@ -1,4 +1,4 @@
--- test: a server of the language form whose started tasks reply on `internal` data: `L_srv`, with the precise `τ_conc` of its hand-off sites, is `internal`, so a `start ... within` that moves the reply right is accepted; the twin of `server_start_within_secret` (spec/31 §1 rule 5, spec/27 §11, #1804)
+-- test: the label-only twin of `server_start_within_secret_task`, the same code with an `internal` key: a server of the language form whose started tasks reply on `internal` data: `L_srv`, with the precise `τ_conc` of its hand-off sites, is `internal`, so a `start ... within` that moves the reply right is accepted; the twin of `server_start_within_secret` (spec/31 §1 rule 5, spec/27 §11, #1804)
 -- spec: spec/31 §1
 -- expect: ok
 module srv
@@ -6,9 +6,13 @@ module srv
 import std.host (Exchange, HttpServer, Reply)
 import std.time (second)
 
+crunch(key: internal Int) -> internal Int = key * 3
+
 answer(exchange: internal Exchange) -> Unit
   uses @server: HttpServer[reply]
 =
+  const key: internal Int = 3000000
+  const spent = crunch(key)
   @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "ok"))
     if error use unit
 

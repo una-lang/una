@@ -1689,4 +1689,8 @@ One computation of `κ`, `ctx` and `conc` per package for each of the three rule
 
 ### Tests
 
-Conformance cases, edition 0.5, refused and accepted pairs: `limiter_task_secret` (U4001) and `limiter_task_internal`; `serve_within_secret` (U4003) and `serve_within_internal`; `server_start_within_secret_task` (U4003, U4002) and `server_start_within_internal`; `serve_via_within` (U4001) and `serve_via_within_on_stop`.
+Conformance cases, edition 0.5, refused and accepted pairs, each accepted twin the refused case with its `secret` key made `internal` where the pair differs by a label: `limiter_task_secret` (U4001) and `limiter_task_internal`; `serve_within_secret` (U4003) and `serve_within_internal`; `server_start_within_secret_task` (U4003, U4002) and `server_start_within_internal`; `clock_reading_serve` (U4001, reworked with a `secret` key and moved to edition 0.5) and `clock_reading_serve_internal`; `serve_via_within` (U4001) and `serve_via_within_on_stop`.
+
+Existing cases the decision changes: `serve_within_refused` is removed, replaced by the pair `serve_within_secret` and `serve_within_internal`; `authority/server_in_first_of` keeps U3033 and loses the U4003 that the preview's `⊤` in a branch gave it; `via_result_handler_value`, `via_result_param_value` and `via_result_handler_param_passed` (U4001) and their accepted twin `via_result_value_call` give `pair` a task that calls a function value, so that every lambda and every function named as a value can run beside it and each case still turns on the reach of the `via` through `Λ` (#1710).
+
+`crates/una-cli/tests/serve_section.rs`: `una run` of a `[serve]` section whose `handle` computes on a `secret` key stops at U4003; one whose `handle` works on `internal` data passes `una check`, and `una run` and `una build` of it stop with the usage error of the `within`, exit code 2, with no listener bound and no executable written.

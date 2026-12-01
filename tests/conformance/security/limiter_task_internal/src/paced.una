@@ -1,4 +1,4 @@
--- test: a `limiter` installed inside a started task, whose sibling tasks work on `internal` data at most: its precise `τ_conc` is `κ` of the `tasks` statement, `internal`, so the statement it scopes over is timed by `internal` data at most and is accepted (spec/27 §10 rule 4, §11, #1804)
+-- test: the label-only twin of `limiter_task_secret`, the same code with an `internal` key: a `limiter` installed inside a started task, whose sibling tasks work on `internal` data at most: its precise `τ_conc` is `κ` of the `tasks` statement, `internal`, so the statement it scopes over is timed by `internal` data at most and is accepted (spec/27 §10 rule 4, §11, #1804)
 -- spec: spec/27 §10
 -- expect: ok
 module paced
@@ -19,8 +19,12 @@ paced(n: internal Int) -> Unit
 =
   use_gate(n) with @gate = limiter(at_most: 5, per: second, waiting: 10)
 
-pub main(items: internal List[Int]) -> Unit
+crunch(key: internal Int) -> internal Int = key * 3
+
+pub main(items: internal List[Int], key: internal Int) -> Unit
 =
   tasks at most 4 at once
     for n in items
       start paced(n)
+    const spent = crunch(key)
+    unit

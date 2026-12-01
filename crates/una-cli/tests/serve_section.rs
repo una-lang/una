@@ -426,6 +426,41 @@ fn una_run_refuses_a_serve_section_with_a_secret_within_before_it_serves() {
 }
 
 #[test]
+fn una_run_stops_a_checked_serve_within_before_it_serves() {
+    // `spec/31 §7` rules 3 and 5: a `within` whose `handle` works on `internal` data checks
+    // (#1804), and the driver does not run one yet, so `una run` is a usage error, exit code 2,
+    // before any listener is bound: the driver never serves without the deadline it names.
+    let port = free_port();
+    let dir = package(
+        "within-checked-run",
+        &format!("    serve \"http://127.0.0.1:{port}\""),
+        HEALTH,
+    );
+    let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
+    std::fs::write(
+        dir.join("ita.una"),
+        manifest.replace("  module health\n", "  module health\n  within 5000\n"),
+    )
+    .unwrap();
+    let checked = una(&dir, &["check", "."]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+    let run = una(&dir, &["run", "."]);
+    assert_eq!(run.status.code(), Some(2), "{}", stderr(&run));
+    assert!(
+        stderr(&run).contains(
+            "the `within` of the `serve` section of module `health` does not run in this release yet"
+        ),
+        "{}",
+        stderr(&run)
+    );
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
+        "a listener is open"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn tests_call_handle_directly() {
     let source = format!(
         "{HEALTH}\n--- A `GET` of a path of one segment.\nget(segment: Text) -> internal Request\n=\n  Request(method: Get, target: \"/{{segment}}\", segments: [segment], params: [], headers: [],\n    body: \"\", peer: \"192.0.2.1\", listener: \"test\"\n  )\n\ntest \"the health endpoint answers ok\"\n  do handle(get(\"health\"))\n  expect result.status == 200\n"
