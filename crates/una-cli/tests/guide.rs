@@ -619,14 +619,23 @@ fn the_readme_shows_only_checked_code() {
 }
 
 #[test]
-fn every_block_of_the_getting_started_tutorial_is_checked() {
-    // #245: the tutorial's packages, from the first to the finished program, and its commands,
-    // which run in fresh copies of `examples/wordfreq`.
+fn every_block_of_the_getting_started_quickstart_is_checked() {
+    // #245, #2064: the quickstart's two packages, the contract that fails and its repair, and its
+    // commands.
     let checked = check_guide(GUIDES[2], 400_000);
-    assert!(checked[2] > 0 && checked[3] >= 4, "{checked:?}");
+    assert!(checked[2] > 0 && checked[3] >= 2, "{checked:?}");
+}
+
+#[test]
+fn every_block_of_the_first_program_tutorial_is_checked() {
+    // #2064: the tutorial that grows the quickstart's package into `wordfreq`, with its packages
+    // and its commands, which run in fresh copies of `examples/wordfreq`.
+    let path = "docs/guide/first-program.md";
+    let checked = check_guide(path, 700_000);
+    assert!(checked[2] > 0 && checked[3] >= 2, "{checked:?}");
     // The finished program, the tutorial's last package, is `examples/wordfreq`, which the
     // tests of the examples check and run in both engines.
-    let text = std::fs::read_to_string(repository().join(GUIDES[2])).unwrap();
+    let text = std::fs::read_to_string(repository().join(path)).unwrap();
     let blocks = blocks(&text);
     let last = blocks.iter().filter_map(|b| b.package).max().unwrap();
     for block in blocks.iter().filter(|b| b.package == Some(last)) {

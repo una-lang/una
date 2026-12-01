@@ -2,7 +2,7 @@
 
 Counts how often each word of a line occurs, and prints the counts as one JSON object.
 
-This is the finished program of the [getting started tutorial](../../docs/guide/getting-started.md), which builds it step by step. Read it after `hello`: it is still one module, but it has a contract that the solver proves, a map built in a loop, and JSON output. It is the smallest example of edition `0.2`, the edition that adds editable bindings and `for` loops.
+This is the finished program of the [first-program tutorial](../../docs/guide/first-program.md), which builds it step by step from the package of [Getting started](../../docs/guide/getting-started.md). Read it after `hello`: it is still one module, but it has a contract that the solver proves, a map built in a loop, and JSON output. It is the smallest example of edition `0.2`, the edition that adds editable bindings and `for` loops.
 
 What it demonstrates:
 
@@ -187,7 +187,7 @@ Delete the `if none use 0` line in `counts`. `seen` is then an `Option[Int]`, an
 ## Learn more
 
 - Construct pages: [`requires`](../../docs/guide/language/functions/requires.md), [`ensures`](../../docs/guide/language/functions/ensures.md), [`let edit`](../../docs/guide/language/control-flow/let-edit.md), [`for`](../../docs/guide/language/control-flow/for.md), [`if none use`](../../docs/guide/language/errors/if-error.md), [`example`](../../docs/guide/language/examples/example.md).
-- Tutorial: [Getting started](../../docs/guide/getting-started.md#2-a-contract-and-a-proof-that-fails).
+- Tutorial: [Getting started](../../docs/guide/getting-started.md#2-a-contract-and-a-proof-that-fails), then [Your first program](../../docs/guide/first-program.md).
 - Learn, the tutorial on the Una website: "Collections" (`/learn/collections/`); "Contracts and the verifier" (`/learn/contracts/`).
 - Specification: [clauses (spec/04 §2)](../../docs/spec/04-functions-and-contracts.md), [one effect per line (spec/04 §4)](../../docs/spec/04-functions-and-contracts.md), [counterexamples (spec/12 §7)](../../docs/spec/12-verification.md), [editable bindings (spec/17 §2)](../../docs/spec/17-memory-model.md), [backend freedom (spec/17 §7)](../../docs/spec/17-memory-model.md), [maps](../../docs/spec/21-maps.md), [JSON](../../docs/spec/23-json.md).
 
