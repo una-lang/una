@@ -1657,3 +1657,36 @@ Without the rule the verifier would assume, at the entry of a host-called functi
 ### Tests
 
 The conformance cases `drive_init_requires`, `drive_init_requires_true`, `drive_step_requires`, `drive_on_stop_requires`, `drive_step_refined_input`, `drive_state_refined`, `drive_state_refined_kind_argument`, `drive_state_refined_list`, `drive_state_refined_option` and `drive_on_stop_refined_argument` (all U7008), `drive_init_ensures` (accepted, with an `ensures` and a kind with a refined field as `S`), and `crates/una-cli/tests/drive.rs` (`una run` and `una build` refuse each before anything runs).
+
+## Amendment (2026-12-01, Proposed): the precise `τ_conc` at the limiter site, in `L_srv` and at the driver of `[serve]`
+
+- Status: Proposed on 2026-12-01; for the Owner's decision. The accepted text of this record above this amendment is unchanged, and so are ADR 0098, ADR 0117 and ADR 0123; where they differ, this amendment governs once accepted.
+- Issue: #1804 (lane S, an information-flow rule). Related: #1087 (the plan of the precise `τ_conc`), #1717 and PR #2379 (the rule on the history of `Http` requests, which needs low labels in servers), #1154.
+
+### Why
+
+The amendment of 2026-10-25 (P0 to P5) defines `τ_conc` of every timing site, and slices of #1087 made it the label of every site but three, which kept the preview's coarse label (`⊤` in a task, a `tasks` block, a lambda, a handler's operation, or a function that a part of a construct reaches): the statement a `limiter` scopes over (ADR 0117, amendment of 2026-10-27 on S6, item 5), the hand-off sites of `L_srv` (ADR 0123, S4 amendment IF-S1 and its section E), and the timing sites of a `via` function (ADR 0098, amendment of 2026-11-06). Each of those texts names the preview as a stand-in until the precise label lands. Under it, every server of the language form and every package with a `[serve]` section has `L_srv = ⊤`, so every timing site of a server is `⊤`, and a `limiter` cannot be installed in a started task.
+
+### Decision
+
+1. **The three sites take P4.** `τ_conc` of the statement a `limiter` scopes over, of each hand-off site of `L_srv`, and of each timing site that the rule of a `via` function reads is `conc(n) ⊔ ctx(e)` of P4, computed once per package with the other sites'. A hand-off site in a lambda's body or in a handler's operation keeps `⊤`, as a request there does for `L_lim` (`spec/27 §9` rule 5): its ancestors are not one function's. The other terms of `L_srv` (the ancestors' `τ⁰` for `sfx ⊔ Suf*`) and of the limiter's label (`τ⁰` of the statement, `L_res`) are unchanged.
+2. **The driver of `[serve]` is code outside every node.** ADR 0123 rule 16 gives its meaning as a program (`spec/31 §2` rule 4) that the package does not contain: a `tasks` statement whose block takes each exchange with `next` and whose started tasks run `handle` and `reply`, then `on_stop` once the statement has drained. P1's "code outside every node records its edges too" applies to it: its edge to `handle` lies in a part of that statement, so `conc(handle) ≥ κ(T_drv)`, where `κ(T_drv)` is `τ⁰` of the whole statement: `internal` (the exchange), `ρ` of `next` and `reply`, and `τ⁰` of `handle` over the graph, its parameters included. `τ_conc` at the driver, and at the started expression of its `within`, is `κ(T_drv)`. Its `sfx ⊔ Suf*` is taken as the ancestors' `τ⁰` of `handle` and of `on_stop`, one hand-off site per function, at the section's header. A section whose module has no `handle` counts as `⊤`; it is refused already.
+3. **The `given` line of a `limiter`.** P4 gives `⊤` to a site in no node. The statement a `given` line scopes over is an example's `do` line, which is in no node but is the root of the test's run, as `main` is of a program's (IF6): nothing runs beside it except the parts of the constructs it holds. Its `τ_conc` is `ctx` at the statement, `public` outside every construct, which is the label the preview gave it, so no example that was accepted is refused. Any other site in no node keeps `⊤`.
+4. **Fail closed.** A frame the checker did not record is unplaced and in no node, so its `τ_conc` is `⊤`.
+
+### What changes for programs
+
+- Less strict: a `limiter` installed in a started task, or in a function a part reaches, is accepted when `κ` of the constructs beside it is at most `internal`; `L_srv` of a server whose code after its hand-offs, and whose tasks beside them, work on `public` and `internal` data is `internal`, so a `[serve]` section with `within`, and a `start ... within` in the `tasks` block of a server of the language form, are accepted when their timing is `internal` (`spec/31 §1` rule 5 item 8 and §2 rule 3 items 6 and 7 allow this: "MAY become less strict").
+- Stricter, a correction: a `within` in a `via` function that `handle` of a `[serve]` section reaches is now refused (U4001, `spec/07 §5` rule 7). The preview gave it `public`, since a package with a `[serve]` section and no task construct of its own had no part, although every request's `handle` runs beside the others. The concurrent label there is at least `internal`, so its outcome would reach the policy's result with the other requests' timing. No shipped example or conformance case relied on it.
+
+### Soundness
+
+P4 is the sound bound of the amendment of 2026-10-25 (P5), and the decision applies it; the preview was coarser, never more precise, except at the driver (item 2), where the preview's `concurrent` set missed the implicit statement and the precise rule now counts it. For `L_srv`, IF-S1's argument is unchanged: every step between a hand-off and a later timing site is in the hand-off's suffix (the ancestors' `τ⁰`, item 1), beside the site (`τ_conc`, P4 with item 2), or inside it. For item 3, the code of one example runs alone: no part of a construct outside the `do` line runs beside it.
+
+### Costs
+
+One computation of `κ`, `ctx` and `conc` per package for each of the three rules, O(V + E + F) joins (P2 to P4); `κ(T_drv)` is O(1) lookups over the graph's closed labels. Then O(1) joins per site. `preview_concurrent` and `concurrent_functions`, with their own reach over the call edges, are removed. The scaling tests of the checker stay linear (`limit_scaling`, `conc_scaling`, `via_reach_scaling`, `timing_scaling`).
+
+### Tests
+
+Conformance cases, edition 0.5, refused and accepted pairs: `limiter_task_secret` (U4001) and `limiter_task_internal`; `serve_within_secret` (U4003) and `serve_within_internal`; `server_start_within_secret_task` (U4003, U4002) and `server_start_within_internal`; `serve_via_within` (U4001) and `serve_via_within_on_stop`.

@@ -10,7 +10,7 @@
 //!    handler ([`Checker::timing_value`]).
 //! 2. Once every body is checked, the summaries of the graph give every frame's label bottom up
 //!    ([`Summaries::frames`]), with `τ_conc` from the parts of task constructs that can run
-//!    beside it ([`Concurrency`]); the search over the graph ([`timing`]) runs on a frame's
+//!    beside it ([`Concurrency`]); the search over the graph ([`timing_with`]) runs on a frame's
 //!    rebuilt seed only to name the source of a label that is reported.
 //!
 //! The function of a `[drive]` step (IF7) is a site whose seed is the step's parameters and the
@@ -25,7 +25,7 @@ use super::ty::{CapId, Ty};
 use una_core::Label;
 
 /// What a site's timing can depend on, as its checking recorded it (ADR 0116 IF5 items 1 to
-/// 5): the rest comes from the call graph ([`timing`]).
+/// 5): the rest comes from the call graph ([`timing_with`]).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TimingSeed {
     /// Labels of the site itself, each with the source a message names: the program counter,
@@ -98,15 +98,14 @@ pub(crate) enum HostHandlers {
 }
 
 /// An operation of the host's `Http`, for `L_lim` (ADR 0117 IF4): where it is, the function
-/// whose body holds it, and whether it is unplaced, as a timing seed is ([`TimingSeed`]).
+/// whose body holds it, and its node and innermost construct, as a timing seed records them
+/// ([`TimingSeed`]).
 #[derive(Clone, Debug)]
 pub(crate) struct HttpSite {
     /// The operation.
     pub(crate) span: una_syntax::Span,
     /// The function whose body holds it, or `None` outside a function (a handler's operation).
     pub(crate) function: Option<usize>,
-    /// Whether it lies inside a lambda, a task, a `tasks` block or outside a function.
-    pub(crate) unplaced: bool,
     /// The node of the graph of ADR 0116 P1 whose code holds it, `None` outside every node.
     pub(crate) node: Option<Caller>,
     /// The innermost construct whose part holds it (P3).
@@ -273,18 +272,23 @@ impl TimingFrames {
     }
 
     /// The fields of `frame` itself, with none of its items: its node, its home, its innermost
-    /// construct and whether it is unplaced, which `τ_conc`, the preview's `τ_conc` and the
-    /// `via` rule read. O(1).
+    /// construct and whether it is unplaced, which `τ_conc`, the limiter's `τ_conc` and the
+    /// `via` rule read. O(1). A frame it does not hold is unplaced and in no node, so its
+    /// `τ_conc` is `⊤`, failing closed.
     pub(crate) fn own(&self, frame: TimingFrame) -> TimingSeed {
-        self.tree
-            .get(frame.0)
-            .map_or_else(TimingSeed::default, |node| TimingSeed {
+        self.tree.get(frame.0).map_or_else(
+            || TimingSeed {
+                unplaced: true,
+                ..TimingSeed::default()
+            },
+            |node| TimingSeed {
                 unplaced: node.seed.unplaced,
                 node: node.seed.node,
                 home: node.seed.home,
                 construct: node.seed.construct,
                 ..TimingSeed::default()
-            })
+            },
+        )
     }
 
     /// For every frame, the join of `item` over the items of its subtree other than sources and
@@ -681,7 +685,6 @@ impl Checker<'_, '_, '_> {
         let site = HttpSite {
             span,
             function: self.current,
-            unplaced: self.unplaced(),
             node: self.caller(),
             construct: self.parts.last().copied(),
         };
@@ -695,7 +698,6 @@ impl Checker<'_, '_, '_> {
         let site = HttpSite {
             span,
             function: self.current,
-            unplaced: self.unplaced(),
             node: self.caller(),
             construct: self.parts.last().copied(),
         };
@@ -789,7 +791,7 @@ impl Checker<'_, '_, '_> {
     }
 
     /// The seed of the handler whose operation bodies are being checked, lambdas and tasks
-    /// written in them included, which [`timing`] takes for every handler a site reaches (ADR
+    /// written in them included, which [`timing_with`] takes for every handler a site reaches (ADR
     /// 0116 IF5 item 3, #1436); `None` outside a handler.
     fn handler_seed(&mut self) -> Option<&mut TimingSeed> {
         let handler = self.handler?;
@@ -882,7 +884,7 @@ pub(crate) enum Raiser {
     /// function that makes the request included: how a message names it, its body's label, and
     /// whether it is the function that makes the request.
     Ancestor(String, Label, bool),
-    /// Tasks that can run beside the request (`τ_conc` of the preview, `⊤`).
+    /// Tasks that can run beside the request (`τ_conc` above `internal`).
     Beside,
     /// The requests that cancelled tasks or the losers of a race can leave running (`L_res`,
     /// ADR 0116 P9): how a message names the construct, and its label.
@@ -2380,17 +2382,6 @@ fn foreign_values(
     false
 }
 
-/// Whether the preview's `τ_conc` of a site is `⊤` (ADR 0116 IF6): it lies inside a lambda, a
-/// task or a handler's operation, or in a function that a part of a task construct can reach
-/// (`concurrent`, [`concurrent_functions`]); `public` otherwise.
-pub(crate) fn preview_concurrent(
-    seed: &TimingSeed,
-    function: Option<usize>,
-    concurrent: &BTreeSet<usize>,
-) -> bool {
-    seed.unplaced || function.is_some_and(|f| concurrent.contains(&f))
-}
-
 /// The functions outside what the package's findings hold precisely that its code can reach,
 /// each `⊤` for `L_res`, with the message that names it (#1148, failing closed until #1166):
 /// - a function of a standard module whose body holds a `tasks` statement or a `first of`,
@@ -2467,13 +2458,12 @@ fn outside_constructs(env: &Env<'_>, graph: &Graph) -> Vec<(Label, String)> {
 
 /// `L_res` of the package (ADR 0116 P9), with its graph built and the precise `τ_conc` of its
 /// constructs computed here (`spec/27 §11`): O(V + E log E + F + size of the seeds). `L_srv`
-/// keeps the preview's `τ_conc` (`concurrent`) until slice 6 of the plan on #1087.
+/// takes the same precise `τ_conc` at its hand-off sites (#1804).
 pub(crate) fn residue_of(env: &Env<'_>, findings: &Findings) -> Residue {
     let graph = graph(env, findings);
-    let concurrent = concurrent_functions(findings);
     let concurrency = concurrency(env, findings, &graph);
     let residue = residue(env, findings, &graph, &concurrency);
-    server_label(env, findings, &graph, &concurrent, residue)
+    server_label(env, findings, &graph, &concurrency, residue)
 }
 
 /// `L_res` with `L_srv` joined in (ADR 0123, S4 amendment IF-S1, `spec/31 §1`): in a package
@@ -2487,20 +2477,25 @@ pub(crate) fn residue_of(env: &Env<'_>, findings: &Findings) -> Residue {
 /// joins `τ` of every timing site, as `L_res` does. The hand-off sites are the operations of
 /// `HttpServer` and the `start`s that move reply rights (IF6).
 ///
-/// **The preview's terms.** `sfx(s) ⊔ Suf*(node(s))`, the code that can run after `s`, is
+/// **The terms.** `sfx(s) ⊔ Suf*(node(s))`, the code that can run after `s`, is
 /// over-approximated by `τ⁰` of the bodies of every ancestor of the function that holds `s`, that
-/// function included, the rule of `L_lim` ([`ancestor_labels`]); `τ_conc` is the preview's,
-/// `⊤` for a site in a task, a `tasks` block, a lambda or a handler's operation. Both are sound,
-/// and coarser than the amendment's; they MAY become more precise and MUST NOT become stricter.
-/// `L_srv` is `public` in a package without an operation of `HttpServer`, which starts no serve
-/// thread.
+/// function included, the rule of `L_lim` ([`ancestor_labels`]), a preview over-approximation
+/// that MAY become more precise and MUST NOT become stricter. `τ_conc` is the precise one of
+/// `spec/27 §11` (#1804), as `L_lim` takes it ([`beside_label`]): `conc` of the site's function
+/// joined with `ctx` at it, `⊤` for a site in a lambda or a handler's operation, whose
+/// ancestors are not one function's. The driver of a `serve` section is engine code outside
+/// every node that runs `handle` in the started tasks of its implicit `tasks` statement and
+/// `on_stop` after it (`spec/31 §2` rule 4): what runs after its hand-offs is in the bodies of
+/// `handle` and `on_stop` and of their ancestors, and its `τ_conc` is that statement's `κ`
+/// ([`Concurrency::driver`]); without `handle`, `⊤`. `L_srv` is `public` in a package without
+/// an operation of `HttpServer`, which starts no serve thread.
 ///
 /// **Linear.** One pass of [`ancestor_labels`] over the graph, O(V + E), and O(sites).
 pub(crate) fn server_label(
     env: &Env<'_>,
     findings: &Findings,
     graph: &Graph,
-    concurrent: &BTreeSet<usize>,
+    concurrency: &Concurrency,
     mut residue: Residue,
 ) -> Residue {
     if findings.server_sites.is_empty() && env.serve_driver.is_none() {
@@ -2512,38 +2507,53 @@ pub(crate) fn server_label(
     };
     let mut sites: Vec<HttpSite> = findings.server_sites.clone();
     // ADR 0123 rule 16 and IF-S1: the driver of a `serve` section is a hand-off site, its
-    // `next` inside the `tasks` statement whose started tasks run `handle`, so `τ_conc` at it
-    // is the preview's `⊤`, as for the language form's `next` (rule 15).
+    // `next` inside the `tasks` statement whose started tasks run `handle`, and `on_stop` runs
+    // after it. One site per function it runs, at its span and in no node; without `handle`,
+    // one site with no function, whose ancestors' term is `⊤`, failing closed.
     if let Some(span) = env.serve_driver {
-        sites.push(HttpSite {
+        let driver = |function: Option<usize>| HttpSite {
             span,
-            function: None,
-            unplaced: true,
+            function,
             node: None,
             construct: None,
-        });
+        };
+        match env.serve_handle {
+            Some(handle) => {
+                sites.push(driver(Some(handle)));
+                if let Some(on_stop) = env.serve_on_stop {
+                    sites.push(driver(Some(on_stop)));
+                }
+            }
+            None => sites.push(driver(None)),
+        }
     }
     sites.extend(
         findings
             .server_starts
             .iter()
             .filter(|site| super::server::moves_rights(env, site))
-            .map(|site| HttpSite {
-                span: site.keyword,
-                function: site.function,
-                unplaced: site.unplaced,
-                node: None,
-                construct: None,
+            .map(|site| {
+                let own = findings.frames.own(site.frame);
+                HttpSite {
+                    span: site.keyword,
+                    function: site.function,
+                    node: own.node,
+                    construct: own.construct,
+                }
             }),
     );
     sites.sort_by_key(|site| (site.span.file, site.span.start, site.span.end));
-    let labels = ancestor_labels(
-        env,
-        graph,
-        &preview_beside(env, concurrent),
-        &residue,
-        &sites,
-    );
+    let beside = |site: &HttpSite| {
+        if site.node.is_none() && Some(site.span) == env.serve_driver {
+            // `⊤` for a package whose `Concurrency` has no driver, failing closed.
+            concurrency
+                .driver()
+                .or_else(|| Some(Label::top(&env.categories)))
+        } else {
+            beside_label(env, concurrency, site)
+        }
+    };
+    let labels = ancestor_labels(env, graph, &beside, &residue, &sites);
     let label = internal.join(&labels.label);
     // The site a message names: the first whose label is the highest, else the first.
     let named = labels
@@ -2555,6 +2565,7 @@ pub(crate) fn server_label(
         .map(|(_, site)| site);
     let driver = named.is_some_and(|site| Some(site.span) == env.serve_driver);
     let place = match named
+        .filter(|_| !driver)
         .and_then(|site| site.function)
         .and_then(|id| env.functions.get(id))
     {
@@ -2600,7 +2611,7 @@ pub(crate) fn server_label(
 /// call, and so are the functions that call a value, of what a lambda calls.
 ///
 /// **`τ⁰` of a body** is its parameters' labels joined with `down` of its node: the labels of
-/// everything it reaches, by the one rule of [`timing`]: the operations' `ρ`, the handlers'
+/// everything it reaches, by the one rule of [`timing_with`]: the operations' `ρ`, the handlers'
 /// parameters, a call of a function value, and a prelude function with a function parameter
 /// (`⊤`). `Λ`'s body is `⊤` (IF5 item 4); an operation's is its `ρ`, a capability's `public`.
 ///
@@ -2653,27 +2664,11 @@ pub(crate) fn beside_label(
     }
 }
 
-/// The preview's `τ_conc` of a site of `L_srv` (ADR 0123, S4 amendment IF-S1), which keeps it
-/// until its own card: `⊤` inside a lambda, a task, a `tasks` block or a handler's operation, or
-/// in a function that a part of a task construct can reach; nothing beside it otherwise.
-pub(crate) fn preview_beside<'a>(
-    env: &Env<'_>,
-    concurrent: &'a BTreeSet<usize>,
-) -> impl Fn(&HttpSite) -> Option<Label> + 'a {
-    let top = Label::top(&env.categories);
-    move |site: &HttpSite| {
-        (site.unplaced
-            || site.function.is_none()
-            || site.function.is_some_and(|f| concurrent.contains(&f)))
-        .then(|| top.clone())
-    }
-}
-
 /// [`limit_labels`] over `sites`: the label of each site, the join of `τ⁰` of the bodies of
 /// every ancestor of its function, its function included, of `beside`, its `τ_conc` (`None` when
 /// nothing runs beside it), and of `residue`; and their join. The one rule for `L_lim` (ADR 0117
-/// IF4, the precise `τ_conc`) and for `L_srv` (ADR 0123, S4 amendment IF-S1, the preview's,
-/// [`preview_beside`]), whose sites are the server's hand-off sites.
+/// IF4) and for `L_srv` (ADR 0123, S4 amendment IF-S1, [`server_label`]), whose sites are the
+/// server's hand-off sites, both with the precise `τ_conc`.
 pub(crate) fn ancestor_labels(
     env: &Env<'_>,
     graph: &Graph,
@@ -2865,41 +2860,6 @@ fn callees_of(findings: &Findings) -> BTreeMap<usize, Vec<usize>> {
     callees
 }
 
-/// The functions reachable from `roots` along `callees`, the roots included.
-fn reach(
-    callees: &BTreeMap<usize, Vec<usize>>,
-    roots: impl IntoIterator<Item = usize>,
-) -> BTreeSet<usize> {
-    let mut reached = BTreeSet::new();
-    let mut pending: Vec<usize> = roots.into_iter().collect();
-    while let Some(f) = pending.pop() {
-        if reached.insert(f) {
-            pending.extend(callees.get(&f).into_iter().flatten().copied());
-        }
-    }
-    reached
-}
-
-/// The functions that can run while a part of a task construct runs (ADR 0116 IF6), so beside
-/// a site of another part, or of a function such a part reaches: what the parts call, and,
-/// when the package has a task construct at all, every function that a function value, a
-/// lambda or a handler's operation can run, since a value or a handler made outside a
-/// construct may run inside it. Computed once per package.
-pub(crate) fn concurrent_functions(findings: &Findings) -> BTreeSet<usize> {
-    if findings.task_functions.is_empty() {
-        return BTreeSet::new();
-    }
-    let callees = callees_of(findings);
-    let roots = findings
-        .task_edges
-        .iter()
-        .chain(&findings.lambda_edges)
-        .chain(&findings.handler_edges)
-        .chain(&findings.function_values)
-        .copied();
-    reach(&callees, roots)
-}
-
 /// Whether a value of `ty` may hold a function value: a function type, or one inside a list, a
 /// map, a collection, an `Option`, a `Result` or a kind's fields, at any depth (#1436). A type
 /// parameter, a unification variable and a kind the table does not know count as holding one,
@@ -2942,7 +2902,7 @@ fn handler_param_label(env: &Env<'_>, ty: &Ty) -> Label {
     }
 }
 
-/// What [`timing`] has gathered of a site: the functions it reaches, the prelude functions
+/// What [`timing_with`] has gathered of a site: the functions it reaches, the prelude functions
 /// applied to arguments whose code is not known at the call, the handlers and operations still
 /// to take, and the sources so far, in the order a message names them.
 struct Gather<'f> {
@@ -3091,54 +3051,7 @@ impl Gather<'_> {
     }
 }
 
-/// `τ(e)` of a site whose checking recorded `seed`, in the function `function` (ADR 0116 IF5,
-/// IF6), with the handlers of host capabilities that `host` counts. `concurrent` is
-/// [`concurrent_functions`] of the package.
-///
-/// The preview over-approximations of `spec/26 §2` rule 5 apply, and may only get less strict:
-/// a function value called anywhere the site reaches makes it `⊤`, and so does a call of a
-/// prelude function with a function parameter there, unless every argument of that call that may
-/// hold a function is a lambda written at the call for a parameter of function type, whose
-/// captures and body the seed and the
-/// reached functions already count (#1023); so does concurrent work, where `τ_conc` is `⊤`
-/// rather than the join of the siblings' `τ⁰`.
-///
-/// **Handlers** (ADR 0116 IF5 item 3, #1436). Each handler that can serve an operation the site
-/// reaches counts by its parameters, `⊤` for one whose type may hold a function
-/// ([`holds_function`]), and by what its operation bodies run, their lambdas and tasks
-/// included, taken as the site's own code is: the functions they call, with what those reach,
-/// the operations they perform, the handlers they install, a call of a function value (`⊤`)
-/// and a prelude function applied to an argument whose code is not known (`⊤`).
-///
-/// **Values** (ADR 0116 IF5 item 7, amendment of 2026-11-06, `spec/26 §7` rule 5 item 7,
-/// #1685). The values that the site's own code, each
-/// function reached and each handler taken compute count by `ℓ*` of their types, symbolic labels
-/// dropped: a value a callee labels from literals, as `let k: secret Int = 3000000`, raises `τ`
-/// as the same value passed in does under IF5 item 2. They join after every other source, so a
-/// message names what the site reads or performs first. One label per function, recorded while
-/// its body is checked, so this adds O(F + H) joins to a site.
-///
-/// **Complexity** (review R1 of #1440): each function, handler and operation is taken once per
-/// site, and each lookup is in an ordered map or set, so a site costs
-/// O((F + E + H + O + S) log n), for `F` functions, `E` call edges, `H` handlers, `O`
-/// operations and `S` the size of the seeds of the handlers it reaches; the call edges are
-/// indexed once per site. `tests/handler_timing_scaling.rs` keeps it linear in a chain of
-/// handlers.
-pub(crate) fn timing(
-    env: &Env<'_>,
-    findings: &Findings,
-    seed: &TimingSeed,
-    function: Option<usize>,
-    host: HostHandlers,
-    concurrent: &BTreeSet<usize>,
-) -> Timing {
-    // The preview's `τ_conc` (IF6): `⊤` when a part of a task construct can run beside the site.
-    let beside =
-        preview_concurrent(seed, function, concurrent).then(|| Label::top(&env.categories));
-    timing_with(env, findings, seed, host, beside)
-}
-
-/// [`timing`] with the precise `τ_conc` of the amendment of 2026-10-25 (`spec/27 §11`):
+/// [`timing_with`] with the precise `τ_conc` of the amendment of 2026-10-25 (`spec/27 §11`):
 /// `conc` of the site's node joined with `ctx` at it, `⊤` for a site in no node (P4).
 pub(crate) fn timing_precise(
     env: &Env<'_>,
@@ -3517,8 +3430,38 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
     }
 }
 
-/// [`timing`] with `beside` as `τ_conc`, `None` when no part of a construct can run beside the
-/// site.
+/// `τ(e)` of a site whose checking recorded `seed` (ADR 0116 IF5, IF6), with the handlers of
+/// host capabilities that `host` counts, and `beside` as `τ_conc`: `None` when no part of a
+/// construct can run beside the site. Every caller passes the precise `τ_conc` of `spec/27 §11`
+/// ([`Concurrency`]); the preview's was retired with #1804.
+///
+/// The preview over-approximations of `spec/26 §2` rule 5 apply, and may only get less strict:
+/// a function value called anywhere the site reaches makes it `⊤`, and so does a call of a
+/// prelude function with a function parameter there, unless every argument of that call that may
+/// hold a function is a lambda written at the call for a parameter of function type, whose
+/// captures and body the seed and the reached functions already count (#1023).
+///
+/// **Handlers** (ADR 0116 IF5 item 3, #1436). Each handler that can serve an operation the site
+/// reaches counts by its parameters, `⊤` for one whose type may hold a function
+/// ([`holds_function`]), and by what its operation bodies run, their lambdas and tasks
+/// included, taken as the site's own code is: the functions they call, with what those reach,
+/// the operations they perform, the handlers they install, a call of a function value (`⊤`)
+/// and a prelude function applied to an argument whose code is not known (`⊤`).
+///
+/// **Values** (ADR 0116 IF5 item 7, amendment of 2026-11-06, `spec/26 §7` rule 5 item 7,
+/// #1685). The values that the site's own code, each
+/// function reached and each handler taken compute count by `ℓ*` of their types, symbolic labels
+/// dropped: a value a callee labels from literals, as `let k: secret Int = 3000000`, raises `τ`
+/// as the same value passed in does under IF5 item 2. They join after every other source, so a
+/// message names what the site reads or performs first. One label per function, recorded while
+/// its body is checked, so this adds O(F + H) joins to a site.
+///
+/// **Complexity** (review R1 of #1440): each function, handler and operation is taken once per
+/// site, and each lookup is in an ordered map or set, so a site costs
+/// O((F + E + H + O + S) log n), for `F` functions, `E` call edges, `H` handlers, `O`
+/// operations and `S` the size of the seeds of the handlers it reaches; the call edges are
+/// indexed once per site. `tests/handler_timing_scaling.rs` keeps it linear in a chain of
+/// handlers.
 pub(crate) fn timing_with(
     env: &Env<'_>,
     findings: &Findings,
@@ -3701,6 +3644,9 @@ pub(crate) struct Concurrency {
     lambda: usize,
     /// `⊤`, for a site in no node (P4).
     top: Label,
+    /// `κ` of the implicit `tasks` statement of a `serve` section's driver (`spec/31 §2` rule
+    /// 4), [`driver_kappa`]; `None` in a package without one.
+    driver: Option<Label>,
 }
 
 impl Concurrency {
@@ -3732,6 +3678,27 @@ impl Concurrency {
         } else {
             Some(self.top.clone())
         }
+    }
+
+    /// `τ_conc` at the driver of a `serve` section, which is engine code outside every node:
+    /// its `next` stands in the block of its implicit `tasks` statement, so `ctx` there is that
+    /// statement's `κ` ([`driver_kappa`]). `None` in a package without a `serve` section.
+    pub(crate) fn driver(&self) -> Option<Label> {
+        self.driver.clone()
+    }
+
+    /// `τ_conc` of the statement a `limiter` scopes over (`spec/27 §10` rule 4, §11), whose
+    /// checking recorded `seed` (its own frame's seed, [`TimingFrames::own`]): [`Self::tau_conc`]
+    /// for a statement in the code of a node. A `given` line installs it around an example's
+    /// `do` line, which is in no node but is the root of the test's run, as `main` is the
+    /// root of a program's (ADR 0116 IF6): nothing runs beside it but the parts of the
+    /// constructs it holds, so `τ_conc` there is `ctx` at the statement, `None` outside every
+    /// construct. A site in no node that is not such a root (`unplaced`) keeps `⊤` (P4).
+    pub(crate) fn limiter_conc(&self, seed: &TimingSeed) -> Option<Label> {
+        if seed.node.is_none() && !seed.unplaced {
+            return self.ctx_at(seed.construct);
+        }
+        self.tau_conc(seed)
     }
 
     /// `τ_conc` of a site whose checking recorded `seed` (P4): `conc` of its node joined with
@@ -3772,8 +3739,9 @@ pub(crate) fn concurrency_of(env: &Env<'_>, findings: &Findings) -> Concurrency 
 /// In all O(V + E + F + size of the seeds) joins, each O(k) for `k` categories. The `within` and
 /// `first of` sites take their `τ_conc` from it ([`timing_precise`], slices 3 and 4 of the plan
 /// on #1087), and so do the constructs `L_res` counts ([`residue`]), `for ever within` and the
-/// tick (slice 5), and `L_lim` (#1154, [`limit_labels`]); limiters, `L_srv` and the rule of a
-/// `via`'s timing sites keep the preview's.
+/// tick (slice 5), `L_lim` (#1154, [`limit_labels`]), and, since #1804, the statement a
+/// `limiter` scopes over ([`Concurrency::limiter_conc`]), `L_srv` ([`server_label`]) and the
+/// rule of a `via`'s timing sites.
 pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Concurrency {
     let coarse = coarse_labels(env, graph, &findings.frames);
     // In a build with debug assertions, and for a package with at most [`CROSS_CHECKED`]
@@ -3820,6 +3788,17 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
     }
     let nodes = graph.succ.len();
     let mut seed: Vec<Option<Label>> = vec![None; nodes];
+    // The driver of a `serve` section is code outside every node whose implicit `tasks`
+    // statement starts `handle` in its parts (`spec/31 §2` rule 4): its edge to `handle`, at a
+    // site in that statement, seeds `conc(handle)` with the statement's `κ` (P3, rule 2's
+    // "code outside every node records its edges too"). `on_stop` runs after the statement
+    // has drained, beside nothing of it.
+    let driver = env.serve_driver.map(|_| driver_kappa(env, graph));
+    if let (Some(kappa), Some(handle)) = (&driver, env.serve_handle)
+        && let Some(slot) = seed.get_mut(handle)
+    {
+        *slot = join_some(slot, &Some(kappa.clone()));
+    }
     for edge in &findings.graph_edges {
         una_core::label_counters::pass_step();
         // An id that names no construct counts as `⊤`, failing closed.
@@ -3854,7 +3833,47 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
         handlers: graph.handlers,
         lambda: graph.lambda,
         top,
+        driver,
     }
+}
+
+/// `κ` of the implicit `tasks` statement of a `serve` section's driver (`spec/31 §2` rule 4,
+/// P2): `τ⁰` of the whole statement, whose block takes each exchange with `next` and whose
+/// started tasks run `answer`: `handle` on the exchange's `internal` request, then `reply`. So
+/// it is `internal` (the exchange), joined with `ρ` of `next` and `reply` and `τ⁰` of `handle`
+/// over the graph (its body and everything it reaches, `⊤` for a call of a function value).
+/// A section whose module has no `handle` counts as `⊤`, failing closed; such a package is
+/// refused already. O(1) lookups over the graph's closed labels.
+fn driver_kappa(env: &Env<'_>, graph: &Graph) -> Label {
+    let Some(handle) = env.serve_handle else {
+        return Label::top(&env.categories);
+    };
+    let internal = Label {
+        level: una_syntax::ast::Level::Internal,
+        ..Label::public()
+    };
+    let mut seed = TimingSeed {
+        sources: vec![(internal, "the exchange".to_owned())],
+        callees: BTreeSet::from([handle]),
+        ..TimingSeed::default()
+    };
+    if let Some(server) = env
+        .capabilities
+        .iter()
+        .position(|c| c.module == env.prelude && c.name == super::server::HTTP_SERVER)
+    {
+        seed.ops.insert((server, "next".to_owned()));
+        seed.ops.insert((server, "reply".to_owned()));
+    }
+    let params = env.functions.get(handle).map_or_else(
+        || Label::top(&env.categories),
+        |def| {
+            def.params.iter().fold(Label::public(), |label, param| {
+                label.join(&param.ty.base.deep_label(env.kind_labels.as_ref()))
+            })
+        },
+    );
+    seed_label(env, graph, &seed).0.join(&params)
 }
 
 /// A node of the graph of ADR 0116 P1, as [`TimingGraph`] shows it.

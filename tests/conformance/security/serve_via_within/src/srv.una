@@ -1,0 +1,13 @@
+-- test: the driver of a `serve` section starts `handle` in the parts of its implicit `tasks` statement, so `conc` of `handle` and of what it calls is that statement's `κ`, `internal` (spec/27 §11 rule 4, #1804): a `within` in a `via` function that `handle` reaches has a concurrent label above `public`, and its outcome would reach the policy's result: U4001 at the `within` (spec/07 §5 rule 7)
+-- spec: spec/07 §5
+-- expect: error U4001 at src/release.una:15:18
+module srv
+
+import release (size_of)
+import std.host (Reply, Request)
+
+--- Answers every request with 200, after the policy is called on its body's length.
+pub handle(request: internal Request) -> internal Reply
+=
+  const size = size_of(request.body.len)
+  Reply(status: 200, headers: [], body: "ok")
