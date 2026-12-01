@@ -1772,13 +1772,8 @@ mod tests {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
         };
         let dir = owner_only_fixture("long");
-        // Moves the deep part back to its short path and removes the fixture when the test
-        // ends, also when an assertion fails: a path this long cannot be removed by its name
-        // on macOS (#2454).
-        let mut guard = Removed {
-            dir: dir.clone(),
-            moved: None,
-        };
+        // Removes the fixture when the test ends, also when an assertion fails (#2454).
+        let guard = Removed(dir.clone());
         let d = "d".repeat(200);
         std::fs::create_dir_all(dir.join("pkg/src")).unwrap();
         std::fs::create_dir_all(dir.join(format!("mine/{d}/{d}/{d}"))).unwrap();
@@ -1796,7 +1791,6 @@ mod tests {
         symlink(format!("{d}/{d}/shared/ita.una"), dir.join("t/hop")).unwrap();
         let deep = dir.join(format!("mine/{d}/{d}/{d}/{d}"));
         std::fs::rename(dir.join("t"), &deep).unwrap();
-        guard.moved = Some((deep.clone(), dir.join("t")));
         let ita = dir.join("pkg/ita.una");
         symlink(format!("../mine/{d}/{d}/{d}/{d}/hop"), &ita).unwrap();
         let loose = dir.join("pkg/src/x.una");
@@ -1824,25 +1818,18 @@ mod tests {
         );
     }
 
-    /// Removes the fixture `dir` when dropped, also when a test fails, after moving a part of it
-    /// that was moved to a path too long to name back to its short path (#2454).
-    struct Removed {
-        /// The fixture.
-        dir: PathBuf,
-        /// Where a part of it is now, and the short path it goes back to first.
-        moved: Option<(PathBuf, PathBuf)>,
-    }
+    /// Removes the fixture it holds when dropped, also when a test fails (#2454). The removal
+    /// works relative to open directories, so a tree past the path length, which a tool that
+    /// names whole paths cannot remove, goes too.
+    struct Removed(PathBuf);
 
     impl Drop for Removed {
         fn drop(&mut self) {
-            if let Some((deep, short)) = self.moved.take() {
-                let _ = std::fs::rename(deep, short);
-            }
-            let _ = std::fs::remove_dir_all(&self.dir);
+            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
-    /// The guard of #2454 restores and removes a fixture whose deep part is still moved when its
+    /// The guard of #2454 removes a fixture whose deep part lies past the path length when its
     /// test panics: the panic of a failed assertion, caught here, leaves nothing behind.
     #[cfg(unix)]
     #[test]
@@ -1851,18 +1838,12 @@ mod tests {
         let d = "d".repeat(200);
         let deep = dir.join(format!("{d}/{d}/{d}/{d}"));
         let caught = std::panic::catch_unwind(|| {
-            let mut guard = Removed {
-                dir: dir.clone(),
-                moved: None,
-            };
+            let _guard = Removed(dir.clone());
             std::fs::create_dir_all(dir.join(format!("{d}/{d}/{d}"))).unwrap();
             std::fs::create_dir_all(dir.join(format!("t/{d}/{d}"))).unwrap();
             std::fs::rename(dir.join("t"), &deep).unwrap();
-            guard.moved = Some((deep.clone(), dir.join("t")));
-            assert!(
-                guard.moved.is_none(),
-                "an assertion that fails, as this test intends"
-            );
+            assert!(deep.join(&d).join(&d).exists());
+            panic!("an assertion that fails, as this test intends");
         });
         assert!(caught.is_err());
         assert!(!dir.exists(), "the fixture {} was left", dir.display());
@@ -1883,27 +1864,24 @@ mod tests {
     /// A package whose directories and manifest another user owns gives its edition (#2427,
     /// #2429): the search reads no owner, so a checkout mounted in a container under another
     /// uid keeps its edition. Only a privileged user can give a file to another user, so the
-    /// package is made and handed to uid 65534 (`nobody`) when the test runs as root, and the
-    /// case is then real: an owner check of the directories or of the manifest, such as the
-    /// rule of #2416 that trusted only this user and root, fails it. As an ordinary user no
-    /// such package can be made, and the test says so on stderr and checks nothing:
-    /// [`the_search_looks_into_a_directory_of_another_user`] is the case such a user can make.
+    /// package is made and handed to uid 65534 (`nobody`), and an owner check of the
+    /// directories or of the manifest, such as the rule of #2416 that trusted only this user
+    /// and root, fails it. It needs root, so it is ignored and runs only with `--ignored` as
+    /// root; run so as another user, it fails, never passes with nothing checked. No leg runs
+    /// it today: as an ordinary user, the macOS test
+    /// `on_macos_the_search_trusts_a_directory_and_a_manifest_of_another_user` is the case.
     #[cfg(unix)]
     #[test]
+    #[ignore = "needs root: run with --ignored as root"]
     fn as_root_a_package_of_another_user_gives_its_edition() {
         use std::os::unix::fs::MetadataExt;
         let dir = owner_only_fixture("other-user");
-        let _guard = Removed {
-            dir: dir.clone(),
-            moved: None,
-        };
-        if own_uid(&dir) != 0 {
-            eprintln!(
-                "not run: only root can make a package that another user owns; see \
-                 the_search_looks_into_a_directory_of_another_user"
-            );
-            return;
-        }
+        let _guard = Removed(dir.clone());
+        assert_eq!(
+            own_uid(&dir),
+            0,
+            "only root can make a package that another user owns: run this test as root"
+        );
         let pkg = dir.join("pkg");
         std::fs::create_dir_all(pkg.join("src")).unwrap();
         manifest_at(
@@ -1921,81 +1899,66 @@ mod tests {
                 at.display()
             );
         }
+        assert_eq!(entry(&pkg.join("ita.una")), Ok(Entry::Present));
         assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
     }
 
-    /// A readable file in a directory that a user other than this one and root owns, and that
-    /// neither its group nor all users can write, with every directory above it so too: macOS's
-    /// `/private/var/at` (daemon) holds one. `None` when the machine has none.
-    #[cfg(unix)]
-    fn a_file_of_another_user(me: u32) -> Option<(PathBuf, PathBuf)> {
-        use std::os::unix::fs::MetadataExt;
-        let roots = ["/private/var", "/var", "/usr", "/opt", "/Library", "/etc"];
-        let mut dirs: Vec<PathBuf> = Vec::new();
-        for root in roots {
-            dirs.push(PathBuf::from(root));
-            let Ok(entries) = std::fs::read_dir(root) else {
-                continue;
-            };
-            let mut below: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-            below.sort();
-            dirs.extend(below);
-        }
-        for dir in dirs {
-            let Ok(dir) = std::fs::canonicalize(&dir) else {
-                continue;
-            };
-            let Ok(meta) = std::fs::symlink_metadata(&dir) else {
-                continue;
-            };
-            if !meta.is_dir() || meta.uid() == me || meta.uid() == 0 {
-                continue;
-            }
-            // By the mode alone, never by `searched`, which this file's test is a check of.
-            let all_searched = dir
-                .ancestors()
-                .all(|at| std::fs::symlink_metadata(at).is_ok_and(|meta| meta.mode() & 0o022 == 0));
-            if !all_searched {
-                continue;
-            }
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut files: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-            files.sort();
-            let readable = files.into_iter().find(|file| {
-                std::fs::symlink_metadata(file).is_ok_and(|meta| meta.is_file())
-                    && std::fs::File::open(file).is_ok()
-            });
-            if let Some(file) = readable {
-                return Some((dir, file));
-            }
-        }
-        None
-    }
+    /// The fixture of another user that macOS ships: `/private/var/db/locationd/clients.plist`,
+    /// a regular file of mode 0644 in a directory of mode 0755, both owned by `_locationd`
+    /// (205), below directories of root that neither group nor others can write. Checked by
+    /// mode and owner alone, never by [`searched`] or [`entry`], which the test checks; a
+    /// macOS that no longer has it fails the test, which then needs another fixture.
+    #[cfg(target_os = "macos")]
+    const MACOS_FILE_OF_ANOTHER_USER: &str = "/private/var/db/locationd/clients.plist";
 
-    /// The search looks into a directory that another user owns (#2427, #2429): for a real
-    /// file of the system in a directory of another user, such as macOS's
-    /// `/private/var/at/cron.deny` (daemon), the search looks for a manifest in that directory
-    /// and in every one above it, up to the root, and finds none. An owner check of the
-    /// directories searched, such as the rule of #2416 that trusted only this user and root,
-    /// stops at the first and fails it. No manifest can be put there without privilege, so the
-    /// edition of a manifest of another user is [`as_root_a_package_of_another_user_gives_its_
-    /// edition`]'s case; on a machine with no such directory, this test says so on stderr and
-    /// checks nothing.
-    #[cfg(unix)]
+    /// The search trusts a directory and a manifest of another user (#2427, #2429), on a real
+    /// file of the system that another user owns, in a directory that user owns
+    /// ([`MACOS_FILE_OF_ANOTHER_USER`]):
+    /// - taken as a manifest, the file is [`Entry::Present`], so an owner check of a manifest,
+    ///   in [`listed_entry`] or [`resolves_in_trust`], fails the test;
+    /// - taken as a loose file, the search looks for a manifest in its directory and in every
+    ///   one above it, up to the root, and finds none, so an owner check of the directories
+    ///   searched stops at the first and fails it.
+    ///
+    /// No manifest can be put there without privilege, so the edition read from a manifest of
+    /// another user is [`as_root_a_package_of_another_user_gives_its_edition`]'s case. macOS
+    /// only, where the fixture is part of the system: the macOS legs run it; no Linux image the
+    /// legs use is known to hold a file and a directory of another non-root user, so the Linux
+    /// legs do not build it.
+    #[cfg(target_os = "macos")]
     #[test]
-    fn the_search_looks_into_a_directory_of_another_user() {
+    fn on_macos_the_search_trusts_a_directory_and_a_manifest_of_another_user() {
+        use std::os::unix::fs::MetadataExt;
         let dir = owner_only_fixture("other-dir");
-        let _guard = Removed {
-            dir: dir.clone(),
-            moved: None,
-        };
+        let _guard = Removed(dir.clone());
         let me = own_uid(&dir);
-        let Some((theirs, file)) = a_file_of_another_user(me) else {
-            eprintln!("not run: this machine has no readable file in a directory of another user");
-            return;
-        };
+        let file = PathBuf::from(MACOS_FILE_OF_ANOTHER_USER);
+        let theirs = file.parent().unwrap().to_path_buf();
+        let file_meta = std::fs::symlink_metadata(&file).unwrap();
+        let dir_meta = std::fs::symlink_metadata(&theirs).unwrap();
+        for (at, meta) in [(&file, &file_meta), (&theirs, &dir_meta)] {
+            assert!(
+                meta.uid() != me && meta.uid() != 0 && meta.mode() & 0o022 == 0,
+                "the fixture {} (uid {}, mode {:o}) is no longer another user's, writable by its \
+                 owner only: pick another",
+                at.display(),
+                meta.uid(),
+                meta.mode() & 0o7777
+            );
+        }
+        assert!(file_meta.is_file() && dir_meta.is_dir());
+        for at in theirs.ancestors().skip(1) {
+            let meta = std::fs::symlink_metadata(at).unwrap();
+            assert_eq!(
+                meta.mode() & 0o022,
+                0,
+                "{} can be written by others",
+                at.display()
+            );
+        }
+        // The file, taken as a manifest, is trusted whoever owns it.
+        assert_eq!(entry(&file), Ok(Entry::Present));
+        // The directory, and every one above it, is searched.
         let _unhooked = Unhooked;
         let searched_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let record = std::rc::Rc::clone(&searched_dirs);
