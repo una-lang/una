@@ -1,4 +1,4 @@
--- test: `mod` on a dividend proven non-negative, which native code computes as an unsigned remainder (RB-7 of ADR 0106, #1983), gives the Euclidean remainder of both engines at the edges of the tagged range, by a variable divisor of either sign, by a literal divisor of either sign and on `U32`, with variable dividends at the edges by literal divisors at the edges, so that native code runs the multiplication by each reciprocal; its twins with a dividend that may be negative keep the signed path
+-- test: `mod` on a dividend proven non-negative, which native code computes as an unsigned remainder (RB-7 of ADR 0106, #1983), gives the Euclidean remainder of both engines at the edges of the tagged range, by a variable divisor of either sign, by a positive literal divisor and on `U32`, with variable dividends at the edges by literal divisors at the edges, so that native code runs the multiplication by each positive literal's reciprocal (a negative literal is lowered as a negation and keeps the runtime's `mod`, which these lines compare as well); its twins with a dividend that may be negative keep the signed path
 -- spec: spec/11 §4
 -- grant: console
 -- expect: run-output "natural 0 1 0 4611686018427387903 4611686018427387902 0 0"
@@ -34,7 +34,8 @@ natural(x: Natural, y: Word) -> Int
 =
   x mod y
 
--- A literal divisor of each sign.
+-- A positive literal divisor, and a negative one, which is lowered as the negation of a literal
+-- and so keeps the runtime's `mod` in native code.
 prime(x: Natural) -> Int = x mod 1000000007
 
 seven(x: Natural) -> Int = x mod -7
@@ -46,7 +47,7 @@ narrow(x: U32, y: U32) -> U32
   if x.to_int() mod y.to_int() in 0..4294967295 then x mod y else 0
 
 -- A variable dividend by each literal divisor at the edges: in native code, a multiplication by
--- the divisor's reciprocal.
+-- the reciprocal of each positive literal; each negative one keeps the runtime's `mod`.
 edges(x: Natural) -> Text = "edge {x}: {x mod 1} {x mod -1} {x mod 2} {x mod 3} {x mod -7} {x mod 4611686018427387903} {x mod 4611686018427387902} {x mod -4611686018427387904} {x mod -4611686018427387903} {x mod 2305843009213693952} {x mod 1000000007}"
 
 edges32(x: U32) -> Text = "edge32 {x}: {x mod 4294967295} {x mod 65537} {x mod 1}"

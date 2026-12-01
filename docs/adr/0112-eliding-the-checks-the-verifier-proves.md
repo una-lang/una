@@ -323,7 +323,7 @@ A `mod` outside `exact` code whose two operands are each F1 or `machine_width` (
 3. `r = x urem m`, the unsigned remainder, and the result word `(r << 1) | 1`;
 4. for a fixed-width result, the range test of #2482, unchanged.
 
-"Proven non-negative" means: an integer literal at least 0, or a variable whose type's `proven_range` (facts F2 to F4, as `range.rs` reads them) has a least value of 0 or more. A literal divisor 0 keeps the runtime's path, behind the zero-divisor test that always faults there. Every other `mod` keeps the runtime's path.
+"Proven non-negative" means: an integer literal at least 0, or a variable whose type's `proven_range` (facts F2 to F4, as `range.rs` reads them) has a least value of 0 or more. A literal divisor 0 keeps the runtime's path, behind the zero-divisor test that always faults there. A negative literal divisor, such as `-7`, is currently lowered as the negation of a literal into an `Int` with no proven range, so it is not a literal operand here and keeps the runtime's path. Every other `mod` keeps the runtime's path.
 
 For a dividend `x >= 0` and a divisor `y != 0`, the Euclidean remainder of `spec/11 §4` lies in `[0, |y|)` and equals the remainder of `x` by `|y|`, which the unsigned remainder computes. So for a correct fact the result is the interpreter's.
 
@@ -347,7 +347,7 @@ The trusted base of these sites is the one reading 3 of the amendment of 2026-11
 
 - Unit tests of `crates/una-codegen/src/lower.rs`: the form, folded by Cranelift's own mid-end at opt level `speed`, gives the tagged Euclidean remainder for non-negative dividends and divisors of both signs at the edges of the tagged range, with a variable and with a literal divisor; for every pair of probe words (negative dividends, handles, the word 0, the extreme words) it gives an odd word whose value lies in `[0, m)`; a literal divisor leaves no `urem` and no call after the mid-end; and the selection takes only proven non-negative dividends.
 - `tests/conformance/runtime/unsigned_remainder_run`: the outputs at the edges, in both engines through the differential run of `native.rs`, with twins whose dividend may be negative.
-- `crates/una-cli/tests/native_faults.rs`: the zero-divisor test stays on this path in both engines, and a wrong sign fact (a stand-in solver that proves everything) costs a wrong value in `[0, |y|)` in the executable, with exit code 0: the values of the unsigned form (`(2^64 - 7) mod 3` is 0), which also shows that the executable takes it at a variable divisor of each sign and at a literal one.
+- `crates/una-cli/tests/native_faults.rs`: the zero-divisor test stays on this path in both engines, and a wrong sign fact (a stand-in solver that proves everything) costs a wrong value in `[0, |y|)` in the executable, with exit code 0: the values of the unsigned form (`(2^64 - 7) mod 3` is 0), which also shows that the executable takes it at a variable divisor of each sign and at a positive literal one.
 
 ### Complexity
 
