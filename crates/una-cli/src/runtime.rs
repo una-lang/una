@@ -2090,4 +2090,36 @@ mod tests {
             &int(public(), &[])
         ));
     }
+
+    #[test]
+    fn a_refined_host_kind_is_not_the_shape_of_handle() {
+        // `spec/31 §7` rule 2, issue #1794: the run-time shape check of `serve`, reached
+        // directly, since a refined `Request` or `Reply` is U7008 in `una check` before any run.
+        let internal = crate::build::internal_label();
+        let request = |refinements: Vec<una_core::Refinement>| Type::Base {
+            base: Base::Named {
+                module: "prelude".to_owned(),
+                name: "Request".to_owned(),
+                args: Vec::new(),
+            },
+            refinements,
+            label: internal.clone(),
+        };
+        assert!(is_host_kind(&request(Vec::new()), "Request", &internal));
+        let refined = request(vec![una_core::Refinement {
+            name: "Full".to_owned(),
+            clause: una_core::Clause {
+                term: una_core::Term::Bool(true),
+                text: "true".to_owned(),
+                span: None,
+            },
+        }]);
+        assert!(!is_host_kind(&refined, "Request", &internal));
+        assert!(!is_host_kind(&request(Vec::new()), "Reply", &internal));
+        assert!(!is_host_kind(
+            &request(Vec::new()),
+            "Request",
+            &una_core::Label::public()
+        ));
+    }
 }

@@ -1,0 +1,17 @@
+-- test: a `requires true` on `init` is still a `requires`: the shape of the host's functions is exact, so any `requires` clause is U7008 at the `drive` section's module, whatever its condition (spec/26 §2)
+-- spec: spec/26 §2
+-- expect: error U7008 at ita.una:6:10
+module counter
+
+import std.drive (Tick)
+
+--- Starts the count.
+pub init() -> Int
+  requires true
+=
+  0
+
+--- Counts each tick.
+pub step(edit count: Int, input: Tick) -> Unit
+=
+  count = count + 1

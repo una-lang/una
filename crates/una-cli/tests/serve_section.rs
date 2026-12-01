@@ -286,6 +286,62 @@ fn a_requires_on_handle_is_refused() {
     assert!(stderr(&check).contains("U7008"), "{}", stderr(&check));
 }
 
+/// Issue #1794, `spec/31 §7` rule 2: a precondition of `handle`, a `requires` or a refined
+/// `Request` written there, through a refined kind or an alias of one, is U7008 in `una check`,
+/// and `una run` and `una build` refuse it the same way before anything serves or is written:
+/// neither engine ever runs a `handle` whose precondition nothing proves.
+#[test]
+fn a_precondition_of_handle_is_refused_by_both_engines() {
+    let requires = HEALTH.replace(
+        "pub handle(request: internal Request) -> internal Reply\n=\n",
+        "pub handle(request: internal Request) -> internal Reply\n  requires true\n=\n",
+    );
+    let alias = HEALTH
+        .replace(
+            "pub handle(request: internal Request)",
+            "pub handle(request: internal Filled)",
+        )
+        .replace(
+            "--- Answers",
+            "--- A request with a body.\nkind Full = Request where it.body != \"\"\n\n--- Another name of it.\nkind Filled = Full\n\n--- Answers",
+        );
+    let refined_reply = HEALTH
+        .replace("-> internal Reply\n", "-> internal Success\n")
+        .replace(
+            "--- Answers",
+            "--- A reply that succeeds.\nkind Success = Reply where it.status == 200\n\n--- Answers",
+        )
+        .replace("Reply(status: 404", "Reply(status: 200");
+    for (name, source) in [
+        ("precondition-requires", requires),
+        ("precondition-alias", alias),
+        ("precondition-reply", refined_reply),
+    ] {
+        let dir = package(name, LOOPBACK, &source);
+        for args in [&["check", "."][..], &["run", "."]] {
+            let output = una(&dir, args);
+            assert_eq!(output.status.code(), Some(1), "{name} {args:?}: {output:?}");
+            assert!(
+                stderr(&output).contains("U7008") && !stderr(&output).contains("serving on"),
+                "{name} {args:?}: {}",
+                stderr(&output)
+            );
+        }
+        let built = plain_build(&dir);
+        assert_eq!(built.status.code(), Some(1), "{name}: {}", stderr(&built));
+        assert!(
+            stderr(&built).contains("U7008"),
+            "{name}: {}",
+            stderr(&built)
+        );
+        assert!(
+            !dir.join("app").exists(),
+            "{name}: no executable is written"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn una_run_serves_and_so_does_the_executable_una_build_makes() {
     // `spec/31 §1` rule 10, §7 rule 5: `una run` runs the driver, which answers `GET /health`

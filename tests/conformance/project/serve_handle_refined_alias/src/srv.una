@@ -1,0 +1,15 @@
+-- test: an alias of a refined kind of `Request` carries its refinement, so the parameter of `handle` through the alias is U7008 at the `serve` section's module, as the refined kind written there is (spec/31 §7 rule 2)
+-- spec: spec/31 §7
+-- expect: error U7008 at ita.una:10:10
+module srv
+
+import std.host (Reply, Request)
+
+--- A request with a body.
+kind Full = Request where it.body != ""
+
+--- Another name of a request with a body.
+kind Filled = Full
+
+--- Answers every request with 200.
+pub handle(request: internal Filled) -> internal Reply = Reply(status: 200, headers: [], body: "ok")

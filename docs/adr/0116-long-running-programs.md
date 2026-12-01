@@ -1631,3 +1631,29 @@ Computing `L_clk` is the ancestors' pass of `L_lim`: O(F + H + C + O + E) label 
 ### Diagnostics
 
 No code is added: a reading above a sink's label is the U4001, U4002 or U4003 of the flow. A message that names the reading and the ancestor whose body raised its label, as `spec/13` names an operation's answer, is a later slice (#1850).
+
+## Amendment (2026-12-01, Accepted): the host-called functions of [drive] take no precondition
+
+- Status: Accepted by the Owner on 2026-12-01, option (a): the rule is recorded as stated below (proposed the same day). It records a rule that `spec/26 §2` rule 2 ("No preconditions") already states and the checker already applies (issues #1588 and #1641); it changes no behavior. The accepted text of this record above this amendment is unchanged; this amendment governs where the two differ.
+- Issue: #1794. Related: the matching amendment of ADR 0123 of the same date, for `[serve]`.
+
+### Why
+
+Rule 2 gives the shapes of the three functions of the `[drive]` module, `pub init() -> S`, `pub step(edit state: S, input: Tick) -> Unit` and `pub on_stop(state: S) -> Unit`, but does not say whether they may carry a precondition. The host calls `init` once, `step` for every tick and `on_stop` at the stop, and no call of the host establishes a fact about its arguments. A `requires` on one of them, or a refinement on the type of one of their parameters, would therefore be a fact the verifier assumes in the body and nothing proves: a `step` whose input is `kind Calm = Tick where it.missed == 0` could prove anything that follows from `missed == 0`, on a run where ticks are missed. The same holds for the state `S`, which the host hands from `init` to `step` and `on_stop` by its type alone.
+
+### Decision
+
+1. `init`, `step` and `on_stop` of the `[drive]` module MUST NOT declare `requires`, whatever its condition: `requires true` is refused too, so that the shapes stay exact.
+2. The types of their parameters and of their results MUST carry no refinement at any depth: at the top, in a type argument (of `Option`, `List`, `Map`, a dense value, a collection or a generic kind), in a measured magnitude, and in a parameter, the result or the failure kind of a function type, whether written there or carried by a refined kind or an alias of one. A refined result of `init` is refused as well, although the body of `init` would prove it, so that the three shapes stay exact.
+3. Each is U7008 at the section's `module`, with the clause or the type as the related span, in `una check` (`spec/26 §2` rule 2). `una run` and `una build` run the checks first, so neither engine starts `init` of such a package; as defense in depth their run-time shape check compares the refinements of `S` too and refuses a difference as the usage error of the shapes, exit code 2.
+4. An `ensures` is allowed on each of the three: it is a fact the body proves, and states what a refined result of `init` would have.
+5. The fields of a kind are not looked into: a kind `S` with a refined field is accepted, since each construction of the kind proves the field's refinement.
+6. Labels are not refinements: `input` keeps the label of rule 5, and a state labeled differently at a hand-off is the U4001 of the flow (`spec/26 §2` rule 2, "Labels"), not U7008.
+
+### Soundness and cost
+
+Without the rule the verifier would assume, at the entry of a host-called function, a fact that no obligation proves, and every proof in its body that rests on it would be unsound. The check is syntactic over the declared types and clauses of three functions: O(size of their signatures), O(1) per package in practice, with nothing at run time.
+
+### Tests
+
+The conformance cases `drive_init_requires`, `drive_init_requires_true`, `drive_step_requires`, `drive_on_stop_requires`, `drive_step_refined_input`, `drive_state_refined`, `drive_state_refined_kind_argument`, `drive_state_refined_list`, `drive_state_refined_option` and `drive_on_stop_refined_argument` (all U7008), `drive_init_ensures` (accepted, with an `ensures` and a kind with a refined field as `S`), and `crates/una-cli/tests/drive.rs` (`una run` and `una build` refuse each before anything runs).
