@@ -10,7 +10,10 @@
 # (`-static-libstdc++ -static-libgcc`): one with `-l stdc++`, which the driver flag does not make
 # static, must fail as `una` with `needed libstdc++.so.6`, and one with `-l static:-bundle=stdc++`,
 # the directive of crates/una-z3/build.rs, must pass, with no NEEDED entry for the C++ runtime
-# (#1956). The real artifacts are never changed.
+# (#1956). On Linux a stand-in `libmvec.so.1` (a `cdylib` with that SONAME), which the
+# `linux trace-referrer` entry of scripts/load-commands-una.txt names for the link trace of
+# scripts/no-libm.sh, must still fail as `una` with `needed libmvec.so.1`: that kind never
+# allows a load (review 3 of #2552). The real artifacts are never changed.
 #
 # Usage: scripts/load-commands-test.sh
 set -eu
@@ -67,6 +70,20 @@ else
         echo "error: the canary linked with -l static:-bundle=stdc++ still needs libstdc++" >&2
         exit 1
     fi
+    sed 's/#.*//' "$root/scripts/load-commands-una.txt" \
+        | awk '$1 == "linux" && $2 == "trace-referrer" && $3 == "libmvec.so.1" { found = 1 } END { exit !found }' || {
+        echo "error: scripts/load-commands-una.txt has no linux trace-referrer entry for libmvec.so.1" >&2
+        exit 1
+    }
+    mkdir "$work/mvec"
+    printf '#[no_mangle]\npub extern "C" fn una_mvec(x: u32) -> u32 {\n    x + 2\n}\n' > "$work/mvec.rs"
+    compile --crate-type cdylib -C link-arg=-Wl,-soname,libmvec.so.1 -o "$work/mvec/libmvec.so" "$work/mvec.rs"
+    printf 'extern "C" {\n    fn una_mvec(x: u32) -> u32;\n}\nfn main() {\n    println!("{}", unsafe { una_mvec(std::hint::black_box(1)) });\n}\n' > "$work/mvecuse.rs"
+    compile -o "$work/mvecuse" -L "$work/mvec" -l dylib=mvec "$work/mvecuse.rs"
+    readelf -d "$work/mvecuse" | grep -q 'NEEDED.*\[libmvec\.so\.1\]' || {
+        echo "error: the canary linked with the stand-in libmvec has no NEEDED entry for libmvec.so.1" >&2
+        exit 1
+    }
 fi
 
 # A directory holding the executable $1 alone.
@@ -119,7 +136,8 @@ if [ "$os" = macos ]; then
 else
     reject una-cxx-dynamic "cxx-dylib: not allowed: needed libstdc++.so.6" "$work/cxx-dylib" "$(dir_of clean)"
     pass una-cxx-static "$work/cxx-static" "$(dir_of clean)"
-    count=3
+    reject una-trace-referrer "mvecuse: not allowed: needed libmvec.so.1" "$work/mvecuse" "$(dir_of clean)"
+    count=4
 fi
 
 if [ "$status" -ne 0 ]; then
