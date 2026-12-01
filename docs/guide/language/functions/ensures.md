@@ -205,7 +205,7 @@ Further rules:
 
 ## Edition
 
-`ensures` is the same in editions `0.1` and `0.2`. Edition `0.2` adds `edit` parameters, and `old(x)` with them. Editions `0.3` and `0.4` keep the rules of edition `0.2` (`spec/13 §7`).
+`ensures` is the same in editions `0.1` and `0.2`. Edition `0.2` adds `edit` parameters, and `old(x)` with them. Editions `0.3` and `0.4` keep the rules of edition `0.2`.
 
 ## Normative source
 

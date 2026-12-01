@@ -145,7 +145,7 @@ Further rules:
 
 ## Edition
 
-The five host capabilities of v0.1 are in every edition. Edition `0.2` adds `Http`, with its grants `http:<origin>` and `http:<origin>:<methods>`. Edition `0.4`, a preview, adds `HttpServer`, imported from `std.host` and granted by a `serve:` grant (`spec/31 §1`, `spec/31 §2`), lets an `http` grant carry limits, and moves a package's grants to `ita.una`.
+The five host capabilities of v0.1 are in every edition. Edition `0.2` adds `Http`, with its grants `http:<origin>` and `http:<origin>:<methods>`. Edition `0.4`, a preview, adds `HttpServer`, imported from `std.host` and granted by a `serve:` grant, lets an `http` grant carry limits, and moves a package's grants to `ita.una`.
 
 ## Normative source
 

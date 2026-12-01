@@ -248,7 +248,7 @@ Run with `--deadline 1 --stop-grace 1`, it prints `cleaning up` and then, in bot
 
 Sending SIGINT twice gives the same error, ending "at a second host stop request". A third request ends the process with SIGTERM even when it is stuck in an operation that cannot be interrupted.
 
-**Only programs that can run forever take signals this way.** A run installs its handlers of SIGINT and SIGTERM only when its `main` says `diverges` or the host runs its loop (the `drive` section of `spec/26 §2`). Every other run keeps the default actions, so a signal ends it at once, as before.
+**Only programs that can run forever take signals this way.** A run installs its handlers of SIGINT and SIGTERM only when its `main` says `diverges` or the host runs its loop (the `drive` section). Every other run keeps the default actions, so a signal ends it at once, as before.
 
 **The iteration budget is not a request.** `--stop-after-iterations <n>`, and a test's `stop after N`, give each loop instance (each entry into a `for ever`) its own budget of `n` iterations, counted from 0. Reaching it ends that loop alone: it interrupts no operation, reaches no other loop and starts no grace period. Two loops in a row each run `n` iterations. This keeps the number of iterations one loop ran, maybe under a `secret` branch, from changing where another loop stops.
 
@@ -415,7 +415,7 @@ Written `within 100 * millisecond`, with `import std.time (millisecond)`, it che
 
 **Termination and correctness.** A `for ever` body must end each iteration: its other loops are bounded or are `for until` loops the verifier proves, and recursion is bounded by `--max-depth`. A function that says `diverges` keeps its `ensures`: the fact holds whenever it returns, and nothing is claimed when it does not.
 
-**When to use which.** Use a `for` over a list or a range when the number of iterations is known, with `stop` and `skip` to leave early. Use `for until` when the loop ends on a condition you can measure. Use `for ever` with `diverges` only for a program, or a part of one, that should run until it is stopped: a server, a worker, a poller. Use the [`drive` section](../../../spec/26-long-running-programs.md#2-the-host-driven-step) instead when the loop runs on a fixed tick, such as a game.
+**When to use which.** Use a `for` over a list or a range when the number of iterations is known, with `stop` and `skip` to leave early. Use `for until` when the loop ends on a condition you can measure. Use `for ever` with `diverges` only for a program, or a part of one, that should run until it is stopped: a server, a worker, a poller. Use the [`drive` section](../../driven-programs.md) instead when the loop runs on a fixed tick, such as a game.
 
 ## Diagnostics
 

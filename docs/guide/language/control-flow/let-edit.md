@@ -142,7 +142,7 @@ example "local rollback preserves an already performed effect"
   expect performed @store.write
 ```
 
-Only the caller's `edit` arguments are restored (`spec/17 §7` rules 1 and 2). An operation performed before the failure stays performed, and the trace records it; Una rolls back nothing in an external system. Undoing it takes another operation, which can fail in turn.
+Only the caller's `edit` arguments are restored. An operation performed before the failure stays performed, and the trace records it; Una rolls back nothing in an external system. Undoing it takes another operation, which can fail in turn.
 
 ## Edge cases
 

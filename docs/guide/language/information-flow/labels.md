@@ -174,7 +174,7 @@ Further rules:
 
 ## Edition
 
-Labels are the same in editions `0.1` and `0.2`, except at calls of generic functions: edition `0.2` raises only the positions of the result that can carry each type argument's labels, and edition `0.1` raises every position. Editions `0.3`, `0.4` and `0.5` keep the rules of edition `0.2` and add rules of their own, among them: from edition `0.3`, the answer of an operation carries the label that its header's `gives` names, and a boundary module never releases (`spec/13 §7`); from edition `0.4`, deadlines and races have timing labels, and a deadline or race outcome reaches the result of a `via` function only when its concurrent label is `public`.
+Labels are the same in editions `0.1` and `0.2`, except at calls of generic functions: edition `0.2` raises only the positions of the result that can carry each type argument's labels, and edition `0.1` raises every position. Editions `0.3`, `0.4` and `0.5` keep the rules of edition `0.2` and add rules of their own, among them: from edition `0.3`, the answer of an operation carries the label that its header's `gives` names, and a boundary module never releases; from edition `0.4`, deadlines and races have timing labels, and a deadline or race outcome reaches the result of a `via` function only when its concurrent label is `public`.
 
 ## Normative source
 

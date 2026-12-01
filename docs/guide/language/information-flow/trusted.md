@@ -142,7 +142,7 @@ Read the report fields separately:
 - `tcb` lists the trusted modules with their line counts, the host capabilities, the solver and the proof cache with its key. Line counts locate the code to review; they do not say whether a policy's purpose is appropriate.
 - `out_of_model` lists the channels outside the information-flow guarantee, such as timing, termination and divergence, resource consumption, hard links, and external systems beyond their declared signatures.
 
-A review of the report still compares each policy's purpose and owner with the requirement, and reads the assumptions and the excluded channels. These fields are defined in `spec/13 §6`; the information-flow scope is in `spec/07 §1`.
+A review of the report still compares each policy's purpose and owner with the requirement, and reads the assumptions and the excluded channels.
 
 ## Diagnostics
 
@@ -157,5 +157,6 @@ Trusted modules are the same in editions `0.1` and `0.2`. From edition `0.3`, a 
 
 - `spec/07 §6`: trusted modules, and from edition `0.3`, boundary modules that are never trusted; `spec/07 §5`: policies.
 - `spec/02 §1`: the module header.
-- `spec/13 §6`: the build report and its `tcb`; `spec/13 §7`: `[trusted] modules`.
+- `spec/13 §6`: the build report, its `tcb` and the fields a review reads; `spec/13 §7`: `[trusted] modules`.
+- `spec/07 §1`: the scope of information flow.
 - Decision record: ADR 0093, for boundaries.

@@ -186,7 +186,7 @@ Further rules:
 
 ## Edition
 
-Examples are the same in editions `0.1` and `0.2`. In edition `0.3` the declaration is written [`test`](test.md) (ADR 0105): an `example` declaration there is U0103 with the exact rewrite of the keyword, which `una fix` applies. In edition `0.4` `example` is an ordinary name, with no U0103 and no rewrite (ADR 0105, amendment of 2026-11-05). Edition `0.3` also adds boundaries (modules whose authority `una.toml` limits, see [`[boundaries]`](../../configure/boundaries.md)): the `given` handlers of an example of a boundary module count against its ceiling (U3021), and a `do` line that calls into a boundary from outside it grants it nothing by name (U3020). Learn more: [A ceiling for a module: boundaries](/learn/authority/a-ceiling-for-a-module-boundaries/).
+Examples are the same in editions `0.1` and `0.2`. In edition `0.3` the declaration is written [`test`](test.md): an `example` declaration there is U0103 with the exact rewrite of the keyword, which `una fix` applies. In edition `0.4` `example` is an ordinary name, with no U0103 and no rewrite. Edition `0.3` also adds boundaries (modules whose authority `una.toml` limits, see [`[boundaries]`](../../configure/boundaries.md)): the `given` handlers of an example of a boundary module count against its ceiling (U3021), and a `do` line that calls into a boundary from outside it grants it nothing by name (U3020). Learn more: [A ceiling for a module: boundaries](/learn/authority/a-ceiling-for-a-module-boundaries/).
 
 ## Normative source
 
