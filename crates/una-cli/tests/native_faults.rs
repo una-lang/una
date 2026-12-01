@@ -19,6 +19,8 @@
 
 #[path = "common/native_build.rs"]
 mod native_build;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 #[path = "common/stand_in.rs"]
 mod stand_in;
 

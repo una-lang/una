@@ -27,6 +27,9 @@
     clippy::unwrap_used
 )]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -3176,7 +3179,7 @@ const CHECKED_BUDGET: &str = "\n[escape_budget]\nchecked_per_module = 1\n";
 
 /// `una ARGS` in `dir`.
 fn una(dir: &Path, args: &[&str]) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_una"))
+    std::process::Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(args)

@@ -7,6 +7,8 @@
 
 #[path = "common/hermetic.rs"]
 mod hermetic;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 #[path = "common/stand_in.rs"]
 mod stand_in;
 
@@ -32,7 +34,7 @@ fn corpus() -> PathBuf {
 
 /// Runs the `una` binary in the root of [`corpus`].
 fn una(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(args)
@@ -451,7 +453,7 @@ pub first() -> Int = book(4321)
     // the script that builds the library (rule 19).
     let empty = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-solver-path");
     std::fs::create_dir_all(&empty).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .env_remove("UNA_SOLVER_STAND_IN")
@@ -481,7 +483,7 @@ pub first() -> Int = book(4321)
         );
     }
     // Tier 0 needs no solver.
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["check", "--tier", "0", root.to_str().unwrap()])
@@ -497,7 +499,7 @@ fn the_solver_memory_flag_takes_an_integer_from_256_to_1048576() {
     // ADR 0124 rule 6, `spec/13 §5`: another value is a usage error, exit code 2, before any
     // package is read.
     for value in ["255", "x", "1048577", "-1"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+        let output = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             // `=` keeps `-1` a value rather than a flag of its own.
@@ -647,7 +649,7 @@ fn a_query_the_solver_rejects_is_u8001_and_exits_with_3() {
     // A run whose stand-in started too late for its handshake is run again (#1573).
     let (output, late) = stand_in::check_with_stand_in(|| {
         let _ = std::fs::remove_dir_all(root.join(".una"));
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .env("UNA_SOLVER_STAND_IN", &solver)
@@ -689,7 +691,7 @@ fn stand_in_solver(name: &str, body: &str) -> PathBuf {
 #[cfg(unix)]
 fn check_with(root: &Path, solver: &Path) -> Output {
     let _ = std::fs::remove_dir_all(root.join(".una"));
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .env("UNA_SOLVER_STAND_IN", solver)
@@ -1987,7 +1989,7 @@ fn a_forged_or_foreign_cache_entry_is_solved_again() {
         std::fs::copy(source.join(file), package.join(file)).unwrap();
     }
     let run = |home: &str, key: Option<&Path>, args: &[&str]| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+        let mut command = Command::new(pinned_una::una_with_runtime());
         command
             .env("HOME", scratch.join(home))
             .env_remove("UNA_PROOF_KEY")
@@ -2123,7 +2125,7 @@ fn the_key_owner_check_does_not_depend_on_the_temporary_directory_1896() {
     std::fs::write(&key, [7u8; 32]).unwrap();
     std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
     let run = |temporary: &Path, key: &Path, args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una_with_runtime())
             .env("HOME", scratch.join("home"))
             .env("UNA_PROOF_KEY", key)
             .env("TMPDIR", temporary)
@@ -2204,7 +2206,7 @@ fn a_committed_link_on_the_way_to_the_cache_turns_it_off_1540() {
         std::fs::copy(source.join(file), package.join(file)).unwrap();
     }
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una_with_runtime())
             .env("HOME", scratch.join("home"))
             .env_remove("UNA_PROOF_KEY")
             .args(args)
@@ -2297,7 +2299,7 @@ fn a_committed_link_on_the_way_to_the_cache_turns_it_off_1540() {
     std::fs::create_dir_all(&single).unwrap();
     std::fs::copy(package.join("src/div0.una"), single.join("div0.una")).unwrap();
     let alone = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+        let output = Command::new(pinned_una::una_with_runtime())
             .env("HOME", scratch.join("home"))
             .env_remove("UNA_PROOF_KEY")
             .current_dir(&single)
@@ -2334,7 +2336,7 @@ fn a_damaged_cache_entry_is_solved_again_and_never_reused_11() {
         std::fs::copy(source.join(file), package.join(file)).unwrap();
     }
     let report = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+        let output = Command::new(pinned_una::una_with_runtime())
             .env("HOME", scratch.join("home"))
             .env_remove("UNA_PROOF_KEY")
             .args(["--json", "report"])
@@ -2435,7 +2437,7 @@ fn a_query_the_solver_rejects_is_an_internal_error_11() {
     );
     // A run whose stand-in started too late for its handshake is run again (#1573).
     let (output, late) = stand_in::check_with_stand_in(|| {
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una_with_runtime())
             .env("HOME", scratch.join("home"))
             .env_remove("UNA_PROOF_KEY")
             .env("UNA_SOLVER_STAND_IN", bin.join("z3"))
@@ -3312,7 +3314,7 @@ fn units_are_erased_before_the_verifier() {
         )
         .unwrap();
         std::fs::write(root.join("src/m.una"), source).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+        let output = Command::new(pinned_una::una_with_runtime())
             .args(["--json", "core", root.to_str().unwrap()])
             .output()
             .unwrap();

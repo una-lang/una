@@ -9,6 +9,8 @@
 
 #[path = "common/hermetic.rs"]
 mod hermetic;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
@@ -41,7 +43,7 @@ fn runtime() {
 }
 
 fn una(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .args(args)
@@ -453,7 +455,7 @@ fn una_run_and_the_executable_una_build_makes_serve_a_program_whose_main_uses_ht
     assert!(checked.status.success(), "{}", stderr(&checked));
     runtime();
     let out = dir.join("server");
-    let built = Command::new(env!("CARGO_BIN_EXE_una"))
+    let built = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .args(["build", "--out", out.to_str().unwrap()])
@@ -461,7 +463,7 @@ fn una_run_and_the_executable_una_build_makes_serve_a_program_whose_main_uses_ht
         .output()
         .unwrap();
     assert!(built.status.success(), "{}", stderr(&built));
-    let mut interpreted = Command::new(env!("CARGO_BIN_EXE_una"));
+    let mut interpreted = Command::new(pinned_una::una_with_runtime());
     interpreted
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
@@ -532,7 +534,7 @@ fn a_run_that_serves_names_each_grant_in_order_in_both_engines() {
         &format!("    serve \"http://127.0.0.1:{own}\"\n"),
     );
     std::fs::write(dir.join("src/main.una"), SERVER).unwrap();
-    let built = Command::new(env!("CARGO_BIN_EXE_una"))
+    let built = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .arg("build")
         .current_dir(&dir)
@@ -540,7 +542,7 @@ fn a_run_that_serves_names_each_grant_in_order_in_both_engines() {
         .unwrap();
     assert!(built.status.success(), "{}", stderr(&built));
     let grant = format!("serve:http://127.0.0.1:{flag}");
-    let mut interpreted = Command::new(env!("CARGO_BIN_EXE_una"));
+    let mut interpreted = Command::new(pinned_una::una_with_runtime());
     interpreted
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_TEST_RUN_SERVER")
@@ -583,7 +585,7 @@ fn a_language_form_server_without_diverges_ends_by_the_default_action_of_sigterm
     let out = dir.join("server");
     let built = una(&dir, &["build", "--out", out.to_str().unwrap()]);
     assert!(built.status.success(), "{}", stderr(&built));
-    let mut interpreted = Command::new(env!("CARGO_BIN_EXE_una"));
+    let mut interpreted = Command::new(pinned_una::una_with_runtime());
     interpreted
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_TEST_RUN_SERVER")

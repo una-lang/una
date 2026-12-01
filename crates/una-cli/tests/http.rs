@@ -5,6 +5,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -41,7 +44,7 @@ fn runtime() {
 
 fn una(dir: &Path, args: &[&str]) -> Output {
     runtime();
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(args)
@@ -340,7 +343,7 @@ pub main() -> Unit
         ),
         &[("src/web.una", &program)],
     );
-    let interpreted = Command::new(env!("CARGO_BIN_EXE_una"))
+    let interpreted = Command::new(pinned_una::una_with_runtime())
         .args(["--json", "run", "."])
         .env("UNA_TEST_HEADER", "a\r\nInjected: 1")
         .env("NO_COLOR", "1")
@@ -358,7 +361,7 @@ pub main() -> Unit
         "{document}"
     );
     assert!(document.to_string().contains("U6004"), "{document}");
-    let human = Command::new(env!("CARGO_BIN_EXE_una"))
+    let human = Command::new(pinned_una::una_with_runtime())
         .args(["run", "."])
         .env("UNA_TEST_HEADER", "a\r\nInjected: 1")
         .env("NO_COLOR", "1")
@@ -597,7 +600,7 @@ fn an_executable_that_serves_nothing_carries_no_serve_engine() {
     std::fs::copy(case.join("ita.lock"), serving.join("ita.lock")).unwrap();
     std::fs::copy(case.join("src/srv.una"), serving.join("src/srv.una")).unwrap();
     runtime();
-    let built = Command::new(env!("CARGO_BIN_EXE_una"))
+    let built = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .args(["build", "."])

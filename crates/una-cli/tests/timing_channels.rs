@@ -69,6 +69,8 @@
 mod history;
 #[path = "common/native_build.rs"]
 mod native_build;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 #[path = "common/rank.rs"]
 mod rank;
 
@@ -1057,7 +1059,7 @@ impl Engine {
         let mut command = match self {
             Engine::Native => Command::new(dir.join("target/una").join(name)),
             Engine::Interpreter => {
-                let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+                let mut command = Command::new(pinned_una::una_with_runtime());
                 command
                     .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                     .env_remove("UNA_TEST_RUN_SERVER")
@@ -1144,7 +1146,7 @@ fn serve_package_linked(
         }
         Engine::Interpreter => "check",
     };
-    let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+    let mut command = Command::new(pinned_una::una_with_runtime());
     if hooked && matches!(engine, Engine::Native) {
         command.env("UNA_RT_LIB", native_build::hooked_runtime());
     }

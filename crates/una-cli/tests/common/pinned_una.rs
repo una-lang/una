@@ -14,8 +14,14 @@
 //! this module writes and that never goes missing while a test can use it. Every run of a test
 //! process executes that one build. The processes of a test binary share the link of one build
 //! (named by its inode, which the link keeps in use), so the first-launch scan happens once per
-//! build. A link is removed once its build was replaced a day ago. The binary finds no native
-//! runtime library beside the link, so a test that builds natively does not use it.
+//! build. A link is removed once its build was replaced a day ago.
+//!
+//! `una build` links the native runtime library that it finds beside the binary it runs as
+//! (`libuna_rt.a`, ADR 0059 rule 2), which is not beside that link. [`una_with_runtime`] is the
+//! same build in a directory of its own that also holds a symbolic link to the runtime library
+//! beside `CARGO_BIN_EXE_una`, so the tests that build natively run a pinned `una` too (#2451).
+//! Every test of `una-cli` that starts `una` starts one of the two, or the held test build of
+//! `native_build::hooked_una`, which is pinned in the same way (#2201).
 
 // Each test file uses its own subset of these helpers.
 #![allow(dead_code)]
@@ -29,6 +35,72 @@ use std::time::Duration;
 pub fn una() -> &'static Path {
     static PINNED: OnceLock<PathBuf> = OnceLock::new();
     PINNED.get_or_init(pin)
+}
+
+/// The name of the runtime library that `una build` looks for beside `una`.
+const RUNTIME: &str = "libuna_rt.a";
+
+/// The pinned `una` of this test process ([`una`]) in a directory where `una build` finds the
+/// runtime library beside `CARGO_BIN_EXE_una`: `<pinned-una>/<inode of the build>-rt/`, which
+/// holds a hard link to the build and a symbolic link to that library. The library is read,
+/// not launched, so no first-launch scan meets its path missing, and a symbolic link costs no
+/// copy of it (more than 100 MB in a debug build), which Cargo rewrites at each build of
+/// `una-rt`. When no runtime library is built there (a test that builds natively calls
+/// `native_build::runtime` first), it is [`una`] itself, which finds none, as
+/// `CARGO_BIN_EXE_una` would not either. The build of `una` is the one pinned first in every
+/// case, so the runs of a test execute one build.
+pub fn una_with_runtime() -> PathBuf {
+    static BESIDE: OnceLock<PathBuf> = OnceLock::new();
+    let pinned = una();
+    let source = Path::new(env!("CARGO_BIN_EXE_una"))
+        .parent()
+        .unwrap()
+        .join(RUNTIME);
+    if let Some(beside) = BESIDE.get() {
+        return beside.clone();
+    }
+    if !source.exists() {
+        return pinned.to_path_buf();
+    }
+    BESIDE
+        .get_or_init(|| {
+            let inode = std::fs::metadata(pinned).unwrap().ino();
+            let dir = pinned
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join(format!("{inode}-rt"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let una = dir.join(format!("una{}", std::env::consts::EXE_SUFFIX));
+            // Each link is made in place by one call, which makes the whole name or finds it
+            // made, as in `try_pin`.
+            if let Err(error) = std::fs::hard_link(pinned, &una) {
+                assert!(
+                    error.kind() == std::io::ErrorKind::AlreadyExists,
+                    "cannot link {} as {}: {error}",
+                    pinned.display(),
+                    una.display()
+                );
+            }
+            if let Err(error) = std::os::unix::fs::symlink(&source, dir.join(RUNTIME)) {
+                assert!(
+                    error.kind() == std::io::ErrorKind::AlreadyExists,
+                    "cannot link {} into {}: {error}",
+                    source.display(),
+                    dir.display()
+                );
+            }
+            assert_eq!(std::fs::metadata(&una).unwrap().ino(), inode);
+            assert_eq!(
+                std::fs::read_link(dir.join(RUNTIME)).unwrap(),
+                source,
+                "{}",
+                dir.display()
+            );
+            una
+        })
+        .clone()
 }
 
 /// Links the build at `CARGO_BIN_EXE_una` as `CARGO_TARGET_TMPDIR/pinned-una/<inode>/una` and
@@ -81,10 +153,11 @@ fn try_pin(source: &Path, parent: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok((std::fs::metadata(&pinned)?.ino() == inode).then_some(pinned))
 }
 
-/// Removes the links under `parent` other than `current` whose build was replaced a day ago or
-/// more: the link is the build's only name left, and its last change of names (the removal of
-/// `CARGO_BIN_EXE_una` by an uplift) is a day old. No run of a test binary lasts a day, so no
-/// test is using it.
+/// Removes the directories under `parent` other than `current` whose build was replaced a day
+/// ago or more: the links under `parent` are the build's only names left (its link count is the
+/// number of them, the directories of [`una_with_runtime`] included), and its last change of
+/// names (the removal of `CARGO_BIN_EXE_una` by an uplift) is a day old. No run of a test
+/// binary lasts a day, so no test is using it.
 fn remove_stale(parent: &Path, current: &Path) {
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;
@@ -94,18 +167,28 @@ fn remove_stale(parent: &Path, current: &Path) {
         .unwrap()
         .as_secs();
     let day = 24 * 60 * 60;
-    for entry in entries.flatten() {
-        let path = entry.path();
+    let name = format!("una{}", std::env::consts::EXE_SUFFIX);
+    let builds: Vec<(PathBuf, std::fs::Metadata)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let metadata = std::fs::metadata(path.join(&name)).ok()?;
+            Some((path, metadata))
+        })
+        .collect();
+    // The links to each build under `parent`.
+    let mut ours = std::collections::BTreeMap::<u64, u64>::new();
+    for (_, metadata) in &builds {
+        *ours.entry(metadata.ino()).or_default() += 1;
+    }
+    for (path, metadata) in &builds {
         if path == current {
             continue;
         }
-        let replaced = std::fs::metadata(path.join(format!("una{}", std::env::consts::EXE_SUFFIX)))
-            .is_ok_and(|metadata| {
-                metadata.nlink() == 1
-                    && u64::try_from(metadata.ctime()).is_ok_and(|ctime| now >= ctime + day)
-            });
+        let replaced = ours.get(&metadata.ino()) == Some(&metadata.nlink())
+            && u64::try_from(metadata.ctime()).is_ok_and(|ctime| now >= ctime + day);
         if replaced {
-            let _ = std::fs::remove_dir_all(&path);
+            let _ = std::fs::remove_dir_all(path);
         }
     }
 }

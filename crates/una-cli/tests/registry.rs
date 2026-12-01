@@ -7,6 +7,8 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 #[path = "../../una-project/tests/support/registry.rs"]
 mod support;
 
@@ -57,7 +59,7 @@ fn una_in(args: &[&str], itaoca: &Path) -> (u8, String, String) {
 /// Runs the `una` binary in `dir` with Itaoca at `itaoca`, as `una ita update` and `add` work on
 /// the package in the current directory.
 fn una_at(dir: &Path, args: &[&str], itaoca: &Path) -> (u8, String, String) {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = std::process::Command::new(pinned_una::una_with_runtime())
         .current_dir(dir)
         .args(args)
         .env("UNA_ITAOCA", itaoca)

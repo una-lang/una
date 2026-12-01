@@ -25,6 +25,9 @@
     clippy::unwrap_used
 )]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -852,7 +855,7 @@ fn run_as(
         .map(|line| format!("{line}\n"))
         .collect();
     std::fs::write(&manifest, replaced).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", command, "."])
@@ -1105,7 +1108,7 @@ fn ita_check_as(
         .collect();
     std::fs::write(&manifest, replaced).unwrap();
     let check = || {
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .args(["--json", "check", "."])
@@ -1364,7 +1367,7 @@ fn every_edition_0_4_package_checks_the_same_in_edition_0_5() {
 
 /// Runs `una` with `args` in `dir`, with the hermetic environment of these tests.
 fn una_in(dir: &Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(args)
@@ -1719,7 +1722,7 @@ fn compare_migrated(
     }
     copy_dir(package, work);
     let una = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .args(args)
@@ -2345,7 +2348,7 @@ fn a_dependency_of_edition_0_4_keeps_its_words_under_a_root_of_edition_0_5() {
             ),
         ),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+        let output = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .args(["--json", "check", "."])

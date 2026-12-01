@@ -17,6 +17,9 @@
     clippy::unwrap_used
 )]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -57,7 +60,7 @@ fn fresh(name: &str, command: &str) -> PathBuf {
 /// The exit status of `una --json <args>` in the package at `dir`, and the code and
 /// `file:line:col` of each diagnostic of its JSON document, in order.
 fn diagnostics(dir: &Path, args: &[&str]) -> (Option<i32>, Vec<String>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .arg("--json")
@@ -148,7 +151,7 @@ fn a_dependency_of_edition_0_4_has_no_names_of_edition_0_5_in_any_command() {
 /// The code, `file:line:col` and message of each diagnostic of `una --json check` in the
 /// package at `dir`, with the prefix `strip` removed from each file.
 fn checked(dir: &Path, strip: &str) -> Vec<String> {
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "check"])

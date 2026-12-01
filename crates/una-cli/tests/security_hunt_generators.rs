@@ -9,6 +9,9 @@
 //! skipped, since `una check` is not their judge.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::indexing_slicing)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,7 +38,7 @@ fn scratch() -> PathBuf {
 /// A program's unexpected syntax codes, as the gate's `generator_errors` counts them: the error
 /// codes `U0...` of `una --json check --tier 0` that `expect` does not name, matched by code.
 fn unexpected_syntax(dir: &Path, expect: &BTreeSet<String>) -> Result<Vec<String>, String> {
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .args(["--json", "check", "--tier", "0", "."])
         .current_dir(dir)
         .output()

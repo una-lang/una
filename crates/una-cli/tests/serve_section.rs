@@ -11,12 +11,14 @@
 mod hermetic;
 #[path = "common/native_build.rs"]
 mod native_build;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn una(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .args(args)
@@ -235,7 +237,7 @@ fn a_run_without_a_serve_grant_is_a_usage_error() {
     );
     // A flag grants one, and the run's driver serves (`spec/31 §1` rule 10).
     let port = free_port();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+    let mut command = Command::new(pinned_una::una_with_runtime());
     command
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
@@ -355,7 +357,7 @@ fn una_run_serves_and_so_does_the_executable_una_build_makes() {
     );
     let check = una(&dir, &["check", "."]);
     assert!(check.status.success(), "{}", stderr(&check));
-    let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+    let mut command = Command::new(pinned_una::una_with_runtime());
     command
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
@@ -579,7 +581,7 @@ fn a_package_that_serves_nothing_has_no_server_entries() {
 /// with no test flag (`spec/31 §1` rule 10).
 fn plain_build(dir: &Path) -> Output {
     native_build::runtime();
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .args(["build", ".", "--out", "app"])
@@ -603,7 +605,7 @@ fn an_executable_without_a_serve_grant_is_the_usage_error_of_rule_1() {
         .output()
         .unwrap();
     assert_eq!(ran.status.code(), Some(2), "{}", stderr(&ran));
-    let interpreted = Command::new(env!("CARGO_BIN_EXE_una"))
+    let interpreted = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .env_remove("UNA_TEST_RUN_SERVER")

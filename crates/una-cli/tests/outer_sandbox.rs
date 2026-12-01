@@ -9,6 +9,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -64,7 +67,7 @@ fn una_sandboxed_in(own: &Path, profile: &str, args: &[&str], cwd: &Path) -> Opt
     let output = Command::new("/usr/bin/sandbox-exec")
         .arg("-p")
         .arg(profile)
-        .arg(env!("CARGO_BIN_EXE_una"))
+        .arg(pinned_una::una_with_runtime())
         .args(args)
         .env_clear()
         .env("HOME", own.join("home"))
@@ -94,7 +97,7 @@ fn una_sandboxed_in(own: &Path, profile: &str, args: &[&str], cwd: &Path) -> Opt
 /// The toolchain-free gate's profile for `own`: the network and signals to other processes
 /// denied, writes only in `own`, and no program started but `una`.
 fn compliant(own: &Path) -> String {
-    let una = Path::new(env!("CARGO_BIN_EXE_una")).canonicalize().unwrap();
+    let una = pinned_una::una_with_runtime().canonicalize().unwrap();
     format!(
         "(version 1)(allow default)(deny network*)(deny signal (target others))(deny file-write*)\
          (allow file-write* (subpath \"{}\"))\

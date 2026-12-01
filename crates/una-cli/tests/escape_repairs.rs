@@ -11,6 +11,9 @@
     clippy::unwrap_used
 )]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -34,7 +37,7 @@ fn check_json(path: &Path) -> Vec<Value> {
             path.file_name().unwrap().to_string_lossy().into_owned(),
         )
     };
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "check", &target])

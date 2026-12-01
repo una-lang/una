@@ -6,6 +6,8 @@
 
 #[path = "common/hermetic.rs"]
 mod hermetic;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -27,7 +29,7 @@ fn every_demo_script_finds_its_expected_outcomes() {
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .arg(&script)
-            .arg(env!("CARGO_BIN_EXE_una"))
+            .arg(pinned_una::una_with_runtime())
             .current_dir(&root)
             .output()
             .unwrap();

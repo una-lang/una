@@ -177,6 +177,54 @@ fn the_pinned_una_is_a_link_to_the_build_under_test() {
     assert_eq!(pinned_una::una(), pinned);
 }
 
+/// No test of `una-cli` starts `una` by the path that Cargo replaces (#2451): every test file
+/// runs the pinned build (`common/pinned_una.rs`). The uses of that path left are counted here,
+/// each with its reason; a new one is either a pinned `una` or a new entry with a reason.
+#[test]
+fn no_test_starts_una_by_the_path_cargo_replaces() {
+    // Spelled in two parts, so that this file's own count is only the uses it lists.
+    let cargo_path = concat!("env!(\"CARGO_BIN_", "EXE_una\")");
+    let allowed: std::collections::BTreeMap<&str, usize> = [
+        // The pin itself: the file it links.
+        ("common/pinned_una.rs", 2),
+        // The held test build of `hooked_una` (#2201), pinned by its own hard link.
+        ("common/native_build.rs", 1),
+        // The pinned build is not that path, and runs as the build at that path does.
+        ("cli.rs", 2),
+        // The runtime library beside the build, read, not started; in `native.rs` also the
+        // pinned build with its runtime, which is not that path.
+        ("native.rs", 3),
+        ("native_faults.rs", 1),
+        // The held build is not that path.
+        ("serve_runs.rs", 1),
+    ]
+    .into_iter()
+    .collect();
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut found = std::collections::BTreeMap::new();
+    for dir in [tests.clone(), tests.join("common")] {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let count = std::fs::read_to_string(&path)
+                .unwrap()
+                .matches(cargo_path)
+                .count();
+            if count > 0 {
+                let name = path.strip_prefix(&tests).unwrap().to_string_lossy();
+                found.insert(name.into_owned(), count);
+            }
+        }
+    }
+    let allowed: std::collections::BTreeMap<String, usize> = allowed
+        .into_iter()
+        .map(|(name, count)| (name.to_owned(), count))
+        .collect();
+    assert_eq!(found, allowed);
+}
+
 /// One test per target of the determinism test (#1652), `determinism::<name>`: every example,
 /// and every case of the finished areas with its diagnostics.
 macro_rules! determinism_tests {

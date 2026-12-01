@@ -7,6 +7,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -19,7 +22,7 @@ use native_build::{root, una};
 /// `una` itself in `dir`, with no runtime library built first: the interpreter needs none, and
 /// a timed run must not include cargo's check of it.
 fn una_direct(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(args)
@@ -124,7 +127,7 @@ fn a_limiter_under_virtual_time_gives_the_same_readings_in_both_engines() {
     std::fs::create_dir_all(dir.join("data/data")).unwrap();
     let expected = ["1 at 0", "2 at 0", "3 at 5000", "4 at 10000", "5 at 15000"];
 
-    launched_once(std::path::Path::new(env!("CARGO_BIN_EXE_una")), &dir);
+    launched_once(&pinned_una::una_with_runtime(), &dir);
     let started = Instant::now();
     let interpreted = una_direct(&dir, &["--json", "run", ".", "--virtual-time"]);
     let interpreted_time = started.elapsed();

@@ -11,6 +11,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -52,7 +55,7 @@ fn package(name: &str, program: &str) -> PathBuf {
 }
 
 fn una(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .args(args)
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
@@ -159,7 +162,7 @@ fn lsp_checks_cleanly(name: &str, program: &str) {
     assert_eq!(checked.status.code(), Some(0), "{checked:?}");
     let text = std::fs::read_to_string(&file).unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_una"))
+    let mut child = Command::new(pinned_una::una_with_runtime())
         .arg("lsp")
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
@@ -327,7 +330,7 @@ fn a_text_constant_counts_at_every_reference_in_one_line() {
 fn a_refused_large_stack_is_one_note_for_a_human_and_none_under_json() {
     let dir = package("refused", &in_body(10));
     let refused = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una_with_runtime())
             .args(args)
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env("NO_COLOR", "1")
@@ -366,7 +369,7 @@ fn a_limit_on_virtual_memory_gives_the_note_and_the_command_still_runs() {
         .arg("-c")
         .arg(format!(
             "ulimit -v 2097152 && exec \"{}\" check --tier 0",
-            env!("CARGO_BIN_EXE_una")
+            pinned_una::una_with_runtime().display()
         ))
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")

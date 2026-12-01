@@ -18,6 +18,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -259,7 +262,7 @@ fn scratch(line: usize) -> PathBuf {
 }
 
 fn check(target: &Path) -> (Output, Vec<String>) {
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "check", target.to_str().unwrap()])
@@ -384,7 +387,7 @@ fn shows_manifest_and_lock(dir: &Path, files: &[&Block], path: &str, at: usize) 
         let _ = std::fs::remove_dir_all(&fresh);
         copy_dir(dir, &fresh);
         std::fs::remove_file(fresh.join("ita.lock")).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+        let output = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .args(["ita", "lock", fresh.to_str().unwrap()])
@@ -405,7 +408,7 @@ fn shows_manifest_and_lock(dir: &Path, files: &[&Block], path: &str, at: usize) 
 
 /// Whether `una fmt --check` accepts the package at `dir`.
 fn canonical(dir: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["fmt", "--check", dir.to_str().unwrap()])
@@ -475,7 +478,7 @@ fn run_commands(block: &Block, scratch_base: usize) {
         }
         let mut parts = words.split_whitespace();
         let program = match parts.next() {
-            Some("una") => PathBuf::from(env!("CARGO_BIN_EXE_una")),
+            Some("una") => pinned_una::una_with_runtime(),
             Some(local) if local.starts_with("./") => dir.join(local),
             _ => continue,
         };
@@ -816,7 +819,7 @@ fn every_block_of_the_tasks_and_time_guide_is_checked() {
         let words: Vec<&str> = args.split_whitespace().collect();
         let mut command = vec!["--color", "never"];
         command.extend(&words);
-        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+        let output = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .args(&command)
@@ -851,7 +854,7 @@ fn every_block_of_the_tasks_and_time_guide_is_checked() {
         );
         if words[0] == "run" {
             runtime();
-            let built = Command::new(env!("CARGO_BIN_EXE_una"))
+            let built = Command::new(pinned_una::una_with_runtime())
                 .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                 .env_remove("UNA_PROOF_KEY")
                 .args(["build", "."])
@@ -913,7 +916,7 @@ fn serve(dir: &Path, args: &[&str], what: &str) -> (Option<i32>, String) {
     let grants = text.matches("    serve \"").count()
         + args.iter().filter(|arg| arg.starts_with("serve:")).count();
     assert!(grants > 0, "{what}: no `serve:` grant");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_una"))
+    let mut child = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .env_remove("UNA_PROOF_KEY")
@@ -1062,7 +1065,7 @@ fn every_block_of_the_serving_http_guide_is_checked() {
                         let (code, _) = serve(&copy, &words[3..], &format!("{path}:{at}"));
                         assert_eq!(code, Some(0), "{path}, block at line {at}: `{line}`");
                     } else {
-                        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+                        let output = Command::new(pinned_una::una_with_runtime())
                             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                             .env_remove("UNA_PROOF_KEY")
                             .args(&words[1..])
@@ -1141,7 +1144,7 @@ fn every_block_of_the_serving_http_guide_is_checked() {
                             "{path}, block at line {at}: what `una {args}` writes"
                         );
                     } else {
-                        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+                        let output = Command::new(pinned_una::una_with_runtime())
                             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                             .env_remove("UNA_PROOF_KEY")
                             .args(["--color", "never"])
@@ -1656,7 +1659,7 @@ fn every_example_has_a_readme_whose_commands_run() {
         let copy = scratch(2_000_000 + index * 10_000 + 9_999).join(name);
         copy_dir(&package, &copy);
         let una = |args: &[&str]| {
-            Command::new(env!("CARGO_BIN_EXE_una"))
+            Command::new(pinned_una::una_with_runtime())
                 .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                 .env_remove("UNA_PROOF_KEY")
                 .args(args)
@@ -1814,7 +1817,7 @@ fn every_example_has_a_readme_whose_commands_run() {
                 pinned_used.insert(key);
                 std::fs::copy(overlay.join(file), dir.join(file)).unwrap();
             }
-            let output = Command::new(env!("CARGO_BIN_EXE_una"))
+            let output = Command::new(pinned_una::una_with_runtime())
                 .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                 .env_remove("UNA_PROOF_KEY")
                 .args(["--color", "never", "check", "."])
@@ -2414,7 +2417,7 @@ fn check_release_notes(version: &str, base: usize) -> [usize; 3] {
                     counted[1] += 1;
                     continue;
                 }
-                let output = Command::new(env!("CARGO_BIN_EXE_una"))
+                let output = Command::new(pinned_una::una_with_runtime())
                     .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                     .env_remove("UNA_PROOF_KEY")
                     .args(["--color", "never"])

@@ -15,6 +15,8 @@
 mod case_lists;
 #[path = "common/hermetic.rs"]
 mod hermetic;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::process::Command;
 
@@ -98,7 +100,7 @@ fn exports(case: &str) -> Export {
     // the edition of its single files (#1560).
     let package = case_lists::package_of(case, &hermetic::repository());
     let copy = hermetic::checkout_case(&[package.as_deref().unwrap_or(case)]);
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "core"])
@@ -137,7 +139,7 @@ fn core_exports_a_plain_symbolic_label_only_on_its_own_type_parameter(case: &str
             let repository = hermetic::repository();
             let expected = match case_lists::package_of(case, &repository) {
                 Some(_) => {
-                    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+                    let output = Command::new(pinned_una::una_with_runtime())
                         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                         .env_remove("UNA_PROOF_KEY")
                         .args(["--json", "core", case])

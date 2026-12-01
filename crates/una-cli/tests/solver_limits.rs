@@ -7,6 +7,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -76,7 +79,7 @@ fn solver_child(
     script: &str,
 ) -> (Option<i32>, Option<i32>, String, String) {
     use std::os::unix::process::ExitStatusExt;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_una"))
+    let mut child = Command::new(pinned_una::una_with_runtime())
         .args([
             "__solver",
             &cpu_seconds.to_string(),
@@ -121,7 +124,7 @@ fn a_query_past_the_memory_limit_is_memout_and_the_parent_lives() {
     assert!(stderr.contains("(error \"out of memory\")"), "{stderr}");
     // Through `una check`, the outcome is `unknown` with reason `memout`, never U8001, and the
     // run completes.
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "check", "--solver-memory", "256"])
@@ -175,7 +178,7 @@ fn a_query_past_the_wall_clock_is_unknown_wallclock_through_una_check() {
     // `una obligations` lists each obligation's status, `unknown`, without its reason; the
     // reason is in the diagnostics of `una check`, whose message for each obligation ends with
     // it, as the verification tests read it.
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "check", "--solver-wallclock", "0"])

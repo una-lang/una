@@ -5,6 +5,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{BufReader, Write};
@@ -87,7 +90,7 @@ fn uri(path: &Path) -> String {
 
 /// `una --json check` on the package at `dir`.
 fn cli_check(dir: &Path) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "check"])
@@ -208,7 +211,7 @@ impl Session {
 
     /// [`Session::start`], with the client's `capabilities`, which offer UTF-32 positions.
     fn start_with(path: Option<&Path>, capabilities: Value) -> Session {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+        let mut command = Command::new(pinned_una::una_with_runtime());
         command.env("HOME", env!("CARGO_TARGET_TMPDIR"));
         command.env_remove("UNA_PROOF_KEY");
         command.env_remove("UNA_SOLVER_STAND_IN");
@@ -1083,7 +1086,7 @@ fn tier_0_hints_name_each_kind_of_effect_condition_site() {
 /// Runs `una lsp` with `flags` on `input` to its end: its exit code, the messages it sent and
 /// its stderr.
 fn served(flags: &[&str], input: &[u8]) -> (Option<i32>, Vec<Value>, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_una"))
+    let mut child = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .env_remove("UNA_SOLVER_STAND_IN")
@@ -1252,7 +1255,7 @@ fn a_cut_header_and_a_hostile_value_are_refused_safely() {
 /// `una explain U7016` prints its page, and its JSON form names the code's domain (#2156).
 #[test]
 fn the_refusal_code_is_explained() {
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .args(["--json", "explain", "U7016"])
         .output()
         .unwrap();

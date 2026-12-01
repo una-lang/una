@@ -6,6 +6,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -1335,7 +1338,7 @@ fn bundle_with(out: &Path, pattern: &str) -> Output {
         ))
         .arg(out.join("bundle"))
         .current_dir(root())
-        .env("UNA_BIN", env!("CARGO_BIN_EXE_una"))
+        .env("UNA_BIN", pinned_una::una_with_runtime())
         .env_remove("UNA_NEUTRALITY_PATTERN")
         .output()
         .unwrap()

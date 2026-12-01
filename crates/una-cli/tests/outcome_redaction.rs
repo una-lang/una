@@ -10,6 +10,8 @@
 
 #[path = "common/native_build.rs"]
 mod native_build;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

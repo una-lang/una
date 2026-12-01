@@ -8,6 +8,8 @@
 mod cpu;
 #[path = "common/hermetic.rs"]
 mod hermetic;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 #[path = "common/timing.rs"]
 mod timing;
 
@@ -31,7 +33,7 @@ fn corpus() -> PathBuf {
 /// The command that runs the `una` binary in `dir`, relative to the root of [`corpus`], or
 /// absolute.
 fn una_command(dir: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+    let mut command = Command::new(pinned_una::una_with_runtime());
     command
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
@@ -1572,7 +1574,7 @@ fn host_values_stay_redacted_through_files_and_the_failure_of_main() {
         "\n[run]\nentry = \"rr\"\ngrants = [\"console\", \"env\", \"files:./data:read,write\"]\n",
         &[("src/rr.una", HOST_REDACTION), ("data/.keep", "")],
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "run"])
@@ -1779,7 +1781,7 @@ fn una_closed(fd: u8, args: &[&str]) -> Output {
     Command::new("sh")
         .arg("-c")
         .arg(format!("exec \"$0\" \"$@\" {fd}>&-"))
-        .arg(env!("CARGO_BIN_EXE_una"))
+        .arg(pinned_una::una_with_runtime())
         .args(args)
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
@@ -1847,7 +1849,7 @@ fn a_reader_that_went_away_is_a_failed_write() {
         manifest.replace("edition = \"0.1\"", "edition = \"0.2\""),
     )
     .unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_una"))
+    let mut child = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["run", floods.to_str().unwrap(), "--grant", "console"])
