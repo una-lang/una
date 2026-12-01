@@ -656,7 +656,7 @@ pub struct Meta {
     pub float32_probes: bool,
     /// The program's frame bound in bytes (`spec/27 §4` rule 1, #1152): the most stack one
     /// level of call depth takes in its compiled code, from which task stacks are sized
-    /// ([`task_stack_bytes`]). `None` when the description gives none: the size is then the one
+    /// (`task_stack_bytes`). `None` when the description gives none: the size is then the one
     /// `--max-depth` alone gives.
     pub frame_bound: Option<usize>,
 }
@@ -3261,7 +3261,7 @@ pub fn write(site: i64, ty: i64, word: i64) -> i64 {
     written(site, usize::try_from(ty).unwrap_or(usize::MAX), word, &[])
 }
 
-/// An `Int` as text, at `site` ([`crate::render::int_written`]): one whose text does not fit
+/// An `Int` as text, at `site` (`crate::render::int_written`): one whose text does not fit
 /// the memory budget aborts the run with U6003 there (`spec/11 §7`, #1223).
 pub fn int_text(site: i64, a: i64) -> i64 {
     match crate::render::int_written(a) {

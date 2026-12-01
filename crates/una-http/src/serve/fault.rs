@@ -7,7 +7,7 @@
 //!   program's fault, and the program must see it ([`Failure::Callback`]).
 //! - **A panic with a lock of a grant's shared state held.** That state may be half-updated
 //!   and is never served from again ([`Failure::LockHeld`]). Every such lock is taken through
-//!   [`hold`], whose guard records a panic that unwinds through it, as the poisoning of a
+//!   `hold`, whose guard records a panic that unwinds through it, as the poisoning of a
 //!   standard mutex does: the delivery queues, the exchange's request, a connection's pending
 //!   reply, the pressure heaps, the registry shards and the peer table's shards.
 //! - **Too many contained faults.** More than [`FAULT_LIMIT`] contained faults in one run
@@ -17,9 +17,9 @@
 //! A stop is the hard stop (`spec/31 §6` rule 9) with the failure recorded once: from it on,
 //! `next` reports the failure and delivers nothing, a reply is discarded, nothing is accepted.
 //! The guard of a lock only records the failure, since it runs with the lock still held; the
-//! stop itself is enforced at the next point that holds no lock ([`super::run::Shared::enforce`]).
+//! stop itself is enforced at the next point that holds no lock (`super::run::Shared::enforce`).
 //!
-//! **Quiet containment.** A contained step runs inside [`contained`], and a panic there does not
+//! **Quiet containment.** A contained step runs inside `contained`, and a panic there does not
 //! reach the process's panic hook, so a repeatable fault cannot flood standard error. A panic
 //! that is not contained still prints: one in a callback, one with a lock of a grant's shared
 //! state held, and one inside a serve thread's timers or readiness registrations, which ends the

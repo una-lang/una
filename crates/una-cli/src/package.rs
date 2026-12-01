@@ -45,10 +45,10 @@ pub struct Package {
     /// so that `una fmt` and `una check` of a named file read it as the package reads it.
     pub enclosing_edition: Option<Edition>,
     /// The path dependencies of `ita.una`, loaded or not (ADR 0122 rule 7). Their modules are
-    /// checked with the root's only once [`project`] mounts them.
+    /// checked with the root's only once `project` mounts them.
     pub dependencies: Vec<Dependency>,
     /// The registry packages of `ita.lock`, each loaded and verified, or why not (ADR 0122
-    /// rule 17), which [`project`] reports at its line of the lock.
+    /// rule 17), which `project` reports at its line of the lock.
     pub registry: Vec<RegistryPackage>,
 }
 
@@ -106,7 +106,7 @@ pub struct RegistryOrigin {
 }
 
 /// Loads the package at `path` (ADR 0021 rule 1). Its registry packages are looked for in its
-/// vendor directory only: a command that knows Itaoca loads with [`load_in`].
+/// vendor directory only: a command that knows Itaoca loads with `load_in`.
 pub fn load(path: &Path) -> Result<Package, LoadError> {
     load_in(path, &BTreeMap::new(), None)
 }

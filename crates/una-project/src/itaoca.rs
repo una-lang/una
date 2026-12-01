@@ -337,7 +337,7 @@ impl Itaoca {
     /// lock and proven consistent; then, under the lock, it is read again, and `document` is
     /// written only when the stored checkpoint is still, byte for byte, the one the proof was
     /// made against. When another run replaced it meanwhile, the lock is released and the
-    /// proof is made again against the new one, at most [`CHECKPOINT_TRIES`] times in all.
+    /// proof is made again against the new one, at most `CHECKPOINT_TRIES` times in all.
     pub fn store_checkpoint(
         &self,
         id: &str,

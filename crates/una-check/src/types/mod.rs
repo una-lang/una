@@ -299,7 +299,7 @@ pub fn builtin_methods() -> Vec<(&'static str, String)> {
     methods
 }
 
-/// The standard modules' source in `edition`, as [`Standard::load`] parses it.
+/// The standard modules' source in `edition`, as `Standard::load` parses it.
 pub fn standard_source(edition: Edition) -> StandardSource {
     let (prelude, keywords) = if edition >= Edition::V0_5 {
         (

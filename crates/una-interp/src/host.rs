@@ -390,7 +390,7 @@ pub fn normalize(path: &Path) -> PathBuf {
 /// which any path can reach, keeps the cost the earlier algorithm had for every path.
 ///
 /// An empty `prefix` is `.`, the directory that a relative path is relative to, as it is for
-/// every relative path ([`normalize`]): it is resolved and checked as any other prefix, and
+/// every relative path (`normalize`): it is resolved and checked as any other prefix, and
 /// is not a prefix that does not exist (#2144). The grants of [`Grant::parse`] never hold one.
 ///
 /// Races between this check and the operation are outside the v0.1 model (D9 rule 4). An
@@ -571,7 +571,7 @@ pub fn parse_keys(text: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
 ///
 /// It reads the key where its caller holds it and copies it nowhere but into its own scratch,
 /// fixed arrays on its stack, which it overwrites with zeros before it returns (#2120). The
-/// computation and the wipe are one function of the private module [`hmac`], which exports
+/// computation and the wipe are one function of the private module `hmac`, which exports
 /// nothing else: no routine of this crate can compute the MAC and skip the wipe. Overwritten,
 /// on every return:
 ///

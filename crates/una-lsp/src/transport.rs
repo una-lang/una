@@ -45,7 +45,7 @@ pub const MAX_DEPTH: usize = 127;
 const VALUE_COST: usize = 512;
 
 /// The most values in a body: the body's own value, every element of every array and every
-/// member of every object (a member is one value, its key included). At [`VALUE_COST`] bytes
+/// member of every object (a member is one value, its key included). At `VALUE_COST` bytes
 /// each, 131,072 values hold at most 64 MiB, the size of the largest body. A client's
 /// `initialize`, the most structured message an editor sends, has a few thousand values.
 ///

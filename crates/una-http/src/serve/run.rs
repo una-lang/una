@@ -535,7 +535,7 @@ impl Shared {
     }
 
     /// Sends a message to serve thread `thread`; `true` when it went to a thread that had not
-    /// ended. A message for a thread that ended is handled here instead ([`Shared::bury`]): its
+    /// ended. A message for a thread that ended is handled here instead (`Shared::bury`): its
     /// connection closes and gives back what it took, a peer's expiry goes to a live thread.
     /// The sender pushes, issues a full fence, then loads `ended`; the ending thread sets its
     /// inbox aside, stores `ended`, issues a full fence, then drains the inbox: so either the

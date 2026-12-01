@@ -5,7 +5,7 @@
 //! Verification handles public data only (the public key, the message and the signature), so
 //! the exponentiation is variable time in the public exponent (ADR 0133 rule 8); signing and
 //! private keys are not part of this crate. The arithmetic is the Montgomery arithmetic of
-//! [`crate::mont::DynMont`].
+//! `crate::mont::DynMont`.
 //!
 //! **Policy.** A signature verifies only when all of these hold:
 //!

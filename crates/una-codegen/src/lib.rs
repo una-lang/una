@@ -128,7 +128,7 @@ pub struct Described<'a> {
     /// its workers and helper pools before `main` (ADR 0116 amendment, P8; #1145).
     pub threads: bool,
     /// The program's frame bound in bytes (`spec/27 §4` rule 1, #1152): the most stack one
-    /// level of call depth can take, [`FrameBound::bytes`]. `None` when some function's frame
+    /// level of call depth can take, `FrameBound::bytes`. `None` when some function's frame
     /// is unknown or exceeds [`MAX_FRAME_BOUND`], so the runtime keeps the size `--max-depth`
     /// alone gives.
     pub frame_bound: Option<u32>,

@@ -122,7 +122,7 @@ impl PeerTable {
     }
 
     /// [`PeerTable::new`] in a run whose record of faults is `health`. Each shard is locked
-    /// through [`hold`], so a panic with a shard locked stops the run.
+    /// through `hold`, so a panic with a shard locked stops the run.
     pub fn with_health(key: SipKey, handshake_rate: u64, health: Arc<Health>) -> PeerTable {
         PeerTable {
             key,

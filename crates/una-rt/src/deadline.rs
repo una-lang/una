@@ -23,7 +23,7 @@
 //! every check point of a thread under virtual time, a worker's or `una-main`'s
 //! (`runtime::Hot::attention`), the check point that resumes after a yield (`sched::yield_due`) and
 //! the start of each task of a block (`tasks`), compares the clock with the earliest deadline that
-//! covers its task and whose entry is not set yet, own or inherited ([`virtual_check`]), and sets
+//! covers its task and whose entry is not set yet, own or inherited (`virtual_check`), and sets
 //! the entry of each one the clock has reached, as the timer would: `e` is cut at that check point,
 //! as the interpreter cuts it at its own (`spec/27 §5` rule 5, §8 rule 3, #1823). O(1) per check
 //! point while no deadline has passed; O(frames) once at the check point that finds one passed.
@@ -37,7 +37,7 @@
 //! beyond the clock. Under virtual time the readings are whole milliseconds, as before, and
 //! the outcomes are unchanged. `d` itself stays in milliseconds, as `Clock.now` does.
 //!
-//! The state is a task's own: a worker swaps it with the task's [`Slots`] (`sched`).
+//! The state is a task's own: a worker swaps it with the task's `Slots` (`sched`).
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;

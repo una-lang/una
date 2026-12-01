@@ -19,7 +19,7 @@ pub struct Limits {
     pub memory_mib: u64,
     /// Whether to set the address-space backstop at all: false in a build instrumented by
     /// AddressSanitizer, whose shadow memory it would break. macOS enforces no address-space
-    /// limit, and the parent reads the footprint instead ([`crate::solver::footprint`]).
+    /// limit, and the parent reads the footprint instead (`crate::solver::footprint`).
     pub address_space_backstop: bool,
 }
 

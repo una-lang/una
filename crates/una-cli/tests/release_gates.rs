@@ -233,6 +233,20 @@ fn every_timing_oracle_is_ignored_with_the_reason_that_names_its_steps() {
 }
 
 #[test]
+fn the_rust_api_documentation_builds_with_rustdoc_warnings_denied_in_every_leg() {
+    // The step "Rust API documentation" of scripts/local-ci.sh (#2442): the whole workspace
+    // documents with rustdoc's warnings denied, so that a broken intra-doc link, or one to a
+    // private item, fails the `mac`, `linux` and `linux-arm64` gates. Read as text: the command
+    // is a whole line of the script, at its top level, so that no leg skips it.
+    const STEP: &str = "step \"Rust API documentation\" env RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps --locked";
+    let script = std::fs::read_to_string(root().join("scripts/local-ci.sh")).unwrap();
+    assert!(
+        script.lines().any(|line| line == STEP),
+        "scripts/local-ci.sh must run, unindented, `{STEP}`"
+    );
+}
+
+#[test]
 fn the_timing_and_scaling_tests_of_the_cryptography_run_in_the_gate_and_the_step() {
     // The statistical timing tests of `una-crypto` are ignored in the ordinary run, and its
     // scaling tests return at once in a debug build, so they are evidence only where a script

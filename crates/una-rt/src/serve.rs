@@ -4,26 +4,26 @@
 //! same table of reply rights, and the same schedule under virtual time, so that a run of the
 //! scripted connections of `tests/serve_runs/` gives both engines the same bytes and trace.
 //!
-//! - **The run's engine** ([`Serving`]) is installed before `main` and is the same for every
+//! - **The run's engine** (`Serving`) is installed before `main` and is the same for every
 //!   task of the run: its [`Port`], its [`Rights`], whether `close` came, the tasks waiting in
 //!   `next`, and the abort that ends the run. Without one, a server operation is a defect that
 //!   ends the run with U8001, as in the interpreter. A program that serves installs the engine
-//!   of its serve threads before `main` ([`install_live`]), and the runs of
+//!   of its serve threads before `main` (`install_live`), and the runs of
 //!   `tests/serve_runs/` a scripted one, which only a runtime built with its `test-hooks` has
 //!   (`spec/31 §1` rule 10, §8 rule 6).
 //! - **Holders.** Each task has a holder number in the run, the root 0 and each started task a
 //!   fresh one; a task of `together` or `first of` holds as the task that runs its block, as in
 //!   the interpreter, which runs those tasks inline (they perform no server operation, U3033).
 //! - **`next`** checks an abort of the run, then `close`, then the host stop, then asks the
-//!   engine for a request, one atomic step ([`super::Port::next`]); with none, it lets a ready
-//!   task that can make progress run first ([`crate::sched::yield_to_progress`]), and only when
+//!   engine for a request, one atomic step ([`Port::next`]); with none, it lets a ready
+//!   task that can make progress run first (`crate::sched::yield_to_progress`), and only when
 //!   none can does it wait for the engine: on the worker under virtual time, as the interpreter
 //!   does, and on a helper of the I/O pool while the task parks under the real clock, ended by
 //!   a cancellation, an abort of the run or a host stop. A wait takes no request, so a `next`
 //!   that fails leaves every request queued (rule 4.7).
 //! - **Reply rights** are words of the heap ([`values::right_word`]); `start` moves the rights
-//!   its captures reach ([`move_at_start`]), `reply` checks the holder, and a task's end answers
-//!   what it still holds ([`answer_held`]).
+//!   its captures reach (`move_at_start`), `reply` checks the holder, and a task's end answers
+//!   what it still holds (`answer_held`).
 //! - **An abort of the run** (`spec/27 §7`) in a run that serves does not end the process at
 //!   once: it is recorded, the run's cancellation entry, which every task carries, falls to 0,
 //!   and each task stops at its next check point, `next` at the head of its loop, so that the

@@ -535,7 +535,7 @@ impl ChunkedBody {
 pub struct RequestLine<'a> {
     /// The method.
     pub method: Method,
-    /// The request target, as received; [`target`] reads it.
+    /// The request target, as received; [`origin_form`] reads one in origin-form.
     pub target: &'a str,
     /// The version.
     pub version: Version,
@@ -548,7 +548,7 @@ pub struct RequestLine<'a> {
 /// that is not three parts split by single spaces, a method that is not a token, or a target
 /// with a character outside the printable ASCII, `400`; a version other than `HTTP/1.1` and
 /// `HTTP/1.0`, `505`; a token that is not a method of `Method` in upper case, `501`, `CONNECT`
-/// and `TRACE` included. The target's own form is [`target`]'s to check.
+/// and `TRACE` included. The target's own form is [`origin_form`]'s to check.
 pub fn request_line(line: &[u8]) -> Result<RequestLine<'_>, Refusal> {
     let mut parts = line.split(|&b| b == b' ');
     let (Some(method), Some(target), Some(version), None) =

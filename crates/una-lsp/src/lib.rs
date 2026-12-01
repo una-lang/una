@@ -120,7 +120,7 @@ fn report(diagnostic: &Diagnostic, log: &mut dyn Write, form: LogForm) -> serde_
 }
 
 /// Serves LSP on `input` and `output` until `exit` or the end of the input. Messages that
-/// arrive within [`DEBOUNCE`] of each other are handled before the packages they touch are
+/// arrive within `DEBOUNCE` of each other are handled before the packages they touch are
 /// checked once. Tier 1 checks run on their own threads, so the server keeps answering, and
 /// a newer change cancels them.
 ///

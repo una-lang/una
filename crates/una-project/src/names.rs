@@ -66,7 +66,7 @@ pub fn skeleton(name: &str) -> String {
 }
 
 /// Every reserved name of ADR 0122 rule 45: the keywords and reserved words of every
-/// edition, and the names of [`RESERVED`].
+/// edition, and the names of `RESERVED`.
 pub fn reserved_names() -> impl Iterator<Item = &'static str> {
     Keyword::ALL
         .iter()

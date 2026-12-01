@@ -2,7 +2,7 @@
 //! branches of `first of` (`spec/27 §6`, ADR 0117 rule 6).
 //!
 //! Each task runs on a coroutine of its own, pinned to one worker of the run's scheduler
-//! ([`crate::sched`], ADR 0117 rules 1 to 3), with its own heap: [`crate::values`] keeps a heap
+//! (`crate::sched`, ADR 0117 rules 1 to 3), with its own heap: [`crate::values`] keeps a heap
 //! per thread, and the worker swaps the task's heap in while it runs, so reference counts stay
 //! non-atomic. The values a task captures are copied into its heap at the fork, and its result
 //! is copied back at the join. Every wait of the fork and the join parks the waiting task, so
@@ -25,7 +25,7 @@
 //! - **Races.** The branches of `first of` run as one batch. The first branch to return wins: it
 //!   takes the block's winner slot with one atomic step, and lowers the block's count to 0,
 //!   which cancels every other branch and wakes those parked on an interruptible operation
-//!   ([`crate::interrupt`]). A failure cancels nothing. The join adopts the winner's events
+//!   (`crate::interrupt`). A failure cancels nothing. The join adopts the winner's events
 //!   first, then the others' in index order, and copies the winner's value in; when every
 //!   branch failed, the block fails with the lowest-indexed failure. Under virtual time the
 //!   branches run one after another, in index order, each to its end, up to the first that
@@ -230,7 +230,7 @@ pub(crate) fn swap_slots(slots: &mut Slots) {
     }
 }
 
-/// How the last block that the thread ran ended, as [`run`] returns it.
+/// How the last block that the thread ran ended, as `run` returns it.
 pub fn status() -> i64 {
     STATUS.with(Cell::get)
 }
