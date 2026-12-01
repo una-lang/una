@@ -1190,6 +1190,11 @@ def run(una, out_dir, tip, core_check, z3):
     oracle.oracle([dict(native_canary.manifest(), digest=native_canary.digest())], una, work,
                   RUN_TIMEOUT, buf, lambda row: native_canary,
                   native_plant=lambda files: native_canary.files)
+    # No canary depends on an operation's outcome, which S-45 now redacts above `public` (#1556,
+    # #2518): each is caught through its output (`oracle`, `native`, `oracle-dependency`), the
+    # events an observer sees, which every view but the liveness one compares without their
+    # outcomes (`oracle-tasks`, `oracle-condition`, `internal`), a redacted sink argument
+    # (`redacted`) or its failure's message (`message`).
     canary_rows = {
         "native": json.loads(buf.getvalue()),
         "oracle": oracle_canary(canary_oracle(), una, work),
