@@ -109,6 +109,20 @@ pub fn read_project_file(
     Ok(decode(name.into(), &bytes, unread))
 }
 
+/// [`read_project_file`], with the [`Identity`](crate::tree::Identity) of the file read, taken
+/// from the opened descriptor, so a caller can tell later whether its path still names the file
+/// whose bytes were read (#2449). O(min(n, limit)).
+pub fn read_project_file_identified(
+    path: &Path,
+    name: impl Into<String>,
+    limit: usize,
+) -> std::io::Result<(SourceFile, crate::tree::Identity)> {
+    let limit = u64::try_from(limit).unwrap_or(u64::MAX);
+    let (bytes, unread, identity) =
+        crate::tree::read_regular_within_identified(path, limit).map_err(std::io::Error::other)?;
+    Ok((decode(name.into(), &bytes, unread), identity))
+}
+
 /// The bound of the project file named `name` (its last component), if it is one: 1 MiB for
 /// `ita.una` and `itaty.una`, 16 MiB for `ita.lock` (`spec/30 §1` rule 4).
 pub fn project_file_bound(name: &str) -> Option<usize> {

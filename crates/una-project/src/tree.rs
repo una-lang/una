@@ -253,11 +253,19 @@ fn private(_: &fs::Metadata) -> bool {
     true
 }
 
-/// A file's identity: its device and inode.
+/// A file's identity: its device and inode, both 0 off Unix, where none is read. Two entries
+/// with the same identity are the same entry, on a file system whose inode numbers are stable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Identity {
-    device: u64,
-    inode: u64,
+pub struct Identity {
+    /// The device the entry is on.
+    pub device: u64,
+    /// Its inode on that device.
+    pub inode: u64,
+}
+
+/// The [`Identity`] of the entry `meta` describes (both 0 off Unix).
+pub fn identity_of(meta: &fs::Metadata) -> Identity {
+    identity(meta)
 }
 
 #[cfg(unix)]
@@ -569,6 +577,17 @@ pub fn read_unlinked_within(path: &Path, limit: u64) -> Result<(Vec<u8>, Option<
 /// one swapped in between the check and the open. Then [`read_capped`]: the bytes, or, for a
 /// file past `limit`, no bytes and what is known of its length. O(min(n, limit)).
 pub fn read_regular_within(path: &Path, limit: u64) -> Result<(Vec<u8>, Option<Unread>), Refusal> {
+    let (bytes, unread, _) = read_regular_within_identified(path, limit)?;
+    Ok((bytes, unread))
+}
+
+/// [`read_regular_within`], with the [`Identity`] of the file read, taken from the opened
+/// descriptor: so a caller can tell later whether its path still names the file whose bytes
+/// were read (#2449). O(min(n, limit)).
+pub fn read_regular_within_identified(
+    path: &Path,
+    limit: u64,
+) -> Result<(Vec<u8>, Option<Unread>, Identity), Refusal> {
     let not_regular = || format!("`{}` is not a regular file", path.display());
     let listed = fs::metadata(path).map_err(|e| cannot("read", path, &e))?;
     if !listed.is_file() {
@@ -579,15 +598,24 @@ pub fn read_regular_within(path: &Path, limit: u64) -> Result<(Vec<u8>, Option<U
     if !opened.is_file() {
         return Err(not_regular());
     }
-    read_capped(&handle, opened.len(), limit).map_err(|e| capped_refusal(path, &e))
+    let (bytes, unread) =
+        read_capped(&handle, opened.len(), limit).map_err(|e| capped_refusal(path, &e))?;
+    Ok((bytes, unread, identity_of(&opened)))
 }
 
 /// Reads the regular file at `path` of the user's own package that has no bound of its own,
 /// such as a module under `src/`, as [`read_regular_within`] does, within `limit` bytes: a file
 /// past it is refused, never held whole (`spec/30 §1` rule 4). O(min(n, limit)).
 pub fn read_regular(path: &Path, limit: u64) -> Result<Vec<u8>, Refusal> {
-    match read_regular_within(path, limit)? {
-        (bytes, None) => Ok(bytes),
+    read_regular_identified(path, limit).map(|(bytes, _)| bytes)
+}
+
+/// [`read_regular`], with the [`Identity`] of the file read, taken from the opened descriptor
+/// (#2449). O(min(n, limit)).
+pub fn read_regular_identified(path: &Path, limit: u64) -> Result<(Vec<u8>, Identity), Refusal> {
+    let (bytes, unread, identity) = read_regular_within_identified(path, limit)?;
+    match (bytes, unread) {
+        (bytes, None) => Ok((bytes, identity)),
         (_, Some(Unread::Holds(size))) => Err(format!(
             "`{}` holds {size} bytes, more than the {limit} a file of a package may hold",
             path.display()
