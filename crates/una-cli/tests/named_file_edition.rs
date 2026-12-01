@@ -7,6 +7,8 @@
 
 #[path = "common/hermetic.rs"]
 mod hermetic;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -28,7 +30,7 @@ const JOINED_CALL_0_1: &str =
     "add_three(100000000000000000, 200000000000000000, 300000000000000000)";
 
 fn una(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(args)

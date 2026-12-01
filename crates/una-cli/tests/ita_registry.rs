@@ -4,6 +4,8 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 #[path = "../../una-project/tests/support/registry.rs"]
 mod support;
 
@@ -463,7 +465,7 @@ fn add_edits_an_ita_una_with_crlf_line_ends() {
             format!("{head}\n").replace('\n', line_end),
         )
         .unwrap();
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_una"))
+        let output = std::process::Command::new(pinned_una::una_with_runtime())
             .current_dir(&dir)
             .args(["ita", "add", "acme/ledger", "0.3"])
             .env("UNA_ITAOCA", &itaoca)
@@ -733,7 +735,7 @@ fn bundle_needs_the_registry() {
 /// Runs the `una` binary in `dir`, as `una ita add` works on the package in the current
 /// directory: the exit code, stdout and stderr.
 fn una_at(dir: &Path, args: &[&str]) -> (u8, String, String) {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = std::process::Command::new(pinned_una::una_with_runtime())
         .current_dir(dir)
         .args(args)
         .env_remove("UNA_ITAOCA")

@@ -5,6 +5,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -16,7 +19,7 @@ fn repository() -> PathBuf {
 }
 
 fn una_in(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(args)
@@ -534,7 +537,7 @@ pub double(x: Int) -> Int
     // no other test makes or reads that key while it runs (#282).
     let home = root.join("home");
     let una = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una_with_runtime())
             .env("HOME", &home)
             .env_remove("UNA_PROOF_KEY")
             .args(args)
@@ -553,7 +556,7 @@ pub double(x: Int) -> Int
     assert_eq!(output.status.code(), Some(1));
     assert!(stdout(&output).contains("\nobligations: 0 proven, 1 refuted, 0 unknown; 1 cached\n"));
     assert!(stderr(&output).contains("U5001"), "{}", stderr(&output));
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", &home)
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "trace", "NUM_1"])
@@ -711,7 +714,7 @@ fn json_outputs_are_byte_identical_across_runs_and_thread_counts() {
         let _ = una_in(dir, &args);
         let first = una_in(dir, &args);
         let second = una_in(dir, &args);
-        let single = Command::new(env!("CARGO_BIN_EXE_una"))
+        let single = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .args(&args)

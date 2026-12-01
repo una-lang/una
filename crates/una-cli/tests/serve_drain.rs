@@ -19,6 +19,8 @@
 
 #[path = "common/native_build.rs"]
 mod native_build;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -119,7 +121,7 @@ fn package(port: u16, count: &str, engine: Engine) -> PathBuf {
     std::fs::write(dir.join("src/srv.una"), SERVED.replace("COUNT", count)).unwrap();
     if engine == Engine::Native {
         runtime();
-        let built = Command::new(env!("CARGO_BIN_EXE_una"))
+        let built = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env("NO_COLOR", "1")
             .args(["build", "."])
@@ -144,7 +146,7 @@ impl Running {
     fn start(dir: &Path, engine: Engine) -> Self {
         let mut command = match engine {
             Engine::Interpreter => {
-                let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+                let mut command = Command::new(pinned_una::una_with_runtime());
                 command
                     .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                     .env_remove("UNA_TEST_RUN_SERVER")

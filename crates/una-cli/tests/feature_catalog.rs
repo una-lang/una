@@ -2,6 +2,9 @@
 //! packages. The existing conformance runner owns their runtime expectations.
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::indexing_slicing)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -15,7 +18,7 @@ fn the_catalog_and_its_negative_controls_pass() {
         let mut command = Command::new("python3");
         command.arg("-B").arg(root().join(script));
         if script.ends_with("site-features.py") {
-            let version = Command::new(env!("CARGO_BIN_EXE_una"))
+            let version = Command::new(pinned_una::una_with_runtime())
                 .arg("--version")
                 .output()
                 .unwrap();
@@ -29,7 +32,7 @@ fn the_catalog_and_its_negative_controls_pass() {
                 .arg("--editions")
                 .arg(editions)
                 .arg("--una")
-                .arg(env!("CARGO_BIN_EXE_una"));
+                .arg(pinned_una::una_with_runtime());
         }
         let output = command.output().unwrap();
         assert!(

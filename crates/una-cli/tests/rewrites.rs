@@ -11,6 +11,9 @@
     clippy::unwrap_used
 )]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -39,7 +42,7 @@ fn package(name: &str, source: &str) -> PathBuf {
 }
 
 fn diagnostics(root: &Path) -> Vec<Value> {
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "check", "--tier", "0", "."])
@@ -289,7 +292,7 @@ fn a_guard_that_does_not_fail_is_not_rewritten() {
             assert!(repair["edit"].is_null(), "{diagnostic:#?}");
         }
     }
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["fix", "."])

@@ -4,6 +4,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -346,7 +349,7 @@ fn a_precondition_of_a_driven_function_is_refused_by_both_engines() {
             ],
         ];
         for args in runs {
-            let output = std::process::Command::new(env!("CARGO_BIN_EXE_una"))
+            let output = std::process::Command::new(pinned_una::una_with_runtime())
                 .env("NO_COLOR", "1")
                 .args(&args)
                 .output()
@@ -368,7 +371,7 @@ fn a_precondition_of_a_driven_function_is_refused_by_both_engines() {
 fn una_run_refuses_a_state_hand_off_in_other_units() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/conformance/security/drive_state_units_step");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = std::process::Command::new(pinned_una::una_with_runtime())
         .args([
             "run",
             "--virtual-time",

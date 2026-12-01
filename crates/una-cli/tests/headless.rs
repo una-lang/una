@@ -6,6 +6,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -18,7 +21,7 @@ fn repository() -> PathBuf {
 
 /// Runs `una --json <args>` in `dir`: the exit code and the one document on stdout.
 fn una(dir: &Path, args: &[&str]) -> (i32, Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .arg("--json")
@@ -168,7 +171,7 @@ example \"a second after midnight\"
     );
 
     // 5. A usage error is the only output outside a document: exit code 2 and stderr.
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["--json", "check", "no-such-package"])

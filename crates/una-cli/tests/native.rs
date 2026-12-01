@@ -26,6 +26,8 @@ mod cpu;
 mod hermetic;
 #[path = "common/native_build.rs"]
 mod native_build;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 #[path = "common/timing.rs"]
 mod timing;
 
@@ -339,7 +341,7 @@ fn runs_alike_linked_by_una_link_and_by_cc(test: &str, name: &str, grants: &[&st
     let mut outcomes = Vec::new();
     for linker in ["cc", "internal"] {
         let exe = dir.join(format!("exe-{linker}"));
-        let built = Command::new(env!("CARGO_BIN_EXE_una"))
+        let built = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .env("NO_COLOR", "1")
@@ -588,7 +590,7 @@ fn una_build_links_by_itself_deterministically_and_fails_closed() {
     // 2, nothing written (a runtime built into `una` would be U8001).
     let broken = scratch.join("broken.a");
     std::fs::write(&broken, b"!<arch>\nnot an archive member").unwrap();
-    let refused = Command::new(env!("CARGO_BIN_EXE_una"))
+    let refused = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .env("UNA_RT_LIB", &broken)
@@ -1126,7 +1128,7 @@ fn una_build_finds_the_runtime_through_a_symlinked_una() {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let link = bin.join("una");
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_una"), &link).unwrap();
+    std::os::unix::fs::symlink(pinned_una::una_with_runtime(), &link).unwrap();
     let output = Command::new(&link)
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
@@ -1142,6 +1144,53 @@ fn una_build_finds_the_runtime_through_a_symlinked_una() {
         String::from_utf8_lossy(&output.stderr)
     );
     let run = Command::new(dir.join("target/una/linked"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "Hello, Una\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The `una` that the native tests start is the pinned build, in a directory of the test
+/// target's `tmp` that also holds a symbolic link to the runtime library beside
+/// `CARGO_BIN_EXE_una`, so no rebuild removes the `una` a test starts, and `una build` links
+/// that library (#2451).
+#[cfg(unix)]
+#[test]
+fn the_pinned_una_builds_with_the_runtime_beside_it() {
+    use std::os::unix::fs::MetadataExt;
+    runtime();
+    let pinned = pinned_una::una_with_runtime();
+    assert_ne!(pinned, Path::new(env!("CARGO_BIN_EXE_una")));
+    assert!(
+        pinned.starts_with(env!("CARGO_TARGET_TMPDIR")),
+        "{}",
+        pinned.display()
+    );
+    let inode = |path: &Path| std::fs::metadata(path).unwrap().ino();
+    assert_eq!(inode(&pinned), inode(pinned_una::una()));
+    let beside = pinned.parent().unwrap().join("libuna_rt.a");
+    assert_eq!(inode(&beside), inode(&built_runtime()));
+    assert_eq!(pinned_una::una_with_runtime(), pinned);
+    let dir = package(
+        "pinned",
+        "\n[run]\nentry = \"hello\"\ngrants = [\"console\"]\n",
+        &[("src/hello.una", HELLO)],
+    );
+    let built = Command::new(&pinned)
+        .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+        .env_remove("UNA_PROOF_KEY")
+        .env_remove("UNA_RT_LIB")
+        .args(["build"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let run = Command::new(dir.join("target/una/pinned"))
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&run.stdout), "Hello, Una\n");
@@ -1168,7 +1217,7 @@ fn build_with_embedded(
     rt_lib: &Path,
 ) -> Output {
     build_with_embedded_by(
-        Path::new(env!("CARGO_BIN_EXE_una")),
+        &pinned_una::una_with_runtime(),
         dir,
         out,
         embedded,
@@ -1213,8 +1262,8 @@ fn una_beside_junk_runtimes(install: &Path) -> PathBuf {
     std::fs::create_dir_all(bin.join("lib")).unwrap();
     std::fs::create_dir_all(install.join("lib")).unwrap();
     let una = bin.join("una");
-    if std::fs::hard_link(env!("CARGO_BIN_EXE_una"), &una).is_err() {
-        std::fs::copy(env!("CARGO_BIN_EXE_una"), &una).unwrap();
+    if std::fs::hard_link(pinned_una::una(), &una).is_err() {
+        std::fs::copy(pinned_una::una(), &una).unwrap();
     }
     for junk in [
         bin.join("lib/libuna_rt.a"),
@@ -1285,7 +1334,7 @@ fn an_embedded_runtime_is_linked_and_una_rt_lib_has_no_effect() {
         .unwrap();
     assert_eq!(development.status.code(), Some(2), "{development:?}");
     // A development build reads `UNA_RT_LIB`: the junk file fails its link.
-    let development = Command::new(env!("CARGO_BIN_EXE_una"))
+    let development = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .env_remove("UNA_TEST_EMBEDDED_RUNTIME")
@@ -1297,7 +1346,7 @@ fn an_embedded_runtime_is_linked_and_una_rt_lib_has_no_effect() {
         .unwrap();
     assert_eq!(development.status.code(), Some(2), "{development:?}");
     // And, from the same runtime file, it links the same executable.
-    let development = Command::new(env!("CARGO_BIN_EXE_una"))
+    let development = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .env_remove("UNA_TEST_EMBEDDED_RUNTIME")
@@ -1332,7 +1381,7 @@ fn the_report_names_the_digest_of_the_embedded_runtime() {
     std::fs::write(&embedded, &bytes).unwrap();
     let digest = sha256_hex(&bytes);
     let report = |json: bool, stand_in: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+        let mut command = Command::new(pinned_una::una_with_runtime());
         command
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
@@ -1436,7 +1485,7 @@ fn an_executable_does_not_depend_on_where_una_and_its_runtime_are_installed() {
         std::fs::create_dir_all(&lib).unwrap();
         std::fs::copy(&built, lib.join("libuna_rt.a")).unwrap();
         let out = dir.join(install).join("out");
-        let output = Command::new(env!("CARGO_BIN_EXE_una"))
+        let output = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .env("UNA_RT_LIB", lib.join("libuna_rt.a"))
@@ -2632,7 +2681,7 @@ fn a_closed_output_pipe_is_a_failed_write_not_a_signal() {
     let events: Value = serde_json::from_slice(&std::fs::read(&trace).unwrap()).unwrap();
     assert_eq!(events.as_array().unwrap().len(), 20001);
     let (_, interpreted) = first_line(
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .args(["run", "."]),
@@ -2673,7 +2722,7 @@ fn a_failed_write_to_stderr_exits_as_una_run_does() {
         &["--grant", "console", "--max-depth", "20"][..],
     ] {
         let interpreted = closed(
-            Command::new(env!("CARGO_BIN_EXE_una"))
+            Command::new(pinned_una::una_with_runtime())
                 .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                 .env_remove("UNA_PROOF_KEY")
                 .arg("run")
@@ -2713,7 +2762,7 @@ fn a_closed_stdout_is_reported_on_stderr_by_both_engines() {
             .unwrap()
     };
     let interpreted = closed(
-        Command::new(env!("CARGO_BIN_EXE_una"))
+        Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_PROOF_KEY")
             .args(["run", "."]),
@@ -5268,7 +5317,7 @@ fn signalled(
 /// `una run`, and the executable `una build` writes, of the package in `dir`, as commands.
 fn engines(dir: &Path, name: &str, args: &[&str]) -> [Command; 2] {
     runtime();
-    let mut run = Command::new(env!("CARGO_BIN_EXE_una"));
+    let mut run = Command::new(pinned_una::una_with_runtime());
     run.env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .current_dir(dir)

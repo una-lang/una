@@ -10,6 +10,8 @@
 
 #[path = "common/hermetic.rs"]
 mod hermetic;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -56,7 +58,7 @@ fn refused(case: &Path) -> Sites {
 
 /// The `task switch` sites of the report of the package in `dir`, each at `internal`.
 fn listed(dir: &Path, name: &str) -> Sites {
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .args(["--json", "report", "."])
@@ -138,7 +140,7 @@ fn an_entry_in_a_handler_s_operation_body_names_the_handler() {
     // Review L1 of #1742: a check point in an operation body lies outside every function, and
     // its entry names the handler, `m.h` (`spec/13 §6`), never an empty name.
     let case = hermetic::repository().join("tests/conformance/runtime/operations_under_secret");
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .args(["--json", "report", "."])

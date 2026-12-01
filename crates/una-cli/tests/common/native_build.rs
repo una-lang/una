@@ -1,6 +1,8 @@
 //! Building and running native programs in the tests of `una-cli`: the repository root, the
 //! runtime library that `una build` links, and `una` itself. Shared by `native.rs` and
-//! `timing_channels.rs` (#1145).
+//! `timing_channels.rs` (#1145). `una` is the pinned build of `common/pinned_una.rs`, beside
+//! its runtime library (#2451): each test file that includes this one also includes that one
+//! as `pinned_una`.
 
 // Each test file uses its own subset of these helpers.
 #![allow(dead_code)]
@@ -190,10 +192,11 @@ pub fn hold_test_build(source: &Path, dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// Runs `una` in `dir`, once the runtime library is built: `una build` links it, and cargo
-/// builds the test binaries before the staticlib on a cold target directory.
+/// builds the test binaries before the staticlib on a cold target directory. The `una` is the
+/// pinned build beside a link to that library (`pinned_una::una_with_runtime`, #2451).
 pub fn una(dir: &Path, args: &[&str]) -> Output {
     runtime();
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(super::pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(args)
@@ -204,9 +207,9 @@ pub fn una(dir: &Path, args: &[&str]) -> Output {
 }
 
 /// `una check .` in `dir`, with no runtime library built first, since checking links nothing:
-/// the check of every timing oracle's program (#1947).
+/// the check of every timing oracle's program (#1947). The `una` is the pinned build (#2451).
 pub fn una_check(dir: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_una"))
+    Command::new(super::pinned_una::una())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")
         .args(["check", "."])

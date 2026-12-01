@@ -3,6 +3,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::path::{Path, PathBuf};
 
 use pretty_assertions::assert_eq;
@@ -885,7 +888,7 @@ fn una_ends(dir: &Path, args: &[&str]) -> (u8, String) {
 /// [`una_ends`] with a limit of `seconds`.
 #[cfg(unix)]
 fn una_ends_within(dir: &Path, args: &[&str], seconds: u64) -> (u8, String) {
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_una"))
+    let mut child = std::process::Command::new(pinned_una::una_with_runtime())
         .current_dir(dir)
         .args(args)
         .env_remove("UNA_ITAOCA")
@@ -1941,7 +1944,7 @@ fn no_command_but_una_ita_opens_a_connection() {
 /// Runs the `una` binary in `dir`, as `una ita add` and `update` work on the package in the
 /// current directory: the exit code, stdout and stderr.
 fn una_at(dir: &Path, args: &[&str]) -> (u8, String, String) {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = std::process::Command::new(pinned_una::una_with_runtime())
         .current_dir(dir)
         .args(args)
         .env_remove("UNA_ITAOCA")

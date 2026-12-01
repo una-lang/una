@@ -5,6 +5,9 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
+
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -81,7 +84,7 @@ fn package(name: &str, grants: &str, source: &str, data: &[(&str, &[u8])]) -> Pa
 /// Runs `una` with `args` in `dir`, with `UNA_TEST_TEXT` set to `value` when there is one.
 fn una(dir: &Path, args: &[&str], value: Option<&[u8]>) -> Output {
     runtime();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+    let mut command = Command::new(pinned_una::una_with_runtime());
     command
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env_remove("UNA_PROOF_KEY")

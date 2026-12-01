@@ -9,6 +9,8 @@
 
 #[path = "common/hermetic.rs"]
 mod hermetic;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::process::Command;
 
@@ -20,7 +22,7 @@ fn listed(name: &str) -> Vec<String> {
     let dir = hermetic::repository()
         .join("tests/conformance/security")
         .join(name);
-    let output = Command::new(env!("CARGO_BIN_EXE_una"))
+    let output = Command::new(pinned_una::una_with_runtime())
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("NO_COLOR", "1")
         .args(["--json", "report", "."])

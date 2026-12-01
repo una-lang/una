@@ -17,6 +17,8 @@
 
 #[path = "common/native_build.rs"]
 mod native_build;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -96,7 +98,7 @@ fn package_granted(
     std::fs::write(dir.join("src/srv.una"), program).unwrap();
     if engine == Engine::Native {
         runtime();
-        let built = Command::new(env!("CARGO_BIN_EXE_una"))
+        let built = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env("NO_COLOR", "1")
             .args(["build", "."])
@@ -215,7 +217,7 @@ fn start_with(
 ) -> Running {
     let mut command = match engine {
         Engine::Interpreter => {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_una"));
+            let mut command = Command::new(pinned_una::una_with_runtime());
             command
                 .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                 .env_remove("UNA_TEST_RUN_SERVER")
@@ -1130,7 +1132,7 @@ fn refused_before_serving(name: &str, program: &str, at: &str) {
     let dir = package(name, port, program, Engine::Interpreter);
     // Neither needs a test flag to serve (`spec/31 §1` rule 10), so neither has one here.
     for verb in ["run", "build"] {
-        let out = Command::new(env!("CARGO_BIN_EXE_una"))
+        let out = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env_remove("UNA_TEST_RUN_SERVER")
             .env("NO_COLOR", "1")
@@ -1562,7 +1564,7 @@ fn example_copy(name: &str, sources: &[&str], address: &str, port: u16, engine: 
     .unwrap();
     if engine == Engine::Native {
         runtime();
-        let built = Command::new(env!("CARGO_BIN_EXE_una"))
+        let built = Command::new(pinned_una::una_with_runtime())
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .env("NO_COLOR", "1")
             .args(["build", "."])

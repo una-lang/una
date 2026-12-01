@@ -8,6 +8,8 @@
 
 #[path = "common/native_build.rs"]
 mod native_build;
+#[path = "common/pinned_una.rs"]
+mod pinned_una;
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -36,7 +38,8 @@ fn a_stop_handling_program_runs_under_low_limits_in_both_engines() {
     let source = root().join("tests/conformance/runtime/for_ever_on_stop/src/alive.una");
     let program = std::fs::read_to_string(source).unwrap();
     let dir = within_package("fdlimit", "alive", &program);
-    let una = Path::new(env!("CARGO_BIN_EXE_una"));
+    let pinned = pinned_una::una_with_runtime();
+    let una = pinned.as_path();
     let native = dir.join("target/una/fdlimit");
     for limit in [64, 256, 512] {
         let interpreted = limited(&dir, limit, una, &["run", "."]);
@@ -66,7 +69,8 @@ fn a_limit_too_small_for_the_runtime_is_a_usage_error_in_both_engines() {
     let source = root().join("tests/conformance/runtime/for_ever_on_stop/src/alive.una");
     let program = std::fs::read_to_string(source).unwrap();
     let dir = within_package("fdtiny", "alive", &program);
-    let una = Path::new(env!("CARGO_BIN_EXE_una"));
+    let pinned = pinned_una::una_with_runtime();
+    let una = pinned.as_path();
     let native = dir.join("target/una/fdtiny");
     for (engine, program, args) in [
         ("una run", una, &["run", "."][..]),
@@ -159,7 +163,8 @@ fn a_run_with_one_free_descriptor_starts_or_is_a_usage_error() {
         "alive",
         "module alive\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"hello\")\n",
     );
-    let una = Path::new(env!("CARGO_BIN_EXE_una"));
+    let pinned = pinned_una::una_with_runtime();
+    let una = pinned.as_path();
     // `una --version` needs no descriptor of its own.
     let version = crowded(&plain, 64, 1, una, &["--version"]);
     assert_eq!(version.status.code(), Some(0), "{version:?}");
@@ -209,7 +214,8 @@ fn a_run_with_no_free_descriptor_ends_in_the_system_loader() {
         "alive",
         "module alive\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"hello\")\n",
     );
-    let una = Path::new(env!("CARGO_BIN_EXE_una"));
+    let pinned = pinned_una::una_with_runtime();
+    let una = pinned.as_path();
     let native = plain.join("target/una/fdnone");
     for (what, program, args) in [
         ("una --version", una, &["--version"][..]),
