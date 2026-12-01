@@ -1,6 +1,7 @@
--- test: `L_lim` at a request in a handler's operation (ADR 0116 amendment of 2026-10-25, C, #1154): the operation runs in a `together` branch beside `public` work only, but a request in a handler's operation belongs to no function, so its ancestors' term stays `⊤` (U4001 at the request), as before the precise `τ_conc`
+-- test: `L_lim` at a request in a handler's operation (ADR 0116 amendment of 2026-10-25, C, #1154): the operation runs in a `together` branch beside `public` work only, but a request in a handler's operation belongs to no function, so its ancestors' term stays `⊤` (U4001 at the request), as before the precise `τ_conc`; since the ADR 0117 amendment of 2026-11-28 (item 2, #1717), a package that performs an operation of `Http` has `L_res` at least `internal` joined with when its requests are made, and the request in the handler's operation, whose history is `⊤`, reaches the other request too (U4001)
 -- spec: spec/27 §9
--- expect: error U4001 at src/server.una:32:25
+-- expect: error U4001 at src/server.una:33:25
+-- expect: error U4001 at src/server.una:24:23
 module server
 
 crunch(key: secret Int) -> secret Int = key * 3

@@ -1961,8 +1961,9 @@ impl Residue {
 ///
 /// **Conservative.** It counts every such statement, not only one whose block can fail, since a
 /// cancellation from outside it cancels its tasks too, and every such race. A `within`'s cut
-/// leaves nothing: the helper ends the exchange at the covering deadline itself, and the task
-/// waits for it (P9).
+/// leaves nothing on the helper: it ends the exchange at the covering deadline itself, and the
+/// task waits for it (P9). What a deadline's cut leaves on the lookup and connect pools, a place
+/// of its zone's share, is the term of [`cut_requests`], which [`residue_of`] joins.
 ///
 /// **Linear.** O(V + E) for the graph, which the caller builds once, and O(size of the seeds)
 /// for the constructs, with one map of the sources' messages to merge a site checked twice.
@@ -2465,15 +2466,167 @@ fn outside_constructs(env: &Env<'_>, graph: &Graph) -> Vec<(Label, String)> {
     out
 }
 
+/// What the label P11 of `spec/27 §9` rule 5 needs beyond the findings, for the term of `L_res`
+/// that counts the requests a deadline can cut ([`cut_requests`]): the manifest, for a driven
+/// run's gaps; the sources of the package and of the standard modules, for Core IR; and how a
+/// `within` that the probe has not labeled yet counts (`Some(public)` inside the probe, the
+/// bottom of its least fixpoint; `None` after it, `⊤`).
+#[derive(Clone, Copy)]
+pub(crate) struct History<'a> {
+    /// The package's manifest.
+    pub(crate) settings: &'a una_project::Manifest,
+    /// The package's sources and the standard modules'.
+    pub(crate) sources: (&'a una_syntax::SourceDb, &'a una_syntax::SourceDb),
+    /// The label of a `within` that [`Env::within_timing`] does not hold yet.
+    pub(crate) absent: Option<&'a Label>,
+}
+
 /// `L_res` of the package (ADR 0116 P9), with its graph built and the precise `τ_conc` of its
-/// constructs computed here (`spec/27 §11`): O(V + E log E + F + size of the seeds). `L_srv`
-/// keeps the preview's `τ_conc` (`concurrent`) until slice 6 of the plan on #1087.
-pub(crate) fn residue_of(env: &Env<'_>, findings: &Findings) -> Residue {
+/// constructs computed here (`spec/27 §11`): O(V + E log E + F + size of the seeds), with the
+/// term of the requests a deadline can cut ([`cut_requests`], ADR 0117 amendment of
+/// 2026-11-28, item 2). `L_srv` keeps the preview's `τ_conc` (`concurrent`) until slice 6 of
+/// the plan on #1087.
+pub(crate) fn residue_of(env: &Env<'_>, findings: &Findings, history: History<'_>) -> Residue {
     let graph = graph(env, findings);
     let concurrent = concurrent_functions(findings);
     let concurrency = concurrency(env, findings, &graph);
-    let residue = residue(env, findings, &graph, &concurrency);
+    let mut residue = residue(env, findings, &graph, &concurrency);
+    // P11 over a Core IR that misses the body of a function that makes a request (a body in
+    // error, in a round of the probe) would miss its gaps: `⊤` then, so the meet is P10's.
+    let p11 = |concurrency: &Concurrency| {
+        let (label, _, _, complete) = super::between::limit_label(
+            env,
+            findings,
+            history.settings,
+            concurrency,
+            &Residue::none(),
+            history.sources,
+            &internal_label(),
+            history.absent,
+        );
+        if complete {
+            label
+        } else {
+            Label::top(&env.categories)
+        }
+    };
+    cut_requests(env, findings, &graph, &concurrency, &p11, &mut residue);
     server_label(env, findings, &graph, &concurrent, residue)
+}
+
+/// `internal`, with no category.
+fn internal_label() -> Label {
+    Label {
+        level: una_syntax::ast::Level::Internal,
+        ..Label::public()
+    }
+}
+
+/// The term of `L_res` that counts the requests a deadline can cut (ADR 0117 amendment of
+/// 2026-11-28, item 2; `spec/26 §7` rule 5 item 6). Every request of `Http` has a deadline
+/// (`spec/24 §4` rule 2), which can cut it while its lookup or its connection still holds a
+/// place of its zone's share of the pools, and that place delays a later request of the zone.
+/// When that happens depends on when the request was made and on how long the name takes to
+/// resolve, which the host's resolver and the zone decide (`internal`). So in a package that
+/// performs an operation of `Http`, `L_res` joins
+///
+/// ```text
+/// internal ⊔ L⁰_lim,   L⁰_lim = P10⁰ ⊓ P11⁰
+/// ```
+///
+/// where `P10⁰` and `P11⁰` are the labels P10 and P11 of `spec/27 §9` rule 5 over every request
+/// of the package, whatever limits the grants carry, each without its own term for `L_res`:
+/// `P10⁰` from [`site_labels`] with [`Residue::none`], `P11⁰` from `p11`, which is called only
+/// when `P10⁰` is above `internal`, since the meet is `internal` at most otherwise. Neither
+/// reads the `L_res` this computes, so there is no cycle; the labels of the deadlines that P11
+/// reads come from the probe's previous round, which only rises; `P10⁰` reads that round's
+/// labels too, through the `within`s in the bodies, a join with `L_res` that reaches the same
+/// least fixpoint. Core IR leaves out a body in
+/// error, so in a round of the probe whose checks found errors P11 could miss the gaps of a
+/// function that makes a request; `p11` is then `⊤`, fail-closed, and the meet is `P10⁰`.
+///
+/// **Sources.** One per function that holds a request, in source order, labeled
+/// `internal ⊔ (P10⁰ of its requests ⊓ P11⁰)`, whose join is the term (labels form a
+/// distributive lattice), so a message names the request whose deadline leaves the residue.
+/// **Limit of the name.** The message names the first function, in source order, whose source
+/// is above the bound, not the code that raised it: `P10⁰` reads `τ⁰` of the bodies, which hold
+/// the results of `within`s whose labels the probe's previous round joined with `L_res`, so a
+/// function that reads nothing `secret` itself can rise with the package's history and be the
+/// one named (`within_http`, review 1 L1 of #1717). The label is right; only the name is
+/// coarse. A
+/// request in a handler's operation is named as such. A package with no request has no term:
+/// its `L_res` is unchanged.
+///
+/// **Linear.** `P10⁰` is one pass of [`ancestor_labels`], O(V + E) label joins; `P11⁰`, when
+/// it is needed, builds Core IR and walks each body once (`spec/27 §9` rule 5, last
+/// paragraph); then O(R log R) for the `R` requests.
+pub(crate) fn cut_requests(
+    env: &Env<'_>,
+    findings: &Findings,
+    graph: &Graph,
+    concurrency: &Concurrency,
+    p11: &dyn Fn(&Concurrency) -> Label,
+    residue: &mut Residue,
+) {
+    if findings.http_sites.is_empty() {
+        return;
+    }
+    let internal = internal_label();
+    let p10 = site_labels(
+        env,
+        graph,
+        concurrency,
+        &Residue::none(),
+        &findings.http_sites,
+    );
+    // `P10⁰ ⊑ internal` makes the meet `internal` at most: no Core IR to build.
+    let p11 = if p10.label.flows_to(&internal) {
+        None
+    } else {
+        Some(p11(concurrency))
+    };
+    let mut sites: Vec<(&HttpSite, &LimitSite)> =
+        findings.http_sites.iter().zip(&p10.sites).collect();
+    sites.sort_by_key(|(site, _)| (site.span.file, site.span.start, site.span.end));
+    let mut index: BTreeMap<Option<usize>, usize> = BTreeMap::new();
+    let mut sources: Vec<(Label, String)> = Vec::new();
+    for (site, limit) in sites {
+        let history = match &p11 {
+            Some(p11) => limit.label.meet(p11),
+            None => limit.label.clone(),
+        };
+        let label = internal.join(&history);
+        match index.get(&site.function) {
+            Some(&at) => {
+                if let Some((joined, _)) = sources.get_mut(at) {
+                    *joined = joined.join(&label);
+                }
+            }
+            None => {
+                let place = site
+                    .function
+                    .and_then(|id| env.functions.get(id))
+                    .map_or_else(
+                        || "a handler's operation".to_owned(),
+                        |def| match env.modules.get(def.module).map(|m| m.path.as_str()) {
+                            Some(path) if !path.is_empty() => format!("`{path}.{}`", def.name),
+                            _ => format!("`{}`", def.name),
+                        },
+                    );
+                index.insert(site.function, sources.len());
+                sources.push((
+                    label,
+                    format!(
+                        "the requests in {place} that a deadline can cut while their lookup or connection still holds their zone's place in a pool"
+                    ),
+                ));
+            }
+        }
+    }
+    for (label, source) in sources {
+        residue.label = residue.label.join(&label);
+        residue.sources.push((label, source));
+    }
 }
 
 /// `L_res` with `L_srv` joined in (ADR 0123, S4 amendment IF-S1, `spec/31 §1`): in a package

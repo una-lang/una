@@ -57,7 +57,11 @@ fn checked(text: &str) -> una_check::TypeCheck {
     let errors: Vec<String> = check
         .diagnostics
         .iter()
+        // The refusal of a request's history (proposed ADR 0117 amendment of 2026-12-01, #1717)
+        // is reported after Core IR is built, whose summaries these tests read: a program with
+        // `secret` work between two requests has it, as P11 means it to.
         .filter(|d| d.severity == una_diag::Severity::Error && d.code.as_str() != "U8101")
+        .filter(|d| !d.message.starts_with("every request of `Http` fails"))
         .map(|d| format!("{} {}", d.code.as_str(), d.message))
         .collect();
     assert!(errors.is_empty(), "{errors:?}");

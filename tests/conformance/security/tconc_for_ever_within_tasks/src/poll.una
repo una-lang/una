@@ -1,6 +1,7 @@
--- test: precise `τ_conc` of a `for ever within` (ADR 0116 C, `spec/27 §11`): the loop runs in the block of a `tasks` statement, beside a started task that works on a `secret`, so `τ_conc` at the loop is `secret`, above the `internal` failure of `Http` (U4001 at the loop)
+-- test: precise `τ_conc` of a `for ever within` (ADR 0116 C, `spec/27 §11`): the loop runs in the block of a `tasks` statement, beside a started task that works on a `secret`, so `τ_conc` at the loop is `secret`, above the `internal` failure of `Http` (U4001 at the loop); under the proposed ADR 0117 amendment of 2026-12-01 (#1717, review 1 H1), a request whose history is above `internal` is refused with U4001 too, since a deadline's cut of an earlier request of its zone can delay it and its `internal` failure would carry that history
 -- spec: spec/27 §11
--- expect: error U4001 at src/poll.una:23:5
+-- expect: error U4001 at src/poll.una:24:5
+-- expect: error U4001 at src/poll.una:25:29
 module poll
 
 import std.time (millisecond)

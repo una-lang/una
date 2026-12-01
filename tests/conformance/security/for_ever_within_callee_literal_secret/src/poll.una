@@ -1,6 +1,8 @@
--- test: the failures that the deadline of a `for ever within` causes carry the timing label of its body, which counts every value the code it reaches computes (ADR 0116 IF5, IF8, ADR 0116 amendment of 2026-11-06, #1685): a body that calls a function making a `secret` value from its own literals makes `Http`'s `internal` failure too low (U4001 at the loop), as a body reading a `secret` binding does; the same body on `public` values is accepted
+-- test: the failures that the deadline of a `for ever within` causes carry the timing label of its body, which counts every value the code it reaches computes (ADR 0116 IF5, IF8, ADR 0116 amendment of 2026-11-06, #1685): a body that calls a function making a `secret` value from its own literals makes `Http`'s `internal` failure too low (U4001 at the loop), as a body reading a `secret` binding does; the same body on `public` values is accepted; since the ADR 0117 amendment of 2026-11-28 (item 2, #1717), a package that performs an operation of `Http` has `L_res` at least `internal` joined with when its requests are made, and the package's request after the `secret` value makes the loop on `public` values refused too (U4001); under the proposed ADR 0117 amendment of 2026-12-01 (#1717, review 1 H1), a request whose history is above `internal` is refused with U4001 too, since a deadline's cut of an earlier request of its zone can delay it and its `internal` failure would carry that history
 -- spec: spec/26 §7
--- expect: error U4001 at src/poll.una:30:3
+-- expect: error U4001 at src/poll.una:32:3
+-- expect: error U4001 at src/poll.una:42:3
+-- expect: error U4001 at src/poll.una:34:27
 module poll
 
 import std.time (millisecond)

@@ -1,6 +1,8 @@
--- test: the driver's gaps (ADR 0116 P11): `Suf(init) ⊔ Pre(step)` lies between the requests of `init` and those of the first step, and `init` works on a `secret` after its request: U4001 at the request in `init`
+-- test: the driver's gaps (ADR 0116 P11): `Suf(init) ⊔ Pre(step)` lies between the requests of `init` and those of the first step, and `init` works on a `secret` after its request: U4001 at the request in `init`; since the ADR 0117 amendment of 2026-11-28 (item 2, #1717), a package that performs an operation of `Http` has `L_res` at least `internal` joined with when its requests are made, and the `secret` history of the request in `init` reaches the tick of `step` and its request too (U4001)
 -- spec: spec/27 §9
--- expect: error U4001 at src/counter.una:11:25
+-- expect: error U4001 at src/counter.una:13:25
+-- expect: error U4001 at src/counter.una:18:34
+-- expect: error U4001 at src/counter.una:21:25
 module counter
 
 import std.drive (Tick)

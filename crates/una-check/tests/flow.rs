@@ -801,6 +801,81 @@ fn a_for_ever_within_beside_secret_tasks_names_the_tasks_beside_it() {
     );
 }
 
+/// The U4001 messages of a package of edition 0.5 whose one module is `text`, at `src/app.una`.
+fn timing_errors(text: &str) -> Vec<String> {
+    let manifest = "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"0.5\"\n";
+    let (names, types) = run(&[("una.toml", manifest), ("src/app.una", text)], false);
+    assert!(names.is_empty(), "{names:?}");
+    types
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "U4001")
+        .map(|d| d.message.clone())
+        .collect()
+}
+
+/// A package with a request in `fetch`, whose body is `before`, the request, then `after`, and
+/// a `within` over pure work on `public` data bound to a `let` of type `ty` in `probe`.
+fn cut_package(fetch_params: &str, before: &str, after: &str, ty: &str) -> String {
+    format!(
+        "module app\n\nimport std.time (millisecond)\n\ncrunch(key: secret Int) -> secret Int = key * 3\n\ndouble(n: Int) -> Int = n * 2\n\npub fetch({fetch_params}url: Text) -> Unit\n  uses @http: Http[get]\n=\n{before}  const reply = attempt @http.get(url, headers: [], key_name: None)\n{after}  unit\n\npub probe(n: Int) -> {ty}\n=\n  const w: {ty} = double(n) within 10 * millisecond\n    if error use 0\n  w\n"
+    )
+}
+
+/// ADR 0117 amendment of 2026-11-28, item 2 (#1717): in a package that performs an operation of
+/// `Http`, `L_res` is at least `internal`, so a `within` over pure work on `public` data is
+/// `internal`, and the message names the requests whose deadline can leave residue; with no
+/// request in the package, the term is absent and the `within` stays `public`.
+#[test]
+fn a_package_that_makes_requests_has_internal_residue() {
+    let refused = timing_errors(&cut_package("", "", "", "Int"));
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].contains("a flow from `internal` to `public`")
+            && refused[0].contains("the requests in `app.fetch` that a deadline can cut"),
+        "{refused:?}"
+    );
+    // The accepted twin: the `within`'s label is `internal`, no higher.
+    assert_eq!(
+        timing_errors(&cut_package("", "", "", "internal Int")),
+        Vec::<String>::new()
+    );
+    // No request in the package: no term.
+    let without = "module app\n\nimport std.time (millisecond)\n\ndouble(n: Int) -> Int = n * 2\n\npub probe(n: Int) -> Int\n=\n  const w: Int = double(n) within 10 * millisecond\n    if error use 0\n  w\n";
+    assert_eq!(timing_errors(without), Vec::<String>::new());
+}
+
+/// The term is `internal ⊔ L⁰_lim`, with `L⁰_lim` the meet of P10 and P11 of `spec/27 §9`
+/// rule 5 (ADR 0117 amendment of 2026-11-28, item 2): `secret` work before the only request
+/// raises P10, the ancestors' bodies, but not P11, the code between two requests, so the meet
+/// stays `internal`; `secret` work between two requests raises both, and the term is `secret`.
+#[test]
+fn the_residue_of_a_cut_request_takes_the_meet_of_p10_and_p11() {
+    let before = "  const spent = crunch(key)\n";
+    let params = "key: secret Int, ";
+    assert_eq!(
+        timing_errors(&cut_package(params, before, "", "internal Int")),
+        Vec::<String>::new()
+    );
+    let between = "  const first = attempt @http.get(url, headers: [], key_name: None)\n  const spent = crunch(key)\n";
+    let refused = timing_errors(&cut_package(params, between, "", "internal Int"));
+    // The `within` of `probe`, and, under the proposed amendment of 2026-12-01 (review 1 H1),
+    // each of the two requests, whose `secret` history their `internal` failures would carry.
+    assert_eq!(refused.len(), 3, "{refused:?}");
+    assert!(
+        refused[0].contains("a flow from `secret` to `internal`")
+            && refused[0].contains("the requests in `app.fetch` that a deadline can cut"),
+        "{refused:?}"
+    );
+    assert!(
+        refused[1..].iter().all(
+            |message| message.starts_with("every request of `Http` fails")
+                && message.contains("the code between two requests in `app.fetch`")
+        ),
+        "{refused:?}"
+    );
+}
+
 // ----- `Json` values that carry labeled data (ADR 0073 J5, accepted amendment of 2026-11-09, #917) -----
 
 /// The diagnostics of one module `t` in a package of `edition`, at `src/t.una`, whose

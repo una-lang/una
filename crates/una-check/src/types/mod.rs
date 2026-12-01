@@ -809,8 +809,16 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
                     );
                 }
             }
+            // ADR 0117 amendment of 2026-11-28, item 2: P11 of the requests' history, with a
+            // `within` not labeled yet at the bottom of the fixpoint.
+            let public = label::Label::public();
+            let history = timing::History {
+                settings: package.settings,
+                sources: (package.sources, &standard.sources),
+                absent: Some(&public),
+            };
             let (labels, residue) = if withins {
-                authority::within_labels(&env, &probe)
+                authority::within_labels(&env, &probe, history)
             } else {
                 (std::collections::BTreeMap::new(), timing::Residue::none())
             };
@@ -819,7 +827,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
                 let residue = if withins {
                     residue.clone()
                 } else {
-                    timing::residue_of(&env, &probe)
+                    timing::residue_of(&env, &probe, history)
                 };
                 authority::clock_labels(&env, &probe, package.settings, &residue)
                     .into_iter()
@@ -984,7 +992,15 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     let drive_units = authority::drive_units(&env, package.settings);
     authority::serve_functions(&env, package.settings, &mut report);
     // `L_res` of the checked package, computed once for every site that joins it (ADR 0116 P9).
-    let residue = timing::residue_of(&env, &findings);
+    let residue = timing::residue_of(
+        &env,
+        &findings,
+        timing::History {
+            settings: package.settings,
+            sources: (package.sources, &standard.sources),
+            absent: None,
+        },
+    );
     authority::drive_timing(&env, &findings, package.settings, &residue, &mut report);
     authority::serve_within(&env, &findings, package.settings, &residue, &mut report);
     let limit_label = authority::limit_timing(

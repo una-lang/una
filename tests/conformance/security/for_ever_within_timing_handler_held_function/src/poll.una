@@ -1,6 +1,7 @@
--- test: the body of a `for ever within` that installs a handler whose parameter is a kind with a field of function type has the timing label `⊤` (ADR 0116 IF5 item 3, IF8, issue #1436), here a field that runs a loop of `secret` length, so `Http`'s `internal` failure is too low (U4001 at the loop)
+-- test: the body of a `for ever within` that installs a handler whose parameter is a kind with a field of function type has the timing label `⊤` (ADR 0116 IF5 item 3, IF8, issue #1436), here a field that runs a loop of `secret` length, so `Http`'s `internal` failure is too low (U4001 at the loop); under the proposed ADR 0117 amendment of 2026-12-01 (#1717, review 1 H1), a request whose history is above `internal` is refused with U4001 too, since a deadline's cut of an earlier request of its zone can delay it and its `internal` failure would carry that history
 -- spec: spec/26 §7
--- expect: error U4001 at src/poll.una:32:3
+-- expect: error U4001 at src/poll.una:33:3
+-- expect: error U4001 at src/poll.una:35:27
 module poll
 
 import std.time (millisecond)

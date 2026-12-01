@@ -158,7 +158,7 @@ pub main() -> Unit
   uses @http: Http[get]
   diverges
 =
-  let key: secret Int = {key}
+  let key: internal Int = {key}
   let parts = 1 + 1023 * key
   let earlier = together for i in 0..<parts
     i
@@ -231,8 +231,12 @@ fn timed_out(dir: &Path, run: usize) -> bool {
 #[ignore = "security timing oracle: run by the timing-channels step of local-ci and the release gates"]
 fn a_public_block_s_timing_never_depends_on_how_many_tasks_secret_code_started() {
     // #1145, ADR 0116 amendment P8 and §G, `spec/27 §1` rule 4, on the real clock, with
-    // `--workers 1024`. The `secret` key, 0 or 1, decides whether a block starts 1 task or
-    // 1,024 before the loop; nothing else differs. In the loop, under the deadline, a `public`
+    // `--workers 1024`. The key, 0 or 1, decides whether a block starts 1 task or 1,024 before
+    // the loop; nothing else differs. The key is `internal`, not `secret`, since the ADR 0117
+    // amendment of 2026-11-28, item 2 (#1717): with a `secret` key the requests' history is
+    // `secret`, `L_res` raises the loop's deadline to it, and `una check` refuses the program
+    // (U4001), so a `secret` key cannot reach the runtime. The label is the checker's alone: the
+    // executable, and so what this oracle measures of the runtime's scheduling, is the same. In the loop, under the deadline, a `public`
     // block forks 1,024 tasks between a request to `/mark` and one to `/hold`, which the server
     // holds for 50 ms. The outcome is whether `/hold` meets the deadline.
     //

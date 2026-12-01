@@ -1,0 +1,22 @@
+-- test: the twin of `tconc_residue_cut` whose `w` is declared `internal`: the `within` has the `internal` timing label that `L_res` gives a package that performs an operation of `Http` (ADR 0117 amendment of 2026-11-28, item 2), which `w` can hold, so the program is accepted
+-- spec: spec/26 §7
+-- expect: ok
+module cut
+
+import std.time (millisecond)
+
+double(n: Int) -> Int = n * 2
+
+--- A request whose deadline can cut it before the resolver answers.
+pub fetch(url: Text) -> Unit
+  uses @http: Http[get]
+=
+  const reply = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+--- A deadline around pure work on `public` data, in a function that makes no request.
+pub probe(n: Int) -> internal Int
+=
+  const w: internal Int = double(n) within 10 * millisecond
+    if error use 0
+  w

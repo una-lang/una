@@ -1,7 +1,11 @@
--- test: the body of a `for ever within` that calls `map` with a lambda written at the call has the timing label of what the lambda captures (ADR 0116 IF5 items 2 and 4, IF8): on `public` captures `Http`'s `internal` failure is accepted; a `secret` capture, or a function value whose code is not known at the call, makes it too low (U4001 at the loop)
+-- test: the body of a `for ever within` that calls `map` with a lambda written at the call has the timing label of what the lambda captures (ADR 0116 IF5 items 2 and 4, IF8): on `public` captures `Http`'s `internal` failure is accepted; a `secret` capture, or a function value whose code is not known at the call, makes it too low (U4001 at the loop); since the ADR 0117 amendment of 2026-11-28 (item 2, #1717), a package that performs an operation of `Http` has `L_res` at least `internal` joined with when its requests are made, and the requests of `secretly` and `opaquely` are made at times their `secret` and unknown code decide, so the loop on `public` captures is refused too (U4001); under the proposed ADR 0117 amendment of 2026-12-01 (#1717, review 1 H1), a request whose history is above `internal` is refused with U4001 too, since a deadline's cut of an earlier request of its zone can delay it and its `internal` failure would carry that history
 -- spec: spec/26 §7
--- expect: error U4001 at src/poll.una:23:3
--- expect: error U4001 at src/poll.una:33:3
+-- expect: error U4001 at src/poll.una:27:3
+-- expect: error U4001 at src/poll.una:37:3
+-- expect: error U4001 at src/poll.una:17:3
+-- expect: error U4001 at src/poll.una:19:27
+-- expect: error U4001 at src/poll.una:29:27
+-- expect: error U4001 at src/poll.una:39:27
 module poll
 
 import std.time (millisecond)

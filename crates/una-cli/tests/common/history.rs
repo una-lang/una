@@ -151,7 +151,14 @@ pub fn observe_history(
     server.take();
     let output = if native {
         let built = una(&dir, &["build", "."]);
-        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        if built.status.code() != Some(0) {
+            // A program that `una check` refuses has no executable: what the outside sees is
+            // the build's refusal (`http_limits.rs`, the `secret` half), which must be the
+            // refusal of the requests' history, never another failure of the program.
+            assert_history_refused(&built);
+            let _ = std::fs::remove_dir_all(&dir);
+            return (built.status.code(), String::new(), server.take());
+        }
         Command::new(dir.join("target/una/history"))
             .args(["--grant", &limited])
             .current_dir(&dir)
@@ -160,6 +167,9 @@ pub fn observe_history(
     } else {
         una(&dir, &["run", ".", "--grant", &limited])
     };
+    if !native && output.status.code() == Some(1) {
+        assert_history_refused(&output);
+    }
     let received = server.take();
     let _ = std::fs::remove_dir_all(&dir);
     (
@@ -167,4 +177,15 @@ pub fn observe_history(
         String::from_utf8_lossy(&output.stdout).into_owned(),
         received,
     )
+}
+
+/// Asserts that `output` is `una`'s refusal of the history program for the history of its
+/// requests (ADR 0117 amendment of 2026-11-28, item 2, #1717): U4001, naming the requests of
+/// `history.fetch` that a deadline can cut.
+fn assert_history_refused(output: &std::process::Output) {
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.contains("U4001") && said.contains("the requests in `history."),
+        "not the refusal of the requests' history: {said}"
+    );
 }

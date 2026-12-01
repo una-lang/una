@@ -1,0 +1,17 @@
+-- test: proposed ADR 0117 amendment of 2026-12-01 (#1717, review 1 H1): a deadline's cut of the first request can leave its lookup holding its zone's place, which delays the second request of the zone, possibly past its own deadline, so the second request's `internal` `TimedOut` would carry when the first was made; the `secret` work between the two requests makes that history `secret`, with no `within` anywhere: U4001 at each request
+-- spec: spec/24 §5
+-- expect: error U4001 at src/bare.una:12:25
+-- expect: error U4001 at src/bare.una:14:26
+module bare
+
+crunch(key: secret Int) -> secret Int = key * 3
+
+pub fetch(key: secret Int, url: Text) -> internal Bool
+  uses @http: Http[get]
+=
+  const first = attempt @http.get(url, headers: [], key_name: None)
+  const spent = crunch(key)
+  const second = attempt @http.get(url, headers: [], key_name: None)
+  when second
+    is Ok(response) -> true
+    is Err(failure) -> false

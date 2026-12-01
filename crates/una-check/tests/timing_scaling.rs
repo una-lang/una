@@ -1,11 +1,13 @@
 //! Scaling of the timing label of the sites (ADR 0116 amendment of 2026-10-25, E and I; slice 7
 //! of #1087): `τ⁰` of each site comes from per-node summaries closed once per package
 //! (`timing::Summaries`), not from a search of the call graph per site, which made `n` sites that
-//! reach `n` functions O(n²). Three shapes, each at four sizes:
+//! reach `n` functions O(n²). Four shapes, each at four sizes:
 //! - a chain of `n` functions, each with a `together` whose branch calls the next under a
 //!   `within`, so every site reaches the rest of the chain;
 //! - one function with `n` `within`s beside one construct;
-//! - `n` statements that a `limiter` scopes over, each reaching the rest of a chain of calls.
+//! - `n` statements that a `limiter` scopes over, each reaching the rest of a chain of calls;
+//! - a chain of `n` functions that make requests, for the term of `L_res` that counts the
+//!   requests a deadline can cut (ADR 0117 amendment of 2026-11-28, item 2, #1717).
 //!
 //! Counted first (ADR 0077): the timing and pass steps, which the process-wide counters count,
 //! must at most double with each doubling, with a margin of 10 %. Timed as a fallback, over a
@@ -89,6 +91,27 @@ fn limiters(n: usize) -> String {
     text
 }
 
+/// A chain of `n` functions, each with a `within`, then a request, `secret` work and a call of
+/// the next: every function performs an operation of `Http`, so `L_res` gains the term of the
+/// requests a deadline can cut (ADR 0117 amendment of 2026-11-28, item 2), and the `secret`
+/// work between two requests raises P10 above `internal`, so P11 is computed too, with Core IR,
+/// in every round of the probe of pass 2 and once after it.
+fn requests(n: usize) -> String {
+    let mut text = String::from(HEAD);
+    text.push_str("\ncrunch(key: secret Int) -> secret Int = key * 3\n");
+    for i in 0..n {
+        let call = if i + 1 == n {
+            "unit".to_owned()
+        } else {
+            format!("f{}(key, n: n, url: url)", i + 1)
+        };
+        text.push_str(&format!(
+            "\npub f{i}(key: secret Int, n: Int, url: Text) -> Unit\n  uses @http: Http[get]\n=\n  let w: secret Int = step(n) within 10 * millisecond\n    if error use 0\n  let first = attempt @http.get(url, headers: [], key_name: None)\n  let spent = crunch(key)\n  {call}\n"
+        ));
+    }
+    text
+}
+
 /// 400 functions, each with `tasks` statements nested `d` deep, a `let` at each level and, at
 /// the innermost, a read of every outer binding (amendment I): the frames are `400 × d` and the
 /// reads `400 × d`, each read free in the frames inside the one that binds it. Recording every
@@ -137,6 +160,13 @@ fn nested_within(d: usize) -> String {
         }
     }
     text
+}
+
+/// Whether `code` is the refusal of a request's `secret` history (proposed ADR 0117 amendment
+/// of 2026-12-01, #1717), which the shape of requests a deadline can cut is made to have: its
+/// `secret` work between two requests is what drives P11.
+fn history_refusal(code: &str) -> bool {
+    code.starts_with("U4001 every request of `Http` fails")
 }
 
 /// The codes of the package `text`, and the timing, pass and frame steps its type check took.
@@ -194,11 +224,13 @@ fn the_timing_label_of_the_sites_scales_linearly() {
         ("a chain", chain as fn(usize) -> String),
         ("many sites", many),
         ("`limiter` statements", limiters),
+        ("requests a deadline can cut", requests),
     ] {
         let counts: Vec<usize> = sizes
             .iter()
             .map(|&n| {
-                let (codes, steps) = checked(&make(n));
+                let (mut codes, steps) = checked(&make(n));
+                codes.retain(|code| !history_refusal(code.as_str()));
                 assert_eq!(codes, Vec::<String>::new(), "{shape} of {n}");
                 steps
             })
@@ -207,7 +239,8 @@ fn the_timing_label_of_the_sites_scales_linearly() {
         let span = [sizes[0], sizes[3]];
         timing::assert_growth(shape, &span, 0.0, timing::FLOOR, 24.0, |n| {
             let (text, at) = (make(n), sizes.iter().position(|&size| size == n).unwrap());
-            let ((codes, steps), took) = timing::timed(|| checked(&text));
+            let ((mut codes, steps), took) = timing::timed(|| checked(&text));
+            codes.retain(|code| !history_refusal(code.as_str()));
             assert_eq!(codes, Vec::<String>::new(), "{shape} of {n}");
             // The count is deterministic: the same in every run.
             assert_eq!(

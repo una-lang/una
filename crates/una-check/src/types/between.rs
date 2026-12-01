@@ -124,6 +124,15 @@ impl Summaries {
     }
 }
 
+/// What [`limit_label`] returns: the label, the source a message names, the units whose `Gap`
+/// is above the bound with that `Gap`, and whether Core IR holds every requesting body.
+pub(crate) type LimitLabel = (
+    Label,
+    Option<(String, Label)>,
+    std::collections::BTreeMap<String, Label>,
+    bool,
+);
+
 /// P11's `L_lim` of the checked package (ADR 0117 IF4, ADR 0116 P11): the join of `Gap` over
 /// every unit that reaches a request, of the driver's gaps in a driven run (all of `τ⁰(step)`,
 /// `Suf(init) ⊔ Pre(step)` and `Pre(on_stop)`), of `τ_conc` at every request, and of `L_res`;
@@ -131,7 +140,13 @@ impl Summaries {
 /// `bound`, with that `Gap`. Core IR is elaborated for it, so
 /// it runs only when P10's label is above `internal`. A deadline's decision is the label the
 /// checks gave its time-out (`τ` of the `within`, of the body of a `for ever within`), `L_res`
-/// joined; a driver whose `step` Core IR does not hold counts as `⊤`.
+/// joined; a driver whose `step` Core IR does not hold counts as `⊤`. A `within` that
+/// [`super::env::Env::within_timing`] does not hold yet counts as `absent` when it is given, the
+/// bottom of the probe's least fixpoint (`public`), and as `⊤` otherwise. The last value is
+/// whether Core IR holds the body of every function that makes a request: Core IR leaves out a
+/// body in error, and P11 then misses its gaps, so a caller that needs P11 to be sound in a
+/// round with errors (the probe of pass 2) takes `⊤` for P11 when it is `false`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn limit_label(
     env: &super::env::Env<'_>,
     findings: &super::Findings,
@@ -140,18 +155,15 @@ pub(crate) fn limit_label(
     residue: &super::timing::Residue,
     sources: (&una_syntax::SourceDb, &una_syntax::SourceDb),
     bound: &Label,
-) -> (
-    Label,
-    Option<(String, Label)>,
-    std::collections::BTreeMap<String, Label>,
-) {
+    absent: Option<&Label>,
+) -> LimitLabel {
     let top = Label::top(&env.categories);
     let (program, _) = super::elab::program(env, findings, sources.0, sources.1);
     // The label of each deadline's decision, by the span of the whole `e within d` and by that
     // of a `for ever within` loop, as Core IR keeps them.
     let mut deadlines: HashMap<Span, Label> = HashMap::new();
     for site in &findings.withins {
-        if let Some(label) = env.within_timing.get(&site.key) {
+        if let Some(label) = env.within_timing.get(&site.key).or(absent) {
             deadlines.insert(site.span, label.join(&residue.label));
         }
     }
@@ -235,7 +247,29 @@ pub(crate) fn limit_label(
             |(_, s)| s.clone(),
         )
     });
-    (label, culprit, raised)
+    // Every function that makes a request has its unit; a request outside a function (a
+    // handler's operation) counts as missing, fail-closed.
+    // The units' names are hashed once and each requesting function looked up once: O(U + R)
+    // on average for `U` units and `R` requests, never a scan of the units per request.
+    let names: std::collections::HashSet<&str> = summaries
+        .units
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    let mut seen: std::collections::HashSet<Option<usize>> = std::collections::HashSet::new();
+    let complete = findings.http_sites.iter().all(|site| {
+        if !seen.insert(site.function) {
+            return true;
+        }
+        una_core::label_counters::pass_step();
+        site.function
+            .and_then(|id| env.functions.get(id))
+            .is_some_and(|def| {
+                let module = env.modules.get(def.module).map_or("", |m| m.path.as_str());
+                names.contains(format!("{module}.{}", def.name).as_str())
+            })
+    });
+    (label, culprit, raised, complete)
 }
 
 /// A unit's name as a message shows it.

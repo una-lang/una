@@ -1,6 +1,7 @@
--- test: labels bottom up (#1087 slice 8b): reads of a generic parameter `x: T`, whose label `ℓ_T` only the reads carry (a value's label drops its symbols), at depths 2 and 3 under a `for ever within`: the read of `x` is free in every open frame, so the loop's timing label carries `ℓ_T`; a read of the alias `y`, bound inside the first `tasks`, is free only in the frames inside it
+-- test: labels bottom up (#1087 slice 8b): reads of a generic parameter `x: T`, whose label `ℓ_T` only the reads carry (a value's label drops its symbols), at depths 2 and 3 under a `for ever within`: the read of `x` is free in every open frame, so the loop's timing label carries `ℓ_T`; a read of the alias `y`, bound inside the first `tasks`, is free only in the frames inside it; since the ADR 0117 amendment of 2026-11-28 (item 2, #1717), a package that performs an operation of `Http` has `L_res` at least `internal` joined with when its requests are made, and the `within` of `inner` is `internal`, which its `public` result cannot hold (U4001)
 -- spec: spec/27 §11
--- expect: error U4001 at src/m.una:14:3
+-- expect: error U4001 at src/m.una:15:3
+-- expect: error U4001 at src/m.una:56:3
 module m
 
 import std.time (millisecond)
