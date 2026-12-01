@@ -1,0 +1,49 @@
+-- test: `mod` on a dividend proven non-negative, which native code computes as an unsigned remainder (RB-7 of ADR 0106, #1983), gives the Euclidean remainder of both engines at the edges of the tagged range, by a variable divisor of either sign, by a literal divisor of either sign and on `U32`; its twins with a dividend that may be negative keep the signed path
+-- spec: spec/11 §4
+-- grant: console
+-- expect: run-output "natural 0 1 0 4611686018427387903 4611686018427387902 0 0"
+-- expect: run-output "literal 145586001 0 1000000006 6 0"
+-- expect: run-output "narrow 1 0 0 4294967294"
+-- expect: run-output "signed 1 1 2 2 0"
+module remainders
+
+-- The non-negative integers of a tagged word, and all of them.
+kind Natural = Int in 0..4611686018427387903
+
+kind Word = Int in -4611686018427387904..4611686018427387903
+
+-- Both operands fit a tagged word, and the dividend is proven non-negative.
+natural(x: Natural, y: Word) -> Int
+  requires y != 0
+=
+  x mod y
+
+-- A literal divisor of each sign.
+prime(x: Natural) -> Int = x mod 1000000007
+
+seven(x: Natural) -> Int = x mod -7
+
+-- `U32` is non-negative by its width.
+narrow(x: U32, y: U32) -> U32
+  requires y != 0
+=
+  if x.to_int() mod y.to_int() in 0..4294967295 then x mod y else 0
+
+-- The twins: a dividend that may be negative keeps the signed path.
+signed(x: Word, y: Word) -> Int
+  requires y != 0
+=
+  x mod y
+
+signed_narrow(x: I32, y: I32) -> I32
+  requires y != 0
+=
+  if x.to_int() mod y.to_int() in -2147483648..2147483647 then x mod y else 0
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("natural {natural(0, y: 1)} {natural(7, y: -2)} {natural(4611686018427387903, y: 4611686018427387903)} {natural(4611686018427387903, y: -4611686018427387904)} {natural(4611686018427387902, y: 4611686018427387903)} {natural(1000000006, y: 1)} {natural(10, y: -1)}")
+  @console.print("literal {prime(4611686018427387903)} {prime(1000000007)} {prime(1000000006)} {seven(20)} {seven(0)}")
+  @console.print("narrow {narrow(4294967295, y: 4294967294)} {narrow(0, y: 5)} {narrow(4294967295, y: 1)} {narrow(4294967294, y: 4294967295)}")
+  @console.print("signed {signed(-7, y: 2)} {signed(-7, y: -2)} {signed(-4611686018427387904, y: 3)} {signed_narrow(-7, y: 3)} {signed_narrow(-2147483648, y: -1)}")

@@ -2936,6 +2936,12 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         } if !self.exact => Some(*int),
                         _ => None,
                     },
+                    unsigned_remainder: match (prim, args.as_slice()) {
+                        (Prim::Mod, [dividend, divisor]) if machine && !self.exact => {
+                            unsigned_remainder(dividend, divisor, env)
+                        }
+                        _ => None,
+                    },
                 };
                 self.prim(*prim, &operands, width, *span)
             }
@@ -4357,10 +4363,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let result = self.call("una_rt_int_div", &[a, b])?;
                 self.overflow_test(result, prim, width, span)
             }
+            // On a dividend proven non-negative, RB-7's defined form (ADR 0106, #1983): the
+            // unsigned remainder of the untagged words, with no sign correction and no runtime
+            // call ([`unsigned_remainder_word`]). The zero-divisor test and the range test of a
+            // fixed-width result stay.
             Prim::Mod => {
                 let (a, b) = (operand(first)?.0, operand(second)?.0);
                 self.fault_on_zero(b, una_core::Fault::Mod, span);
-                let result = self.call("una_rt_int_mod", &[a, b])?;
+                let result = match width.unsigned_remainder {
+                    Some(divisor) => unsigned_remainder_word(&mut self.builder, a, b, divisor),
+                    None => self.call("una_rt_int_mod", &[a, b])?,
+                };
                 self.overflow_test(result, prim, width, span)
             }
             Prim::Neg => {
@@ -4688,6 +4701,45 @@ struct Width {
     /// `overflow` obligation (`spec/18 §3`) and whose result is tested against the type's
     /// range all the same, as the interpreter tests it (#2482).
     fixed: Option<una_core::IntType>,
+    /// For a `mod` whose operands fit a tagged word and whose dividend is proven
+    /// non-negative, the divisor of its unsigned form (RB-7, #1983); `None` elsewhere.
+    unsigned_remainder: Option<Divisor>,
+}
+
+/// The divisor of a `mod` in its unsigned form ([`unsigned_remainder_word`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Divisor {
+    /// A nonzero literal, by its magnitude: a constant that Cranelift's mid-end turns into a
+    /// multiplication by its reciprocal.
+    Literal(u64),
+    /// A word whose value is proven in the tagged range, of either sign.
+    Word,
+}
+
+/// The divisor of the unsigned form of `dividend mod divisor`, whose operands are proven to fit
+/// a tagged word, when the dividend is proven non-negative: a literal at least 0, or a variable
+/// whose type's proven range (`range.rs`, facts F2 to F4 of ADR 0112's amendment of 2026-11-25)
+/// starts at 0 or above. A zero literal divisor keeps the runtime's path, behind the
+/// zero-divisor test that always faults there.
+fn unsigned_remainder(dividend: &Atom, divisor: &Atom, env: &Env) -> Option<Divisor> {
+    let non_negative = match dividend {
+        Atom::Int(digits) => digits.parse::<i64>().is_ok_and(|n| n >= 0),
+        Atom::Var(name) => env
+            .get(name.as_str())
+            .and_then(|(_, ty)| range::proven_range(ty))
+            .is_some_and(|(least, _)| least >= 0),
+        _ => false,
+    };
+    if !non_negative {
+        return None;
+    }
+    match divisor {
+        Atom::Int(digits) => match digits.parse::<i64>() {
+            Ok(n) if n != 0 => Some(Divisor::Literal(n.unsigned_abs())),
+            _ => None,
+        },
+        _ => Some(Divisor::Word),
+    }
 }
 
 /// The level that redacts a value labeled `label` in a trace, when it is above `public`.
@@ -4847,6 +4899,46 @@ fn unchecked_word(builder: &mut FunctionBuilder<'_>, prim: Prim, a: Value, b: Va
         }
     };
     builder.ins().bor_imm_s(word, 1)
+}
+
+/// `a mod b` over the integer words `a` and `b`, the dividend proven non-negative and both
+/// proven tagged, in RB-7's defined form (ADR 0106, ADR 0112 EL-2, #1983): the unsigned
+/// remainder of the untagged dividend by the magnitude of the untagged divisor, retagged.
+///
+/// With `a = 2x + 1`, `x >= 0`, and `b = 2y + 1`, `y != 0`, the Euclidean remainder of `x` by
+/// `y` is the remainder of `x` by `|y|` (`spec/11 §4`: it lies in `[0, |y|)`), which for
+/// `x >= 0` is the unsigned remainder. So the sign correction of `una_rt_int_mod` and its call
+/// go, and nothing else: the zero-divisor test is the caller's, before this.
+///
+/// Defined at every pair of words, whatever the facts (RP-5): `|y|` is made at least 1, so the
+/// division never traps, even on the word 0 or a word the zero test
+/// did not see; and the result `r < |y| <= 2^62` is retagged as `2r + 1`, an odd word, an `Int`
+/// immediate. A wrong fact (a negative dividend read as unsigned, a handle read as a number)
+/// costs a wrong `Int` value, never a trap or a word the runtime would read as an object. O(1).
+fn unsigned_remainder_word(
+    builder: &mut FunctionBuilder<'_>,
+    a: Value,
+    b: Value,
+    divisor: Divisor,
+) -> Value {
+    let x = builder.ins().sshr_imm_s(a, 1);
+    let magnitude = match divisor {
+        Divisor::Literal(k) => builder.ins().iconst(types::I64, k as i64),
+        Divisor::Word => {
+            // `|y|` as `(y ^ s) - s` with `s` the sign mask, then 1 in place of 0: `|y| | (|y|
+            // == 0)`. With `y` in `[-2^62, 2^62)`, `|y|` cannot wrap.
+            let y = builder.ins().sshr_imm_s(b, 1);
+            let sign = builder.ins().sshr_imm_s(y, 63);
+            let flipped = builder.ins().bxor(y, sign);
+            let magnitude = builder.ins().isub(flipped, sign);
+            let zero = builder.ins().icmp_imm_s(IntCC::Equal, magnitude, 0);
+            let zero = builder.ins().uextend(types::I64, zero);
+            builder.ins().bor(magnitude, zero)
+        }
+    };
+    let r = builder.ins().urem(x, magnitude);
+    let twice = builder.ins().ishl_imm_s(r, 1);
+    builder.ins().bor_imm_s(twice, 1)
 }
 
 /// Whether `prim`, `+`, `-` or `*`, gives a result in the tagged range for any two operands in
@@ -5403,5 +5495,216 @@ mod tests {
         }
         assert_eq!(descriptor_name("T"), "$T");
         assert_eq!(kind(&descriptor_type()), Ok(Kind::Bool));
+    }
+
+    /// The word `body` gives for the constant words `a` and `b`, as the mid-end of `una build`
+    /// folds it; with `optimized` false, the function as emitted, with the two words as
+    /// parameters, for a look at its instructions.
+    fn pair_function(
+        operands: Option<(i64, i64)>,
+        optimized: bool,
+        body: impl FnOnce(&mut FunctionBuilder<'_>, Value, Value) -> Value,
+    ) -> cranelift_codegen::ir::Function {
+        use cranelift_codegen::Context;
+        use cranelift_codegen::control::ControlPlane;
+        use cranelift_codegen::ir::{Function, Signature, UserFuncName};
+        use cranelift_frontend::FunctionBuilderContext;
+
+        let isa = crate::isa().unwrap();
+        let mut signature = Signature::new(isa.default_call_conv());
+        if operands.is_none() {
+            signature.params.push(AbiParam::new(types::I64));
+            signature.params.push(AbiParam::new(types::I64));
+        }
+        signature.returns.push(AbiParam::new(types::I64));
+        let mut func = Function::with_name_signature(UserFuncName::user(0, 0), signature);
+        let mut context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut func, &mut context);
+            let block = builder.create_block();
+            builder.append_block_params_for_function_params(block);
+            builder.switch_to_block(block);
+            builder.seal_block(block);
+            let (a, b) = match operands {
+                Some((a, b)) => (
+                    builder.ins().iconst(types::I64, a),
+                    builder.ins().iconst(types::I64, b),
+                ),
+                None => {
+                    let params = builder.block_params(block);
+                    (params[0], params[1])
+                }
+            };
+            let result = body(&mut builder, a, b);
+            builder.ins().return_(&[result]);
+            builder.finalize(isa.frontend_config());
+        }
+        if !optimized {
+            return func;
+        }
+        let mut context = Context::for_function(func);
+        context
+            .optimize(isa.as_ref(), &mut ControlPlane::default())
+            .unwrap();
+        context.func
+    }
+
+    /// The word of [`unsigned_remainder_word`] on the constant words `a` and `b`, as the
+    /// mid-end of `una build` folds it.
+    fn remainder_constant(a: i64, b: i64, divisor: Divisor) -> i64 {
+        use cranelift_codegen::ir::InstructionData;
+        let func = pair_function(Some((a, b)), true, |builder, a, b| {
+            unsigned_remainder_word(builder, a, b, divisor)
+        });
+        let entry = func.layout.entry_block().unwrap();
+        let last = func.layout.last_inst(entry).unwrap();
+        let returned = func.dfg.inst_args(last)[0];
+        let defined = func.dfg.value_def(returned).unwrap_inst();
+        match func.dfg.insts[defined] {
+            InstructionData::UnaryImm { imm, .. } => imm.bits(),
+            _ => panic!("not folded to a constant:\n{}", func.display()),
+        }
+    }
+
+    #[test]
+    fn the_unsigned_remainder_is_the_euclidean_one_on_a_non_negative_dividend_1983() {
+        // Every non-negative dividend and nonzero divisor near the edges of the tagged range,
+        // of both signs: the word is the tagged Euclidean remainder (`spec/11 §4`), as the
+        // runtime's `mod` gives it.
+        let dividends = [
+            0_i128,
+            1,
+            2,
+            6,
+            7,
+            1_000_000_006,
+            1_000_000_007,
+            TAGGED.1 - 1,
+            TAGGED.1,
+        ];
+        let divisors = [
+            1_i128,
+            -1,
+            2,
+            -2,
+            3,
+            -7,
+            1_000_000_007,
+            TAGGED.1,
+            TAGGED.1 - 1,
+            TAGGED.0,
+            TAGGED.0 + 1,
+        ];
+        for x in dividends {
+            for y in divisors {
+                let expected = x.rem_euclid(y);
+                let (a, b) = ((2 * x + 1) as i64, (2 * y + 1) as i64);
+                let word = remainder_constant(a, b, Divisor::Word);
+                assert_eq!(i128::from(word), 2 * expected + 1, "{x} mod {y}");
+                let literal = remainder_constant(a, b, Divisor::Literal(y.unsigned_abs() as u64));
+                assert_eq!(
+                    i128::from(literal),
+                    2 * expected + 1,
+                    "{x} mod {y}, literal"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_wrong_fact_gives_a_wrong_int_never_a_trap_or_a_handle_1983() {
+        // A negative dividend (a wrong sign fact), a handle or the word 0 in either operand (a
+        // wrong operand fact): the division is never by zero, so it folds, and the word is
+        // always odd, an `Int` immediate whose value lies below the divisor's magnitude.
+        let words = probe_words(0, 1_000_000_007);
+        for &a in &words {
+            for &b in &words {
+                if b == 1 {
+                    // The tagged zero: the caller's zero-divisor test faults first.
+                    continue;
+                }
+                let word = remainder_constant(a, b, Divisor::Word);
+                assert_eq!(word & 1, 1, "{a:#x} mod {b:#x}");
+                let magnitude = i128::from(b >> 1).abs().max(1);
+                let value = i128::from(word >> 1);
+                assert!(
+                    0 <= value && value < magnitude,
+                    "{a:#x} mod {b:#x}: {value}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_literal_divisor_becomes_a_multiplication_with_no_division_1983() {
+        // `x mod 1000000007`, the remainder of ADR 0106's K2 kernel: after the mid-end of
+        // `una build`, a multiplication by the reciprocal, no `urem` and no runtime call.
+        use cranelift_codegen::ir::Opcode;
+        let func = pair_function(None, true, |builder, a, b| {
+            unsigned_remainder_word(builder, a, b, Divisor::Literal(1_000_000_007))
+        });
+        let opcodes: Vec<Opcode> = func
+            .layout
+            .blocks()
+            .flat_map(|block| func.layout.block_insts(block))
+            .map(|inst| func.dfg.insts[inst].opcode())
+            .collect();
+        assert!(!opcodes.contains(&Opcode::Urem), "{}", func.display());
+        assert!(!opcodes.contains(&Opcode::Call), "{}", func.display());
+        assert!(opcodes.contains(&Opcode::Umulhi), "{}", func.display());
+    }
+
+    #[test]
+    fn only_a_proven_non_negative_dividend_takes_the_unsigned_remainder_1983() {
+        let fixed = |int| base(Base::Fixed(int));
+        let refined = |low: &str, high: &str| Type::Base {
+            base: Base::Int,
+            refinements: vec![una_core::Refinement {
+                name: String::new(),
+                clause: una_core::Clause {
+                    term: una_core::Term::In {
+                        value: Box::new(una_core::Term::It),
+                        low: low.to_owned(),
+                        high: high.to_owned(),
+                        exclusive: true,
+                    },
+                    text: String::new(),
+                    span: None,
+                },
+            }],
+            label: Label::public(),
+        };
+        let value = Value::from_u32(0);
+        let env: Env = [
+            ("u", fixed(IntType::U32)),
+            ("i", fixed(IntType::I32)),
+            ("n", refined("0", "4611686018427387904")),
+            ("m", refined("-1", "100")),
+            ("z", base(Base::Int)),
+            ("w", fixed(IntType::U64)),
+        ]
+        .into_iter()
+        .map(|(name, ty)| (name.to_owned(), (value, ty)))
+        .collect();
+        let var = |name: &str| Atom::Var(name.to_owned());
+        let int = |digits: &str| Atom::Int(digits.to_owned());
+        let take = |a: &Atom, b: &Atom| unsigned_remainder(a, b, &env);
+        assert_eq!(take(&var("u"), &var("u")), Some(Divisor::Word));
+        assert_eq!(take(&var("n"), &var("i")), Some(Divisor::Word));
+        assert_eq!(
+            take(&var("n"), &int("-1000000007")),
+            Some(Divisor::Literal(1_000_000_007))
+        );
+        assert_eq!(take(&int("0"), &var("u")), Some(Divisor::Word));
+        // A dividend that may be negative, or with no proven range, keeps the signed path;
+        // so does a zero literal divisor, which the zero-divisor test faults on.
+        assert_eq!(take(&var("i"), &var("u")), None);
+        assert_eq!(take(&var("m"), &var("u")), None);
+        assert_eq!(take(&var("z"), &var("u")), None);
+        // `U64` is non-negative, but its operands do not fit a tagged word, which the caller
+        // tests first (`machine`): the selection alone does not exclude it.
+        assert_eq!(take(&var("w"), &var("u")), Some(Divisor::Word));
+        assert_eq!(take(&int("-7"), &var("u")), None);
+        assert_eq!(take(&var("u"), &int("0")), None);
     }
 }

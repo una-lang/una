@@ -595,3 +595,90 @@ fn the_other_edges_of_the_fixed_width_types_fault_in_both_engines_2482() {
         );
     }
 }
+
+const NATURAL: &str = "kind Natural = Int in 0..4611686018427387903\n\nkind Word = Int in -4611686018427387904..4611686018427387903\n\nnatural(x: Natural, y: Word) -> Int = x mod y\n\nnarrow_natural(x: U32, y: U32) -> U32 = x mod y\n\nprime(x: Natural) -> Int = x mod 1000000007\n";
+
+#[test]
+fn mod_by_zero_on_a_non_negative_dividend_faults_in_both_engines_1983() {
+    // The unsigned remainder of a dividend proven non-negative (RB-7, #1983) keeps the
+    // zero-divisor test, before the remainder, on `Int` and on `U32`.
+    let rem = "`mod` by zero, which a proof obligation excludes once tier 1 verifies it";
+    agree(
+        "natural-mod",
+        &module(
+            NATURAL,
+            &[
+                "\"{natural(4611686018427387903, y: -4611686018427387904)}\"",
+                "\"{natural(7, y: 0)}\"",
+            ],
+        ),
+        "4611686018427387903\n",
+        Some(rem),
+    );
+    agree(
+        "narrow-natural-mod",
+        &module(
+            NATURAL,
+            &[
+                "\"{narrow_natural(4294967295, y: 4294967294)}\"",
+                "\"{narrow_natural(0, y: 0)}\"",
+            ],
+        ),
+        "1\n",
+        Some(rem),
+    );
+}
+
+#[test]
+fn a_wrong_sign_fact_costs_a_wrong_remainder_never_a_crash_1983() {
+    // A dividend outside its proven range, as a wrong proof would let through: the interpreter
+    // computes the Euclidean remainder exactly, and the executable, which reads the negative
+    // dividend as unsigned (RB-7's defined form, ADR 0112 EL-2), runs on with a wrong value
+    // that still lies in `[0, |y|)`, never a trap, a fault or a word read as an object. The
+    // proven sites are compared by the engines' differential run (`native.rs`).
+    runtime();
+    let source = module(
+        NATURAL,
+        &[
+            "\"{natural(-7, y: 3)}\"",
+            "\"{natural(-7, y: -1000)}\"",
+            "\"{prime(-1)}\"",
+        ],
+    );
+    let dir = package("wrong-sign", &source);
+    let run = una_lying(&dir, &["run", "."]);
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "before\n2\n993\n1000000006\n",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.status.code(), Some(0));
+    let exe = dir.join("canary");
+    let built = una_lying(&dir, &["build", ".", "--out", exe.to_str().unwrap()]);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let native = Command::new(&exe).current_dir(&dir).output().unwrap();
+    let stdout = String::from_utf8_lossy(&native.stdout);
+    assert_eq!(
+        native.status.code(),
+        Some(0),
+        "{stdout}{}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 4, "{stdout}");
+    assert_eq!(lines[0], "before");
+    for (line, magnitude) in lines[1..].iter().zip([3_i128, 1000, 1_000_000_007]) {
+        let value: i128 = line.parse().unwrap();
+        assert!((0..magnitude).contains(&value), "{stdout}");
+    }
+    // The values of the unsigned form, `(2^64 - 7) mod 3`, `(2^64 - 7) mod 1000` and
+    // `(2^64 - 1) mod 1000000007`: the executable did take it, at a variable divisor of each
+    // sign and at a literal one, where the runtime's `mod` would have given the interpreter's.
+    assert_eq!(&lines[1..], ["0", "609", "582344007"], "{stdout}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
