@@ -1363,9 +1363,9 @@ Each is under 250 changed lines and one area; 1 and 4 can go in parallel, 2 afte
 3. **Adversarial runs** (`crates/una-http/src/serve/tests.rs`, `tests/serve_runs`): one peer, many peers, slow peers, keys, scaling, both engines; the grants of loopback tests that fill a global budget get `none`.
 4. **Text** (`docs/spec/31-http-servers.md` §2 and §6 rules 4, 5, 7 and 12; the guide; a changelog fragment): the items, where they are taken and given back, the answers, the costs; rule 13's worst case per peer.
 
-## Amendment (2026-12-01, Proposed): the host-called functions of [serve] take no precondition
+## Amendment (2026-12-01, Accepted): the host-called functions of [serve] take no precondition
 
-- Status: Proposed, for the project to accept. It records a rule that `spec/31 §7` rule 2 already states and the checker already applies; it changes no behavior. The accepted text of this record above this amendment is unchanged; once accepted, this amendment governs where the two differ.
+- Status: Accepted by the Owner on 2026-12-01, option (a): the rule is recorded as stated below (proposed the same day). It records a rule that `spec/31 §7` rule 2 already states and the checker already applies; it changes no behavior. The accepted text of this record above this amendment is unchanged; this amendment governs where the two differ.
 - Issue: #1794. Related: the matching amendment of ADR 0116 of the same date, for `[drive]`.
 
 ### Why

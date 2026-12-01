@@ -1632,9 +1632,9 @@ Computing `L_clk` is the ancestors' pass of `L_lim`: O(F + H + C + O + E) label 
 
 No code is added: a reading above a sink's label is the U4001, U4002 or U4003 of the flow. A message that names the reading and the ancestor whose body raised its label, as `spec/13` names an operation's answer, is a later slice (#1850).
 
-## Amendment (2026-12-01, Proposed): the host-called functions of [drive] take no precondition
+## Amendment (2026-12-01, Accepted): the host-called functions of [drive] take no precondition
 
-- Status: Proposed, for the project to accept. It records a rule that `spec/26 §2` rule 2 ("No preconditions") already states and the checker already applies (issues #1588 and #1641); it changes no behavior. The accepted text of this record above this amendment is unchanged; once accepted, this amendment governs where the two differ.
+- Status: Accepted by the Owner on 2026-12-01, option (a): the rule is recorded as stated below (proposed the same day). It records a rule that `spec/26 §2` rule 2 ("No preconditions") already states and the checker already applies (issues #1588 and #1641); it changes no behavior. The accepted text of this record above this amendment is unchanged; this amendment governs where the two differ.
 - Issue: #1794. Related: the matching amendment of ADR 0123 of the same date, for `[serve]`.
 
 ### Why
