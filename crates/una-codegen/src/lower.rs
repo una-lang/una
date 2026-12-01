@@ -2929,6 +2929,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let width = Width {
                     operands: machine && !self.exact,
                     result: range::machine_width(ty) && !self.exact,
+                    fixed: match ty {
+                        Type::Base {
+                            base: Base::Fixed(int),
+                            ..
+                        } if !self.exact => Some(*int),
+                        _ => None,
+                    },
                 };
                 self.prim(*prim, &operands, width, *span)
             }
@@ -4326,28 +4333,40 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let int = self.builder.ins().iconst(types::I64, int);
                 self.call("una_rt_fixed", &[op, int, a, b])
             }
+            // A fixed-width result is tested against its type's range after the operation
+            // (`Lowerer::overflow_test`, #2482), so the operation computes it exactly: the
+            // unchecked machine operation only where any two operands of the type give a result
+            // in the tagged range.
             Prim::Add | Prim::Sub | Prim::Mul => {
                 let (a, b) = (operand(first)?.0, operand(second)?.0);
-                if width.operands && width.result {
-                    return Ok(self.unchecked(prim, a, b));
-                }
-                self.arithmetic(prim, a, b)
+                let result = if width.operands
+                    && width.result
+                    && width.fixed.is_none_or(|int| exact_in_tagged(prim, int))
+                {
+                    self.unchecked(prim, a, b)
+                } else {
+                    self.arithmetic(prim, a, b)?
+                };
+                self.overflow_test(result, prim, width, span)
             }
             // A zero divisor, which the `division` obligation excludes, aborts as in the
             // interpreter: the zero-divisor test stays in every build (ADR 0112, #2461).
             Prim::Div => {
                 let (a, b) = (operand(first)?.0, operand(second)?.0);
                 self.fault_on_zero(b, una_core::Fault::Div, span);
-                self.call("una_rt_int_div", &[a, b])
+                let result = self.call("una_rt_int_div", &[a, b])?;
+                self.overflow_test(result, prim, width, span)
             }
             Prim::Mod => {
                 let (a, b) = (operand(first)?.0, operand(second)?.0);
                 self.fault_on_zero(b, una_core::Fault::Mod, span);
-                self.call("una_rt_int_mod", &[a, b])
+                let result = self.call("una_rt_int_mod", &[a, b])?;
+                self.overflow_test(result, prim, width, span)
             }
             Prim::Neg => {
                 let a = operand(first)?.0;
-                self.call("una_rt_int_neg", &[a])
+                let result = self.call("una_rt_int_neg", &[a])?;
+                self.overflow_test(result, prim, width, span)
             }
             Prim::Not => {
                 let a = operand(first)?.0;
@@ -4526,7 +4545,38 @@ impl<'p> Lowerer<'_, 'p, '_> {
         int: una_core::IntType,
         span: Span,
     ) -> Result<(), CodegenError> {
-        let fault = una_core::Fault::Convert(int);
+        self.range_test(a, int, una_core::Fault::Convert(int), span)
+    }
+
+    /// `result`, the word of `prim` on integer operands, after the test that it lies in the
+    /// range of its fixed-width type `width.fixed`, which the operation's `overflow` obligation
+    /// proves (`spec/18 §3`): outside it, the run aborts at `span` with U8001 and the
+    /// interpreter's message, as a narrowing conversion does (#2482). No test for a result of
+    /// `Int`, or in `exact` code, which has no such obligation. O(1) on the inline path.
+    fn overflow_test(
+        &mut self,
+        result: Value,
+        prim: Prim,
+        width: Width,
+        span: Span,
+    ) -> Result<Value, CodegenError> {
+        if let Some(int) = width.fixed {
+            self.range_test(result, int, una_core::Fault::Overflow(prim, int), span)?;
+        }
+        Ok(result)
+    }
+
+    /// Aborts at `span` with `fault` unless the integer word `a` lies in the range of `int`:
+    /// inline for a small integer; a type whose range passes the tagged range (`I64`, `U64`)
+    /// asks the runtime about any other word (`una_rt_int_fits`), since a big integer may lie
+    /// in it. O(1) on the inline path.
+    fn range_test(
+        &mut self,
+        a: Value,
+        int: una_core::IntType,
+        fault: una_core::Fault,
+        span: Span,
+    ) -> Result<(), CodegenError> {
         let small = self.small_in(a, int.least(), int.greatest());
         let tagged = TAGGED.0 <= int.least() && int.greatest() <= TAGGED.1;
         if tagged {
@@ -4538,7 +4588,11 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.builder.ins().brif(small, next, &[], slow, &[]);
         self.builder.switch_to_block(slow);
         self.builder.set_cold_block(slow);
-        let (_, index) = fault.code();
+        let index = una_core::IntType::ALL
+            .iter()
+            .position(|x| *x == int)
+            .and_then(|i| i64::try_from(i).ok())
+            .ok_or_else(|| internal("an unknown fixed-width type"))?;
         let index = self.builder.ins().iconst(types::I64, index);
         let fits = self.call("una_rt_int_fits", &[a, index])?;
         self.fault_unless(fits, fault, None, span);
@@ -4624,11 +4678,16 @@ impl<'p> Lowerer<'_, 'p, '_> {
     }
 }
 
-/// Whether a primitive's operands, and its result, are proven to fit a tagged word.
+/// Whether a primitive's operands, and its result, are proven to fit a tagged word, and the
+/// fixed-width type of a result whose range is tested.
 #[derive(Clone, Copy, Debug)]
 struct Width {
     operands: bool,
     result: bool,
+    /// The fixed-width result type of an operation outside `exact` code, which carries an
+    /// `overflow` obligation (`spec/18 §3`) and whose result is tested against the type's
+    /// range all the same, as the interpreter tests it (#2482).
+    fixed: Option<una_core::IntType>,
 }
 
 /// The level that redacts a value labeled `label` in a trace, when it is above `public`.
@@ -4788,6 +4847,29 @@ fn unchecked_word(builder: &mut FunctionBuilder<'_>, prim: Prim, a: Value, b: Va
         }
     };
     builder.ins().bor_imm_s(word, 1)
+}
+
+/// Whether `prim`, `+`, `-` or `*`, gives a result in the tagged range for any two operands in
+/// the range of `int`, so that the unchecked machine operation computes it exactly ([`unchecked_word`])
+/// and the range test of the result sees the exact value (#2482). It holds for `+` and `-` on
+/// every type up to 32 bits and for `*` up to 16 bits; `*` on `I32` (`2^62` from two least
+/// values) and on `U32` does not, nor does any operation on `I64` or `U64`.
+fn exact_in_tagged(prim: Prim, int: una_core::IntType) -> bool {
+    let (least, greatest) = (int.least(), int.greatest());
+    let corners = match prim {
+        Prim::Add => [least + least, greatest + greatest, 0, 0],
+        Prim::Sub => [least - greatest, greatest - least, 0, 0],
+        Prim::Mul => [
+            least.saturating_mul(least),
+            least.saturating_mul(greatest),
+            greatest.saturating_mul(greatest),
+            0,
+        ],
+        _ => return false,
+    };
+    corners
+        .iter()
+        .all(|corner| TAGGED.0 <= *corner && *corner <= TAGGED.1)
 }
 
 /// The least and the greatest integer of a tagged word, `2v + 1` in 64 bits.
@@ -5003,6 +5085,18 @@ mod tests {
             }
         }
         words
+    }
+
+    #[test]
+    fn the_unchecked_operation_is_kept_only_where_it_computes_a_fixed_result_exactly_2482() {
+        use una_core::IntType;
+        for int in IntType::ALL {
+            let small = int.bits() <= 32;
+            assert_eq!(exact_in_tagged(Prim::Add, int), small, "{int:?}");
+            assert_eq!(exact_in_tagged(Prim::Sub, int), small, "{int:?}");
+            assert_eq!(exact_in_tagged(Prim::Mul, int), int.bits() <= 16, "{int:?}");
+            assert!(!exact_in_tagged(Prim::Div, int), "{int:?}");
+        }
     }
 
     #[test]

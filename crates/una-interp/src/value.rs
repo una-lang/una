@@ -442,6 +442,9 @@ pub(crate) struct Closure<'p> {
     pub(crate) env: Env<'p>,
     /// The capabilities in scope at the lambda.
     pub(crate) caps: Caps<'p>,
+    /// Whether the lambda was made in code that computes integers exactly (`Machine`'s
+    /// `exact`), whose body does too.
+    pub(crate) exact: bool,
 }
 
 impl<'p> Value<'p> {
@@ -997,6 +1000,7 @@ mod tests {
                         body,
                         env,
                         caps,
+                        exact: false,
                     }))
                 };
                 let node = Ctor {

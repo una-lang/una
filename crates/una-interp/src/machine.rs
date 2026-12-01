@@ -9,8 +9,9 @@ use std::sync::Arc;
 use una_core::bigint::{BigInt, Sign};
 use una_core::json::Halt;
 use una_core::{
-    Atom, Bound, CapOp, Ctor, DecimalOp, Decl, ExitTag, Expr, FixedOp, FloatOp, Fun, HandlerOp,
-    IntType, Label, Level, LoopSource, MapOp, Name, Path, Prim, Program, Rhs, Source, Type, Use,
+    Atom, Base, Bound, CapOp, Ctor, DecimalOp, Decl, ExitTag, Expr, FixedOp, FloatOp, Fun,
+    HandlerOp, IntType, Label, Level, LoopSource, MapOp, Name, Path, Prim, Program, Rhs, Source,
+    Type, Use,
 };
 use una_syntax::Span;
 
@@ -356,7 +357,9 @@ fn fault<'p>(message: impl Into<String>) -> Stop<'p> {
 type Qualified<'p> = (&'p str, &'p str);
 
 /// A predicate: its parameters and its body.
-type Predicate<'p> = (&'p [(String, Type)], &'p Expr);
+/// A predicate's parameters, its body, and whether it is `reflect`, whose body computes
+/// exactly (`spec/18 §2`).
+type Predicate<'p> = (&'p [(String, Type)], &'p Expr, bool);
 
 /// The fields of each variant of a kind, by name, with their declared types.
 type Variants<'p> = Vec<Vec<(&'p str, &'p Type)>>;
@@ -392,11 +395,15 @@ impl<'p> Index<'p> {
                         index.functions.insert((path, fun.name.as_str()), fun);
                     }
                     Decl::Pred {
-                        name, params, body, ..
+                        name,
+                        params,
+                        body,
+                        reflect,
+                        ..
                     } => {
                         index
                             .predicates
-                            .insert((path, name.as_str()), (params.as_slice(), body));
+                            .insert((path, name.as_str()), (params.as_slice(), body, *reflect));
                     }
                     Decl::Handler {
                         name,
@@ -1054,6 +1061,11 @@ pub(crate) struct Machine<'p, 'w> {
     stack_budget: usize,
     /// The name spans of the functions in progress, innermost last, to locate faults.
     frames: Vec<Span>,
+    /// Whether the code being evaluated computes integers exactly, with no `overflow`
+    /// obligation: the body of a `reflect` predicate and the predicate of `checked`, with the
+    /// lambdas made there (`spec/18 §2`), as native code's `exact`. Elsewhere a fixed-width
+    /// result outside its type faults (#2482).
+    exact: bool,
     /// The path of the task in progress, one part per enclosing block (`spec/19 §6`): the
     /// 1-based index of a `together` task; for a branch of the `c`-th `first of` its task runs,
     /// `f<c>` and the branch's 1-based index (`spec/27 §6`); for the `k`-th task of its task's
@@ -1181,6 +1193,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             stack_budget: crate::stack_bytes(max_depth)
                 .map_or(usize::MAX, |bytes| bytes.saturating_sub(STACK_RESERVE)),
             frames: Vec::new(),
+            exact: false,
             task: Vec::new(),
             races: vec![crate::concurrency::BlockCounts::default()],
             tasks_runs: vec![crate::concurrency::BlockCounts::default()],
@@ -1241,6 +1254,8 @@ impl<'p, 'w> Machine<'p, 'w> {
             stack_base: 0,
             stack_budget,
             frames: self.frames.last().copied().into_iter().collect(),
+            // A task starts in code that runs, never in a predicate.
+            exact: false,
             task,
             races: vec![crate::concurrency::BlockCounts::default()],
             tasks_runs: vec![crate::concurrency::BlockCounts::default()],
@@ -3452,7 +3467,23 @@ impl<'p, 'w> Machine<'p, 'w> {
                 if let Prim::BitSet(op) = *prim {
                     return bitsets::bit_set_apply(op, args, Some(*span));
                 }
-                prim_apply(*prim, &args)
+                let result = prim_apply(*prim, &args)?;
+                // A fixed-width result outside its type, which the operation's `overflow`
+                // obligation excludes, faults as a narrowing conversion does (`spec/18 §3`,
+                // #2482): two comparisons, O(1) for a result of a fixed width.
+                if !self.exact
+                    && let Type::Base {
+                        base: Base::Fixed(int),
+                        ..
+                    } = ty
+                    && una_core::OVERFLOW_OPS.contains(prim)
+                    && let Value::Int(n) = &result
+                    && !in_range(n, *int)
+                {
+                    let overflow = una_core::Fault::Overflow(*prim, *int);
+                    return Err(fault(overflow.message(&BigInt::default())));
+                }
+                Ok(result)
             }
             Rhs::Call {
                 function,
@@ -3516,6 +3547,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                     body,
                     env: captured,
                     caps: caps.clone(),
+                    exact: self.exact,
                 })))
             }
             Rhs::Checked {
@@ -3529,7 +3561,11 @@ impl<'p, 'w> Machine<'p, 'w> {
                 let value = self.atom(env, value)?;
                 let mut inner = env.clone();
                 inner.push((it.as_str(), value.clone()));
-                match self.eval(&mut inner, caps, predicate)? {
+                // The predicate of `checked` is logic, computed exactly (`spec/18 §2`).
+                let outer = std::mem::replace(&mut self.exact, true);
+                let holds = self.eval(&mut inner, caps, predicate);
+                self.exact = outer;
+                match holds? {
                     Value::Bool(true) => Ok(value),
                     Value::Bool(false) => Err(Stop::Fail(Value::data(
                         ctor.clone(),
@@ -3594,13 +3630,14 @@ impl<'p, 'w> Machine<'p, 'w> {
             _ => {}
         }
         let key = (function.module.as_str(), function.name.as_str());
-        let (params, body, uses, frame): (Vec<&'p str>, &'p Expr, &'p [Use], Option<Span>) =
+        type Callee<'p> = (Vec<&'p str>, &'p Expr, &'p [Use], Option<Span>, bool);
+        let (params, body, uses, frame, exact): Callee<'p> =
             if let Some(fun) = self.index.functions.get(&key) {
                 let params = fun.params.iter().map(|(n, _)| n.as_str()).collect();
-                (params, &fun.body, &fun.uses, Some(fun.span))
-            } else if let Some((params, body)) = self.index.predicates.get(&key) {
+                (params, &fun.body, &fun.uses, Some(fun.span), false)
+            } else if let Some((params, body, reflect)) = self.index.predicates.get(&key) {
                 let params = params.iter().map(|(n, _)| n.as_str()).collect();
-                (params, *body, &[], None)
+                (params, *body, &[], None, *reflect)
             } else {
                 return Err(fault(format!("no function `{}`", function.qualified())));
             };
@@ -3609,7 +3646,11 @@ impl<'p, 'w> Machine<'p, 'w> {
             self.frames.push(frame);
         }
         let mut env: Env<'p> = params.into_iter().zip(args).collect();
+        // A callee's body computes exactly only when it is a `reflect` predicate's (`spec/18
+        // §2`), whatever its caller's code does.
+        let outer = std::mem::replace(&mut self.exact, exact);
         let result = self.eval(&mut env, &restrict(caps, uses), body);
+        self.exact = outer;
         let result = self.locate(result);
         if frame.is_some() {
             self.frames.pop();
@@ -3688,7 +3729,9 @@ impl<'p, 'w> Machine<'p, 'w> {
         self.enter(span)?;
         let mut env = closure.env.clone();
         env.extend(closure.params.iter().map(|p| p.as_str()).zip(args));
+        let outer = std::mem::replace(&mut self.exact, closure.exact);
         let result = self.eval(&mut env, &closure.caps, closure.body);
+        self.exact = outer;
         self.leave(result)
     }
 

@@ -1,7 +1,9 @@
 //! Canaries of the operations that both engines fault on at a value their obligation or
 //! precondition excludes (#2461, lane S): a narrowing conversion out of range, `div` and `mod`
 //! by zero on `Int` and on a fixed-width type, a `Decimal` divided by zero, a fixed-width shift
-//! outside the width, and `rescale_exact` dropping a nonzero digit.
+//! outside the width, and `rescale_exact` dropping a nonzero digit; and (#2482) a result of
+//! `+`, `-`, `*`, `div`, `mod` or unary `-` outside its fixed-width type, `I64` minimum
+//! divided by `-1` among them.
 //!
 //! A verified program never reaches one, so each canary is built only for this test: `una run`
 //! and `una build` of the test build of `una` take a stand-in solver child (the test hooks,
@@ -345,5 +347,175 @@ fn rescale_exact_dropping_a_nonzero_digit_faults_in_both_engines() {
         &module(RESCALE, &["\"{tenths(1.20)}\"", "\"{tenths(1.25)}\""]),
         "1.2\n",
         Some("`rescale_exact` dropped a nonzero digit, which its precondition excludes"),
+    );
+}
+
+const OVERFLOW: &str = "quotient64(x: I64, y: I64) -> I64 = x / y\n\nleft64(x: I64, y: I64) -> I64 = x mod y\n\nquotient8(x: I8, y: I8) -> I8 = x / y\n\nleft8(x: I8, y: I8) -> I8 = x mod y\n\nquotient32(x: I32, y: I32) -> I32 = x / y\n\nsum8(x: U8, y: U8) -> U8 = x + y\n\ndifference8(x: U8, y: U8) -> U8 = x - y\n\nproduct8(x: I8, y: I8) -> I8 = x * y\n\nnegated8(x: I8) -> I8 = -x\n\nproduct_u32(x: U32, y: U32) -> U32 = x * y\n\nproduct_i32(x: I32, y: I32) -> I32 = x * y\n\nsum64(x: U64, y: U64) -> U64 = x + y\n\ndifference64(x: I64, y: I64) -> I64 = x - y\n\nwrapped(x: U32, y: U32) -> U32 = x.wrapping_mul(by: y)\n\nclamped(x: U8, y: U8) -> U8 = x.saturating_add(by: y)\n";
+
+/// The message of a fixed-width result outside its type (#2482).
+fn outside(op: &str, int: &str) -> String {
+    format!(
+        "`{op}` of `{int}` gave a result outside `{int}`, which an `overflow` obligation excludes"
+    )
+}
+
+#[test]
+fn the_least_value_divided_by_minus_one_faults_in_both_engines_2482() {
+    // `I64` minimum divided by -1 is 2^63, outside `I64`: the runtime's path, as a big integer.
+    agree(
+        "i64-min-div",
+        &module(
+            OVERFLOW,
+            &[
+                "\"{quotient64(-9223372036854775807, y: -1)}\"",
+                "\"{quotient64(-9223372036854775808, y: -1)}\"",
+            ],
+        ),
+        "9223372036854775807\n",
+        Some(&outside("div", "I64")),
+    );
+    agree(
+        "i8-min-div",
+        &module(
+            OVERFLOW,
+            &[
+                "\"{quotient8(-127, y: -1)}\"",
+                "\"{quotient8(-128, y: -1)}\"",
+            ],
+        ),
+        "127\n",
+        Some(&outside("div", "I8")),
+    );
+    agree(
+        "i32-min-div",
+        &module(
+            OVERFLOW,
+            &[
+                "\"{quotient32(-2147483648, y: 1)}\"",
+                "\"{quotient32(-2147483648, y: -1)}\"",
+            ],
+        ),
+        "-2147483648\n",
+        Some(&outside("div", "I32")),
+    );
+    // The remainder of the least value by -1 is 0, inside the type: no fault.
+    agree(
+        "min-mod",
+        &module(
+            OVERFLOW,
+            &[
+                "\"{left64(-9223372036854775808, y: -1)}\"",
+                "\"{left8(-128, y: -1)}\"",
+                "\"{left64(-7, y: 2)}\"",
+            ],
+        ),
+        "0\n0\n1\n",
+        None,
+    );
+}
+
+#[test]
+fn a_fixed_width_result_outside_its_type_faults_in_both_engines_2482() {
+    agree(
+        "u8-sum",
+        &module(
+            OVERFLOW,
+            &["\"{sum8(200, y: 55)}\"", "\"{sum8(200, y: 56)}\""],
+        ),
+        "255\n",
+        Some(&outside("+", "U8")),
+    );
+    agree(
+        "u8-difference",
+        &module(
+            OVERFLOW,
+            &["\"{difference8(5, y: 5)}\"", "\"{difference8(5, y: 6)}\""],
+        ),
+        "0\n",
+        Some(&outside("-", "U8")),
+    );
+    agree(
+        "i8-product",
+        &module(
+            OVERFLOW,
+            &["\"{product8(-64, y: 2)}\"", "\"{product8(100, y: 2)}\""],
+        ),
+        "-128\n",
+        Some(&outside("*", "I8")),
+    );
+    agree(
+        "i8-negated",
+        &module(OVERFLOW, &["\"{negated8(-127)}\"", "\"{negated8(-128)}\""]),
+        "127\n",
+        Some(&outside("neg", "I8")),
+    );
+    // Two `U32` operands whose product, 9223372037000250000, is past 2^63: a wrapping machine
+    // multiply would give 145474192, inside `U32`, so the product is computed exactly.
+    agree(
+        "u32-product",
+        &module(
+            OVERFLOW,
+            &[
+                "\"{product_u32(65535, y: 65537)}\"",
+                "\"{product_u32(3037000500, y: 3037000500)}\"",
+            ],
+        ),
+        "4294967295\n",
+        Some(&outside("*", "U32")),
+    );
+    // The `I32` least value squared is 2^62, one past the tagged range.
+    agree(
+        "i32-product",
+        &module(
+            OVERFLOW,
+            &[
+                "\"{product_i32(-2147483648, y: 1)}\"",
+                "\"{product_i32(-2147483648, y: -2147483648)}\"",
+            ],
+        ),
+        "-2147483648\n",
+        Some(&outside("*", "I32")),
+    );
+    // `U64` and `I64` results past the tagged range take the runtime's path.
+    agree(
+        "u64-sum",
+        &module(
+            OVERFLOW,
+            &[
+                "\"{sum64(18446744073709551614, y: 1)}\"",
+                "\"{sum64(18446744073709551615, y: 1)}\"",
+            ],
+        ),
+        "18446744073709551615\n",
+        Some(&outside("+", "U64")),
+    );
+    agree(
+        "i64-difference",
+        &module(
+            OVERFLOW,
+            &[
+                "\"{difference64(-9223372036854775807, y: 1)}\"",
+                "\"{difference64(-9223372036854775808, y: 1)}\"",
+            ],
+        ),
+        "-9223372036854775808\n",
+        Some(&outside("-", "I64")),
+    );
+}
+
+#[test]
+fn wrapping_and_saturating_methods_never_fault_2482() {
+    // Their results are inside the type by their contracts, with no `overflow` obligation.
+    agree(
+        "wrapping-saturating",
+        &module(
+            OVERFLOW,
+            &[
+                "\"{wrapped(3037000500, y: 3037000500)}\"",
+                "\"{clamped(200, y: 100)}\"",
+            ],
+        ),
+        "145474192\n255\n",
+        None,
     );
 }

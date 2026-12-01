@@ -47,6 +47,7 @@ Status: Normative, v0.2 (ADR 0057).
 1. **The obligation.** Each `+`, `-`, `*`, `/`, `mod` and unary `-` on a fixed-width type generates an obligation of kind `overflow`: the exact mathematical result lies in the type's range. So does each narrowing conversion (§4). Clauses and the bodies of `reflect` predicates (§2.4) are the exceptions: they compute exactly and generate none.
    - A refuted obligation is U5001, with a counterexample.
    - An undecided one is U5002.
+   - (#2482.) **At run time.** A verified program never computes a result outside the type. The interpreter and an executable of `una build` still test the result of each operation that carries the obligation against the type's range, as they test a narrowing conversion (#2461), and outside it abort the run at the operation with U8001, the same message in both engines, and exit code 3: an obligation that was not proven never leaves a value outside its type, such as `I64` minimum divided by `-1`. Only a release build may leave the test out, where the obligation is proven (ADR 0112 EL-2). Clauses, the bodies of `reflect` predicates and the predicate of `checked` compute exactly and test nothing, and the methods of §5 are not tested, since their contracts put their results in the type.
 2. **Examples.**
    - Unary `-` on an unsigned value holds only for `0`.
    - `I64` minimum divided by `-1` is refuted.
