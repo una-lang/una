@@ -204,3 +204,98 @@ In this amendment, the **release representation** is any representation of a pac
 ### Effect
 
 With this amendment, no rule of this record depends on emitted C. It is implementable with the release path, once the design record (#1305) is accepted, and it binds that record: the design states where elision is applied (item 2), how the present checks are read (item 6), and how each check carries its site.
+
+## Amendment (2026-11-25): the range facts of the Cranelift build (EL-1, #1986)
+
+- Status: Accepted by the Owner on 2026-11-29 (proposed 2026-11-25; decision brief item 4, option 1). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs. Follow-up cards: #2460, #2461, #2462, #2470.
+- Lane: S (it states a trust boundary between the verifier and the code generator)
+- Changes no accepted sentence of this record. It states how one existing part of the Cranelift build relates to EL-1, from the code on `main` at commit `540ea4c85` and, for the retag of `Lowerer::unchecked`, at commit `4e15511c1` (#2245), and gives a reading of EL-1 and its follow-ups.
+
+### Context
+
+EL-1 says that `una build` without `--release` (Cranelift, ADR 0055) "keeps every check", and that a Cranelift executable is "the fully checked reference of every release executable". The Context of this record lists, among the executable's checks, "the tag test and promotion path of each `Int` operation (`spec/16 §4` rule 2)".
+
+The Cranelift build already leaves that tag test and promotion path out at some sites, and has since #116 (2026-10-02), before this record. It does so under ADR 0055 NB-3 ("a value whose range a refinement proves MAY use a plain machine integer with no check"), `spec/16 §4` rule 2 and `spec/18 §7`. The code is `crates/una-codegen/src/range.rs` (the range facts) and its two uses in `crates/una-codegen/src/lower.rs` (the lowering of a primitive operation, `Rhs::Prim`, and `Lowerer::prim`). Read literally, EL-1 does not describe this build. This amendment says what the build actually does, and what each fact rests on.
+
+### What range.rs computes
+
+`range.rs` exports three functions:
+
+- `proven_range(ty)` gives the closed interval that values of `ty` lie in, when it is bounded on both sides. It starts from the base type's range (a fixed-width type's least and greatest values; for `Int`, unbounded) and intersects it with the bounds of each refinement of `ty`. `bounds` reads only syntactic forms over `it`: `it in a..b` (with `..<`), `it op c` and `c op it` for `>=`, `>`, `<=`, `<` and `==` with an integer literal `c`, and `and` of those. Any other term (`or`, `!=`, a variable, a call, a literal that does not parse) gives no bound. An empty interval gives `None`.
+- `machine_width(ty)` holds when `proven_range(ty)` lies within the tagged range, -2^62 to 2^62 - 1.
+- `unrefined(ty)` removes the refinements of an `Int`. Any other type, a fixed-width type with its own refinements included, is returned unchanged.
+
+The code generator applies `unrefined` to the type of every binder whose `Int` refinements it does not count: an unwritten `let`, the components of `let (...)`, the fields bound by a `when` arm, loop state, the item of a `for ... in` loop (`lower.rs:1474`), the state of an `on stop` block (`lower.rs:1209`), a lambda's parameters, the parameters of a handler's operations and the handler's own parameters, and the parameters of a predicate. It keeps the full type for two kinds of binder: a function's parameters, and a `let` whose type the source writes. A lambda's captures keep the type they have in the enclosing scope, so a capture of a function parameter or of a written `let` keeps its `Int` refinement there (F3), proven where that binder is bound.
+
+### The facts, where each comes from, and what it may change
+
+Four kinds of fact feed `machine_width`, directly or beside it:
+
+| Fact | Where it comes from | Kind of trust |
+| --- | --- | --- |
+| **F1. A small literal.** An integer literal whose value is in the tagged range (`lower.rs`, the `SMALL` test beside `machine_width`) | The literal's digits | Sound by construction: the code generator emits it as the tagged word `(n << 1) \| 1`. Not a fact of `range.rs`. |
+| **F2. A fixed-width type's width.** `I8` to `I32` and `U8` to `U32`, at every binder | The `overflow` obligation of each `+`, `-`, `*`, `/`, `mod`, unary `-` and narrowing conversion on a fixed-width type (`spec/18 §3`), the literal check U2022, and the entry points that make fixed-width values | Proven by the verifier at tier 1, which `una build` always runs (`spec/16 §1` rule 5), where an obligation is generated (but see the gap of the `for until` condition below, #2460); a literal is checked by construction. The entry points that make fixed-width values (the runtime's and the host operations') rest on trusted `una-rt` and host code, not on a proof. Inside the body of a `reflect` predicate, which has no `overflow` obligation (`spec/18 §2`), and inside the predicate of `checked`, the code generator sets `exact` and uses no fact at all. |
+| **F3. An `Int` refinement that bounds both sides.** At a function's parameter and at a written `let` | A function's parameter: the `precondition`/`refinement` obligation at each call, a call of a function value included (ADR 0037, `spec/12 §3`). A written `let`: its `refinement` obligation | Proven by the verifier at tier 1. |
+| **F4. A refinement of a fixed-width type** (`I64` or `U64` bounded inside the tagged range, or any fixed-width type narrowed further), at every binder, since `unrefined` keeps it | The `refinement` obligations at every point where a value flows into the refined position: construction of the record, variant or tuple that holds it, the call of a lambda (ADR 0037), a call's result (the callee's own obligation) | Proven by the verifier at tier 1, under the hypotheses that every obligation carries: the contracts of the standard library (ADR 0033) and of host capabilities (`spec/05 §2`). |
+
+Two parts are trusted local analysis, not proofs:
+
+- **The reading of a refinement** (`bounds`, `intersect`, `proven_range`). The interval it gives contains every value that satisfies the refinement: each recognized form gives its exact bounds, every other form gives none, and a conjunction intersects. This is sound by construction, and covered by the unit test of `range.rs`. A bug there would take a range wider or narrower than the proven one.
+- **The choice of which binders keep their refinements** (`unrefined` and its callers in `lib.rs` and `lower.rs`). It is sound only as long as every refinement it keeps is one the verifier proves of every value that reaches the binder. For `Int` it keeps two kinds (F3). For fixed-width types it keeps all (F4), relying on ADR 0037 and on the construction obligations. Note that the code comment at the lambda in `lib.rs` ("a lambda's refinements are not proven of its arguments") is stricter than `spec/12 §3`, which does prove them at each call of a function value. The code is conservative for `Int` and not for fixed-width types. Both are sound under the specification. The difference is stated here so that a later change to either side is reviewed against this amendment.
+
+A fifth premise is a runtime invariant. Every `Int` whose value lies in the tagged range is held tagged: `int_word` in `crates/una-rt/src/values.rs` is the one place that makes an arbitrary-precision object from a computed value, and it makes one only outside the tagged range. Copying between heaps (`import_node`) copies only such objects. This is EL-2a's canonical representation, held by construction in `una-rt`, which is in the trusted base (`spec/16 §4` rule 8). It has no debug assertion or entry-point test yet of the kind EL-2a asks of the release path (#2462).
+
+The facts change generated code in these ways only:
+
+| Use | Condition | What changes | Kind of change |
+| --- | --- | --- | --- |
+| `+`, `-`, `*` (`Lowerer::prim`, `Lowerer::unchecked`) | Every operand is F1, or a variable whose type is `machine_width`, and the result's type is `machine_width`, outside `exact` code | The tag test of both operands, the overflow test of the machine operation, and the call of the runtime's promoting operation (`una_rt_int_add`, `_sub`, `_mul`) are left out. The operation is a wrapping 64-bit `iadd`, `isub` or `imul` on the tagged words, and its result has bit 0 forced by one `bor` (since #2245). | **A removed check:** the `Int` promotion path of EL-2, and, for a fixed-width type, the only overflow handling the operation has. No engine tests fixed-width arithmetic at run time: the interpreter computes it exactly, and the obligation proves that it fits. |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | Every operand is F1 or `machine_width`, outside `exact` code (`lower.rs:2930`) | A word comparison (`icmp`) replaces `compare_ints` | **A choice of instruction, on the operand fact.** On two tagged words, both give the same answer. The tag test of the operands is skipped on the operand fact, so under a wrong operand fact the comparison reads a handle's word as a number: a wrong answer, never an access. |
+| Representation | None | None. A value stays a tagged word or a handle, as `spec/18 §7` states. `una-cli`'s `arbitrary_precision` only lists in the build report the `Int` parameters and results that are not `machine_width`. | **None.** |
+
+Unary `-`, `div`, `mod`, conversions, and every memory-safety, resource, cancellation and `when` check are not affected by `range.rs`.
+
+### What a wrong fact would cost
+
+The removed checks rest on the verifier (encoding, generator, pinned solver, proof cache), on the trusted reading of refinements above, and on the canonical representation. This is the trust that EL-7 states for release elision, here for the Cranelift build, with no `--no-elision` to take it out.
+
+- **A wrong result fact** (operands right, result outside the proven range): the operands are tagged, and the wrapping operation on two tagged words gives an odd word again. The cost is a wrong value, as EL-2 requires.
+- **A wrong operand fact** (an operand is in fact a promoted `Int`, a handle): since #2245 (shipped in v0.5.2), `Lowerer::unchecked` forces bit 0 of its result, so the result is always a tagged word, never a handle. The cost is a wrong `Int` value, which EL-2 allows. That value is not arbitrary: it is computed from a handle's word, that is, from a slot number of the heap, which depends on the program's allocation history. It is therefore a covert channel of that history, the same as the release path's remaining operation has under a wrong proof, and within EL-2's bar. A wrong operand fact needs a bug in the verifier, in the trusted reading above or in `una-rt`. It does not arise from a correct proof.
+
+**History: v0.2.0-alpha.3 to v0.5.1.** Before #2245, `Lowerer::unchecked` did not retag its result. A handle in the operation could give an even word, which the rest of the program read as a handle, and could later release. The runtime refuses any word that is not a live handle, and has no `unsafe` code outside `ffi.rs`, so this stayed memory safe (`docs/security/tcb.md` §3.3). But the word could name a live object: a later read returned another value's contents, possibly from a higher label, and a release could free that object early. Because a release build of the runtime reuses a freed slot last in, first out, and a handle has no generation (a debug build quarantines freed slots and reuses them first in, first out: `crates/una-rt/src/values.rs:481-486`), an early free could also make the word name an object allocated later in that slot, such as a closure with captured capabilities: a confusion of authority. This was more than EL-2 allows a wrong proof to cost. It needed a bug in the verifier, in the trusted reading above or in `una-rt`, and never arose from a correct proof. The unretagged path came with #116 (commit `4946a2674`), so every release from v0.2.0-alpha.3 to v0.5.1 has it: v0.2.0-alpha.3, v0.3.0 to v0.3.17, v0.4.0, v0.5.0 and v0.5.1. v0.5.2 and later do not. The release line `release/v0.3` is not patched: its `Lowerer::unchecked` has no retag. Whether to backport #2245 there is a decision for the Owner (#2470).
+
+Update (2026-11-30): #2245 was backported to the branch `release/v0.3` by PR #2475 (merged as `f10e17f46`, closing #2470). Later the same day the Owner decided that no fix is ever backported to an older line (#2483): the v0.3 line is retired, `release/v0.3` is kept as history only and gets no release, so v0.3.18 is never published and every published v0.3.x lacks the retag. Users of those releases upgrade to v0.5.2 or later.
+
+### Finding
+
+The facts that `range.rs` uses to remove a check rest on proven obligations (F2, F3, F4), on literals (F1) and on two trusted local premises (the reading of refinements, the canonical representation), with one exception found by the lane S review of this amendment: **the condition of `for until`**. The verifier read that condition only as a formula, so an operation in it got no `overflow` and no `division` obligation, while the code generator lowers it as code with `exact = false` and the loop state at its fixed-width type. So F2 was taken there with no proof: on `U32` loop state, `x * x` in the condition became the wrapping unchecked multiply, and a verified program printed 4000000000 under `una run` and 4294967295 as a Cranelift executable; with `x / d` and `d: U8` equal to 0, the interpreter stopped with U8001 and the executable used 0. `stop when` was not affected. The fix (the verifier walks the condition as code, with every obligation of code) is #2460, PR #2463, pending at the time of acceptance. Until it is merged, the claim above does not hold of a `for until` condition.
+
+Update (2026-11-30): since #2460 (v0.5.4, PR #2463, merged as `48c603398`), the verifier walks the condition of `for until` as code, with every obligation of code, so the claim above holds of that condition as well.
+
+The bodies of the standard library are not verified (ADR 0033), so a fact used inside them rests on the trusted prelude, as everything inside them does.
+
+The bound on a wrong operand proof, the gap that this amendment first reported, is closed by the retag of #2245 (above).
+
+### Reading of EL-1
+
+1. EL-1's "keeps every check" reads: keeps every check except ADR 0055 NB-3's machine-width arithmetic, where `range.rs` proves the operands and the result in the tagged range from the facts F1 to F4, and except the five unchecked operations listed in item 5. The machine-width part is not an elision of this record. It runs no elision query, adds no entry to `native.elided`, and `--no-elision`, which concerns release builds, does not change it.
+2. "The fully checked reference" reads: checked at every site except those. The `elision-equivalence` gate's comparison with the Cranelift build therefore relies on the same proofs at those sites, so it cannot detect a wrong one there. The interpreter, which computes exactly and faults on each operation of item 5, stays the reference.
+3. The verifier, the reading of refinements in `range.rs`, the choice of binders in `unrefined`'s callers, the canonical representation of `una-rt`, and the trusted `una-rt` and host entry points that make fixed-width values are in the trusted base of the Cranelift build, for the sites where these facts remove the promotion path (`docs/security/tcb.md` §3.5).
+4. A change that widens the facts, such as a new binder that keeps its `Int` refinements, `systems`' `overflow` obligations, or a new kind of check removed, needs an amendment of this record, as a new kind of elision does (EL-2).
+5. **Open gap (#2461, lane S).** Five operations of the Cranelift build are unchecked, outside `range.rs`, and rest on their proofs alone. Where the interpreter faults, the executable returns a value. The references are to `main` at commit `15d955b04`:
+   - A narrowing conversion (`Prim::Convert`) keeps its value with no test (`crates/una-codegen/src/lower.rs:4192-4202`), on its proven `overflow` obligation. The interpreter faults on a value outside the target (`crates/una-interp/src/machine.rs:4856-4866`).
+   - `div` and `mod` on `Int` and on the fixed-width types call `una_rt_int_div` and `una_rt_int_mod` (`lower.rs:4313-4320`), which bind to `values::div` and `values::rem` (`crates/una-rt/src/ffi.rs:320-321`) and give 0 for a zero divisor (`crates/una-rt/src/values.rs:796-812`), on the proven `division` obligation. The interpreter faults (`machine.rs:4799-4807`).
+   - `Decimal` divide and remainder by zero give 0 (`crates/una-rt/src/decimal.rs:7-8` and `121-127`), on the proven `division` obligation. The interpreter faults (`machine.rs:5066-5067` and `5118-5126`).
+   - A shift of a fixed-width type by an amount outside its width gives 0 (`values::fixed`, `values.rs:3416-3431`), on its proven precondition. The interpreter faults (`machine.rs:4738-4744`).
+   - `rescale_exact` on a `Decimal` truncates, so a nonzero digit it drops is lost with no test (`decimal.rs:117-120`), on its proven precondition. The interpreter faults (`machine.rs:5109-5115`).
+
+   This record's Consequences say that division checks "stay in every build", so the zero divisor of `Int`, fixed-width and `Decimal` division is a departure from accepted text, not a reading of it. All five cost a wrong value under a wrong proof, never an access out of bounds, and all five are in the trusted base of the Cranelift build until #2461 adds the checks.
+
+   Update (2026-11-30): since #2461 (v0.5.4, merged as `18364dbf4`), none of the five is unchecked: native code tests the operand and aborts at the operation with U8001, the interpreter's message (shared by both engines, `una_core::Fault`) and exit code 3, and the runtime functions behind them abort instead of returning 0. Reading 1's exception for item 5, reading 2's "except those" for item 5, and their place in reading 3's trusted base no longer apply, and the zero divisor no longer departs from the Consequences. The line references above are to `15d955b04`, before that change.
+
+### Follow-ups
+
+- **Retag the result:** done in #2245 (commit `4e15511c1`, shipped in v0.5.2). `Lowerer::unchecked` forces bit 0 of its result with one `bor`, the form EL-2 gives the release path.
+- **The `for until` condition:** #2460 (PR #2463, lane S): the verifier walks the condition as code. Update (2026-11-30): since #2460 (v0.5.4, PR #2463, `48c603398`): done.
+- **The five unchecked operations of reading 5** (the narrowing conversion, `div` and `mod` on `Int` and fixed-width types, `Decimal` divide and remainder by zero, fixed-width shifts outside the width, `rescale_exact` dropping a nonzero digit): #2461 (lane S): add the checks to the Cranelift build. Update (2026-11-30): since #2461 (v0.5.4, `18364dbf4`): done.
+- **Assert the canonical representation** as EL-2a asks of the release path: #2462, a debug assertion at each runtime entry point and a test, so that the premise above is tested as well as held by construction.
