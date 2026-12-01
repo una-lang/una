@@ -281,7 +281,7 @@ def project(doc, observer, table, keep_outcome=False, cost=False):
     checks let a labeled value reach the sink, a finding whatever the other variants do.
     `keep_outcome` keeps outcomes too, for the liveness view at the literal's own level. A run's
     outcome above `public` is `{"kind": "redacted", "level": L}` (S-45, `spec/11 §5`), whether it
-    is redacted fixed by the operation's site, never by a value: the liveness view keeps it as that
+    is redacted is fixed by the operation's site, never by a value: the liveness view keeps it as that
     object, compared as itself, never dropped and never read as a failure, so a secret that changes
     the host's answer above `public` is not live through the run's trace (the probe's outcomes are
     in clear, ADR 0078) (#1556). `cost`,

@@ -895,16 +895,54 @@ fn subsequence<T: PartialEq>(part: &[T], whole: &[T]) -> bool {
 }
 
 /// `trace` with the result of each `Clock.now` replaced: two runs read the clock at different
-/// times, and everything else must agree.
+/// times, and everything else must agree. A redacted outcome, `{"kind": "redacted", "level":
+/// L}` (S-45, `spec/11 §5`), is left as written: it carries no value to set aside, whether an
+/// outcome is redacted depends on its site alone, and writing a `value` into both engines'
+/// outcomes would hide a redacted outcome that one engine writes with a value (#2518, as the
+/// hunt's `native.timeless` since #1556).
 fn timeless(mut trace: Value) -> Value {
     if let Some(events) = trace.as_array_mut() {
         for event in events {
-            if event["capability"] == "Clock" && event["op"] == "now" {
+            if event["capability"] == "Clock"
+                && event["op"] == "now"
+                && event["outcome"]["kind"] != "redacted"
+            {
                 event["outcome"]["value"] = Value::from("<now>");
             }
         }
     }
     trace
+}
+
+/// `timeless` sets aside the value of a clear `Clock.now` outcome only: a redacted outcome is
+/// compared as written, so a value that one engine writes into it, or another level, is a
+/// difference (#2518).
+#[test]
+fn timeless_compares_a_redacted_clock_outcome_as_written() {
+    let event = |outcome: Value| {
+        serde_json::json!([{
+            "seq": 0, "instance": "host:Clock", "capability": "Clock", "op": "now",
+            "args": {}, "outcome": outcome,
+        }])
+    };
+    // Clear outcomes: the readings differ and are set aside.
+    let early = event(serde_json::json!({"kind": "ok", "value": "1700000000000"}));
+    let late = event(serde_json::json!({"kind": "ok", "value": "1700000000042"}));
+    assert_eq!(timeless(early), timeless(late.clone()));
+    assert_eq!(timeless(late)[0]["outcome"]["value"], "<now>");
+    // A redacted outcome is left unchanged.
+    let redacted = event(serde_json::json!({"kind": "redacted", "level": "secret"}));
+    assert_eq!(timeless(redacted.clone()), redacted);
+    // A value inside a redacted outcome, another level, or a clear outcome against a redacted
+    // one: the traces differ.
+    let with_value = event(serde_json::json!({
+        "kind": "redacted", "level": "secret", "value": "1700000000000",
+    }));
+    let internal = event(serde_json::json!({"kind": "redacted", "level": "internal"}));
+    let clear = event(serde_json::json!({"kind": "ok", "value": "1700000000000"}));
+    for other in [with_value, internal, clear] {
+        assert_ne!(timeless(redacted.clone()), timeless(other));
+    }
 }
 
 /// A package in a fresh temporary directory, with `una.toml` and the files `(path, text)`.
