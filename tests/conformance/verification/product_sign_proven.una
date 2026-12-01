@@ -1,0 +1,34 @@
+-- test: the product of two values that the query proves non-negative is non-negative, from a refinement, a `requires` clause, a guard or a length; the four proven rows of the refuted-twin table (#838, ADR 0033 amendment of 2026-11-28)
+-- spec: spec/12 §4
+-- expect: ok
+module product_sign_proven
+
+pub kind Cents = Int where it >= 0
+
+pub line_cents(quantity: Nat, price: Cents) -> Cents = quantity * price
+
+pub area(a: Nat, b: Nat) -> Int
+  ensures result >= 0
+=
+  a * b
+
+pub redundant(a: Nat, b: Nat) -> Int
+  requires a >= 0
+  ensures result >= 0
+=
+  a * b
+
+pub scaled(xs: List[Int], k: Nat) -> Int
+  ensures result >= 0
+=
+  xs.len * k
+
+pub required(a: Int, b: Int) -> Int
+  requires a >= 0 and b >= 0
+  ensures result >= 0
+=
+  a * b
+
+pub guarded(a: Int, b: Int) -> Nat = if a >= 0 and b >= 0 then a * b else 0
+
+pub nested(a: Nat, b: Nat, c: Nat) -> Nat = a * b * c

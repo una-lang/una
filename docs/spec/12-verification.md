@@ -58,7 +58,7 @@ Obligations are generated from Core IR by a traversal that maintains a **path co
 
 Each obligation is `Π ⊢ goal`, sent to the solver as the satisfiability check of `Π ∧ ¬goal`. An `ensures` clause, and the refinement of a declared result type, give one obligation over every normal return path, `Π ∧ (path₁ ∨ … ∨ pathₙ) ∧ ¬goal`, whose diagnostic points at the returned expression of the path the model takes; every other obligation belongs to one site.
 
-Besides the hypotheses above, a query holds ground facts for every term in it: `len ≥ 0`; `0 ≤ tag < n`; and the refinement of a record field applied to the field's term, under the tag of its variant for a sum. Constructors add their tag and field equations, list literals their length, and text literals their length (ADR 0033).
+Besides the hypotheses above, a query holds ground facts for every term in it: `len ≥ 0`; `0 ≤ tag < n`; the refinement of a record field applied to the field's term, under the tag of its variant for a sum; and, for a product of two values that are not literals, `a ≥ 0 ∧ b ≥ 0 → a·b ≥ 0` (§4, ADR 0033 amendment of 2026-11-28). Constructors add their tag and field equations, list literals their length, and text literals their length (ADR 0033).
 
 **Refinements are top-level.** A type argument is never refined (ADR 0040, `spec/03 §3`), so no obligation or hypothesis concerns the elements of a list, an option or a value of a generic kind. The obligations of a function type under a type argument, below, concern the type, not the elements.
 
@@ -106,7 +106,7 @@ Besides the hypotheses above, a query holds ground facts for every term in it: `
 | Field of a variant of a sum kind | `u!f!<field>!<Variant>!<Sort>`, so variants that share a field name with different types have distinct functions |
 | Variant tag, length | `i!tag!<Sort>`, `i!len!<Sort>` |
 | Prelude fields (`value`, `failure`) | `i!f!<field>!<Sort>` |
-| Uninterpreted arithmetic and text functions | `i!div!Int`, `i!mod!Int`, `i!mul!Int`, `i!lt!Text`, `i!le!Text`, `i!gt!Text`, `i!ge!Text`. (Accepted, implementation pending (#838): by ADR 0033's amendment of 2026-11-28, accepted by the Owner on 2026-11-29 for every edition, each application `i!mul!Int(a, b)` outside a definition adds the ground fact `(=> (and (>= a 0) (>= b 0)) (>= (i!mul!Int a b) 0))`; until it is implemented, no fact is added.) |
+| Uninterpreted arithmetic and text functions | `i!div!Int`, `i!mod!Int`, `i!mul!Int`, `i!lt!Text`, `i!le!Text`, `i!gt!Text`, `i!ge!Text`. Each application `i!mul!Int(a, b)` in a query's assertions, outside a definition, adds the ground fact `(=> (and (>= a 0) (>= b 0)) (>= (i!mul!Int a b) 0))`, with the application's own argument terms, once per distinct application, in the order the applications first occur (an application before its arguments). No other fact is added for these functions: none for a negative factor, zero or monotonicity, and none for an application inside a definition's body, whose arguments are bound variables (ADR 0033, amendment of 2026-11-28, every edition; #838) |
 | Text literal constants | `i!lit!<hex>`, the UTF-8 bytes of the literal in hexadecimal |
 | Predicates | `u!p!<qualified name>` |
 | Binders of the program (parameters, `result`, `let`s, pattern variables, the temporaries of Core IR) | `u!v!<name>` |

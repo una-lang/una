@@ -1,0 +1,36 @@
+-- test: the sign lemma speaks of the exact product of the operands: a wrapped product of two non-negative `I32` values stays refuted, a saturated one and a decimal one are proven, their twins with a factor that may be negative are refuted (#838, ADR 0033 amendment of 2026-11-28)
+-- spec: spec/12 §4
+-- expect: error U5001 at src/m.una:12:3
+-- expect: error U5001 at src/m.una:24:3
+-- expect: error U5001 at src/m.una:36:3
+module m
+
+pub wrapped(a: I32, b: I32) -> I32
+  requires a >= 0 and b >= 0
+  ensures result >= 0
+=
+  a.wrapping_mul(by: b)
+
+pub saturated(a: I32, b: I32) -> I32
+  requires a >= 0 and b >= 0
+  ensures result >= 0
+=
+  a.saturating_mul(by: b)
+
+pub saturated_signed(a: I32, b: I32) -> I32
+  requires a >= 0
+  ensures result >= 0
+=
+  a.saturating_mul(by: b)
+
+pub kind Amount = Decimal[2] where it >= 0.00
+
+pub total(a: Amount, b: Amount) -> Decimal[4]
+  ensures result >= 0.0000
+=
+  a * b
+
+pub total_signed(a: Amount, b: Decimal[2]) -> Decimal[4]
+  ensures result >= 0.0000
+=
+  a * b

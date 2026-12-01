@@ -1,0 +1,32 @@
+-- test: each proven shape of the sign lemma has a twin whose factor may be negative or whose goal is stronger, refuted with a real counterexample, never proven (#838, ADR 0033 amendment of 2026-11-28)
+-- spec: spec/12 §4
+-- expect: error U5001 at 12:56
+-- expect: error U5001 at 17:3
+-- expect: error U5001 at 22:3
+-- expect: error U5001 at 27:3
+-- expect: error U5001 at 32:3
+module product_sign_twins
+
+pub kind Cents = Int where it >= 0
+
+pub line_cents(quantity: Int, price: Cents) -> Cents = quantity * price
+
+pub positive(a: Nat, b: Nat) -> Int
+  ensures result > 0
+=
+  a * b
+
+pub at_least_one(a: Nat, b: Nat) -> Int
+  ensures result >= 1
+=
+  a * b
+
+pub signed(a: Int, b: Int) -> Int
+  ensures result >= 0
+=
+  a * b
+
+pub scaled(xs: List[Int], k: Int) -> Int
+  ensures result >= 0
+=
+  xs.len * k
