@@ -35,7 +35,7 @@ pub struct ProofCache {
 impl ProofCache {
     /// The cache in `dir`, `.una/cache/proofs` of the package directory `root`, whose entries
     /// are authenticated under `key`; `None`, so that the run uses no cache, when the key is
-    /// shorter than 16 bytes or when [`links_below`] finds a link between `root` and `dir`.
+    /// shorter than 16 bytes or when `links_below` finds a link between `root` and `dir`.
     pub fn new(root: PathBuf, dir: PathBuf, key: Vec<u8>) -> Option<ProofCache> {
         if key.len() < MINIMUM_KEY || links_below(&root, &dir) {
             return None;

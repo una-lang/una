@@ -369,7 +369,7 @@ impl Interrupt for OpInterrupt<'_> {
     /// Ends at `timeout` exactly, not at the next millisecond: `poll` waits whole milliseconds,
     /// rounded up, so it waits only the whole milliseconds left, and the sub-millisecond rest
     /// is slept to the exact instant, then the socket is polled once without waiting, so a
-    /// readiness that came during that rest is still seen ([`precise_rest`], #1151).
+    /// readiness that came during that rest is still seen (`precise_rest`, #1151).
     fn wait(&self, socket: BorrowedFd<'_>, write: bool, timeout: Duration) -> Waited {
         let end = Instant::now().checked_add(timeout);
         loop {
@@ -416,7 +416,7 @@ impl Interrupt for OpInterrupt<'_> {
 /// It ends at `timeout` exactly, to the resolution of the system's sleep, not at the next
 /// millisecond (ADR 0116 amendment, P13, #1151): `poll` waits whole milliseconds, rounded up,
 /// so the slices cover only the whole milliseconds left, and the sub-millisecond rest is slept
-/// to the exact instant ([`precise_rest`]). A stop request that comes during that rest is seen
+/// to the exact instant (`precise_rest`). A stop request that comes during that rest is seen
 /// at its end: the wait is uninterruptible for under 1 ms.
 pub fn wait_tick(stop: &RunStop, timeout: Duration) -> bool {
     let end = Instant::now().checked_add(timeout);

@@ -20,7 +20,7 @@
 //! armed, is cut at once, as is any other write error. Each retry costs O(1): one wheel arm and
 //! at most one cancel.
 //!
-//! A connection that used up its [`PUMP_STEPS`] with work left yields to the others and is
+//! A connection that used up its `PUMP_STEPS` with work left yields to the others and is
 //! queued to be pumped again on the thread's next pass ([`Thread::advance`]), whether or not
 //! its socket signals again: the bytes it already read and has not fed may hold the rest of a
 //! request whose peer sends nothing more until it is answered (#1780).

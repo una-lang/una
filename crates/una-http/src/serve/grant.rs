@@ -54,7 +54,7 @@ pub fn sub(counter: &AtomicU64, n: u64) {
 
 /// Locks a mutex that is not part of a grant's shared state (an ended thread's inbox, a
 /// listener, a thread's registrations): its data stays consistent at every step, even after a
-/// panic. A grant's shared state is locked through [`super::fault::hold`] instead.
+/// panic. A grant's shared state is locked through `super::fault::hold` instead.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()

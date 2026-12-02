@@ -557,7 +557,7 @@ fn hidden(c: char) -> bool {
     una_diag::text::hidden(c)
 }
 
-/// `text` with every [`hidden`] character written as `\u{…}`, and no cap: for what is not
+/// `text` with every `hidden` character written as `\u{…}`, and no cap: for what is not
 /// served, such as a mirror's path, which must still not disguise a message.
 pub fn escaped(text: &str) -> String {
     let mut out = String::new();
@@ -571,7 +571,7 @@ pub fn escaped(text: &str) -> String {
     out
 }
 
-/// `text`, part of a message, as it may be shown: every [`hidden`] character written as
+/// `text`, part of a message, as it may be shown: every `hidden` character written as
 /// `\u{…}`, and at most [`MAX_MESSAGE`] characters of `text`, so what a registry served can
 /// never disguise or flood a diagnostic. Callers pass only the part that may quote what was
 /// served, so the reason before it always survives.

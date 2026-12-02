@@ -211,7 +211,7 @@ fn expected_handshake() -> String {
 /// `una __solver <cpu-seconds> <memory-mib> [--no-address-space-backstop]`:
 /// the child. Confines itself, writes the handshake, runs the front end on stdin, and exits
 /// with the front end's status; a step that fails writes its reason on stderr and exits with
-/// [`NOT_CONFINED`], with no handshake.
+/// `NOT_CONFINED`, with no handshake.
 pub fn serve(args: &[String]) -> u8 {
     let (cpu_seconds, memory_mib) = match args {
         [cpu, memory, ..] => match (cpu.parse::<u64>(), memory.parse::<u64>()) {

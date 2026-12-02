@@ -272,11 +272,11 @@ pub(crate) fn write_float_environment() {
     }
 }
 
-/// The operations of [`crate::values`] that return a word, by word.
+/// The operations of `crate::values` that return a word, by word.
 macro_rules! exported {
     ($($name:ident => $function:path, ($($arg:ident),*);)*) => {
         $(
-            #[doc = concat!("[`", stringify!($function), "`], for the generated code.")]
+            #[doc = concat!("`", stringify!($function), "`, for the generated code.")]
             // A tensor's functions of rank 8 take its site, the tensor and 8 indices and an item.
             #[allow(clippy::too_many_arguments)]
             #[unsafe(no_mangle)]
@@ -600,13 +600,13 @@ exported! {
 }
 
 /// A new closure of the compiled lambda at `code`, which takes the closure and `arity`
-/// parameters ([`values::closure`]).
+/// parameters (`values::closure`).
 ///
 /// # Safety
 ///
 /// `code` is the address of a lambda that `una build` compiled into this executable, with the
 /// default calling convention, taking the closure and `arity` words and returning two words
-/// (`Lowerer::closure`, `Emitter::lambda`): [`invoke`] calls it with those arguments when the
+/// (`Lowerer::closure`, `Emitter::lambda`): `invoke` calls it with those arguments when the
 /// arity matches its call. Only the generated code calls this function; no code of the runtime
 /// does, so a closure's code is always one the compiler made.
 #[unsafe(no_mangle)]
@@ -665,7 +665,7 @@ pub extern "C" fn una_rt_main_failed(failure: i64) {
 
 /// Called by the C `main` of a program that performs an operation of `Http`, before
 /// `una_rt_start`: lets the run build the client's TLS settings before `main` when its grants
-/// include `Http` ([`runtime::enable_http`]). A program without `Http` never calls it, so the
+/// include `Http` (`runtime::enable_http`). A program without `Http` never calls it, so the
 /// linker drops the TLS stack from its executable (ADR 0074 H7).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_http_enable() {
@@ -674,7 +674,7 @@ pub extern "C" fn una_rt_http_enable() {
 
 /// Called by the C `main` of a program that performs an operation of `HttpServer`, before
 /// `una_rt_start`: lets the run start its serve threads before `main` when its grants include
-/// `serve:` ([`runtime::enable_serve`]). A program without one never calls it, so the linker
+/// `serve:` (`runtime::enable_serve`). A program without one never calls it, so the linker
 /// drops the serve threads from its executable (ADR 0074 H7).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_serve_enable() {
@@ -798,7 +798,7 @@ pub extern "C" fn una_rt_first_of(closures: i64, site: i64) -> i64 {
 }
 
 /// Opens the `tasks` statement at `site`, bounded by the integer of the borrowed word `bound`
-/// when `bounded` is 1: 0, or 2 when the task stops instead ([`crate::started::tasks_begin`]).
+/// when `bounded` is 1: 0, or 2 when the task stops instead (`crate::started::tasks_begin`).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_tasks_begin(bound: i64, bounded: i64, site: i64) -> i64 {
     crate::started::tasks_begin(bound, bounded, usize::try_from(site).unwrap_or(usize::MAX))
@@ -806,7 +806,7 @@ pub extern "C" fn una_rt_tasks_begin(bound: i64, bounded: i64, site: i64) -> i64
 
 /// Starts a task for the closure `closure`, which the caller keeps, at the `start` at `site`,
 /// moving to it the reply rights that its first `captures` values reach: 0, or 2 when the task
-/// stops instead ([`crate::started::start`]).
+/// stops instead (`crate::started::start`).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_start_task(closure: i64, site: i64, captures: i64) -> i64 {
     crate::started::start(
@@ -819,7 +819,7 @@ pub extern "C" fn una_rt_start_task(closure: i64, site: i64, captures: i64) -> i
 
 /// Runs the driver of a `serve` section on the run's main task, starting a copy of the borrowed
 /// closure `answer` for each request, with `next` the event of `next` and `site` the driver's
-/// site: 0 after a host stop drained it, or 2 when the task stops ([`driver::drive`]).
+/// site: 0 after a host stop drained it, or 2 when the task stops (`driver::drive`).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_serve_drive(answer: i64, next: i64, site: i64) -> i64 {
     driver::drive(answer, next, site)
@@ -827,7 +827,7 @@ pub extern "C" fn una_rt_serve_drive(answer: i64, next: i64, site: i64) -> i64 {
 
 /// Answers the borrowed `exchange` of a task of the driver of a `serve` section with what
 /// `handle` returned, `value` and `status`, with `reply` the event of `reply`: 0, or 2 when the
-/// task stops ([`driver::answer`]).
+/// task stops (`driver::answer`).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_serve_answer(
     reply: i64,
@@ -840,7 +840,7 @@ pub extern "C" fn una_rt_serve_answer(
 }
 
 /// Ends the innermost `tasks` statement once its block has ended, cancelling its tasks first
-/// when `cancel` is 1, and waits for them ([`crate::started::tasks_end`]).
+/// when `cancel` is 1, and waits for them (`crate::started::tasks_end`).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_tasks_end(cancel: i64) {
     crate::started::tasks_end(cancel);

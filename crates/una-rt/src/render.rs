@@ -178,7 +178,7 @@ impl Types {
 
     /// The Una form of `word`, a value of the type at `ty`, with the fields labeled above
     /// `public` redacted, as traces and diagnostics show it. An `Int` of any size is written,
-    /// in O(M(d) log d) for its d digits, once the run has room for its text ([`int_written`]):
+    /// in O(M(d) log d) for its d digits, once the run has room for its text (`int_written`):
     /// `None` when it has not, and the caller aborts the run with U6003 (`spec/11 §7`, #1223).
     pub fn render(&self, ty: usize, word: i64) -> Option<String> {
         render(&self.0, ty, word, true, &[], None)

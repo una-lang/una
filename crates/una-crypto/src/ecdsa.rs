@@ -5,7 +5,7 @@
 //! Verification handles public data only (the message, the signature and the public key), so the
 //! group arithmetic is variable time (ADR 0133 rule 8); nothing secret enters it, and signing is
 //! not part of this crate. The field arithmetic is nevertheless the fixed-size Montgomery
-//! arithmetic of [`crate::mont`], whose operations do not branch on their operands.
+//! arithmetic of `crate::mont`, whose operations do not branch on their operands.
 //!
 //! **Policy.** A signature verifies only when all of these hold:
 //!

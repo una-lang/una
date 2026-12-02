@@ -342,6 +342,11 @@ if [ -n "${UNA_LOCAL_CI_DOC_LINKS_ON_HOST:-}" ] && [ -f /.dockerenv ] \
 else
     step "Document links" sh -c 'scripts/doc-links.py --self-test && scripts/doc-links.py'
 fi
+# The Rust API documentation (#2442): every crate of the workspace documents with rustdoc's
+# warnings denied, so that no intra-doc link is broken or names an item that the documentation
+# does not show (a private one). A link to an item that exists on one platform only resolves
+# there and fails on the other, so the step runs on macOS and in both Linux containers.
+step "Rust API documentation" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 
 # The security hunt's tests that need no compiler (#767): its generators, drivers, two-run oracle
 # and release gate. Python runs with -B, so the checkout gets no bytecode files.

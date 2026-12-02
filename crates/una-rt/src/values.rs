@@ -1650,7 +1650,7 @@ fn export_limit() -> u32 {
 
 /// A step of a copy that was refused (ADR 0113 rule 4): the message of the stop, or `None` for
 /// a call over the memory budget. The copy returns it with no borrow of the heap held, and its
-/// caller stops the run or the task at the block ([`crate::runtime::refuse`]).
+/// caller stops the run or the task at the block (`crate::runtime::refuse`).
 #[derive(Debug)]
 pub struct Refused(pub(crate) Option<String>);
 
@@ -1901,7 +1901,7 @@ impl Object {
 /// - **The reset pass** sets every mark back to 0, reusing the stack's segments. A debug build
 ///   then checks that no slot of the heap holds a mark (I2).
 ///
-/// Every step is announced and checked before it allocates ([`step`]). A refused step returns
+/// Every step is announced and checked before it allocates (`step`). A refused step returns
 /// [`Refused`], with no borrow of the heap held, and its caller stops the run or the task at the
 /// block. A refused export leaves its marks: that stop ends the run or the task whose heap it is,
 /// so no later export reads them.

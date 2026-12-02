@@ -402,7 +402,7 @@ pub struct Snapshot {
 }
 
 /// A key change that waits seven days of witness time before it takes
-/// effect: what it changes. No chain this release replays holds one ([`replays`]).
+/// effect: what it changes. No chain this release replays holds one ([`replay`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     /// A recovery naming the new key.

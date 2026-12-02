@@ -14,7 +14,7 @@
 //!   its bytes of the `delivered` budget, which can let several smaller queued requests
 //!   through, while `/once` gains one place only. A stop runs it with [`Wake::All`] and wakes
 //!   every waiter. Each signal is claimed by at most one waiter, and only by one whose last attempt
-//!   came before the signal was sent ([`Signals`]), so a large pool of waiters costs O(1)
+//!   came before the signal was sent (`Signals`), so a large pool of waiters costs O(1)
 //!   wakes per request, not one per waiter. A wait also ends at its deadline, at a rate's retry
 //!   time, and when its `stopped` test holds, which it reads at least every [`LOOK`]. It takes
 //!   no request (rule 4.7).

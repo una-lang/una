@@ -7,16 +7,16 @@
 //! the limits of rule 6 are set ([`limits`]); on Linux the personality bit that would make
 //! every mapping executable is cleared and what the C library reads from files for the
 //! processor count is read once; the process confines itself (the seccomp filter of
-//! [`seccomp`] on Linux, the sandbox profile of [`sandbox`] on macOS); the thread that ends the
+//! `seccomp` on Linux, the sandbox profile of `sandbox` on macOS); the thread that ends the
 //! process by `SIGXCPU` starts; and only then is the
 //! confinement recorded, which `una-z3` requires before it calls Z3's front end. A step that
 //! fails ends the attempt: there is no unconfined fallback. The parent uses [`spawn`] to start
-//! the child with an empty environment and only its three pipes, and on macOS [`footprint`]
+//! the child with an empty environment and only its three pipes, and on macOS `footprint`
 //! to read the child's physical footprint.
 //!
 //! The bindings are through the `libc` crate's declarations, and four of macOS's that it
 //! lacks (`sandbox_init`, `sandbox_free_error`, `sandbox_check`, `mach_task_self_`), each bound
-//! once here; `sandbox_check_network` is looked up at run time ([`sandbox`]).
+//! once here; `sandbox_check_network` is looked up at run time (`sandbox`).
 #![allow(unsafe_code)]
 
 pub mod descriptors;
