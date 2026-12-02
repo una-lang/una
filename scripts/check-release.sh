@@ -460,6 +460,12 @@ case $target in
         done
         scripts/no-libm-test.sh
         UNA_Z3_LIB=$z3_lib scripts/no-libm.sh --link-trace "$link_trace" "$una" "$runtime" "$tmp/no-libm-executables"
+        # What the packed `una` and the executables it built ask the dynamic loader for (#1103,
+        # review 2 of #2552): each NEEDED entry and the interpreter must be on
+        # scripts/load-commands.txt (and, for `una`, scripts/load-commands-una.txt), so that no
+        # shared library the release image's link added, whose own code could call the C math
+        # library at run time, is loaded by what ships.
+        scripts/load-commands.sh "$una" "$tmp/no-libm-executables"
         # The programs that the packed `una` built keep the FMA allowlist alone (ADR 0120's
         # amendment of 2026-11-27, #2366): no --toolchain-fma, so compiler_builtins' fma paths,
         # which libuna_rt.a carries, fail here if a program ever pulls them in. On AArch64 the

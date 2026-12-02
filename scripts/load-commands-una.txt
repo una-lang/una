@@ -14,3 +14,9 @@ macos dylib /usr/lib/libc++.1.dylib  # the system's C++ runtime, which Z3's C++ 
 # libm.so.6, libc.so.6, ld-linux-aarch64.so.1 and the interpreter /lib/ld-linux-aarch64.so.1.
 # Anything else fails the check until it is reviewed and listed here.
 linux needed libm.so.6  # glibc's math library, for the solver's imports of scripts/no-libm-una.txt only
+#
+# `linux trace-referrer SONAME`: not a load command. scripts/no-libm.sh --link-trace accepts the
+# references that a shared library with that SONAME makes itself to a name of
+# scripts/no-libm.txt in the link of `una`, as it does for the `needed` entries above (review 2
+# of #2552); load-commands.sh reads no such kind on an artifact, so it allows nothing to load.
+linux trace-referrer libmvec.so.1  # glibc's vector math library, which the `-lm` of the link names (AS_NEEDED in libm.so's linker script) and whose symbols refer to libm's versioned names; `una` does not load it (no NEEDED entry), which load-commands.sh checks

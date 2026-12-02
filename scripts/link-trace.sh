@@ -6,8 +6,10 @@
 # refers to or defines a traced name; a linked archive member is named `archive(member)`. Those
 # lines go to a new file in UNA_LINK_TRACE_DIR, the link trace, which scripts/no-libm.sh
 # --link-trace reads: its first line is `output: PATH`, the file the link wrote (rustc's `-o`,
-# made absolute), its second `traced: NAME...`, the names traced, then one line per traced
-# input, `reference NAME FILE` or `definition NAME FILE`. Every other line of ld's standard
+# made absolute), its second `traced: NAME...`, the names traced (those of the list, then their
+# versioned names, scripts/libm-versioned.sh), then one line per traced input, `reference NAME
+# FILE` or `definition NAME FILE`, FILE made absolute against the link's directory, and last
+# `end: N`, the number of lines before it. Every other line of ld's standard
 # error is passed on to rustc's, so that its warnings stay what they were. The exit status is
 # the driver's.
 #
@@ -91,20 +93,61 @@ trace=$(mktemp "$dir/link.XXXXXX") || {
     echo "link-trace: cannot make a file in $dir" >&2
     exit 2
 }
-for name in $names; do
+# The versioned names of the list that the host's libm.so.6 and libc.so.6 define (#2239, review
+# 1 of #2552, M1): an object may refer to `sin@GLIBC_2.17` by that name, and GNU ld reports
+# such a reference only to --trace-symbol=sin@GLIBC_2.17. They are traced too, and the
+# `traced:` line holds them after the bare names.
+versioned=$("$root/scripts/libm-versioned.sh") || {
+    echo "link-trace: no versioned names of the C math library to trace (scripts/libm-versioned.sh)" >&2
+    exit 2
+}
+for name in $names $versioned; do
     set -- "$@" "-Wl,--trace-symbol=$name"
 done
 set -- "$@" "-Wl,--trace-symbol=$sentinel"
+# The directory the link runs in: GNU ld names the inputs it was given by a relative path (the
+# crate's own objects) relative to it, and the trace makes every path absolute against it, so
+# that scripts/no-libm.sh never reads a file of its own directory in its place (review 1 of
+# #2552, L3).
+cwd=$(pwd -P) || {
+    echo "link-trace: cannot name the directory of the link" >&2
+    exit 2
+}
 "${UNA_LINK_TRACE_CC:-cc}" "$@" 2> "$trace.err"
 status=$?
-{
-    printf 'output: %s\n' "$out"
-    printf 'traced: %s\n' "$(printf '%s\n' "$names" | tr '\n' ' ' | sed 's/ $//')"
-    sed -n -e 's/^[^ :]*: \(.*\): reference to \([^ ]*\)$/reference \2 \1/p' \
-        -e 's/^[^ :]*: \(.*\): definition of \([^ ]*\)$/definition \2 \1/p' "$trace.err"
-} > "$trace"
-grep -v -e '^[^ :]*: .*: reference to [^ ]*$' -e '^[^ :]*: .*: definition of [^ ]*$' "$trace.err" >&2
-rm -f "$trace.err"
+# The trace is written whole or the link fails (review 1 of #2552, L1): each step's status is
+# checked, and the last line, `end: N`, counts the N lines before it, so that a trace cut short
+# (a full disk) is refused by scripts/no-libm.sh.
+written=1
+# A line of this script's own after ld's: when it cannot be written, or is not the last line,
+# what ld wrote may be cut short too (a full disk).
+printf 'link-trace: end of the trace\n' >> "$trace.err" || written=0
+[ "$(tail -n 1 "$trace.err")" = "link-trace: end of the trace" ] || written=0
+# ld's lines, picked in a step of their own so that a failure of sed is seen (review 2 of
+# #2552, L2), then made absolute.
+sed -n -e 's/^[^ :]*: \(.*\): reference to \([^ ]*\)$/reference \2 \1/p' \
+    -e 's/^[^ :]*: \(.*\): definition of \([^ ]*\)$/definition \2 \1/p' "$trace.err" > "$trace.lines" || written=0
+[ "$written" = 1 ] && {
+    printf 'output: %s\n' "$out" \
+        && printf 'traced: %s\n' "$(printf '%s\n' $names $versioned | tr '\n' ' ' | sed 's/ $//')" \
+        && awk -v cwd="$cwd" '{
+            file = substr($0, length($1) + length($2) + 3)
+            if (substr(file, 1, 1) != "/") file = cwd "/" file
+            print $1 " " $2 " " file
+        }' "$trace.lines"
+} > "$trace.body" || written=0
+if [ "$written" = 1 ]; then
+    lines=$(wc -l < "$trace.body" | tr -d ' ') && [ -n "$lines" ] \
+        && { cat "$trace.body" && printf 'end: %s\n' "$lines"; } > "$trace" || written=0
+fi
+grep -v -e '^[^ :]*: .*: reference to [^ ]*$' -e '^[^ :]*: .*: definition of [^ ]*$' \
+    -e '^link-trace: end of the trace$' "$trace.err" >&2
+rm -f "$trace.err" "$trace.lines" "$trace.body"
+if [ "$written" = 0 ]; then
+    echo "link-trace: the trace of $out could not be written whole to $trace" >&2
+    rm -f "$trace"
+    exit 2
+fi
 if [ "$status" = 0 ] && [ "$shared" = 0 ] && ! grep -q "^reference $sentinel " "$trace"; then
     echo "link-trace: the trace of $out holds no reference to $sentinel, which GNU ld writes for every glibc executable; the link was not traced by GNU ld (#2353)" >&2
     exit 2
