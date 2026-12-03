@@ -204,7 +204,7 @@ pub(crate) fn migrate_command(
             ita_lock: options.dry_run.then_some(migration.lock.as_str()),
             diagnostics: &caused,
         };
-        let document = match serde_json::to_string(&document) {
+        let document = match una_diag::json_text(&document) {
             Ok(text) => text,
             Err(error) => {
                 writeln!(stderr, "internal compiler error (U8001): {error}")?;

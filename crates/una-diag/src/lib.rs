@@ -20,4 +20,6 @@ pub use diagnostic::{
     Widening, in_output_order,
 };
 pub use human::render_human;
-pub use json::{DIAGNOSTICS_SCHEMA, DiagnosticList, fixable, render_json};
+pub use json::{
+    DIAGNOSTICS_SCHEMA, DiagnosticList, fixable, json_text, json_text_pretty, render_json,
+};

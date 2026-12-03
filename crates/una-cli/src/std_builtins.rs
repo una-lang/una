@@ -605,7 +605,7 @@ pub fn std_builtins() -> String {
         note: "Unstable, not part of the specification: see docs/std/README.md. Operators and interpolation are in spec/14 §2.",
         items: std_builtin_items(),
     };
-    match serde_json::to_string_pretty(&listing) {
+    match una_diag::json_text_pretty(&listing) {
         Ok(text) => format!("{text}\n"),
         // INVARIANT: the listing holds only strings and lists, which always serialize.
         Err(error) => format!("{{\"error\": \"{error}\"}}\n"),

@@ -70,5 +70,25 @@ pub fn fixable(diagnostics: &[Diagnostic]) -> usize {
 
 /// Renders diagnostics as the compact JSON document of `spec/13 §1`, without the final newline.
 pub fn render_json(diagnostics: &[Diagnostic]) -> Result<String, serde_json::Error> {
-    serde_json::to_string(&DiagnosticList::new(diagnostics))
+    json_text(&DiagnosticList::new(diagnostics))
+}
+
+/// `value` as the compact JSON document that a command prints with `--json`, without the final
+/// newline: what serde_json writes, with every hidden character that is not ASCII, and DEL,
+/// written as a `\u` escape ([`crate::text::json_escaped`], #2633), so the document decodes to
+/// the exact text and holds no raw control, format or separator character. O(n).
+pub fn json_text<T: Serialize + ?Sized>(value: &T) -> Result<String, serde_json::Error> {
+    serde_json::to_string(value).map(escaped_document)
+}
+
+/// [`json_text`], indented as serde_json's pretty printer indents. O(n).
+pub fn json_text_pretty<T: Serialize + ?Sized>(value: &T) -> Result<String, serde_json::Error> {
+    serde_json::to_string_pretty(value).map(escaped_document)
+}
+
+fn escaped_document(text: String) -> String {
+    match crate::text::json_escaped(&text) {
+        std::borrow::Cow::Borrowed(_) => text,
+        std::borrow::Cow::Owned(escaped) => escaped,
+    }
 }

@@ -441,7 +441,7 @@ pub(crate) fn build_command(
         };
         print_json(&document, stdout, stderr)?;
     } else {
-        writeln!(stdout, "built {shown}")?;
+        writeln!(stdout, "built {}", una_diag::text::escaped(&shown))?;
     }
     Ok(ExitStatus::Success)
 }
@@ -451,7 +451,7 @@ fn print_json(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<()> {
-    match serde_json::to_string(document) {
+    match una_diag::json_text(document) {
         Ok(text) => writeln!(stdout, "{text}")?,
         Err(error) => writeln!(
             stderr,
