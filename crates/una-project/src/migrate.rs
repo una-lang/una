@@ -6,7 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ita::{check_package_name, write_lock};
+use una_diag::Code;
+
+use crate::document::parse;
+use crate::ita::{check_package_name, parse_ita_lock, parse_ita_manifest, write_lock};
 use crate::lock::{Lock, parse_lock};
 use crate::manifest::{Edition, Manifest, Profile, parse_manifest};
 use crate::version::Version;
@@ -35,15 +38,26 @@ pub type Refusal = Vec<String>;
 
 /// Migrates `una.toml` (`toml`) and `verification.lock` (`lock`, when the package has one).
 /// `name` replaces the package's name when given. Refused when either file is invalid, when the
-/// name is not a package name after `-` becomes `_`, or when the version is not a full one.
+/// name is not a package name after `-` becomes `_`, when the version is not a full one, when a
+/// setting has no `ita.una` form, or when the `ita.una` written does not read back to the same
+/// settings (#2627): a migration never drops, widens or defaults a setting.
 pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Migration, Refusal> {
     let mut refusal = Vec::new();
     let (manifest, errors) = parse_manifest(toml);
-    // Edition 0.4 or later in `una.toml` is the one invalid setting migration exists for.
-    for error in errors
-        .iter()
-        .filter(|e| !e.message.contains("run `una migrate`"))
-    {
+    // Edition 0.4 or later in `una.toml` is the one invalid setting migration exists for. It is
+    // told apart by its code, its whole message and its place, the value of `[package] edition`,
+    // never by a part of a message, which may quote text of `una.toml` (#2627).
+    let edition_error = |e: &&crate::ProjectError| {
+        manifest.edition >= Edition::V0_4
+            && e.code == Code::U7002
+            && Some(&e.range) == edition_value(toml).as_ref()
+            && e.message
+                == format!(
+                    "edition {} is described by ita.una, not una.toml; run `una migrate`",
+                    manifest.edition.name()
+                )
+    };
+    for error in errors.iter().filter(|e| !edition_error(e)) {
         refusal.push(format!("una.toml: {} ({})", error.message, error.code));
     }
     let solver = match lock {
@@ -89,8 +103,13 @@ pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Mig
     if let Err(message) = Version::parse_full(&version) {
         refusal.push(format!("una.toml: [package] version {message}"));
     }
+    // Only a valid `una.toml` is asked what it cannot write: a list whose every entry was
+    // refused is not an empty list.
+    if refusal.is_empty() {
+        inexpressible(&manifest, &mut refusal);
+    }
     if !refusal.is_empty() {
-        return Err(refusal);
+        return Err(quoted(refusal));
     }
     let comments = Comments::read(toml);
     let mut out = Writer::default();
@@ -111,10 +130,59 @@ pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Mig
         out.comments_at(1, &comments.before_key("package", "profile"));
         out.line(1, &format!("profile {}", manifest.profile.name()));
     }
-    sections(&manifest, &comments, &mut out);
+    sections(&manifest, budget_written(toml), &comments, &mut out);
+    // The file written must read back to the settings it was written from, so a setting that
+    // `ita.una` would read otherwise, or not at all, refuses the migration instead of changing
+    // the package's guarantees.
+    let (read, errors) = parse_ita_manifest(&out.text);
+    for error in &errors {
+        refusal.push(format!(
+            "ita.una: {} ({}), in the file the migration would write",
+            // The message may hold text of `una.toml`: its hidden characters are escaped.
+            una_diag::text::quoted(&error.message, QUOTED_MESSAGE),
+            error.code
+        ));
+    }
+    if errors.is_empty() {
+        // The name and the edition change on purpose, to what was written above.
+        if read.name.as_ref().map(|n| n.value.as_str()) != Some(target.as_str())
+            || read.edition != manifest.edition.max(Edition::V0_4)
+        {
+            refusal.push(
+                "una.toml: `[package] name` or `edition` would not read as written in ita.una"
+                    .to_owned(),
+            );
+        }
+        for setting in Settings::of(&manifest).differences(&Settings::of(&read)) {
+            refusal.push(format!(
+                "una.toml: {setting} would not read the same in ita.una, so the migration would change it"
+            ));
+        }
+    }
+    if !refusal.is_empty() {
+        return Err(quoted(refusal));
+    }
+    // The lock too reads back to the pin it was written from, every field of it.
+    let lock_text = write_lock(&solver);
+    let (read_lock, errors) = parse_ita_lock(&lock_text);
+    for error in &errors {
+        refusal.push(format!(
+            "ita.lock: {} ({}), in the file the migration would write",
+            error.message, error.code
+        ));
+    }
+    if errors.is_empty() && read_lock.solver != solver {
+        refusal.push(
+            "verification.lock: the solver pin would not read the same in ita.lock, so the migration would change it"
+                .to_owned(),
+        );
+    }
+    if !refusal.is_empty() {
+        return Err(quoted(refusal));
+    }
     Ok(Migration {
         manifest: out.text,
-        lock: write_lock(&solver),
+        lock: lock_text,
         name: (written, target),
         edition: manifest.edition,
         comments_left: comments.left(&out.used),
@@ -122,7 +190,176 @@ pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Mig
     })
 }
 
-fn sections(manifest: &Manifest, comments: &Comments, out: &mut Writer) {
+/// Each reason as a message may quote it: the text of `una.toml` and `verification.lock` that
+/// a reason holds has its hidden characters escaped, so it never reaches a terminal raw.
+fn quoted(refusal: Refusal) -> Refusal {
+    refusal
+        .iter()
+        .map(|reason| una_diag::text::quoted(reason, QUOTED_MESSAGE))
+        .collect()
+}
+
+/// Where the value of `[package] edition` is written, when it is a text.
+fn edition_value(toml: &str) -> Option<std::ops::Range<usize>> {
+    let mut errors = Vec::new();
+    let document = parse(toml, Code::U7002, &mut errors)?;
+    let package = document.get_ref().get("package")?;
+    match package.get_ref() {
+        toml::de::DeValue::Table(table) => {
+            let edition = table.get("edition")?;
+            matches!(edition.get_ref(), toml::de::DeValue::String(_)).then(|| edition.span())
+        }
+        _ => None,
+    }
+}
+
+/// The most characters of a name of `una.toml` that a refusal quotes.
+const QUOTED_NAME: usize = 200;
+
+/// The most characters of a message about the file read back that a refusal quotes.
+const QUOTED_MESSAGE: usize = 1000;
+
+/// The settings of `una.toml` that `ita.una` cannot write (#2627): each refuses the migration,
+/// since writing nothing in their place would give the package a looser default.
+fn inexpressible(manifest: &Manifest, refusal: &mut Refusal) {
+    // `grants = []` is a final set that grants nothing (#925), and `una check` holds every
+    // `main` to it; `run grants` lists at least one grant, and without it nothing is checked.
+    if manifest.grants_listed && manifest.grants.is_empty() {
+        refusal.push(
+            "una.toml: `[run] grants = []` grants no host capability, which ita.una cannot write, since its `run grants` lists at least one grant; list the grants the program needs, or remove the key"
+                .to_owned(),
+        );
+    }
+    for contract in &manifest.contracts {
+        if contract.clauses.is_empty() {
+            refusal.push(format!(
+                "una.toml: `[contracts]` locks `{}` to no `uses` clause, which ita.una cannot write, since each function of its `contracts` locks at least one clause",
+                una_diag::text::quoted(&contract.function.value, QUOTED_NAME)
+            ));
+        }
+    }
+}
+
+/// Whether `una.toml` writes `[escape_budget] checked_per_module`, 0 included: a budget the
+/// package states is carried as stated (#2627), not left to the default.
+fn budget_written(toml: &str) -> bool {
+    let mut errors = Vec::new();
+    parse(toml, Code::U7002, &mut errors).is_some_and(|document| {
+        document
+            .get_ref()
+            .get("escape_budget")
+            .is_some_and(|table| match table.get_ref() {
+                toml::de::DeValue::Table(table) => table.contains_key("checked_per_module"),
+                _ => false,
+            })
+    })
+}
+
+/// One capability of a boundary's ceiling, with its operations in the order written.
+pub type CeilingSetting = (String, Vec<String>);
+
+/// The settings of a package that its manifest states, in either format: what `una check`,
+/// `una run` and `una build` read from `una.toml` or `ita.una`, without positions. The name and
+/// the edition, which a migration changes on purpose, are not part of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settings {
+    /// `[package] version`, the head line `version`.
+    pub version: Option<String>,
+    /// `[package] profile`, the head line `profile`.
+    pub profile: Profile,
+    /// `[labels] categories`, the `labels` section.
+    pub categories: Vec<String>,
+    /// `[trusted] modules`, the `trusted` section.
+    pub trusted: Vec<String>,
+    /// `[escape_budget] checked_per_module`, the `escapes` section.
+    pub checked_per_module: u64,
+    /// `[boundaries]`: each module with its ceiling, each capability with its operations.
+    pub boundaries: Vec<(String, Vec<CeilingSetting>)>,
+    /// `[contracts]`: each function with its locked clauses, white space around them aside.
+    pub contracts: Vec<(String, Vec<String>)>,
+    /// `[run] entry`.
+    pub entry: Option<String>,
+    /// `[run] max_memory`.
+    pub max_memory: Option<u64>,
+    /// `[run] grants`, each in the text form of `spec/13 §5`.
+    pub grants: Vec<String>,
+    /// Whether the grants are listed, which makes them the final set of `una check` (#925).
+    pub grants_listed: bool,
+    /// Whether the manifest has a `drive` or a `serve` section, which `una.toml` never has.
+    pub driven: bool,
+}
+
+impl Settings {
+    /// The settings `manifest` states. O(n) in its size.
+    pub fn of(manifest: &Manifest) -> Settings {
+        let values = |list: &[crate::Located]| list.iter().map(|l| l.value.clone()).collect();
+        Settings {
+            version: manifest.version.as_ref().map(|v| v.value.clone()),
+            profile: manifest.profile,
+            categories: values(&manifest.categories),
+            trusted: values(&manifest.trusted),
+            checked_per_module: manifest.checked_per_module,
+            boundaries: manifest
+                .boundaries
+                .iter()
+                .map(|b| {
+                    let ceiling = b
+                        .ceiling
+                        .iter()
+                        .map(|c| (c.capability.clone(), c.ops.clone()))
+                        .collect();
+                    (b.module.value.clone(), ceiling)
+                })
+                .collect(),
+            contracts: manifest
+                .contracts
+                .iter()
+                .map(|c| {
+                    let clauses = c.clauses.iter().map(|l| l.value.trim().to_owned());
+                    (c.function.value.clone(), clauses.collect())
+                })
+                .collect(),
+            entry: manifest.entry.as_ref().map(|e| e.value.clone()),
+            max_memory: manifest.max_memory,
+            grants: values(&manifest.grants),
+            grants_listed: manifest.grants_listed,
+            driven: manifest.drive.is_some() || manifest.serve.is_some(),
+        }
+    }
+
+    /// The settings that differ between `self` and `other`, each named as `una.toml` writes it.
+    pub fn differences(&self, other: &Settings) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let mut differ = |same: bool, name: &'static str| {
+            if !same {
+                out.push(name);
+            }
+        };
+        differ(self.version == other.version, "`[package] version`");
+        differ(self.profile == other.profile, "`[package] profile`");
+        differ(self.categories == other.categories, "`[labels] categories`");
+        differ(self.trusted == other.trusted, "`[trusted] modules`");
+        differ(
+            self.checked_per_module == other.checked_per_module,
+            "`[escape_budget] checked_per_module`",
+        );
+        differ(self.boundaries == other.boundaries, "`[boundaries]`");
+        differ(self.contracts == other.contracts, "`[contracts]`");
+        differ(self.entry == other.entry, "`[run] entry`");
+        differ(self.max_memory == other.max_memory, "`[run] max_memory`");
+        differ(
+            self.grants == other.grants && self.grants_listed == other.grants_listed,
+            "`[run] grants`",
+        );
+        differ(
+            self.driven == other.driven,
+            "the `drive` or `serve` section",
+        );
+        out
+    }
+}
+
+fn sections(manifest: &Manifest, budget_written: bool, comments: &Comments, out: &mut Writer) {
     if !manifest.categories.is_empty() {
         out.section(comments, "labels", "labels");
         for category in &manifest.categories {
@@ -135,7 +372,8 @@ fn sections(manifest: &Manifest, comments: &Comments, out: &mut Writer) {
             out.line(1, &module.value);
         }
     }
-    if manifest.checked_per_module > 0 {
+    // The budget as `una.toml` states it, 0 included (#2627): ADR 0122 rule 63 maps the key.
+    if budget_written || manifest.checked_per_module > 0 {
         out.section(comments, "escape_budget", "escapes");
         out.line(
             1,

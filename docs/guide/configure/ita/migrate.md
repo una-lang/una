@@ -73,7 +73,7 @@ edition 0.2 -> 0.4: 1 diagnostic
 | `[package] name`, `version`, `edition` | `ita <name>`, `version`, `edition 0.4` |
 | `[labels] categories` | `labels`, one per line |
 | `[trusted] modules` | `trusted` |
-| `[escape_budget] checked_per_module` | `escapes`, `checked per module <n>` |
+| `[escape_budget] checked_per_module` | `escapes`, `checked per module <n>`, `0` included |
 | `[boundaries]`, `[contracts]` | `boundaries`, `contracts` |
 | `[run] entry`, `grants` | `run`, `entry`, `grants`, one line per grant |
 | `verification.lock` | the `solver` section of `ita.lock` |
@@ -82,6 +82,8 @@ edition 0.2 -> 0.4: 1 diagnostic
 
 - **Edition-gated.** A package that already has `ita.una` is a usage error.
 - **Refused.** An invalid `una.toml` or `verification.lock` is refused, and nothing is written.
+- **Settings `ita.una` cannot write.** `[run] grants = []`, which grants nothing, and a function of `[contracts]` locked to no clause are refused by name, and nothing is written: `run grants` and a contract hold at least one line, and leaving them out would loosen the package. The `ita.una` it would write is read back first, and any setting that would read otherwise refuses the migration.
+- **Formatting.** It rewrites each module in the canonical form of the edition it writes, as `una fmt` does, and nothing else: a module already in that form keeps its bytes, and a module written out of form on purpose, to show U7001, is put in form.
 - **Comments.** A comment of `una.toml` that precedes no key or table is listed in the output, with its line.
 - **The new edition's words.** A function named `within`, a word edition `0.4` reserves, is reported, not renamed.
 - **`example` tests.** The test declaration is written `test` from edition `0.3`. A package of edition `0.1` or `0.2` keeps its `example "..."` declarations through `una migrate`, and each is reported as U0101 in edition `0.4`, at its text literal, with no repair, so `una fix` does not change it. Move such a package to edition `0.3` first: set `edition = "0.3"` in its `una.toml`, run `una fix`, which rewrites each `example` to `test` (U0103), then run `una migrate`. Or write `test` by hand.

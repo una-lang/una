@@ -399,6 +399,133 @@ fn migrate_rewrites_an_edition_0_5_package_with_the_keywords_of_0_5() {
 }
 
 #[test]
+fn migrate_keeps_a_budget_of_0_and_the_package_still_refuses_checked() {
+    // #2627: `checked_per_module = 0` forbids `checked`; after the migration `ita.una` states
+    // it, and the module is still U7003.
+    let source = "module demo\n\nkind Positive = Int where it > 0\n\nkind NotPositive = | Zero\n\npub positive(n: Int) -> Positive\n  fails NotPositive\n=\n  checked(n, it > 0) else fail Zero\n";
+    let dir = toml_package("migrate-budget-0", "0.2", source);
+    let toml = std::fs::read_to_string(dir.join("una.toml")).unwrap();
+    std::fs::write(
+        dir.join("una.toml"),
+        format!("{toml}\n[escape_budget]\nchecked_per_module = 0\n"),
+    )
+    .unwrap();
+    assert_eq!(codes(&dir), ["U7003"]);
+    let (code, _, err) = una(&["una", "migrate", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("ita.una")).unwrap(),
+        "ita demo_pkg\n  version 0.1.0\n  edition 0.4\n\nescapes\n  checked per module 0\n"
+    );
+    assert_eq!(codes(&dir), ["U7003"]);
+}
+
+#[test]
+fn migrate_refuses_an_empty_grant_list_and_writes_nothing() {
+    // #2627: `grants = []` makes `una check` hold `main` to no grant (#925); `ita.una` cannot
+    // write an empty `run grants`, and leaving it out would let `main` use any capability.
+    let source = "module demo\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"hi\")\n";
+    let dir = toml_package("migrate-no-grants", "0.2", source);
+    let toml = std::fs::read_to_string(dir.join("una.toml")).unwrap();
+    let toml = format!("{toml}\n[run]\nentry = \"demo\"\ngrants = []\n");
+    std::fs::write(dir.join("una.toml"), &toml).unwrap();
+    assert_eq!(codes(&dir), ["U3012"]);
+    let (code, out, err) = una(&["una", "migrate", path(&dir)]);
+    assert_eq!((code, out.as_str()), (2, ""), "{err}");
+    assert!(err.contains("`[run] grants = []`"), "{err}");
+    assert!(!dir.join("ita.una").exists());
+    assert!(!dir.join("ita.lock").exists());
+    assert_eq!(std::fs::read_to_string(dir.join("una.toml")).unwrap(), toml);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("src/demo.una")).unwrap(),
+        source
+    );
+    assert_eq!(codes(&dir), ["U3012"]);
+}
+
+/// Migrates a package of edition 0.2 whose module `demo` is `source`, beside the canonical
+/// modules `demo.alpha` and `demo.zeta`: the module `una migrate` writes, which `spec/30 §8`
+/// rule 6 and ADR 0125 rule 10 make the canonical form of edition 0.4 and nothing else. The
+/// canonical modules keep their bytes and are not written.
+fn migrated_module(name: &str, source: &str) -> String {
+    let dir = toml_package(name, "0.2", source);
+    std::fs::create_dir_all(dir.join("src/demo")).unwrap();
+    let alpha = "module demo.alpha\n\npub a() -> Int = 1\n";
+    let zeta = "module demo.zeta\n\npub z() -> Int = 26\n";
+    std::fs::write(dir.join("src/demo/alpha.una"), alpha).unwrap();
+    std::fs::write(dir.join("src/demo/zeta.una"), zeta).unwrap();
+    let (code, out, err) = una(&["una", "--json", "migrate", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        !out.contains("alpha.una") && !out.contains("zeta.una"),
+        "{out}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("src/demo/alpha.una")).unwrap(),
+        alpha
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("src/demo/zeta.una")).unwrap(),
+        zeta
+    );
+    // What it wrote is what `una fmt` leaves unchanged in edition 0.4.
+    let (code, _, err) = una(&["una", "fmt", "--check", path(&dir)]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    std::fs::read_to_string(dir.join("src/demo.una")).unwrap()
+}
+
+#[test]
+fn migrate_rewrites_only_the_canonical_form() {
+    // #2627: the cases of una-by-example. `una migrate` rewrites a module that is not in the
+    // canonical form (spec/30 §8 rule 6, ADR 0125 rule 10), so a module written out of form on
+    // purpose is put in form; each case changes exactly what `spec/15` makes canonical.
+    let head = "module demo\n\n";
+    let main = "pub main() -> Unit\n  uses @console: Console[print]\n=\n";
+    // A header's `=` on a line of its own, before a one-line body: joined (ch.18 steps 03, 05).
+    assert_eq!(
+        migrated_module(
+            "migrate-form-header",
+            &format!("{head}pub line(units: Int) -> Text\n=\n  \"{{units}} x\"\n")
+        ),
+        format!("{head}pub line(units: Int) -> Text = \"{{units}} x\"\n")
+    );
+    // Spaces inside parentheses: removed (ch.18 step 07).
+    assert_eq!(
+        migrated_module(
+            "migrate-form-parens",
+            &format!("{head}{main}  @console.print( \"open\" )\n")
+        ),
+        format!("{head}{main}  @console.print(\"open\")\n")
+    );
+    // Labeled arguments out of the fields' order: put in order (ch.6 step 07, mistake 6).
+    let parcel = "kind Parcel\n  sku: Text\n  grams: Int\n\n";
+    assert_eq!(
+        migrated_module(
+            "migrate-form-fields",
+            &format!(
+                "{head}{parcel}pub lamp() -> Parcel = Parcel(grams: 1_200, sku: \"LAMP-01\")\n"
+            )
+        ),
+        format!("{head}{parcel}pub lamp() -> Parcel = Parcel(sku: \"LAMP-01\", grams: 1_200)\n")
+    );
+    // Imports out of order: sorted (ch.11 mistake 5).
+    let body = "\npub sum() -> Int = z() + a()\n";
+    assert_eq!(
+        migrated_module(
+            "migrate-form-imports",
+            &format!("{head}import demo.zeta (z)\nimport demo.alpha (a)\n{body}")
+        ),
+        format!("{head}import demo.alpha (a)\nimport demo.zeta (z)\n{body}")
+    );
+    // A canonical module keeps its bytes.
+    let canonical = format!("{head}import demo.alpha (a)\nimport demo.zeta (z)\n{body}");
+    assert_eq!(
+        migrated_module("migrate-form-canonical", &canonical),
+        canonical
+    );
+}
+
+#[test]
 fn migrate_dry_run_writes_nothing() {
     let dir = toml_package("migrate-dry", "0.1", MODULE);
     let (code, out, _) = una(&["una", "--json", "migrate", "--dry-run", path(&dir)]);
