@@ -597,7 +597,7 @@ pub(crate) fn report_command(
         options.runtime_sha256.clone(),
     );
     if options.json {
-        match serde_json::to_string(&document) {
+        match una_diag::json_text(&document) {
             Ok(text) => writeln!(stdout, "{text}")?,
             Err(error) => {
                 writeln!(

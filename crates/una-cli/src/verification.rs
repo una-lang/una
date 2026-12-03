@@ -376,7 +376,7 @@ pub(crate) fn obligations_command(
                 })
                 .collect(),
         };
-        match serde_json::to_string(&document) {
+        match una_diag::json_text(&document) {
             Ok(text) => writeln!(stdout, "{text}")?,
             Err(error) => {
                 writeln!(
@@ -388,10 +388,11 @@ pub(crate) fn obligations_command(
         }
     } else {
         for (obligation, outcome) in verification.obligations.iter().zip(&verification.outcomes) {
+            // A goal quotes the source's text, escaped once here (#2633).
             writeln!(
                 stdout,
                 "{}",
-                listing_line(obligation, outcome, &package.sources)
+                una_diag::text::escaped(&listing_line(obligation, outcome, &package.sources))
             )?;
         }
     }

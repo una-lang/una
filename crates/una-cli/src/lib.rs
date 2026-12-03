@@ -1618,7 +1618,7 @@ pub fn build_record() -> String {
         development: development_build(),
     };
     // INVARIANT: a struct of strings, a map of strings and a bool always serializes.
-    serde_json::to_string(&record).unwrap_or_default()
+    una_diag::json_text(&record).unwrap_or_default()
 }
 
 /// `una --version` (`spec/13 §5`, #305): the version of `una`, the editions it serves and the
@@ -1647,7 +1647,7 @@ fn version_command(json: bool, stdout: &mut dyn Write) -> io::Result<ExitStatus>
             build,
         };
         // INVARIANT: a struct of strings always serializes.
-        let text = serde_json::to_string(&document).unwrap_or_default();
+        let text = una_diag::json_text(&document).unwrap_or_default();
         writeln!(stdout, "{text}")?;
     } else {
         writeln!(stdout, "una {version}")?;
@@ -1693,7 +1693,12 @@ fn check_command(
     // The Core IR of the module's declarations without diagnostics, on stdout.
     if let Some(module) = dump_core {
         match checked.program.modules.iter().find(|m| m.path == module) {
-            Some(core) => write!(stdout, "{}", una_core::print_module(core))?,
+            // Its text literals are the source's, escaped once here (#2633).
+            Some(core) => write!(
+                stdout,
+                "{}",
+                una_diag::text::escaped_lines(&una_core::print_module(core))
+            )?,
             None => {
                 writeln!(stderr, "error: the package has no module `{module}`")?;
                 return Ok(ExitStatus::Usage);
@@ -1780,8 +1785,13 @@ fn core_command(
             }
         }
     } else {
+        // Its text literals are the source's, escaped once here (#2633).
         for module in &program.modules {
-            write!(stdout, "{}", una_core::print_module(module))?;
+            write!(
+                stdout,
+                "{}",
+                una_diag::text::escaped_lines(&una_core::print_module(module))
+            )?;
         }
     }
     report(&diagnostics, &package.sources, false, color, stdout, stderr)
@@ -2048,7 +2058,7 @@ fn contract_command(
     let layout = verification::source_layout(&package);
     let contract = contract::contract(&modules, &module, decl, function, header, layout);
     if json {
-        match serde_json::to_string(&contract) {
+        match una_diag::json_text(&contract) {
             Ok(document) => writeln!(stdout, "{document}")?,
             Err(error) => {
                 writeln!(
@@ -2059,7 +2069,12 @@ fn contract_command(
             }
         }
     } else {
-        write!(stdout, "{}", contract.human())?;
+        // A contract quotes the source's names and text, escaped once here (#2633).
+        write!(
+            stdout,
+            "{}",
+            una_diag::text::escaped_lines(&contract.human())
+        )?;
     }
     stdout.flush()?;
     Ok(ExitStatus::Success)
@@ -2093,7 +2108,7 @@ fn explain_command(
                 meaning: code.meaning(),
                 text: una_explain::text(code),
             };
-            match serde_json::to_string(&document) {
+            match una_diag::json_text(&document) {
                 Ok(text) => writeln!(stdout, "{text}")?,
                 Err(error) => {
                     writeln!(

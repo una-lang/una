@@ -1321,7 +1321,7 @@ pub(crate) fn document(
             }),
         ));
     }
-    serde_json::to_string(&J::Obj(keys))
+    una_diag::json_text(&J::Obj(keys))
 }
 
 /// The `kind`s of each enum of `una_core::ir`, as the source declares its variants: what

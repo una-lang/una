@@ -1058,7 +1058,7 @@ fn finish(
     status: ExitStatus,
 ) -> io::Result<ExitStatus> {
     if options.json {
-        match serde_json::to_string(document) {
+        match una_diag::json_text(document) {
             Ok(text) => writeln!(stdout, "{text}")?,
             Err(error) => {
                 writeln!(
@@ -1760,19 +1760,23 @@ pub(crate) fn test_command(
         } else {
             "ok"
         };
-        writeln!(
-            stdout,
+        // A name, an expectation's text and a value come from the package's source, which may
+        // hold any character: each line is escaped once, at this sink (#2633, `spec/13 §5`).
+        let line = format!(
             "{} {} {} ... {verdict}",
             edition.test_word(),
             run.module,
             una_core::quote(&run.name)
-        )?;
+        );
+        writeln!(stdout, "{}", una_diag::text::escaped(&line))?;
         if let Some(failure) = &run.failure {
             if let Some((line, text)) = &failure.expectation {
                 let file = files.get(run.module.as_str()).map_or("?", String::as_str);
-                writeln!(stdout, "  {file}:{line}: {text}")?;
+                let shown = format!("  {file}:{line}: {text}");
+                writeln!(stdout, "{}", una_diag::text::escaped(&shown))?;
             }
-            writeln!(stdout, "  {}", failure.reason)?;
+            let reason = format!("  {}", failure.reason);
+            writeln!(stdout, "{}", una_diag::text::escaped(&reason))?;
         }
     }
     let noun = if runs.len() == 1 {

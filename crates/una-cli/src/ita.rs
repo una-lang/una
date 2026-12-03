@@ -86,7 +86,7 @@ pub(crate) fn finish(
             written,
             diagnostics,
         };
-        match serde_json::to_string(&document) {
+        match una_diag::json_text(&document) {
             Ok(text) => writeln!(out.stdout, "{text}")?,
             Err(error) => {
                 writeln!(out.stderr, "internal compiler error (U8001): {error}")?;
@@ -2088,7 +2088,7 @@ fn finish_resolved(
             diagnostics,
             error: None,
         };
-        match serde_json::to_string(&document) {
+        match una_diag::json_text(&document) {
             Ok(text) => writeln!(out.stdout, "{text}")?,
             Err(error) => {
                 writeln!(out.stderr, "internal compiler error (U8001): {error}")?;
@@ -2131,7 +2131,7 @@ fn fail_resolved(
             diagnostics: &[],
             error: Some(message),
         };
-        match serde_json::to_string(&document) {
+        match una_diag::json_text(&document) {
             Ok(text) => writeln!(out.stdout, "{text}")?,
             Err(error) => {
                 writeln!(out.stderr, "internal compiler error (U8001): {error}")?;
@@ -2317,7 +2317,7 @@ pub(crate) fn tree_command(path: &Path, out: Output<'_>) -> io::Result<ExitStatu
             packages: &packages,
             diagnostics: &analysis.diagnostics,
         };
-        match serde_json::to_string(&document) {
+        match una_diag::json_text(&document) {
             Ok(text) => writeln!(out.stdout, "{text}")?,
             Err(error) => {
                 writeln!(out.stderr, "internal compiler error (U8001): {error}")?;

@@ -14,6 +14,7 @@
 //! six characters a file wrote; the `--json` document tells them apart.
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
 /// Whether `c` is invisible or changes how text around it reads: a control character, a format
 /// character (Unicode category Cf: the direction marks and isolates, zero-width characters,
@@ -113,6 +114,38 @@ pub fn excerpt(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// Whether a JSON document writes `c` as a `\u` escape (#2633): a [`hidden`] character that
+/// is not ASCII (a C1 control, a direction mark or isolate, a zero-width character, a line or
+/// paragraph separator, U+FEFF, ...) or DEL. serde_json already escapes every character below
+/// U+0020.
+fn json_hidden(c: char) -> bool {
+    (c == '\u{7f}' || !c.is_ascii()) && hidden(c)
+}
+
+/// `json`, a JSON text that serde_json wrote, with every [`json_hidden`] character written as
+/// `\u` and four lowercase hex digits (a surrogate pair above U+FFFF), so that a document piped
+/// to a terminal can neither move its cursor nor reorder a line, and still decodes to the exact
+/// text (#2633). serde_json writes nothing but ASCII outside a string, and inside one it
+/// escapes every character below U+0020, `"` and `\`, so each such character stands inside a
+/// string, where its escape means the character itself. Borrowed when nothing is escaped. O(n).
+pub fn json_escaped(json: &str) -> Cow<'_, str> {
+    if !json.chars().any(json_hidden) {
+        return Cow::Borrowed(json);
+    }
+    let mut out = String::with_capacity(json.len() + 16);
+    for c in json.chars() {
+        if json_hidden(c) {
+            let mut units = [0u16; 2];
+            for unit in c.encode_utf16(&mut units) {
+                let _ = write!(out, "\\u{unit:04x}");
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,5 +206,15 @@ mod tests {
         assert_eq!(out, "a\u{fffd}[2J\tb\r\n\u{fffd}\u{fffd}c\u{fffd}\n");
         assert_eq!(out.chars().count(), text.chars().count());
         assert!(matches!(excerpt("a\tb\n"), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn json_escapes_non_ascii_hidden_characters_only() {
+        let plain = "{\"k\":\"caf\u{e9} \\u001b\"}\n  ";
+        assert!(matches!(json_escaped(plain), Cow::Borrowed(_)));
+        assert_eq!(
+            json_escaped("[\"\u{7f}\u{9b}\u{2028}\u{feff}\u{e0041}\"]"),
+            "[\"\\u007f\\u009b\\u2028\\ufeff\\udb40\\udc41\"]"
+        );
     }
 }

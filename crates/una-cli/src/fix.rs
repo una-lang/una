@@ -243,7 +243,7 @@ pub(crate) fn fix_command(
             formatted: &formatted,
             diagnostics: in_output_order(&diagnostics),
         };
-        match serde_json::to_string(&document) {
+        match una_diag::json_text(&document) {
             Ok(text) => writeln!(stdout, "{text}")?,
             Err(error) => {
                 writeln!(
@@ -306,7 +306,7 @@ fn refuse(
             formatted: &[],
             diagnostics: in_output_order(errors),
         };
-        match serde_json::to_string(&document) {
+        match una_diag::json_text(&document) {
             Ok(text) => writeln!(stdout, "{text}")?,
             Err(error) => {
                 writeln!(

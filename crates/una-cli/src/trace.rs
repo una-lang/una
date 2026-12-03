@@ -154,7 +154,7 @@ pub(crate) fn trace_command(
         functions,
     };
     if options.json {
-        match serde_json::to_string(&document) {
+        match una_diag::json_text(&document) {
             Ok(text) => writeln!(stdout, "{text}")?,
             Err(error) => {
                 writeln!(
@@ -165,7 +165,12 @@ pub(crate) fn trace_command(
             }
         }
     } else {
-        write!(stdout, "{}", human(&document))?;
+        // A trace quotes the source's text and the run's values, escaped once here (#2633).
+        write!(
+            stdout,
+            "{}",
+            una_diag::text::escaped_lines(&human(&document))
+        )?;
     }
     stdout.flush()?;
     Ok(if unproven {
