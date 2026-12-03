@@ -90,6 +90,9 @@ enum Export {
     /// A document nested deeper than the parser's recursion limit of 128, which the walk
     /// passes over, as it did before #1652.
     TooDeep,
+    /// A file of a package whose manifest has errors, named as a loose file: `una` refuses it,
+    /// since such a manifest chooses no edition and the default one is not assumed (#2535).
+    Refused,
     /// No document at all.
     Nothing(std::process::Output),
 }
@@ -121,6 +124,13 @@ fn exports(case: &str) -> Export {
                 && error.to_string().starts_with("recursion limit exceeded") =>
         {
             Export::TooDeep
+        }
+        Err(_)
+            if output.status.code() == Some(2)
+                && String::from_utf8_lossy(&output.stderr)
+                    .contains("it is a manifest with errors") =>
+        {
+            Export::Refused
         }
         Err(_) => Export::Nothing(output),
     }
@@ -163,6 +173,10 @@ fn core_exports_a_plain_symbolic_label_only_on_its_own_type_parameter(case: &str
             assert!(failures.is_empty(), "{}", failures.join("\n"));
         }
         Export::TooDeep => {}
+        Export::Refused => assert!(
+            case_lists::package_of(case, &hermetic::repository()).is_some(),
+            "{case}: refused for a manifest with errors, but no package holds it"
+        ),
         Export::Nothing(output) => {
             panic!("{case}: `una --json core` printed no document: {output:?}")
         }

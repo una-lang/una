@@ -1880,7 +1880,8 @@ struct FmtOptions {
 
 /// `una fmt [path]` and `una fmt --check [path]` (`spec/13 §5`, ADR 0020).
 ///
-/// Files with syntax errors are reported and left untouched; the others are
+/// A package whose manifest has errors has them reported and no file written (#2535). Files
+/// with syntax errors are reported and left untouched; the others are
 /// rewritten when they differ from their canonical form, each through a fresh temporary file
 /// and a rename onto the file itself or, for a symbolic link that resolves inside the package,
 /// onto its resolved target (a link leading outside it is refused), and nothing is printed on
@@ -1899,6 +1900,19 @@ fn fmt_command(
         }
     };
     let sources = &package.sources;
+    // A manifest with errors chooses no edition to read the modules in: its errors are
+    // reported and nothing is written (#2535).
+    let refused = package::manifest_errors(&package);
+    if !refused.is_empty() {
+        return report(
+            &refused,
+            sources,
+            options.json,
+            options.color,
+            stdout,
+            stderr,
+        );
+    }
     let (manifest, _) = package::project(&package);
     let keywords = keyword_set(manifest.edition);
     let modules = with_keywords(&package.modules, keywords);

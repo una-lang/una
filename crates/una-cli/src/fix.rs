@@ -108,6 +108,12 @@ pub(crate) fn fix_command(
             return Ok(ExitStatus::Usage);
         }
     };
+    // A manifest with errors chooses no edition to read the modules in, so no repair is taken
+    // and no module formatted or written: its errors are reported (#2535).
+    let refused = package::manifest_errors(&package);
+    if !refused.is_empty() {
+        return refuse(&package, &refused, &options, stdout, stderr);
+    }
     let mut modules = modules_of(&package);
     let original: BTreeMap<String, String> = modules
         .iter()
@@ -272,6 +278,49 @@ pub(crate) fn fix_command(
     stdout.flush()?;
     crate::report(
         &diagnostics,
+        &package.sources,
+        false,
+        options.color,
+        stdout,
+        stderr,
+    )
+}
+
+/// The output of `una fix` for a package whose manifest has `errors` (#2535): no round, no
+/// edit and no file formatted, and the errors, as `una check` reports them.
+fn refuse(
+    package: &Package,
+    errors: &[Diagnostic],
+    options: &FixOptions,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> io::Result<ExitStatus> {
+    if options.json {
+        let document = FixDocument {
+            schema: FIX_SCHEMA,
+            dry_run: options.dry_run,
+            rounds: 0,
+            stopped: Stopped::Done,
+            applied: &[],
+            skipped: &[],
+            formatted: &[],
+            diagnostics: in_output_order(errors),
+        };
+        match serde_json::to_string(&document) {
+            Ok(text) => writeln!(stdout, "{text}")?,
+            Err(error) => {
+                writeln!(
+                    stderr,
+                    "internal compiler error (U8001): rendering the output as JSON failed: {error}"
+                )?;
+                return Ok(ExitStatus::Internal);
+            }
+        }
+        stdout.flush()?;
+        return Ok(status(errors));
+    }
+    crate::report(
+        errors,
         &package.sources,
         false,
         options.color,

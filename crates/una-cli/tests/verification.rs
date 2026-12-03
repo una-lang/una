@@ -101,7 +101,15 @@ fn layout_of(path: &Path) -> una_verify::SourceLayout {
 /// it, on a stack as large as tier 1 gives them, but not solved: tests that compare obligations
 /// or queries start no solver (#286).
 fn generated(path: &Path) -> (una_cli::Checked, Vec<una_verify::Obligation>) {
-    let checked = una_cli::check(path, Tier::Zero).unwrap();
+    loaded_and_generated(path).unwrap()
+}
+
+/// [`generated`], or why `path` does not load: a file of a package whose manifest has errors,
+/// named on its own, is refused (#2535).
+fn loaded_and_generated(
+    path: &Path,
+) -> Result<(una_cli::Checked, Vec<una_verify::Obligation>), una_cli::LoadError> {
+    let checked = una_cli::check(path, Tier::Zero)?;
     let layout = layout_of(path);
     let obligations = std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -113,7 +121,7 @@ fn generated(path: &Path) -> (una_cli::Checked, Vec<una_verify::Obligation>) {
             .join()
             .unwrap()
     });
-    (checked, obligations.unwrap())
+    Ok((checked, obligations.unwrap()))
 }
 
 #[test]
@@ -2756,7 +2764,13 @@ fn no_two_tuple_sorts_share_a_name() {
     let mut projections: BTreeMap<String, String> = BTreeMap::new();
     let mut tuple_sorts = 0;
     for program in every_program() {
-        let (checked, obligations) = generated(&program);
+        // A file of a package whose manifest has errors does not load on its own (#2535), so,
+        // like a program with diagnostics, it does not check.
+        let (checked, obligations) = match loaded_and_generated(&program) {
+            Ok(generated) => generated,
+            Err(error) if error.to_string().contains("it is a manifest with errors") => continue,
+            Err(error) => panic!("{}: {error}", program.display()),
+        };
         if !checked.diagnostics.is_empty() || obligations.is_empty() {
             continue;
         }
