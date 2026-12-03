@@ -23,13 +23,20 @@ impl Workspace for CliWorkspace {
         una_core::depth::STACK_BYTES
     }
 
-    /// The nearest directory above `file` with a manifest, `ita.una` (editions 0.4 and later)
-    /// or `una.toml`, which [`load_in`] reads as `una check` does (ADR 0122 rule 2, #2298).
+    /// The directory of the manifest above `file`, `ita.una` (editions 0.4 and later) or
+    /// `una.toml`, which [`load_in`] reads as `una check` does (ADR 0122 rule 2, #2298), found
+    /// by the search that gives a loose file its edition in `una check`, with its rules (ADR
+    /// 0063 rule 8, #2536): it stops at a directory that others can write, such as `/tmp`, so a
+    /// manifest another user left there makes no package. With no manifest found, the root is
+    /// the file itself, checked alone with the default edition, as `una check` checks it. When
+    /// the search refuses, as for a manifest with errors (#2535) or one that others can write
+    /// (#2420), the root is the file itself too: loading it repeats the refusal, and the
+    /// editor checks nothing under any edition, as `una check` of the file checks nothing.
     fn root(&self, file: &Path) -> PathBuf {
-        file.ancestors()
-            .skip(1)
-            .find(|dir| dir.join("ita.una").is_file() || dir.join("una.toml").is_file())
-            .map_or_else(|| file.to_path_buf(), Path::to_path_buf)
+        match crate::package::enclosing_root(file) {
+            Ok(Some(dir)) => dir,
+            Ok(None) | Err(_) => file.to_path_buf(),
+        }
     }
 
     fn check(
@@ -284,5 +291,226 @@ fn index(
                 selection: location(selection),
             });
         }
+    }
+}
+
+// Tests may unwrap freely (compiler/conventions.md §1); the fixtures set Unix modes (#2536).
+#[allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
+#[cfg(unix)]
+#[cfg(test)]
+mod tests {
+
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    use una_lsp::Workspace;
+    use una_project::Edition;
+
+    use super::CliWorkspace;
+    use crate::package::{LoadError, load, project};
+
+    /// The edition a check of the file or package at `path` reads its modules in, or the
+    /// refusal of its load.
+    fn edition_of(path: &Path) -> Result<Edition, LoadError> {
+        load(path).map(|package| project(&package).0.edition)
+    }
+
+    fn workspace() -> CliWorkspace {
+        CliWorkspace {
+            solving: crate::verification::Solving::new(std::time::Duration::from_secs(30)),
+        }
+    }
+
+    /// The editor and `una check` agree on `file` (ADR 0063 rule 8, #2536): the editor's root
+    /// is `root`, the package's directory, or the file itself when `root` is `None`; the
+    /// editor reads its modules in `expected`, which `una check` of the file gives it too, or
+    /// both refuse it alike, with a reason holding the text of `expected`'s error; and the
+    /// editor's diagnostics of tier 0 are those of `una check` of its root, none on a refusal.
+    fn agree(file: &Path, root: Option<&Path>, expected: Result<Edition, &str>) {
+        let workspace = workspace();
+        let editor_root = workspace.root(file);
+        assert_eq!(editor_root, root.unwrap_or(file), "{}", file.display());
+        let editor = edition_of(&editor_root);
+        let cli = edition_of(file);
+        match expected {
+            Ok(edition) => {
+                assert_eq!(editor, Ok(edition), "{}", file.display());
+                assert_eq!(cli, Ok(edition), "{}", file.display());
+            }
+            Err(listed) => {
+                assert_eq!(editor, cli, "{}", file.display());
+                assert!(
+                    matches!(&cli, Err(LoadError::Unreadable { reason, .. }) if reason.contains(listed)),
+                    "{}: {cli:?}",
+                    file.display()
+                );
+            }
+        }
+        let checked = workspace.check(
+            &editor_root,
+            &BTreeMap::new(),
+            false,
+            &Arc::new(AtomicBool::new(false)),
+        );
+        match crate::check(&editor_root, crate::Tier::Zero) {
+            Ok(cli) => assert_eq!(
+                format!("{:?}", checked.diagnostics),
+                format!("{:?}", cli.diagnostics),
+                "{}",
+                file.display()
+            ),
+            Err(_) => assert!(checked.diagnostics.is_empty(), "{}", file.display()),
+        }
+    }
+
+    /// A package at `dir` with the manifest `name` holding `text` and the module `src/app.una`,
+    /// which it returns; every directory and file of mode 0755 or 0644.
+    fn package_at(dir: &Path, name: &str, text: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        for at in [dir.to_path_buf(), dir.join("src")] {
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        crate::package::manifest_at(&dir.join(name), text);
+        let app = dir.join("src/app.una");
+        crate::package::manifest_at(&app, "module app\n\npub four() -> Int = 4\n");
+        app
+    }
+
+    /// A valid package and a loose file: the editor checks the package from its manifest's
+    /// directory, in the manifest's edition, which `una check` of a module gives the module
+    /// too, and the loose file alone in the default edition, as `una check` does.
+    #[test]
+    fn the_editor_and_una_check_agree_on_a_package_and_a_loose_file() {
+        let dir = crate::package::owner_only_fixture("lsp-root-valid");
+        let ita = dir.join("ita");
+        let app = package_at(&ita, "ita.una", "ita pkg\n  version 0.1.0\n  edition 0.5\n");
+        agree(&app, Some(&ita), Ok(Edition::V0_5));
+        let toml = dir.join("toml");
+        let app = package_at(
+            &toml,
+            "una.toml",
+            "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n",
+        );
+        agree(&app, Some(&toml), Ok(Edition::V0_3));
+        let loose = dir.join("loose/x.una");
+        std::fs::create_dir_all(loose.parent().unwrap()).unwrap();
+        crate::package::manifest_at(&loose, "module x\n\npub four() -> Int = 4\n");
+        agree(&loose, None, Ok(Edition::V0_1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A manifest in a directory that its group or all users can write, sticky or not, as
+    /// another user could leave in `/tmp` (#2536, #2410): `una check` does not take it, and the
+    /// editor makes no package of it either, both for a file in that directory and for one in
+    /// an owner's directory below it; the file is checked alone in the default edition. Before
+    /// #2536 the editor checked the directory as a package of edition 0.5.
+    #[test]
+    fn the_editor_takes_no_manifest_from_a_directory_others_can_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::package::owner_only_fixture("lsp-root-shared");
+        for mode in [0o777, 0o1777, 0o775, 0o2775, 0o757] {
+            let shared = dir.join(format!("shared-{mode:o}"));
+            let app = package_at(
+                &shared,
+                "ita.una",
+                "ita planted\n  version 0.1.0\n  edition 0.5\n",
+            );
+            let beside = shared.join("x.una");
+            crate::package::manifest_at(&beside, "module x\n\npub four() -> Int = 4\n");
+            std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(mode)).unwrap();
+            agree(&app, None, Ok(Edition::V0_1));
+            agree(&beside, None, Ok(Edition::V0_1));
+            std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Once only its owner writes it, both take its manifest.
+            agree(&app, Some(&shared), Ok(Edition::V0_5));
+            agree(&beside, Some(&shared), Ok(Edition::V0_5));
+        }
+        // A manifest that its group can write, in a directory only its owner writes: both refuse
+        // it (#2420).
+        let foreign = dir.join("foreign");
+        let app = package_at(
+            &foreign,
+            "ita.una",
+            "ita foreign\n  version 0.1.0\n  edition 0.5\n",
+        );
+        std::fs::set_permissions(
+            foreign.join("ita.una"),
+            std::fs::Permissions::from_mode(0o664),
+        )
+        .unwrap();
+        agree(&app, None, Err("its group or all users can write"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A document reached through a symbolic link, saved and not yet saved (review 1 of #2615,
+    /// M1): the editor searches the directories the link names, as `una check` of the saved
+    /// file does. Through a link to a directory of mode 1777 holding a planted package, as
+    /// macOS's `/tmp` names `/private/tmp`, an unsaved document is never in that package, and
+    /// saved, both check it alone in the default edition. Through a link to a valid package in
+    /// a directory only its owner writes, both take the package, whose root the editor names by
+    /// the link, as the document's own path does.
+    #[test]
+    fn the_editor_searches_the_directories_a_link_names_also_before_a_save() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::package::owner_only_fixture("lsp-root-link");
+        let shared = dir.join("shared");
+        package_at(
+            &shared,
+            "ita.una",
+            "ita planted\n  version 0.1.0\n  edition 0.5\n",
+        );
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777)).unwrap();
+        let tmp = dir.join("tmp");
+        std::os::unix::fs::symlink(&shared, &tmp).unwrap();
+        let workspace = workspace();
+        for unsaved in [tmp.join("scratch.una"), tmp.join("src/scratch.una")] {
+            assert_eq!(workspace.root(&unsaved), unsaved, "{}", unsaved.display());
+            crate::package::manifest_at(&unsaved, "module scratch\n\npub four() -> Int = 4\n");
+            agree(&unsaved, None, Ok(Edition::V0_1));
+            std::fs::remove_file(&unsaved).unwrap();
+        }
+        // An unsaved document whose directory does not exist is refused: it is checked alone,
+        // and its load names no package either.
+        let nowhere = tmp.join("missing/scratch.una");
+        assert_eq!(workspace.root(&nowhere), nowhere);
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let real = dir.join("real");
+        package_at(
+            &real,
+            "ita.una",
+            "ita pkg\n  version 0.1.0\n  edition 0.5\n",
+        );
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        for unsaved in [link.join("src/new.una"), link.join("new.una")] {
+            assert_eq!(workspace.root(&unsaved), link, "{}", unsaved.display());
+        }
+        agree(&link.join("src/app.una"), Some(&link), Ok(Edition::V0_5));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A broken manifest, `ita.una` with no `edition` line or `una.toml` that is not TOML:
+    /// `una check` of a file below it refuses it and assumes no edition (#2535), and the
+    /// editor checks nothing below it either, rather than the package in the default edition.
+    #[test]
+    fn the_editor_and_una_check_refuse_a_broken_manifest_alike() {
+        let dir = crate::package::owner_only_fixture("lsp-root-broken");
+        let ita = dir.join("ita");
+        let app = package_at(&ita, "ita.una", "ita pkg\n  version 0.1.0\n");
+        agree(&app, None, Err("the head has no `edition` line (U7008)"));
+        let toml = dir.join("toml");
+        let app = package_at(&toml, "una.toml", "[package\n");
+        agree(&app, None, Err("(U7002)"));
+        // A broken manifest is never skipped for a valid one further up.
+        crate::package::manifest_at(
+            &dir.join("ita.una"),
+            "ita outer\n  version 0.1.0\n  edition 0.5\n",
+        );
+        agree(&app, None, Err("it is a manifest with errors"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

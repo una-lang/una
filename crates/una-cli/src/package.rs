@@ -380,6 +380,58 @@ pub fn load_files(files: &[(String, String)]) -> Result<Package, LoadError> {
 /// naming what changed is returned otherwise. O(depth of the path), and O(links × components)
 /// for a manifest that is a link.
 fn enclosing_edition(path: &Path, file: Option<EntryId>) -> Result<Option<Edition>, LoadError> {
+    Ok(enclosing_manifest(path, file)?.map(|(_, edition)| edition))
+}
+
+/// The root of the package that the file `path` belongs to, for the language server (ADR
+/// 0063 rules 8 and 10, #2536): the directory of the manifest that [`enclosing_edition`] finds
+/// above it, by the same search and so the same rules, or `None` when that search finds none,
+/// and the file is checked alone as `una check` checks it. The search's refusals are returned
+/// as they are, a manifest with errors (#2535) or one that others can write (#2420) among them,
+/// and a manifest beyond a directory that others can write, such as `/tmp`, is never found
+/// (#2410). The directory is given in the form of `path` when one of `path`'s ancestors names
+/// it, so that the files loaded from it carry the names the editor knows them by, and in its
+/// canonical form otherwise. `path` need not exist, as an unsaved document's need not; its
+/// identity is not pinned, which a later load of the root or of the file does again.
+///
+/// The search walks real directories, as for a file `una check` has read, whose path is
+/// canonical (review 1 of #2615, M1): a path that does not resolve is searched from its
+/// directory's canonical form, its file name joined to it, and a path whose directory does not
+/// resolve either, or that names no file, is refused. A directory that does not exist could
+/// only be refused by the search's first pass, which reads each directory above the file, so
+/// the directory's canonical form is the deepest one the search could use.
+/// O(depth of the path) searches, and O(depth) canonical forms for the directory's name.
+pub fn enclosing_root(path: &Path) -> Result<Option<PathBuf>, LoadError> {
+    let real = match std::fs::canonicalize(path) {
+        Ok(real) => real,
+        Err(_) => {
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(refused(path, "it names no file in a directory".to_owned()));
+            };
+            let parent = std::fs::canonicalize(parent).map_err(|error| {
+                refused(
+                    path,
+                    format!("the canonical path of its directory cannot be formed: {error}"),
+                )
+            })?;
+            parent.join(name)
+        }
+    };
+    let Some((dir, _)) = enclosing_manifest(&real, None)? else {
+        return Ok(None);
+    };
+    let named = path.ancestors().skip(1).find(|ancestor| {
+        *ancestor == dir || std::fs::canonicalize(ancestor).is_ok_and(|canonical| canonical == dir)
+    });
+    Ok(Some(named.map_or(dir, Path::to_path_buf)))
+}
+
+/// [`enclosing_edition`], with the directory, as the search names it, whose manifest gave the
+/// edition.
+fn enclosing_manifest(
+    path: &Path,
+    file: Option<EntryId>,
+) -> Result<Option<(PathBuf, Edition)>, LoadError> {
     #[cfg(test)]
     walk_hook::fire(&walk_hook::Step::Started);
     // A path whose absolute form cannot be made is refused, never given the default edition
@@ -540,11 +592,11 @@ fn changed(at: &Path) -> LoadError {
 
 /// The second pass of [`enclosing_edition`]: in each directory of `chain` that is searched,
 /// nearest first, `ita.una` and then `una.toml`; each path looked at is recorded in `seen`.
-/// O(depth).
+/// The directory of the first manifest found, with its edition. O(depth).
 fn search_manifests(
     chain: &[Pinned],
     seen: &mut Vec<Observed>,
-) -> Result<Option<Edition>, LoadError> {
+) -> Result<Option<(PathBuf, Edition)>, LoadError> {
     for dir in chain.iter().filter(|dir| dir.searched) {
         let ita = dir.path.join("ita.una");
         match observe(&ita, seen)? {
@@ -578,7 +630,7 @@ fn search_manifests(
                 if !errors.is_empty() {
                     return Err(invalid(&ita, &file, &errors));
                 }
-                return Ok(Some(manifest.edition));
+                return Ok(Some((dir.path.clone(), manifest.edition)));
             }
         }
         let toml = dir.path.join("una.toml");
@@ -598,7 +650,7 @@ fn search_manifests(
                 if !errors.is_empty() {
                     return Err(invalid(&toml, &file, &errors));
                 }
-                return Ok(Some(manifest.edition));
+                return Ok(Some((dir.path.clone(), manifest.edition)));
             }
         }
         #[cfg(test)]
@@ -894,10 +946,15 @@ fn unresolved(at: &Path, error: &std::io::Error) -> String {
     )
 }
 
-/// Whether the search for an enclosing manifest looks into the directory of `meta`: one that
-/// neither its group nor all users can write into, whoever owns it; always off Unix.
+/// Whether the search for an enclosing manifest looks into the directory of `meta`, read with
+/// no link followed: one that neither its group nor all users can write into, whoever owns it;
+/// always off Unix. A symbolic link is never searched (review 1 of #2615, M1): its own mode,
+/// 0o755 on macOS, says nothing of the directory it names, as `/tmp` names `/private/tmp`
+/// (1777), so the search stops there with no manifest, as at a directory others can write. A
+/// path made canonical has no link among its ancestors, so this changes nothing for a file
+/// whose path resolves.
 fn searched(meta: &std::fs::Metadata) -> bool {
-    !writable_by_others(meta)
+    !meta.file_type().is_symlink() && !writable_by_others(meta)
 }
 
 /// Whether the mode of `meta` lets a user other than its owner write: the group-write or the
@@ -1617,6 +1674,10 @@ fn trust_dependency(
     Vec::new()
 }
 
+/// The fixtures of these tests that the language server's tests share (#2536).
+#[cfg(all(test, unix))]
+pub(crate) use tests::{manifest_at, owner_only_fixture};
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
@@ -1664,11 +1725,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A symbolic link is never searched, whatever its own mode (review 1 of #2615, M1): on
+    /// macOS it is 0o755, whatever the directory it names.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_never_searched() {
+        let dir = owner_only_fixture("link-not-searched");
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(searched(&std::fs::symlink_metadata(&dir).unwrap()));
+        assert!(!searched(&std::fs::symlink_metadata(&link).unwrap()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A directory for a fixture whose every ancestor only its owner writes: one below the test
     /// binary's directory, under the target directory, never below a shared temporary
     /// directory such as Linux's `/tmp` (1777), where every link would be foreign anyway.
     #[cfg(unix)]
-    fn owner_only_fixture(name: &str) -> PathBuf {
+    pub(crate) fn owner_only_fixture(name: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let exe = std::env::current_exe().unwrap();
         let base = std::fs::canonicalize(exe.parent().unwrap()).unwrap();
@@ -2075,7 +2149,7 @@ mod tests {
 
     /// Writes a manifest of mode 0644 at `path`.
     #[cfg(unix)]
-    fn manifest_at(path: &Path, text: &str) {
+    pub(crate) fn manifest_at(path: &Path, text: &str) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(path, text).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
