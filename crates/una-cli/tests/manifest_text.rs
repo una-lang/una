@@ -386,8 +386,10 @@ fn the_refusal_of_una_migrate_is_escaped() {
         &["migrate"],
     ] {
         let stderr = human(&root, args, package);
+        // Escaped once: `una migrate`'s refusal is cut where it is made (#2627) and escaped at
+        // the sink, and escaping twice is escaping once.
         assert!(
-            stderr.contains(&format!("unknown key `{ESCAPED}`")),
+            stderr.contains(&format!("unknown key `{ESCAPED}`")) && !stderr.contains(r"\u{5c}"),
             "{args:?}: {stderr}"
         );
     }
@@ -407,15 +409,17 @@ fn una_migrate_prints_comments_escaped_and_writes_them_exactly() {
     )
     .unwrap();
     write(&root, "verification.lock", LOCK);
-    let comment = "\u{9b}2J \u{202e} x";
-    // U+2028 and U+0085, which `una migrate` reads as line ends of a comment, only for the
-    // check that nothing is printed raw.
+    // A carried comment may hold the C1 CSI, which `ita.una` admits; a direction override,
+    // which `ita.una` refuses (#2627), goes in the comment that is not carried.
+    let comment = "\u{9b}2J x";
+    let trailing = "\u{9b}2J \u{202e} x";
     let toml = format!(
-        "# top {comment}\n# ends \u{2028} \u{85} y\n[package]\n# above name {comment}\nname = \"a\"  # trailing {comment}\nversion = \"0.1.0\"\nedition = \"0.3\"\n\n[run]\n# entry {comment}\nentry = \"main\"\n"
+        "# top {comment}\n[package]\n# above name {comment}\nname = \"a\"  # trailing {trailing}\nversion = \"0.1.0\"\nedition = \"0.3\"\n\n[run]\n# entry {comment}\nentry = \"main\"\n"
     );
     write(&root, "una.toml", &toml);
     let package = root.to_str().unwrap();
-    let escaped = r"\u{9b}2J \u{202e} x";
+    let escaped = r"\u{9b}2J x";
+    let trailing_escaped = r"\u{9b}2J \u{202e} x";
 
     let output = una(
         &root,
@@ -425,7 +429,9 @@ fn una_migrate_prints_comments_escaped_and_writes_them_exactly() {
     assert_eq!(raw(&stdout), [], "{stdout:?}");
     assert!(
         stdout.contains(&format!("-- top {escaped}"))
-            && stdout.contains(&format!("not carried: una.toml:5: # trailing {escaped}")),
+            && stdout.contains(&format!(
+                "not carried: una.toml:4: # trailing {trailing_escaped}"
+            )),
         "{stdout}"
     );
 
@@ -435,7 +441,7 @@ fn una_migrate_prints_comments_escaped_and_writes_them_exactly() {
     assert!(ita_una.contains(&format!("-- top {comment}")), "{ita_una}");
     let not_carried = document["comments_not_carried"].to_string();
     assert!(
-        not_carried.contains(&format!("# trailing {comment}")),
+        not_carried.contains(&format!("# trailing {trailing}")),
         "{not_carried}"
     );
 
@@ -448,27 +454,61 @@ fn una_migrate_prints_comments_escaped_and_writes_them_exactly() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// The six characters `\u{1b}` of a key never pass for an escaped ESC (#2603): the backslash
-/// that starts them is written `\u{5c}`.
+/// The escaping changes hidden characters only (#2603): the six characters `\u{1b}` of a key
+/// are printed as written, as an escaped ESC is, which human output does not tell apart (it is
+/// not reversible); the `--json` document does.
 #[test]
-fn a_written_escape_in_a_key_never_reads_as_an_escaped_character() {
+fn a_written_escape_in_a_key_is_printed_as_written() {
     let root = scratch("written-escape");
     write(
         &root,
         "una.toml",
-        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n\"\\\\u{1b}\" = 1\n\"\\u001b\" = 1\n",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n\"\\\\u{1b}\" = 1\n",
     );
     let stderr = human(&root, &["check"], root.to_str().unwrap());
     assert!(
-        stderr.contains(r"unknown key `\u{5c}u{1b}` in [package]")
-            && stderr.contains(r"unknown key `\u{1b}` in [package]"),
+        stderr.contains(r"unknown key `\u{1b}` in [package]"),
         "{stderr}"
     );
     let messages = json_messages(&root, root.to_str().unwrap());
     assert!(
-        messages.contains(&"unknown key `\\u{1b}` in [package]".to_owned())
-            && messages.contains(&"unknown key `\u{1b}` in [package]".to_owned()),
+        messages.contains(&"unknown key `\\u{1b}` in [package]".to_owned()),
         "{messages:?}"
     );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The toolchain's own text is printed as written (#2603, review 2): the lexer's advice and
+/// its escape errors name `\u{…}`, and a repair shows the text `una fix` writes, escapes and
+/// all; only hidden characters are escaped.
+#[test]
+fn the_toolchains_own_text_is_never_escaped() {
+    let root = scratch("own-text");
+    write(&root, "ita.una", "ita t\n  version 0.1.0\n  edition 0.5\n");
+    std::fs::remove_file(root.join("loose.una")).unwrap();
+    std::fs::write(
+        root.join("src/main.una"),
+        "module main\n\npub g() -> Text = \"x\u{202e}y\"\n\npub h() -> Text = \"\\u1F600\"\n",
+    )
+    .unwrap();
+    let stderr = human(&root, &["check"], root.to_str().unwrap());
+    assert!(
+        stderr.contains(
+            "bidirectional control character U+202E is not allowed; text literals can write it as `\\u{202E}`"
+        ) && stderr.contains("`\\u` escape needs braces, as in `\\u{1F600}`"),
+        "{stderr}"
+    );
+    std::fs::write(
+        root.join("src/main.una"),
+        "module main\n\npub f(x: Int) -> Text\n=\n  \"a\\u{1b}b\"\n",
+    )
+    .unwrap();
+    for args in [&["check"][..], &["fmt", "--check"]] {
+        let stderr = human(&root, args, root.to_str().unwrap());
+        assert!(
+            stderr.contains(r#"to "pub f(x: Int) -> Text = \"a\\u{1b}b\"\n""#),
+            "{args:?}: {stderr}"
+        );
+    }
     std::fs::remove_dir_all(&root).unwrap();
 }

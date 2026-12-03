@@ -55,9 +55,8 @@ fn render_with_excerpts(
     // ariadne starts a new excerpt whenever a label is above the previous one in the same file,
     // so labels go in source order to keep one excerpt per file.
     labeled.sort_by(|(a, _), (b, _)| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
-    // Each file is named by its escaped name. Escaping reads back to one text, so two names
-    // never escape alike; were they to, they would share an excerpt, so such a diagnostic
-    // would be rendered plain.
+    // Each file is named by its escaped name; two names that escape alike would share an
+    // excerpt, so such a diagnostic is rendered plain.
     let mut files = BTreeMap::new();
     let mut named: BTreeMap<String, &String> = BTreeMap::new();
     for location in std::iter::once(&diagnostic.primary)

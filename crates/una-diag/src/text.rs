@@ -1,6 +1,17 @@
 //! Text from outside the toolchain, quoted in a message so that it can neither disguise nor
 //! flood a diagnostic (#2156): a registry's documents, an editor's bytes, a manifest's keys
 //! and values (#2603).
+//!
+//! The rule of #2603: text is escaped where it is written for people, at the sink, never in a
+//! `--json` document, which carries it exactly. Every human sink ([`crate::render_human`], the
+//! CLI's usage errors and its text output) passes what it prints through [`escaped`] or
+//! [`escaped_lines`], which change only [`hidden`] characters, so the toolchain's own text,
+//! which holds none, is printed as written, `\u{…}` in an advice or a repair included. Where a
+//! message must also bound how much of a text it quotes, the text is cut with [`quoted`] where
+//! it is inserted (a registry's document, `una migrate`'s refusal); [`quoted`] leaves no hidden
+//! character, so the sink's [`escaped`] returns it unchanged, and each piece of text is escaped
+//! exactly once. The escaping is not reversible: `\u{1b}` in a message is an escaped ESC or the
+//! six characters a file wrote; the `--json` document tells them apart.
 
 use std::borrow::Cow;
 
@@ -36,23 +47,16 @@ pub fn hidden(c: char) -> bool {
 }
 
 /// `text` as a message may quote it: every [`hidden`] character written as `\u{…}`, and at
-/// most `max` characters of `text`, followed by `...` when more were cut. A backslash that
-/// starts `u{` in `text` is written `\u{5c}` (#2603), so that every `\u{…}` of the result is an
-/// escape and the six characters `\u{1b}` of a file never pass for an escaped ESC: the result
-/// reads back to exactly one text. O(n) in the characters kept.
+/// most `max` characters of `text`, followed by `...` when more were cut. The result holds no
+/// hidden character, so [`escaped`] returns it unchanged. O(n) in the characters kept.
 pub fn quoted(text: &str, max: usize) -> String {
     let mut out = String::new();
-    let mut chars = text.chars();
-    let mut count = 0;
-    while let Some(c) = chars.next() {
+    for (count, c) in text.chars().enumerate() {
         if count == max {
             out.push_str("...");
             break;
         }
-        count += 1;
-        if c == '\\' && starts_escape(chars.clone()) {
-            out.push_str("\\u{5c}");
-        } else if hidden(c) {
+        if hidden(c) {
             out.push_str(&format!("\\u{{{:x}}}", u32::from(c)));
         } else {
             out.push(c);
@@ -61,28 +65,14 @@ pub fn quoted(text: &str, max: usize) -> String {
     out
 }
 
-/// Whether `rest`, the text just after a backslash, starts with `u{`, so that the backslash
-/// would read as the start of an escape.
-fn starts_escape(mut rest: impl Iterator<Item = char>) -> bool {
-    rest.next() == Some('u') && rest.next() == Some('{')
-}
-
-/// Whether [`quoted`] writes `text` otherwise than as it is, the line feed aside when
-/// `keep_line_feed`.
-fn changed(text: &str, keep_line_feed: bool) -> bool {
-    text.contains("\\u{")
-        || text
-            .chars()
-            .any(|c| !(keep_line_feed && c == '\n') && hidden(c))
-}
-
 /// `text` with every [`hidden`] character written as `\u{…}`, and nothing cut: what a
 /// rendering for people prints of text that the toolchain did not write, such as a diagnostic
 /// message that names a manifest's key (#2603), so that the text can neither move the cursor,
-/// set a title or a color, nor reorder what a terminal shows. A backslash that starts `u{` is
-/// written `\u{5c}`, as [`quoted`] writes it. Borrowed when nothing changes. O(n).
+/// set a title or a color, nor reorder what a terminal shows. Every other character, a
+/// backslash included, is kept, so text with no hidden character, as the toolchain's own and
+/// what [`quoted`] returned, is borrowed unchanged: escaping twice is escaping once. O(n).
 pub fn escaped(text: &str) -> Cow<'_, str> {
-    if changed(text, false) {
+    if text.chars().any(hidden) {
         Cow::Owned(quoted(text, usize::MAX))
     } else {
         Cow::Borrowed(text)
@@ -91,10 +81,10 @@ pub fn escaped(text: &str) -> Cow<'_, str> {
 
 /// `text` with every [`hidden`] character but the line feed written as `\u{…}`, and nothing
 /// cut: a text of several lines that a command prints for people, such as `una report` or the
-/// lines of `una ita tree`, whose values come from the package's files (#2603), as [`escaped`]
-/// writes each line. Borrowed when nothing changes. O(n).
+/// lines of `una ita tree`, whose values come from the package's files (#2603). Borrowed when
+/// nothing is hidden. O(n).
 pub fn escaped_lines(text: &str) -> Cow<'_, str> {
-    if changed(text, true) {
+    if text.chars().any(|c| c != '\n' && hidden(c)) {
         Cow::Owned(
             text.split('\n')
                 .map(|line| quoted(line, usize::MAX))
@@ -150,17 +140,21 @@ mod tests {
     }
 
     #[test]
-    fn a_backslash_that_starts_an_escape_is_escaped_so_that_reading_back_is_unambiguous() {
-        // The six characters `\u{1b}` of a file and ESC never render alike.
-        assert_eq!(escaped("\\u{1b}"), "\\u{5c}u{1b}");
-        assert_eq!(escaped("\u{1b}"), "\\u{1b}");
-        // Two backslashes: the first stays, the second starts `u{`.
-        assert_eq!(escaped("\\\\u{1b}"), "\\\\u{5c}u{1b}");
-        // A backslash that starts no escape is kept, and a text without one is borrowed.
-        assert!(matches!(escaped("write `\\\\` or `\\r`"), Cow::Borrowed(_)));
-        assert!(matches!(escaped("ends with \\u"), Cow::Borrowed(_)));
-        assert_eq!(quoted("a\\u{1b}", 3), "a\\u{5c}u...");
-        assert_eq!(escaped_lines("x\\u{a}\ny"), "x\\u{5c}u{a}\ny");
+    fn escaping_leaves_backslashes_and_escaped_text_unchanged() {
+        // The toolchain's own text, an advice that names an escape, is borrowed as written.
+        let advice = "text literals can write it as `\\u{202E}`; write `\\\\` for a backslash";
+        assert!(matches!(escaped(advice), Cow::Borrowed(_)));
+        // Text already quoted where it was inserted passes the sink unchanged: once, not twice.
+        let hostile = "\u{1b}]0;T\u{7}\u{9b}\u{202e}\u{2028}\\u{1b}";
+        for max in [3, 64, usize::MAX] {
+            let once = quoted(hostile, max);
+            assert!(matches!(escaped(&once), Cow::Borrowed(_)), "{once}");
+            assert!(matches!(escaped_lines(&once), Cow::Borrowed(_)), "{once}");
+        }
+        assert_eq!(
+            escaped(hostile),
+            "\\u{1b}]0;T\\u{7}\\u{9b}\\u{202e}\\u{2028}\\u{1b}"
+        );
     }
 
     #[test]
