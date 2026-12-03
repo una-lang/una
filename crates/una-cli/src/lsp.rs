@@ -83,6 +83,10 @@ impl Workspace for CliWorkspace {
             .iter()
             .find(|(_, path)| path.as_path() == file)
             .map(|(id, _)| *id)?;
+        // A manifest with errors chooses no edition to format in (#2535).
+        if !crate::package::manifest_errors(&package).is_empty() {
+            return None;
+        }
         let (manifest, _) = crate::package::project(&package);
         let mut interner = una_syntax::Interner::new();
         let keywords = keyword_set(manifest.edition);

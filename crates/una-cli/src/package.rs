@@ -356,7 +356,9 @@ pub fn load_files(files: &[(String, String)]) -> Result<Package, LoadError> {
 /// (#1175). A manifest that is there, a link that names nothing included, but does not read
 /// (not a regular file, past its bound, unreadable) is an error naming it, never the default
 /// edition (#2402); so is an entry whose presence cannot be told (an error other than "not
-/// found").
+/// found"). A manifest that reads but has errors, such as an `ita.una` with a syntax error or
+/// no `edition` line, or a `una.toml` that is not TOML, is an error naming the manifest's own
+/// diagnostics, never an edition (#2535).
 ///
 /// The search stops, with no manifest, at the first ancestor that its group or all users can
 /// write into (mode `0o022`), such as `/tmp` or a shared `2775` directory, sticky or not (#2410,
@@ -494,6 +496,40 @@ fn foreign(at: &Path) -> LoadError {
     )
 }
 
+/// The most errors of a manifest that [`invalid`] names; the others are counted.
+const MAX_LISTED_ERRORS: usize = 10;
+
+/// The refusal of the search for an enclosing manifest at the manifest `at`, read as `file`,
+/// which has `errors` (#2535): a manifest that does not read without errors, such as an
+/// `ita.una` with no `edition` line or a `una.toml` that is not TOML, chooses no edition, and
+/// the loose file below it is not given the default one either. The refusal names the
+/// manifest's own diagnostics, each with its code and position, the first
+/// [`MAX_LISTED_ERRORS`] of them. O(errors listed × line of each).
+fn invalid(at: &Path, file: &SourceFile, errors: &[ProjectError]) -> LoadError {
+    let mut listed: Vec<String> = errors
+        .iter()
+        .take(MAX_LISTED_ERRORS)
+        .map(|error| {
+            let position = file.position(error.range.start);
+            format!(
+                "{}:{}: {} ({})",
+                position.line, position.col, error.message, error.code
+            )
+        })
+        .collect();
+    if errors.len() > MAX_LISTED_ERRORS {
+        listed.push(format!("and {} more", errors.len() - MAX_LISTED_ERRORS));
+    }
+    refused(
+        at,
+        format!(
+            "it is a manifest with errors, so it cannot choose the edition of the loose file \
+             below it, and the default edition is not assumed either: {}",
+            listed.join("; ")
+        ),
+    )
+}
+
 /// The refusal of the search for an enclosing manifest when `at` changed while it ran (#2449).
 fn changed(at: &Path) -> LoadError {
     refused(
@@ -536,7 +572,13 @@ fn search_manifests(
                         ),
                     ));
                 }
-                return Ok(Some(parse_ita_manifest(&file).0.edition));
+                // A manifest with errors, its `edition` line missing among them, chooses no
+                // edition, and the default one is not assumed either (#2535).
+                let (manifest, errors) = parse_ita_manifest(&file);
+                if !errors.is_empty() {
+                    return Err(invalid(&ita, &file, &errors));
+                }
+                return Ok(Some(manifest.edition));
             }
         }
         let toml = dir.path.join("una.toml");
@@ -550,9 +592,13 @@ fn search_manifests(
                 mark_read(seen, read);
                 #[cfg(test)]
                 walk_hook::fire(&walk_hook::Step::Read(&toml));
-                return Ok(Some(
-                    parse_manifest(&String::from_utf8_lossy(&text)).0.edition,
-                ));
+                // Decoded as the package's own `una.toml` is (#2535).
+                let file = SourceFile::new("una.toml", &text);
+                let (manifest, errors) = parse_manifest(file.text());
+                if !errors.is_empty() {
+                    return Err(invalid(&toml, &file, &errors));
+                }
+                return Ok(Some(manifest.edition));
             }
         }
         #[cfg(test)]
@@ -977,6 +1023,30 @@ fn load_dependencies(
         }
         package.dependencies.push(dependency);
     }
+}
+
+/// The errors of the package's own manifest, `ita.una` or `una.toml`, as [`project`] reports
+/// them; none for a single file. A command that rewrites the package's modules, `una fmt` and
+/// `una fix`, reports these and writes nothing while there are any (#2535): the edition the
+/// modules are read in comes from the manifest, so a manifest with errors, such as one with no
+/// `edition` line, chooses none, and the default edition is not assumed. O(n) in the size of
+/// the manifest.
+pub fn manifest_errors(package: &Package) -> Vec<Diagnostic> {
+    let Some(id) = package.manifest else {
+        return Vec::new();
+    };
+    let file = package.sources.file(id);
+    let errors = match package.format {
+        Format::Ita => parse_ita_manifest(file).1,
+        Format::Toml => parse_manifest(file.text()).1,
+    };
+    errors
+        .into_iter()
+        .map(|error| {
+            let span = Span::new(id, error.range.start, error.range.end);
+            Diagnostic::error(error.code, error.message, package.sources.location(span))
+        })
+        .collect()
 }
 
 /// The settings of the package and the diagnostics of its project files. A single file has
@@ -1660,12 +1730,16 @@ mod tests {
         // A `una.toml` that its group can write, with no `ita.una`, is refused the same way.
         std::fs::remove_file(&ita).unwrap();
         let toml = dir.join("pkg/una.toml");
-        std::fs::write(&toml, "[package]\nname = \"a\"\nedition = \"0.4\"\n").unwrap();
+        std::fs::write(
+            &toml,
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&toml, std::fs::Permissions::from_mode(0o664)).unwrap();
         let edition = enclosing(&loose);
         assert!(is_foreign(&edition), "{edition:?}");
         std::fs::set_permissions(&toml, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_3));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2122,8 +2196,8 @@ mod tests {
             ),
             (
                 "una.toml",
-                "[package]\nedition = \"0.3\"\n",
-                "[package]\nedition = \"0.4\"\n",
+                "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n",
+                "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.2\"\n",
                 Edition::V0_3,
             ),
         ] {
@@ -2187,7 +2261,10 @@ mod tests {
         let (dir, mine, fake, loose) = race_fixture("race-back");
         for (name, text) in [
             ("ita.una", "ita a\n  version 0.1.0\n  edition 0.4\n"),
-            ("una.toml", "[package]\nedition = \"0.3\"\n"),
+            (
+                "una.toml",
+                "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n",
+            ),
         ] {
             let _ = std::fs::remove_file(fake.join("ita.una"));
             manifest_at(&fake.join(name), text);
@@ -2358,6 +2435,85 @@ mod tests {
         ]
         .map(|step| format!("{step:?}"));
         assert_eq!(steps.borrow().as_slice(), expected);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Whether `result` is the refusal of a manifest with errors (#2535), naming `at` and
+    /// holding `listed`.
+    fn invalid_manifest(
+        result: &Result<Option<Edition>, LoadError>,
+        at: &Path,
+        listed: &str,
+    ) -> bool {
+        matches!(
+            result,
+            Err(LoadError::Unreadable { path, reason })
+                if path == at
+                    && reason.contains("it is a manifest with errors")
+                    && reason.contains("the default edition is not assumed")
+                    && reason.contains(listed)
+        )
+    }
+
+    /// The nearest manifest with errors stops the search (#2535): a valid manifest further up
+    /// never gives its edition in its place, an `ita.una` with errors is refused before a valid
+    /// `una.toml` beside it, and a refusal lists the first ten errors and counts the others.
+    /// Once the nearest manifest is valid, its edition is given.
+    #[cfg(unix)]
+    #[test]
+    fn the_nearest_manifest_with_errors_is_refused_and_never_skipped() {
+        let dir = owner_only_fixture("invalid-manifest");
+        let inner = dir.join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        let loose = inner.join("x.una");
+        std::fs::write(&loose, "module x\n").unwrap();
+        manifest_at(
+            &dir.join("ita.una"),
+            "ita outer\n  version 0.1.0\n  edition 0.5\n",
+        );
+        manifest_at(
+            &inner.join("una.toml"),
+            "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n",
+        );
+        manifest_at(&inner.join("ita.una"), "ita inner\n  version 0.1.0\n");
+        let result = enclosing(&loose);
+        assert!(
+            invalid_manifest(
+                &result,
+                &inner.join("ita.una"),
+                "1:1: the head has no `edition` line (U7008)"
+            ),
+            "{result:?}"
+        );
+        std::fs::remove_file(inner.join("ita.una")).unwrap();
+        manifest_at(&inner.join("una.toml"), "[package\n");
+        let result = enclosing(&loose);
+        assert!(
+            invalid_manifest(&result, &inner.join("una.toml"), "(U7002)"),
+            "{result:?}"
+        );
+        // Twelve unknown head lines: ten listed, two counted.
+        std::fs::remove_file(inner.join("una.toml")).unwrap();
+        let mut many = "ita inner\n  version 0.1.0\n  edition 0.4\n".to_owned();
+        for line in 0..12 {
+            many.push_str(&format!("  bogus{line} x\n"));
+        }
+        manifest_at(&inner.join("ita.una"), &many);
+        let result = enclosing(&loose);
+        assert!(
+            invalid_manifest(&result, &inner.join("ita.una"), "; and 2 more"),
+            "{result:?}"
+        );
+        if let Err(LoadError::Unreadable { reason, .. }) = &result {
+            assert_eq!(reason.matches("(U7008)").count(), MAX_LISTED_ERRORS);
+        }
+        manifest_at(
+            &inner.join("ita.una"),
+            "ita inner\n  version 0.1.0\n  edition 0.4\n",
+        );
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
+        std::fs::remove_file(inner.join("ita.una")).unwrap();
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_5));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

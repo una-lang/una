@@ -142,3 +142,139 @@ fn a_loose_file_with_no_manifest_above_it_stays_in_edition_0_1() {
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// The manifests that do not read without errors (#2535), each with its file name and the
+/// code and message of its first error.
+const INVALID_MANIFESTS: [(&str, &str, &str, &str); 3] = [
+    (
+        "ita.una",
+        "ita s\n  version 0.1.0\n  edition 0.4\n  )\n",
+        "U7008",
+        "4:3: unmatched `)`",
+    ),
+    (
+        "ita.una",
+        "ita s\n  version 0.1.0\n",
+        "U7008",
+        "1:1: the head has no `edition` line",
+    ),
+    (
+        "una.toml",
+        "this is [not toml\n",
+        "U7002",
+        "1:6: invalid TOML: key with no value, expected `=`",
+    ),
+];
+
+/// A module that no edition writes in canonical form.
+const UNFORMATTED: &str = "module s\n\npub f()   ->   Int = 1\n";
+
+/// What `una fmt` makes of [`UNFORMATTED`] in every edition.
+const FORMATTED: &str = "module s\n\npub f() -> Int = 1\n";
+
+/// An `ita.una` with an error, or with no `edition` line, or a `una.toml` that is not TOML,
+/// chooses no edition for a loose file below it, and the default edition is not assumed either
+/// (#2535): every command that loads the file refuses it, as a usage error naming the
+/// manifest and its own diagnostics, and none writes it. The same file below a valid manifest
+/// takes its edition.
+#[test]
+fn a_loose_file_below_a_manifest_with_errors_is_refused_and_never_written() {
+    for (index, (name, manifest, code, first)) in INVALID_MANIFESTS.iter().enumerate() {
+        let root = scratch(&format!("invalid-manifest-{index}"));
+        std::fs::write(root.join(name), manifest).unwrap();
+        let file = root.join("src/s.una");
+        std::fs::write(&file, WRAPPED).unwrap();
+        let file_arg = file.to_str().unwrap();
+        for args in [
+            &["check", file_arg][..],
+            &["check", "--json", file_arg],
+            &["fmt", "--check", file_arg],
+            &["fmt", file_arg],
+            &["fix", file_arg],
+            &["test", file_arg],
+            &["run", file_arg],
+            &["core", file_arg],
+        ] {
+            let output = una(&root, args);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{args:?} {name}: {stderr}");
+            assert!(
+                stderr.contains(&format!("{}`", root.join(name).display()))
+                    && stderr.contains("it is a manifest with errors")
+                    && stderr.contains("the default edition is not assumed")
+                    && stderr.contains(&format!("{first} ({code})")),
+                "{args:?} {name}: {stderr}"
+            );
+            assert_eq!(text_of(&file), WRAPPED, "{args:?} wrote the file");
+        }
+        // The control: below a valid manifest of edition 0.4 the same file is canonical.
+        std::fs::remove_file(root.join(name)).unwrap();
+        std::fs::write(
+            root.join("ita.una"),
+            "ita s\n  version 0.1.0\n  edition 0.4\n",
+        )
+        .unwrap();
+        let check = una(&root, &["fmt", "--check", "--json", file_arg]);
+        assert_eq!(check.status.code(), Some(0), "{}", codes(&check).join(","));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+/// A package whose own manifest has errors has them reported by `una fmt` and `una fix`,
+/// which take no edition from it and write no module (#2535). A valid manifest whose package
+/// has no lock still formats: only the manifest's own errors stop the rewrite.
+#[test]
+fn a_package_whose_manifest_has_errors_is_neither_formatted_nor_fixed() {
+    for (index, (name, manifest, code, _)) in INVALID_MANIFESTS.iter().enumerate() {
+        let root = scratch(&format!("invalid-package-{index}"));
+        std::fs::write(root.join(name), manifest).unwrap();
+        let file = root.join("src/s.una");
+        std::fs::write(&file, UNFORMATTED).unwrap();
+        let dir = root.to_str().unwrap();
+
+        let check = una(&root, &["fmt", "--check", "--json", dir]);
+        assert_eq!(check.status.code(), Some(1), "{name}");
+        assert!(
+            codes(&check).iter().all(|found| found == code) && !codes(&check).is_empty(),
+            "{name}: {:?}",
+            codes(&check)
+        );
+        let fmt = una(&root, &["fmt", "--json", dir]);
+        assert_eq!(fmt.status.code(), Some(1), "{name}");
+        assert!(codes(&fmt).contains(&(*code).to_owned()), "{name}");
+        assert_eq!(text_of(&file), UNFORMATTED, "una fmt wrote the module");
+
+        let fix = una(&root, &["fix", "--json", dir]);
+        assert_eq!(fix.status.code(), Some(1), "{name}");
+        let document: Value = serde_json::from_slice(&fix.stdout).unwrap();
+        assert_eq!(document["schema"], "una.fix/1");
+        assert_eq!(document["rounds"], 0);
+        assert_eq!(document["applied"], Value::Array(Vec::new()));
+        assert_eq!(document["formatted"], Value::Array(Vec::new()));
+        let fixed: Vec<&str> = document["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|diagnostic| diagnostic["code"].as_str().unwrap())
+            .collect();
+        assert!(
+            !fixed.is_empty() && fixed.iter().all(|found| found == code),
+            "{name}: {fixed:?}"
+        );
+        let fix = una(&root, &["fix", dir]);
+        assert_eq!(fix.status.code(), Some(1), "{name}");
+        assert_eq!(text_of(&file), UNFORMATTED, "una fix wrote the module");
+
+        // The control: with a valid manifest, and still no lock, the module is formatted.
+        std::fs::remove_file(root.join(name)).unwrap();
+        std::fs::write(
+            root.join("ita.una"),
+            "ita s\n  version 0.1.0\n  edition 0.4\n",
+        )
+        .unwrap();
+        let fmt = una(&root, &["fmt", dir]);
+        assert_eq!(fmt.status.code(), Some(0), "{name}");
+        assert_eq!(text_of(&file), FORMATTED);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
