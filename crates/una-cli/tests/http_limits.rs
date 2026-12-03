@@ -792,7 +792,7 @@ fn handler_program(port: u16, secretly: bool) -> String {
         ""
     };
     format!(
-        r#"module relay
+        r#"module handlerop
 
 capability Getter
   op go(path: Text) -> Unit
@@ -834,7 +834,7 @@ fn a_limited_grant_flag_takes_a_request_in_a_handler_operation() {
     let limited = format!("http:http://127.0.0.1:{port}:get;1/once");
     let grants = format!("    http \"http://127.0.0.1:{port}\" get\n");
     for (secretly, code) in [(false, 0), (true, 2)] {
-        let dir = package("relay", &grants, &handler_program(port, secretly));
+        let dir = package("handlerop", &grants, &handler_program(port, secretly));
         let checked = una(&dir, &["check", "."]);
         assert_eq!(checked.status.code(), Some(0), "{checked:?}");
         server.take();
@@ -843,7 +843,7 @@ fn a_limited_grant_flag_takes_a_request_in_a_handler_operation() {
         assert_eq!(server.take(), if secretly { 0 } else { 4 }, "{run:?}");
         let built = una(&dir, &["build", "."]);
         assert_eq!(built.status.code(), Some(0), "{built:?}");
-        let native = Command::new(dir.join("target/una/relay"))
+        let native = Command::new(dir.join("target/una/handlerop"))
             .args(["--grant", &limited])
             .current_dir(&dir)
             .output()
