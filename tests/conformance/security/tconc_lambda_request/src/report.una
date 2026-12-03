@@ -1,0 +1,27 @@
+-- test: a lambda written at a prelude call counts by the operations its body performs (`spec/27 §11` rule 3, #2542): the lambda makes a request, whose answer and failure are `internal` (`ρ` of `Http.get`), so `κ` of the `together` is `internal`, not `⊤`, and the sibling's `within`, whose value `report` returns as `internal`, is accepted; with the preview's `⊤` it was U4001; its twin is `tconc_lambda_request_print`
+-- spec: spec/27 §11
+-- expect: ok
+module report
+
+import std.time (millisecond)
+
+step(n: Int) -> Int = n + 1
+
+--- Whether `step(n)` met its deadline, as an `internal` value: it carries the deadline's
+--- timing label, which must flow to `internal`.
+report(n: Int) -> internal Int
+=
+  const v: internal Int = step(n) within 10 * millisecond
+    if error use 0
+  v
+
+--- One branch fetches each path with a lambda that makes a request, the other runs `report(n)`.
+pub both(paths: List[Text], n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  together
+    const replies = paths.map(each: fn(p: Text) -> attempt @http.get(url: "https://api.example.com/{p}",
+        headers: [], key_name: None
+      ))
+    const r = report(n)
+  r

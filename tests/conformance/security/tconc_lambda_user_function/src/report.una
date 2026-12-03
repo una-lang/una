@@ -1,0 +1,27 @@
+-- test: a lambda written at the call of a function of the package is a function value where that function calls it (`spec/26 §7` rule 5 item 4, `spec/27 §11` rule 3, #2542): only a prelude function is known to apply its argument during the call and keep no copy, so `κ` of the `together` keeps `⊤`, and the `internal` result of `report` cannot hold it (U4001 at its `within`)
+-- spec: spec/27 §11
+-- expect: error U4001 at src/report.una:14:27
+module report
+
+import std.time (millisecond)
+
+step(n: Int) -> Int = n + 1
+
+--- Whether `step(n)` met its deadline, as an `internal` value: it carries the deadline's
+--- timing label, which must flow to `internal`.
+report(n: Int) -> internal Int
+=
+  const v: internal Int = step(n) within 10 * millisecond
+    if error use 0
+  v
+
+--- Applies `g` to every element, as `map` does, but in the package.
+each_of(xs: List[Int], g: fn(Int) -> Int) -> List[Int] = xs.map(each: fn(x: Int) -> g(x))
+
+--- One branch passes a lambda to `each_of`, the other runs `report(n)`.
+pub both(xs: List[Int], n: Int) -> internal Int
+=
+  together
+    const ys = each_of(xs, g: fn(x: Int) -> x + 1)
+    const r = report(n)
+  r

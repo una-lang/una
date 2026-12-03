@@ -1,0 +1,34 @@
+-- test: the twin of `tconc_limits_lambda_prelude`: the lambda at `filter` calls `needed`, whose body works on a `secret` value it makes, so the ancestors' `τ⁰` of the request (`spec/27 §9` rule 5, P10) and `κ` of the `tasks` statement, and so the code between two requests (P11), are `secret`, above the `internal` that a grant with limits allows (U4001 at the request; `spec/27 §11` rule 3, #2542)
+-- spec: spec/27 §11
+-- expect: error U4001 at src/proxy.una:12:28
+module proxy
+
+import std.host (Header, Http, Request)
+
+--- Forwards one request to the upstream, after an allowlist of its headers.
+forward(request: internal Request) -> Unit
+  uses @http: Http[get]
+=
+  const upstream = attempt @http.get("https://upstream.example{request.target}",
+    headers: outbound(request.headers), key_name: None
+  )
+  unit
+
+--- Whether the upstream needs `h`, after work on a `secret` value made here.
+needed(h: Header) -> Bool
+=
+  const k: secret Int = 3000000
+  const spent = k * h.name.len
+  ["accept", "user-agent"].contains(item: h.name)
+
+--- Only the headers the upstream needs, by an allowlist.
+outbound(headers: internal List[Header]) -> internal List[Header] = headers.filter(keep: fn(h) -> needed(h))
+
+--- A task per request, each forwarding it to the upstream.
+pub serve(requests: internal List[Request]) -> Unit
+  uses @http: Http[get]
+=
+  tasks at most 8 at once
+    for request in requests
+      start forward(request)
+  unit

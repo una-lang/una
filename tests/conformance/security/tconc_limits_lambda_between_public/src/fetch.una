@@ -1,0 +1,18 @@
+-- test: the twin of `tconc_limits_lambda_between`: the lambda between the two requests calls `allowed`, which works on `public` data only, so both terms of `L_lim` are `internal` and the limits are accepted, which the preview's `⊤` for a prelude call with a function argument refused (`spec/27 §9` rule 5, §11 rule 3, #2542)
+-- spec: spec/27 §11
+-- expect: ok
+module fetch
+
+import std.host (Header, Http)
+
+--- Whether the upstream needs `h`, from `public` data only.
+allowed(h: Header) -> Bool = ["accept", "user-agent"].contains(item: h.name)
+
+--- Two requests, with the headers of the second filtered between them.
+pub fetch_twice(headers: List[Header]) -> Unit
+  uses @http: Http[get]
+=
+  const first = attempt @http.get("https://upstream.example/a", headers: [], key_name: None)
+  const kept = headers.filter(keep: fn(h) -> allowed(h))
+  const second = attempt @http.get("https://upstream.example/b", headers: kept, key_name: None)
+  unit

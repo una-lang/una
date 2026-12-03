@@ -1,0 +1,25 @@
+-- test: nested lambdas where the inner call's argument is not written at the call (`spec/27 §11` rule 3, #2542): the outer lambda is written at `map`, but it passes the local `pick` to `filter`, whose code that call does not see, so `κ` of the `together` keeps `⊤`, which the `internal` result of `report` cannot hold (U4001 at its `within`)
+-- spec: spec/27 §11
+-- expect: error U4001 at src/report.una:14:27
+module report
+
+import std.time (millisecond)
+
+step(n: Int) -> Int = n + 1
+
+--- Whether `step(n)` met its deadline, as an `internal` value: it carries the deadline's
+--- timing label, which must flow to `internal`.
+report(n: Int) -> internal Int
+=
+  const v: internal Int = step(n) within 10 * millisecond
+    if error use 0
+  v
+
+--- One branch filters with a function value inside a lambda; the other runs `report(n)`.
+pub both(xs: List[Int], ys: List[Int], n: Int) -> internal Int
+=
+  const pick = fn(y: Int) -> y > 0
+  together
+    const counts = xs.map(each: fn(x: Int) -> ys.filter(keep: pick).len)
+    const r = report(n)
+  r

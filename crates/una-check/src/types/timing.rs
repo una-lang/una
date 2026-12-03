@@ -1033,15 +1033,28 @@ fn close<T: Clone>(succ: &[Vec<usize>], local: &[T], join: impl Fn(&T, &T) -> T)
 /// So the operations of a handler, which a function reaches through an operation of the
 /// handler's capability, are reached from it, and so is what a lambda calls, from every node
 /// that calls a function value.
+///
+/// **Labels** (`spec/27 §11` rule 3, #2542). `down`, `τ⁰` of what a node's code runs, is
+/// closed over the same edges but two: a prelude function with a function parameter does not
+/// reach `Λ` there, and a function or handler reaches what each lambda written in its code
+/// calls, performs and installs. So a lambda written at the call of such a function, for a
+/// parameter of function type (IF5 item 4, #1023), counts by what it captures, which is the
+/// writer's own code, and by what its body runs, as code written outside it does, and not as
+/// `⊤`; its iterations, which the call's other arguments decide, count by those arguments,
+/// which are values of the writer's code too. A call whose function argument's code is not
+/// known at the call (`Findings::opaque_applies`) and a call of a function value keep `⊤` in
+/// the caller's own label. Reach, `conc` and the ancestors keep the edge to `Λ`.
 pub(crate) struct Graph {
     /// The successors of each node.
     succ: Vec<Vec<usize>>,
-    /// What each node adds to `down` itself: `⊤` for a function that calls a function value,
-    /// for a prelude function with a function parameter and for `Λ` (IF5 item 4), a handler's
-    /// parameters, an operation's `ρ`.
+    /// What each node adds to `down` itself: `⊤` for a function or a handler that calls a
+    /// function value or applies a prelude function such as `map` to an argument whose code is
+    /// not known at the call, and for `Λ` (IF5 item 4, #1023, #2542), a handler's parameters,
+    /// an operation's `ρ`.
     local: Vec<Label>,
-    /// The join of `local` over every node each node reaches, itself included: `τ⁰` of what
-    /// its code can run, without a function's parameters.
+    /// The join of `local` over every node each node reaches by the edges of labels (see
+    /// above), itself included: `τ⁰` of what its code can run, without a function's
+    /// parameters.
     down: Vec<Label>,
     /// Whether each node can reach an operation of the host's `Http` (ADR 0116 P9).
     http: Vec<bool>,
@@ -1169,6 +1182,15 @@ pub(crate) fn graph(env: &Env<'_>, findings: &Findings) -> Graph {
     }
     let lambda = functions + handlers + capabilities + ops.len();
     let nodes = lambda + 1;
+    // The edges `down` is closed over (see [`Graph`]): those of `succ` but the edge of a prelude
+    // function with a function parameter to `Λ`, and an edge from the writer of each lambda to
+    // what the lambda's body reaches (#2542).
+    let mut labels: Vec<Vec<usize>> = vec![Vec::new(); nodes];
+    let applies = |f: usize| {
+        env.functions
+            .get(f)
+            .is_some_and(|def| applies_function(env, def))
+    };
     let mut graph = Graph {
         succ: vec![Vec::new(); nodes],
         local: vec![Label::public(); nodes],
@@ -1194,17 +1216,25 @@ pub(crate) fn graph(env: &Env<'_>, findings: &Findings) -> Graph {
         {
             *slot = top.clone();
         }
-        // A prelude function that applies a function argument, such as `map`, runs lambdas.
-        // The graph keeps `⊤` for it whatever its arguments: all lambdas are one node `Λ`
-        // here, so a lambda's captures are not told apart (#1023 refines only `timing`).
+        // A prelude function that applies a function argument, such as `map`, runs lambdas:
+        // it reaches `Λ`. Its label does not: a caller that gives it an argument whose code is
+        // not known at the call takes `⊤` itself (below), and one that gives it lambdas written
+        // at the call counts their code where they are written (#1023, #2542).
         if applies_function(env, def) {
-            if let Some(slot) = graph.local.get_mut(f) {
-                *slot = top.clone();
-            }
             add(&mut graph.succ, f, lambda);
         }
         for to in op_edges(&graph.ops, &def.uses) {
             add(&mut graph.succ, f, to);
+            add(&mut labels, f, to);
+        }
+    }
+    // A function that applies a prelude function such as `map` to an argument whose code is not
+    // known at the call, its lambdas' code included, or names one as a value (#1023).
+    for &(f, callee) in &findings.opaque_applies {
+        if applies(callee)
+            && let Some(slot) = graph.local.get_mut(f)
+        {
+            *slot = top.clone();
         }
     }
     for (h, handler) in env.handlers.iter().enumerate() {
@@ -1221,50 +1251,66 @@ pub(crate) fn graph(env: &Env<'_>, findings: &Findings) -> Graph {
         {
             own = own.join(values);
         }
+        // An opaque application in its operation bodies, their lambdas included (#1023).
+        if findings
+            .handler_seeds
+            .get(&h)
+            .is_some_and(|seed| seed.opaque_applies.iter().any(|&f| applies(f)))
+        {
+            own = top.clone();
+        }
         let node = graph.handler_node(h);
         if let Some(slot) = graph.local.get_mut(node) {
             *slot = own;
         }
         for to in op_edges(&graph.ops, &handler.uses) {
             add(&mut graph.succ, node, to);
+            add(&mut labels, node, to);
         }
         // Every handler of a capability can serve its operations (IF5 item 3, all handlers).
         if let Some(cap) = handler.capability {
             let from = graph.cap_node(cap);
             add(&mut graph.succ, from, node);
+            add(&mut labels, from, node);
         }
     }
     // Each edge checking recorded at its call site (P1): a call or a function named as a
     // value, a call of a function value (to `Λ`), an operation (#1148), an installation.
+    // An edge from `Λ` is also, for the labels, one from the function or handler whose code
+    // holds the lambda (#2542): what a lambda runs counts where it is written.
     for edge in &findings.graph_edges {
         let Some(from) = edge.from.and_then(|from| graph.node_of(from)) else {
             continue;
         };
-        match &edge.to {
-            Target::Function(callee) if *callee < functions => add(&mut graph.succ, from, *callee),
-            Target::Function(_) => {}
+        let writer = (from == lambda)
+            .then(|| edge.home.and_then(|home| graph.node_of(home)))
+            .flatten()
+            .filter(|&home| home != lambda);
+        let to = match &edge.to {
+            Target::Function(callee) if *callee < functions => Some(*callee),
+            Target::Function(_) => None,
             Target::Lambda => {
                 if let Some(slot) = graph.local.get_mut(from) {
                     *slot = top.clone();
                 }
-                add(&mut graph.succ, from, lambda);
+                Some(lambda)
             }
-            Target::Op(cap, op) => {
-                if let Some(&to) = graph.ops.get(&(*cap, op.clone())) {
-                    add(&mut graph.succ, from, to);
-                }
+            Target::Op(cap, op) => graph.ops.get(&(*cap, op.clone())).copied(),
+            Target::Install(h) => (*h < handlers).then(|| graph.handler_node(*h)),
+        };
+        if let Some(to) = to {
+            add(&mut graph.succ, from, to);
+            add(&mut labels, from, to);
+            if let Some(writer) = writer {
+                add(&mut labels, writer, to);
             }
-            Target::Install(h) if *h < handlers => {
-                let to = graph.handler_node(*h);
-                add(&mut graph.succ, from, to);
-            }
-            Target::Install(_) => {}
         }
     }
     // A function named as a value may run wherever a value is called.
     for &f in &findings.function_values {
         if f < functions {
             add(&mut graph.succ, lambda, f);
+            add(&mut labels, lambda, f);
         }
     }
     if let Some(slot) = graph.local.get_mut(lambda) {
@@ -1289,23 +1335,25 @@ pub(crate) fn graph(env: &Env<'_>, findings: &Findings) -> Graph {
         }
         let to = graph.cap_node(cap);
         add(&mut graph.succ, node, to);
+        add(&mut labels, node, to);
     }
     // One edge per pair of nodes, in the order of the nodes: the edges come per call site,
     // so the searches below meet them in an order that does not depend on the source's.
     // O(E log E) in all.
-    for edges in &mut graph.succ {
+    for edges in graph.succ.iter_mut().chain(labels.iter_mut()) {
         edges.sort_unstable();
         edges.dedup();
     }
-    graph.down = close(&graph.succ, &graph.local, |a: &Label, b: &Label| a.join(b));
+    graph.down = close(&labels, &graph.local, |a: &Label, b: &Label| a.join(b));
     graph.http = close(&graph.succ, &http_local, |a: &bool, b: &bool| *a || *b);
     graph
 }
 
 /// `τ⁰` of a site from its seed alone, over the graph (ADR 0116 IF5), and whether it can reach
 /// an operation of the host's `Http`: its own sources, `down` of every function it calls,
-/// handler it installs and operation it performs, and `⊤` with `Λ` for a call of a function
-/// value. O(size of the seed) lookups, so a pass over every seed is linear in what the checking
+/// handler it installs and operation it performs, `⊤` with `Λ` for a call of a function value,
+/// and `⊤` for a prelude function such as `map` applied to an argument whose code is not known
+/// at the call (#1023, #2542). O(size of the seed) lookups, so a pass over every seed is linear in what the checking
 /// recorded.
 fn seed_label(env: &Env<'_>, graph: &Graph, seed: &TimingSeed) -> (Label, bool) {
     let top = Label::top(&env.categories);
@@ -1349,6 +1397,16 @@ fn seed_label(env: &Env<'_>, graph: &Graph, seed: &TimingSeed) -> (Label, bool) 
         label = label.join(&top);
         reach(graph.lambda, &mut label, &mut http);
     }
+    // A prelude function such as `map` applied to an argument whose code is not known at the
+    // call (#1023); one applied only to lambdas written at the call counts by their code,
+    // which the seed holds (#2542).
+    if seed.opaque_applies.iter().any(|&f| {
+        env.functions
+            .get(f)
+            .is_some_and(|def| applies_function(env, def))
+    }) {
+        label = label.join(&top);
+    }
     (label, http)
 }
 
@@ -1387,6 +1445,13 @@ fn coarse_labels(env: &Env<'_>, graph: &Graph, frames: &TimingFrames) -> Vec<(La
                 let (down, http) = reached(graph.lambda).unwrap_or((Label::public(), false));
                 Some((top.join(&down), http))
             }
+            // A prelude function such as `map` applied to an argument whose code is not known at
+            // the call (#1023, #2542); the edge of its `Callee` reaches `Λ` for `Http`.
+            Event::Opaque(f) => env
+                .functions
+                .get(*f)
+                .is_some_and(|def| applies_function(env, def))
+                .then(|| (top.clone(), false)),
             Event::Value(label) => Some((label.clone(), false)),
             _ => None,
         }
@@ -3684,7 +3749,9 @@ fn join_some(a: &Option<Label>, b: &Option<Label>) -> Option<Label> {
 /// The labels of concurrent work (ADR 0116 P2 to P4), computed once per package.
 pub(crate) struct Concurrency {
     /// `κ(C)` of each construct, by its id: `τ⁰` of its whole seed, closed over the graph of
-    /// P1 (P2), so a part that calls a function value or `map` makes it `⊤` (F, item 7).
+    /// P1 (P2), so a part that calls a function value, or `map` with an argument whose code is
+    /// not known at the call, makes it `⊤` (F, item 7); a lambda written at the call of `map`
+    /// counts by what it captures and runs (`spec/27 §11` rule 3, #2542).
     pub(crate) kappa: Vec<Label>,
     /// `ctx` of each construct: the join of `κ` over it and the constructs around it in its
     /// body's tree (P3).

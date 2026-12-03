@@ -1,0 +1,8 @@
+ita tconc_limits_lambda_prelude_secret
+  version 0.1.0
+  edition 0.5
+
+run
+  grants
+    http "https://upstream.example" get
+      at most 100 per minute

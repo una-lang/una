@@ -1,0 +1,32 @@
+-- test: the twin of `tconc_lambda_body_secret`: the lambda calls `light`, whose body works on `public` data only, so `κ` of the `together` is `public` and the print is accepted (`spec/27 §11` rule 3, #2542)
+-- spec: spec/27 §11
+-- expect: ok
+module report
+
+import std.time (millisecond)
+
+step(n: Int) -> Int = n + 1
+
+--- Prints whether `step(n)` met its deadline: the value carries the deadline's timing label.
+report(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  const v = step(n) within 10 * millisecond
+    if error use 0
+  @console.print("{v}")
+
+--- Work on a `public` value made here.
+light(x: Int) -> Int
+=
+  const k: Int = 3000000
+  const spent = k * x
+  x
+
+--- One branch maps `xs` with a lambda that calls `light`, the other runs `report(n)`.
+pub both(xs: List[Int], n: Int) -> List[Int]
+  uses @console: Console[print]
+=
+  together
+    const ys = xs.map(each: fn(x: Int) -> light(x))
+    const r = report(n)
+  ys

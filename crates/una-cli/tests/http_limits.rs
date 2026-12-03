@@ -892,6 +892,35 @@ fn the_orders_example_takes_limits_on_its_http_grant() {
 }
 
 #[test]
+fn the_proxy_example_takes_limits_on_its_http_grant() {
+    // #2542: `examples/proxy` makes its request in a started task, whose code filters the
+    // request's headers with a lambda written at the call of `filter`. The lambda counts by
+    // what it captures and runs (`spec/27 §11` rule 3), all `internal`, so with limits on its
+    // `http` grant `una check` accepts it: before #2542 the prelude call made the task's work
+    // top-labeled, and the request was U4001 ("tasks that can run beside a request").
+    let example = root().join("examples/proxy");
+    let dir = std::env::temp_dir().join(format!("una-limits-proxy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for file in ["ita.lock", "src/proxy.una"] {
+        std::fs::copy(example.join(file), dir.join(file)).unwrap();
+    }
+    let source = std::fs::read_to_string(example.join("src/proxy.una")).unwrap();
+    assert!(source.contains(".filter(keep: fn(h)"), "{source}");
+    let manifest = std::fs::read_to_string(example.join("ita.una")).unwrap();
+    let grant = "    http \"https://upstream.example\" get\n";
+    assert!(manifest.contains(grant), "{manifest}");
+    std::fs::write(
+        dir.join("ita.una"),
+        manifest.replace(grant, &format!("{grant}      at most 100 per minute\n")),
+    )
+    .unwrap();
+    let checked = una(&dir, &["check", "."]);
+    assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_limited_grant_flag_needs_edition_0_4() {
     // `RateLimited` exists in edition 0.4 only, so a package of an earlier edition takes no
     // limits (`spec/27 §9` rule 1), and an invalid limit is no grant: usage errors.

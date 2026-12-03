@@ -1,0 +1,25 @@
+-- test: the twin of `tconc_lambda_nested`: the inner lambda captures a `public` `key`, so `κ` of the `together` is `public` and the print is accepted (`spec/27 §11` rule 3, #2542)
+-- spec: spec/27 §11
+-- expect: ok
+module report
+
+import std.time (millisecond)
+
+step(n: Int) -> Int = n + 1
+
+--- Prints whether `step(n)` met its deadline: the value carries the deadline's timing label.
+report(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  const v = step(n) within 10 * millisecond
+    if error use 0
+  @console.print("{v}")
+
+--- One branch counts, for each `x`, the `ys` equal to `x + key`; the other runs `report(n)`.
+pub both(xs: List[Int], ys: List[Int], key: Int, n: Int) -> List[Int]
+  uses @console: Console[print]
+=
+  together
+    const counts = xs.map(each: fn(x: Int) -> ys.filter(keep: fn(y: Int) -> y == x + key).len)
+    const r = report(n)
+  counts

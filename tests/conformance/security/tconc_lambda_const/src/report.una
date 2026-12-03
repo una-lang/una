@@ -1,0 +1,25 @@
+-- test: a lambda bound to a `const` and then passed to `map` is a function value at the call (`spec/26 §7` rule 5 item 4, `spec/27 §11` rule 3, #2542): the call does not see which lambda it gets, so `κ` of the `together` keeps `⊤`, even though the lambda captures nothing, and the `internal` result of `report` cannot hold it (U4001 at its `within`); its twin is `tconc_lambda_capture_public`, the same lambda written at the call
+-- spec: spec/27 §11
+-- expect: error U4001 at src/report.una:14:27
+module report
+
+import std.time (millisecond)
+
+step(n: Int) -> Int = n + 1
+
+--- Whether `step(n)` met its deadline, as an `internal` value: it carries the deadline's
+--- timing label, which must flow to `internal`.
+report(n: Int) -> internal Int
+=
+  const v: internal Int = step(n) within 10 * millisecond
+    if error use 0
+  v
+
+--- One branch maps `xs` with a lambda bound before the call, the other runs `report(n)`.
+pub both(xs: List[Int], n: Int) -> internal Int
+=
+  const inc = fn(x: Int) -> x + 1
+  together
+    const ys = xs.map(each: inc)
+    const r = report(n)
+  r
