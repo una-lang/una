@@ -283,3 +283,15 @@ fn settings_name_what_differs() {
         ["`[escape_budget] checked_per_module`", "`[run] grants`"]
     );
 }
+
+#[test]
+fn a_refusal_escapes_the_hidden_characters_of_una_toml() {
+    let reasons = migrate(
+        &format!("{HEAD_0_3}\n[contracts]\n\"a.f\\u001b[2J\" = []\n"),
+        Some(LOCK),
+        None,
+    )
+    .unwrap_err();
+    assert!(reasons.iter().all(|r| !r.contains('\u{1b}')), "{reasons:?}");
+    assert!(reasons[0].contains("a.f\\u{1b}[2J"), "{reasons:?}");
+}

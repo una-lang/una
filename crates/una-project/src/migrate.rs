@@ -129,7 +129,9 @@ pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Mig
     for error in &errors {
         refusal.push(format!(
             "ita.una: {} ({}), in the file the migration would write",
-            error.message, error.code
+            // The message may hold text of `una.toml`: its hidden characters are escaped.
+            una_diag::text::quoted(&error.message, QUOTED_MESSAGE),
+            error.code
         ));
     }
     if errors.is_empty() {
@@ -161,6 +163,12 @@ pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Mig
     })
 }
 
+/// The most characters of a name of `una.toml` that a refusal quotes.
+const QUOTED_NAME: usize = 200;
+
+/// The most characters of a message about the file read back that a refusal quotes.
+const QUOTED_MESSAGE: usize = 1000;
+
 /// The settings of `una.toml` that `ita.una` cannot write (#2627): each refuses the migration,
 /// since writing nothing in their place would give the package a looser default.
 fn inexpressible(manifest: &Manifest, refusal: &mut Refusal) {
@@ -176,7 +184,7 @@ fn inexpressible(manifest: &Manifest, refusal: &mut Refusal) {
         if contract.clauses.is_empty() {
             refusal.push(format!(
                 "una.toml: `[contracts]` locks `{}` to no `uses` clause, which ita.una cannot write, since each function of its `contracts` locks at least one clause",
-                contract.function.value
+                una_diag::text::quoted(&contract.function.value, QUOTED_NAME)
             ));
         }
     }
