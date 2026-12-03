@@ -1,0 +1,37 @@
+-- test: `L_lim` at a request in a handler's operation whose callers are not known (`spec/27 §9` rule 5, #2541, failing closed): the function that installs `web` is called only from a lambda, and every lambda is one node `Λ` of the call graph, reached from wherever a function value is called, whose body is the top label, so the handler's ancestors' term stays `⊤` and the request is refused (U4001 at the request)
+-- spec: spec/27 §9
+-- expect: error U4001 at src/store.una:12:25
+module store
+
+capability Getter
+  op go(path: Text) -> Unit
+
+handler web() for Getter
+  uses @http: Http[get]
+  op go(path) =
+    let reply = attempt @http.get(url: "https://api.example.com/{path}", headers: [],
+      key_name: None
+    )
+    unit
+
+fetch(path: Text) -> Unit
+  uses @g: Getter[go]
+=
+  @g.go(path)
+
+installed(path: Text) -> Unit
+  uses @http: Http[get]
+=
+  fetch(path) with @g = web()
+
+--- Calls its function value, whose effects are its own.
+run_with[T](go: fn(Text) -> T, path: Text) -> Unit
+  uses of go
+=
+  let done = go(path)
+  unit
+
+pub serve(path: Text) -> Unit
+  uses @http: Http[get]
+=
+  run_with(fn(p: Text) -> installed(p), path)

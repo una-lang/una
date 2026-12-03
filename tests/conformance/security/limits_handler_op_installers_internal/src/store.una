@@ -1,0 +1,37 @@
+-- test: `L_lim` at a request in a handler's operation installed at two sites (`spec/27 §9` rule 5, #2541): `plain` installs `web` on `public` data and `keyed` installs it twice with work on an `internal` key between its requests, so the ancestors' term of the request, the join over both installers and the function that performs the operation, is `internal`, and the limits are accepted (`limits_handler_op_installers_secret` is its refused twin)
+-- spec: spec/27 §9
+-- expect: ok
+module store
+
+capability Getter
+  op go(path: Text) -> Unit
+
+handler web() for Getter
+  uses @http: Http[get]
+  op go(path) =
+    let reply = attempt @http.get(url: "https://api.example.com/{path}", headers: [],
+      key_name: None
+    )
+    unit
+
+fetch_twice(path: Text) -> Unit
+  uses @g: Getter[go]
+=
+  let first = @g.go(path)
+  @g.go(path)
+
+weigh(key: internal Int) -> internal Int = key * 3
+
+--- The first installation, on `public` data.
+pub plain(path: Text) -> Unit
+  uses @http: Http[get]
+=
+  fetch_twice(path) with @g = web()
+
+--- Two more installations, whose body works on a `internal` key between them.
+pub keyed(path: Text, key: internal Int) -> Unit
+  uses @http: Http[get]
+=
+  let first = fetch_twice(path) with @g = web()
+  let weight = weigh(key)
+  fetch_twice(path) with @g = web()

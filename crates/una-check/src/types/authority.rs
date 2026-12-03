@@ -3470,11 +3470,7 @@ pub(crate) fn limit_timing(
     let functions: std::collections::HashMap<Span, String> = findings
         .http_sites
         .iter()
-        .filter_map(|site| {
-            let def = env.functions.get(site.function?)?;
-            let module = env.modules.get(def.module).map_or("", |m| m.path.as_str());
-            Some((site.span, format!("{module}.{}", def.name)))
-        })
+        .filter_map(|site| Some((site.span, super::between::site_unit(env, site)?)))
         .collect();
     let function = |span: Span| functions.get(&span);
     let inside: Vec<&super::timing::LimitSite> = sites
@@ -3491,7 +3487,10 @@ pub(crate) fn limit_timing(
         let own = function(site.span).and_then(|f| raised.get(f).map(|label| (f, label)));
         let (by, raised) = match (&site.raiser, &gap, own) {
             (Some(super::timing::Raiser::Ancestor(..)), _, Some((f, label))) => (
-                format!("the code between two requests in `{f}`"),
+                format!(
+                    "the code between two requests in {}",
+                    super::between::named(f)
+                ),
                 label.clone(),
             ),
             (Some(super::timing::Raiser::Ancestor(..)), Some((source, label)), None) => {
@@ -3808,6 +3807,7 @@ fn driver_label(env: &Env<'_>, graph: &super::timing::Graph, settings: &Manifest
         &|_| None,
         &super::timing::Residue::none(),
         &sites,
+        false,
     )
     .label
 }

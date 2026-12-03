@@ -1,6 +1,6 @@
--- test: `L_lim` at a request in a handler's operation (ADR 0116 amendment of 2026-10-25, C, #1154): the operation runs in a `together` branch beside `public` work only, but a request in a handler's operation belongs to no function, so its ancestors' term stays `⊤` (U4001 at the request), as before the precise `τ_conc`
+-- test: `L_lim` at a request in a handler's operation (`spec/27 §9` rule 5, §11 rule 5, #2541): the request is held by the handler's node of the call graph, whose ancestors are `serve`, which installs it, and `both`, which performs its operation in a `together` branch beside `public` work only, so its ancestors' term and its `τ_conc` are `public` and the limits are accepted; before #2541 a request in a handler's operation had the top label (`tconc_limits_handler_op_secret` is its refused twin)
 -- spec: spec/27 §9
--- expect: error U4001 at src/server.una:32:25
+-- expect: ok
 module server
 
 crunch(key: secret Int) -> secret Int = key * 3
