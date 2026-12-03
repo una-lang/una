@@ -107,6 +107,7 @@ const COMMANDS: &[&[&str]] = &[
     &["run"],
     &["ita", "tree"],
     &["ita", "lock", "--check"],
+    &["migrate", "--dry-run"],
 ];
 
 /// Asserts that every command on the package at `root`, and on its loose file when `loose`,
@@ -352,6 +353,121 @@ fn a_plain_manifest_reads_as_it_did() {
     let messages = json_messages(&root, root.to_str().unwrap());
     assert!(
         messages.contains(&"unknown key `caf\u{e9} key` in [package]".to_owned()),
+        "{messages:?}"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The lock of edition 0.3 that `una migrate` carries into `ita.lock`.
+const LOCK: &str = "encoding_version = \"una-smt-1\"\nsolver = \"z3\"\nsolver_version = \"5.1.0\"\nlogic = \"QF_UFLIA\"\nstep_budget = 5000000\nrandom_seed = 0\n";
+
+/// `una migrate` refuses a `una.toml` with an unknown key: the refusal names it escaped, for
+/// people and under `--json` (a usage error, on stderr, `spec/13 §5`), and writes nothing.
+#[test]
+fn the_refusal_of_una_migrate_is_escaped() {
+    let root = scratch("migrate-refusal");
+    std::fs::write(
+        root.join("src/main.una"),
+        "module main\n\npub main() -> Unit = unit\n",
+    )
+    .unwrap();
+    write(&root, "verification.lock", LOCK);
+    write(
+        &root,
+        "una.toml",
+        &format!(
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n\"{HOSTILE_TOML}\" = 1\n\n[run]\nentry = \"main\"\n"
+        ),
+    );
+    let package = root.to_str().unwrap();
+    for args in [
+        &["migrate", "--dry-run"][..],
+        &["--json", "migrate", "--dry-run"],
+        &["migrate"],
+    ] {
+        let stderr = human(&root, args, package);
+        assert!(
+            stderr.contains(&format!("unknown key `{ESCAPED}`")),
+            "{args:?}: {stderr}"
+        );
+    }
+    assert!(!root.join("ita.una").exists());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `una migrate` carries `una.toml`'s comments into `ita.una` exactly, and prints them, and
+/// those it does not carry, escaped: TOML admits C1 controls, U+202E and U+2028 in a comment.
+/// The `--json` document carries them exactly.
+#[test]
+fn una_migrate_prints_comments_escaped_and_writes_them_exactly() {
+    let root = scratch("migrate-comments");
+    std::fs::write(
+        root.join("src/main.una"),
+        "module main\n\npub main() -> Unit = unit\n",
+    )
+    .unwrap();
+    write(&root, "verification.lock", LOCK);
+    let comment = "\u{9b}2J \u{202e} x";
+    // U+2028 and U+0085, which `una migrate` reads as line ends of a comment, only for the
+    // check that nothing is printed raw.
+    let toml = format!(
+        "# top {comment}\n# ends \u{2028} \u{85} y\n[package]\n# above name {comment}\nname = \"a\"  # trailing {comment}\nversion = \"0.1.0\"\nedition = \"0.3\"\n\n[run]\n# entry {comment}\nentry = \"main\"\n"
+    );
+    write(&root, "una.toml", &toml);
+    let package = root.to_str().unwrap();
+    let escaped = r"\u{9b}2J \u{202e} x";
+
+    let output = una(
+        &root,
+        &["--color", "never", "migrate", "--dry-run", package],
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(raw(&stdout), [], "{stdout:?}");
+    assert!(
+        stdout.contains(&format!("-- top {escaped}"))
+            && stdout.contains(&format!("not carried: una.toml:5: # trailing {escaped}")),
+        "{stdout}"
+    );
+
+    let output = una(&root, &["--json", "migrate", "--dry-run", package]);
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let ita_una = document["ita_una"].as_str().unwrap();
+    assert!(ita_una.contains(&format!("-- top {comment}")), "{ita_una}");
+    let not_carried = document["comments_not_carried"].to_string();
+    assert!(
+        not_carried.contains(&format!("# trailing {comment}")),
+        "{not_carried}"
+    );
+
+    let output = una(&root, &["--color", "never", "migrate", package]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert_eq!(raw(&stdout), [], "{stdout:?}");
+    let written = std::fs::read_to_string(root.join("ita.una")).unwrap();
+    assert!(written.contains(&format!("-- top {comment}")), "{written}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The six characters `\u{1b}` of a key never pass for an escaped ESC (#2603): the backslash
+/// that starts them is written `\u{5c}`.
+#[test]
+fn a_written_escape_in_a_key_never_reads_as_an_escaped_character() {
+    let root = scratch("written-escape");
+    write(
+        &root,
+        "una.toml",
+        "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n\"\\\\u{1b}\" = 1\n\"\\u001b\" = 1\n",
+    );
+    let stderr = human(&root, &["check"], root.to_str().unwrap());
+    assert!(
+        stderr.contains(r"unknown key `\u{5c}u{1b}` in [package]")
+            && stderr.contains(r"unknown key `\u{1b}` in [package]"),
+        "{stderr}"
+    );
+    let messages = json_messages(&root, root.to_str().unwrap());
+    assert!(
+        messages.contains(&"unknown key `\\u{1b}` in [package]".to_owned())
+            && messages.contains(&"unknown key `\u{1b}` in [package]".to_owned()),
         "{messages:?}"
     );
     std::fs::remove_dir_all(&root).unwrap();

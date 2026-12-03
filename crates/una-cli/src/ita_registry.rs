@@ -1130,8 +1130,9 @@ pub(crate) fn watch_command(
             let code = failed_read.unwrap_or(Code::U7010);
             writeln!(
                 out.stderr,
-                "error[{}]: the chains of `{owner}` at `{source}` cannot be followed: {why}",
-                code.as_str()
+                "error[{}]: the chains of `{owner}` at `{source}` cannot be followed: {}",
+                code.as_str(),
+                una_diag::text::escaped(&why.to_string())
             )?;
             return Ok(ExitStatus::Errors);
         }

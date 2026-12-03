@@ -108,7 +108,8 @@ pub(crate) fn migrate_command(
         Ok(migration) => migration,
         Err(reasons) => {
             for reason in reasons {
-                writeln!(stderr, "error: {reason}")?;
+                // A reason quotes the decoded keys of una.toml (#2603).
+                writeln!(stderr, "error: {}", una_diag::text::escaped(&reason))?;
             }
             return Ok(ExitStatus::Usage);
         }
@@ -213,8 +214,18 @@ pub(crate) fn migrate_command(
         writeln!(stdout, "{document}")?;
     } else {
         if options.dry_run {
-            writeln!(stdout, "-- ita.una\n{}", migration.manifest)?;
-            writeln!(stdout, "-- ita.lock\n{}", migration.lock)?;
+            // The files as written carry una.toml's comments exactly; printed, they are
+            // escaped (#2603).
+            writeln!(
+                stdout,
+                "-- ita.una\n{}",
+                una_diag::text::escaped_lines(&migration.manifest)
+            )?;
+            writeln!(
+                stdout,
+                "-- ita.lock\n{}",
+                una_diag::text::escaped_lines(&migration.lock)
+            )?;
         } else {
             writeln!(
                 stdout,
@@ -228,7 +239,12 @@ pub(crate) fn migrate_command(
             )?;
         }
         if from_name != to_name {
-            writeln!(stdout, "name: {from_name} -> {to_name}")?;
+            writeln!(
+                stdout,
+                "name: {} -> {}",
+                una_diag::text::escaped(from_name),
+                una_diag::text::escaped(to_name)
+            )?;
         }
         if migration.default_lock {
             writeln!(
@@ -237,7 +253,11 @@ pub(crate) fn migrate_command(
             )?;
         }
         for (line, text) in &migration.comments_left {
-            writeln!(stdout, "not carried: una.toml:{line}: {text}")?;
+            writeln!(
+                stdout,
+                "not carried: una.toml:{line}: {}",
+                una_diag::text::escaped(text)
+            )?;
         }
         let count = caused.len();
         writeln!(
