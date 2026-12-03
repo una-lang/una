@@ -1911,6 +1911,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "switches coroutines in assembly, which Miri cannot")]
     fn el2a_an_int_a_task_returns_arrives_canonical() {
         // ADR 0112 §2, EL-2a: an `Int` made in a task's heap and carried to the block's caller
         // (export and import, ADR 0113) is tagged exactly when it fits.
