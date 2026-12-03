@@ -1,0 +1,48 @@
+-- test: `L_lim` at a request in a handler's operation (`spec/27 §9` rule 5, §11 rule 5, #2541): the twin of `tconc_limits_handler_op` whose `together` branch beside the operation works on a `secret` key; the handler's precise terms still see it, through its ancestors `both` and `serve` and through `τ_conc` at the operation's call, so the request stays refused (U4001 at the request)
+-- spec: spec/27 §9
+-- expect: error U4001 at src/server.una:32:25
+module server
+
+crunch(key: secret Int) -> secret Int = key * 3
+
+churn(key: secret Int) -> Unit
+=
+  let spent = crunch(key)
+  unit
+
+crunch_open(n: Int) -> Int = n * 3
+
+churn_open(n: Int) -> Unit
+=
+  let spent = crunch_open(n)
+  unit
+
+fetch(path: Text) -> Unit
+  uses @http: Http[get]
+=
+  let reply = attempt @http.get(url: "https://api.example.com/{path}", headers: [], key_name: None)
+  unit
+
+capability Getter
+  op go(path: Text) -> Unit
+
+handler web() for Getter
+  uses @http: Http[get]
+  op go(path) =
+    let reply = attempt @http.get(url: "https://api.example.com/{path}", headers: [],
+      key_name: None
+    )
+    unit
+
+both(path: Text, key: secret Int) -> Unit
+  uses @g: Getter[go]
+=
+  together
+    let a = churn(key)
+    let b = @g.go(path)
+  unit
+
+pub serve(path: Text, key: secret Int) -> Unit
+  uses @http: Http[get]
+=
+  both(path, key) with @g = web()

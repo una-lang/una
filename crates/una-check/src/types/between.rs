@@ -222,7 +222,7 @@ pub(crate) fn limit_label(
         }
     }
     for site in &findings.http_sites {
-        if let Some(beside) = super::timing::beside_label(env, concurrency, site) {
+        if let Some(beside) = super::timing::request_beside_label(env, concurrency, site) {
             add(&mut label, &beside, &|| {
                 "tasks that can run beside a request".to_owned()
             });
@@ -238,8 +238,39 @@ pub(crate) fn limit_label(
     (label, culprit, raised)
 }
 
+/// The name of the unit whose body holds a request, as [`between_summaries`] names it: `m.f` for
+/// a function's body, and `handler m.h.op` for a handler's operation whose capability resolves
+/// (#2541, [`super::timing::handler_holder`]), the operation found by a binary search over the
+/// handler's operations, which lie in source order: O(log k) for its `k` operations. `None` for
+/// a request in no node or in an unresolved handler, which a check of completeness counts as
+/// missing, failing closed.
+pub(crate) fn site_unit(
+    env: &super::env::Env<'_>,
+    site: &super::timing::HttpSite,
+) -> Option<String> {
+    let path = |module: usize| env.modules.get(module).map_or("", |m| m.path.as_str());
+    if let Some(def) = site.function.and_then(|id| env.functions.get(id)) {
+        return Some(format!("{}.{}", path(def.module), def.name));
+    }
+    let handler = env
+        .handlers
+        .get(super::timing::handler_holder(env, site)?)?;
+    let ops = &handler.ast.ops;
+    let at = ops.partition_point(|op| op.span.start <= site.span.start);
+    let op = ops.get(at.checked_sub(1)?)?;
+    let inside = op.span.file == site.span.file && site.span.end <= op.span.end;
+    inside.then(|| {
+        format!(
+            "handler {}.{}.{}",
+            path(handler.module),
+            env.text(handler.module, handler.ast.name.name),
+            env.text(handler.module, op.name.name)
+        )
+    })
+}
+
 /// A unit's name as a message shows it.
-fn named(name: &str) -> String {
+pub(crate) fn named(name: &str) -> String {
     match name {
         "lambda" | "a lambda" => "a lambda".to_owned(),
         _ if name.starts_with("handler ") || name.starts_with("handlers of ") => name.to_owned(),

@@ -1,0 +1,32 @@
+-- test: `L_lim` at requests in a handler's operation whose own code between them works on a `secret` (`spec/27 §9` rule 5, P11, #2541): the handler's parameter `seed` is `secret`, so its ancestors' term is `secret`, and the code between its two requests in `go` weighs it, so the code between two requests in that operation, named by its unit `handler store.web.go`, raises the label too (U4001 at each request)
+-- spec: spec/27 §9
+-- expect: error U4001 at src/store.una:15:25
+-- expect: error U4001 at src/store.una:19:26
+module store
+
+capability Getter
+  op go(path: Text) -> Unit
+
+weigh(key: secret Int) -> secret Int = key * 3
+
+handler web(seed: secret Int) for Getter
+  uses @http: Http[get]
+  op go(path) =
+    let first = attempt @http.get(url: "https://api.example.com/{path}", headers: [],
+      key_name: None
+    )
+    let weight = weigh(seed)
+    let second = attempt @http.get(url: "https://api.example.com/{path}", headers: [],
+      key_name: None
+    )
+    unit
+
+fetch(path: Text) -> Unit
+  uses @g: Getter[go]
+=
+  @g.go(path)
+
+pub serve(path: Text, key: secret Int) -> Unit
+  uses @http: Http[get]
+=
+  fetch(path) with @g = web(seed: key)

@@ -782,6 +782,115 @@ fn a_limited_grant_flag_is_refused_when_a_cycle_of_handlers_works_on_a_secret() 
     }
 }
 
+/// A program whose request is in the operation of a handler that `main` installs, after work on
+/// a `secret` key in `main` when `secretly`, so its `L_lim` is `secret`; `public` otherwise
+/// (#2541).
+fn handler_program(port: u16, secretly: bool) -> String {
+    let work = if secretly {
+        "  let doubled = weigh(7)\n"
+    } else {
+        ""
+    };
+    format!(
+        r#"module handlerop
+
+capability Getter
+  op go(path: Text) -> Unit
+
+handler web() for Getter
+  uses @http: Http[get]
+  op go(path) =
+    let outcome = attempt @http.get(url: "http://127.0.0.1:{port}/{{path}}", headers: [],
+      key_name: None
+    )
+    unit
+
+weigh(key: secret Int) -> secret Int = key * 3
+
+fetch_twice(path: Text) -> Unit
+  uses @g: Getter[go]
+=
+  let first = @g.go(path)
+  @g.go(path)
+
+pub main() -> Unit
+  uses @http: Http[get]
+=
+  let first = fetch_twice("a") with @g = web()
+{work}  fetch_twice("b") with @g = web()
+"#
+    )
+}
+
+#[test]
+fn a_limited_grant_flag_takes_a_request_in_a_handler_operation() {
+    // `spec/27 §9` rule 5 (#2541): a request in a handler's operation is labeled by the
+    // ancestors of the handler's node, the function that installs it and those that perform its
+    // operation, not by the top label. On `public` work, `una run` and the executable start with
+    // a limited `--grant`, and both make the four requests; with work on a `secret` key between
+    // the installations they are refused before `main` (exit code 2), the same way.
+    let server = Server::start();
+    let port = server.port;
+    let limited = format!("http:http://127.0.0.1:{port}:get;1/once");
+    let grants = format!("    http \"http://127.0.0.1:{port}\" get\n");
+    for (secretly, code) in [(false, 0), (true, 2)] {
+        let dir = package("handlerop", &grants, &handler_program(port, secretly));
+        let checked = una(&dir, &["check", "."]);
+        assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+        server.take();
+        let run = una(&dir, &["run", ".", "--grant", &limited]);
+        assert_eq!(run.status.code(), Some(code), "{run:?}");
+        assert_eq!(server.take(), if secretly { 0 } else { 4 }, "{run:?}");
+        let built = una(&dir, &["build", "."]);
+        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        let native = Command::new(dir.join("target/una/handlerop"))
+            .args(["--grant", &limited])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(native.status.code(), Some(code), "{native:?}");
+        assert_eq!(server.take(), if secretly { 0 } else { 4 }, "{native:?}");
+        if secretly {
+            for output in [&run, &native] {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    stderr.contains(&format!(
+                        "the grant `{limited}` has limits, but this program's requests are timed by `"
+                    )),
+                    "{stderr}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn the_orders_example_takes_limits_on_its_http_grant() {
+    // #2541: `examples/orders` makes its requests in the operations of the handler
+    // `document_store`, which `handle` installs, on `internal` data. With limits on its `http`
+    // grant, `una check` accepts it: before #2541 a request in a handler's operation was labeled
+    // by the top label, and both requests were U4001.
+    let example = root().join("examples/orders");
+    let dir = std::env::temp_dir().join(format!("una-limits-orders-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for file in ["ita.lock", "src/api.una", "src/store.una"] {
+        std::fs::copy(example.join(file), dir.join(file)).unwrap();
+    }
+    let manifest = std::fs::read_to_string(example.join("ita.una")).unwrap();
+    let grant = "    http \"http://127.0.0.1:5984\" get, put\n";
+    assert!(manifest.contains(grant), "{manifest}");
+    std::fs::write(
+        dir.join("ita.una"),
+        manifest.replace(grant, &format!("{grant}      at most 100 per second\n")),
+    )
+    .unwrap();
+    let checked = una(&dir, &["check", "."]);
+    assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_limited_grant_flag_needs_edition_0_4() {
     // `RateLimited` exists in edition 0.4 only, so a package of an earlier edition takes no

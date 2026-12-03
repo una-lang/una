@@ -2481,9 +2481,9 @@ pub(crate) fn residue_of(env: &Env<'_>, findings: &Findings) -> Residue {
 /// over-approximated by `τ⁰` of the bodies of every ancestor of the function that holds `s`, that
 /// function included, the rule of `L_lim` ([`ancestor_labels`]), a preview over-approximation
 /// that MAY become more precise and MUST NOT become stricter. `τ_conc` is the precise one of
-/// `spec/27 §11` (#1804), as `L_lim` takes it ([`beside_label`]): `conc` of the site's function
-/// joined with `ctx` at it, `⊤` for a site in a lambda or a handler's operation, whose
-/// ancestors are not one function's. The driver of a `serve` section is engine code outside
+/// `spec/27 §11` (#1804) ([`beside_label`]): `conc` of the site's function joined with `ctx` at
+/// it, `⊤` for a site in a lambda or a handler's operation (ADR 0116 amendment of 2026-12-01,
+/// item 1), which a request there no longer keeps since #2541. The driver of a `serve` section is engine code outside
 /// every node that runs `handle` in the started tasks of its implicit `tasks` statement and
 /// `on_stop` after it (`spec/31 §2` rule 4): what runs after its hand-offs is in the bodies of
 /// `handle` and `on_stop` and of their ancestors, and its `τ_conc` is that statement's `κ`
@@ -2553,7 +2553,7 @@ pub(crate) fn server_label(
             beside_label(env, concurrency, site)
         }
     };
-    let labels = ancestor_labels(env, graph, &beside, &residue, &sites);
+    let labels = ancestor_labels(env, graph, &beside, &residue, &sites, false);
     let label = internal.join(&labels.label);
     // The site a message names: the first whose label is the highest, else the first.
     let named = labels
@@ -2588,23 +2588,30 @@ pub(crate) fn server_label(
 
 /// `L_lim` of the package and the label of each request (ADR 0117 IF4, as ADR 0116 P8 states
 /// it, slice T1): the label of a request is the join of `τ⁰` of the body of every node of the
-/// call graph from which the function that makes it can be reached, that function included, of
-/// `τ_conc` at it, the precise one of `spec/27 §11` for a request in a function's body and `⊤`
-/// for one in a lambda's body or a handler's operation (#1154), and of `L_res`
-/// (ADR 0116 P9, P10), the work that cancelled requests can leave on the helpers. The code that
-/// runs between two requests of one task lies in the body of an ancestor of the later one, or in
-/// what such a body calls, so the ancestors' `τ⁰` covers it.
+/// call graph from which the node that holds it can be reached, that node included, of
+/// `τ_conc` at it, the precise one of `spec/27 §11` (P4), and of `L_res` (ADR 0116 P9, P10), the
+/// work that cancelled requests can leave on the helpers. The code that runs between two
+/// requests of one task lies in the body of an ancestor of the later one, or in what such a
+/// body calls, so the ancestors' `τ⁰` covers it.
+///
+/// **A request in a handler's operation** (#2541, `spec/27 §9` rule 5) is held by the handler's
+/// node of P1, which has an edge from `K(c)` of its capability, so from every operation of `c`
+/// and every node that performs one, and from every `with` or `given` that installs it. While
+/// the operation runs, every frame of its task's stack is the frame of such a performer or
+/// installer or of one of their ancestors, so the handler's ancestors cover the code that ran
+/// before the request, as a function's do; and an operation's handler can be installed at
+/// several sites, whose bodies all count, the join over them. A handler whose capability does
+/// not resolve has no edge from `K(c)`, so its performers are unknown: its requests keep `⊤`,
+/// failing closed, as do a request in a lambda's body and one in no node. A performer or
+/// installer reached through a function value has `Λ` among its ancestors, whose body is `⊤`.
 ///
 /// **What `τ_conc` adds.** At a request in a function's body, `τ_conc` never exceeds the
 /// ancestors' `τ⁰`: every construct whose parts can run beside the request is in the body of an
 /// ancestor of the request's function, either because the request is in one of its parts or
 /// because `conc` of the function comes from an edge out of a part, whose node reaches the
 /// function; and that ancestor's `τ⁰` joins `down`, which covers the parts' work, the values
-/// they compute (#1685) and `⊤` for their calls of function values included. So the precise
-/// rule's only effect is to drop the preview's `⊤`; the ancestors' term refuses every request
-/// it refused. The `⊤` of a request elsewhere is a fail-closed default that no program reaches
-/// today: a lambda cannot perform an operation, and a request in a handler's operation has no
-/// function, so its ancestors' term is `⊤` already.
+/// they compute (#1685) and `⊤` for their calls of function values included. The same holds for
+/// a handler's node, whose `conc` comes from the edges into it.
 ///
 /// **The graph** is [`graph`]'s, that of ADR 0116 P1. So the operations of a handler, which a
 /// function reaches through an operation of the handler's capability, are ancestors of what they
@@ -2619,7 +2626,10 @@ pub(crate) fn server_label(
 /// over the ancestors one pass over those of the reversed graph, and the nearest ancestor above
 /// `internal`, for the message, one breadth-first search from all such nodes at once:
 /// O(F + H + C + O + E) label joins and steps, for `F` functions, `H` handlers, `C`
-/// capabilities, `O` operations and `E` edges, with no search per request.
+/// capabilities, `O` operations and `E` edges, with no search per request. A request in a
+/// handler's operation reads its handler's closed label in O(1), like one in a function's body:
+/// the `W` installing sites and the operations are edges of the graph, closed once, never a
+/// search per pair of a site and an operation, so nothing is O(W × O).
 pub(crate) fn limit_labels(
     env: &Env<'_>,
     findings: &Findings,
@@ -2627,13 +2637,15 @@ pub(crate) fn limit_labels(
     concurrency: &Concurrency,
     residue: &Residue,
 ) -> LimitLabels {
-    site_labels(env, graph, concurrency, residue, &findings.http_sites)
+    let beside = |site: &HttpSite| request_beside_label(env, concurrency, site);
+    ancestor_labels(env, graph, &beside, residue, &findings.http_sites, true)
 }
 
 /// The rule of [`limit_labels`] over `sites`: the join of `τ⁰` of the bodies of every ancestor of
 /// each site, of its precise `τ_conc` in a function's body (`⊤` elsewhere), and of `residue`.
-/// Shared by `L_lim` and by `L_clk`, the label of a reading of `Clock` (ADR 0116 amendment of
-/// 2026-11-09, #898, C1), whose code that ran before it lies in the same ancestors.
+/// Used for `L_clk`, the label of a reading of `Clock` (ADR 0116 amendment of 2026-11-09, #898,
+/// C1), whose code that ran before it lies in the same ancestors. A reading in a handler's
+/// operation keeps `⊤` (C1 item 2, `spec/14 §3`); #2541 made only the requests precise.
 pub(crate) fn site_labels(
     env: &Env<'_>,
     graph: &Graph,
@@ -2642,13 +2654,14 @@ pub(crate) fn site_labels(
     sites: &[HttpSite],
 ) -> LimitLabels {
     let beside = |site: &HttpSite| beside_label(env, concurrency, site);
-    ancestor_labels(env, graph, &beside, residue, sites)
+    ancestor_labels(env, graph, &beside, residue, sites, false)
 }
 
-/// The precise `τ_conc` of a request (ADR 0116 amendment of 2026-10-25, C, `spec/27 §11`, issue
-/// #1154), at most the ancestors' `τ⁰` there (see [`limit_labels`]); `None` when nothing runs
-/// beside it. Any other site keeps `⊤`, fail-closed: none reaches it today, and the rule of P10
-/// counts a handler's request as `⊤`.
+/// The precise `τ_conc` of a site in a function's body (ADR 0116 amendment of 2026-10-25, C,
+/// `spec/27 §11`, issue #1154), at most the ancestors' `τ⁰` there (see [`limit_labels`]); `None`
+/// when nothing runs beside it. Any other site keeps `⊤`, fail-closed: a reading of `Clock` and
+/// a hand-off site of `L_srv` in a handler's operation (ADR 0116 amendment of 2026-12-01, item
+/// 1). Requests take [`request_beside_label`].
 pub(crate) fn beside_label(
     env: &Env<'_>,
     concurrency: &Concurrency,
@@ -2664,17 +2677,53 @@ pub(crate) fn beside_label(
     }
 }
 
+/// The precise `τ_conc` of a request (`spec/27 §9` rule 5, §11 rule 5): P4 at the node that
+/// holds it, a function's body or, since #2541, a handler's operation whose capability resolves
+/// ([`handler_holder`]); `⊤` in a lambda's body and in no node. `None` when nothing runs beside
+/// it. O(1) joins.
+pub(crate) fn request_beside_label(
+    env: &Env<'_>,
+    concurrency: &Concurrency,
+    site: &HttpSite,
+) -> Option<Label> {
+    match handler_holder(env, site) {
+        Some(_) => concurrency.tau_conc(&TimingSeed {
+            node: site.node,
+            construct: site.construct,
+            ..TimingSeed::default()
+        }),
+        None => beside_label(env, concurrency, site),
+    }
+}
+
+/// The handler whose operation holds `site`, when the site is in no function's body and the
+/// handler's capability resolves, so that the graph has the edge from `K(c)` to it and its
+/// performers are known (#2541); `None` otherwise, which keeps `⊤`, failing closed.
+pub(crate) fn handler_holder(env: &Env<'_>, site: &HttpSite) -> Option<usize> {
+    match (site.function, site.node) {
+        (None, Some(Caller::Handler(h))) => env
+            .handlers
+            .get(h)
+            .and_then(|def| def.capability)
+            .map(|_| h),
+        _ => None,
+    }
+}
+
 /// [`limit_labels`] over `sites`: the label of each site, the join of `τ⁰` of the bodies of
 /// every ancestor of its function, its function included, of `beside`, its `τ_conc` (`None` when
 /// nothing runs beside it), and of `residue`; and their join. The one rule for `L_lim` (ADR 0117
 /// IF4) and for `L_srv` (ADR 0123, S4 amendment IF-S1, [`server_label`]), whose sites are the
-/// server's hand-off sites, both with the precise `τ_conc`.
+/// server's hand-off sites, both with the precise `τ_conc`. With `handler_ops`, a site in a
+/// handler's operation ([`handler_holder`]) takes the ancestors of the handler's node, as a
+/// request does (#2541); without it, `⊤`.
 pub(crate) fn ancestor_labels(
     env: &Env<'_>,
     graph: &Graph,
     beside: &dyn Fn(&HttpSite) -> Option<Label>,
     residue: &Residue,
     at: &[HttpSite],
+    handler_ops: bool,
 ) -> LimitLabels {
     fn add(succ: &mut [Vec<usize>], from: usize, to: usize) {
         if let Some(edges) = succ.get_mut(from) {
@@ -2807,7 +2856,15 @@ pub(crate) fn ancestor_labels(
     for site in at {
         una_core::label_counters::pass_step();
         let beside = beside(site);
-        let (own, raiser) = match site.function {
+        // The node whose ancestors count: the site's function, or, for a request in a
+        // handler's operation whose capability resolves, the handler's node (#2541).
+        let holder = site.function.or_else(|| {
+            handler_ops
+                .then(|| handler_holder(env, site))
+                .flatten()
+                .map(|h| functions + h)
+        });
+        let (own, raiser) = match holder {
             Some(f) => {
                 let own = up.get(f).cloned().unwrap_or_else(|| top.clone());
                 let raiser = if own.flows_to(&internal) {
