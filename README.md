@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.5.3%20Beta-7c5cff" alt="Version v0.5.3, Beta">
+  <img src="https://img.shields.io/badge/version-v0.5.4%20Beta-7c5cff" alt="Version v0.5.4, Beta">
   <img src="https://img.shields.io/badge/solver-Z3%205.1.0-4f46e5" alt="Solver: Z3 5.1.0">
   <img src="https://img.shields.io/badge/rust-1.98.1-3b3b58" alt="Rust 1.98.1">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2e2e48" alt="License: Apache-2.0"></a>
@@ -32,11 +32,11 @@ Una is a verification-first programming language for software that AI agents wri
 
 ## Status
 
-**The compiler release is v0.5.3**, a Beta and the fourth increment of release R0.5. In this increment:
-- `una fix` moves a package to the edition 0.5 preview;
-- each dependency is checked under its own edition;
-- project files read safely;
-- Linux on x86-64 again.
+**The compiler release is v0.5.4**, a Beta and the fifth increment of release R0.5. In this increment:
+- the condition of `for until` carries the obligations of code (security advisory UNA-SA-026);
+- native code stops where the interpreter does on a value that a proof excludes;
+- precise concurrency labels for limiters, servers and `via` functions;
+- the verifier proves that the product of two non-negative values is non-negative.
 
 It serves editions 0.1 and 0.2, which are stable, and editions 0.3, 0.4 and 0.5, which are previews: `una --version` prints both lists. The Beta began with v0.3.0.
 
@@ -55,7 +55,7 @@ It serves editions 0.1 and 0.2, which are stable, and editions 0.3, 0.4 and 0.5,
   - it has every rule of 0.2, conditions on the operations a function may perform, locked contracts of public functions, the first part of module boundaries, and errors for failure handling on code that cannot fail;
   - later releases add the rest of its designs, so they may reject a package that this one accepts;
 - edition 0.4 as a preview, the edition of release R0.4 (below), and edition 0.5, the edition of this release R0.5, as an early preview, with `const` and `var` (ADR 0137) and module constants (ADR 0126);
-- archives for macOS on arm64 and Linux on arm64 and x86-64 with glibc 2.28 or later, each listed with its digest in the validation record `docs/validation/0.5.3.md`:
+- archives for macOS on arm64 and Linux on arm64 and x86-64 with glibc 2.28 or later, each listed with its digest in the validation record `docs/validation/0.5.4.md`:
   - the glibc floor (#2105): tested on Ubuntu 22.04, Debian 12 and AlmaLinux 8; Ubuntu 20.04, Debian 10 and 11 and RHEL 8 and later are inferred from the glibc symbol versions `una` needs; the releases 0.4.0 to 0.5.1 need glibc 2.39 or later;
   - Linux on x86-64 is a target again from v0.5.3, after none of 0.4.0 to 0.5.2 (#2106: its solver confinement and Linux legs run natively on a hosted x86-64 runner before each release);
   - Windows is not a target yet (ADR 0143, accepted; probes first): on Windows, Una runs in WSL 2 with Ubuntu 24.04, from the Linux archive (Getting started, "Windows: through WSL 2").
