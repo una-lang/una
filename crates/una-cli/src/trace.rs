@@ -33,7 +33,12 @@ struct RequirementDoc {
     id: String,
     status: &'static str,
     text: String,
+    /// The source as the declaration writes it: `human`, or its kind and its document quoted
+    /// as a text literal, as `policy "Handbook 2.1"`.
     source: String,
+    /// The exact text of the source's document, or `null` for `human` (#2638): `source` is a
+    /// rendering, this is the value. Additive within `una.trace/1`.
+    document: Option<String>,
     owner: String,
 }
 
@@ -226,17 +231,15 @@ fn requirement_doc(modules: &Modules<'_>, requirement: &RequirementDecl) -> Requ
             })
             .collect()
     };
-    let source = match &requirement.source {
-        RequirementSource::Human => "human".to_owned(),
-        RequirementSource::Policy(document) => {
-            format!("policy {}", una_core::quote(&text(document)))
-        }
-        RequirementSource::Regulation(document) => {
-            format!("regulation {}", una_core::quote(&text(document)))
-        }
-        RequirementSource::Generated(task) => {
-            format!("generated {}", una_core::quote(&text(task)))
-        }
+    let (kind, document) = match &requirement.source {
+        RequirementSource::Human => ("human", None),
+        RequirementSource::Policy(document) => ("policy", Some(text(document))),
+        RequirementSource::Regulation(document) => ("regulation", Some(text(document))),
+        RequirementSource::Generated(task) => ("generated", Some(text(task))),
+    };
+    let source = match &document {
+        None => kind.to_owned(),
+        Some(document) => format!("{kind} {}", una_core::quote(document)),
     };
     RequirementDoc {
         id: modules.name(requirement.id.name).to_owned(),
@@ -247,6 +250,7 @@ fn requirement_doc(modules: &Modules<'_>, requirement: &RequirementDecl) -> Requ
         },
         text: text(&requirement.text),
         source,
+        document,
         owner: modules.name(requirement.owner.name).to_owned(),
     }
 }

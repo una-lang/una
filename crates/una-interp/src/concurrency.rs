@@ -187,11 +187,19 @@ pub fn is_quiet_install(id: &str) -> bool {
 /// The one line on stderr of a started task that ran too deep and ended alone (`spec/27 §7`,
 /// ADR 0117 rule 7), as both engines write it: U6003, the task's path, why, and the position
 /// `file:line:column` of the call, when it is known.
+///
+/// The line is una's rendering, not the program's output: the file is named as the package's
+/// source names it, so its hidden characters are written as `\u{…}`, once, here, where both
+/// engines build the line, as every other human rendering of source text is (`spec/13 §5`,
+/// #2638). O(n) in the line.
 pub fn ended_alone(path: &str, message: &str, at: Option<(&str, u32, u32)>) -> String {
     let at = at.map_or_else(String::new, |(file, line, col)| {
         format!(" at {file}:{line}:{col}")
     });
-    format!("[U6003] Error: the started task {path} ended alone: {message}{at}")
+    una_diag::text::escaped(&format!(
+        "[U6003] Error: the started task {path} ended alone: {message}{at}"
+    ))
+    .into_owned()
 }
 
 /// `n` when it is from 1 to `most`, or the message of the usage error for `flag`.

@@ -2935,7 +2935,13 @@ pub(crate) fn end_run_from_task(code: Code, location: Location, message: String)
         None => {
             end_once();
             let _ = io::stdout().flush();
-            let _ = writeln!(io::stderr(), "[{code}] Error: {message}");
+            // The message may name a file of the package: escaped as `render_human` escapes
+            // it (`spec/13 §5`, #2638).
+            let _ = writeln!(
+                io::stderr(),
+                "[{code}] Error: {}",
+                una_diag::text::escaped(&message)
+            );
             let exit = if code == Code::U8001 { 3 } else { 1 };
             // Nothing unwinds through the compiled frames (spec/16 §4 rule 3).
             #[allow(clippy::exit)]
