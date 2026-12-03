@@ -100,8 +100,9 @@ pub(crate) fn finish(
             "{}",
             render_human(diagnostics, &sources.texts(), out.color)
         )?;
+        // A line names values of ita.una and ita.lock, which may hold any character (#2603).
         for line in lines {
-            writeln!(out.stdout, "{line}")?;
+            writeln!(out.stdout, "{}", una_diag::text::escaped(line))?;
         }
     }
     Ok(status)
@@ -502,7 +503,7 @@ fn resolve_and_lock(
         writeln!(
             out.stderr,
             "error: `{}` has no ita.una; `una ita` works on a package of edition 0.4, and `una migrate` moves a package to it",
-            path.display()
+            una_diag::text::escaped(&path.display().to_string())
         )?;
         return Ok(ExitStatus::Usage);
     }
@@ -2101,8 +2102,9 @@ fn finish_resolved(
             "{}",
             render_human(diagnostics, &sources.texts(), out.color)
         )?;
+        // A line names values of ita.una and ita.lock, which may hold any character (#2603).
         for line in lines {
-            writeln!(out.stdout, "{line}")?;
+            writeln!(out.stdout, "{}", una_diag::text::escaped(line))?;
         }
     }
     Ok(status)
@@ -2138,9 +2140,9 @@ fn fail_resolved(
         }
         out.stdout.flush()?;
     } else if status == ExitStatus::Internal {
-        writeln!(out.stderr, "{message}")?;
+        writeln!(out.stderr, "{}", una_diag::text::escaped(message))?;
     } else {
-        writeln!(out.stderr, "error: {message}")?;
+        writeln!(out.stderr, "error: {}", una_diag::text::escaped(message))?;
     }
     Ok(status)
 }
@@ -2179,7 +2181,7 @@ fn unreadable(path: &Path, error: &io::Error, out: Output<'_>) -> io::Result<Exi
     writeln!(
         out.stderr,
         "error: cannot read `{}`: {error}",
-        path.display()
+        una_diag::text::escaped(&path.display().to_string())
     )?;
     Ok(ExitStatus::Usage)
 }
@@ -2251,7 +2253,7 @@ pub(crate) fn fmt_command(path: &Path, check: bool, out: Output<'_>) -> io::Resu
             writeln!(
                 out.stderr,
                 "error: cannot write `{}`: {error}",
-                target.display()
+                una_diag::text::escaped(&target.display().to_string())
             )?;
             return Ok(ExitStatus::Usage);
         }
@@ -2329,12 +2331,13 @@ pub(crate) fn tree_command(path: &Path, out: Output<'_>) -> io::Result<ExitStatu
             "{}",
             render_human(&analysis.diagnostics, &package.sources.texts(), out.color)
         )?;
-        writeln!(out.stdout, "{root}")?;
+        // The root and each line name values of the package's files (#2603).
+        writeln!(out.stdout, "{}", una_diag::text::escaped(&root))?;
         for dependency in &packages {
             writeln!(
                 out.stdout,
                 "  {}",
-                crate::report::dependency_line(dependency)
+                una_diag::text::escaped(&crate::report::dependency_line(dependency))
             )?;
         }
     }
@@ -2480,7 +2483,7 @@ pub(crate) fn vendor_command(
         writeln!(
             out.stderr,
             "error: `{}` has no ita.una; `una ita` works on a package of edition 0.4, and `una migrate` moves a package to it",
-            path.display()
+            una_diag::text::escaped(&path.display().to_string())
         )?;
         return Ok(ExitStatus::Usage);
     }
@@ -2968,7 +2971,7 @@ pub(crate) fn verify_command(
         writeln!(
             out.stderr,
             "error: `{}` has no ita.una; `una ita` works on a package of edition 0.4, and `una migrate` moves a package to it",
-            path.display()
+            una_diag::text::escaped(&path.display().to_string())
         )?;
         return Ok(ExitStatus::Usage);
     }
@@ -2984,7 +2987,7 @@ pub(crate) fn verify_command(
         writeln!(
             out.stderr,
             "internal compiler error (U8001): `{}` was loaded without its ita.una; please report it",
-            path.display()
+            una_diag::text::escaped(&path.display().to_string())
         )?;
         return Ok(ExitStatus::Internal);
     };
@@ -3131,7 +3134,7 @@ pub(crate) fn fetch_command(
         writeln!(
             out.stderr,
             "error: `{}` has no ita.una; `una ita` works on a package of edition 0.4, and `una migrate` moves a package to it",
-            path.display()
+            una_diag::text::escaped(&path.display().to_string())
         )?;
         return Ok(ExitStatus::Usage);
     }

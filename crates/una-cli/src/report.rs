@@ -608,7 +608,12 @@ pub(crate) fn report_command(
             }
         }
     } else {
-        write!(stdout, "{}", human(&document))?;
+        // The report names the package's own values, which may hold any character (#2603).
+        write!(
+            stdout,
+            "{}",
+            una_diag::text::escaped_lines(&human(&document))
+        )?;
         if !found.diagnostics.is_empty() {
             write!(
                 stderr,

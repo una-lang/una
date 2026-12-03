@@ -39,7 +39,7 @@ use crate::verification::Solving;
 
 /// A usage error: one line on stderr, exit code 2.
 fn usage(out: Output<'_>, message: &str) -> io::Result<ExitStatus> {
-    writeln!(out.stderr, "error: {message}")?;
+    writeln!(out.stderr, "error: {}", una_diag::text::escaped(message))?;
     Ok(ExitStatus::Usage)
 }
 
@@ -1088,7 +1088,12 @@ pub(crate) fn watch_command(
         match crate::registry::open_first(&declared, &places, &point, Some(itaoca), None) {
             Ok(opened) => opened,
             Err((code, why)) => {
-                writeln!(out.stderr, "error[{}]: {why}", code.as_str())?;
+                writeln!(
+                    out.stderr,
+                    "error[{}]: {}",
+                    code.as_str(),
+                    una_diag::text::escaped(&why)
+                )?;
                 return Ok(ExitStatus::Errors);
             }
         };
@@ -1125,8 +1130,9 @@ pub(crate) fn watch_command(
             let code = failed_read.unwrap_or(Code::U7010);
             writeln!(
                 out.stderr,
-                "error[{}]: the chains of `{owner}` at `{source}` cannot be followed: {why}",
-                code.as_str()
+                "error[{}]: the chains of `{owner}` at `{source}` cannot be followed: {}",
+                code.as_str(),
+                una_diag::text::escaped(&why.to_string())
             )?;
             return Ok(ExitStatus::Errors);
         }

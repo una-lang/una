@@ -7,6 +7,7 @@ use std::ops::Range;
 use ariadne::{Config, Label, Report, ReportKind};
 
 use crate::diagnostic::{Diagnostic, Location, Position, Ranked, Severity, in_output_order};
+use crate::text::{escaped, excerpt};
 
 /// A span in ariadne's terms: a file and a range of character offsets.
 type Span = (String, Range<usize>);
@@ -15,6 +16,13 @@ type Span = (String, Range<usize>);
 ///
 /// `sources` maps each file, as written in locations, to its text. A diagnostic whose files or
 /// positions are not all available in `sources` is rendered as plain text, without excerpts.
+///
+/// Every text that the rendering did not write, such as a message naming a manifest's key, a
+/// file name or an excerpt of a file, may come from outside the toolchain, so none of it reaches
+/// a terminal raw (#2603): in messages, helps, notes and file names every control and format
+/// character is written as `\u{…}` ([`crate::text::escaped`]); in excerpts the ones that are not
+/// whitespace are shown as U+FFFD ([`crate::text::excerpt`]). The JSON rendering carries the
+/// text exactly, escaped once by JSON.
 pub fn render_human(
     diagnostics: &[Diagnostic],
     sources: &BTreeMap<String, String>,
@@ -38,17 +46,34 @@ fn render_with_excerpts(
     color: bool,
 ) -> Option<String> {
     let primary = span(&diagnostic.primary, sources)?;
+    let message = escaped(&diagnostic.message);
     // ariadne underlines only labels that have a message, so the primary label repeats it.
-    let mut labeled = vec![(primary.clone(), diagnostic.message.as_str())];
+    let mut labeled = vec![(primary.clone(), message.clone())];
     for related in &diagnostic.related {
-        labeled.push((span(&related.location, sources)?, related.message.as_str()));
+        labeled.push((span(&related.location, sources)?, escaped(&related.message)));
     }
     // ariadne starts a new excerpt whenever a label is above the previous one in the same file,
     // so labels go in source order to keep one excerpt per file.
     labeled.sort_by(|(a, _), (b, _)| (&a.0, a.1.start, a.1.end).cmp(&(&b.0, b.1.start, b.1.end)));
+    // Each file is named by its escaped name; two names that escape alike would share an
+    // excerpt, so such a diagnostic is rendered plain.
     let mut files = BTreeMap::new();
-    for ((file, _), _) in &labeled {
-        files.insert(file.clone(), sources.get(file)?.clone());
+    let mut named: BTreeMap<String, &String> = BTreeMap::new();
+    for location in std::iter::once(&diagnostic.primary)
+        .chain(diagnostic.related.iter().map(|related| &related.location))
+    {
+        let name = escaped(&location.file).into_owned();
+        match named.get(&name) {
+            Some(&file) if file != &location.file => return None,
+            Some(_) => {}
+            None => {
+                files.insert(
+                    name.clone(),
+                    excerpt(sources.get(&location.file)?).into_owned(),
+                );
+                named.insert(name, &location.file);
+            }
+        }
     }
     let labels = labeled
         .into_iter()
@@ -56,7 +81,7 @@ fn render_with_excerpts(
     let mut report = Report::build(report_kind(diagnostic.severity), primary)
         .with_config(Config::default().with_color(color))
         .with_code(diagnostic.code)
-        .with_message(&diagnostic.message)
+        .with_message(&message)
         .with_labels(labels);
     for help in helps(diagnostic) {
         report = report.with_help(help);
@@ -78,7 +103,7 @@ fn render_plain(diagnostic: &Diagnostic) -> String {
         "[{}] {}: {}\n",
         diagnostic.code,
         kind_name(diagnostic.severity),
-        diagnostic.message
+        escaped(&diagnostic.message)
     );
     // Writing to a String cannot fail, so the results of `writeln!` below are ignored.
     let _ = writeln!(out, "  at {}", describe(&diagnostic.primary));
@@ -87,7 +112,7 @@ fn render_plain(diagnostic: &Diagnostic) -> String {
             out,
             "  related {}: {}",
             describe(&related.location),
-            related.message
+            escaped(&related.message)
         );
     }
     for help in helps(diagnostic) {
@@ -132,7 +157,7 @@ fn helps(diagnostic: &Diagnostic) -> Vec<String> {
                     edit.replacement
                 );
             }
-            help
+            escaped(&help).into_owned()
         })
         .collect()
 }
@@ -183,6 +208,9 @@ fn notes(diagnostic: &Diagnostic) -> Vec<String> {
         diagnostic.explain_command()
     ));
     notes
+        .into_iter()
+        .map(|note| escaped(&note).into_owned())
+        .collect()
 }
 
 fn report_kind(severity: Severity) -> ReportKind<'static> {
@@ -206,7 +234,9 @@ fn kind_name(severity: Severity) -> &'static str {
 fn describe(location: &Location) -> String {
     format!(
         "{}:{}:{}",
-        location.file, location.start.line, location.start.col
+        escaped(&location.file),
+        location.start.line,
+        location.start.col
     )
 }
 
@@ -215,7 +245,7 @@ fn span(location: &Location, sources: &BTreeMap<String, String>) -> Option<Span>
     let text = sources.get(&location.file)?;
     let start = char_offset(text, location.start)?;
     let end = char_offset(text, location.end)?;
-    (start <= end).then(|| (location.file.clone(), start..end))
+    (start <= end).then(|| (escaped(&location.file).into_owned(), start..end))
 }
 
 /// The character offset of a position in `text`, if the position exists: an existing line, and a
