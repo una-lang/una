@@ -336,3 +336,41 @@ To be made, dated, when this record is accepted, with the implementation:
 - **`spec/25`:** the unit an annotated binding gives a literal.
 - **`spec/26`, `spec/27`, `spec/28`, `spec/29`, `spec/31`:** their rules and Una blocks that use `let` or `let edit`; in `spec/27 §6`, the text that describes U2035 (rule 10).
 - **`spec/32 §3`:** "a contiguous run of `let`s", the surface statements; its cost table and operators name Core forms and stay.
+
+## Amendment (2026-12-03, Proposed): from edition `0.5`, `let` is read as `const` or `var` and normalized by the canonical form
+
+- Status: Proposed, for the Owner to accept. Nothing in it is implemented, and no specification text changes before its acceptance. The rules above are unchanged where this amendment does not say otherwise.
+- Issue: #2567 (audit: `docs/plan/2567-form-only-rules.md` §5.2). Depends on the amendments of ADR 0011, 0020 and 0125 of 2026-12-03 (#2565, Proposed): the canonical form enforced on output, and the note U7017. If they are not accepted, this amendment lapses. It is the one named exception to their "every rule of the lexer stays", since the lexer reports U7007 of `let` today.
+
+### Why
+
+The Owner decided on 2026-12-02 that a rule that exists only for the form of the source is applied by the tool, never returned to the agent as an error. Rule 11 states that the rewrite of `let` "changes no meaning", and it is unique: `let edit x` becomes `var x`, `let x` becomes `const x`. The parser already reads the binding (rule 1's U7007 "explains no parse error"). The reason for the change of words (Context: `let` reads as the mutable form to a reader trained on JavaScript) concerns the bytes a reader meets, which #2565 keeps canonical wherever code is reviewed, merged or published. An agent that writes `let x` meaning a binding it later assigns still gets U2019, "declare it `var x`": the misreading is caught by a guarantee code, never silently.
+
+### Decision
+
+1. **Edition scope.** Packages of edition `0.5` and every later edition. Editions `0.1` to `0.4` keep `let` as their binding word, unchanged.
+2. **Reading.** `let edit x` is read as `var x`, and `let x` as `const x`, with their annotation and value, in blocks, in `together` branches and at the top level, with every rule and diagnostic of the form it is read as (a top-level `let edit` is read as a top-level `var`, with that form's error).
+3. **Canonical form** (rule 9). The canonical form writes `const` and `var`: `una fmt` rewrites each `let` as rule 11's edit does, instead of refusing the file.
+4. **Reporting** (rule 1). `una check` reports each `let` as U7017, a note, with rule 11's edit and the message of rule 1, instead of U7007. A `let` inside a doc comment is not code and stays as rule 11 says.
+5. **What stays.** `let` is no name in edition `0.5` and later. Every message names `const` and `var` (rule 10). U7007 stays the error code of every other form that a release of a preview changes (ADR 0121 rule 19). `una fix` keeps the rewrite, now as part of its format step.
+
+### Costs
+
+None added: the lexer already recognizes `let` and the parser already reads the binding; the canonical printer writes the word of the binding, O(1) each.
+
+### Security
+
+No guarantee changes: the program read is the one rule 11's rewrite gives, which has the result of the original in edition `0.4`; mutability stays checked by U2019.
+
+### Tests
+
+The edition `0.5` cases `syntax/let_reserved_in_0_5`, `syntax/module_let_in_0_5` and `project/ita_path_dep_0_4_in_0_5` move from U7007 to U7017 with the same edit and exit code 0; a `let x` followed by `x = 1` reports U2019 with the `var` repair; `una fmt` of a file with `let` and `let edit` writes `const` and `var` and is idempotent. The `una-cli` tests `binding_words_fix`, `editions` and `guide`, and the ledger test of `una-project`, follow. ADR 0121 rule 12 needs the note #2565 asks for, naming this record too.
+
+### Changes to other documents on acceptance
+
+With the implementation: `spec/01 §5` (the keyword table of edition `0.5`: `let` read as `const` or `var`), `spec/13 §4` (U7007's paragraph on `let`) and `§5` (`una fix`'s rewrite of `let`), `spec/15` (rule 9), `una explain U7007` and `U7017`, and the changelog under the preview heading.
+
+### Alternatives considered
+
+- **Keep U7007 for `let`, applied by `una fix`.** The agent still spends a turn per file.
+- **Read `let` only in edition `0.5`, the migration edition.** Agents trained on the earlier editions keep writing `let` in later ones too; the revisit of #2566 can narrow it.
