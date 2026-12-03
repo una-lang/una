@@ -170,6 +170,8 @@ The bindings cover the parameters, `result`, named `let`s, pattern variables and
 
 Each obligation has a stable id: `ob-` followed by the first 12 hex digits of SHA-256 over the module path, enclosing declaration, kind and normalized goal text. Ids survive edits that do not change the obligation, and two obligations of the same kind and goal in one declaration share one. Goals print in the surface syntax, with `it` replaced by the source text of the value; the normalized goal collapses white space (ADR 0033).
 
+The enclosing declaration is written as the `declaration` of `una obligations --json` (`spec/13 §2`); a test's names the keyword its edition writes, `example` in editions `0.1` and `0.2` and `test` from `0.3` (ADR 0105, #2632). The proof cache is keyed by the query's text, not by the id (§9), so a change of the id alone leaves the cache's answers valid.
+
 The normalized goal depends on the package's edition (ADR 0125, amendment of 2026-10-25):
 
 - In editions 0.1 to 0.3, it collapses white space, as above and unchanged, so the ids of their sources stay what they were. The hypotheses an obligation lists show their source text as written.

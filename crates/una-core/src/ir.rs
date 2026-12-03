@@ -2572,6 +2572,32 @@ pub struct Module {
     /// (rule 8), and no engine runs a check. Only the verifier reads them, for the
     /// obligations of a constant's declared type at its value.
     pub constants: Vec<ConstantCheck>,
+    /// The keyword its package's edition writes the test declaration with (ADR 0105): the
+    /// word that names a test in the declaration of its obligations (`spec/13 §2`). Not
+    /// exported: the Core node of a test is the same in every edition (ADR 0105 rule 7).
+    pub test_keyword: TestKeyword,
+}
+
+/// The keyword of the test declaration in a module's edition (ADR 0105 rule 1 and its
+/// amendment of 2026-11-05): `example` in editions `0.1` and `0.2`, `test` from `0.3`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TestKeyword {
+    /// `example`, editions `0.1` and `0.2`; the default, as edition `0.1` is.
+    #[default]
+    Example,
+    /// `test`, from edition `0.3`.
+    Test,
+}
+
+impl TestKeyword {
+    /// The keyword as the source writes it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TestKeyword::Example => "example",
+            TestKeyword::Test => "test",
+        }
+    }
 }
 
 /// The check of a module constant (ADR 0126 rule 7): its value, elaborated as at a reference,

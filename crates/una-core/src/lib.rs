@@ -65,8 +65,8 @@ pub use ir::{
     Expectation, Expr, FixedOp, FloatOp, FloatResult, Fun, HOST_MODULE, HandlerOp, HashMapOp,
     HashSetOp, IntType, LIMIT_MODULE, LIMITER, Lock, LoopSource, MapOp, Module, Name, OnStop,
     PRELUDE_ENGINE_KINDS, PRELUDE_MODULE, Path, PreludeField, PreludeVariant, Prim, PriorityOp,
-    Profile, Program, Refinement, Rhs, SeqOp, SetOp, ShapeFun, Signature, Source, Term, Type, Use,
-    prelude_variants,
+    Profile, Program, Refinement, Rhs, SeqOp, SetOp, ShapeFun, Signature, Source, Term,
+    TestKeyword, Type, Use, prelude_variants,
 };
 pub use label::{Accepts, Label, Level, Names, counters as label_counters};
 pub use names::{binders, has_tasks, rhs_vars, vars};

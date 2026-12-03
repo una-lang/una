@@ -309,8 +309,14 @@ pub fn obligations(
         for example in &module.examples {
             let mut walker = Walker::new(&index, sources, &module.path, layout);
             walker.constant_values = constant_values.clone();
-            walker.declaration =
-                format!("{}.example {}", module.path, una_core::quote(&example.name));
+            // ADR 0105: a test is named with the keyword its edition writes, `test` from
+            // edition `0.3` and `example` before (`spec/13 §2`).
+            walker.declaration = format!(
+                "{}.{} {}",
+                module.path,
+                module.test_keyword.as_str(),
+                una_core::quote(&example.name)
+            );
             walker.within = Within::Example;
             let mut leaves = Vec::new();
             walker.walk(&example.body, &Ctx::default(), &mut leaves);
@@ -9445,6 +9451,7 @@ mod tests {
                 decls,
                 examples: Vec::new(),
                 constants: Vec::new(),
+                ..una_core::Module::default()
             }],
             ..Program::default()
         }
@@ -9641,6 +9648,7 @@ mod tests {
                 }))],
                 examples: Vec::new(),
                 constants: Vec::new(),
+                ..una_core::Module::default()
             }],
             ..Program::default()
         }
@@ -9801,6 +9809,7 @@ mod tests {
                 }))],
                 examples: Vec::new(),
                 constants: Vec::new(),
+                ..una_core::Module::default()
             }],
             ..Program::default()
         };
@@ -9911,6 +9920,7 @@ mod tests {
                 }],
                 examples: Vec::new(),
                 constants: Vec::new(),
+                ..una_core::Module::default()
             }],
             ..Program::default()
         };
@@ -9943,6 +9953,7 @@ mod tests {
                 }],
                 examples: Vec::new(),
                 constants: Vec::new(),
+                ..una_core::Module::default()
             }],
             ..Program::default()
         };
@@ -10031,12 +10042,14 @@ mod tests {
                     decls: vec![files(vec![nonempty])],
                     examples: Vec::new(),
                     constants: Vec::new(),
+                    ..una_core::Module::default()
                 },
                 una_core::Module {
                     path: "bbb".to_owned(),
                     decls: vec![files(Vec::new())],
                     examples: Vec::new(),
                     constants: Vec::new(),
+                    ..una_core::Module::default()
                 },
             ],
             library: Vec::new(),

@@ -79,6 +79,8 @@ With `--json`, `una check` and `una fmt --check` print their diagnostics as one 
 
 `source` is the declaring clause for a return obligation, and the site otherwise. `hypotheses` are the refinements of record fields that the query assumes, then the path context at the site, or at the function's entry for a return obligation, printed in the surface syntax. `domain` is `semantic` for every obligation of v0.1 (ADR 0033).
 
+(ADR 0105 rule 6, #2632.) `declaration` is the qualified name of the enclosing declaration, as `events.seating.availability`. For an obligation of a test it is the module path, the keyword of the test declaration in the module's edition and the test's name quoted as a text literal: `events.seating.example "an event without seats is sold out"` in editions `0.1` and `0.2`, `discount.test "30 percent off a lamp"` from edition `0.3`, where the declaration is written `test`. The module's edition is its package's (ADR 0122 rule 49). The value keeps its meaning, the declaration that holds the obligation, and the schema stays `una.obligations/1`. Until #2632, editions `0.3` to `0.5` printed `example` there, and the ids of their tests' obligations, which hash the declaration (`spec/12 §8`), changed with it; the ids of editions `0.1` and `0.2` did not.
+
 ## 3. Repair candidates
 
 For U5001 and U5002 the compiler proposes, when applicable, in this order:

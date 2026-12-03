@@ -568,6 +568,13 @@ fn elaborate_module(
             .get(module)
             .map(|m| m.path.clone())
             .unwrap_or_default(),
+        // ADR 0105: the keyword of the test declaration in the module's own edition (ADR 0122
+        // rule 49), which names its tests' obligations.
+        test_keyword: if env.edition_of(module) >= una_project::Edition::V0_3 {
+            una_core::TestKeyword::Test
+        } else {
+            una_core::TestKeyword::Example
+        },
         ..CoreModule::default()
     };
     let Some(m) = env.modules.get(module) else {
