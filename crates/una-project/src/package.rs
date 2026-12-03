@@ -27,21 +27,29 @@ pub enum LoadError {
     },
 }
 
+/// The message for people, a usage error printed as text: the path and the reason may hold text
+/// from outside the toolchain, such as a directory's name or a manifest's key that the reason
+/// of a manifest with errors quotes, so every control and format character in them is written
+/// as `\u{…}` (`una_diag::text::escaped`, #2603).
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let shown = |path: &Path| una_diag::text::escaped(&path.display().to_string()).into_owned();
         match self {
-            LoadError::Missing(path) => write!(f, "path `{}` does not exist", path.display()),
+            LoadError::Missing(path) => write!(f, "path `{}` does not exist", shown(path)),
             LoadError::NotAPackage(path) => write!(
                 f,
                 "directory `{}` is not a package: it has no `ita.una` or `una.toml`",
-                path.display()
+                shown(path)
             ),
             LoadError::NoSourceDirectory(path) => {
-                write!(f, "package `{}` has no `src/` directory", path.display())
+                write!(f, "package `{}` has no `src/` directory", shown(path))
             }
-            LoadError::Unreadable { path, reason } => {
-                write!(f, "cannot read `{}`: {reason}", path.display())
-            }
+            LoadError::Unreadable { path, reason } => write!(
+                f,
+                "cannot read `{}`: {}",
+                shown(path),
+                una_diag::text::escaped(reason)
+            ),
         }
     }
 }

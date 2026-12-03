@@ -1,5 +1,8 @@
 //! Text from outside the toolchain, quoted in a message so that it can neither disguise nor
-//! flood a diagnostic (#2156): a registry's documents, an editor's bytes.
+//! flood a diagnostic (#2156): a registry's documents, an editor's bytes, a manifest's keys
+//! and values (#2603).
+
+use std::borrow::Cow;
 
 /// Whether `c` is invisible or changes how text around it reads: a control character, a format
 /// character (Unicode category Cf: the direction marks and isolates, zero-width characters,
@@ -51,6 +54,53 @@ pub fn quoted(text: &str, max: usize) -> String {
     out
 }
 
+/// `text` with every [`hidden`] character written as `\u{…}`, and nothing cut: what a
+/// rendering for people prints of text that the toolchain did not write, such as a diagnostic
+/// message that names a manifest's key (#2603), so that the text can neither move the cursor,
+/// set a title or a color, nor reorder what a terminal shows. Borrowed when nothing is hidden.
+/// O(n).
+pub fn escaped(text: &str) -> Cow<'_, str> {
+    if text.chars().any(hidden) {
+        Cow::Owned(quoted(text, usize::MAX))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// `text` with every [`hidden`] character but the line feed written as `\u{…}`, and nothing
+/// cut: a text of several lines that a command prints for people, such as `una report` or the
+/// lines of `una ita tree`, whose values come from the package's files (#2603). Borrowed when
+/// nothing is hidden. O(n).
+pub fn escaped_lines(text: &str) -> Cow<'_, str> {
+    if text.chars().any(|c| c != '\n' && hidden(c)) {
+        Cow::Owned(
+            text.split('\n')
+                .map(|line| quoted(line, usize::MAX))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// `text` for an excerpt of a file: every [`hidden`] character that is not whitespace replaced
+/// by U+FFFD, one character for one, so that every line and character offset into the text is
+/// kept (#2603). Whitespace stays: the excerpt splits lines at it and shows the rest as spaces.
+/// Borrowed when nothing is replaced. O(n).
+pub fn excerpt(text: &str) -> Cow<'_, str> {
+    let replaced = |c: char| hidden(c) && !c.is_whitespace();
+    if text.chars().any(replaced) {
+        Cow::Owned(
+            text.chars()
+                .map(|c| if replaced(c) { '\u{fffd}' } else { c })
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,5 +114,34 @@ mod tests {
         assert_eq!(quoted("abcdef", 3), "abc...");
         assert_eq!(quoted("abc", 3), "abc");
         assert_eq!(quoted("\u{e9}t\u{e9}", 64), "\u{e9}t\u{e9}");
+    }
+
+    #[test]
+    fn escaped_text_is_never_cut_and_plain_text_is_borrowed() {
+        let long = "k".repeat(1000);
+        assert!(matches!(escaped(&long), Cow::Borrowed(_)));
+        assert_eq!(
+            escaped("\u{1b}]0;T\u{7}\n\u{9b}\u{202e}"),
+            "\\u{1b}]0;T\\u{7}\\u{a}\\u{9b}\\u{202e}"
+        );
+        assert_eq!(escaped(&format!("{long}\u{0}")), format!("{long}\\u{{0}}"));
+    }
+
+    #[test]
+    fn escaped_lines_keep_their_line_feeds_only() {
+        assert_eq!(
+            escaped_lines("a\u{1b}[2J\nb\u{202e}\r\n\n"),
+            "a\\u{1b}[2J\nb\\u{202e}\\u{d}\n\n"
+        );
+        assert!(matches!(escaped_lines("a\nb\n"), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn an_excerpt_keeps_whitespace_and_every_offset() {
+        let text = "a\u{1b}[2J\tb\r\n\u{0}\u{202e}c\u{7}\n";
+        let out = excerpt(text);
+        assert_eq!(out, "a\u{fffd}[2J\tb\r\n\u{fffd}\u{fffd}c\u{fffd}\n");
+        assert_eq!(out.chars().count(), text.chars().count());
+        assert!(matches!(excerpt("a\tb\n"), Cow::Borrowed(_)));
     }
 }

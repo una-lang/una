@@ -187,3 +187,87 @@ fn a_limit_is_a_note_of_the_plain_text() {
         "{rendered}"
     );
 }
+
+/// The hidden characters of #2603: an OSC title, BEL, a CSI, NUL, the C1 CSI, a right-to-left
+/// override, the C1 next line, a carriage return and a line feed.
+const HIDDEN: &str = "\u{1b}]0;T\u{7}\u{1b}[2J\u{0}\u{9b}\u{202e}\u{85}\r\n";
+const HIDDEN_ESCAPED: &str = r"\u{1b}]0;T\u{7}\u{1b}[2J\u{0}\u{9b}\u{202e}\u{85}\u{d}\u{a}";
+
+/// The characters of `rendered` that a terminal acts on, but the line feed.
+fn raw(rendered: &str) -> Vec<char> {
+    rendered
+        .chars()
+        .filter(|&c| c != '\n' && una_diag::text::hidden(c))
+        .collect()
+}
+
+/// A refutation whose every text holds [`HIDDEN`]: message, related message, repair, goal,
+/// binding, file name and source.
+fn hostile() -> (Diagnostic, BTreeMap<String, String>) {
+    let file = format!("src/a{HIDDEN}.una");
+    let mut diagnostic = refuted();
+    diagnostic.message = format!("unknown key `{HIDDEN}` in [package]");
+    diagnostic.primary.file.clone_from(&file);
+    diagnostic.related[0].location.file.clone_from(&file);
+    diagnostic.related[0].message = format!("ensures {HIDDEN}");
+    diagnostic.repairs[0].description = format!("write {HIDDEN}");
+    if let Some(obligation) = &mut diagnostic.obligation {
+        obligation.goal = format!("goal {HIDDEN}");
+    }
+    if let Some(counterexample) = &mut diagnostic.counterexample {
+        counterexample.bindings[0].name = format!("name{HIDDEN}");
+        counterexample.bindings[0].value = json!(format!("value{HIDDEN}"));
+    }
+    let source = SOURCE.replace("remaining < 0", "remaining < \u{1b}\u{202e}\u{7}0");
+    (diagnostic, BTreeMap::from([(file, source)]))
+}
+
+/// #2603: no text of a diagnostic reaches the terminal raw, with excerpts or without; each is
+/// escaped, the excerpt shows U+FFFD and keeps its offsets, and the JSON form stays exact.
+#[test]
+fn text_from_outside_the_toolchain_is_never_rendered_raw() {
+    let (diagnostic, sources) = hostile();
+    for (sources, color) in [(&sources, false), (&BTreeMap::new(), false)] {
+        let rendered = render_human(std::slice::from_ref(&diagnostic), sources, color);
+        assert_eq!(raw(&rendered), [], "{rendered}");
+        for part in [
+            format!("unknown key `{HIDDEN_ESCAPED}` in [package]"),
+            format!("ensures {HIDDEN_ESCAPED}"),
+            format!("write {HIDDEN_ESCAPED}"),
+            format!("goal {HIDDEN_ESCAPED}"),
+            format!("name{HIDDEN_ESCAPED} = value{HIDDEN_ESCAPED}"),
+            format!("src/a{HIDDEN_ESCAPED}.una"),
+        ] {
+            assert!(rendered.contains(&part), "{part} not in {rendered}");
+        }
+    }
+    let excerpt = render_human(std::slice::from_ref(&diagnostic), &sources, false);
+    assert!(
+        excerpt.contains("remaining < \u{fffd}\u{fffd}\u{fffd}0"),
+        "{excerpt}"
+    );
+    // With colors, the only escapes are ariadne's own color sequences.
+    let colored = render_human(std::slice::from_ref(&diagnostic), &sources, true);
+    assert!(!colored.contains("\u{1b}]") && !colored.contains("\u{1b}[2J"));
+    assert!(!colored.contains(['\u{7}', '\u{0}', '\u{9b}', '\u{202e}', '\u{85}', '\r']));
+    let document = serde_json::to_value(&diagnostic).unwrap();
+    assert_eq!(
+        document["message"],
+        json!(format!("unknown key `{HIDDEN}` in [package]"))
+    );
+}
+
+/// Two file names that escape alike never share an excerpt: the diagnostic is rendered plain.
+#[test]
+fn file_names_that_escape_alike_are_rendered_plain() {
+    let mut diagnostic = refuted();
+    diagnostic.primary.file = "src/a\u{1b}.una".to_owned();
+    diagnostic.related[0].location.file = r"src/a\u{1b}.una".to_owned();
+    let sources = BTreeMap::from([
+        ("src/a\u{1b}.una".to_owned(), SOURCE.to_owned()),
+        (r"src/a\u{1b}.una".to_owned(), SOURCE.to_owned()),
+    ]);
+    let rendered = render_human(&[diagnostic], &sources, false);
+    assert!(rendered.contains(r"  at src/a\u{1b}.una:7:3"), "{rendered}");
+    assert_eq!(raw(&rendered), [], "{rendered}");
+}
