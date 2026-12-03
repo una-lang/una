@@ -294,11 +294,11 @@ fn index(
     }
 }
 
-// The fixtures set Unix modes (#2536).
-#[cfg(all(test, unix))]
+// Tests may unwrap freely (compiler/conventions.md §1); the fixtures set Unix modes (#2536).
+#[allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
+#[cfg(unix)]
+#[cfg(test)]
 mod tests {
-    // Tests may unwrap freely (compiler/conventions.md §1).
-    #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
@@ -373,9 +373,9 @@ mod tests {
         for at in [dir.to_path_buf(), dir.join("src")] {
             std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        crate::package::tests::manifest_at(&dir.join(name), text);
+        crate::package::manifest_at(&dir.join(name), text);
         let app = dir.join("src/app.una");
-        crate::package::tests::manifest_at(&app, "module app\n\npub four() -> Int = 4\n");
+        crate::package::manifest_at(&app, "module app\n\npub four() -> Int = 4\n");
         app
     }
 
@@ -384,7 +384,7 @@ mod tests {
     /// too, and the loose file alone in the default edition, as `una check` does.
     #[test]
     fn the_editor_and_una_check_agree_on_a_package_and_a_loose_file() {
-        let dir = crate::package::tests::owner_only_fixture("lsp-root-valid");
+        let dir = crate::package::owner_only_fixture("lsp-root-valid");
         let ita = dir.join("ita");
         let app = package_at(&ita, "ita.una", "ita pkg\n  version 0.1.0\n  edition 0.5\n");
         agree(&app, Some(&ita), Ok(Edition::V0_5));
@@ -397,7 +397,7 @@ mod tests {
         agree(&app, Some(&toml), Ok(Edition::V0_3));
         let loose = dir.join("loose/x.una");
         std::fs::create_dir_all(loose.parent().unwrap()).unwrap();
-        crate::package::tests::manifest_at(&loose, "module x\n\npub four() -> Int = 4\n");
+        crate::package::manifest_at(&loose, "module x\n\npub four() -> Int = 4\n");
         agree(&loose, None, Ok(Edition::V0_1));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -410,7 +410,7 @@ mod tests {
     #[test]
     fn the_editor_takes_no_manifest_from_a_directory_others_can_write() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::package::tests::owner_only_fixture("lsp-root-shared");
+        let dir = crate::package::owner_only_fixture("lsp-root-shared");
         for mode in [0o777, 0o1777, 0o775, 0o2775, 0o757] {
             let shared = dir.join(format!("shared-{mode:o}"));
             let app = package_at(
@@ -419,7 +419,7 @@ mod tests {
                 "ita planted\n  version 0.1.0\n  edition 0.5\n",
             );
             let beside = shared.join("x.una");
-            crate::package::tests::manifest_at(&beside, "module x\n\npub four() -> Int = 4\n");
+            crate::package::manifest_at(&beside, "module x\n\npub four() -> Int = 4\n");
             std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(mode)).unwrap();
             agree(&app, None, Ok(Edition::V0_1));
             agree(&beside, None, Ok(Edition::V0_1));
@@ -450,7 +450,7 @@ mod tests {
     /// editor checks nothing below it either, rather than the package in the default edition.
     #[test]
     fn the_editor_and_una_check_refuse_a_broken_manifest_alike() {
-        let dir = crate::package::tests::owner_only_fixture("lsp-root-broken");
+        let dir = crate::package::owner_only_fixture("lsp-root-broken");
         let ita = dir.join("ita");
         let app = package_at(&ita, "ita.una", "ita pkg\n  version 0.1.0\n");
         agree(&app, None, Err("the head has no `edition` line (U7008)"));
@@ -458,7 +458,7 @@ mod tests {
         let app = package_at(&toml, "una.toml", "[package\n");
         agree(&app, None, Err("(U7002)"));
         // A broken manifest is never skipped for a valid one further up.
-        crate::package::tests::manifest_at(
+        crate::package::manifest_at(
             &dir.join("ita.una"),
             "ita outer\n  version 0.1.0\n  edition 0.5\n",
         );

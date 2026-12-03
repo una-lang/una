@@ -627,7 +627,9 @@ fn hover_on_a_module_constant_shows_its_type_and_value_and_goes_to_it() {
     // declared type and its value, and the definition is its declaration.
     let text =
         "module app\n\npub const max_items: Int = 10 * 100\n\npub limit() -> Int = max_items\n";
-    let dir = package_in("constant-hover", "0.5", text);
+    // Edition 0.5 is declared by `ita.una`: a `una.toml` naming it is a manifest with errors
+    // (U7002), below which the editor, as `una check`, checks nothing (#2535, #2536).
+    let dir = ita_package("constant-hover", "0.5", &[("app.una", text)]);
     let file = dir.join("src/app.una");
     let mut session = Session::start(None);
     session.open(&file, text);

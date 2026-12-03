@@ -1647,8 +1647,12 @@ fn trust_dependency(
     Vec::new()
 }
 
+/// The fixtures of these tests that the language server's tests share (#2536).
+#[cfg(all(test, unix))]
+pub(crate) use tests::{manifest_at, owner_only_fixture};
+
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
     use super::*;
