@@ -116,7 +116,9 @@ ignored_count=$(echo "$summary" | sed -n 's/.* \([0-9]*\) ignored.*/\1/p')
 # table's vectors runs under both; the timing runs in the ordinary tests only. The timing wheel
 # the table arms is not counted in una-rt: the steps of its `arm` and `cancel` are counted in
 # the unit tests of una-http, which neither Miri nor AddressSanitizer runs (below).
-# And one constant: the
+# And two tests of EL-2a (#2462, #2575), one mention each, skip only their check that the
+# clock's `Int` is tagged: the clock reads the wall clock, which Miri's isolation refuses; the
+# check runs in the ordinary tests. And one constant: the
 # debug quarantine of freed slots is 64 rather than 65,536, so that the test of slot reuse runs
 # under Miri and Miri checks the reuse.
 # Since #1065 the three reductions in the tests of tasks.rs (the staged block, the start depths
@@ -126,7 +128,7 @@ ignored_count=$(echo "$summary" | sed -n 's/.* \([0-9]*\) ignored.*/\1/p')
 # Miri does not run: una-http forbids `unsafe` through the workspace lints, so Miri would check
 # only the standard library and the dependencies beneath it there (#1432).
 reduced=$(grep -rn 'miri' crates/una-rt | grep -vc 'cfg_attr(miri, ignore')
-[ "$reduced" = 26 ] || fail "una-rt mentions miri $reduced times outside its ignore attributes, and this script states 26"
+[ "$reduced" = 28 ] || fail "una-rt mentions miri $reduced times outside its ignore attributes, and this script states 28"
 
 asan=$(rustc +"$channel" --print sysroot)/lib/rustlib/$host/lib/librustc-nightly_rt.asan.dylib
 [ -f "$asan" ] || fail "the checking toolchain has no AddressSanitizer runtime at $asan"
