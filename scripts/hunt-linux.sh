@@ -21,9 +21,11 @@
 # gate itself writes into a fresh named volume, a native Linux file system in the Docker VM, and
 # the evidence is copied to OUT once it ends, passed or failed (#2576): Landlock does not confine
 # runs reliably on a directory the host shares into the VM (Docker Desktop's `fakeowner` mount,
-# where it denied every run the reads and writes of its own directory), and the runs' own
-# directories lie under the gate's output. The gate checks that a confined run can use its own
-# directory before any run (`sandbox.own_dir_problem`). The evidence is checked afterwards for
+# where it denied every run the reads and writes of its own directory and the execution of a
+# tool kept there), and the runs' own directories lie under the gate's output. For the same
+# reason the re-check is copied into the target volume beside `una`, and every tool a run
+# executes lies in a volume. The gate checks that a confined run can use its own directory and
+# read its tools before any run (`sandbox.own_dir_problem`). The evidence is checked afterwards for
 # this checkout's path and the caller's home, which fail the gate: no personal path is published
 # with it.
 # Docker is reached through the caller's environment (DOCKER_CONTEXT=desktop-linux on a Mac).
@@ -128,7 +130,11 @@ docker run --rm --platform "linux/$arch" \
         root=/work
         . scripts/lean-env.sh
         (cd formal && lake build una-core-check)
-        [ -x formal/.lake/build/bin/una-core-check ]' \
+        [ -x formal/.lake/build/bin/una-core-check ]
+        # The re-check, beside the release una in the target volume (#2576).
+        mkdir -p target/hunt
+        cp formal/.lake/build/bin/una-core-check target/hunt/una-core-check.new
+        mv -f target/hunt/una-core-check.new target/hunt/una-core-check' \
     || fail "the build of the release una or of the re-check"
 
 echo "== making the gate's output volume $outvol"
@@ -161,7 +167,7 @@ docker run --rm --platform "linux/$arch" \
         UNA_HUNT_SANDBOX=container UNA_HUNT_READ=/opt/z3:/opt/lean \
         python3 -B -E -s -m hunt gate \
         --una /work/target/release/una --out /out --tip "$tip" \
-        --core-check /work/formal/.lake/build/bin/una-core-check --z3 /opt/z3/bin/z3 \
+        --core-check /work/target/hunt/una-core-check --z3 /opt/z3/bin/z3 \
     || status=$?
 # The evidence, passed or failed, from the volume to OUT, links kept as links.
 docker run --rm --platform "linux/$arch" --network none --read-only --cap-drop ALL \

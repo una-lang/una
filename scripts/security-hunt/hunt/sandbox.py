@@ -307,7 +307,8 @@ def remove_dir(path, root):
 
 
 # What `own_dir_problem` runs under Landlock: it reads the file the gate put in the run's own
-# directory, writes one there, and lists the directory, as every run of the gate does.
+# directory, writes one there, and lists the directory, as every run of the gate does, then reads
+# the first byte of each tool named after the directory, whose directories every run may read.
 OWN_DIR_PROBE = (
     "import os, sys\n"
     "own = sys.argv[1]\n"
@@ -316,6 +317,9 @@ OWN_DIR_PROBE = (
     "with open(os.path.join(own, 'made'), 'w', encoding='utf-8') as f:\n"
     "    f.write('made')\n"
     "assert sorted(os.listdir(own)) == ['given', 'made'], 'the listing is wrong'\n"
+    "for tool in sys.argv[2:]:\n"
+    "    with open(tool, 'rb') as f:\n"
+    "        assert len(f.read(1)) == 1, tool + ' is empty'\n"
 )
 
 
@@ -343,14 +347,15 @@ def fs_type(path, mountinfo="/proc/self/mountinfo"):
     return kind
 
 
-def own_dir_problem(root, probe=OWN_DIR_PROBE):
+def own_dir_problem(root, tools=(), probe=OWN_DIR_PROBE):
     """On Linux, why a run confined by Landlock cannot use a directory of its own under `root`,
-    or None when it can (#2576): `probe` runs confined as every run is, in a fresh directory
-    under `root`, and must read the file put there, write one and list the directory. Landlock
-    does not hold its rules on every file system (it denied every run its own directory on the
-    directory Docker Desktop shares from the host, a `fakeowner` mount), and every run of the
-    gate would then fail; the gate stops before its first run instead. None off Linux, where
-    `sandbox-exec` confines no read."""
+    or the tools it runs, or None when it can (#2576): `probe` runs confined as every run is, in
+    a fresh directory under `root`, with the directories of `tools` readable, and must read the
+    file put there, write one, list the directory and read each of `tools`. Landlock does not
+    hold its rules on every file system (on the directory Docker Desktop shares from the host, a
+    `fakeowner` mount, it denied every run its own directory and the execution of a tool kept
+    there), and every run of the gate would then fail; the gate stops before its first run
+    instead. None off Linux, where `sandbox-exec` confines no read."""
     if backend() != "landlock":
         return None
     own = fresh_dir(root, "own-dir-")
@@ -358,8 +363,12 @@ def own_dir_problem(root, probe=OWN_DIR_PROBE):
         with open(os.path.join(own, "given"), "w", encoding="utf-8") as f:
             f.write("given")
         ident = identity(own)
+        tools = [os.path.realpath(t) for t in tools if t]
         cmd = [sys.executable, "-I", "-S", LANDLOCK, "--write", own, "--identity",
-               f"{ident[0]}:{ident[1]}", "--", sys.executable, "-I", "-S", "-c", probe, own]
+               f"{ident[0]}:{ident[1]}"]
+        for tool in dict.fromkeys(os.path.dirname(t) for t in tools):
+            cmd += ["--read", tool]
+        cmd += ["--", sys.executable, "-I", "-S", "-c", probe, own, *tools]
         try:
             p = subprocess.run(cmd, cwd=own, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
                                stdin=subprocess.DEVNULL, capture_output=True, text=True,
@@ -371,8 +380,10 @@ def own_dir_problem(root, probe=OWN_DIR_PROBE):
     if p.returncode == 0:
         return None
     lines = (p.stderr.strip() or p.stdout.strip() or f"exit {p.returncode}").splitlines()
+    systems = ", ".join(f"{t} on {fs_type(t)}" for t in tools)
     return (f"a run confined by Landlock cannot use its own directory under {root}, on a "
-            f"{fs_type(root)} file system: {lines[-1][:300]}")
+            f"{fs_type(root)} file system, or its tools ({systems or 'none'}): "
+            f"{lines[-1][:300]}")
 
 
 _VERIFIED = []

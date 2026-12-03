@@ -2152,6 +2152,24 @@ class Sandbox(unittest.TestCase):
             self.assertIn(f"cannot use its own directory under {base}", problem)
             self.assertIn("denied here", problem)
             self.assertEqual(os.listdir(base), [])
+            # A tool the run may read passes; one outside every readable directory fails.
+            tools = os.path.join(base, "..", os.path.basename(base) + "-tools")
+            os.makedirs(tools)
+            try:
+                tool = os.path.join(tools, "tool")
+                with open(tool, "w", encoding="utf-8") as f:
+                    f.write("#!/bin/sh\n")
+                self.assertIsNone(sandbox.own_dir_problem(base, (tool,)))
+                probe = sandbox.OWN_DIR_PROBE + "open(sys.argv[2] + '-hidden', 'rb')\n"
+                with open(tool + "-hidden", "w", encoding="utf-8") as f:
+                    f.write("x")
+                os.chmod(tool + "-hidden", 0)
+                problem = sandbox.own_dir_problem(base, (tool,), probe=probe)
+                self.assertIn(f"{os.path.realpath(tool)} on ", problem)
+            finally:
+                import shutil
+                shutil.rmtree(tools)
+            self.assertEqual(os.listdir(base), [])
 
     @unittest.skipUnless(sys.platform.startswith("linux")
                          and landlock.MIN_ABI <= landlock.abi() <= landlock.KNOWN_ABI,

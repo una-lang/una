@@ -123,7 +123,7 @@ def run(una, out_dir, seed=SEED, count=COUNT, z3=None):
     key_home = sandbox.make_proof_key()
     atexit.register(sandbox.drop_proof_key, key_home)
     root = drivers.campaign_root(out_dir)
-    problem = sandbox.own_dir_problem(root)
+    problem = sandbox.own_dir_problem(root, (una, z3))
     if problem:
         raise sandbox.SandboxUnavailable(problem)
     native.RUN_ENV.clear()
