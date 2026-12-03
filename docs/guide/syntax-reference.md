@@ -2457,6 +2457,6 @@ These are planned or deliberately absent. Using a reserved word gives U0103 (§1
 | Quantified laws and property tests | deferred: verification tiers 2 and 3 ([spec/12](../spec/12-verification.md), the maintainers' backlog) |
 | Semantic diff | deferred; in no release yet ([availability](availability.md)) |
 | Cost contracts | a later release, not yet scheduled (the maintainers' backlog) |
-| External state semantics (idempotency, delivery, `observe`), durable effect journal | not in 0.5.3, and no edition plans them yet (ADR 0139, rule 6); `observe` is only a reserved word |
-| Services, data access, infrastructure generation | not in 0.5.3, and no edition plans them yet; edition `0.4` (preview) has HTTP servers only ([spec/31](../spec/31-http-servers.md)) |
+| External state semantics (idempotency, delivery, `observe`), durable effect journal | not in 0.5.4, and no edition plans them yet (ADR 0139, rule 6); `observe` is only a reserved word |
+| Services, data access, infrastructure generation | not in 0.5.4, and no edition plans them yet; edition `0.4` (preview) has HTTP servers only ([spec/31](../spec/31-http-servers.md)) |
 | Exceptions, null, inheritance, operator overloading, macros, implicit conversions, global mutable state, ambient authority | never |
