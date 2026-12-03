@@ -2198,8 +2198,91 @@ fn noted_versions() -> Vec<String> {
             version.unwrap().to_owned()
         })
         .collect();
-    versions.sort();
+    versions.sort_by_key(|version| version_key(version));
     versions
+}
+
+/// The numbers of a version `X.Y.Z`, to order versions as numbers: `0.5.10` after `0.5.9`.
+fn version_key(version: &str) -> Vec<u64> {
+    version
+        .split('.')
+        .map(|part| {
+            let number = part.parse();
+            assert!(
+                number.is_ok(),
+                "{RELEASE_NOTES}/{version}.md: not a version X.Y.Z"
+            );
+            number.unwrap()
+        })
+        .collect()
+}
+
+/// The version with notes just before `version`, the release a "Before" block shows.
+fn previous_version(version: &str) -> Option<String> {
+    let versions = noted_versions();
+    let at = versions.iter().position(|have| have == version)?;
+    at.checked_sub(1).map(|before| versions[before].clone())
+}
+
+/// What is wrong with the line of `text` after its title, which is `Summary: ` and one
+/// sentence of at most [`SUMMARY_WORDS`] words saying what the release brings (#2612): no
+/// other sentence, and no issue number, since the website's list of releases shows it alone.
+/// `None` when the line is right.
+fn summary_problem(text: &str) -> Option<String> {
+    let mut lines = text.lines().skip(1);
+    if lines.next() != Some("") {
+        return Some("the title is followed by a blank line".to_owned());
+    }
+    let line = lines.next().unwrap_or("");
+    let Some(sentence) = line.strip_prefix("Summary: ") else {
+        return Some(format!(
+            "the line after the title is `Summary: <one sentence>`, not `{line}`"
+        ));
+    };
+    if lines.next() != Some("") {
+        return Some("the summary is one line, followed by a blank line".to_owned());
+    }
+    let words = sentence.split_whitespace().count();
+    if words > SUMMARY_WORDS {
+        return Some(format!(
+            "the summary has {words} words, more than {SUMMARY_WORDS}"
+        ));
+    }
+    if !sentence.ends_with('.') {
+        return Some("the summary is one sentence that ends with a period".to_owned());
+    }
+    let body = &sentence[..sentence.len() - 1];
+    if [". ", "! ", "? "].iter().any(|end| body.contains(end)) || body.ends_with('.') {
+        return Some("the summary is one sentence".to_owned());
+    }
+    let mut chars = sentence.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '#' && chars.peek().is_some_and(char::is_ascii_digit) {
+            return Some("the summary names no issue number".to_owned());
+        }
+    }
+    None
+}
+
+/// The most words a release's summary has (#2612): about twenty, for the list of releases.
+const SUMMARY_WORDS: usize = 30;
+
+#[test]
+fn a_summary_is_one_short_sentence_after_the_title() {
+    let good = "# Una 9.9.9\n\nSummary: Fixes a gap in `for until` and proves the sign of a product.\n\nText.\n";
+    assert_eq!(summary_problem(good), None);
+    for bad in [
+        "# Una 9.9.9\nSummary: Fixes a gap.\n\n",
+        "# Una 9.9.9\n\nUna 9.9.9 fixes a gap.\n",
+        "# Una 9.9.9\n\nSummary: Fixes a gap. Adds a word.\n\n",
+        "# Una 9.9.9\n\nSummary: Fixes a gap\n\n",
+        "# Una 9.9.9\n\nSummary: Fixes a gap (#2460).\n\n",
+        "# Una 9.9.9\n\nSummary: Fixes a gap.\nAnd more.\n",
+    ] {
+        assert!(summary_problem(bad).is_some(), "{bad}");
+    }
+    let long = format!("# Una 9.9.9\n\nSummary: {}fixes.\n\n", "word ".repeat(30));
+    assert!(summary_problem(&long).is_some());
 }
 
 /// Checks the package whose files are `files`, written to `dir`: clean and canonical, or
@@ -2229,8 +2312,8 @@ fn check_notes_package(path: &str, dir: &Path, files: &[&Block]) {
 }
 
 /// Checks every block of the notes of `version`, and returns how many modules and packages
-/// were checked, how many outputs and file excerpts were compared, and how many outputs are
-/// pinned to another release and were not run.
+/// were checked, how many outputs and file excerpts were compared, how many outputs are
+/// pinned to another release and were not run, and how many "Now" blocks were run.
 ///
 /// The blocks are read in order. A `una` block is a whole module, of the edition its
 /// `-- edition` line names, and blocks after file paths form a package; each checks clean and
@@ -2245,8 +2328,15 @@ fn check_notes_package(path: &str, dir: &Path, files: &[&Block]) {
 /// command that exits with 0. A development build's last line of `--version` is left out.
 /// `release="X.Y.Z"` beside `una` is the marker of an output that only that release prints:
 /// it stands only in the notes of that release, is compared when `una` is that release, and
-/// is counted as not run otherwise. No other block, attribute or fence is accepted.
-fn check_release_notes(version: &str, base: usize) -> [usize; 3] {
+/// is counted as not run otherwise.
+///
+/// A change of what a program may write is shown by two consecutive `una` blocks (#2612),
+/// ```` ```una title="Before (P)" ```` with the code of the previous release `P`, then, with
+/// only blank lines between, ```` ```una title="Now (V)" ```` with the same module as this
+/// release `V` writes it. The "Before" block checks as any `una` block does, so code that this
+/// release refuses names its code in a `-- fails with` line; the "Now" block checks clean and
+/// canonical, and `una test` runs its tests. No other block, attribute or fence is accepted.
+fn check_release_notes(version: &str, base: usize) -> [usize; 4] {
     let path = format!("{RELEASE_NOTES}/{version}.md");
     let root = repository();
     let text = std::fs::read_to_string(root.join(&path)).unwrap();
@@ -2260,7 +2350,9 @@ fn check_release_notes(version: &str, base: usize) -> [usize; 3] {
         );
     }
     let all = blocks(&text);
-    let mut counted = [0; 3];
+    let mut counted = [0; 4];
+    // The line of a "Before" block that its "Now" block has not followed yet.
+    let mut before: Option<usize> = None;
     // The directory of the code that the next commands run in.
     let mut code: Option<PathBuf> = None;
     // The `una ARGS` lines of the last `sh` block that no `text` block has shown yet.
@@ -2274,6 +2366,10 @@ fn check_release_notes(version: &str, base: usize) -> [usize; 3] {
                 pending.is_empty(),
                 "{path}, line {at}: no output shown for `una {}`",
                 pending[0]
+            );
+            assert!(
+                before.is_none(),
+                "{path}, line {at}: a \"Before\" block is followed by its \"Now ({version})\" block"
             );
             let files: Vec<&Block> = all[index..]
                 .iter()
@@ -2316,11 +2412,53 @@ fn check_release_notes(version: &str, base: usize) -> [usize; 3] {
                 "{path}, line {at}: no output shown for `una {}`",
                 pending[0]
             );
-            assert!(attributes.is_empty(), "{path}, block at line {at}");
+            let titled = block.kind() == "una" && attributes.iter().all(|(key, _)| *key == "title");
+            assert!(
+                attributes.is_empty() || (titled && attributes.len() == 1),
+                "{path}, block at line {at}: only a `una` block takes an attribute, `title`"
+            );
+        }
+        let title = value("title");
+        if let Some(before) = before.take() {
+            assert_eq!(
+                title,
+                Some(format!("Now ({version})").as_str()),
+                "{path}, block at line {before}: a \"Before\" block is followed by its \"Now ({version})\" block"
+            );
+            let end = before + all[index - 2].body.lines().count() + 1;
+            assert!(
+                text.lines()
+                    .take(at - 1)
+                    .skip(end)
+                    .all(|line| line.trim().is_empty()),
+                "{path}, block at line {at}: only blank lines stand between a \"Before\" block and its \"Now\" block"
+            );
+            assert_eq!(
+                module_line(&all[index - 2].body),
+                module_line(&block.body),
+                "{path}, block at line {at}: a \"Now\" block shows the module of its \"Before\" block"
+            );
+        } else if let Some(title) = title {
+            let previous = previous_version(version);
+            assert!(
+                previous.is_some(),
+                "{path}, block at line {at}: the first notes show no \"Before\" block"
+            );
+            assert_eq!(
+                title,
+                format!("Before ({})", previous.unwrap()),
+                "{path}, block at line {at}: a title is \"Before (<previous version>)\", and its block is followed by one titled \"Now ({version})\""
+            );
+            before = Some(at);
         }
         match block.kind() {
             "una" => {
                 let (fails, edition) = directives(&block.body);
+                let now = title.is_some_and(|title| title.starts_with("Now ("));
+                assert!(
+                    !(now && fails.is_some()),
+                    "{path}, block at line {at}: a \"Now\" block checks clean with this release"
+                );
                 let dir = scratch(base + at);
                 let file = dir.join(module_file(&block.body));
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -2341,6 +2479,23 @@ fn check_release_notes(version: &str, base: usize) -> [usize; 3] {
                             String::from_utf8_lossy(&output.stdout)
                         );
                     }
+                }
+                if now {
+                    // The code of this release runs: its tests pass in the interpreter.
+                    let output = Command::new(pinned_una::una_with_runtime())
+                        .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+                        .env_remove("UNA_PROOF_KEY")
+                        .args(["--color", "never", "test", "."])
+                        .current_dir(&dir)
+                        .output()
+                        .unwrap();
+                    assert!(
+                        output.status.success(),
+                        "{path}, block at line {at}: `una test` fails on the \"Now\" block: {}{}",
+                        String::from_utf8_lossy(&output.stdout),
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    counted[3] += 1;
                 }
                 code = Some(dir);
                 counted[0] += 1;
@@ -2458,7 +2613,18 @@ fn check_release_notes(version: &str, base: usize) -> [usize; 3] {
         "{path}: no output shown for `una {}`",
         pending[0]
     );
+    assert!(
+        before.is_none(),
+        "{path}, block at line {}: a \"Before\" block is followed by its \"Now ({version})\" block",
+        before.unwrap_or(0)
+    );
     counted
+}
+
+/// The line of `body` that declares its module.
+fn module_line(body: &str) -> Option<&str> {
+    body.lines()
+        .find(|line| line.starts_with("module ") || line.starts_with("trusted module "))
 }
 
 #[test]
@@ -2479,7 +2645,8 @@ fn the_workspace_version_has_its_release_notes() {
 #[test]
 fn every_release_note_has_the_parts_of_the_format() {
     // #2134: the website renders the notes by this format (una#2133). The first line is the
-    // title, `# Una <version>`; the `##` headings are those of `NOTES_PARTS`, in their order;
+    // title, `# Una <version>`, and after a blank line the third is `Summary: <one sentence>`,
+    // which the website's list of releases shows (#2612, `summary_problem`); the `##` headings are those of `NOTES_PARTS`, in their order;
     // the last line links the full list in `CHANGELOG.md`, which has the release's section.
     let changelog = std::fs::read_to_string(repository().join("CHANGELOG.md")).unwrap();
     let versions = noted_versions();
@@ -2492,6 +2659,9 @@ fn every_release_note_has_the_parts_of_the_format() {
             Some(format!("# Una {version}").as_str()),
             "{path}: the first line"
         );
+        if let Some(problem) = summary_problem(&text) {
+            panic!("{path}: {problem}");
+        }
         // The headings outside the code blocks.
         let mut inside = false;
         let mut parts = Vec::new();
@@ -2524,7 +2694,7 @@ fn every_example_of_the_release_notes_is_checked() {
     // compared, and they show at least one.
     let current = workspace_version();
     for (index, version) in noted_versions().iter().enumerate() {
-        let [_, shown, pinned] = check_release_notes(version, 6_000_000 + index * 100_000);
+        let [_, shown, pinned, _] = check_release_notes(version, 6_000_000 + index * 100_000);
         if *version == current {
             assert!(
                 shown > 0 && pinned == 0,
