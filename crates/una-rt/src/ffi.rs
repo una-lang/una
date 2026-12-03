@@ -1155,7 +1155,11 @@ mod tests {
         tagged(super::una_rt_fixed(0, i64_type, five, five), "fixed");
         let (neg, packed) = una_core::DecimalOp::Neg.code();
         tagged(super::una_rt_decimal(neg, packed, five, 0, 1), "decimal");
-        tagged(super::una_rt_clock_now(), "clock_now");
+        // The clock reads the wall clock (`SystemTime::now`), an operation Miri's isolation
+        // refuses; its tag is checked in the ordinary tests only (#2575).
+        if !cfg!(miri) {
+            tagged(super::una_rt_clock_now(), "clock_now");
+        }
     }
 
     /// A lambda with no parameter, as `together` makes, returning a value that no other

@@ -1,0 +1,1 @@
+- **Miri runs the EL-2a entry-point tests again** (#2575, the red sanitize gate of v0.5.4). The two tests of #2462 that read the clock skip only that check under Miri, whose isolation refuses the wall clock; the ordinary tests still check it, and `scripts/sanitize.sh` counts the two new mentions.

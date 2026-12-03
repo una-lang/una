@@ -4979,8 +4979,12 @@ mod tests {
             &BigInt::from(i64::MAX - 1),
             "I64 saturating_add",
         );
-        let now = crate::host::clock_now();
-        assert_eq!(now & 1, 1, "clock_now is tagged");
+        // The clock reads the wall clock (`SystemTime::now`), an operation Miri's isolation
+        // refuses; its tag is checked in the ordinary tests only (#2575).
+        if !cfg!(miri) {
+            let now = crate::host::clock_now();
+            assert_eq!(now & 1, 1, "clock_now is tagged");
+        }
     }
 
     #[test]
