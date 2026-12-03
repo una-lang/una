@@ -38,7 +38,10 @@ fn package(name: &str, program: &str) -> PathBuf {
     std::fs::write(
         dir.join("ita.una"),
         format!(
-            "ita {name}\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry m\n  grants\n    console\n"
+            "ita {}\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry m\n  grants\n    console\n",
+            // A package name has no `-` (ADR 0122 rule 5): a manifest with errors is neither
+            // formatted nor checked in its edition (#2535).
+            name.replace('-', "_")
         ),
     )
     .unwrap();
