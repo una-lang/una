@@ -928,6 +928,10 @@ def run(una, out_dir, tip, core_check, z3):
     key_home = sandbox.make_proof_key()
     atexit.register(sandbox.drop_proof_key, key_home)
     root = drivers.campaign_root(out_dir)
+    # A run must be able to use its own directory on the output's file system (#2576).
+    problem = sandbox.own_dir_problem(root, (una, core_check, z3))
+    if problem:
+        raise sandbox.SandboxUnavailable(problem)
     # `una run` and `una build` do the full check: a conditioned operation's obligations need the
     # pinned solver (#813).
     native.RUN_ENV.clear()

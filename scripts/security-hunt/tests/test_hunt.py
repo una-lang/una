@@ -2117,6 +2117,60 @@ class Sandbox(unittest.TestCase):
             self.assertFalse(os.path.exists(outside))
             self.assertFalse(os.path.exists(os.path.join(sibling, "file")))
 
+    def test_fs_type_is_that_of_the_deepest_mount_holding_the_path(self):
+        # #2576: the gate names the file system on which Landlock denied a run its directory.
+        with tempfile.TemporaryDirectory() as base:
+            info = os.path.join(base, "mountinfo")
+            with open(info, "w", encoding="utf-8") as f:
+                f.write("1 0 0:1 / / ro,relatime - overlay overlay rw\n"
+                        "2 1 0:2 /Users/x/out /out rw,relatime - fakeowner /run/host_mark rw\n"
+                        "3 1 0:3 / /out/vol rw - ext4 /dev/vda1 rw\n"
+                        "4 1 0:4 / /a\\040b rw - tmpfs tmpfs rw\n")
+            self.assertEqual(sandbox.fs_type("/out/run-1", info), "fakeowner")
+            self.assertEqual(sandbox.fs_type("/out/vol/run-1", info), "ext4")
+            self.assertEqual(sandbox.fs_type("/outside", info), "overlay")
+            self.assertEqual(sandbox.fs_type("/a b/c", info), "tmpfs")
+            self.assertEqual(sandbox.fs_type("/x", os.path.join(base, "missing")), "unknown")
+
+    @unittest.skipIf(sys.platform.startswith("linux"), "the probe is Landlock's, on Linux")
+    def test_own_dir_probe_is_linux_only(self):
+        with tempfile.TemporaryDirectory() as base:
+            self.assertIsNone(sandbox.own_dir_problem(base))
+            self.assertEqual(os.listdir(base), [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux")
+                         and landlock.MIN_ABI <= landlock.abi() <= landlock.KNOWN_ABI,
+                         "Landlock at ABI 6 to 8 is Linux's")
+    def test_a_confined_run_uses_its_own_directory_or_the_gate_stops(self):
+        # #2576: on Docker Desktop's shared `fakeowner` directory Landlock denied every run the
+        # reads of its own directory; the probe passes on a native file system, and a probe that
+        # fails names the root and its file system, leaving no directory behind.
+        with tempfile.TemporaryDirectory() as base:
+            self.assertIsNone(sandbox.own_dir_problem(base))
+            self.assertEqual(os.listdir(base), [])
+            problem = sandbox.own_dir_problem(base, probe="raise SystemExit('denied here')")
+            self.assertIn(f"cannot use its own directory under {base}", problem)
+            self.assertIn("denied here", problem)
+            self.assertEqual(os.listdir(base), [])
+            # A tool the run may read passes; one outside every readable directory fails.
+            tools = os.path.join(base, "..", os.path.basename(base) + "-tools")
+            os.makedirs(tools)
+            try:
+                tool = os.path.join(tools, "tool")
+                with open(tool, "w", encoding="utf-8") as f:
+                    f.write("#!/bin/sh\n")
+                self.assertIsNone(sandbox.own_dir_problem(base, (tool,)))
+                probe = sandbox.OWN_DIR_PROBE + "open(sys.argv[2] + '-hidden', 'rb')\n"
+                with open(tool + "-hidden", "w", encoding="utf-8") as f:
+                    f.write("x")
+                os.chmod(tool + "-hidden", 0)
+                problem = sandbox.own_dir_problem(base, (tool,), probe=probe)
+                self.assertIn(f"{os.path.realpath(tool)} on ", problem)
+            finally:
+                import shutil
+                shutil.rmtree(tools)
+            self.assertEqual(os.listdir(base), [])
+
     @unittest.skipUnless(sys.platform.startswith("linux")
                          and landlock.MIN_ABI <= landlock.abi() <= landlock.KNOWN_ABI,
                          "Landlock at ABI 6 to 8 is Linux's")

@@ -18,9 +18,16 @@
 #    container's own conditions, before any run (`sandbox.container_problems`).
 #
 # OUT must be missing or empty; the gate writes its evidence there, summary.json included. The
-# container sees the host's paths of its mounts (`/proc/self/mountinfo`), so the evidence is
-# checked afterwards for this checkout's path and the caller's home, which fail the gate: no
-# personal path is published with it.
+# gate itself writes into a fresh named volume, a native Linux file system in the Docker VM, and
+# the evidence is copied to OUT once it ends, passed or failed (#2576): Landlock does not confine
+# runs reliably on a directory the host shares into the VM (Docker Desktop's `fakeowner` mount,
+# where it denied every run the reads and writes of its own directory and the execution of a
+# tool kept there), and the runs' own directories lie under the gate's output. For the same
+# reason the re-check is copied into the target volume beside `una`, and every tool a run
+# executes lies in a volume. The gate checks that a confined run can use its own directory and
+# read its tools before any run (`sandbox.own_dir_problem`). The evidence is checked afterwards for
+# this checkout's path and the caller's home, which fail the gate: no personal path is published
+# with it.
 # Docker is reached through the caller's environment (DOCKER_CONTEXT=desktop-linux on a Mac).
 #
 # Usage: scripts/hunt-linux.sh --linux-arm64|--linux OUT TIP
@@ -70,6 +77,8 @@ jobs=$(scripts/container-jobs.sh "$memory" "$cpus" "${CARGO_BUILD_JOBS:-}" | sed
 # their builds.
 checkout=$(printf '%s' "$root" | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-12)
 volume="una-local-ci-target-$checkout$suffix"
+# The gate's output while it runs (#2576), made fresh for this run and removed when it ends.
+outvol="una-hunt-out-$checkout$suffix-$$"
 
 # The image runs as an unprivileged user, uid 1000 (#1394); the volumes are handed to it first.
 scripts/container-volumes.sh "linux/$arch" "$image" "$volume:/work/target" \
@@ -121,10 +130,23 @@ docker run --rm --platform "linux/$arch" \
         root=/work
         . scripts/lean-env.sh
         (cd formal && lake build una-core-check)
-        [ -x formal/.lake/build/bin/una-core-check ]' \
+        [ -x formal/.lake/build/bin/una-core-check ]
+        # The re-check, beside the release una in the target volume (#2576).
+        mkdir -p target/hunt
+        cp formal/.lake/build/bin/una-core-check target/hunt/una-core-check.new
+        mv -f target/hunt/una-core-check.new target/hunt/una-core-check' \
     || fail "the build of the release una or of the re-check"
 
+echo "== making the gate's output volume $outvol"
+trap 'docker volume rm -f "$outvol" >/dev/null 2>&1 || true' EXIT
+docker volume create "$outvol" >/dev/null || fail "the gate's output volume $outvol"
+# Its root is made for the gate's user, as the bind mount of OUT was; nothing else is in it.
+docker run --rm --platform "linux/$arch" --network none --user 0:0 \
+    --volume "$outvol:/out" --entrypoint /bin/sh "$image" \
+    -c 'chown "$1" /out && chmod 0700 /out' sh "$(id -u):$(id -g)" \
+    || fail "handing the gate's output volume to user $(id -u)"
 echo "== running the hunt gate in $image, hardened (no network, read-only, user $(id -u))"
+status=0
 docker run --rm --platform "linux/$arch" \
     --init \
     --network none \
@@ -139,14 +161,20 @@ docker run --rm --platform "linux/$arch" \
     --volume "$volume:/work/target:ro" \
     --volume "una-local-ci-z3$suffix:/opt/z3:ro" \
     --volume "una-local-ci-lean$suffix:/opt/lean:ro" \
-    --volume "$out:/out" \
+    --volume "$outvol:/out" \
     --workdir /work/scripts/security-hunt \
     "$image" timeout -k 30 "$TIMEOUT" env -i PATH=/usr/bin:/bin HOME=/tmp LANG=C.UTF-8 \
         UNA_HUNT_SANDBOX=container UNA_HUNT_READ=/opt/z3:/opt/lean \
         python3 -B -E -s -m hunt gate \
         --una /work/target/release/una --out /out --tip "$tip" \
-        --core-check /work/formal/.lake/build/bin/una-core-check --z3 /opt/z3/bin/z3 \
-    || fail "the gate failed; its output is above, and its evidence is in $out"
+        --core-check /work/target/hunt/una-core-check --z3 /opt/z3/bin/z3 \
+    || status=$?
+# The evidence, passed or failed, from the volume to OUT, links kept as links.
+docker run --rm --platform "linux/$arch" --network none --read-only --cap-drop ALL \
+    --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
+    --volume "$outvol:/from:ro" --volume "$out:/out" --entrypoint /bin/cp "$image" \
+    -a /from/. /out/ || fail "copying the gate's evidence from $outvol to $out"
+[ "$status" -eq 0 ] || fail "the gate failed; its output is above, and its evidence is in $out"
 for path in "$root" "$HOME"; do
     status=0
     grep -rqF -- "$path" "$out" || status=$?
