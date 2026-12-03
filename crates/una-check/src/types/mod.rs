@@ -976,6 +976,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             true,
         );
         findings.refused_constants = refused;
+        constants::settle_divisors(&env, &mut findings, &mut report);
         // #2316: the declarations the caps reject are left out of elaboration.
         findings.oversized = constants::substitution_budget(
             &env,
@@ -1338,6 +1339,9 @@ pub(crate) struct Findings {
     pub(crate) oversized: std::collections::BTreeSet<Span>,
     /// Pending obligations: kind, primary span and the span of the declared type.
     pub(crate) obligations: Vec<(ObligationKind, Span, Option<Span>)>,
+    /// The divisions by a module constant of an integer type, settled once the constants are
+    /// evaluated (#2581).
+    pub(crate) constant_divisors: Vec<constants::ConstantDivisor>,
     /// The `Int` literals of a `systems` package outside the tagged range, each an `overflow`
     /// site (ADR 0109 rule 3): elaboration binds each to its own temporary at its span, so the
     /// verifier finds the site in Core IR. A negated literal is recorded at the negation, which

@@ -22,7 +22,7 @@ use una_syntax::Span;
 use una_syntax::ast::{BinaryOp, ConstDecl, Expr, ExprKind, Literal, TextLit, TextPart, UnaryOp};
 
 use super::Report;
-use super::check::{Checker, Ctx};
+use super::check::{Checker, Ctx, Rl};
 use super::env::{Entity, Env};
 use super::records::{Records, Res};
 use super::ty::{KindId, Ty};
@@ -119,6 +119,76 @@ fn digits(n: &BigInt) -> u64 {
         .saturating_add(sign)
 }
 
+/// A `/` or `mod` whose divisor is a module constant of an integer type (#2581). Such a
+/// constant is a literal of the refinement language (`spec/10 §8` T-Const rule 5), and a
+/// nonzero literal divisor has no `division` obligation (`spec/12 §2`); whether it is nonzero is
+/// known once the constants are evaluated, after the bodies are checked.
+#[derive(Clone, Debug)]
+pub(crate) struct ConstantDivisor {
+    /// The constant.
+    pub(crate) constant: usize,
+    /// The operation.
+    pub(crate) span: Span,
+    /// How the operation is written, `/` or `mod`.
+    pub(crate) symbol: &'static str,
+    /// Where the operation stands: a clause, the body of a `reflect` predicate, or code.
+    pub(crate) rl: Rl,
+}
+
+/// Settles each division by a module constant that `findings` recorded (#2581), once the
+/// constants are evaluated: a divisor whose value is zero is what the literal `0` would be
+/// there, outside the refinement language in a clause (U2014) or a `reflect` predicate (U2015),
+/// and a pending `division` obligation in code, which the verifier refutes. A nonzero one is a
+/// nonzero literal, with nothing pending. A constant that was not evaluated reported its own
+/// error. O(divisions · log constants).
+pub(crate) fn settle_divisors(env: &Env<'_>, findings: &mut super::Findings, report: &mut Report) {
+    let divisors = std::mem::take(&mut findings.constant_divisors);
+    for divisor in divisors {
+        let Some(def) = env.constants.get(divisor.constant) else {
+            continue;
+        };
+        let evaluated = if def.module >= env.prelude {
+            &findings.standard_constants
+        } else {
+            &findings.constants
+        };
+        let zero = match evaluated
+            .folded
+            .get(&divisor.constant)
+            .and_then(|folded| folded.get(&def.ast.value.span))
+        {
+            Some(Atom::Int(digits)) => digits.trim_start_matches('-') == "0",
+            _ => continue,
+        };
+        if !zero {
+            continue;
+        }
+        let construct = format!(
+            "`{}` by the constant `{}`, whose value is zero,",
+            divisor.symbol, def.name
+        );
+        match divisor.rl {
+            Rl::Clause => report.error(
+                Code::U2014,
+                divisor.span,
+                format!("{construct} is outside the refinement language"),
+            ),
+            Rl::Reflect => report.error(
+                Code::U2015,
+                divisor.span,
+                format!(
+                    "{construct} is outside the refinement language, to which `reflect` predicates are limited"
+                ),
+            ),
+            Rl::Off | Rl::Probe => {
+                findings
+                    .obligations
+                    .push((ObligationKind::Division, divisor.span, None));
+            }
+        }
+    }
+}
+
 impl<'a> Checker<'_, 'a, '_> {
     /// A module constant (ADR 0126): its declared type holds no function type (rule 14), its
     /// value is a constant expression (rule 3) that flows into the declared type (rule 6),
@@ -129,19 +199,27 @@ impl<'a> Checker<'_, 'a, '_> {
         };
         let mark = self.report.count();
         let pending = self.findings.obligations.len();
+        let divisors_before = self.findings.constant_divisors.len();
         self.constant_checks(decl, &def);
         // ADR 0126 rules 5 and 6: the value is evaluated at check time, where a fixed-width
         // value that does not fit and a division by zero are U2041, and Core IR holds the
         // folded literal, so no `overflow` or `division` obligation exists at run time: the
         // typing of the value records none of them as pending (#1632, main red after #2261).
         let value = decl.value.span;
+        // Nor is a division by a constant there an operation to settle (#2581).
+        let inside = |span: Span| {
+            span.file == value.file && value.start <= span.start && span.end <= value.end
+        };
+        let divisors = self.findings.constant_divisors.split_off(divisors_before);
+        self.findings
+            .constant_divisors
+            .extend(divisors.into_iter().filter(|d| !inside(d.span)));
         let recorded = self.findings.obligations.split_off(pending);
         self.findings
             .obligations
             .extend(recorded.into_iter().filter(|(kind, span, _)| {
-                let inside =
-                    span.file == value.file && value.start <= span.start && span.end <= value.end;
-                !(inside && matches!(kind, ObligationKind::Overflow | ObligationKind::Division))
+                !(inside(*span)
+                    && matches!(kind, ObligationKind::Overflow | ObligationKind::Division))
             }));
         // ADR 0126 rule 6: a value that does not fit its fixed-width type is U2041, which the
         // evaluation reports, not the U2022 of a literal.

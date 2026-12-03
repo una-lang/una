@@ -1,0 +1,101 @@
+-- test: a module constant of a scalar type is a literal of the refinement language in `requires`, `ensures`, `where`, a selfified `const` and a test's `given` and `expect` lines: a product with it is linear, a division or `mod` by a nonzero one has no obligation, whether it is an integer, a constant expression, negative, fixed-width, decimal, `F64` or imported, and a bound that holds only by its value is proven
+-- spec: spec/10 §8
+-- expect: ok
+-- expect: test-pass
+module m
+
+import rates (fee, per_hedge, scale, width)
+
+const six: Int = 2 * 3
+
+const neg: Int = -4
+
+const ten: Int = 10
+
+pub kind Tally
+  requests: Nat
+  hedges: Nat
+
+pub kind Spend = Tally where per_hedge * it.hedges <= it.requests
+
+pub kind Back = Tally where it.hedges * per_hedge <= it.requests
+
+--- Proven only by the value of `per_hedge`: one hedge needs ten requests.
+pub armed(t: Spend) -> Int
+  requires t.hedges >= 1
+  ensures result >= 10
+=
+  t.requests
+
+pub back(t: Back) -> Int
+  requires t.hedges >= 2
+  ensures result >= 20
+=
+  t.requests
+
+pub times(x: Int) -> Int
+  ensures result == six * x
+  ensures 0 - result == x * -six
+=
+  x * 6
+
+pub negated(x: Int) -> Int
+  ensures result == neg * x
+=
+  -4 * x
+
+pub narrow(x: I32) -> Int
+  requires x >= 0 and x <= 100
+  ensures result == width * x
+=
+  12 * x.to_int()
+
+pub cost(q: Decimal[2]) -> Decimal[4]
+  ensures result == fee * q
+=
+  0.25 * q
+
+pub grow(x: F64) -> F64
+  requires scale * x <= 10.0
+=
+  x
+
+pub tenth(x: Nat) -> Int
+  ensures result == x / ten
+  ensures result <= x
+=
+  x / 10
+
+pub rest(x: Int) -> Int
+  ensures result == x mod ten
+  ensures result < ten
+=
+  x mod 10
+
+pub kind Spaced = Int where it mod width == 0
+
+pub room(h: Nat, r: Nat) -> Bool
+  ensures result == (per_hedge * (h + 1) <= r + 1)
+=
+  const room = per_hedge * (h + 1) <= r + 1
+  room
+
+pub capability Meter
+  op read() -> Int
+
+pub handler fixed(value: Int) for Meter
+  op read() = value
+
+pub metered() -> Int
+  uses @meter: Meter[read]
+=
+  @meter.read()
+
+test "a constant is its value in a `do` line and an `expect` line"
+  do times(per_hedge)
+  expect result == six * per_hedge
+
+test "a constant is its value in a `given` line"
+  given @meter = fixed(value: per_hedge * 3)
+  do metered()
+  expect performed @meter.read

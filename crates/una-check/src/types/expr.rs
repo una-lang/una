@@ -1243,9 +1243,13 @@ impl<'a> Checker<'_, 'a, '_> {
                 // A float literal is a literal factor of a decimal (ADR 0120 V2), and the
                 // linearity restriction concerns integer arithmetic: `*` of two `F64` values is
                 // in the refinement language (ADR 0114 rule 8.4).
+                // A module constant of a scalar type is a literal of the refinement language
+                // (`spec/10 §8` T-Const rule 5, `spec/12 §3`, #2581): Core IR holds its folded
+                // literal, so the product stays linear.
                 let literal = |e: &Expr| {
                     int_literal(e).is_some()
                         || (self.edition() >= Edition::V0_5 && super::decimal::is_float_literal(e))
+                        || self.scalar_constant(e).is_some()
                 };
                 // A complex product reported its own U2014 (ADR 0120 V3). A measured product
                 // is read by its magnitude.
@@ -1279,10 +1283,19 @@ impl<'a> Checker<'_, 'a, '_> {
                     && !self.is_complex(&number)
                     && self.dense_of(&ty).is_none()
                 {
-                    self.outside_rl(span, || {
-                        format!("`{symbol}` by a divisor that is not a nonzero literal")
-                    });
-                    self.obligation(ObligationKind::Division, span, None);
+                    match self.scalar_constant(right) {
+                        // A module constant of an integer type is a literal of the refinement
+                        // language (`spec/10 §8` T-Const rule 5, #2581): a nonzero one divides
+                        // as a nonzero literal does, with no obligation; whether it is zero is
+                        // known once the constants are evaluated.
+                        Some((constant, true)) => self.constant_divisor(constant, span, symbol),
+                        _ => {
+                            self.outside_rl(span, || {
+                                format!("`{symbol}` by a divisor that is not a nonzero literal")
+                            });
+                            self.obligation(ObligationKind::Division, span, None);
+                        }
+                    }
                 }
                 ty
             }
@@ -2488,6 +2501,52 @@ impl<'a> Checker<'_, 'a, '_> {
             ));
         }
         self.report.push(diagnostic);
+    }
+
+    /// The module constant of a scalar numeric type that `expr` names, under unary `-` and
+    /// parentheses, with whether its type is an integer type. Such a constant is a literal of
+    /// the refinement language (`spec/10 §8` T-Const rule 5, `spec/12 §3`): Core IR holds its
+    /// folded literal at each reference (ADR 0126 rule 8). A local of the same name shadows
+    /// it, so it names no constant.
+    pub(crate) fn scalar_constant(&self, expr: &Expr) -> Option<(usize, bool)> {
+        match &expr.kind {
+            ExprKind::Paren(inner)
+            | ExprKind::Unary {
+                op: UnaryOp::Neg,
+                operand: inner,
+            } => self.scalar_constant(inner),
+            ExprKind::Name(ident) => {
+                let name = self.name(ident);
+                if self.local(name).is_some() || self.of_param(name).is_some() {
+                    return None;
+                }
+                let Some(Entity::Const(id)) = self.env.lower(self.module, name) else {
+                    return None;
+                };
+                let def = self.env.constants.get(id)?;
+                match def.declared.base.magnitude() {
+                    Ty::Int | Ty::Fixed(_) => Some((id, true)),
+                    Ty::F64 | Ty::F32 | Ty::Decimal(_) => Some((id, false)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `/` or `mod` at `span` by the module constant `constant` of an integer type: recorded,
+    /// in pass 2, for [`super::constants::settle_divisors`], which reads its value (#2581).
+    fn constant_divisor(&mut self, constant: usize, span: Span, symbol: &'static str) {
+        if self.pass == Pass::Check {
+            self.findings
+                .constant_divisors
+                .push(super::constants::ConstantDivisor {
+                    constant,
+                    span,
+                    symbol,
+                    rl: self.ctx.rl,
+                });
+        }
     }
 }
 

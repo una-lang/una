@@ -1,0 +1,23 @@
+-- test: a product of two values that are not literals stays outside the refinement language, and a constant whose value is zero divides as the literal `0` does: U2014 in a clause and a `where` refinement, U2015 in a `reflect` predicate
+-- spec: spec/10 §8
+-- expect: error U2014 at src/m.una:12:12
+-- expect: error U2014 at src/m.una:17:21
+-- expect: error U2014 at src/m.una:21:26
+-- expect: error U2015 at src/m.una:23:48
+module m
+
+const zero: Int = 0
+
+pub product(x: Int, y: Int) -> Int
+  requires x * y >= 0
+=
+  0
+
+pub quotient(x: Int) -> Int
+  ensures result == x / zero
+=
+  0
+
+pub kind Odd = Int where it mod zero == 1
+
+pub predicate reflect halves(x: Int) -> Bool = x / zero > 0

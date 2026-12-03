@@ -1,0 +1,10 @@
+module rates
+
+--- At most one hedge for this many requests.
+pub const per_hedge: Nat = 10
+
+pub const width: I32 = 12
+
+pub const fee: Decimal[2] = 0.25
+
+pub const scale: F64 = 2.5
