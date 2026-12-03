@@ -1,0 +1,27 @@
+-- test: in edition 0.5, a refuted obligation over a sum whose variants share a payload field name shows the field of the variant the model's tag names, a value inside the field's refinement, never the unconstrained field of another variant (#2582)
+-- spec: spec/12 §7
+-- expect: error U5001 at src/fates.una:19:26
+-- expect: error U5001 at src/fates.una:27:39
+module fates
+
+const max_tries: Nat = 3
+
+pub kind Tries = Int where it >= 1 and it <= max_tries
+
+pub kind Failure = Transient | Malformed
+
+pub kind Fate = Handled(tries: Tries) | DeadLettered(reason: Failure, tries: Tries)
+
+pub tries_of(fate: Fate) -> Int
+  ensures result >= 2
+=
+  when fate
+    is Handled(tries) -> tries
+    is DeadLettered(reason, tries) -> tries
+
+pub taken(n: Int, fate: Fate) -> Int
+  ensures result == n + 1
+=
+  when fate
+    is Handled(tries) -> n + 1
+    is DeadLettered(reason, tries) -> n

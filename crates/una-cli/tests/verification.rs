@@ -1245,6 +1245,70 @@ pub f(x: Int, y: Int, s: S, flag: Bool) -> Unit
 }
 
 #[test]
+fn a_counterexample_shows_the_payload_field_of_the_variant_its_tag_names_2582() {
+    // #2582: both variants of `Fate` have a field `tries`, two field functions that share the
+    // source name `fate.tries`. The counterexample showed the one of the variant the value
+    // does not hold, which no fact constrains (`fate = DeadLettered, fate.tries = 0` beside a
+    // refinement `1..3`, or `fate.tries = 4, result = 1` where `result` is that field).
+    let source = "module facts
+
+const max_tries: Nat = 3
+
+pub kind Tries = Int where it >= 1 and it <= max_tries
+
+pub kind Failure = Transient | Malformed
+
+pub kind Fate = Handled(tries: Tries) | DeadLettered(reason: Failure, tries: Tries)
+
+pub tries_of(fate: Fate) -> Int
+  ensures result >= 2
+=
+  when fate
+    is Handled(tries) -> tries
+    is DeadLettered(reason, tries) -> tries
+
+pub taken(n: Int, fate: Fate) -> Int
+  ensures result == n + 1
+=
+  when fate
+    is Handled(tries) -> n + 1
+    is DeadLettered(reason, tries) -> n
+";
+    let root = facts_package_0_5("counterexample_payload_refinement", source);
+    let output = una(&["--json", "check", root.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let document: Value = serde_json::from_str(stdout(&output)).unwrap();
+    let diagnostics = document["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 2, "{document}");
+    for diagnostic in diagnostics {
+        assert_eq!(diagnostic["code"], "U5001", "{diagnostic}");
+        let bindings: Vec<(String, Value)> = diagnostic["counterexample"]["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["name"].as_str().unwrap().to_owned(), b["value"].clone()))
+            .collect();
+        let value = |name: &str| {
+            bindings
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(
+            bindings.iter().filter(|(n, _)| n == "fate.tries").count(),
+            1,
+            "{bindings:?}"
+        );
+        let tries = value("fate.tries").and_then(|v| v.as_i64()).unwrap();
+        assert!((1..=3).contains(&tries), "{bindings:?}");
+        // In `tries_of`, `result` is the field the counterexample shows.
+        if bindings.iter().all(|(n, _)| n != "n") {
+            assert_eq!(value("result"), Some(json!(tries)), "{bindings:?}");
+        }
+    }
+}
+
+#[test]
 fn a_sum_value_through_a_record_field_shows_in_the_counterexample() {
     // #902: a sum kind's value reached through a record field and passed to a function with no
     // `ensures` is shown by its tag, which no assertion of the query used. The model query

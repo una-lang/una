@@ -164,7 +164,7 @@ A `sat` model is mapped back to source names through the encoder's name table. V
 }
 ```
 
-The bindings cover the parameters, `result`, named `let`s, pattern variables and the binders of function-type obligations (§3), and the field and `len` terms over them that occur in the query, by name. A value of a sum shows its variant, a text equal to a literal of the query shows as that literal, and another uninterpreted value shows as `<Kind>#<n>` (ADR 0033). (v0.2, #277.) A binding rebound in the query shows its latest value before the obligation's site; when the obligation is the refinement of an assignment, the assigned value shows as `x (assigned)`, beside the `x` the assignment reads.
+The bindings cover the parameters, `result`, named `let`s, pattern variables and the binders of function-type obligations (§3), and the field and `len` terms over them that occur in the query, by name. A value of a sum shows its variant, a text equal to a literal of the query shows as that literal, and another uninterpreted value shows as `<Kind>#<n>` (ADR 0033). (v0.2, #277.) A binding rebound in the query shows its latest value before the obligation's site; when the obligation is the refinement of an assignment, the assigned value shows as `x (assigned)`, beside the `x` the assignment reads. (#2582.) A field of a variant of a sum is a projection of a value only when the value holds that variant, so it shows only when the model's tag of its owner, and of every owner above it, names its variant: the fields of two variants that share a name are distinct terms, and the one of a variant the value does not hold is unconstrained, never a value of the run.
 
 ## 8. Obligation identity
 
