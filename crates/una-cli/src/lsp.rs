@@ -445,6 +445,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A document reached through a symbolic link, saved and not yet saved (review 1 of #2615,
+    /// M1): the editor searches the directories the link names, as `una check` of the saved
+    /// file does. Through a link to a directory of mode 1777 holding a planted package, as
+    /// macOS's `/tmp` names `/private/tmp`, an unsaved document is never in that package, and
+    /// saved, both check it alone in the default edition. Through a link to a valid package in
+    /// a directory only its owner writes, both take the package, whose root the editor names by
+    /// the link, as the document's own path does.
+    #[test]
+    fn the_editor_searches_the_directories_a_link_names_also_before_a_save() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::package::owner_only_fixture("lsp-root-link");
+        let shared = dir.join("shared");
+        package_at(
+            &shared,
+            "ita.una",
+            "ita planted\n  version 0.1.0\n  edition 0.5\n",
+        );
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o1777)).unwrap();
+        let tmp = dir.join("tmp");
+        std::os::unix::fs::symlink(&shared, &tmp).unwrap();
+        let workspace = workspace();
+        for unsaved in [tmp.join("scratch.una"), tmp.join("src/scratch.una")] {
+            assert_eq!(workspace.root(&unsaved), unsaved, "{}", unsaved.display());
+            crate::package::manifest_at(&unsaved, "module scratch\n\npub four() -> Int = 4\n");
+            agree(&unsaved, None, Ok(Edition::V0_1));
+            std::fs::remove_file(&unsaved).unwrap();
+        }
+        // An unsaved document whose directory does not exist is refused: it is checked alone,
+        // and its load names no package either.
+        let nowhere = tmp.join("missing/scratch.una");
+        assert_eq!(workspace.root(&nowhere), nowhere);
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let real = dir.join("real");
+        package_at(
+            &real,
+            "ita.una",
+            "ita pkg\n  version 0.1.0\n  edition 0.5\n",
+        );
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        for unsaved in [link.join("src/new.una"), link.join("new.una")] {
+            assert_eq!(workspace.root(&unsaved), link, "{}", unsaved.display());
+        }
+        agree(&link.join("src/app.una"), Some(&link), Ok(Edition::V0_5));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A broken manifest, `ita.una` with no `edition` line or `una.toml` that is not TOML:
     /// `una check` of a file below it refuses it and assumes no edition (#2535), and the
     /// editor checks nothing below it either, rather than the package in the default edition.
