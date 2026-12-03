@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use una_diag::Code;
 
 use crate::document::parse;
-use crate::ita::{check_package_name, parse_ita_manifest, write_lock};
+use crate::ita::{check_package_name, parse_ita_lock, parse_ita_manifest, write_lock};
 use crate::lock::{Lock, parse_lock};
 use crate::manifest::{Edition, Manifest, Profile, parse_manifest};
 use crate::version::Version;
@@ -44,11 +44,20 @@ pub type Refusal = Vec<String>;
 pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Migration, Refusal> {
     let mut refusal = Vec::new();
     let (manifest, errors) = parse_manifest(toml);
-    // Edition 0.4 or later in `una.toml` is the one invalid setting migration exists for.
-    for error in errors
-        .iter()
-        .filter(|e| !e.message.contains("run `una migrate`"))
-    {
+    // Edition 0.4 or later in `una.toml` is the one invalid setting migration exists for. It is
+    // told apart by its code, its whole message and its place, the value of `[package] edition`,
+    // never by a part of a message, which may quote text of `una.toml` (#2627).
+    let edition_error = |e: &&crate::ProjectError| {
+        manifest.edition >= Edition::V0_4
+            && e.code == Code::U7002
+            && Some(&e.range) == edition_value(toml).as_ref()
+            && e.message
+                == format!(
+                    "edition {} is described by ita.una, not una.toml; run `una migrate`",
+                    manifest.edition.name()
+                )
+    };
+    for error in errors.iter().filter(|e| !edition_error(e)) {
         refusal.push(format!("una.toml: {} ({})", error.message, error.code));
     }
     let solver = match lock {
@@ -100,7 +109,7 @@ pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Mig
         inexpressible(&manifest, &mut refusal);
     }
     if !refusal.is_empty() {
-        return Err(refusal);
+        return Err(quoted(refusal));
     }
     let comments = Comments::read(toml);
     let mut out = Writer::default();
@@ -151,16 +160,57 @@ pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Mig
         }
     }
     if !refusal.is_empty() {
-        return Err(refusal);
+        return Err(quoted(refusal));
+    }
+    // The lock too reads back to the pin it was written from, every field of it.
+    let lock_text = write_lock(&solver);
+    let (read_lock, errors) = parse_ita_lock(&lock_text);
+    for error in &errors {
+        refusal.push(format!(
+            "ita.lock: {} ({}), in the file the migration would write",
+            error.message, error.code
+        ));
+    }
+    if errors.is_empty() && read_lock.solver != solver {
+        refusal.push(
+            "verification.lock: the solver pin would not read the same in ita.lock, so the migration would change it"
+                .to_owned(),
+        );
+    }
+    if !refusal.is_empty() {
+        return Err(quoted(refusal));
     }
     Ok(Migration {
         manifest: out.text,
-        lock: write_lock(&solver),
+        lock: lock_text,
         name: (written, target),
         edition: manifest.edition,
         comments_left: comments.left(&out.used),
         default_lock: lock.is_none(),
     })
+}
+
+/// Each reason as a message may quote it: the text of `una.toml` and `verification.lock` that
+/// a reason holds has its hidden characters escaped, so it never reaches a terminal raw.
+fn quoted(refusal: Refusal) -> Refusal {
+    refusal
+        .iter()
+        .map(|reason| una_diag::text::quoted(reason, QUOTED_MESSAGE))
+        .collect()
+}
+
+/// Where the value of `[package] edition` is written, when it is a text.
+fn edition_value(toml: &str) -> Option<std::ops::Range<usize>> {
+    let mut errors = Vec::new();
+    let document = parse(toml, Code::U7002, &mut errors)?;
+    let package = document.get_ref().get("package")?;
+    match package.get_ref() {
+        toml::de::DeValue::Table(table) => {
+            let edition = table.get("edition")?;
+            matches!(edition.get_ref(), toml::de::DeValue::String(_)).then(|| edition.span())
+        }
+        _ => None,
+    }
 }
 
 /// The most characters of a name of `una.toml` that a refusal quotes.

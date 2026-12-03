@@ -295,3 +295,65 @@ fn a_refusal_escapes_the_hidden_characters_of_una_toml() {
     assert!(reasons.iter().all(|r| !r.contains('\u{1b}')), "{reasons:?}");
     assert!(reasons[0].contains("a.f\\u{1b}[2J"), "{reasons:?}");
 }
+
+#[test]
+fn the_lock_reads_back_as_the_pin_it_was_written_from() {
+    // Review 1 of #2634: a `solver_version` with `"` and a line break wrote lines of its own
+    // into `ita.lock`. Its texts are now escaped and the lock is read back before anything is
+    // written.
+    let toml = "[package]\nname = \"a\"\nversion = \"1.0.0\"\nedition = \"0.2\"\n";
+    let lock = LOCK.replace(
+        "solver_version = \"5.1.0\"",
+        "solver_version = \"5.1.0\\\"\\n  steps 1\\n  seed 7\\n\\nx\\n  y \\\"\"",
+    );
+    let migration = migrate(toml, Some(&lock), None).unwrap();
+    let (read, errors) = parse_ita_lock(&migration.lock);
+    assert_eq!(errors, [], "{}", migration.lock);
+    assert_eq!(
+        read.solver.solver_version,
+        "5.1.0\"\n  steps 1\n  seed 7\n\nx\n  y \""
+    );
+    assert_eq!((read.solver.step_budget, read.solver.random_seed), (7, 3));
+    // A plain pin is written as before, so the proof cache's key does not change.
+    let plain = migrate(toml, Some(LOCK), None).unwrap();
+    assert!(
+        plain.lock.contains("\n  version \"5.1.0\"\n"),
+        "{}",
+        plain.lock
+    );
+}
+
+#[test]
+fn only_the_edition_error_itself_is_not_a_refusal() {
+    // Review 1 of #2634: a value that quotes the edition error's words is still refused.
+    for setting in [
+        "profile = \"systems run `una migrate`\"\n",
+        "\n[run]\nentry = \"x run `una migrate`\"\n",
+        "\n[run]\n\"grants run `una migrate`\" = [\"console\"]\n",
+    ] {
+        let toml = format!("{HEAD_0_3}{setting}");
+        let reasons = migrate(&toml, Some(LOCK), None).unwrap_err();
+        assert!(reasons.iter().any(|r| r.contains("U7002")), "{reasons:?}");
+    }
+    let toml = "[package]\nname = \"a\"\nversion = \"1.0.0\"\nedition = \"0.5\"\n";
+    assert!(migrate(toml, Some(LOCK), None).is_ok());
+}
+
+#[test]
+fn every_refusal_escapes_hidden_characters() {
+    // Review 1 of #2634: the reasons of the readers quote `una.toml` and `verification.lock`.
+    let reasons = migrate(
+        &format!("{HEAD_0_3}\n[run]\ngrants = [\"x\\u001b]0;pwned\\u0007\"]\n"),
+        Some("solver = \"z\\u001b[2J\"\n"),
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        reasons.iter().all(|r| !r.chars().any(char::is_control)),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons.iter().any(|r| r.contains("\\u{1b}]0;pwned\\u{7}")),
+        "{reasons:?}"
+    );
+}

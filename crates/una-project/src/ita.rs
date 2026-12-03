@@ -1109,15 +1109,16 @@ pub fn parse_ita_lock<'a>(text: impl Into<ita::Text<'a>>) -> (ItaLock, Vec<Proje
 }
 
 /// The canonical text of `ita.lock` for a solver pin and no package: what `una ita lock`
-/// writes for a package with no dependency (ADR 0122 rules 14 to 16).
+/// writes for a package with no dependency (ADR 0122 rules 14 to 16). Each text is written
+/// escaped, so it reads back as it was (#2627); a pin of plain text is written as before.
 pub fn write_lock(solver: &Lock) -> String {
     format!(
-        "-- Written by `una ita`; do not edit.\nlock {}\n\nsolver\n  encoding \"{}\"\n  name \"{}\"\n  version \"{}\"\n  logic \"{}\"\n  steps {}\n  seed {}\n",
+        "-- Written by `una ita`; do not edit.\nlock {}\n\nsolver\n  encoding {}\n  name {}\n  version {}\n  logic {}\n  steps {}\n  seed {}\n",
         ita::LOCK_FORMAT,
-        solver.encoding_version,
-        solver.solver,
-        solver.solver_version,
-        solver.logic,
+        crate::migrate::text(&solver.encoding_version),
+        crate::migrate::text(&solver.solver),
+        crate::migrate::text(&solver.solver_version),
+        crate::migrate::text(&solver.logic),
         solver.step_budget,
         solver.random_seed
     )
@@ -1127,11 +1128,11 @@ pub fn write_lock(solver: &Lock) -> String {
 /// cache's key covers (ADR 0122 rule 48).
 pub fn solver_text(solver: &Lock) -> String {
     format!(
-        "solver\n  encoding \"{}\"\n  name \"{}\"\n  version \"{}\"\n  logic \"{}\"\n  steps {}\n  seed {}\n",
-        solver.encoding_version,
-        solver.solver,
-        solver.solver_version,
-        solver.logic,
+        "solver\n  encoding {}\n  name {}\n  version {}\n  logic {}\n  steps {}\n  seed {}\n",
+        crate::migrate::text(&solver.encoding_version),
+        crate::migrate::text(&solver.solver),
+        crate::migrate::text(&solver.solver_version),
+        crate::migrate::text(&solver.logic),
         solver.step_budget,
         solver.random_seed
     )
