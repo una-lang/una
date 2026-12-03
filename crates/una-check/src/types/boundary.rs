@@ -99,7 +99,8 @@ pub(crate) fn resolve(
                     settings.format.code(),
                     span,
                     format!(
-                        "[boundaries] lists `{}`, which is not a module of this package",
+                        "{} lists `{}`, which is not a module of this package",
+                        settings.format.section("[boundaries]"),
                         key.value
                     ),
                 );
@@ -239,6 +240,7 @@ mod tests {
             None,
             None,
             Vec::new(),
+            una_project::Format::Toml,
             Edition::V0_3,
             una_project::Profile::App,
             &mut report,

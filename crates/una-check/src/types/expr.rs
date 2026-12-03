@@ -812,7 +812,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 )));
             }
             diagnostic.repairs.push(super::Report::escape(
-                Escape::Checked,
+                Escape::Checked(self.env.manifest_format.kind()),
                 format!(
                     "call it inside `checked(value, {}(it)) else fail <Variant>` instead",
                     def.name

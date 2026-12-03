@@ -531,7 +531,11 @@ pub(crate) fn run_command(
         let Some(entry) = analysis.entry.clone() else {
             writeln!(
                 stderr,
-                "error: una.toml has no `[run] entry`; name the module whose `main` runs"
+                "error: {}; name the module whose `main` runs",
+                match manifest.format {
+                    una_project::Format::Toml => "una.toml has no `[run] entry`",
+                    una_project::Format::Ita => "ita.una has no `entry` in its `run` section",
+                }
             )?;
             return Ok(ExitStatus::Usage);
         };

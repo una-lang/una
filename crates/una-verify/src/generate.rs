@@ -9708,6 +9708,7 @@ mod tests {
             std::slice::from_ref(sum),
             std::slice::from_ref(&refuted),
             &sources,
+            una_diag::ManifestKind::Toml,
         );
         let repairs: Vec<&str> = diagnostics[0]
             .repairs
@@ -9729,6 +9730,7 @@ mod tests {
             std::slice::from_ref(literal),
             std::slice::from_ref(&refuted),
             &sources,
+            una_diag::ManifestKind::Toml,
         );
         assert_eq!(diagnostics[0].code, una_diag::Code::U5001);
         assert!(diagnostics[0].repairs.is_empty());
@@ -9862,6 +9864,7 @@ mod tests {
             std::slice::from_ref(overflow[0]),
             std::slice::from_ref(&outcomes[index]),
             &sources,
+            una_diag::ManifestKind::Toml,
         );
         assert_eq!(diagnostics[0].code, una_diag::Code::U5002);
         assert_eq!(

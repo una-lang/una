@@ -125,7 +125,7 @@ Delete the `requires word.len >= 1` line from `initial`. `una check .` cannot pr
     │
     │ Help 2: repair 2: add a guard (`if` or a `when` arm) that handles the values where `0 <= 0 and 0 <= 1 and 1 <= word.len` does not hold
     │
-    │ Help 3: repair 3 (escape: checked; a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against [escape_budget] and is listed in the build report): check the value with `checked(value, 0 <= 0 and 0 <= 1 and 1 <= word.len) else fail <Variant>`
+    │ Help 3: repair 3 (escape: checked; a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against `checked per module` in the `escapes` section of ita.una and is listed in the build report): check the value with `checked(value, 0 <= 0 and 0 <= 1 and 1 <= word.len) else fail <Variant>`
     │
     │ Note 1: obligation ob-bdc97550ae15 (precondition) is refuted: 0 <= 0 and 0 <= 1 and 1 <= word.len
     │

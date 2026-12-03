@@ -60,7 +60,8 @@ pub(crate) fn resolve<'a>(env: &mut Env<'a>, locks: &'a [Lock], report: &mut Rep
                 code,
                 lock.key,
                 format!(
-                    "[contracts] locks `{}`, which is not a public function of this package",
+                    "{} locks `{}`, which is not a public function of this package",
+                    env.manifest_format.section("[contracts]"),
                     lock.function
                 ),
             );
@@ -178,9 +179,14 @@ pub(crate) fn resolve<'a>(env: &mut Env<'a>, locks: &'a [Lock], report: &mut Rep
                 report.error(
                     code,
                     clause.span,
-                    format!(
-                        "the lock of `{name}` labels `{op}` with the category `{category}`, which `[labels] categories` of `una.toml` does not declare"
-                    ),
+                    match env.manifest_format {
+                        una_project::Format::Toml => format!(
+                            "the lock of `{name}` labels `{op}` with the category `{category}`, which `[labels] categories` of `una.toml` does not declare"
+                        ),
+                        una_project::Format::Ita => format!(
+                            "the lock of `{name}` labels `{op}` with the category `{category}`, which the `labels` section of `ita.una` does not declare"
+                        ),
+                    },
                 );
                 continue;
             }
@@ -315,8 +321,9 @@ pub(crate) fn drift(env: &Env<'_>, report: &mut Report<'_>) {
                     Code::U3023,
                     clause.span,
                     format!(
-                        "the header of `{name}` has `@{binding}: {}`, which its lock in `una.toml` does not name",
-                        env.cap_display(capability)
+                        "the header of `{name}` has `@{binding}: {}`, which its lock in `{}` does not name",
+                        env.cap_display(capability),
+                        env.manifest_file
                     ),
                 );
                 diagnostic.repairs.push(Report::advice(format!(
@@ -339,7 +346,8 @@ pub(crate) fn drift(env: &Env<'_>, report: &mut Report<'_>) {
                     Code::U3023,
                     span,
                     format!(
-                        "the header of `{name}` lets `@{binding}.{op}` run, which its lock in `una.toml` does not list"
+                        "the header of `{name}` lets `@{binding}.{op}` run, which its lock in `{}` does not list",
+                        env.manifest_file
                     ),
                 );
                 diagnostic.related.push(Related {
@@ -373,7 +381,8 @@ pub(crate) fn drift(env: &Env<'_>, report: &mut Report<'_>) {
                     Code::U3023,
                     span,
                     format!(
-                        "the header of `{name}` reads `@{binding}.{op}` at `{read}`, which `una.toml` locks at `{locked}`"
+                        "the header of `{name}` reads `@{binding}.{op}` at `{read}`, which `{}` locks at `{locked}`",
+                        env.manifest_file
                     ),
                 );
                 diagnostic.related.push(Related {

@@ -130,9 +130,25 @@ impl Format {
 
     /// The file's name.
     pub fn file(self) -> &'static str {
+        self.kind().file()
+    }
+
+    /// The manifest kind that diagnostics outside this crate name settings by (#2626).
+    pub fn kind(self) -> una_diag::ManifestKind {
         match self {
-            Format::Toml => "una.toml",
-            Format::Ita => "ita.una",
+            Format::Toml => una_diag::ManifestKind::Toml,
+            Format::Ita => una_diag::ManifestKind::Ita,
+        }
+    }
+
+    /// The manifest of a package of `edition` that has none of its own, a single file: the
+    /// one its edition is described by, `ita.una` from edition `0.4` (ADR 0122) and `una.toml`
+    /// before. Only the words of messages follow it (#2626).
+    pub fn of_edition(edition: Edition) -> Format {
+        if edition >= Edition::V0_4 {
+            Format::Ita
+        } else {
+            Format::Toml
         }
     }
 }

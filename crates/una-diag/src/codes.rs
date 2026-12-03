@@ -299,7 +299,7 @@ pub enum Code {
     U7003,
     /// Missing or invalid `verification.lock`.
     U7004,
-    /// Trusted module not declared in both header and `una.toml`.
+    /// Trusted module not declared in both header and `una.toml` or `ita.una`.
     U7005,
     /// A form of a preview edition that a release changed or removed (ADR 0121 rule 19).
     U7007,
@@ -893,7 +893,7 @@ impl Code {
             Code::U3023 => &Entry {
                 code: "U3023",
                 domain: Domain::Authority,
-                meaning: "Header that grants more than its lock in `una.toml`",
+                meaning: "Header that grants more than its lock in `una.toml` or `ita.una`",
             },
             Code::U3024 => &Entry {
                 code: "U3024",
@@ -1043,7 +1043,7 @@ impl Code {
             Code::U7005 => &Entry {
                 code: "U7005",
                 domain: Domain::Project,
-                meaning: "Trusted module not declared in both header and `una.toml`",
+                meaning: "Trusted module not declared in both header and `una.toml` or `ita.una`",
             },
             Code::U7007 => &Entry {
                 code: "U7007",

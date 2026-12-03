@@ -52,6 +52,17 @@ pub struct Package {
     pub registry: Vec<RegistryPackage>,
 }
 
+impl Package {
+    /// The manifest that messages name: the package's own, or for a single file the one its
+    /// edition is described by (#2626). Only words follow it, never what is checked.
+    pub fn message_format(&self) -> Format {
+        match self.manifest {
+            Some(_) => self.format,
+            None => Format::of_edition(self.enclosing_edition.unwrap_or_default()),
+        }
+    }
+}
+
 /// A registry package of the lock, by its index among the lock's packages, and the problem of
 /// its verified load, if any: U7011 when it is in neither the vendor directory nor Itaoca,
 /// U7010 when it does not verify.
@@ -1403,9 +1414,11 @@ pub fn project(package: &Package) -> (Manifest, Vec<Diagnostic>) {
             manifest
         }
         // A single file has the default settings, except the edition of the package that
-        // encloses it, when there is one (#1175).
+        // encloses it, when there is one (#1175), and the manifest its messages name, the one
+        // that edition is described by (#2626).
         None => Manifest {
             edition: package.enclosing_edition.unwrap_or_default(),
+            format: package.message_format(),
             ..Manifest::default()
         },
     };
