@@ -1694,3 +1694,18 @@ Conformance cases, edition 0.5, refused and accepted pairs, each accepted twin t
 Existing cases the decision changes: `serve_within_refused` is removed, replaced by the pair `serve_within_secret` and `serve_within_internal`; `authority/server_in_first_of` keeps U3033 and loses the U4003 that the preview's `⊤` in a branch gave it; `via_result_handler_value`, `via_result_param_value` and `via_result_handler_param_passed` (U4001) and their accepted twin `via_result_value_call` give `pair` a task that calls a function value, so that every lambda and every function named as a value can run beside it and each case still turns on the reach of the `via` through `Λ` (#1710).
 
 `crates/una-cli/tests/serve_section.rs`: `una run` of a `[serve]` section whose `handle` computes on a `secret` key stops at U4003; one whose `handle` works on `internal` data passes `una check`, and `una run` and `una build` of it stop with the usage error of the `within`, exit code 2, with no listener bound and no executable written.
+
+## Amendment (2026-12-04, Accepted): a request in a handler's operation takes the ancestors of the handler's node
+
+- Status: Accepted by the Owner on 2026-12-04, as proposed by the coordinator after the lane S reviews of PR #2621 (R0.5.5 decisions, item 2). It records the rule that PR #2621 (#2541) implemented. That PR was reviewed as a refinement this ADR permits: the preview's `⊤` "MAY only become more precise" (amendment of 2026-10-19), and only a tightening needs an amendment (amendment of 2026-11-06).
+- Issue: #2628. Related: #2541, #2622 (the P11 defect found on the way, fixed by PR #2623), #2624.
+
+### Decision
+
+1. **Requests (`L_lim`).** A request in a handler's operation is held by the handler's node of the call graph (P1, `spec/27 §11` rule 2). Its ancestors' term (P10) is the `τ⁰` of every node from which that node can be reached: every `with` and `given` that installs the handler, every node that performs an operation of its capability, and their ancestors. Several installing sites give the join. Its `τ_conc` is P4 at the handler's node, and P11 counts it as the unit of that operation.
+2. **Fail closed.** A request keeps `⊤` when it sits in a handler whose capability does not resolve, in a lambda's body, or in no node. It also keeps `⊤` when an installer or performer of the handler is reached through a function value, because the node of lambdas, whose body is `⊤`, is then among its ancestors.
+3. **The sentence of 2026-12-01.** Item 1 of the amendment of 2026-12-01 says that a hand-off site in a handler's operation "keeps `⊤`, as a request there does". That clause described the preview of that day for requests; it does not decide that requests keep `⊤`. Its rule for hand-off sites stands. The `L_srv` hand-off sites and the `Clock` readings (`L_clk`) in a handler's operation keep `⊤` until #2624 decides them.
+
+### Cost
+
+O(V + E) for the whole package, in the pass that already computes the ancestors' term. Each request reads its handler's label in O(1).
