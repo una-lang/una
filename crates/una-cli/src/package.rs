@@ -380,6 +380,36 @@ pub fn load_files(files: &[(String, String)]) -> Result<Package, LoadError> {
 /// naming what changed is returned otherwise. O(depth of the path), and O(links × components)
 /// for a manifest that is a link.
 fn enclosing_edition(path: &Path, file: Option<EntryId>) -> Result<Option<Edition>, LoadError> {
+    Ok(enclosing_manifest(path, file)?.map(|(_, edition)| edition))
+}
+
+/// The root of the package that the file `path` belongs to, for the language server (ADR
+/// 0063 rules 8 and 10, #2536): the directory of the manifest that [`enclosing_edition`] finds
+/// above it, by the same search and so the same rules, or `None` when that search finds none,
+/// and the file is checked alone as `una check` checks it. The search's refusals are returned
+/// as they are, a manifest with errors (#2535) or one that others can write (#2420) among them,
+/// and a manifest beyond a directory that others can write, such as `/tmp`, is never found
+/// (#2410). The directory is given in the form of `path` when one of `path`'s ancestors names
+/// it, so that the files loaded from it carry the names the editor knows them by, and in its
+/// canonical form otherwise. `path` need not exist, as an unsaved document's need not; its
+/// identity is not pinned, which a later load of the root or of the file does again.
+/// O(depth of the path) searches, and O(depth) canonical forms for the directory's name.
+pub fn enclosing_root(path: &Path) -> Result<Option<PathBuf>, LoadError> {
+    let Some((dir, _)) = enclosing_manifest(path, None)? else {
+        return Ok(None);
+    };
+    let named = path.ancestors().skip(1).find(|ancestor| {
+        *ancestor == dir || std::fs::canonicalize(ancestor).is_ok_and(|canonical| canonical == dir)
+    });
+    Ok(Some(named.map_or(dir, Path::to_path_buf)))
+}
+
+/// [`enclosing_edition`], with the directory, as the search names it, whose manifest gave the
+/// edition.
+fn enclosing_manifest(
+    path: &Path,
+    file: Option<EntryId>,
+) -> Result<Option<(PathBuf, Edition)>, LoadError> {
     #[cfg(test)]
     walk_hook::fire(&walk_hook::Step::Started);
     // A path whose absolute form cannot be made is refused, never given the default edition
@@ -540,11 +570,11 @@ fn changed(at: &Path) -> LoadError {
 
 /// The second pass of [`enclosing_edition`]: in each directory of `chain` that is searched,
 /// nearest first, `ita.una` and then `una.toml`; each path looked at is recorded in `seen`.
-/// O(depth).
+/// The directory of the first manifest found, with its edition. O(depth).
 fn search_manifests(
     chain: &[Pinned],
     seen: &mut Vec<Observed>,
-) -> Result<Option<Edition>, LoadError> {
+) -> Result<Option<(PathBuf, Edition)>, LoadError> {
     for dir in chain.iter().filter(|dir| dir.searched) {
         let ita = dir.path.join("ita.una");
         match observe(&ita, seen)? {
@@ -578,7 +608,7 @@ fn search_manifests(
                 if !errors.is_empty() {
                     return Err(invalid(&ita, &file, &errors));
                 }
-                return Ok(Some(manifest.edition));
+                return Ok(Some((dir.path.clone(), manifest.edition)));
             }
         }
         let toml = dir.path.join("una.toml");
@@ -598,7 +628,7 @@ fn search_manifests(
                 if !errors.is_empty() {
                     return Err(invalid(&toml, &file, &errors));
                 }
-                return Ok(Some(manifest.edition));
+                return Ok(Some((dir.path.clone(), manifest.edition)));
             }
         }
         #[cfg(test)]
@@ -1618,7 +1648,7 @@ fn trust_dependency(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
     use super::*;
@@ -1668,7 +1698,7 @@ mod tests {
     /// binary's directory, under the target directory, never below a shared temporary
     /// directory such as Linux's `/tmp` (1777), where every link would be foreign anyway.
     #[cfg(unix)]
-    fn owner_only_fixture(name: &str) -> PathBuf {
+    pub(crate) fn owner_only_fixture(name: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let exe = std::env::current_exe().unwrap();
         let base = std::fs::canonicalize(exe.parent().unwrap()).unwrap();
@@ -2075,7 +2105,7 @@ mod tests {
 
     /// Writes a manifest of mode 0644 at `path`.
     #[cfg(unix)]
-    fn manifest_at(path: &Path, text: &str) {
+    pub(crate) fn manifest_at(path: &Path, text: &str) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(path, text).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();

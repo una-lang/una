@@ -767,6 +767,42 @@ fn a_package_of_edition_0_4_or_0_5_is_found_through_ita_una_at_tier_1() {
     }
 }
 
+/// A manifest in a directory that its group or all users can write, as another user could
+/// leave in `/tmp`, makes no package in the editor, as it makes none for `una check` (ADR 0063
+/// rule 8, #2536): the module is checked alone, so its import of `util` does not resolve, and
+/// the editor publishes what `una check` of the module reports. Before #2536 the editor checked
+/// the directory as a package of edition 0.5 and published nothing. Once only its owner writes
+/// the directory, both check the package.
+#[cfg(unix)]
+#[test]
+fn a_manifest_in_a_directory_others_can_write_makes_no_package_in_the_editor() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = ita_package(
+        "shared-root",
+        "0.5",
+        &[("app.una", CLEAN_APP), ("util.una", CLEAN_UTIL)],
+    );
+    let file = dir.join("src/app.una");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let cli = cli_check(&file);
+    assert_ne!(cli["diagnostics"], json!([]), "{cli}");
+    let mut session = Session::start(None);
+    session.open(&file, CLEAN_APP);
+    assert_eq!(
+        session.published(&file),
+        converted(&dir, &cli["diagnostics"])
+    );
+    session.finish();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cli = cli_check(&dir);
+    assert_eq!(cli["diagnostics"], json!([]), "{cli}");
+    let mut session = Session::start(None);
+    session.open(&file, CLEAN_APP);
+    assert_eq!(session.published(&file), json!([]));
+    session.finish();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The notification of a client whose watcher saw `file` change.
 fn watched_change(session: &mut Session, file: &Path) {
     session.notify(

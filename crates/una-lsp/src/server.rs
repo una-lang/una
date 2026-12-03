@@ -55,7 +55,9 @@ fn repair_title(repair: &Repair) -> String {
 pub trait Workspace: Send + Sync + 'static {
     /// The root of the package that `file` belongs to: the directory of the nearest
     /// manifest above it, `ita.una` or `una.toml`, or the file itself when there is none
-    /// (ADR 0063 rule 10).
+    /// (ADR 0063 rule 10). The manifest is found by the search and the rules of `una check`
+    /// (rule 8), so a manifest that `una check` does not take, or refuses, makes no package
+    /// here either (#2536).
     fn root(&self, file: &Path) -> PathBuf;
 
     /// Checks the package at `root`, with the open buffers of `overlay` in place of their
