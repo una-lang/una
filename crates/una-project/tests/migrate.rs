@@ -7,7 +7,7 @@
 use pretty_assertions::assert_eq;
 use una_project::Edition;
 use una_project::ita::{parse_ita_lock, parse_ita_manifest};
-use una_project::migrate::{grant_line, migrate, text};
+use una_project::migrate::{Settings, grant_line, migrate, text};
 
 const LOCK: &str = "encoding_version = \"una-smt-1\"\nsolver = \"z3\"\nsolver_version = \"5.1.0\"\nlogic = \"QF_UFLIA\"\nstep_budget = 7\nrandom_seed = 3\n";
 
@@ -167,5 +167,119 @@ fn grants_and_texts() {
     assert_eq!(
         text("a\"b\\c{d}\u{202e}"),
         "\"a\\\"b\\\\c\\{d\\}\\u{202E}\""
+    );
+}
+
+/// The settings `una.toml` states, and those of the `ita.una` that `una migrate` writes from it,
+/// read back by `ita.una`'s reader: equal, compared as loaded, not as text (#2627).
+fn round_trip(toml: &str) -> String {
+    let (before, errors) = una_project::parse_manifest(toml);
+    assert_eq!(errors, [], "{toml}");
+    let migration = migrate(toml, Some(LOCK), None).unwrap();
+    let (after, errors) = parse_ita_manifest(&migration.manifest);
+    assert_eq!(errors, [], "{}", migration.manifest);
+    assert_eq!(Settings::of(&before), Settings::of(&after), "{toml}");
+    assert_eq!(after.edition, before.edition.max(Edition::V0_4));
+    migration.manifest
+}
+
+const HEAD_0_3: &str = "[package]\nname = \"a\"\nversion = \"1.2.3\"\nedition = \"0.3\"\n";
+
+#[test]
+fn every_setting_of_una_toml_reads_back_the_same_after_migration() {
+    // One fixture per table, each key written, and the defaults left unwritten.
+    for edition in ["0.1", "0.2", "0.3"] {
+        round_trip(&format!(
+            "[package]\nname = \"a\"\nversion = \"0.0.1\"\nedition = \"{edition}\"\n"
+        ));
+    }
+    round_trip(&format!(
+        "{HEAD_0_3}profile = \"systems\"\n\n[run]\nentry = \"a\"\nmax_memory = 64\n"
+    ));
+    round_trip(&format!("{HEAD_0_3}profile = \"app\"\n"));
+    round_trip(&format!(
+        "{HEAD_0_3}\n[labels]\ncategories = [\"PII\", \"Location\", \"Secret\"]\n"
+    ));
+    round_trip(&format!("{HEAD_0_3}\n[labels]\ncategories = []\n"));
+    round_trip(&format!(
+        "{HEAD_0_3}\n[trusted]\nmodules = [\"a.keys\", \"a.raw.io\"]\n"
+    ));
+    round_trip(&format!(
+        "{HEAD_0_3}\n[boundaries]\n\"a.thumbs\" = [\"Files[read]\", \"Http[get, post]\"]\n\"a.template\" = []\n"
+    ));
+    round_trip(&format!(
+        "{HEAD_0_3}\n[contracts]\n\"a.update\" = [\"@catalog: Catalog[price, set_price where not dry_run]\", \"  @console: Console[print]  \"]\n"
+    ));
+    round_trip(&format!("{HEAD_0_3}\n[run]\nentry = \"a.main\"\n"));
+    round_trip(&format!("{HEAD_0_3}\n[run]\nmax_memory = 4096\n"));
+    round_trip(&format!(
+        "{HEAD_0_3}\n[run]\ngrants = [\"console\", \"clock\", \"env\", \"keys:k.toml\", \"files:a:b/c:read\", \"files:data/:write\", \"files:d/:read,write\", \"http:https://api.example.com:8443:get,post\", \"http:http://h:80\"]\n"
+    ));
+    for budget in [1, 7, 1_000_000] {
+        round_trip(&format!(
+            "{HEAD_0_3}\n[escape_budget]\nchecked_per_module = {budget}\n"
+        ));
+    }
+}
+
+#[test]
+fn a_budget_of_0_is_carried_as_written() {
+    // #2627: `checked_per_module = 0` forbids `checked`; the migrated file states it, with its
+    // comment, instead of leaving it to the default.
+    let toml = "[package]\nname = \"store\"\nversion = \"0.2.0\"\nedition = \"0.2\"\n\n# How many uses of `checked` each module may have.\n[escape_budget]\nchecked_per_module = 0\n";
+    let migrated = round_trip(toml);
+    assert_eq!(
+        migrated,
+        "ita store\n  version 0.2.0\n  edition 0.4\n\n-- How many uses of `checked` each module may have.\nescapes\n  checked per module 0\n"
+    );
+    assert_eq!(migrate(toml, Some(LOCK), None).unwrap().comments_left, []);
+    // Unwritten, the budget is the default 0 in both files, and no section is written.
+    let migrated = round_trip("[package]\nname = \"a\"\nversion = \"1.0.0\"\nedition = \"0.2\"\n");
+    assert!(!migrated.contains("escapes"), "{migrated}");
+}
+
+#[test]
+fn a_setting_that_ita_una_cannot_write_refuses_the_migration() {
+    // #2627: `grants = []` is the final set of `una check` (#925), so a `main` that uses a
+    // capability is U3012; `run grants` cannot be empty, and dropping it would check nothing.
+    let refused = |toml: &str| migrate(toml, Some(LOCK), None).unwrap_err();
+    let reasons = refused(&format!("{HEAD_0_3}\n[run]\nentry = \"a\"\ngrants = []\n"));
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(reasons[0].contains("`[run] grants = []`"), "{reasons:?}");
+    // A function locked to no clause.
+    let reasons = refused(&format!("{HEAD_0_3}\n[contracts]\n\"a.f\" = []\n"));
+    assert!(reasons[0].contains("`a.f`"), "{reasons:?}");
+    // A line break inside a key or a clause would write lines of its own, such as a `trusted`
+    // section: the file read back differs, or does not read, and nothing is written.
+    let reasons = refused(&format!(
+        "{HEAD_0_3}\n[contracts]\n\"a.f\" = [\"@c: Console[print]\\ntrusted\\n  a.evil\"]\n"
+    ));
+    assert!(!reasons.is_empty());
+    let reasons = refused(&format!(
+        "{HEAD_0_3}\n[contracts]\n\"a.f\\ntrusted\\n  a.evil\\ncontracts\\n  a.g\" = [\"@c: Console[print]\"]\n"
+    ));
+    assert!(!reasons.is_empty());
+    // In the order of the sections, such a line reads as a setting: the read-back differs.
+    let reasons = refused(&format!(
+        "{HEAD_0_3}\n[contracts]\n\"a.f\" = [\"@c: Console[print]\\nrun\\n  grants\\n    files \\\"/\\\" read, write\"]\n"
+    ));
+    assert_eq!(
+        reasons,
+        [
+            "una.toml: `[contracts]` would not read the same in ita.una, so the migration would change it",
+            "una.toml: `[run] grants` would not read the same in ita.una, so the migration would change it"
+        ]
+    );
+}
+
+#[test]
+fn settings_name_what_differs() {
+    let (one, _) = una_project::parse_manifest(&format!(
+        "{HEAD_0_3}\n[escape_budget]\nchecked_per_module = 2\n[run]\ngrants = []\n"
+    ));
+    let (two, _) = una_project::parse_manifest(HEAD_0_3);
+    assert_eq!(
+        Settings::of(&one).differences(&Settings::of(&two)),
+        ["`[escape_budget] checked_per_module`", "`[run] grants`"]
     );
 }
