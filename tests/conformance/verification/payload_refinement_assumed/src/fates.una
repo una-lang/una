@@ -1,5 +1,5 @@
--- test: in edition 0.5, the refinement of a variant's payload field holds of the field's term under the tag of its variant: the field read through a `when` arm, a nested record field and an `is` test proves a goal that only that refinement gives, the bound of a module constant included
--- spec: spec/12 §1, §7
+-- test: in edition 0.5, the refinement of a variant's payload field holds of the field's term under the tag of its variant: the field read through the `when` arms of a parameter and of a record field proves goals that only that refinement gives, the bound of a module constant included
+-- spec: spec/12 §3
 -- expect: ok
 module fates
 

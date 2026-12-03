@@ -138,9 +138,10 @@ fn requested(obligation: &Obligation) -> Vec<F> {
         })
         .collect();
     // The tags that pick the variant of a shown field (#2582).
+    let mut seen: std::collections::BTreeSet<F> = terms.iter().cloned().collect();
     for shown in &obligation.shown {
         for (tag, _) in &shown.guards {
-            if !terms.contains(tag) {
+            if seen.insert(tag.clone()) {
                 terms.push(tag.clone());
             }
         }
@@ -1105,6 +1106,7 @@ fn shown_bindings(shown: &[Shown], requested: &[F], answer: &Answer) -> Vec<Bind
         })
         .collect();
     let mut bindings: Vec<Binding> = Vec::new();
+    let mut names: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for shown in shown {
         // A field of a variant shows only when the model's tags name that variant, at every
         // level above it: the field function of another variant is unconstrained, and its
@@ -1112,7 +1114,7 @@ fn shown_bindings(shown: &[Shown], requested: &[F], answer: &Answer) -> Vec<Bind
         let held = shown.guards.iter().all(|(tag, variant)| {
             value(tag).and_then(|raw| raw.parse::<usize>().ok()) == Some(*variant)
         });
-        if !held || bindings.iter().any(|binding| binding.name == shown.name) {
+        if !held || names.contains(shown.name.as_str()) {
             continue;
         }
         let json = match &shown.show {
@@ -1162,6 +1164,7 @@ fn shown_bindings(shown: &[Shown], requested: &[F], answer: &Answer) -> Vec<Bind
                 }
             }
         };
+        names.insert(shown.name.as_str());
         bindings.push(Binding {
             name: shown.name.clone(),
             value: json,
