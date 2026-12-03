@@ -1,0 +1,29 @@
+-- test: in edition 0.5, the refinement of a variant's payload field holds of the field's term under the tag of its variant: the field read through the `when` arms of a parameter and of a record field proves goals that only that refinement gives, the bound of a module constant included
+-- spec: spec/12 §3
+-- expect: ok
+module fates
+
+const max_tries: Nat = 3
+
+pub kind Tries = Int where it >= 1 and it <= max_tries
+
+pub kind Failure = Transient | Malformed
+
+pub kind Fate = Handled(tries: Tries) | DeadLettered(reason: Failure, tries: Tries)
+
+pub kind Letter
+  id: Text
+  fate: Fate
+
+pub tries_of(fate: Fate) -> Int
+  ensures result >= 1 and result <= 3
+=
+  when fate
+    is Handled(tries) -> tries
+    is DeadLettered(reason, tries) -> tries
+
+pub retries_left(letter: Letter) -> Nat
+=
+  when letter.fate
+    is Handled(tries) -> max_tries - tries
+    is DeadLettered(reason, tries) -> max_tries - tries

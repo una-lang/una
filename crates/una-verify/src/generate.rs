@@ -216,6 +216,11 @@ pub(crate) struct Shown {
     /// The label of its declared type, deeply, joined with its owner's for a field or a
     /// length (ADR 0078).
     pub(crate) label: una_core::Label,
+    /// For a field of a variant of a sum, or a term below one: each owner's tag and the
+    /// variant it must name. A field function of a variant the owner does not hold is
+    /// unconstrained, so such a term shows only when the model's tags name its variants
+    /// (#2582).
+    pub(crate) guards: Vec<(F, usize)>,
 }
 
 /// How a value shows.
@@ -6983,9 +6988,20 @@ impl<'p, 'i> Walker<'p, 'i> {
         // here with its range, a fact every model of the query already satisfies.
         let used = query.applications();
         let used_full = full.as_ref().map(Query::applications);
-        for item in &shown {
-            if let Show::Variant { tag, .. } = &item.show
-                && let F::App {
+        // The tags that guard a shown field of a variant are read the same way (#2582).
+        let tags: BTreeSet<&F> = shown
+            .iter()
+            .flat_map(|item| {
+                let own = match &item.show {
+                    Show::Variant { tag, .. } => Some(tag),
+                    _ => None,
+                };
+                own.into_iter()
+                    .chain(item.guards.iter().map(|(tag, _)| tag))
+            })
+            .collect();
+        for tag in tags {
+            if let F::App {
                     fun:
                         SmtFun {
                             role: FunRole::Tag { variants, .. },
@@ -7407,7 +7423,9 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// The terms a counterexample shows: named binders, `result`, and the fields and lengths
     /// over them, by name.
     fn shown(&self, query: &Query, ctx: &Ctx) -> Vec<Shown> {
-        let mut out: BTreeMap<String, Shown> = BTreeMap::new();
+        // By source name and the variants that guard the term: the fields of two variants
+        // that share a name are two terms, and the model's tag picks the one that shows.
+        let mut out: BTreeMap<(String, Vec<usize>), Shown> = BTreeMap::new();
         for term in query.applications() {
             match &term {
                 F::Const(Const {
@@ -7437,8 +7455,9 @@ impl<'p, 'i> Walker<'p, 'i> {
                     };
                     // Of the binders of one name, the latest rebind shows: the value before
                     // the assignment, when the obligation is about the assigned one.
+                    let key = (source.clone(), Vec::new());
                     if out
-                        .get(&source)
+                        .get(&key)
                         .is_some_and(|shown| rebind_number(&shown.term) > rebind_number(&term))
                     {
                         continue;
@@ -7448,12 +7467,13 @@ impl<'p, 'i> Walker<'p, 'i> {
                         ty: ty.clone(),
                     };
                     out.insert(
-                        source.clone(),
+                        key,
                         Shown {
                             name: source,
                             term: term.clone(),
                             show: self.show_kind(&value),
                             label: ty.deep_label(),
+                            guards: Vec::new(),
                         },
                     );
                 }
@@ -7488,13 +7508,16 @@ impl<'p, 'i> Walker<'p, 'i> {
                         f: term.clone(),
                         ty,
                     };
+                    let guards = variant_guards(&term);
+                    let key = (name.clone(), guards.iter().map(|(_, v)| *v).collect());
                     out.insert(
-                        name.clone(),
+                        key,
                         Shown {
                             name,
                             term: term.clone(),
                             show: self.show_kind(&value),
                             label,
+                            guards,
                         },
                     );
                 }
@@ -7971,6 +7994,35 @@ fn text_literal(text: &str) -> Tv {
 
 /// The tag of `value`, of the sum at (`module`, `kind`) with `variants` variants,
 /// `i!tag!<Sort>`.
+/// The variant guards of a shown field or length (#2582): for each field application on the
+/// path from `term` down to its binder, outermost first, whose kind is a sum, its owner's tag
+/// and the variant the field belongs to. Linear in the depth of the term.
+fn variant_guards(term: &F) -> Vec<(F, usize)> {
+    let mut guards = Vec::new();
+    let mut current = term;
+    while let F::App { fun, args } = current {
+        let Some(owner) = args.first() else {
+            break;
+        };
+        if let FunRole::Field {
+            module,
+            kind,
+            variant,
+            variants,
+            ..
+        } = &fun.role
+            && *variants > 1
+        {
+            guards.push((tag_of(owner, module, kind, *variants), *variant));
+        }
+        if !matches!(fun.role, FunRole::Field { .. } | FunRole::Len) {
+            break;
+        }
+        current = owner;
+    }
+    guards
+}
+
 fn tag_of(value: &F, module: &str, kind: &str, variants: usize) -> F {
     let sort = value.sort();
     F::App {

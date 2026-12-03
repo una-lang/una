@@ -137,6 +137,15 @@ fn requested(obligation: &Obligation) -> Vec<F> {
             _ => shown.term.clone(),
         })
         .collect();
+    // The tags that pick the variant of a shown field (#2582).
+    let mut seen: std::collections::BTreeSet<F> = terms.iter().cloned().collect();
+    for shown in &obligation.shown {
+        for (tag, _) in &shown.guards {
+            if seen.insert(tag.clone()) {
+                terms.push(tag.clone());
+            }
+        }
+    }
     for number in 1..=obligation.paths.len() {
         terms.push(path_selector(number));
     }
@@ -1096,8 +1105,18 @@ fn shown_bindings(shown: &[Shown], requested: &[F], answer: &Answer) -> Vec<Bind
             _ => None,
         })
         .collect();
-    let mut bindings = Vec::new();
+    let mut bindings: Vec<Binding> = Vec::new();
+    let mut names: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for shown in shown {
+        // A field of a variant shows only when the model's tags name that variant, at every
+        // level above it: the field function of another variant is unconstrained, and its
+        // value is no value of the run (#2582). A tag the solver gave no value hides it.
+        let held = shown.guards.iter().all(|(tag, variant)| {
+            value(tag).and_then(|raw| raw.parse::<usize>().ok()) == Some(*variant)
+        });
+        if !held || names.contains(shown.name.as_str()) {
+            continue;
+        }
         let json = match &shown.show {
             Show::Value => match value(&shown.term) {
                 Some(raw) => number_or_bool(&raw),
@@ -1145,6 +1164,7 @@ fn shown_bindings(shown: &[Shown], requested: &[F], answer: &Answer) -> Vec<Bind
                 }
             }
         };
+        names.insert(shown.name.as_str());
         bindings.push(Binding {
             name: shown.name.clone(),
             value: json,
@@ -1446,6 +1466,7 @@ mod missing_values_tests {
             term: term.clone(),
             show,
             label: una_core::Label::public(),
+            guards: Vec::new(),
         }
     }
 
@@ -1458,6 +1479,37 @@ mod missing_values_tests {
             detail: None,
             error_after_sat: false,
         }
+    }
+
+    #[test]
+    fn a_field_of_a_variant_shows_only_when_the_tag_names_that_variant() {
+        // #2582: `fate.tries` of `Handled` and of `DeadLettered` are two field functions that
+        // share a source name. The one of the variant the tag does not name is unconstrained,
+        // so it never shows; a tag without a value shows neither.
+        let tag = constant("tag", "Int");
+        let handled = constant("handled_tries", "Int");
+        let dead = constant("dead_tries", "Int");
+        let terms = vec![tag.clone(), handled.clone(), dead.clone()];
+        let guarded = |term: &F, variant: usize| Shown {
+            guards: vec![(tag.clone(), variant)],
+            ..shown("fate.tries", term, Show::Value)
+        };
+        let shown = vec![guarded(&handled, 0), guarded(&dead, 1)];
+        let names = |answer: &Answer| -> Vec<(String, serde_json::Value)> {
+            shown_bindings(&shown, &terms, answer)
+                .into_iter()
+                .map(|b| (b.name, b.value))
+                .collect()
+        };
+        assert_eq!(
+            names(&refuted(&["1", "4", "2"], None)),
+            [("fate.tries".to_owned(), serde_json::json!(2))]
+        );
+        assert_eq!(
+            names(&refuted(&["0", "3", "0"], None)),
+            [("fate.tries".to_owned(), serde_json::json!(3))]
+        );
+        assert_eq!(names(&refuted(&["", "3", "0"], None)), []);
     }
 
     #[test]

@@ -38,7 +38,7 @@ expression: first
 (assert (not (= (u!f!due!u!Kind_toolshelf_tools_Checkout |u!v!result|) (+ |u!v!today| |u!v!days|))))
 (check-sat)
 (get-model)
-(get-value (|u!v!days| (i!f!value!i!Result_u!Kind_toolshelf_tools_Checkout_u!Kind_toolshelf_tools_CheckoutError |u!v!first_try|) |u!v!member| (u!f!holding!u!Kind_toolshelf_tools_Member |u!v!member|) |u!v!result| (u!f!due!u!Kind_toolshelf_tools_Checkout |u!v!result|) |u!v!today| |i!v!path!1| |i!v!path!2|))
+(get-value (|u!v!days| (i!f!value!i!Result_u!Kind_toolshelf_tools_Checkout_u!Kind_toolshelf_tools_CheckoutError |u!v!first_try|) |u!v!member| (u!f!holding!u!Kind_toolshelf_tools_Member |u!v!member|) |u!v!result| (u!f!due!u!Kind_toolshelf_tools_Checkout |u!v!result|) |u!v!today| (i!tag!i!Result_u!Kind_toolshelf_tools_Checkout_u!Kind_toolshelf_tools_CheckoutError |u!v!first_try|) |i!v!path!1| |i!v!path!2|))
 (get-info :reason-unknown)
 (exit)
 
