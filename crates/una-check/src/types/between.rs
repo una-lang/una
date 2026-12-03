@@ -836,7 +836,11 @@ pub(crate) fn summaries(program: &Program, context: &Context<'_>) -> Summaries {
             continue;
         }
         // A cycle: every summary is `τ⁰` of the component's bodies (P11), and it reaches a
-        // request when one of them does.
+        // request when one of them does. A join unit in the component (`handlers of c.op`, or
+        // `Λ`) runs one of its parts, so each part outside the component counts too, with its
+        // own summary, which is done since components come callees first: the handler whose
+        // operation makes the request may lie outside a cycle that runs through its capability
+        // (#2622). A part without a summary counts as reaching a request with `⊤`, fail-closed.
         let mut inside = vec![false; units.len()];
         for &unit in &members {
             if let Some(slot) = inside.get_mut(unit) {
@@ -857,6 +861,17 @@ pub(crate) fn summaries(program: &Program, context: &Context<'_>) -> Summaries {
                 let between = graph.body(params, body).summarize();
                 whole = whole.join(&between.whole);
                 reaches |= between.reaches;
+            }
+            if let Some(Kind::Join(parts)) = units.get(unit).map(|u| &u.kind) {
+                for &part in parts {
+                    if inside.get(part).copied().unwrap_or(false) {
+                        continue;
+                    }
+                    let fallback = Between::all(true, top);
+                    let between = done.get(part).and_then(Option::as_ref).unwrap_or(&fallback);
+                    whole = whole.join(&between.whole);
+                    reaches |= between.reaches;
+                }
             }
         }
         for &unit in &members {

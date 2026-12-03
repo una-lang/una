@@ -1,0 +1,69 @@
+-- test: P11 over a cycle of handlers' operations (`spec/27 §9` rule 5, ADR 0116 P11, #2622): the handlers `twice` of `Pair` and `bounce` of `Getter`, both installed, perform each other's capability, so the operations of both capabilities form a cycle, and `web`, which serves `Getter.go` and leads to the request, lies outside it; the request is in `get_it`, a function the operation of `web` calls; the seed is `secret`, so the code between two requests in that cycle is `secret` and the request is refused (U4001 at the request); before #2622, P11 summarized the cycle from its own bodies only, dropped `web`, found no request reachable, and its too-low label won the meet with P10, so the schedule of the limited requests followed the `secret` (`limits_p11_cycle_live_fn_public` is its twin)
+-- spec: spec/27 §9
+-- expect: error U4001 at src/relay.una:15:25
+module relay
+
+capability Getter
+  op go(path: Text) -> Unit
+
+weigh(n: secret Int) -> secret Int = n * 3
+
+--- One request, whose failure it handles.
+get_it(path: Text) -> Unit
+  uses @http: Http[get]
+=
+  let outcome = attempt @http.get(url: "https://api.example.com/{path}", headers: [],
+    key_name: None
+  )
+  unit
+
+--- The handler whose operation leads to the request.
+handler web() for Getter
+  uses @http: Http[get]
+  op go(path) = get_it(path)
+
+fetch(path: Text) -> Unit
+  uses @g: Getter[go]
+=
+  @g.go(path)
+
+capability Pair
+  op both(path: Text) -> Unit
+
+--- Two requests through `Getter`, with work on its seed between them.
+handler twice(seed: secret Int) for Pair
+  uses @g: Getter[go]
+  op both(path) =
+    let first = @g.go(path)
+    let spent = weigh(seed)
+    @g.go(path)
+
+--- Closes a cycle of operations through the two capabilities.
+handler bounce() for Getter
+  uses @p: Pair[both]
+  op go(path) = @p.both(path)
+
+run_pair(path: Text) -> Unit
+  uses @p: Pair[both]
+=
+  @p.both(path)
+
+paired(path: Text, key: secret Int) -> Unit
+  uses @g: Getter[go]
+=
+  run_pair(path) with @p = twice(seed: key)
+
+via_bounce(path: Text) -> Unit
+  uses @p: Pair[both]
+=
+  fetch(path) with @g = bounce()
+
+with_twice(path: Text, key: secret Int) -> Unit
+  uses @g: Getter[go]
+=
+  via_bounce(path) with @p = twice(seed: key)
+
+pub main(path: Text, key: secret Int) -> Unit
+  uses @http: Http[get]
+=
+  with_twice(path, key) with @g = web()
