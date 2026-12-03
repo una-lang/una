@@ -96,7 +96,12 @@ pub(crate) fn tier_one_cancellable(
     settings.cancel = cancel;
     match una_verify::verify(&obligations, &settings) {
         Ok(outcomes) => TierOne {
-            diagnostics: una_verify::diagnostics(&obligations, &outcomes, &package.sources),
+            diagnostics: una_verify::diagnostics(
+                &obligations,
+                &outcomes,
+                &package.sources,
+                package.message_format().kind(),
+            ),
             verification: Some(Verification {
                 obligations,
                 outcomes,

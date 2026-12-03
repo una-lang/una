@@ -1642,9 +1642,14 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             }
             diagnostic.repairs.push(super::Report::escape(
                 Escape::Trusted,
-                format!(
-                    "declare `trusted module {path}` in its header and list `{path}` under `[trusted] modules` in `una.toml`"
-                ),
+                match self.env.manifest_format {
+                    una_project::Format::Toml => format!(
+                        "declare `trusted module {path}` in its header and list `{path}` under `[trusted] modules` in `una.toml`"
+                    ),
+                    una_project::Format::Ita => format!(
+                        "declare `trusted module {path}` in its header and list `{path}` under `trusted` in `ita.una`"
+                    ),
+                },
             ));
             self.report.push(diagnostic);
         }

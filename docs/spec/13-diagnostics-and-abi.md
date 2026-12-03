@@ -94,7 +94,7 @@ By kind (ADR 0033): a refuted or unknown `refinement` or `precondition` proposes
 
 A `refinement` obligation of a function value flowing into a function type (`spec/12 §3`, ADR 0037) proposes only a stronger type at the position of a function type: for a parameter, of the expected function type ("strengthen parameter 1 of `fn(Int) -> Int` to a refined kind that implies `x > 0`"); for the result, of the value's function type ("strengthen the result of `fn(Int) -> Int` to a refined kind that implies `result > 0`"). No `requires` clause, guard or `checked` is proposed, since none of them reaches a value that exists only when the function is called. The result obligation of a lambda, whose result type is not written, proposes a guard in the lambda's body.
 
-(ADR 0095.) **Escapes rank last.** A repair is an escape when it takes one of these routes: `checked`, where a runtime test replaces a static proof (`spec/06 §6`); `escape_budget`, which raises `[escape_budget] checked_per_module`; or `trusted`, which declares or lists a trusted module or declassifies through a policy (`spec/07 §5, §6`). An escape has `escape_cost` 1 and carries the `escape` key (§1); every other repair has `escape_cost` 0. A repair is one route: it never joins a fix that keeps the guarantee and an escape. Every escape comes after every repair that keeps the guarantee, so when one exists, rank 1 is never an escape. A message states the problem; the routes out of it, escapes included, are repairs. In particular:
+(ADR 0095.) **Escapes rank last.** A repair is an escape when it takes one of these routes: `checked`, where a runtime test replaces a static proof (`spec/06 §6`); `escape_budget`, which raises `[escape_budget] checked_per_module` (from edition `0.4`, `checked per module` in the `escapes` section of `ita.una`); or `trusted`, which declares or lists a trusted module or declassifies through a policy (`spec/07 §5, §6`). An escape has `escape_cost` 1 and carries the `escape` key (§1); every other repair has `escape_cost` 0. A repair is one route: it never joins a fix that keeps the guarantee and an escape. Every escape comes after every repair that keeps the guarantee, so when one exists, rank 1 is never an escape. A message states the problem; the routes out of it, escapes included, are repairs. In particular:
 
 | Code | Repairs that keep the guarantee | Escape, last |
 | --- | --- | --- |
@@ -222,7 +222,7 @@ Other diagnostics MAY include repairs (for example, a missing label with its mec
 | U3020 | authority | Call into a boundary module whose capability is not granted with `with` |
 | U3021 | authority | Call that grants a boundary module more than its ceiling |
 | U3022 | authority | Labeled operation passed to code that reads it lower |
-| U3023 | authority | Header that grants more than its lock in `una.toml` |
+| U3023 | authority | Header that grants more than its lock in `una.toml` or `ita.una` |
 | U3024 | authority | Call into a boundary module from which a release is reachable |
 | U3025 | authority | `if error` clause on an expression that cannot fail |
 | U3026 | authority | `attempt` of a call that cannot fail |
@@ -252,7 +252,7 @@ Other diagnostics MAY include repairs (for example, a missing label with its mec
 | U7002 | project | Invalid `una.toml` |
 | U7003 | project | Escape budget exceeded |
 | U7004 | project | Missing or invalid `verification.lock` |
-| U7005 | project | Trusted module not declared in both header and `una.toml` |
+| U7005 | project | Trusted module not declared in both header and `una.toml` or `ita.una` |
 | U7007 | project | A form of a preview edition that a release changed or removed |
 | U7008 | project | Invalid `ita.una` or `itaty.una` |
 | U7009 | project | Missing, invalid or inconsistent `ita.lock` |
@@ -389,7 +389,7 @@ Every command prints one JSON document with `--json`, its `schema` key first (AD
 - `dependencies` (edition `0.4`, ADR 0122 rule 58), after `handler_authority`: every package of the program other than the root, in name order, with its source, digest, the ceiling each dependent writes for it, its effective ceiling, the authority its code uses, and the trust it adds (`spec/30 §12` rule 8). A package with no dependencies has `[]`. The key is additive, and the schema stays `una.report/2`.
 - `information.policy_calls`: every call of a policy, in source order, with the policy, its purpose and owner, and the site.
 - `information.timing` (edition 0.4, ADR 0116 rule 21), after `policy_calls`: each `for ever within`, in source order, as `{"construct": "for ever within", "function": "m.f", "label": "internal", "site": {...}}`, with the timing label of its body (`spec/26 §7`), and (ADR 0117 rule 13) each `e within d` whose timing label is above `public`, as `{"construct": "within", ...}`, with the timing label of `e` (`spec/27 §5`), and each `first of` whose timing label is above `public`, as `{"construct": "first of", ...}`, with the join of the timing labels of its branches (`spec/27 §6`), and (#1708) each check point whose count data above `public`, at most `internal`, decide in a package whose program can run started tasks, as `{"construct": "task switch", ...}`, with that label (`spec/27 §8` rule 5), and (ADR 0116 amendment of 2026-11-09, accepted, #898) each reading of `Clock.now` whose timing label `L_clk` is above `public`, as `{"construct": "Clock.now", ...}`, with that label (`spec/14 §3`), all in source order. A `task switch` or a `Clock.now` in a handler's operation body names the handler, `m.h`, as its `function`. A policy call whose argument data at `internal` decide is such a check point, the call of its `via` (clarification of 2026-11-22, #2214). The report of a package that its diagnostics refuse has no `task switch` entry: the list is of an accepted package. The key is absent when the list is empty, so the reports of earlier editions do not change, and the schema stays `una.report/2`.
-- `escapes.checked`: every module that uses `checked`, with the count and the budget of `una.toml`.
+- `escapes.checked`: every module that uses `checked`, with the count and the budget of `una.toml`, or from edition `0.4` of `ita.una`.
 - `assumptions`: every capability the package declares, with its operations and their `ensures` clauses as `op: clause`.
 - `premises` (ADR 0094 rule 5), after `assumptions`: the premises on the host that the acceptance of a package rests on, the Assumed zone's part that the deployment, not the package, must make true. They are assumed, never proven: neither `una check` nor the formal model establishes them. Each is an object `{"id": "H1", "statement": "...", "used_for": [...]}`, in this order, with the statement as written here:
   - **H1:** whether a read fails depends on the path and on which files exist, not on their content.

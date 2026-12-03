@@ -9,8 +9,8 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use una_diag::{
     Binding, Code, Counterexample, Diagnostic, DiagnosticList, Edit, Escape, Limit, Location,
-    ObligationKind, ObligationRef, ObligationStatus, Position, Related, Repair, Widening,
-    render_json,
+    ManifestKind, ObligationKind, ObligationRef, ObligationStatus, Position, Related, Repair,
+    Widening, render_json,
 };
 
 /// The JSON code blocks of `spec/13 §1`, in document order.
@@ -178,8 +178,8 @@ fn repairs_are_ordered_by_escape_cost_then_rank_and_renumbered() {
     // in output order.
     let mut diagnostic = minimal(Code::U5002, "src/a.una", 1);
     for (rank, escape) in [
-        (2, Some(Escape::Checked)),
-        (1, Some(Escape::Checked)),
+        (2, Some(Escape::Checked(ManifestKind::Toml))),
+        (1, Some(Escape::Checked(ManifestKind::Toml))),
         (2, None),
         (1, None),
     ] {
@@ -209,8 +209,8 @@ fn repairs_are_ordered_by_escape_cost_then_rank_and_renumbered() {
         [
             (0, 1, "rank 1, escape None"),
             (0, 2, "rank 2, escape None"),
-            (1, 3, "rank 1, escape Some(Checked)"),
-            (1, 4, "rank 2, escape Some(Checked)"),
+            (1, 3, "rank 1, escape Some(Checked(Toml))"),
+            (1, 4, "rank 2, escape Some(Checked(Toml))"),
         ]
     );
 }
@@ -221,7 +221,7 @@ fn a_widening_ranks_after_the_repairs_that_keep_authority_and_before_an_escape()
     // and cost while `escape_cost` stays 0.
     let mut diagnostic = minimal(Code::U3002, "src/a.una", 1);
     for (escape, widens, description) in [
-        (Some(Escape::Checked), None, "escape"),
+        (Some(Escape::Checked(ManifestKind::Toml)), None, "escape"),
         (None, Some(Widening::Authority), "widen"),
         (None, None, "keep"),
     ] {

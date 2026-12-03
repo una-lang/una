@@ -3,7 +3,7 @@
 //! `spec/13 §1, §3`).
 
 use una_diag::{
-    Code, Counterexample, Diagnostic, Edit, Escape, ObligationKind, ObligationRef,
+    Code, Counterexample, Diagnostic, Edit, Escape, ManifestKind, ObligationKind, ObligationRef,
     ObligationStatus, Related, Repair,
 };
 use una_syntax::SourceDb;
@@ -15,11 +15,13 @@ use crate::run::Outcome;
 /// 0092, amendment of 2026-10-14).
 const WITHHELD: &str = "; not applied while an obligation of this package is unknown (U5002)";
 
-/// The diagnostics of the obligations that are not proven.
+/// The diagnostics of the obligations that are not proven. `manifest` is the kind of the
+/// package's manifest, whose name and sections the messages and repairs use (#2626).
 pub fn diagnostics(
     obligations: &[Obligation],
     outcomes: &[Outcome],
     sources: &SourceDb,
+    manifest: ManifestKind,
 ) -> Vec<Diagnostic> {
     // ADR 0092, amendment of 2026-10-14, condition (h): while any obligation of the package is
     // unknown, which can depend on the solver's time, no edit of a callee's condition is given.
@@ -55,7 +57,7 @@ pub fn diagnostics(
         };
         let mut diagnostic = Diagnostic::error(
             code,
-            message(obligation, outcome),
+            message(obligation, outcome, manifest),
             sources.location(primary),
         );
         if let Some((span, what)) = related {
@@ -105,11 +107,14 @@ pub fn diagnostics(
                 widens: None,
                 rank: 1,
                 escape: None,
-                description: "write the locked condition in `una.toml` with terms the verifier encodes (`spec/12 §2`)".to_owned(),
+                description: format!(
+                    "write the locked condition in `{}` with terms the verifier encodes (`spec/12 §2`)",
+                    manifest.file()
+                ),
                 edit: None,
             }];
         } else {
-            diagnostic.repairs = repairs(obligation);
+            diagnostic.repairs = repairs(obligation, manifest);
             if let Some(effect) = &obligation.site.effect {
                 condition_edit(
                     &mut diagnostic.repairs,
@@ -126,7 +131,8 @@ pub fn diagnostics(
 }
 
 /// The diagnostic's message: the obligation, and whether it is refuted or why it is unknown.
-fn message(obligation: &Obligation, outcome: &Outcome) -> String {
+fn message(obligation: &Obligation, outcome: &Outcome, manifest: ManifestKind) -> String {
+    let file = manifest.file();
     let name = obligation
         .declaration
         .rsplit_once('.')
@@ -144,11 +150,11 @@ fn message(obligation: &Obligation, outcome: &Outcome) -> String {
         // verifier encodes".
         if outcome.status == ObligationStatus::Unknown && obligation.unencodable.is_some() {
             return format!(
-                "the condition `{condition}` that `una.toml` locks on `{operation}` in `{function}` is outside what the verifier encodes"
+                "the condition `{condition}` that `{file}` locks on `{operation}` in `{function}` is outside what the verifier encodes"
             );
         }
         let base = format!(
-            "the header of `{function}` lets `{operation}` run where `{condition}` does not hold, which `una.toml` locks"
+            "the header of `{function}` lets `{operation}` run where `{condition}` does not hold, which `{file}` locks"
         );
         return match outcome.status {
             ObligationStatus::Unknown => {
@@ -249,7 +255,7 @@ fn message(obligation: &Obligation, outcome: &Outcome) -> String {
 /// (R-021): a stronger parameter type only when the value is a parameter, a
 /// `requires` clause only in a private function and over its parameters, and no candidate for
 /// a ground goal.
-fn repairs(obligation: &Obligation) -> Vec<Repair> {
+fn repairs(obligation: &Obligation, manifest: ManifestKind) -> Vec<Repair> {
     let goal = &obligation.goal;
     let site = &obligation.site;
     // ADR 0092 rule 5: the goal is ground, and the repairs are the condition's. None removes
@@ -309,7 +315,7 @@ fn repairs(obligation: &Obligation) -> Vec<Repair> {
                 ),
             ));
             candidates.push((
-                Some(Escape::Checked),
+                Some(Escape::Checked(manifest)),
                 format!("check the value with `checked(value, {goal}) else fail <Variant>`"),
             ));
         }

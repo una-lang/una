@@ -1285,10 +1285,12 @@ impl<'p, 'a> Checker<'p, 'a> {
                     header.span.start,
                     header.span.start + "trusted".len(),
                 );
-                // A single file has no una.toml to list the module in.
+                // A single file has no manifest to list the module in.
                 let message = if self.package.single {
                     format!(
-                        "module `{path}` is `trusted`, but a file checked on its own has no una.toml to list it in [trusted] modules"
+                        "module `{path}` is `trusted`, but a file checked on its own has no {} to list it in {}",
+                        settings.format.file(),
+                        list_name
                     )
                 } else {
                     format!(

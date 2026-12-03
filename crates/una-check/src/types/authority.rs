@@ -4240,6 +4240,17 @@ pub(crate) fn budget(
         by_module.entry(*module).or_default().push(*span);
     }
     let allowed = usize::try_from(settings.checked_per_module).unwrap_or(usize::MAX);
+    // The budget in the words of the package's manifest (#2626).
+    let (budget, raise) = match settings.format {
+        una_project::Format::Toml => (
+            "`[escape_budget] checked_per_module`",
+            "raise `checked_per_module` in `[escape_budget]` of `una.toml`",
+        ),
+        una_project::Format::Ita => (
+            "`checked per module` in the `escapes` section",
+            "raise `checked per module` in the `escapes` section of `ita.una`",
+        ),
+    };
     for (module, spans) in by_module {
         if spans.len() <= allowed {
             continue;
@@ -4252,7 +4263,7 @@ pub(crate) fn budget(
             Code::U7003,
             *first,
             format!(
-                "module `{path}` uses `checked` {}, and `[escape_budget] checked_per_module` allows {allowed}",
+                "module `{path}` uses `checked` {}, and {budget} allows {allowed}",
                 super::expr::count(spans.len(), "time")
             ),
         );
@@ -4268,10 +4279,9 @@ pub(crate) fn budget(
         diagnostic.repairs.push(Report::advice(
             "handle the values where the fact does not hold with a guard (`if` or a `when` arm), and remove the `checked`",
         ));
-        diagnostic.repairs.push(Report::escape(
-            Escape::EscapeBudget,
-            "raise `checked_per_module` in `[escape_budget]` of `una.toml`",
-        ));
+        diagnostic
+            .repairs
+            .push(Report::escape(Escape::EscapeBudget, raise));
         report.push(diagnostic);
     }
 }

@@ -204,12 +204,35 @@ pub struct Limit {
     pub seen: Option<u64>,
 }
 
+/// The kind of a package's manifest, which a message names when it points the reader at a
+/// setting (#2626): `una.toml`, editions `0.1` to `0.3` (ADR 0021), or `ita.una`, from edition
+/// `0.4` (ADR 0122). It changes only the words, never what is checked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ManifestKind {
+    /// `una.toml`, with its tables, as `[escape_budget] checked_per_module`.
+    #[default]
+    Toml,
+    /// `ita.una`, with its sections, as `checked per module` in `escapes` (`spec/30 §2`).
+    Ita,
+}
+
+impl ManifestKind {
+    /// The manifest's file name.
+    pub fn file(self) -> &'static str {
+        match self {
+            ManifestKind::Toml => "una.toml",
+            ManifestKind::Ita => "ita.una",
+        }
+    }
+}
+
 /// The escape hatch a repair takes (`spec/13 §3`, ADR 0095 rule 2). A repair that takes none
 /// keeps the guarantee the diagnostic enforces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Escape {
-    /// A runtime test replaces a static proof (`spec/06 §6`).
-    Checked,
+    /// A runtime test replaces a static proof (`spec/06 §6`). The manifest kind names the
+    /// budget the use counts against in the words of the package's manifest (#2626).
+    Checked(ManifestKind),
     /// `[escape_budget] checked_per_module` is raised.
     EscapeBudget,
     /// A module is declared or listed as trusted, or a value is declassified through a policy
@@ -221,7 +244,7 @@ impl Escape {
     /// The kind in the `escape` key of a repair, for example `checked`.
     pub fn kind(self) -> &'static str {
         match self {
-            Escape::Checked => "checked",
+            Escape::Checked(_) => "checked",
             Escape::EscapeBudget => "escape_budget",
             Escape::Trusted => "trusted",
         }
@@ -230,8 +253,11 @@ impl Escape {
     /// One sentence that says what the guarantee loses.
     pub fn cost(self) -> &'static str {
         match self {
-            Escape::Checked => {
+            Escape::Checked(ManifestKind::Toml) => {
                 "a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against [escape_budget] and is listed in the build report"
+            }
+            Escape::Checked(ManifestKind::Ita) => {
+                "a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against `checked per module` in the `escapes` section of ita.una and is listed in the build report"
             }
             Escape::EscapeBudget => {
                 "the module may use more runtime tests in place of proofs; each one is listed in the build report and needs review"

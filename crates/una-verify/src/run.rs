@@ -1691,6 +1691,7 @@ mod missing_values_tests {
             std::slice::from_ref(&obligation),
             std::slice::from_ref(&refutation),
             &sources,
+            una_diag::ManifestKind::Toml,
         );
         assert_eq!(diagnostics[0].code, una_diag::Code::U5002);
         assert!(
@@ -1768,6 +1769,7 @@ mod missing_values_tests {
             std::slice::from_ref(&obligation),
             std::slice::from_ref(&refutation),
             &sources,
+            una_diag::ManifestKind::Toml,
         );
         assert_eq!(diagnostics.len(), 1);
         let diagnostic = &diagnostics[0];
@@ -1793,6 +1795,21 @@ mod missing_values_tests {
             [
                 "write the locked condition in `una.toml` with terms the verifier encodes (`spec/12 §2`)"
             ]
+        );
+        // #2626: in a package of `ita.una`, the message and the repair name `ita.una`.
+        let ita = crate::report::diagnostics(
+            std::slice::from_ref(&obligation),
+            std::slice::from_ref(&refutation),
+            &sources,
+            una_diag::ManifestKind::Ita,
+        );
+        assert_eq!(
+            ita[0].message,
+            "the condition `mode == unit` that `ita.una` locks on `@catalog.set_price` in `update` is outside what the verifier encodes"
+        );
+        assert_eq!(
+            ita[0].repairs[0].description,
+            "write the locked condition in `ita.una` with terms the verifier encodes (`spec/12 §2`)"
         );
         let proof = Answer {
             status: Status::Proven,

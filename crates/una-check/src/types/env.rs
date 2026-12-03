@@ -494,6 +494,8 @@ pub(crate) struct Env<'a> {
     pub(crate) project_code: Code,
     /// The package's manifest, `una.toml` or `ita.una`, as messages name it (ADR 0122 rule 13).
     pub(crate) manifest_file: &'static str,
+    /// The kind of the package's manifest, whose tables or sections messages name (#2626).
+    pub(crate) manifest_format: una_project::Format,
     /// The boundaries of `una.toml`, and the boundary whose extent holds each package module
     /// (ADR 0093 rules 1 and 9); empty before edition 0.3.
     pub(crate) boundaries: super::boundary::Boundaries,
@@ -625,6 +627,7 @@ impl<'a> Env<'a> {
         collections: Option<Source<'a>>,
         limit: Option<Source<'a>>,
         categories: Vec<String>,
+        format: una_project::Format,
         edition: Edition,
         profile: Profile,
         report: &mut Report<'_>,
@@ -673,8 +676,9 @@ impl<'a> Env<'a> {
             opaque_plain: BTreeSet::new(),
             trusted_listed: BTreeSet::new(),
             trusted_dependencies: BTreeSet::new(),
-            project_code: Code::U7002,
-            manifest_file: "una.toml",
+            project_code: format.code(),
+            manifest_file: format.file(),
+            manifest_format: format,
             boundaries: super::boundary::Boundaries::default(),
             holds_function_kinds: Vec::new(),
             holds_reply_kinds: Vec::new(),
@@ -2857,9 +2861,14 @@ impl<'a> Env<'a> {
                 let mut diagnostic = report.make(
                     Code::U4007,
                     category.span,
-                    format!(
-                        "label category `{name}` is not declared in `[labels] categories` of `una.toml`"
-                    ),
+                    match self.manifest_format {
+                        una_project::Format::Toml => format!(
+                            "label category `{name}` is not declared in `[labels] categories` of `una.toml`"
+                        ),
+                        una_project::Format::Ita => format!(
+                            "label category `{name}` is not declared in the `labels` section of `ita.una`"
+                        ),
+                    },
                 );
                 if let Some(close) = closest(name, self.categories.iter().map(String::as_str)) {
                     diagnostic.repairs.push(report.edit(

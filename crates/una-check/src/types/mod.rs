@@ -602,6 +602,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             .map(|tree| standard.source(tree)),
         standard.limit.as_ref().map(|tree| standard.source(tree)),
         categories,
+        package.settings.format,
         package.settings.edition,
         package.settings.profile,
         &mut report,
@@ -612,8 +613,6 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         .iter()
         .map(|entry| entry.value.clone())
         .collect();
-    env.project_code = package.settings.format.code();
-    env.manifest_file = package.settings.format.file();
     env.serve_driver = package
         .settings
         .serve
@@ -2402,6 +2401,7 @@ mod tests {
             standard.collections.as_ref().map(source),
             standard.limit.as_ref().map(source),
             Vec::new(),
+            una_project::Format::Toml,
             edition,
             una_project::Profile::App,
             &mut report,
