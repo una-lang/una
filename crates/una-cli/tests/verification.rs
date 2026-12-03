@@ -1309,6 +1309,90 @@ pub taken(n: Int, fate: Fate) -> Int
 }
 
 #[test]
+fn a_scalar_constant_factor_is_its_literal_in_the_query_2581() {
+    // #2581, `spec/10 §8` T-Const rule 5 and `spec/12 §2`, `§3`: a module constant of a scalar
+    // type is a literal of the refinement language, and the query holds its value. A product,
+    // a quotient and a remainder with it are linear, so no query applies the uninterpreted
+    // `i!mul!Int`, `i!div!Int` or `i!mod!Int`, and a goal that needs the constant's value is
+    // decided: proven, or refuted with a counterexample, never unknown.
+    let source = "module facts
+
+const per_hedge: Nat = 10
+
+const six: Int = 2 * 3
+
+const neg: Int = -4
+
+pub kind Tally
+  requests: Nat
+  hedges: Nat
+
+pub kind Spend = Tally where per_hedge * it.hedges <= it.requests
+
+pub armed(t: Spend) -> Int
+  requires t.hedges >= 1
+  ensures result >= 10
+=
+  t.requests
+
+pub over(t: Spend) -> Int
+  requires t.hedges >= 1
+  ensures result >= 11
+=
+  t.requests
+
+pub times(x: Int) -> Int
+  ensures result == x * six
+  ensures result == 0 - neg * x + 2 * x
+=
+  x * 6
+
+pub parts(x: Nat) -> Int
+  ensures result == x / per_hedge + x mod per_hedge
+=
+  const room = per_hedge * (x + 1) <= x + 1
+  x / 10 + x mod 10
+";
+    let queries = queries_0_4("constant_factor_queries", source);
+    assert!(queries.len() >= 5, "{queries:#?}");
+    for query in &queries {
+        for uninterpreted in ["i!mul!Int", "i!div!Int", "i!mod!Int"] {
+            assert!(!query.contains(uninterpreted), "{uninterpreted}:\n{query}");
+        }
+    }
+    let root = facts_package_0_5("constant_factor_outcomes", source);
+    let output = una(&["--json", "check", root.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let document: Value = serde_json::from_str(stdout(&output)).unwrap();
+    let diagnostics = document["diagnostics"].as_array().unwrap();
+    // Only `over` is refuted: every other goal is proven, by the constants' values.
+    assert_eq!(diagnostics.len(), 1, "{document}");
+    let refuted = &diagnostics[0];
+    assert_eq!(refuted["code"], "U5001", "{refuted}");
+    let bindings: Vec<(String, Value)> = refuted["counterexample"]["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| (b["name"].as_str().unwrap().to_owned(), b["value"].clone()))
+        .collect();
+    let value = |name: &str| {
+        bindings
+            .iter()
+            .find(|(n, _)| n == name)
+            .and_then(|(_, v)| v.as_i64())
+    };
+    let (Some(hedges), Some(requests)) = (value("t.hedges"), value("t.requests")) else {
+        panic!("{bindings:?}")
+    };
+    // The model satisfies the refinement with the constant's value, and refutes the goal.
+    assert!(
+        hedges >= 1 && 10 * hedges <= requests && requests < 11,
+        "{bindings:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_sum_value_through_a_record_field_shows_in_the_counterexample() {
     // #902: a sum kind's value reached through a record field and passed to a function with no
     // `ensures` is shown by its tag, which no assertion of the query used. The model query

@@ -1,0 +1,18 @@
+-- test: a bound that the value of a constant factor does not give is refuted with a counterexample, not unknown: one hedge for ten requests does not make eleven
+-- spec: spec/12 §2, §3
+-- expect: error U5001 at src/m.una:18:3
+module m
+
+const per_hedge: Nat = 10
+
+pub kind Tally
+  requests: Nat
+  hedges: Nat
+
+pub kind Spend = Tally where per_hedge * it.hedges <= it.requests
+
+pub armed(t: Spend) -> Int
+  requires t.hedges >= 1
+  ensures result >= 11
+=
+  t.requests

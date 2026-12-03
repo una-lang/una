@@ -1,0 +1,15 @@
+-- test: in code, a division and a `mod` by a constant whose value is zero keep their `division` obligation, refuted; by a nonzero constant they have none
+-- spec: spec/12 §3
+-- expect: error U5001 at src/m.una:11:28
+-- expect: error U5001 at src/m.una:13:27
+module m
+
+const zero: Int = 0
+
+const ten: Int = 10
+
+pub split(x: Int) -> Int = x / zero
+
+pub rest(x: Int) -> Int = x mod zero
+
+pub fine(x: Int) -> Int = x / ten + x mod ten
