@@ -1,0 +1,59 @@
+-- test: P11 over a cycle of handlers' operations (`spec/27 §9` rule 5, ADR 0116 P11, #2622): a handler `bounce` of `Getter` that is never installed performs `Pair.both`, whose handler `twice` performs `Getter.go` twice, so the operations of both capabilities form a cycle, and `web`, which serves `Getter.go` and leads to the request, lies outside it; the request is in `get_it`, a function the operation of `web` calls; the seed is a `public` `Int`, so nothing above `internal` runs between two requests and the limits are accepted (`limits_p11_cycle_dead_fn_secret` is its twin)
+-- spec: spec/27 §9
+-- expect: ok
+module relay
+
+capability Getter
+  op go(path: Text) -> Unit
+
+weigh(n: Int) -> Int = n * 3
+
+--- One request, whose failure it handles.
+get_it(path: Text) -> Unit
+  uses @http: Http[get]
+=
+  let outcome = attempt @http.get(url: "https://api.example.com/{path}", headers: [],
+    key_name: None
+  )
+  unit
+
+--- The handler whose operation leads to the request.
+handler web() for Getter
+  uses @http: Http[get]
+  op go(path) = get_it(path)
+
+fetch(path: Text) -> Unit
+  uses @g: Getter[go]
+=
+  @g.go(path)
+
+capability Pair
+  op both(path: Text) -> Unit
+
+--- Two requests through `Getter`, with work on its seed between them.
+handler twice(seed: Int) for Pair
+  uses @g: Getter[go]
+  op both(path) =
+    let first = @g.go(path)
+    let spent = weigh(seed)
+    @g.go(path)
+
+--- Closes a cycle of operations through the two capabilities.
+handler bounce() for Getter
+  uses @p: Pair[both]
+  op go(path) = @p.both(path)
+
+run_pair(path: Text) -> Unit
+  uses @p: Pair[both]
+=
+  @p.both(path)
+
+paired(path: Text, key: Int) -> Unit
+  uses @g: Getter[go]
+=
+  run_pair(path) with @p = twice(seed: key)
+
+pub main(path: Text, key: Int) -> Unit
+  uses @http: Http[get]
+=
+  paired(path, key) with @g = web()

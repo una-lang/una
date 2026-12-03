@@ -1,0 +1,50 @@
+-- test: P11 over a cycle of handlers' operations (`spec/27 §9` rule 5, ADR 0116 P11, #2622): the handler `relay` of `Getter` performs `Getter.go` twice, served by the `web` installed around it, so its operation and the operations of `Getter` form a cycle, and `web`, which leads to the request, lies outside it; the request is written in the operation of `web`; the seed is `secret`, so the request is refused (U4001 at the request), whatever its `τ_conc`
+-- spec: spec/27 §9
+-- expect: error U4001 at src/relay.una:24:27
+module relay
+
+capability Getter
+  op go(path: Text) -> Unit
+
+weigh(n: secret Int) -> secret Int = n * 3
+
+--- One request, whose failure it handles.
+get_it(path: Text) -> Unit
+  uses @http: Http[get]
+=
+  let outcome = attempt @http.get(url: "https://api.example.com/{path}", headers: [],
+    key_name: None
+  )
+  unit
+
+--- The handler whose operation leads to the request.
+handler web() for Getter
+  uses @http: Http[get]
+  op go(path) =
+    let outcome = attempt @http.get(url: "https://api.example.com/{path}", headers: [],
+      key_name: None
+    )
+    unit
+
+fetch(path: Text) -> Unit
+  uses @g: Getter[go]
+=
+  @g.go(path)
+
+--- Performs its own capability, served by the handler installed around it.
+handler relay(seed: secret Int) for Getter
+  uses @g: Getter[go]
+  op go(path) =
+    let first = @g.go(path)
+    let spent = weigh(seed)
+    @g.go(path)
+
+middle(path: Text, key: secret Int) -> Unit
+  uses @g: Getter[go]
+=
+  fetch(path) with @g = relay(seed: key)
+
+pub main(path: Text, key: secret Int) -> Unit
+  uses @http: Http[get]
+=
+  middle(path, key) with @g = web()

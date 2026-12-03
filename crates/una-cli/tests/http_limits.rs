@@ -679,6 +679,109 @@ fn a_limited_grant_flag_is_refused_before_main_when_l_lim_is_secret() {
     }
 }
 
+/// The cycle of #2622: `bounce`, a handler of `Getter` that is never installed, performs
+/// `Pair.both`, whose handler `twice` performs `Getter.go` twice with work on its seed between
+/// the calls, so P11's call graph has a cycle through both capabilities; `web`, which serves
+/// `Getter.go` and calls `get_it`, the function that makes the request, lies outside it. The
+/// seed is `secret` when `secretly`, and a `public` `Int` otherwise.
+fn cycle_program(port: u16, secretly: bool) -> String {
+    let ty = if secretly { "secret Int" } else { "Int" };
+    format!(
+        r#"module relay
+
+capability Getter
+  op go(path: Text) -> Unit
+
+capability Pair
+  op both(path: Text) -> Unit
+
+seed() -> {ty} = 7
+
+weigh(n: {ty}) -> {ty} = n * 3
+
+get_it(path: Text) -> Unit
+  uses @http: Http[get]
+=
+  let outcome = attempt @http.get(url: "http://127.0.0.1:{port}/{{path}}", headers: [], key_name: None)
+  unit
+
+handler web() for Getter
+  uses @http: Http[get]
+  op go(path) = get_it(path)
+
+handler twice(seed: {ty}) for Pair
+  uses @g: Getter[go]
+  op both(path) =
+    let first = @g.go(path)
+    let spent = weigh(seed)
+    @g.go(path)
+
+handler bounce() for Getter
+  uses @p: Pair[both]
+  op go(path) = @p.both(path)
+
+run_pair(path: Text) -> Unit
+  uses @p: Pair[both]
+=
+  @p.both(path)
+
+paired(path: Text) -> Unit
+  uses @g: Getter[go]
+=
+  run_pair(path) with @p = twice(seed: seed())
+
+pub main() -> Unit
+  uses @http: Http[get]
+=
+  paired("a") with @g = web()
+"#
+    )
+}
+
+#[test]
+fn a_limited_grant_flag_is_refused_when_a_cycle_of_handlers_works_on_a_secret() {
+    // #2622 (lane S): P11 summarized a cycle of handlers' operations from the bodies inside the
+    // cycle only, so the request that `web`, outside it, leads to was not seen, and the `secret`
+    // work between two requests in `twice` did not count; the meet with P10 took that too-low
+    // label, and a limited `--grant` was accepted, so the limit's schedule followed the
+    // `secret` (review 1 of #2621). Now the run and the executable are refused before `main`
+    // (exit code 2), with no request sent; the `public` twin starts and makes both requests.
+    let server = Server::start();
+    let port = server.port;
+    let limited = format!("http:http://127.0.0.1:{port}:get;1/once");
+    let grants = format!("    http \"http://127.0.0.1:{port}\" get\n");
+    for (secretly, code) in [(true, 2), (false, 0)] {
+        let dir = package("relay", &grants, &cycle_program(port, secretly));
+        let checked = una(&dir, &["check", "."]);
+        assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+        server.take();
+        let run = una(&dir, &["run", ".", "--grant", &limited]);
+        assert_eq!(run.status.code(), Some(code), "{run:?}");
+        assert_eq!(server.take(), if secretly { 0 } else { 2 }, "{run:?}");
+        let built = una(&dir, &["build", "."]);
+        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        let native = Command::new(dir.join("target/una/relay"))
+            .args(["--grant", &limited])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(native.status.code(), Some(code), "{native:?}");
+        assert_eq!(server.take(), if secretly { 0 } else { 2 }, "{native:?}");
+        if secretly {
+            for output in [&run, &native] {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    stderr.contains(&format!(
+                        "the grant `{limited}` has limits, but this program's requests are timed by `secret` data"
+                    )),
+                    "{stderr}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn a_limited_grant_flag_needs_edition_0_4() {
     // `RateLimited` exists in edition 0.4 only, so a package of an earlier edition takes no
