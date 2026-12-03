@@ -1,0 +1,29 @@
+-- test: the request of the example `proxy` (#2542, #1717): a grant with limits, and started tasks whose request's headers go through `filter` with a lambda written at the call; the lambda counts by what it captures and runs (`spec/27 §11` rule 3), so `κ` of the `tasks` statement, `τ_conc` at the request and the ancestors' `τ⁰` (`spec/27 §9` rule 5, P10) are `internal`, and the limits are accepted, which the preview's `⊤` for a prelude call with a function argument refused; its twin is `tconc_limits_lambda_prelude_secret`
+-- spec: spec/27 §11
+-- expect: ok
+module proxy
+
+import std.host (Header, Http, Request)
+
+--- Forwards one request to the upstream, after an allowlist of its headers.
+forward(request: internal Request) -> Unit
+  uses @http: Http[get]
+=
+  const upstream = attempt @http.get("https://upstream.example{request.target}",
+    headers: outbound(request.headers), key_name: None
+  )
+  unit
+
+--- Only the headers the upstream needs, by an allowlist.
+outbound(headers: internal List[Header]) -> internal List[Header] = headers.filter(keep: fn(h) -> ["accept",
+    "user-agent"
+  ].contains(item: h.name))
+
+--- A task per request, each forwarding it to the upstream.
+pub serve(requests: internal List[Request]) -> Unit
+  uses @http: Http[get]
+=
+  tasks at most 8 at once
+    for request in requests
+      start forward(request)
+  unit

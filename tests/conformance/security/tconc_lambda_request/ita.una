@@ -1,0 +1,7 @@
+ita tconc_lambda_request
+  version 0.1.0
+  edition 0.5
+
+run
+  grants
+    http "https://api.example.com" get

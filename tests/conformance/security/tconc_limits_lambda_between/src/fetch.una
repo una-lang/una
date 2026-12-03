@@ -1,0 +1,23 @@
+-- test: the precision of #2542 holds in both terms of `L_lim` (`spec/27 §9` rule 5): between two requests, a lambda written at `filter` calls `needed`, whose body works on a `secret` value it makes; the ancestors' `τ⁰` (P10) counts what the lambda runs where it is written, and the code between the requests (P11) counts it too, so their meet is `secret` and the limits are refused (U4001); a term that dropped the lambda's body would make the meet `internal` and accept it; its twin is `tconc_limits_lambda_between_public`
+-- spec: spec/27 §11
+-- expect: error U4001 at src/fetch.una:20:25
+-- expect: error U4001 at src/fetch.una:22:26
+module fetch
+
+import std.host (Header, Http)
+
+--- Whether the upstream needs `h`, after work on a `secret` value made here.
+needed(h: Header) -> Bool
+=
+  const k: secret Int = 3000000
+  const spent = k * h.name.len
+  ["accept", "user-agent"].contains(item: h.name)
+
+--- Two requests, with the headers of the second filtered between them.
+pub fetch_twice(headers: List[Header]) -> Unit
+  uses @http: Http[get]
+=
+  const first = attempt @http.get("https://upstream.example/a", headers: [], key_name: None)
+  const kept = headers.filter(keep: fn(h) -> needed(h))
+  const second = attempt @http.get("https://upstream.example/b", headers: kept, key_name: None)
+  unit

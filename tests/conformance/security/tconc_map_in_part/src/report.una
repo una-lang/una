@@ -1,6 +1,6 @@
--- test: precise `τ_conc` (ADR 0116 F, item 7): a branch that calls `map` has `κ = ⊤`, even with a lambda written at the call, so `report(n)` in the sibling branch runs beside `⊤` work and its printed value carries it (U4003 at the print)
+-- test: precise `τ_conc` (ADR 0116 F, item 7, refined by #2542): a branch calls `map` with a lambda written at the call, which counts by what it captures and runs (`spec/27 §11` rule 3), here `public` data only, so `κ` of the `together` is `public` and the printed value of `report(n)` in the sibling branch is accepted; before #2542 the call made `κ = ⊤` and the print was U4003. The twins with labeled data are the `tconc_lambda_*` cases
 -- spec: spec/27 §11
--- expect: error U4003 at src/report.una:16:18
+-- expect: ok
 module report
 
 import std.time (millisecond)

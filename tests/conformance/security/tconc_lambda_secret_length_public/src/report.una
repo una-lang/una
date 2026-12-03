@@ -1,0 +1,25 @@
+-- test: the twin of `tconc_lambda_secret_length`: the same filter over a `public` list, so `κ` of the `together` is `public` and the print is accepted (`spec/27 §11` rule 3, #2542)
+-- spec: spec/27 §11
+-- expect: ok
+module report
+
+import std.time (millisecond)
+
+step(n: Int) -> Int = n + 1
+
+--- Prints whether `step(n)` met its deadline: the value carries the deadline's timing label.
+report(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  const v = step(n) within 10 * millisecond
+    if error use 0
+  @console.print("{v}")
+
+--- One branch filters the `public` list `xs`, the other runs `report(n)`.
+pub both(xs: List[Int], n: Int) -> Int
+  uses @console: Console[print]
+=
+  together
+    const kept = xs.filter(keep: fn(x: Int) -> x > 0)
+    const r = report(n)
+  kept.len

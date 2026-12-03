@@ -1,0 +1,25 @@
+-- test: a lambda written at a prelude call counts by what it captures (`spec/27 §11` rule 3, #2542): a branch maps `xs` with a lambda that captures the `secret` parameter `key`, so `κ` of the `together` is `secret` and the printed value of the sibling's `within` carries it (U4003 at the print); its twin is `tconc_lambda_capture_public`
+-- spec: spec/27 §11
+-- expect: error U4003 at src/report.una:16:18
+module report
+
+import std.time (millisecond)
+
+step(n: Int) -> Int = n + 1
+
+--- Prints whether `step(n)` met its deadline: the value carries the deadline's timing label.
+report(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  const v = step(n) within 10 * millisecond
+    if error use 0
+  @console.print("{v}")
+
+--- One branch maps `xs` with a lambda that captures `key`, the other runs `report(n)`.
+pub both(xs: List[Int], key: secret Int, n: Int) -> List[secret Int]
+  uses @console: Console[print]
+=
+  together
+    const ys = xs.map(each: fn(x: Int) -> x + key)
+    const r = report(n)
+  ys
