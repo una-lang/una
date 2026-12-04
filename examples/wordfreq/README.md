@@ -75,7 +75,7 @@ pub initial(word: Text) -> Text
 proven   ob-ee99f1a645a5 precondition  src/wordfreq.una:7:3 space.len > 0 (cached)
 proven   ob-1ef23ba876c5 postcondition src/wordfreq.una:12:11 result.len == 1 (cached)
 proven   ob-bdc97550ae15 precondition  src/wordfreq.una:14:3 0 <= 0 and 0 <= 1 and 1 <= word.len (cached)
-proven   ob-68828c279e76 precondition  src/wordfreq.una:41:6 "una".len >= 1 (cached)
+proven   ob-4f40f3781bca precondition  src/wordfreq.una:41:6 "una".len >= 1 (cached)
 ```
 
 The last line is the test `do initial("una")`: a test is a call like any other, so it must meet the `requires` too.
@@ -153,7 +153,7 @@ Put the `requires` back, and change the first test to `do initial("")`. The solv
     │      ─────┬─────
     │           ╰─────── precondition `"".len >= 1` of this call is refuted
     │
-    │ Note 1: obligation ob-b9d5c8950b3e (precondition) is refuted: "".len >= 1
+    │ Note 1: obligation ob-2401365e2018 (precondition) is refuted: "".len >= 1
     │
     │ Note 2: run `una explain U5001` for an explanation
 ────╯
