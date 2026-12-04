@@ -4366,7 +4366,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                 };
             }
         };
-        let (args, arg_spans) = self.call_args(&mut lets, variant.span, &variant.args);
+        let (args, arg_spans) = self.ctor_args(&mut lets, variant.span, None, &variant.args);
         let ctor = self.ctor(kind, index);
         close(
             lets,
@@ -5084,7 +5084,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                     Some(Res::Ctor { kind, variant }) => (kind, variant),
                     _ => return self.unelaborated(),
                 };
-                let (args, arg_spans) = self.call_args(lets, failure.span, &failure.args);
+                let (args, arg_spans) = self.ctor_args(lets, failure.span, None, &failure.args);
                 let ctor = self.ctor(kind, index);
                 self.push(
                     lets,
@@ -5287,7 +5287,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                 Some(Res::Ctor { kind, variant }) => {
                     let receiver = self.atom(lets, target);
                     let (args, arg_spans) =
-                        self.ordered_values(lets, span, Some((receiver, target.span)), args);
+                        self.ctor_args(lets, span, Some((receiver, target.span)), args);
                     let ctor = self.ctor(kind, variant);
                     self.push(
                         lets,
@@ -5341,7 +5341,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                     self.call_function(lets, span, id, &type_args, None, args)
                 }
                 Some(Res::Ctor { kind, variant }) => {
-                    let (args, arg_spans) = self.call_args(lets, span, args);
+                    let (args, arg_spans) = self.ctor_args(lets, span, None, args);
                     let ctor = self.ctor(kind, variant);
                     self.push(
                         lets,
@@ -6015,7 +6015,8 @@ impl<'e, 'a> Fx<'e, 'a> {
             }
             None => args,
         };
-        let (values, arg_spans) = self.ordered_values(lets, span, receiver, args);
+        let (values, arg_spans) =
+            self.ordered_values(lets, span, receiver, args, Evaluation::Written);
         // `json_decimal(x)` writes `x` at its scale, which only its type knows: an operation
         // of `Decimal` with that scale (`spec/29 §16`).
         if def.module == self.env.prelude
@@ -6298,22 +6299,62 @@ impl<'e, 'a> Fx<'e, 'a> {
         span: Span,
         args: &[Arg],
     ) -> (Vec<Atom>, Vec<Span>) {
-        self.ordered_values(lets, span, None, args)
+        self.ordered_values(lets, span, None, args, Evaluation::Written)
     }
 
-    fn ordered_values(
+    /// The arguments of the record or variant constructor at `span`, evaluated and placed in
+    /// the order its kind declares its fields (`spec/04 §3` rule 5, ADR 0081), whatever order
+    /// the source writes them in, with their sources (#2645).
+    fn ctor_args(
         &mut self,
         lets: &mut Vec<Let>,
         span: Span,
         receiver: Option<(Atom, Span)>,
         args: &[Arg],
     ) -> (Vec<Atom>, Vec<Span>) {
+        self.ordered_values(lets, span, receiver, args, Evaluation::Declared)
+    }
+
+    /// The values of `receiver` and `args` at `span` in parameter or field order, with their
+    /// sources. `evaluation` says the order their bindings take in `lets`: the written one
+    /// for a call, the declared one for a constructor (`spec/04 §3` rule 5). A receiver is
+    /// evaluated by the caller and takes the first parameter or field. Where the written
+    /// order is the declared one, as in every canonical source, both give the same `lets`.
+    /// O(n log n) in the number of arguments.
+    fn ordered_values(
+        &mut self,
+        lets: &mut Vec<Let>,
+        span: Span,
+        receiver: Option<(Atom, Span)>,
+        args: &[Arg],
+        evaluation: Evaluation,
+    ) -> (Vec<Atom>, Vec<Span>) {
         let order = self.order(span);
-        let mut written: Vec<(Atom, Span)> = receiver.into_iter().collect();
-        for arg in args {
-            let atom = self.atom(lets, &arg.value);
-            written.push((atom, arg.value.span));
+        let offset = usize::from(receiver.is_some());
+        let mut evaluated: Vec<Option<(Atom, Span)>> = receiver.map(Some).into_iter().collect();
+        evaluated.resize(offset + args.len(), None);
+        let mut sequence: Vec<usize> = (0..args.len()).collect();
+        if evaluation == Evaluation::Declared {
+            // Stable, so an argument without a field (already an error) keeps its place
+            // after the others, in written order.
+            sequence.sort_by_key(|&position| {
+                order
+                    .get(position + offset)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(usize::MAX)
+            });
         }
+        for position in sequence {
+            let Some(arg) = args.get(position) else {
+                continue;
+            };
+            let atom = self.atom(lets, &arg.value);
+            if let Some(slot) = evaluated.get_mut(position + offset) {
+                *slot = Some((atom, arg.value.span));
+            }
+        }
+        let written: Vec<(Atom, Span)> = evaluated.into_iter().flatten().collect();
         if written.len() != order.len() {
             self.broken.set(true);
         }
@@ -6391,6 +6432,16 @@ impl<'e, 'a> Fx<'e, 'a> {
 }
 
 // ----- helpers -----
+
+/// The order in which the arguments of a call or constructor are evaluated (`spec/04 §3`
+/// rule 5).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Evaluation {
+    /// Left to right in the source, as a call's.
+    Written,
+    /// In the order the kind declares its fields, as a constructor's (ADR 0081).
+    Declared,
+}
 
 fn close(lets: Vec<Let>, tail: CoreExpr) -> CoreExpr {
     lets.into_iter()

@@ -412,6 +412,82 @@ fn the_obligations_of_the_events_example() {
 }
 
 #[test]
+fn a_canonical_constructor_keeps_its_obligation_ids() {
+    // #2645: a constructor's arguments are now evaluated in declaration order. A canonical
+    // source writes them in that order, so its Core IR, and with it each obligation's id, its
+    // order and the proof cache's keys, are those of the written order. The ids below are
+    // those `una` gave this package before the change.
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("abi-canonical-constructor");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("una.toml"),
+        "[package]\nname = \"canon\"\nversion = \"0.1.0\"\nedition = \"0.1\"\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        repository().join("verification.lock"),
+        root.join("verification.lock"),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/spans.una"),
+        "module spans
+
+pub kind Offset = Int in 0..1000000
+
+pub kind Length = Int in 1..1000000
+
+pub kind Depth = Int in 0..8
+
+pub kind Span
+  start: Offset
+  length: Length
+
+pub kind Cut = Whole | Part(span: Span, depth: Depth)
+
+pub widen(s: Span, by: Int) -> Span
+  requires by in 0..1000
+  requires s.length + by <= 1000000
+  ensures result.length >= s.length
+=
+  Span(start: s.start, length: s.length + by)
+
+pub split(s: Span, at: Int, depth: Depth) -> Cut
+  requires at >= 1
+  requires at < s.length
+  requires s.start + at <= 1000000
+  requires depth < 8
+  ensures result is Part
+=
+  Part(span: Span(start: s.start + at, length: s.length - at), depth: depth + 1)
+",
+    )
+    .unwrap();
+    let output = una(&["--json", "obligations", root.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let document = json(&output);
+    let ids: Vec<(&str, &str)> = document["obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| (o["id"].as_str().unwrap(), o["goal"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            ("ob-2af0a8a39081", "result.length >= s.length"),
+            ("ob-81240c48c54b", "s.start in 0..1000000"),
+            ("ob-3a910524ea6f", "(s.length + by) in 1..1000000"),
+            ("ob-dcf93cc3fbe3", "result is Part"),
+            ("ob-9cb6e8bee3fd", "(s.start + at) in 0..1000000"),
+            ("ob-3f84ab52fb2f", "(s.length - at) in 1..1000000"),
+            ("ob-ee65f9457862", "(depth + 1) in 0..8"),
+        ]
+    );
+}
+
+#[test]
 fn trivial_ensures_count_as_missing_contracts() {
     // `spec/13 §6`, an `ensures` clause valid without any hypothesis.
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("abi-trivial");

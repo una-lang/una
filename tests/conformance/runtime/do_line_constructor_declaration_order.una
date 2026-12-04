@@ -1,0 +1,39 @@
+-- test: on a do line, a constructor written out of declaration order on a line with a comment runs its fallible arguments in declaration order
+-- spec: spec/04 §3
+-- expect: test-pass
+module do_line_constructor_declaration_order
+
+pub kind Oops = First | Second
+
+pub kind Pair
+  x: Int
+  y: Int
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+pub handler log() for Log
+  op write(n) = unit
+
+pub first(n: Int) -> Int
+  uses @log: Log[write]
+  fails Oops
+=
+  @log.write(n)
+  fail First
+
+pub second(n: Int) -> Int
+  uses @log: Log[write]
+  fails Oops
+=
+  @log.write(n)
+  fail Second
+
+pub sum(p: Pair) -> Int = p.x + p.y
+
+-- `y` is written first, but `x` is declared first, so `second` runs and fails before `first`.
+example "a constructor's arguments run in declaration order"
+  given @log = log()
+  do sum(Pair(y: first(1), -- written first, evaluated second
+    x: second(2)))
+  expect fails Second

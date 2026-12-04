@@ -19,7 +19,9 @@ use una_core::Atom;
 use una_core::bigint::{BigInt, Sign};
 use una_diag::Code;
 use una_syntax::Span;
-use una_syntax::ast::{BinaryOp, ConstDecl, Expr, ExprKind, Literal, TextLit, TextPart, UnaryOp};
+use una_syntax::ast::{
+    Arg, BinaryOp, ConstDecl, Expr, ExprKind, Literal, TextLit, TextPart, UnaryOp,
+};
 
 use super::Report;
 use super::check::{Checker, Ctx, Rl};
@@ -1021,7 +1023,19 @@ impl Eval<'_, '_, '_, '_> {
                 let mut size: u64 = 1;
                 let mut depth: u32 = 0;
                 let mut weight: u64 = 1;
-                for (position, arg) in args.iter().enumerate() {
+                // A constructor's arguments are evaluated in the order its kind declares its
+                // fields (`spec/04 §3` rule 5, ADR 0081), so the first argument that stops the
+                // evaluation is the first in that order whatever order the source writes
+                // (#2645). Stable, O(n log n).
+                let mut sequence: Vec<(usize, &Arg)> = args.iter().enumerate().collect();
+                sequence.sort_by_key(|(position, _)| {
+                    order
+                        .get(*position)
+                        .copied()
+                        .flatten()
+                        .unwrap_or(usize::MAX)
+                });
+                for (position, arg) in sequence {
                     let (value, field_size, field_depth) = self.expr(&arg.value)?;
                     size = size.saturating_add(field_size);
                     depth = depth.max(field_depth);

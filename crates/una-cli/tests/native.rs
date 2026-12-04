@@ -10750,3 +10750,64 @@ fn an_argument_past_the_bound_of_parsing_lets_a_task_run_its_operation_with_or_w
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A constructor's arguments run in the order its kind declares its fields, not the order a
+/// line with a comment keeps them in (`spec/04 §3` rule 5, ADR 0081, #2645): natively too. Each
+/// program's pure arguments both exceed the call depth, so the position of the U6003 tells
+/// which ran first. The native differential compares output, exit status and trace, none of
+/// which holds that position, so this test compares it with the interpreter's and with the
+/// case's own expectation.
+#[test]
+fn constructor_arguments_run_in_declaration_order_natively() {
+    runtime();
+    for case in [
+        "constructor_declaration_order",
+        "variant_constructor_declaration_order",
+        "fail_variant_declaration_order",
+    ] {
+        let name = format!("tests/conformance/runtime/{case}.una");
+        let source = std::fs::read_to_string(root().join(&name)).unwrap();
+        let expected = source
+            .lines()
+            .find_map(|line| line.strip_prefix("-- expect: error U6003 at "))
+            .unwrap_or_else(|| panic!("{name}: no expected U6003"))
+            .to_owned();
+        let scratch = scratch("native", &format!("declaration-order-{case}"));
+        // A copied single file keeps edition 0.1 whatever lies above the temporary directory
+        // (#1560).
+        hermetic::seal(&scratch);
+        let (work, target) = program_copy(&name, &scratch.join("0"));
+        let run = una(
+            &work,
+            &["--json", "run", target.as_str(), "--grant", "console"],
+        );
+        let document: Value = serde_json::from_slice(&run.stdout).unwrap();
+        assert_eq!(document["status"], "aborted", "{name}: {document}");
+        let start = &document["diagnostics"][0]["primary"]["start"];
+        assert_eq!(
+            format!("{}:{}", start["line"], start["col"]),
+            expected,
+            "{name}: the interpreter"
+        );
+        let exe = scratch.join("native-exe");
+        let built = una(
+            &work,
+            &["build", target.as_str(), "--out", exe.to_str().unwrap()],
+        );
+        assert!(built.status.success(), "{name}: {built:?}");
+        let native = Command::new(&exe)
+            .current_dir(&work)
+            .args(["--grant", "console"])
+            .output()
+            .unwrap();
+        assert_eq!(native.status.code(), Some(1), "{name}: {native:?}");
+        assert_eq!(String::from_utf8_lossy(&native.stdout), "starting\n");
+        let stderr = String::from_utf8_lossy(&native.stderr);
+        assert!(
+            stderr.starts_with("[U6003] ")
+                && stderr.contains(&format!("\n  at {case}.una:{expected}\n")),
+            "{name}: native code aborted elsewhere: {stderr}"
+        );
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+}

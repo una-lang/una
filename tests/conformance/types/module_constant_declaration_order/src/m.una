@@ -1,0 +1,12 @@
+-- test: a constant's constructor written out of declaration order on a line with a comment is evaluated in declaration order, so the first division by zero reported is the declared field's
+-- spec: spec/04 §3
+-- expect: error U2041 at src/m.una:12:6
+module m
+
+pub kind Point
+  x: Int
+  y: Int
+
+-- The comment inside the call keeps the written order canonical (spec/15 §6).
+pub const p: Point = Point(y: 1 / 0, -- written first, evaluated second
+  x: 2 / 0)
