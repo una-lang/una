@@ -1,6 +1,6 @@
 ---
 construct: "@ bindings and with"
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.5"]
 spec: ["spec/05 §4", "spec/05 §5", "spec/05 §6", "spec/05 §9", "spec/02 §6", "spec/02 §8", "spec/10 §6", "spec/10 §10"]
 codes: [U1002, U2001, U3001, U3005, U3006, U3010, U3016, U3020, U3024]
 ---
@@ -13,6 +13,8 @@ A capability reference, `@name`, is a name for authority (the right to act outsi
 
 - **`with @x = @y`** gives the callee the caller's `@y` under the name `@x`;
 - **`with @x = h(args)`** installs a [handler](handler.md) `h`, written in Una, as the callee's `@x`.
+
+The samples on this page that bind names or declare tests are of edition `0.5`, marked `-- edition 0.5`: it writes `const` and `var` where editions `0.1` to `0.4` write `let` and `let edit`, and `test` where editions `0.1` and `0.2` write `example`, with the same rules ([`let edit`](../control-flow/let-edit.md), [`test`](../examples/test.md)).
 
 Learn more: [Passing authority: with, rebinding and narrowing](/learn/capabilities/passing-authority-with-rebinding-and-narrowing/).
 
@@ -43,7 +45,7 @@ with_clause     = "with" cap_binding { "," cap_binding } ;
 cap_binding     = cap_ref "=" ( cap_ref | handler_call ) ;
 ```
 
-- A `with` clause ends a statement, a `let` or a final expression, and scopes over that expression only.
+- A `with` clause ends a statement, a binding or a final expression, and scopes over that expression only.
 - One clause may bind several references, separated by commas.
 
 ## Examples
@@ -51,6 +53,7 @@ cap_binding     = cap_ref "=" ( cap_ref | handler_call ) ;
 A handler installed for one call. The handler's operations run in place of a real store:
 
 ```una
+-- edition 0.5
 module shop
 
 pub capability Store
@@ -66,7 +69,7 @@ read(key: Text) -> Text
 
 pub preview_name() -> Text
 =
-  let name = read("LAMP-01") with @store = fixed(value: "Desk lamp")
+  const name = read("LAMP-01") with @store = fixed(value: "Desk lamp")
   name
 ```
 
@@ -95,9 +98,10 @@ pub caller(line: Text) -> Unit
 
 ## Edge cases
 
-**References are second-class** (usable only in the few places the language allows, never as ordinary data). A capability reference cannot be bound with `let`, passed as an ordinary argument, returned, stored, compared or interpolated:
+**References are second-class** (usable only in the few places the language allows, never as ordinary data). A capability reference cannot be bound with `const`, `var` or `let`, passed as an ordinary argument, returned, stored, compared or interpolated:
 
 ```una
+-- edition 0.5
 -- fails with U3005
 module shop
 
@@ -107,13 +111,14 @@ pub capability Log
 pub keep() -> Unit
   uses @log: Log[write]
 =
-  let saved = @log
+  const saved = @log
   unit
 ```
 
 **So are effectful function values** (function values that act outside the program or can fail). A function value with `uses` or `fails` may only be called, or passed directly as an argument. It never outlives the `with` scope it was created in:
 
 ```una
+-- edition 0.5
 -- fails with U3006
 module shop
 
@@ -123,13 +128,14 @@ pub capability Log
 pub keep(writer: fn() -> Unit uses @log: Log[write]) -> Unit
   uses @log: Log[write]
 =
-  let later = writer
+  const later = writer
   later()
 ```
 
 **Handlers are not values.** A handler is installed with `with`, or with `given` in an example:
 
 ```una
+-- edition 0.5
 -- fails with U2001
 module shop
 
@@ -141,7 +147,7 @@ handler fixed(value: Text) for Store
 
 pub keep() -> Unit
 =
-  let catalog = fixed(value: "Desk lamp")
+  const catalog = fixed(value: "Desk lamp")
   unit
 ```
 

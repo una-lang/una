@@ -2,7 +2,7 @@
 
 This page shows how a Una program does several pieces of work at once and how it puts a time limit on work: `together`, the `tasks` statement and `start`, `within`, and `first of`. It covers what each construct does, why it exists, its forms, what cancellation does to a task, how the two engines schedule tasks, and the programs the checker refuses, with the reason for each. The specification is normative: [`spec/19`](../spec/19-structured-concurrency.md) for `together` and [`spec/27`](../spec/27-tasks-and-time.md) for the rest; this page only points to it. Each code block on this page is checked by the tests, and each block that shows an output is that command's output.
 
-`together` exists from edition `0.2`. `tasks`, `start`, `within` and `first of` exist from edition `0.4`, which a package names in `ita.una` and which is a preview ([`spec/13 §7`](../spec/13-diagnostics-and-abi.md), [Known limits](known-limits.md)). The packages below are of edition `0.4`.
+`together` exists from edition `0.2`. `tasks`, `start`, `within` and `first of` exist from edition `0.4`, which a package names in `ita.una` and which is a preview ([`spec/13 §7`](../spec/13-diagnostics-and-abi.md), [Known limits](known-limits.md)). The packages and blocks below are of edition `0.5`, which has every construct of edition `0.4` and writes its bindings `const` and `var` where edition `0.4` writes `let` and `let edit`.
 
 ## Words used on this page
 
@@ -13,13 +13,13 @@ This page shows how a Una program does several pieces of work at once and how it
 
 ## Work side by side: `together`
 
-`together` runs two or more `let` branches as tasks and waits for all of them; `together for` runs one task per element of a list. A task cannot change a binding declared outside it: it returns its result instead. The [`together` page](language/control-flow/together.md) has its forms, edge cases and diagnostics.
+`together` runs two or more `const` branches as tasks and waits for all of them; `together for` runs one task per element of a list. A task cannot change a binding declared outside it: it returns its result instead. The [`together` page](language/control-flow/together.md) has its forms, edge cases and diagnostics.
 
 `ita.una`
 ```text
 ita stock
   version 0.1.0
-  edition 0.4
+  edition 0.5
 
 run
   entry stock
@@ -37,9 +37,9 @@ pub main() -> Unit
   uses @console: Console[print]
 =
   together
-    let east = count(4)
-    let west = count(5)
-  let shelves = together for shelf in [1, 2, 3]
+    const east = count(4)
+    const west = count(5)
+  const shelves = together for shelf in [1, 2, 3]
     count(shelf)
   @console.print("east {east}, west {west}, shelves {shelves}")
 ```
@@ -60,7 +60,7 @@ Use `tasks` when the number of tasks is known only while the program runs, such 
 ```text
 ita orders
   version 0.1.0
-  edition 0.4
+  edition 0.5
 
 run
   entry orders
@@ -104,7 +104,7 @@ A started task has no value and no failure that code could receive, so the check
 - **It takes no `with` clause** (U2035), and it cannot assign or `edit` a binding declared outside it (U2023), as a `together` branch cannot.
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U3029
 module orders
 
@@ -130,7 +130,7 @@ pub send_all(orders: List[Int]) -> Unit
 Handled with `if error use`, the call is accepted:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module orders
 
 pub kind SendError = Offline | Refused
@@ -152,10 +152,10 @@ pub send_all(orders: List[Int]) -> Unit
 
 ## A time limit: `within`
 
-`e within d` gives `e` at most `d` to finish (`spec/27 §5`). It stands after the expression of a statement or a `let`, or after `attempt`:
+`e within d` gives `e` at most `d` to finish (`spec/27 §5`). It stands after the expression of a statement or a binding, or after `attempt`:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module prices
 
 import std.time (millisecond, second)
@@ -164,13 +164,13 @@ lookup(sku: Int) -> Int = sku * 10
 
 pub price(sku: Int) -> Int
 =
-  let found = lookup(sku) within 2 * second
+  const found = lookup(sku) within 2 * second
     if error use 0
   found
 
 pub price_or_none(sku: Int) -> Int
 =
-  let found = attempt lookup(sku) within 500 * millisecond
+  const found = attempt lookup(sku) within 500 * millisecond
   when found
     is Ok(value) -> value
     is Err(failure) -> -1
@@ -179,7 +179,7 @@ pub price_or_none(sku: Int) -> Int
 **The deadline is a number of milliseconds.** `d` is an `Int of Millisecond` (a unit of measure, [`spec/25`](../spec/25-units-of-measure.md)), and `std.time` gives the constants `millisecond`, `second` and `minute`, which are 1, 1000 and 60000 milliseconds (`spec/26 §2` rule 2). A plain number, or a value in seconds, is U2028:
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U2028
 module prices
 
@@ -187,7 +187,7 @@ lookup(sku: Int) -> Int = sku * 10
 
 pub price(sku: Int) -> Int
 =
-  let found = lookup(sku) within 2000
+  const found = lookup(sku) within 2000
     if error use 0
   found
 ```
@@ -204,7 +204,7 @@ A deadline must be at least one millisecond: `within 0 * millisecond` is U5001, 
 **A `within` can always fail,** so it needs an `if error` clause or `attempt` (U3007, `spec/27 §5` rule 4). When `e` cannot fail, the failure is `Expired`, of the kind `Deadline` of `std.time`. When `e` can fail with a kind `E`, the failure is `Timed[E]`: `TimedOut` when the deadline passed, `Failed(error: x)` when `e` failed with `x` in time (`spec/27 §5` rule 3). `if error pass` passes the failure on when the function's error kind has a variant `TimedOut` without fields:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module routes
 
 import std.time (millisecond)
@@ -219,7 +219,7 @@ shortest(stops: Int) -> Int
 pub plan(stops: Int) -> Int
   fails RouteError
 =
-  let route = shortest(stops) within 50 * millisecond
+  const route = shortest(stops) within 50 * millisecond
     if error pass
   route
 ```
@@ -229,7 +229,7 @@ pub plan(stops: Int) -> Int
 A test shows a time-out without waiting: tests run on a virtual clock, which only the program's own waits move, and `elapse` of `std.testing` moves it forward at once (`spec/26 §8`). This handler takes `delay` to answer:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module quotes
 
 import std.testing (elapse)
@@ -251,7 +251,7 @@ pub handler slow_quotes(delay: Delay, answer: Int) for Quotes
 pub price_or(item: Text, fallback: Int) -> Int
   uses @quotes: Quotes[price]
 =
-  let quote = @quotes.price(item) within 100 * millisecond
+  const quote = @quotes.price(item) within 100 * millisecond
     if error use fallback
   quote
 
@@ -289,7 +289,7 @@ When one `within` is inside another, only the outermost one whose deadline passe
 ```text
 ita mirrors
   version 0.1.0
-  edition 0.4
+  edition 0.5
 
 run
   entry mirrors
@@ -336,11 +336,11 @@ name(failure: FetchError) -> Text
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let found = size()
+  const found = size()
     if error use 0
   @console.print("size {found}")
-  let lost = attempt broken()
-  let shown = when lost
+  const lost = attempt broken()
+  const shown = when lost
     is Ok(value) -> "size {value}"
     is Err(failure) -> name(failure)
   @console.print("broken: {shown}")
@@ -369,7 +369,7 @@ A canceled task stops at its next check point. An operation in progress complete
 In this test, each message takes 60 ms and the three tasks share a deadline of 100 ms:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module mail
 
 import std.testing (elapse)
@@ -402,7 +402,7 @@ send_all(people: List[Int]) -> Unit
 pub send_in_time(people: List[Int]) -> Bool
   uses @outbox: Outbox[send]
 =
-  let sent = attempt send_all(people) within 100 * millisecond
+  const sent = attempt send_all(people) within 100 * millisecond
   when sent
     is Ok(value) -> true
     is Err(failure) -> false
@@ -470,7 +470,7 @@ A `first of` has a timing label too, the join of its branches': timing decides t
 Here the deadline itself is `secret`, and `@console.print` accepts only `public` data. Whether the line is printed would show whether the `secret` deadline was long enough:
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U4003
 module vault
 
@@ -491,7 +491,7 @@ pub greet(patience: secret Int of Millisecond) -> Unit
 Here `bump` hashes a `secret` key before it updates the `public` count `tries`, so whether the update happens in time depends on the key:
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U4001
 module vault
 
@@ -499,19 +499,19 @@ import std.time (millisecond)
 
 hash(key: secret Int) -> secret Int
 =
-  let edit h: secret Int = 7
+  var h: secret Int = 7
   for i in 0..key
     h = h * 31 + i
   h
 
 bump(key: secret Int, edit tries: Int) -> Unit
 =
-  let h = hash(key)
+  const h = hash(key)
   tries = tries + 1
 
 pub attempts(key: secret Int) -> Int
 =
-  let edit tries = 0
+  var tries = 0
   bump(key, edit tries) within 20 * millisecond
     if error use unit
   tries
@@ -520,21 +520,21 @@ pub attempts(key: secret Int) -> Int
 ```text una="check ."
 [U4001] Error: `tries` has the label `public`, and whether this `within` lets its update happen depends on `secret` timing, which the update would reveal; the binding needs the label `secret` at least, written on its declaration
 ...
-    │ Help: repair 1: write the label on the declaration of `tries`, as `let edit tries: secret ...`, or move the work on `secret` data out of the expression the `within` bounds
+    │ Help: repair 1: write the label on the declaration of `tries`, as `var tries: secret ...`, or move the work on `secret` data out of the expression the `within` bounds
 ...
 ```
 
 The repair the message names: move the work on `secret` data out of the expression that the `within` bounds. The deadline then times only `public` work:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module vault
 
 import std.time (millisecond)
 
 hash(key: secret Int) -> secret Int
 =
-  let edit h: secret Int = 7
+  var h: secret Int = 7
   for i in 0..key
     h = h * 31 + i
   h
@@ -545,8 +545,8 @@ bump(edit tries: Int) -> Unit
 
 pub attempts(key: secret Int) -> Int
 =
-  let h = hash(key)
-  let edit tries = 0
+  const h = hash(key)
+  var tries = 0
   bump(edit tries) within 20 * millisecond
     if error use unit
   tries

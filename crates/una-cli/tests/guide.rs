@@ -1,7 +1,7 @@
 //! The guides (`docs/guide/`, #178): every `una` block of `una-for-agents.md` and of
 //! `syntax-reference.md` is a whole module, checked as the only module of a package of edition
 //! `0.5`, the newest edition these two guides teach (#2654), or of the edition a leading
-//! `-- edition X` line names; the other guides default to edition `0.2`. It checks clean at tier 1 in
+//! `-- edition X` line names (`una-compact.md` too); the other guides default to edition `0.2`. It checks clean at tier 1 in
 //! canonical form (`una fmt --check`), or yields only the code of its leading
 //! `-- fails with U####` line. Blocks introduced by file paths form a package; a package of a
 //! guide a reader follows file by file (`READER_GUIDES`) shows its manifest and its lock, which
@@ -297,9 +297,10 @@ fn check(target: &Path) -> (Output, Vec<String>) {
 
 /// The guides written in the newest edition (#2654): a block of theirs with no `-- edition`
 /// line is of edition `0.5`, as a package of theirs that names no manifest.
-const NEWEST_GUIDES: [&str; 2] = [
+const NEWEST_GUIDES: [&str; 3] = [
     "docs/guide/una-for-agents.md",
     "docs/guide/syntax-reference.md",
+    "docs/guide/una-compact.md",
 ];
 
 /// The edition of a block with no `-- edition` line on the page at `path`.

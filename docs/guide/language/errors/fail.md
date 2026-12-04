@@ -1,6 +1,6 @@
 ---
 construct: fail
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.5"]
 spec: ["spec/06 §2", "spec/06 §3", "spec/06 §4", "spec/06 §6", "spec/06 §7", "spec/12 §3", "spec/02 §7", "spec/04 §2", "spec/07 §3", "spec/04 §8"]
 codes: [U3009, U4002, U6001, U6003]
 ---
@@ -10,6 +10,8 @@ codes: [U3009, U4002, U6001, U6003]
 ## What it does
 
 `fail V` ends the current function with a failure: the value `V`, a variant (one of the named alternatives of a kind) of the function's error kind (the kind that lists the ways the function may fail). There is no implicit propagation: the caller receives the failure at the line of the call, and must handle it there.
+
+The samples on this page that bind names or declare tests are of edition `0.5`, marked `-- edition 0.5`: it writes `const` and `var` where editions `0.1` to `0.4` write `let` and `let edit`, and `test` where editions `0.1` and `0.2` write `example`, with the same rules ([`let edit`](../control-flow/let-edit.md), [`test`](../examples/test.md)).
 
 Learn more: [Declaring a failure: fails and fail](/learn/failure/declaring-a-failure-fails-and-fail/).
 
@@ -58,6 +60,7 @@ pub quantity(units: Int) -> Int
 An arm of `when` may fail, so a binding takes the value of the arms that do not:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Unreadable = | NotANumber
@@ -66,7 +69,7 @@ pub kind Unreadable = | NotANumber
 pub price(j: Json) -> Int
   fails Unreadable
 =
-  let cents = when j
+  const cents = when j
     is Number(value) -> value
     else -> fail NotANumber
   cents
