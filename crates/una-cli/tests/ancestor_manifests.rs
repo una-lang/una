@@ -185,7 +185,7 @@ const CALL_SITES: [(&str, usize, usize, usize); 13] = [
     ("core_symbols.rs", 0, 0, 1),
     ("demo_scripts.rs", 0, 1, 0),
     ("explain_examples.rs", 1, 0, 0),
-    ("native.rs", 2, 0, 0),
+    ("native.rs", 3, 0, 0),
     ("recovery.rs", 1, 0, 0),
     ("runtime.rs", 0, 1, 0),
     ("serve_grants.rs", 1, 0, 0),

@@ -15,25 +15,25 @@ pub capability Log
 pub handler log() for Log
   op write(n) = unit
 
-pub first(n: Int) -> Int
+pub fail_first(n: Int) -> Int
   uses @log: Log[write]
   fails Oops
 =
   @log.write(n)
   fail First
 
-pub second(n: Int) -> Int
+pub fail_second(n: Int) -> Int
   uses @log: Log[write]
   fails Oops
 =
   @log.write(n)
   fail Second
 
-pub sum(p: Pair) -> Int = p.x + p.y
+pub add_pair(p: Pair) -> Int = p.x + p.y
 
--- `y` is written first, but `x` is declared first, so `second` runs and fails before `first`.
+-- `y` is written first, but `x` is declared first, so `fail_second` runs and fails before `fail_first`.
 example "a constructor's arguments run in declaration order"
   given @log = log()
-  do sum(Pair(y: first(1), -- written first, evaluated second
-    x: second(2)))
+  do add_pair(Pair(y: fail_first(1), -- written first, evaluated second
+    x: fail_second(2)))
   expect fails Second
