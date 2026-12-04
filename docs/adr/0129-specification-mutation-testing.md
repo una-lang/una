@@ -252,9 +252,9 @@ Each slice is its own card and pull request; each amends `spec/32` with fixtures
 - **False positives:** the trivial-contract checks run on every example package; their findings are reviewed and the false-positive rate is recorded with slice 1.
 - **No language change:** the checks and the engine pass the existing conformance suite unchanged.
 
-## Amendment (2026-12-03, Proposed): slice 1 apart from Una Quality, and exact findings block on public functions
+## Amendment (2026-12-03): slice 1 apart from Una Quality, and exact findings block on public functions
 
-- Status: Proposed, to record the Owner's decisions of 2026-12-02 (una#2568); acceptance of this text by the Owner pending. The accepted text of this record above this amendment is unchanged; once accepted, this amendment governs where the two differ.
+- Status: Accepted by the Owner on 2026-12-04 (una#2568). It records the Owner's decisions of 2026-12-02. The accepted text of this record above this amendment is unchanged; this amendment governs where the two differ.
 - Issue: #2568. Companion amendments of the same date: ADR 0128 (sections K to N, rules 29 to 37) and ADR 0127 (rule 17, a cross-reference).
 - Why: a contract that says nothing is the cheapest way to complete a task without honoring it. The exact checks of rule 14 decide that, so they come first and they block where a caller relies on the contract. Nothing here relaxes a rule.
 

@@ -53,6 +53,8 @@ Una Quality measures a package and reports the values, the findings of the rules
    3. among the rest, a new function whose fingerprint equals that of a contiguous run of `let`s removed from a matched function is `extracted_from` it, labeled `heuristic`;
    4. the rest are `new` or `removed`. Equal fingerprints shared by more than one symbol on a side match none of them.
 
+   (ADR 0128, amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568.) This rule is shared with the guarantee diff and is built first, with the header of §17.2, by a foundation card of its own (#2649, ADR 0128 rule 29), before the rest of Una Quality; phase 1f (#1406) reuses it unchanged. It becomes Normative with that card.
+
 ## 4. Size
 
 Representation: surface. Cost: O(n) in the file's characters.
@@ -220,7 +222,7 @@ Mode: `verified`. Read from the facts of `una check`; no proof is redone.
 | `proof.completion` | `proven / eligible`; `not_applicable` when `eligible` is 0. It covers only obligations that were generated. |
 | `proof.cost`, `proof.near_timeout`, `proof.cache_hit_rate` | Solver time and queries per obligation; obligations above a configured share of their limit; cached results over results. `heuristic` (time varies). |
 | `contract.coverage` | Public functions with the clauses the configuration requires over public functions. |
-| `contract.signals` | Per clause: `ensures` valid with no hypothesis (as `spec/13 §6` `trivial_ensures`), `requires` unsatisfiable, a result no `ensures` constrains, a raw `Int` or `Text` parameter where a refined kind of the package fits. Decided by the solver in the fragment of `spec/12`; otherwise `review_required`. |
+| `contract.signals` | Per clause: `ensures` valid with no hypothesis (as `spec/13 §6` `trivial_ensures`), `requires` unsatisfiable, a result no `ensures` constrains, a raw `Int` or `Text` parameter where a refined kind of the package fits. Decided by the solver in the fragment of `spec/12`; otherwise `review_required`. (ADR 0129, amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568.) The trivial-contract checks of ADR 0129 rule 14 are computed by the compiler and reported as facts of the build report (ADR 0129 rule 21, #1320); this metric reads those facts and computes nothing again. An `exact` finding of a public function or handler operation, or an `inconclusive` one, is reported under UQ9104 of the assurance gate with severity `block` in every preset (ADR 0129 rule 23); the other findings are UQ5201. |
 | `requirement.traceability` | Requirements with at least one derived function or test over requirements (needs #1289). |
 | `escape.checked`, `escape.trusted`, `escape.declassify` | Counts, and densities per 1,000 `size.sloc`, against `[escape_budget]` where it applies. |
 | `runtime.residual_checks` | Run-time checks that remain after elision (ADR 0112). Counted, never recommended for removal. |
@@ -448,6 +450,8 @@ Adding a key keeps the version; the `metric` ids, `construct` names and `reason`
 
 Written by `una quality snapshot --out <file>`: `schema`, `tool`, `package`, `config` (digest and preset), `source_digest` (SHA-256 over the sorted list of each module's path and content digest), `mode`, `date`, and `symbols`: each symbol with its kind, qualified name, fingerprint, and its observations. It holds no value of a run and no finding.
 
+(ADR 0128, amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568.) The header, `schema`, `tool`, `package`, `source_digest`, `date` and `symbols` with each symbol's kind, qualified name and fingerprint, is shared with `una.guarantee-snapshot/1` (ADR 0128 rule 2) and built first by #2649 (ADR 0128 rule 29), with a test that pins it. `config`, `mode` and the observations are this document's own and come with phase 1f (#1406).
+
 ### 17.3. SARIF
 
 `una quality --sarif` prints one SARIF 2.1.0 log with one run: `tool.driver.name` `"una quality"`, its version, and one `rules` entry per `UQ` code used, with its meaning; one `result` per finding, `ruleId` the code, `level` `note` (info), `warning` (warn) or `error` (block), the location as a physical location with the source span, and `properties` holding `metric`, `value`, `threshold`, `status`, `label` and `gate`.
@@ -493,7 +497,7 @@ Codes are never reused. Retired codes stay in this table marked retired. Gaps ar
 | UQ9101 | assurance | Authority wider than the baseline's |
 | UQ9102 | assurance | A new `trusted` module or trusted surface |
 | UQ9103 | assurance | A new declassification |
-| UQ9104 | assurance | A public contract weaker than the baseline's |
+| UQ9104 | assurance | A public contract weaker than the baseline's, or one an exact trivial-contract check finds empty (`spec.trivial.<check>`, ADR 0128 rule 36) |
 | UQ9105 | assurance | A new `checked` site or a raised escape budget (*Draft*: ADR 0128 rule 25, with #1319) |
 | UQ9106 | assurance | An obligation regressed from `proven` (*Draft*: ADR 0128 rule 25, with #1319) |
 | UQ9107 | assurance | A changed verifier lock or edition (*Draft*: ADR 0128 rule 25, with #1319) |
@@ -528,7 +532,7 @@ Drafts of `una explain` for each code. Each final text also holds a minimal exam
 - **UQ4201.** A variant of the function's error kind is declared but no test produces it and handles it. Add a test that produces the failure and checks its handling, or remove the variant if it cannot happen.
 - **UQ5001.** An obligation the project requires is `unknown` or `refuted`. Strengthen a precondition, add a refinement, or fix the code; never remove a check to make the number pass.
 - **UQ5101.** Fewer public functions have the contract clauses the project requires than its limit. Add `ensures` clauses that state what the function guarantees.
-- **UQ5201.** A contract clause says less than it seems to: an `ensures` that holds with no hypothesis, a `requires` no call can satisfy, a result no `ensures` constrains, or a raw `Int` or `Text` where a refined kind of the package fits. Where the solver cannot decide, the finding is marked for review.
+- **UQ5201.** A contract clause says less than it seems to: an `ensures` that holds with no hypothesis, a `requires` no call can satisfy, a result no `ensures` constrains, or a raw `Int` or `Text` where a refined kind of the package fits. Where the solver cannot decide, the finding is marked for review. (ADR 0129, amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568.) UQ5201 holds the findings of private functions and of heuristic checks; on a public function or handler operation, an exact or undecided finding is UQ9104.
 - **UQ5301.** `checked`, `trusted` or declassification is denser than the limit. Each is an escape from proof; prove the property instead where the fragment allows.
 - **UQ5401** (*Draft*). Fewer weakened versions of the package's contracts are noticed by independent evidence (a caller, a test, a lock or a requirement) than the limit. A clause nothing outside the function relies on is unobserved; add a test or a caller's obligation that depends on it.
 - **UQ6001.** The function declares an operation in `uses` that nothing it calls can perform. Remove the operation from `uses`: least privilege makes the function's authority say what it does.
@@ -542,7 +546,7 @@ Drafts of `una explain` for each code. Each final text also holds a minimal exam
 - **UQ9101.** The package can perform operations the baseline could not. Authority growth needs a recorded approval in the guarantee diff's approvals file, bound to this change; a waiver cannot approve it.
 - **UQ9102.** A `trusted` module or trusted surface was added. Trusted code is outside proof; it needs a recorded approval.
 - **UQ9103.** A new declassification was added. It lowers a label; it needs a recorded approval.
-- **UQ9104.** A public contract is weaker than in the baseline: a stronger `requires`, which breaks callers, a relaxed `requires`, which lets callers through that it kept out, or a weaker `ensures`, which promises less. A simpler implementation never offsets it. Restore the contract, or record an approval.
+- **UQ9104.** A public contract is weaker than in the baseline: a stronger `requires`, which breaks callers, a relaxed `requires`, which lets callers through that it kept out, or a weaker `ensures`, which promises less. A simpler implementation never offsets it. (ADR 0128, amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568.) It also holds a public contract that an exact trivial-contract check finds empty, such as an `ensures` valid with no hypothesis or a `requires` no call can meet (`spec.trivial.<check>`). Restore the contract, or record an approval in a change of its own: under `--gate`, an approval added by the change it covers covers nothing (ADR 0128 rule 32).
 - **UQ9105** (*Draft*). A `checked` site was added or the escape budget raised. Each escapes proof; it needs a recorded approval.
 - **UQ9106** (*Draft*). An obligation that the baseline proved is now `unknown` or `refuted`. Restore the proof, or record an approval.
 - **UQ9107** (*Draft*). The verifier's lock or the edition changed, so every proof rests on a different verifier or different rules. It needs a recorded approval.
