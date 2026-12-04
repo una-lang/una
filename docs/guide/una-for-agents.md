@@ -69,6 +69,7 @@ test "2x^2 - 3x + 1 rises by 3 from 1 to 2"
 2. Check: `una --json check <path>`. Exit code 0 means the package parses, is canonical, types, respects authority and information flow, and every proof obligation is proven by the solver.
 3. Otherwise read the diagnostics. Each has a `code`, a one-line `message`, a `primary` position and often ranked `repairs`; a repair with an `edit` is mechanical: replace the range with `replacement`.
    `una fix <path>` applies the mechanical ones for you, in safe rounds, then formats and prints what remains (`--dry-run` writes nothing). It never applies an edit that widens authority or visibility (a `uses` clause, an operation, `pub`): those are listed as `skipped`, for you to decide.
+   To apply what `una fix --dry-run` would write yourself, use the `edits` of `una --json fix --dry-run <path>`: their positions are in the files as they are now, and applying each file's edits from the last to the first gives exactly the text `una fix` writes. The positions of `applied` are in the text of each edit's round, so from round 2 on they do not apply to the files as they are.
 4. When unsure, `una explain <code>` prints the rule with a failing and a fixed example.
 5. Run the tests with `una --json test <path>`, list every proof with `una --json obligations <path>`, and read the build report with `una --json report <path>`.
 
@@ -1288,7 +1289,7 @@ Every command but `una lsp` takes `--json` and prints one document whose `schema
 | Command | Document |
 | --- | --- |
 | `una check`, `una fmt --check` | `una.diagnostics/1` |
-| `una fix` | `una.fix/1`, the edits applied and skipped, and the diagnostics that remain (v0.2) |
+| `una fix` | `una.fix/1`, the edits applied and skipped, the composed `edits` against the files as read, and the diagnostics that remain (v0.2) |
 | `una obligations` | `una.obligations/1`, every obligation with `status`, `goal` and `hypotheses` |
 | `una test` | `una.test/1`, every example with its outcome and effect trace; `una.test/2` for a package of edition `0.3` or later, the same document with the key `tests` |
 | `una run` | `una.run/1`, the program's output and trace |

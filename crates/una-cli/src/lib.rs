@@ -11,6 +11,7 @@ mod build;
 mod contract;
 mod core_json;
 mod fix;
+mod fix_edits;
 mod ita;
 mod ita_registry;
 mod lsp;
