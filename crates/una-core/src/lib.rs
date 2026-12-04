@@ -68,6 +68,29 @@ pub use ir::{
     Profile, Program, Refinement, Rhs, SeqOp, SetOp, ShapeFun, Signature, Source, Term, Type, Use,
     prelude_variants,
 };
+/// The keyword of the test declaration in a module's edition (ADR 0105 rule 1 and its
+/// amendment of 2026-11-05): `example` in editions `0.1` and `0.2`, `test` from `0.3`. Not a
+/// node of Core IR, which `una core` exports the same in every edition (ADR 0105 rule 7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TestKeyword {
+    /// `example`, editions `0.1` and `0.2`; the default, as edition `0.1` is.
+    #[default]
+    Example,
+    /// `test`, from edition `0.3`.
+    Test,
+}
+
+impl TestKeyword {
+    /// The keyword as the source writes it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TestKeyword::Example => "example",
+            TestKeyword::Test => "test",
+        }
+    }
+}
+
 pub use label::{Accepts, Label, Level, Names, counters as label_counters};
 pub use names::{binders, has_tasks, rhs_vars, vars};
 pub use print::{atomic, print_atom, print_module, print_term, print_term_with, print_type, quote};

@@ -182,6 +182,128 @@ fn an_example_in_edition_0_3_is_rewritten_to_test_by_una_fix() {
 
 /// `package` moved to edition 0.4: `ita.una` and the conformance cases' `ita.lock` (ADR 0122)
 /// in place of `una.toml` and `verification.lock`.
+/// A package of `edition`, `0.4` or later, whose project file is `ita.una`, with the lock of
+/// the conformance cases (ADR 0122).
+fn package_ita(name: &str, edition: &str, source: &str) -> PathBuf {
+    let root = package(name, "0.3", source);
+    std::fs::remove_file(root.join("una.toml")).unwrap();
+    std::fs::remove_file(root.join("verification.lock")).unwrap();
+    std::fs::write(
+        root.join("ita.una"),
+        format!(
+            "ita {}\n  version 0.1.0\n  edition {edition}\n",
+            name.replace('-', "_")
+        ),
+    )
+    .unwrap();
+    std::fs::copy(
+        repository().join("tests/conformance/runtime/for_ever_on_stop/ita.lock"),
+        root.join("ita.lock"),
+    )
+    .unwrap();
+    root
+}
+
+/// A test whose `do` line has one obligation, the precondition of `half`, under `word`.
+fn halving(word: &str) -> String {
+    format!(
+        "module m\n\npub half(n: Int) -> Int\n  requires n >= 0\n=\n  n / 2\n\n{word} \"half of four\"\n  do half(4)\n  expect result == 2\n"
+    )
+}
+
+#[test]
+fn obligations_name_a_test_by_the_keyword_of_its_edition() {
+    // #2632, ADR 0105 rule 6, `spec/13 §2`: the declaration of a test's obligations is
+    // `<module>.<keyword> "<name>"`, with the keyword the edition writes: `example` in editions
+    // 0.1 and 0.2, `test` from 0.3. The id hashes the declaration (`spec/12 §8`), so it follows
+    // the keyword: editions 0.1 and 0.2 keep theirs, and the proof cache, keyed by the query's
+    // text, is not touched.
+    let cases = [
+        (
+            package("ids-0-2", "0.2", &halving("example")),
+            "example",
+            "ob-93e9ee2b9c20",
+        ),
+        (
+            package("ids-0-3", "0.3", &halving("test")),
+            "test",
+            "ob-80754d64cbd9",
+        ),
+        (
+            package_ita("ids-0-4", "0.4", &halving("test")),
+            "test",
+            "ob-80754d64cbd9",
+        ),
+        (
+            package_ita("ids-0-5", "0.5", &halving("test")),
+            "test",
+            "ob-80754d64cbd9",
+        ),
+    ];
+    for (root, word, id) in &cases {
+        let output = una_in(root, &["--json", "obligations", "."]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let document = json(&output);
+        let obligations = document["obligations"].as_array().unwrap();
+        assert_eq!(obligations.len(), 1, "{document}");
+        assert_eq!(
+            obligations[0]["declaration"],
+            format!("m.{word} \"half of four\""),
+            "{root:?}"
+        );
+        assert_eq!(obligations[0]["id"], *id, "{root:?}");
+        assert_eq!(obligations[0]["kind"], "precondition");
+
+        let output = una_in(root, &["obligations", "."]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert!(
+            stdout(&output)
+                .starts_with(&format!("proven   {id} precondition  src/m.una:9:6 4 >= 0")),
+            "{}",
+            stdout(&output)
+        );
+
+        let output = una_in(root, &["test", "."]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        assert_eq!(
+            stdout(&output),
+            format!("{word} m \"half of four\" ... ok\n\n1 {word}: 1 passed, 0 failed\n")
+        );
+        let document = json(&una_in(root, &["--json", "test", "."]));
+        let (schema, key) = if *word == "test" {
+            ("una.test/2", "tests")
+        } else {
+            ("una.test/1", "examples")
+        };
+        assert_eq!(document["schema"], schema);
+        assert_eq!(document[key][0]["module"], "m");
+        assert_eq!(document[key][0]["name"], "half of four");
+    }
+
+    // The cache answers by the query, not by the id: an edition 0.3 package with the cache of
+    // the edition 0.2 one, whose id differs, finds the answer.
+    let (from, _, _) = &cases[0];
+    let root = package("ids-0-3-cached", "0.3", &halving("test"));
+    copy_tree(&from.join(".una"), &root.join(".una"));
+    let document = json(&una_in(&root, &["--json", "obligations", "."]));
+    assert_eq!(document["obligations"][0]["id"], "ob-80754d64cbd9");
+    assert_eq!(document["obligations"][0]["cached"], true, "{document}");
+}
+
+/// Copies the directory `from` to `to`, recursively.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
 fn package_0_4(name: &str, source: &str) -> PathBuf {
     let root = package(name, "0.3", source);
     std::fs::remove_file(root.join("una.toml")).unwrap();

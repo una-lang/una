@@ -2572,6 +2572,10 @@ pub struct Module {
     /// (rule 8), and no engine runs a check. Only the verifier reads them, for the
     /// obligations of a constant's declared type at its value.
     pub constants: Vec<ConstantCheck>,
+    /// The keyword its package's edition writes the test declaration with (ADR 0105): the
+    /// word that names a test in the declaration of its obligations (`spec/13 §2`). Not
+    /// exported: the Core node of a test is the same in every edition (ADR 0105 rule 7).
+    pub test_keyword: crate::TestKeyword,
 }
 
 /// The check of a module constant (ADR 0126 rule 7): its value, elaborated as at a reference,
