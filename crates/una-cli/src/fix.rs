@@ -394,6 +394,10 @@ fn fix_with(
             edit.file, edit.start.line, edit.start.col, edit.code, edit.description
         )?;
     }
+    // #2625: a change of the format step is a change `una fix` writes, so it is listed too.
+    for file in &formatted {
+        writeln!(stdout, "formatted {file}")?;
+    }
     for skip in &skipped {
         writeln!(
             stdout,

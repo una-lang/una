@@ -318,6 +318,43 @@ fn edits_include_the_format_step_and_count_scalar_values() {
     );
 }
 
+/// A package whose only diagnostic is U7001: no repair is applied, and the format step's change
+/// is the whole of what `una fix` writes, so the dry run lists it, in `edits` and as a
+/// `formatted` line (#2625).
+const LAYOUT_ONLY: &str = "module layout
+
+pub double(x: Int) -> Int
+=
+  const y =   x + x
+  y
+";
+
+#[test]
+fn a_package_whose_only_diagnostic_is_u7001_has_its_format_edit_listed() {
+    let root = package("layout", &[("layout.una", LAYOUT_ONLY)]);
+    let check = una_in(&root, &["--json", "check", "--tier", "0", "."]);
+    let checked: Value = serde_json::from_slice(&check.stdout).unwrap();
+    let codes: Vec<&str> = checked["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(codes, ["U7001"]);
+    let human = una_in(&root, &["fix", "--dry-run", "--tier", "0", "."]);
+    assert_eq!(
+        String::from_utf8(human.stdout).unwrap(),
+        "formatted src/layout.una\n"
+    );
+    let document = reproduces(&root, "0").unwrap();
+    assert_eq!(document["applied"], serde_json::json!([]));
+    assert_eq!(document["formatted"], serde_json::json!(["src/layout.una"]));
+    assert_eq!(edits(&document), [("5:13".to_owned(), String::new())]);
+    // What `una fix` wrote checks clean.
+    let after = una_in(&root, &["check", "--tier", "0", "."]);
+    assert!(after.status.success(), "{after:?}");
+}
+
 /// The repository's conformance packages, of edition 0.4 then moved to edition 0.5 as a
 /// package moves (`spec/13 §7`), and its examples as they are.
 fn corpus() -> Vec<(PathBuf, bool)> {
