@@ -21,6 +21,7 @@ use una_diag::{Code, Diagnostic, Domain, Edit, ObligationKind, Position, Repair,
 use una_project::{Edition, Format};
 use una_syntax::{Interner, SourceDb};
 
+use crate::fix_edits::{self, Composed};
 use crate::package::{self, Package, load_with};
 use crate::verification::{self, Solving};
 use crate::{ExitStatus, Tier, analyze, check_files, keyword_set, on_large_stack};
@@ -76,7 +77,17 @@ struct Skipped {
     reason: &'static str,
 }
 
-/// `una.fix/1`, with keys in the order of ADR 0084 rule 6.
+/// An edit against the original text of its file (#2625): applied in one pass with the others
+/// of its file, they give the text `una fix` writes.
+#[derive(Clone, Debug, Serialize)]
+struct OriginalEdit {
+    file: String,
+    start: Position,
+    end: Position,
+    replacement: String,
+}
+
+/// `una.fix/1`, with keys in the order of ADR 0084 rule 6 and `edits` (#2625, ADR 0076 rule 1).
 #[derive(Serialize)]
 struct FixDocument<'a> {
     schema: &'static str,
@@ -86,6 +97,7 @@ struct FixDocument<'a> {
     applied: &'a [Applied],
     skipped: &'a [Skipped],
     formatted: &'a [String],
+    edits: &'a [OriginalEdit],
     diagnostics: Vec<&'a Diagnostic>,
 }
 
@@ -142,6 +154,10 @@ struct Written<'a> {
     stopped: Stopped,
     applied: &'a [Applied],
     formatted: &'a [String],
+    /// The composed edits of what was written, against the files as read (#2625).
+    edits: &'a [OriginalEdit],
+    /// Whether the stop came after the files were written: its output then says what was.
+    after_writes: bool,
 }
 
 impl Written<'_> {
@@ -151,6 +167,8 @@ impl Written<'_> {
         stopped: Stopped::Done,
         applied: &[],
         formatted: &[],
+        edits: &[],
+        after_writes: false,
     };
 }
 
@@ -201,6 +219,8 @@ fn fix_with(
         .map(|(name, module)| (name.clone(), module.text.clone()))
         .collect();
     let mut applied = Vec::new();
+    // Each module's change from its original text, through the rounds and the format step.
+    let mut composed: BTreeMap<String, Composed> = BTreeMap::new();
     let mut seen = BTreeSet::from([texts(&modules)]);
     let mut rounds = 0;
     // What the last round's tier 1 checked, every file of the package, and its diagnostics:
@@ -242,6 +262,11 @@ fn fix_with(
             let Some(module) = modules.get_mut(&name) else {
                 continue;
             };
+            let step: Vec<fix_edits::StepEdit> = edits
+                .iter()
+                .map(|(start, end, edit, ..)| (*start..*end, edit.replacement.len()))
+                .collect();
+            composed.entry(name.clone()).or_default().then(&step);
             // From the end of the text, so that earlier offsets stay valid.
             for (start, end, edit, code, description) in edits.into_iter().rev() {
                 module.text.replace_range(start..end, &edit.replacement);
@@ -276,7 +301,18 @@ fn fix_with(
         Ok(package) => package,
         Err(stop) => return end(stop, Written::NOTHING, &options, stdout, stderr),
     };
+    let unformatted: BTreeMap<String, String> = modules
+        .iter()
+        .map(|(name, module)| (name.clone(), module.text.clone()))
+        .collect();
     let formatted = format_modules(&package, &mut modules);
+    for name in &formatted {
+        if let (Some(before), Some(module)) = (unformatted.get(name), modules.get(name)) {
+            let step = fix_edits::line_diff(before, &module.text);
+            composed.entry(name.clone()).or_default().then(&step);
+        }
+    }
+    let edits = original_edits(&original, &modules, &composed);
     if !options.dry_run {
         for (name, module) in &modules {
             if module.invalid || original.get(name) == Some(&module.text) && !module.crlf {
@@ -300,6 +336,8 @@ fn fix_with(
         stopped,
         applied: &applied,
         formatted: &formatted,
+        edits: &edits,
+        after_writes: true,
     };
     let package = match reload(path, &modules, &pinned, before_load, stderr)? {
         Ok(package) => package,
@@ -333,6 +371,7 @@ fn fix_with(
             applied: &applied,
             skipped: &skipped,
             formatted: &formatted,
+            edits: &edits,
             diagnostics: in_output_order(&diagnostics),
         };
         match una_diag::json_text(&document) {
@@ -355,6 +394,10 @@ fn fix_with(
             edit.file, edit.start.line, edit.start.col, edit.code, edit.description
         )?;
     }
+    // #2625: a change of the format step is a change `una fix` writes, so it is listed too.
+    for file in &formatted {
+        writeln!(stdout, "formatted {file}")?;
+    }
     for skip in &skipped {
         writeln!(
             stdout,
@@ -362,11 +405,7 @@ fn fix_with(
             skip.file, skip.start.line, skip.start.col, skip.code, skip.description, skip.reason
         )?;
     }
-    match stopped {
-        Stopped::Done => {}
-        Stopped::Cycle => writeln!(stdout, "stopped: the edits returned to an earlier text")?,
-        Stopped::Limit => writeln!(stdout, "stopped: {MAX_ROUNDS} rounds applied")?,
-    }
+    print_stopped(stopped, stdout)?;
     stdout.flush()?;
     crate::report(
         &diagnostics,
@@ -378,7 +417,9 @@ fn fix_with(
     )
 }
 
-/// The output of a run that `stop` ended, after it wrote `written`.
+/// The output of a run that `stop` ended, after it wrote `written`. A usage error after the
+/// files were written, such as a valid manifest that changed at the final check (#2606), still
+/// says what was written, with exit code 2, so that the caller knows which files changed.
 fn end(
     stop: Stop,
     written: Written<'_>,
@@ -387,6 +428,12 @@ fn end(
     stderr: &mut dyn Write,
 ) -> io::Result<ExitStatus> {
     match stop {
+        Stop::Usage if written.after_writes => {
+            match print_written(written, &[], options, stdout, stderr)? {
+                Some(failed) => Ok(failed),
+                None => Ok(ExitStatus::Usage),
+            }
+        }
         Stop::Usage => Ok(ExitStatus::Usage),
         Stop::Manifest(package, errors) => {
             refuse(&package, &errors, written, options, stdout, stderr)
@@ -405,36 +452,11 @@ fn refuse(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<ExitStatus> {
-    if options.json {
-        let document = FixDocument {
-            schema: FIX_SCHEMA,
-            dry_run: options.dry_run,
-            rounds: written.rounds,
-            stopped: written.stopped,
-            applied: written.applied,
-            skipped: &[],
-            formatted: written.formatted,
-            diagnostics: in_output_order(errors),
-        };
-        match una_diag::json_text(&document) {
-            Ok(text) => writeln!(stdout, "{text}")?,
-            Err(error) => {
-                writeln!(
-                    stderr,
-                    "internal compiler error (U8001): rendering the output as JSON failed: {error}"
-                )?;
-                return Ok(ExitStatus::Internal);
-            }
-        }
-        stdout.flush()?;
-        return Ok(status(errors));
+    if let Some(failed) = print_written(written, errors, options, stdout, stderr)? {
+        return Ok(failed);
     }
-    for edit in written.applied {
-        writeln!(
-            stdout,
-            "fixed {}:{}:{} {} {}",
-            edit.file, edit.start.line, edit.start.col, edit.code, edit.description
-        )?;
+    if options.json {
+        return Ok(status(errors));
     }
     crate::report(
         errors,
@@ -444,6 +466,117 @@ fn refuse(
         stdout,
         stderr,
     )
+}
+
+/// Prints what a stopped run wrote: with `--json`, the `una.fix/1` document with `diagnostics`,
+/// its composed `edits` included (#2625); otherwise its `fixed` and `formatted` lines and, when
+/// the rounds did not finish, its `stopped:` line. No final check ran, so nothing is listed as
+/// skipped. `Some` with the exit status when the document cannot be rendered.
+fn print_written(
+    written: Written<'_>,
+    diagnostics: &[Diagnostic],
+    options: &FixOptions,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> io::Result<Option<ExitStatus>> {
+    if options.json {
+        let document = FixDocument {
+            schema: FIX_SCHEMA,
+            dry_run: options.dry_run,
+            rounds: written.rounds,
+            stopped: written.stopped,
+            applied: written.applied,
+            skipped: &[],
+            formatted: written.formatted,
+            edits: written.edits,
+            diagnostics: in_output_order(diagnostics),
+        };
+        match una_diag::json_text(&document) {
+            Ok(text) => writeln!(stdout, "{text}")?,
+            Err(error) => {
+                writeln!(
+                    stderr,
+                    "internal compiler error (U8001): rendering the output as JSON failed: {error}"
+                )?;
+                return Ok(Some(ExitStatus::Internal));
+            }
+        }
+        stdout.flush()?;
+        return Ok(None);
+    }
+    for edit in written.applied {
+        writeln!(
+            stdout,
+            "fixed {}:{}:{} {} {}",
+            edit.file, edit.start.line, edit.start.col, edit.code, edit.description
+        )?;
+    }
+    for file in written.formatted {
+        writeln!(stdout, "formatted {file}")?;
+    }
+    print_stopped(written.stopped, stdout)?;
+    stdout.flush()?;
+    Ok(None)
+}
+
+/// The `stopped:` line of rounds that did not finish (`spec/13 §5`).
+fn print_stopped(stopped: Stopped, stdout: &mut dyn Write) -> io::Result<()> {
+    match stopped {
+        Stopped::Done => Ok(()),
+        Stopped::Cycle => writeln!(stdout, "stopped: the edits returned to an earlier text"),
+        Stopped::Limit => writeln!(stdout, "stopped: {MAX_ROUNDS} rounds applied"),
+    }
+}
+
+/// The edits of every changed module against its original text, by file and then in text
+/// order (#2625): applied to the file as read in one pass, from the last to the first, those
+/// of a file give exactly the bytes `una fix` writes, or would write with `--dry-run`. A file
+/// whose bytes differ from its decoded text, by its `\r\n` line ends (ADR 0015 D2), is written
+/// whole with `\n` line ends, so its one edit replaces all of it. O(n + e) per file of n bytes
+/// and e edits, past the composition.
+fn original_edits(
+    original: &BTreeMap<String, String>,
+    modules: &BTreeMap<String, Module>,
+    composed: &BTreeMap<String, Composed>,
+) -> Vec<OriginalEdit> {
+    let mut edits = Vec::new();
+    for (name, module) in modules {
+        let Some(text) = original.get(name) else {
+            continue;
+        };
+        if module.invalid || *text == module.text && !module.crlf {
+            continue;
+        }
+        let found = if module.crlf {
+            vec![fix_edits::OriginalEdit {
+                range: 0..text.len(),
+                replacement: module.text.clone(),
+            }]
+        } else {
+            composed
+                .get(name)
+                .cloned()
+                .unwrap_or_default()
+                .edits(text, &module.text)
+        };
+        let offsets: Vec<usize> = found
+            .iter()
+            .flat_map(|edit| [edit.range.start, edit.range.end])
+            .collect();
+        let at = fix_edits::positions(text, &offsets);
+        for (edit, ends) in found.into_iter().zip(at.chunks(2)) {
+            let (Some(&start), Some(&end)) = (ends.first(), ends.get(1)) else {
+                continue;
+            };
+            edits.push(OriginalEdit {
+                file: name.clone(),
+                start,
+                end,
+                replacement: edit.replacement,
+            });
+        }
+    }
+    edits
 }
 
 /// The modules of `package`, by their path relative to the package root.
@@ -956,10 +1089,22 @@ mod tests {
     /// `una fix --json` of `root` at tier 0, with `change` called before each load after the
     /// first with its count from 1: its exit status, its document and its stderr.
     fn fix(root: &Path, change: &mut dyn FnMut(usize)) -> (ExitStatus, serde_json::Value, String) {
+        let (status, out, err) = fix_in(root, true, change);
+        let document = serde_json::from_slice(out.as_bytes()).unwrap_or(serde_json::Value::Null);
+        (status, document, err)
+    }
+
+    /// `una fix` of `root` at tier 0, with `--json` when `json`, with `change` called before
+    /// each load after the first: its exit status, its stdout and its stderr.
+    fn fix_in(
+        root: &Path,
+        json: bool,
+        change: &mut dyn FnMut(usize),
+    ) -> (ExitStatus, String, String) {
         let options = FixOptions {
             tier: Tier::Zero,
             dry_run: false,
-            json: true,
+            json,
             color: false,
             solving: Solving::new(Duration::from_secs(60)),
         };
@@ -970,8 +1115,33 @@ mod tests {
         };
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let status = fix_with(root, options, &mut before_load, &mut out, &mut err).unwrap();
-        let document = serde_json::from_slice(&out).unwrap_or(serde_json::Value::Null);
-        (status, document, String::from_utf8_lossy(&err).into_owned())
+        (
+            status,
+            String::from_utf8_lossy(&out).into_owned(),
+            String::from_utf8_lossy(&err).into_owned(),
+        )
+    }
+
+    /// `text` with the `edits` of `document` (`src/m.una` only, ASCII text) applied in one
+    /// pass, from the last to the first (#2625).
+    fn applied_edits(text: &str, document: &serde_json::Value) -> String {
+        let offset = |at: &serde_json::Value| {
+            let line = usize::try_from(at["line"].as_u64().unwrap()).unwrap();
+            let col = usize::try_from(at["col"].as_u64().unwrap()).unwrap();
+            let start: usize = text
+                .split_inclusive('\n')
+                .take(line - 1)
+                .map(str::len)
+                .sum();
+            start + col - 1
+        };
+        let mut out = text.to_owned();
+        for edit in document["edits"].as_array().unwrap().iter().rev() {
+            assert_eq!(edit["file"], "src/m.una");
+            let (start, end) = (offset(&edit["start"]), offset(&edit["end"]));
+            out.replace_range(start..end, edit["replacement"].as_str().unwrap());
+        }
+        out
     }
 
     fn module(root: &Path) -> String {
@@ -1024,9 +1194,12 @@ mod tests {
                 assert_eq!(document["rounds"], 0, "load {at}");
                 assert_eq!(document["applied"], serde_json::json!([]), "load {at}");
                 assert_eq!(document["formatted"], serde_json::json!([]), "load {at}");
+                assert_eq!(document["edits"], serde_json::json!([]), "load {at}");
             } else {
                 assert_eq!(module(&root), FIXED);
                 assert_eq!(document["rounds"], 2);
+                // #2625: the composed edits of what was written, against the file as read.
+                assert_eq!(applied_edits(MODULE, &document), FIXED);
             }
             std::fs::remove_dir_all(&root).unwrap();
         }
@@ -1039,7 +1212,7 @@ mod tests {
         for at in 1..=5 {
             let root = package(&format!("changed-{at}"));
             let manifest_path = root.join("ita.una");
-            let (status, _, stderr) = fix(&root, &mut |count| {
+            let (status, document, stderr) = fix(&root, &mut |count| {
                 if count == at {
                     std::fs::write(&manifest_path, manifest("0.4")).unwrap();
                 }
@@ -1051,6 +1224,42 @@ mod tests {
             );
             let expected = if at < 5 { MODULE } else { FIXED };
             assert_eq!(module(&root), expected, "load {at}");
+            if at < 5 {
+                // Nothing was written: a usage error prints no document.
+                assert_eq!(document, serde_json::Value::Null, "load {at}");
+            } else {
+                // The files were written: the document says what was, with its composed edits
+                // (#2625), and no diagnostics, since no check ran.
+                assert_eq!(document["rounds"], 2, "{document}");
+                assert_eq!(document["diagnostics"], serde_json::json!([]));
+                assert_eq!(applied_edits(MODULE, &document), FIXED);
+            }
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
+    /// #2606, #2625: in human mode, a stop after the files were written lists what was
+    /// written, as a finished run does: its `fixed` lines, then its `formatted` lines.
+    #[test]
+    fn a_stop_after_the_writes_lists_what_was_written() {
+        for (name, text) in [
+            ("human-changed", manifest("0.4")),
+            ("human-broken", "ita waits\n  version 0.1.0\n".to_owned()),
+        ] {
+            let root = package(name);
+            let manifest_path = root.join("ita.una");
+            let (status, stdout, stderr) = fix_in(&root, false, &mut |count| {
+                if count == 5 {
+                    std::fs::write(&manifest_path, &text).unwrap();
+                }
+            });
+            assert_ne!(status, ExitStatus::Success, "{name}: {stderr}");
+            assert_eq!(module(&root), FIXED, "{name}");
+            let fixed: Vec<&str> = stdout
+                .lines()
+                .filter(|line| line.starts_with("fixed src/m.una:"))
+                .collect();
+            assert_eq!(fixed.len(), 2, "{name}: {stdout}");
             std::fs::remove_dir_all(&root).unwrap();
         }
     }
