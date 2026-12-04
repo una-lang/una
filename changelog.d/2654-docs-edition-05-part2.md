@@ -1,1 +1,0 @@
-- **Docs show edition 0.5, part 2** (#2654, ADR 0137): `una-for-agents.md`, `syntax-reference.md` and `una-compact.md` teach edition 0.5 with an older-editions section, the construct pages, tasks and time, 26 explain texts and 83 std example packages write `const`, `var`, `test` and `ita.una`; samples of an older edition say which.
