@@ -1,6 +1,6 @@
 //! Text of a package's source never reaches a terminal raw in una's own rendering (#2633, lane
 //! S): a test's name, an expectation's line, a value that `una test` shows, a text literal that
-//! `una core`, `una obligations` or `una contract` prints, holding a C0 or C1 control, DEL, a
+//! `una core`, `una obligations`, `una contract` or `una trace` prints, holding a C0 or C1 control, DEL, a
 //! direction mark, override or isolate, a line or paragraph separator, a zero-width character,
 //! U+FEFF or a tag character, is written as `\u{…}`, once. Every `--json` document writes the
 //! non-ASCII ones as `\u` escapes and decodes to the exact text. The program's own output, what
@@ -62,8 +62,9 @@ fn package(name: &str) -> PathBuf {
         root.join("src/main.una"),
         format!(
             "module main\n\n\
+             requirement R_1\n  text \"Req {ESCAPED} {RAW} raw\"\n  source policy \"Pol {ESCAPED} {RAW}\"\n  owner team\n  status active\n\n\
              --- A text with every class of hidden character {RAW}.\n\
-             pub hostile() -> Text\n  ensures result != \"{ESCAPED}\"\n=\n  \"x{ESCAPED}y\"\n\n\
+             pub hostile() -> Text\n  ensures result != \"{ESCAPED}\"\n  derived from R_1\n=\n  \"x{ESCAPED}y\"\n\n\
              pub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(hostile())\n\n\
              test \"passes {ESCAPED}\"\n  do hostile()\n  expect result == \"x{ESCAPED}y\"\n\n\
              test \"fails {ESCAPED}\"\n  do hostile()\n  expect result == \"{RAW}\"\n"
@@ -184,6 +185,55 @@ fn una_core_obligations_and_contract_escape_text_literals() {
         human(&root, args);
         json(&root, args);
     }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `una trace` names a requirement whose text and source hold hidden characters, escaped once
+/// for people; `--json` carries the text and the source's document exactly, and `source` as the
+/// declaration writes it (#2638).
+#[test]
+fn una_trace_escapes_a_requirements_text_and_source_once() {
+    let root = package("trace");
+    let stdout = human(&root, &["trace", "R_1"]);
+    // Quoted as a literal, then escaped once: the raw characters become `\u{…}`.
+    assert!(
+        stdout.contains(&format!(
+            "  text \"Req {ESCAPED} \\u{{9b}}\\u{{200b}}\\u{{feff}} raw\"\n"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "  source policy \"Pol {ESCAPED} \\u{{9b}}\\u{{200b}}\\u{{feff}}\"\n"
+        )),
+        "{stdout}"
+    );
+    assert!(stdout.contains("main.hostile\n"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("ensures result != \"{ESCAPED}\"")),
+        "{stdout}"
+    );
+    assert!(!stdout.contains(r"\u{5c}"), "escaped twice: {stdout}");
+
+    let document = json(&root, &["trace", "R_1"]);
+    let requirement = &document["requirement"];
+    assert_eq!(
+        requirement["text"],
+        format!("Req {HOSTILE} {RAW} raw"),
+        "{document}"
+    );
+    assert_eq!(
+        requirement["document"],
+        format!("Pol {HOSTILE} {RAW}"),
+        "{document}"
+    );
+    // `source` is the rendering: the kind and the document as a text literal.
+    let source = requirement["source"].as_str().unwrap();
+    assert!(source.starts_with("policy \"Pol \\u{1b}[2J"), "{source:?}");
+    assert_eq!(
+        document["functions"][0]["function"], "main.hostile",
+        "{document}"
+    );
     std::fs::remove_dir_all(&root).unwrap();
 }
 

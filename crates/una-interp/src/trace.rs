@@ -117,12 +117,23 @@ pub enum OutcomeDoc<'a> {
 
 /// One event as JSON, compact, as an element of [`trace_json`]: a trace written as it happens is
 /// `[`, the events separated by `,`, and `]` (ADR 0117 rule 10).
+///
+/// Every hidden character above U+007E, and U+007F, of the program's values is written as a
+/// `\u` escape, as in every `--json` document (`spec/13 §5`, #2638): the `--trace` file of
+/// both engines decodes to the exact values and holds none of them raw. O(n) in the event.
 pub fn event_json(event: &Event) -> String {
-    serde_json::to_string(&EventDoc::from(event)).unwrap_or_else(|_| "{}".to_owned())
+    serde_json::to_string(&EventDoc::from(event)).map_or_else(
+        |_| "{}".to_owned(),
+        |text| una_diag::text::json_escaped(&text).into_owned(),
+    )
 }
 
-/// A trace as a JSON array of events, compact, as `una run --json` writes its `trace`.
+/// A trace as a JSON array of events, compact, as `una run --json` writes its `trace`, escaped
+/// as [`event_json`] escapes an event.
 pub fn trace_json(events: &[Event]) -> String {
     let docs: Vec<EventDoc<'_>> = events.iter().map(EventDoc::from).collect();
-    serde_json::to_string(&docs).unwrap_or_else(|_| "[]".to_owned())
+    serde_json::to_string(&docs).map_or_else(
+        |_| "[]".to_owned(),
+        |text| una_diag::text::json_escaped(&text).into_owned(),
+    )
 }
