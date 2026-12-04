@@ -4,9 +4,9 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let stock: U8 = 250
-  let full = stock.saturating_add(by: 10)
-  let bottom: I8 = -128
-  let floor = bottom.saturating_add(by: -1)
+  const stock: U8 = 250
+  const full = stock.saturating_add(by: 10)
+  const bottom: I8 = -128
+  const floor = bottom.saturating_add(by: -1)
   @console.print("{full}")
   @console.print("{floor}")

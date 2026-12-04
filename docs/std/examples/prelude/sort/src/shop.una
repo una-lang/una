@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let sorted = [1999, 499, 2499].sort()
-  let shown = sorted.map(each: fn(p) -> "{p}")
+  const sorted = [1999, 499, 2499].sort()
+  const shown = sorted.map(each: fn(p) -> "{p}")
   @console.print(join(shown, separator: ", "))

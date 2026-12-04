@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let units: U16 = 65535
-  let next = units.to_u32() + 1
+  const units: U16 = 65535
+  const next = units.to_u32() + 1
   @console.print("{next}")

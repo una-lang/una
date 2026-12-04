@@ -4,9 +4,9 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let low: U8 = 3
-  let back = low.wrapping_sub(by: 5)
-  let bottom: I8 = -128
-  let past = bottom.wrapping_sub(by: 1)
+  const low: U8 = 3
+  const back = low.wrapping_sub(by: 5)
+  const bottom: I8 = -128
+  const past = bottom.wrapping_sub(by: 1)
   @console.print("{back}")
   @console.print("{past}")

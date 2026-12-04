@@ -3,7 +3,7 @@ module shop
 --- The price that a text writes, or why it writes none.
 price(t: Text) -> Text
 =
-  let outcome = attempt parse_f64(t)
+  const outcome = attempt parse_f64(t)
   when outcome
     is Ok(value) -> "{value}"
     is Err(failure) -> "not a number"

@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let total: I64 = 9223372036854775807
-  let more = total.to_int() + 1
+  const total: I64 = 9223372036854775807
+  const more = total.to_int() + 1
   @console.print("{more}")

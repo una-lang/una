@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let views: U32 = 4000000000
-  let both = views.to_i64() + views.to_i64()
+  const views: U32 = 4000000000
+  const both = views.to_i64() + views.to_i64()
   @console.print("{both}")

@@ -4,7 +4,7 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let pdf = ends_with("invoice-2026.pdf", suffix: ".pdf")
+  const pdf = ends_with("invoice-2026.pdf", suffix: ".pdf")
   @console.print("invoice-2026.pdf: {pdf}")
-  let text = ends_with("invoice-2026.txt", suffix: ".pdf")
+  const text = ends_with("invoice-2026.txt", suffix: ".pdf")
   @console.print("invoice-2026.txt: {text}")

@@ -9,12 +9,12 @@ handler shelf() for Files
 readable(path: Text) -> Bool
   uses @files: Files[read]
 =
-  let content = attempt @files.read(path)
+  const content = attempt @files.read(path)
   content.is_ok()
 
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let found = readable("stock.txt") with @files = shelf()
-  let missing = readable("other.txt") with @files = shelf()
+  const found = readable("stock.txt") with @files = shelf()
+  const missing = readable("other.txt") with @files = shelf()
   @console.print("stock.txt readable: {found}, other.txt readable: {missing}")

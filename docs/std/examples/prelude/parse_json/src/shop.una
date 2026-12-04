@@ -3,14 +3,14 @@ module shop
 --- An order read from JSON, and why a text is not one JSON value.
 order(raw: Text) -> Text
 =
-  let outcome = attempt parse_json(raw)
+  const outcome = attempt parse_json(raw)
   when outcome
     is Ok(value) -> written(value)
     is Err(failure) -> reason(failure)
 
 written(value: Json) -> Text
 =
-  let text = value.to_json()
+  const text = value.to_json()
   "read {text}"
 
 reason(failure: JsonError) -> Text

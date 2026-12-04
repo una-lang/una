@@ -4,6 +4,7 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let fields = empty_map().with(key: "price", value: Number(1999)).with(key: "name", value: Str("Desk lamp"))
-  let text = Object(fields).to_json()
+  const priced = empty_map().with(key: "price", value: Number(1999))
+  const fields = priced.with(key: "name", value: Str("Desk lamp"))
+  const text = Object(fields).to_json()
   @console.print(text)

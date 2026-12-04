@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let cart: List[Text] = []
-  let empty = cart.is_empty()
+  const cart: List[Text] = []
+  const empty = cart.is_empty()
   @console.print("empty: {empty}")

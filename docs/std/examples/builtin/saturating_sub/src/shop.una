@@ -4,9 +4,9 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let stock: U8 = 3
-  let empty = stock.saturating_sub(by: 5)
-  let top: I8 = 127
-  let ceiling = top.saturating_sub(by: -1)
+  const stock: U8 = 3
+  const empty = stock.saturating_sub(by: 5)
+  const top: I8 = 127
+  const ceiling = top.saturating_sub(by: -1)
   @console.print("{empty}")
   @console.print("{ceiling}")

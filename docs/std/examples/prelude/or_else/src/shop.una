@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let empty: List[Text] = []
-  let shown = empty.first().or_else(default: "nothing yet")
+  const empty: List[Text] = []
+  const shown = empty.first().or_else(default: "nothing yet")
   @console.print(shown)

@@ -4,8 +4,8 @@ module shop
 --- is all digits too.
 article(raw: Text) -> Text
 =
-  let digits = raw.is_digits()
-  let valid = raw.len > 0 and digits
+  const digits = raw.is_digits()
+  const valid = raw.len > 0 and digits
   "'{raw}': all digits {digits}, an article number {valid}"
 
 pub main() -> Unit

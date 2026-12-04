@@ -4,9 +4,9 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let counter: U8 = 250
-  let next = counter.wrapping_add(by: 10)
-  let top: I8 = 127
-  let past = top.wrapping_add(by: 1)
+  const counter: U8 = 250
+  const next = counter.wrapping_add(by: 10)
+  const top: I8 = 127
+  const past = top.wrapping_add(by: 1)
   @console.print("{next}")
   @console.print("{past}")

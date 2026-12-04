@@ -6,7 +6,7 @@ adjustment(change: Int) -> I8 = if change >= -128 and change <= 127 then change.
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let returned = adjustment(-5)
-  let unknown = adjustment(500)
+  const returned = adjustment(-5)
+  const unknown = adjustment(500)
   @console.print("{returned}")
   @console.print("{unknown}")

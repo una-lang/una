@@ -6,5 +6,5 @@ checked_quantity(units: Int) -> Result[Int, Text] = if units > 0 then Ok(units) 
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let accepted = checked_quantity(0).is_ok()
+  const accepted = checked_quantity(0).is_ok()
   @console.print("accepted: {accepted}")

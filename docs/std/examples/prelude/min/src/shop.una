@@ -5,7 +5,7 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let price = min(1999, b: 1499)
+  const price = min(1999, b: 1499)
   @console.print("{price} cents")
-  let first = min("Desk lamp", b: "Chair")
+  const first = min("Desk lamp", b: "Chair")
   @console.print(first)

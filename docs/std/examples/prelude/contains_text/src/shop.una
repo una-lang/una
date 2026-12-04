@@ -4,7 +4,7 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let brass = "Desk lamp, brass".contains_text(part: "brass")
+  const brass = "Desk lamp, brass".contains_text(part: "brass")
   @console.print("brass: {brass}")
-  let steel = "Desk lamp, brass".contains_text(part: "steel")
+  const steel = "Desk lamp, brass".contains_text(part: "steel")
   @console.print("steel: {steel}")

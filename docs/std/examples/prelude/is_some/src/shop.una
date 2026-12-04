@@ -4,5 +4,5 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let some = ["lamp"].first().is_some()
+  const some = ["lamp"].first().is_some()
   @console.print("has an item: {some}")
