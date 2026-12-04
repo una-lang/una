@@ -1,0 +1,21 @@
+-- test: the payload of `fail` written out of declaration order on a line with a comment is evaluated in declaration order
+-- spec: spec/04 §3
+-- grant: console
+-- expect: run-output "starting"
+-- expect: error U6003 at 13:50
+module conformance.runtime.fail_variant_declaration_order
+
+pub kind Stop = | Halt(code: Int, reason: Text)
+
+down_reason(n: Int) -> Text = if n == 0 then "done" else down_reason(n - 1)
+
+-- `code` is declared first, so its argument runs first and aborts the run here.
+down_code(n: Int) -> Int = if n == 0 then 0 else down_code(n - 1)
+
+pub main() -> Unit
+  uses @console: Console[print]
+  fails Stop
+=
+  @console.print("starting")
+  fail Halt(reason: down_reason(-1), -- written first, evaluated second
+    code: down_code(-1))

@@ -1,0 +1,34 @@
+-- test: a variant constructor written out of declaration order on a line with a comment evaluates its arguments in declaration order, and so does a record constructor nested in it
+-- spec: spec/04 §3
+-- grant: console
+-- expect: run-output "starting"
+-- expect: error U6003 at 17:47
+module conformance.runtime.variant_constructor_declaration_order
+
+pub kind Pair
+  x: Int
+  y: Int
+
+pub kind Shape = Dot | Box(corner: Pair, size: Int)
+
+down_size(n: Int) -> Int = if n == 0 then 0 else down_size(n - 1)
+
+-- `corner` is declared before `size`, and `x` before `y`, so this argument runs first.
+down_x(n: Int) -> Int = if n == 0 then 0 else down_x(n - 1)
+
+down_y(n: Int) -> Int = if n == 0 then 0 else down_y(n - 1)
+
+describe(shape: Shape) -> Text
+=
+  when shape
+    is Dot -> "a dot"
+    is Box(corner, size) -> "a box at {corner.x} of size {size}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("starting")
+  let shape = Box(size: down_size(-1), -- written first, evaluated last
+    corner: Pair(y: down_y(-1), -- written first, evaluated second
+    x: down_x(-1)))
+  @console.print(describe(shape))

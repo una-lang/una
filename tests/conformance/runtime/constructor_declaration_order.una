@@ -1,0 +1,25 @@
+-- test: a record constructor written out of declaration order on a line with a comment evaluates its arguments in declaration order
+-- spec: spec/04 §3
+-- grant: console
+-- expect: run-output "starting"
+-- expect: error U6003 at 13:47
+module conformance.runtime.constructor_declaration_order
+
+pub kind Pair
+  x: Int
+  y: Int
+
+-- `x` is declared first, so its argument runs first and aborts the run here.
+down_x(n: Int) -> Int = if n == 0 then 0 else down_x(n - 1)
+
+-- `y` is written first; the run never reaches its argument.
+down_y(n: Int) -> Int = if n == 0 then 0 else down_y(n - 1)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("starting")
+  -- The comment inside the call keeps the written order canonical (spec/15 §6).
+  let p = Pair(y: down_y(-1), -- written first, evaluated second
+    x: down_x(-1))
+  @console.print("finished with {p.x} and {p.y}")
