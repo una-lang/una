@@ -1,13 +1,15 @@
 ---
 construct: let edit and edit parameters
-editions: ["0.2"]
+editions: ["0.2", "0.5"]
 spec: ["spec/17 §1", "spec/17 §2", "spec/17 §3", "spec/17 §5", "spec/17 §6", "spec/17 §7", "spec/04 §2"]
-codes: [U0103, U2018, U2019, U2020, U2021, U3013, U4001]
+codes: [U0103, U2018, U2019, U2020, U2021, U3013, U4001, U7007]
 ---
 
 # `let edit` and `edit` parameters
 
 ## What it does
+
+This page describes the binding statements of editions `0.2` to `0.4`, `let edit` and `let`. Edition `0.5` writes them `var` and `const`, with the same rules, and `let` is U7007 there: see [Edition](#edition) for the same code in edition `0.5`. `edit` parameters and arguments are the same in every edition from `0.2`.
 
 From edition `0.2`, values stay values: there are no references (names that share one value, so that a change through one shows through the other) and no lifetimes (rules for how long such a sharing name stays valid), and an editable binding can be rebound, which means the name is given a new value.
 
@@ -202,6 +204,7 @@ Further rules:
 - [U2021](../../../../crates/una-explain/explain/U2021.md): a function with conventions used as a value.
 - [U3013](../../../../crates/una-explain/explain/U3013.md): a call with an `edit` argument inside a larger expression.
 - [U4001](../../../../crates/una-explain/explain/U4001.md): a rebind under a program counter above the binding's label.
+- [U7007](../../../../crates/una-explain/explain/U7007.md): `let` or `let edit` in edition `0.5`, which writes `const` and `var`.
 
 ## Edition
 
@@ -219,9 +222,47 @@ pub next_order(last: Int) -> Int
   order
 ```
 
+In edition `0.5` (ADR 0137), a binding that assignments may rebind is written `var x = e`, and a plain one `const x = e`; `edit` and `take` stay the markers of parameters, arguments and method receivers. The first example of this page, in edition `0.5`:
+
+```una
+-- edition 0.5
+module shop
+
+pub kind Visits
+  seen: Int
+  last: Int
+
+pub record(edit t: Visits, value: Int) -> Unit
+  ensures t.seen == old(t).seen + 1
+=
+  t.seen = t.seen + 1
+  t.last = value
+
+pub visits_of(stamps: List[Int]) -> Visits
+=
+  var t = Visits(seen: 0, last: 0)
+  for stamp in stamps
+    edit t.record(value: stamp)
+  t
+```
+
+An assignment to a `const` binding is U2019, as to a plain `let` before. `let`, with or without `edit`, is U7007 in edition `0.5`, and its repair, which `una fix` applies, writes `var` for `let edit` and `const` for `let`:
+
+```una
+-- edition 0.5
+-- fails with U7007
+module shop
+
+pub next_order(last: Int) -> Int
+=
+  let edit order = last
+  order = order + 1
+  order
+```
+
 ## Normative source
 
-- `spec/17 §1`: syntax; `spec/17 §2`: places and editable bindings; `spec/17 §3`: parameter conventions.
+- `spec/17 §1`: syntax; `spec/17 §2`: places and editable bindings, and the binding words `const` and `var` of edition `0.5`; `spec/17 §3`: parameter conventions.
 - `spec/17 §5`: static semantics; `spec/17 §6`: information flow; `spec/17 §7`: dynamic semantics.
 - `spec/04 §2`: `old` in `ensures`.
-- Decision record: ADR 0056, for the memory model of edition `0.2`; ADR 0103, for nested refinements in edition `0.3`.
+- Decision record: ADR 0056, for the memory model of edition `0.2`; ADR 0103, for nested refinements in edition `0.3`; ADR 0137, for `const` and `var` in edition `0.5`.

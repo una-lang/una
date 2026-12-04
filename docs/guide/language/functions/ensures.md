@@ -1,6 +1,6 @@
 ---
 construct: ensures
-editions: ["0.1", "0.2", "0.3"]
+editions: ["0.1", "0.2", "0.3", "0.5"]
 spec: ["spec/04 §2", "spec/02 §3", "spec/02 §8", "spec/03 §3", "spec/12 §3", "spec/12 §6", "spec/12 §7", "spec/05 §2", "spec/17 §3", "spec/13 §7"]
 codes: [U0102, U2012, U2014, U5001, U5002]
 ---
@@ -62,9 +62,10 @@ pub next_price(cents: Int) -> Int
   cents
 ```
 
-Callers assume what they are promised. `attempt` keeps the promise for its `Ok` arm (the `is Ok` line of the `when`), so `add_or_keep` is proven from `add_units`'s header alone:
+Callers assume what they are promised. `attempt` keeps the promise for its `Ok` arm (the `is Ok` line of the `when`), so `add_or_keep` is proven from `add_units`'s header alone. This block is of edition `0.5`, which binds the outcome with `const` where editions `0.1` to `0.4` write `let`:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -78,7 +79,7 @@ pub add_units(units: Int) -> Int
 pub add_or_keep(units: Int) -> Int
   ensures result >= units
 =
-  let outcome = attempt add_units(units)
+  const outcome = attempt add_units(units)
   when outcome
     is Ok(value) -> value
     is Err -> units
@@ -125,9 +126,10 @@ pub classify(seats: Int) -> Availability
   SoldOut
 ```
 
-A complete contract states each intended band, and the implementation must prove them:
+A complete contract states each intended band, and the implementation must prove them. This block and the next are of edition `0.5`, which writes the tests `test` where editions `0.1` and `0.2` write `example`:
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Availability = SoldOut | Few | Open
@@ -140,22 +142,23 @@ pub classify(seats: Int) -> Availability
 =
   if seats == 0 then SoldOut else if seats < 20 then Few else Open
 
-example "zero"
+test "zero"
   do classify(0)
   expect result is SoldOut
 
-example "lower band"
+test "lower band"
   do classify(1)
   expect result is Few
 
-example "upper band"
+test "upper band"
   do classify(20)
   expect result is Open
 ```
 
-The examples give concrete runtime checks; the proof obligation is the contract. This deliberately broken implementation is refuted with U5001:
+The tests give concrete runtime checks; the proof obligation is the contract. This deliberately broken implementation is refuted with U5001:
 
 ```una
+-- edition 0.5
 -- fails with U5001
 module demo
 
@@ -170,7 +173,7 @@ pub classify(seats: Int) -> Availability
   SoldOut
 ```
 
-Neither passing examples nor proving postconditions establishes that they capture the complete business requirement. Review `requires` and `ensures` against the requirement and its owner. The report can mark a trivial `ensures` such as `ensures true`; it does not infer semantic completeness.
+Neither passing tests nor proving postconditions establishes that they capture the complete business requirement. Review `requires` and `ensures` against the requirement and its owner. The report can mark a trivial `ensures` such as `ensures true`; it does not infer semantic completeness.
 
 ## Edge cases
 
@@ -205,7 +208,7 @@ Further rules:
 
 ## Edition
 
-`ensures` is the same in editions `0.1` and `0.2`. Edition `0.2` adds `edit` parameters, and `old(x)` with them. Editions `0.3` and `0.4` keep the rules of edition `0.2`.
+`ensures` is the same in editions `0.1` and `0.2`. Edition `0.2` adds `edit` parameters, and `old(x)` with them. Editions `0.3` to `0.5` keep the rules of edition `0.2`; edition `0.5` writes the bindings of a body `const` and `var`, and its tests `test`.
 
 ## Normative source
 

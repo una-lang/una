@@ -88,8 +88,9 @@ Capabilities flow **downward by name**. A call to `g` whose header says `uses @x
 Names are rebound or implemented at a call site with `with`:
 
 ```una
-let shown = check_in(phone) with @registrations = @primary_store        -- rebinding
-let shown = check_in(phone) with @registrations = in_memory(rows: rows) -- handler instance
+-- edition 0.5
+const shown = check_in(phone) with @registrations = @primary_store        -- rebinding
+const shown = check_in(phone) with @registrations = in_memory(rows: rows) -- handler instance
 ```
 
 1. `with @x = @y`: the callee's `@x` is the caller's `@y`. Both MUST have the same capability `C`, with the attenuation rule above.

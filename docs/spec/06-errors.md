@@ -46,7 +46,8 @@ U3025 and U3026 (§5) are judged:
 U3025 and U3026 never suppress each other. Editions `0.1` and `0.2` accept these clauses.
 
 ```una
-let registration = @registrations.find(key)
+-- edition 0.5
+const registration = @registrations.find(key)
   if error fail Unavailable(reason: "store")
   if none fail NotRegistered
 ```
@@ -60,7 +61,8 @@ Failures do not carry postconditions (`spec/04 §2`). A failure payload's labels
 `attempt f(args)` evaluates a single fallible call and returns `Result[T, E]` instead of failing, so the caller can branch on the outcome:
 
 ```una
-let outcome = attempt @registrations.find(key)
+-- edition 0.5
+const outcome = attempt @registrations.find(key)
 when outcome
   is Ok(value) -> value.is_some()
   is Err(failure) -> false

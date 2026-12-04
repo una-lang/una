@@ -18,6 +18,36 @@ How to read the blocks: every `una` block is a whole module that `una check` acc
 
 A preview edition may still change under the terms of ADR 0121: a later release may ask for edits to a package of a preview edition.
 
+**Edition `0.5`.** This guide teaches edition `0.2`, and its blocks write `let`, `let edit` and `example`, the words of edition `0.2`. Edition `0.5` writes `const` for `let`, `var` for `let edit` and `test` for `example` (ADR 0137, ADR 0105), with the same rules; there `let` is U7007, whose repair `una fix` applies, and `example` is an ordinary name. New code in edition `0.5` uses its words, as in this block:
+
+```una
+-- edition 0.5
+module demo
+
+--- The value of a polynomial at `x` by Horner's rule: `acc = acc * x + c` over its coefficients, highest power first.
+pub horner(coefficients: List[Int], x: Int) -> Int
+=
+  var acc = 0
+  for c in coefficients
+    acc = acc * x + c
+  acc
+
+--- The rise of the polynomial from `x = 1` to `x = 2`.
+pub rise(coefficients: List[Int]) -> Int
+=
+  const low = horner(coefficients, x: 1)
+  const high = horner(coefficients, x: 2)
+  high - low
+
+test "2x^2 - 3x + 1 at x = 3"
+  do horner([2, -3, 1], x: 3)
+  expect result == 10
+
+test "2x^2 - 3x + 1 rises by 3 from 1 to 2"
+  do rise([2, -3, 1])
+  expect result == 3
+```
+
 ## Index by task
 
 - Install `una`: [Getting started, §1](getting-started.md#1-install).

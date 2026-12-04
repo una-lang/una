@@ -1,1 +1,1 @@
-the example of sign runs with `una test`
+the test of sign runs with `una test`

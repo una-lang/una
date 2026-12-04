@@ -10,11 +10,11 @@ pub sign(receipt: Text) -> internal Hashed
   @keys.hmac(key_name: "receipts", data: receipt)
     if error pass
 
---- A key file whose every key signs every receipt to one fixed value, for examples only.
+--- A key file whose every key signs every receipt to one fixed value, for tests only.
 handler fixed_keys() for Keys
   op hmac(key_name, data) = fake_hash(seed: 7)
 
-example "a receipt is signed with the fixed key"
+test "a receipt is signed with the fixed key"
   given @keys = fixed_keys()
   do sign("order 17")
   expect result == fake_hash(seed: 7)
@@ -22,4 +22,4 @@ example "a receipt is signed with the fixed key"
 pub main() -> Unit
   uses @console: Console[print]
 =
-  @console.print("the example of sign runs with `una test`")
+  @console.print("the test of sign runs with `una test`")

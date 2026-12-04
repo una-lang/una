@@ -57,7 +57,8 @@ Rules:
 A capability operation, or a call to a function that uses capabilities or can fail, MUST be the entire expression of a statement, a `let` right-hand side or a block's final expression, optionally wrapped in `attempt` (U3013). It cannot be nested inside other expressions or arguments. This fixes evaluation order, gives every failure a handling site and makes every effect visible on its own line.
 
 ```una
-let registration = @registrations.find(key)     -- allowed
+-- edition 0.5
+const registration = @registrations.find(key)   -- allowed
   if error fail Unavailable(reason: "registrations")
   if none fail NotRegistered
 show(@registrations.find(key))                  -- U3013
@@ -78,7 +79,8 @@ show(@registrations.find(key))                  -- U3013
 ## 6. Lambdas
 
 ```una
-let adults = people.filter(keep: fn(p) -> adult(p.age))
+-- edition 0.5
+const adults = people.filter(keep: fn(p) -> adult(p.age))
 ```
 
 1. A lambda is pure unless its expected type declares `uses` or `fails` (`spec/02 §2`, `fn_type_clause`).
