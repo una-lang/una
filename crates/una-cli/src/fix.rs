@@ -305,7 +305,21 @@ fn fix_with(
         .iter()
         .map(|(name, module)| (name.clone(), module.text.clone()))
         .collect();
-    let formatted = format_modules(&package, &mut modules);
+    // A canonical form that does not parse is a bug of the formatter: nothing is written, and
+    // the internal error is reported (#2661).
+    let formatted = match format_modules(&package, &mut modules) {
+        Ok(formatted) => formatted,
+        Err(refused) => {
+            return refuse(
+                &package,
+                &refused,
+                Written::NOTHING,
+                &options,
+                stdout,
+                stderr,
+            );
+        }
+    };
     for name in &formatted {
         if let (Some(before), Some(module)) = (unformatted.get(name), modules.get(name)) {
             let step = fix_edits::line_diff(before, &module.text);
@@ -963,8 +977,12 @@ fn offset(text: &str, line_starts: &[usize], position: Position) -> Option<usize
 }
 
 /// Formats every module of `package`, loaded with the texts of `modules`, that parses (ADR 0084
-/// rule 4), and returns the paths of those it changed.
-fn format_modules(package: &Package, modules: &mut BTreeMap<String, Module>) -> Vec<String> {
+/// rule 4), and returns the paths of those it changed, or the internal errors (U8001) of the
+/// modules whose canonical form does not parse, with no module changed (#2661).
+fn format_modules(
+    package: &Package,
+    modules: &mut BTreeMap<String, Module>,
+) -> Result<Vec<String>, Vec<Diagnostic>> {
     let (manifest, _) = package::project(package);
     let keywords = keyword_set(manifest.edition);
     let checks = on_large_stack(|| {
@@ -975,6 +993,13 @@ fn format_modules(package: &Package, modules: &mut BTreeMap<String, Module>) -> 
             &mut interner,
         )
     });
+    let refused: Vec<Diagnostic> = checks
+        .iter()
+        .filter_map(|checked| checked.refused.clone())
+        .collect();
+    if !refused.is_empty() {
+        return Err(refused);
+    }
     let mut formatted = Vec::new();
     for checked in checks {
         let Some(canonical) = checked.canonical else {
@@ -992,7 +1017,7 @@ fn format_modules(package: &Package, modules: &mut BTreeMap<String, Module>) -> 
             formatted.push(name.to_owned());
         }
     }
-    formatted
+    Ok(formatted)
 }
 
 /// The first repairs with an edit that the final check still reports and that `una fix` did

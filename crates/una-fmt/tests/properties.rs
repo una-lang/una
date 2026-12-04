@@ -14,7 +14,7 @@ use una_syntax::ast::{
     LetValue, Literal, OpClauseKind, PatternKind, RequirementSource, Stmt, TextLit, TextPart,
     VariantExpr,
 };
-use una_syntax::{Interner, KeywordSet, SourceDb, dump, lex_in, parse};
+use una_syntax::{Interner, KeywordSet, SourceDb, TokenKind, dump, lex_in, parse};
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -182,6 +182,284 @@ fn every_file_is_formatted_idempotently_and_keeps_its_tree_and_comments() {
     assert!(
         formatted >= 10 && skipped >= 10,
         "{formatted} formatted, {skipped} skipped"
+    );
+}
+
+/// The comment that [`a_comment_anywhere_keeps_the_output_parsed_canonical_and_equal`] injects.
+const INJECTED: &str = "-- injected";
+
+/// The texts of `text` with one comment injected at a token boundary (#2661): after a token
+/// that ends its source line, as a trailing comment; after a token inside a line, as a trailing
+/// comment that breaks the line there; and on a line of its own before a line that starts with
+/// a token. Only boundaries in one of `within`, byte ranges of `text`, are kept when it is
+/// given; `stride` then keeps every `stride`-th candidate, so that the corpus runs in bounded
+/// time (1 keeps them all).
+fn injections(
+    text: &str,
+    keywords: KeywordSet,
+    within: Option<&[(usize, usize)]>,
+    stride: usize,
+) -> Vec<String> {
+    let mut db = SourceDb::new();
+    let id = db.add("t.una", text.as_bytes());
+    let mut interner = Interner::new();
+    let lexed = lex_in(db.file(id), id, &mut interner, keywords);
+    let indent_of = |offset: usize| {
+        let start = text[..offset].rfind('\n').map_or(0, |line| line + 1);
+        let width = text[start..].len() - text[start..].trim_start_matches(' ').len();
+        (start, width)
+    };
+    let kept = |offset: usize| {
+        within.is_none_or(|ranges| {
+            ranges
+                .iter()
+                .any(|&(low, high)| low <= offset && offset <= high)
+        })
+    };
+    let mut candidates = Vec::new();
+    let mut previous_line_start = None;
+    for token in &lexed.tokens {
+        if matches!(
+            token.kind,
+            TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent | TokenKind::Eof
+        ) {
+            continue;
+        }
+        let (line_start, width) = indent_of(token.span.start);
+        // A comment on its own line, before the first token of a source line.
+        if previous_line_start != Some(line_start)
+            && line_start + width == token.span.start
+            && kept(line_start)
+        {
+            let mut injected = text.to_owned();
+            injected.insert_str(line_start, &format!("{}{INJECTED}\n", " ".repeat(width)));
+            candidates.push(injected);
+        }
+        previous_line_start = Some(line_start);
+        let end = token.span.end;
+        if !kept(end) {
+            continue;
+        }
+        let rest = &text[end..];
+        let ends_line = rest.trim_start_matches(' ').starts_with('\n') || rest.trim().is_empty();
+        let mut injected = text.to_owned();
+        if ends_line {
+            if rest.trim_start_matches(' ').starts_with("--") {
+                continue;
+            }
+            injected.insert_str(end, &format!(" {INJECTED}"));
+        } else {
+            injected.insert_str(end, &format!(" {INJECTED}\n{}  ", " ".repeat(width)));
+        }
+        candidates.push(injected);
+    }
+    candidates.into_iter().step_by(stride.max(1)).collect()
+}
+
+/// `tree` without the injected comment, each run of whitespace one space.
+fn spaced(tree: &str) -> String {
+    tree.replace(INJECTED, " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The first two arguments of a call, as byte ranges, and the end of the call.
+type Swap = ((usize, usize), (usize, usize), usize);
+
+/// Variants of `text` that are not canonical where rule 6 applies (#2661): every call of an
+/// upper-case name whose two or more arguments are all labeled, outside a call already changed,
+/// gets its first two arguments swapped, once on one line and once with a line break after the
+/// comma between them. Each variant comes with the byte ranges of the source lines of the
+/// calls it changed. Empty when the text has no such call.
+fn deranged(text: &str, keywords: KeywordSet) -> Vec<(String, Vec<(usize, usize)>)> {
+    let mut db = SourceDb::new();
+    let id = db.add("t.una", text.as_bytes());
+    let mut interner = Interner::new();
+    let lexed = lex_in(db.file(id), id, &mut interner, keywords);
+    let tokens: Vec<_> = lexed
+        .tokens
+        .iter()
+        .filter(|token| {
+            !matches!(
+                token.kind,
+                TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent | TokenKind::Eof
+            )
+        })
+        .collect();
+    // The first two arguments of each call changed, and the end of the call, as byte offsets.
+    let mut swaps: Vec<Swap> = Vec::new();
+    let mut index = 0;
+    while index + 1 < tokens.len() {
+        let call = matches!(tokens[index].kind, TokenKind::UpperIdent(_))
+            && matches!(tokens[index + 1].kind, TokenKind::LParen);
+        if !call
+            || swaps
+                .last()
+                .is_some_and(|last| tokens[index].span.start < last.1.1)
+        {
+            index += 1;
+            continue;
+        }
+        // The top-level arguments: (first token, last token) by position in `tokens`.
+        let mut args = Vec::new();
+        let mut depth = 0usize;
+        let mut start = index + 2;
+        let mut close = None;
+        for (position, token) in tokens.iter().enumerate().skip(index + 2) {
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::InterpStart => depth += 1,
+                TokenKind::RParen if depth == 0 => {
+                    args.push((start, position - 1));
+                    close = Some(position);
+                    break;
+                }
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::InterpEnd => {
+                    depth = depth.saturating_sub(1);
+                }
+                TokenKind::Comma if depth == 0 => {
+                    args.push((start, position - 1));
+                    start = position + 1;
+                }
+                _ => {}
+            }
+        }
+        let labeled = |&(first, last): &(usize, usize)| {
+            first < last
+                && matches!(tokens[first].kind, TokenKind::LowerIdent(_))
+                && matches!(tokens[first + 1].kind, TokenKind::Colon)
+        };
+        match (close, args.as_slice()) {
+            (Some(close), [one, two, ..]) if args.iter().all(labeled) => {
+                swaps.push((
+                    (tokens[one.0].span.start, tokens[one.1].span.end),
+                    (tokens[two.0].span.start, tokens[two.1].span.end),
+                    tokens[close].span.end,
+                ));
+                index = two.1 + 1;
+            }
+            _ => index += 1,
+        }
+    }
+    if swaps.is_empty() {
+        return Vec::new();
+    }
+    [false, true]
+        .into_iter()
+        .map(|broken| {
+            let mut out = text.to_owned();
+            let mut ranges = Vec::new();
+            // Swaps are disjoint and in order: each moves the offsets after it by its change.
+            let mut shift = 0isize;
+            for &((a, b), (c, d), close) in &swaps {
+                let line_start = text[..a].rfind('\n').map_or(0, |line| line + 1);
+                let width = text[line_start..].len() - text[line_start..].trim_start().len();
+                let between = if broken {
+                    format!(",\n{}", " ".repeat(width + 4))
+                } else {
+                    ", ".to_owned()
+                };
+                let new = format!("{}{between}{}", &text[c..d], &text[a..b]);
+                let at = a.strict_add_signed(shift);
+                out.replace_range(at..at + (d - a), &new);
+                shift += new.len() as isize - (d - a) as isize;
+                let end = close.strict_add_signed(shift);
+                ranges.push((at - (a - line_start), end));
+            }
+            for range in &mut ranges {
+                range.1 = out[range.1..]
+                    .find('\n')
+                    .map_or(out.len(), |line| range.1 + line);
+            }
+            (out, ranges)
+        })
+        .collect()
+}
+
+#[test]
+fn a_comment_anywhere_keeps_the_output_parsed_canonical_and_equal() {
+    // #2661: a comment injected at a token boundary of every file of the conformance corpus and
+    // the examples that parses with it must format to a text that parses, formats to itself,
+    // has the same tree modulo the rewrites of ADR 0020 (`normalize`) and keeps every comment.
+    // `UNA_FMT_INJECT_STRIDE` sets the sampling stride (1: every boundary); the default keeps
+    // the suite within seconds in an optimized test build.
+    // A knob of this test only, never of the formatter.
+    #[allow(clippy::disallowed_methods)]
+    let stride: usize = std::env::var("UNA_FMT_INJECT_STRIDE")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(7);
+    let mut checked = 0usize;
+    let mut failures = Vec::new();
+    for path in una_files() {
+        let name = path
+            .strip_prefix(repository())
+            .unwrap()
+            .display()
+            .to_string();
+        if !(name.starts_with("tests/conformance/") || name.starts_with("examples/")) {
+            continue;
+        }
+        let keywords = keywords_for(&path);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Some(original) = parse_text(text.as_bytes(), keywords) else {
+            continue;
+        };
+        // The text itself, and the variants that rule 6 reorders, each with a comment injected
+        // at every boundary.
+        let mut cases = injections(&text, keywords, None, stride);
+        for (variant, calls) in deranged(&text, keywords) {
+            if parse_text(variant.as_bytes(), keywords).is_some() {
+                cases.extend(injections(&variant, keywords, Some(&calls), 1));
+            }
+        }
+        for injected in cases {
+            // Only an injection that parses, and that the lexer reads as one more comment
+            // (not text inside a literal), is a case.
+            let Some(source) = parse_text(injected.as_bytes(), keywords) else {
+                continue;
+            };
+            if source.comments.len() != original.comments.len() + 1
+                || spaced(&source.tree) != spaced(&original.tree)
+            {
+                continue;
+            }
+            checked += 1;
+            let failure = match parse_text(source.canonical.as_bytes(), keywords) {
+                None => Some("the canonical form does not parse"),
+                Some(again) if again.canonical != source.canonical => Some("not a fixpoint"),
+                // The dump shows a capability operation's condition and label as their source
+                // text (`una_syntax::dump`), which holds the injected comment and the line
+                // break after it when the comment sits inside one: those are compared without
+                // the comment and with each run of whitespace as one space.
+                Some(again) if spaced(&again.tree) != spaced(&source.tree) => {
+                    Some("the tree changed")
+                }
+                Some(again) if again.comments != source.comments => Some("comments changed"),
+                Some(_) => None,
+            };
+            if let Some(failure) = failure {
+                failures.push(format!(
+                    "{name}: {failure}\n--- input\n{injected}\n--- output\n{}",
+                    source.canonical
+                ));
+            }
+        }
+    }
+    // `UNA_FMT_INJECT_REPORT` names a file that receives every failing case.
+    #[allow(clippy::disallowed_methods)]
+    let report = std::env::var("UNA_FMT_INJECT_REPORT");
+    if let Ok(report) = report {
+        std::fs::write(report, failures.join("\n=====\n")).unwrap();
+    }
+    assert!(checked >= 1000, "only {checked} injected cases parsed");
+    assert!(
+        failures.is_empty(),
+        "{} of {checked} injected cases failed; the first:\n{}",
+        failures.len(),
+        failures.first().map_or("", String::as_str)
     );
 }
 

@@ -646,3 +646,88 @@ fn a_single_call_with_edit_or_take_keeps_its_block_form() {
         assert_eq!(format_0_2(text), text);
     }
 }
+
+/// The canonical form of `text` in `keywords`, after checking that it parses and that
+/// formatting it again changes nothing.
+fn fixpoint_in(text: &str, keywords: KeywordSet) -> String {
+    let once = fmt_in(text, keywords);
+    assert_eq!(fmt_in(&once, keywords), once, "not a fixpoint:\n{text}");
+    once
+}
+
+#[test]
+fn a_trailing_comment_never_makes_a_reordered_or_merged_line_unparsable() {
+    // #2661: in editions 0.4 and later a comment at the end of a logical line keeps its source
+    // line breaks (ADR 0125 rule 4). A reordering of rule 6 whose arguments span source lines
+    // is then left out, and the lines that rule 4 merges stay joined, or the output would not
+    // parse (`Point(` / `, y: 2` / `x: 1` / `) -- trailing`, and `f() -> Int` / `=` / `1`).
+    let kinds = "module t\n\nkind Point\n  x: Int\n  y: Int\n\n";
+    let cases = [
+        // After `)`: the arguments keep their order and their lines.
+        (
+            "f() -> Point = Point(y: 2,\n  x: 1) -- trailing\n",
+            "f() -> Point = Point(y: 2,\n  x: 1) -- trailing\n",
+        ),
+        // On one line: rule 6 applies, as before.
+        (
+            "f() -> Point = Point(y: 2, x: 1) -- trailing\n",
+            "f() -> Point = Point(x: 1, y: 2) -- trailing\n",
+        ),
+        // After the last argument, after a middle one, after `(`, on its own line: a comment
+        // inside the line blocks the reordering (ADR 0020 rule 2).
+        (
+            "f() -> Point = Point(y: 2,\n  x: 1 -- last\n)\n",
+            "f() -> Point = Point(y: 2,\n  x: 1 -- last\n  )\n",
+        ),
+        (
+            "f() -> Point = Point(y: 2, -- middle\n  x: 1)\n",
+            "f() -> Point = Point(y: 2, -- middle\n  x: 1)\n",
+        ),
+        (
+            "f() -> Point = Point( -- open\n  y: 2, x: 1)\n",
+            "f() -> Point = Point( -- open\n  y: 2, x: 1)\n",
+        ),
+        (
+            "f() -> Point = Point(y: 2,\n  -- own line\n  x: 1)\n",
+            "f() -> Point = Point(y: 2,\n  -- own line\n  x: 1)\n",
+        ),
+        // A call that is not a constructor keeps its order anyway.
+        (
+            "f() -> Int = g(q: 2,\n  p: 1) -- trailing\n",
+            "f() -> Int = g(q: 2,\n  p: 1) -- trailing\n",
+        ),
+        // Nested: the inner constructor is on one source line and is reordered; the outer one
+        // spans two and keeps its order.
+        (
+            "f() -> Point = Point(y: Point(y: 1, x: 2).x,\n  x: 3) -- trailing\n",
+            "f() -> Point = Point(y: Point(x: 2, y: 1).x,\n  x: 3) -- trailing\n",
+        ),
+        // Rule 4 merges the body into the short form, the comment at its end.
+        ("f() -> Int\n=\n  1 -- one\n", "f() -> Int = 1 -- one\n"),
+        (
+            "f() -> Point\n=\n  Point(y: 2,\n    x: 1) -- trailing\n",
+            "f() -> Point = Point(y: 2,\n  x: 1) -- trailing\n",
+        ),
+        (
+            "f(k: Int) -> Int\n=\n  when k\n    is 1 ->\n      2 -- two\n    else -> 3\n",
+            "f(k: Int) -> Int\n=\n  when k\n    is 1 -> 2 -- two\n    else -> 3\n",
+        ),
+    ];
+    for edition in [KeywordSet::V0_4, KeywordSet::V0_5] {
+        for (source, expected) in cases {
+            assert_eq!(
+                fixpoint_in(&format!("{kinds}{source}"), edition),
+                format!("{kinds}{expected}"),
+                "{edition:?}: {source}"
+            );
+        }
+    }
+    // Edition 0.3 joins the lines, so the reordering applies.
+    assert_eq!(
+        fixpoint_in(
+            &format!("{kinds}f() -> Point = Point(y: 2,\n  x: 1) -- trailing\n"),
+            KeywordSet::V0_3
+        ),
+        format!("{kinds}f() -> Point = Point(x: 1, y: 2) -- trailing\n")
+    );
+}

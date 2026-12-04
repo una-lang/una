@@ -250,6 +250,7 @@ fn analyze_and(
             ));
         }
         diagnostics.extend(checked.partial_canonical);
+        diagnostics.extend(checked.refused);
         if let Some(broken) = checked.broken {
             if !broken.whole {
                 poison.insert(checked.id, broken.poison());
@@ -569,6 +570,10 @@ struct FileCheck {
     canonical: Option<String>,
     broken: Option<recovery::BrokenFile>,
     partial_canonical: Vec<Diagnostic>,
+    /// The internal error (U8001) of a canonical form that does not parse, which is then
+    /// neither written nor compared (#2661): `canonical` is `None` and `partial_canonical`
+    /// empty.
+    refused: Option<Diagnostic>,
 }
 
 /// A parsed file: its id, tokens, tree, syntax diagnostics, and the byte offsets of its syntax
@@ -658,10 +663,13 @@ fn check_files(
         .into_iter()
         .map(|(id, lexed, tree, syntax, broken, partial)| {
             // A file with syntax errors has no canonical form as a whole.
-            let canonical = syntax.is_empty().then(|| {
+            let mut canonical = syntax.is_empty().then(|| {
                 una_fmt::format_with(sources.file(id), &lexed, &tree, interner, &constructors)
             });
-            let partial_canonical = partial.map_or_else(Vec::new, |partial| {
+            let mut unparsed = canonical
+                .as_ref()
+                .is_some_and(|canonical| !una_fmt::parses(canonical, lexed.keywords));
+            let mut partial_canonical = partial.map_or_else(Vec::new, |partial| {
                 let canonical = una_fmt::format_with(
                     partial.sources.file(partial.id),
                     &partial.lexed,
@@ -669,12 +677,23 @@ fn check_files(
                     interner,
                     &constructors,
                 );
+                if !una_fmt::parses(&canonical, partial.lexed.keywords) {
+                    unparsed = true;
+                    return Vec::new();
+                }
                 recovery::canonical_by_declaration(
                     sources.file(id).path(),
                     &partial.text,
                     &canonical,
                     &partial.kept,
                 )
+            });
+            // Defense in depth (#2661): a canonical form that does not parse is a bug of the
+            // formatter. It is never written or offered as an edit; the file gets U8001.
+            let refused = unparsed.then(|| {
+                canonical = None;
+                partial_canonical.clear();
+                unparsed_canonical(sources, id)
             });
             FileCheck {
                 id,
@@ -683,9 +702,23 @@ fn check_files(
                 canonical,
                 broken,
                 partial_canonical,
+                refused,
             }
         })
         .collect()
+}
+
+/// The internal error (U8001) of the file `id`, whose canonical form does not parse
+/// (`una_fmt::parses`): a bug of the formatter, so the form is neither written nor offered as
+/// an edit (#2661).
+fn unparsed_canonical(sources: &SourceDb, id: FileId) -> Diagnostic {
+    Diagnostic::error(
+        Code::U8001,
+        "internal error: the canonical form of this file does not parse, so it is not written; \
+         please report it"
+            .to_owned(),
+        sources.location(Span::at(id, 0)),
+    )
 }
 
 /// The text of a file without its broken declarations, parsed; `None` when it does not parse,
@@ -1932,9 +1965,11 @@ fn fmt_command(
         check_files(sources, &modules, &mut interner)
     });
     let mut diagnostics = Vec::new();
+    let mut writes = Vec::new();
     for checked in checks {
         let id = checked.id;
         diagnostics.extend(checked.syntax);
+        diagnostics.extend(checked.refused);
         let Some(canonical) = checked.canonical else {
             continue;
         };
@@ -1949,6 +1984,14 @@ fn fmt_command(
         let Some(target) = package.disk_paths.get(&id) else {
             continue;
         };
+        writes.push((target, canonical));
+    }
+    // A canonical form that does not parse (U8001) is a bug of the formatter: no file of the
+    // package is written then (#2661).
+    if diagnostics.iter().any(|d| d.code == Code::U8001) {
+        writes.clear();
+    }
+    for (target, canonical) in writes {
         if let Err(error) = write_through_rename(&write_root(path), target, &canonical) {
             writeln!(
                 stderr,
@@ -2163,6 +2206,33 @@ fn keyword_set(edition: una_project::Edition) -> KeywordSet {
 mod tests {
     use super::{ExitStatus, Guard, on_large_stack, panic_location};
     use crate::args::Command;
+
+    /// #2661: the text that una 0.5.4 printed for a constructor with a trailing comment does
+    /// not parse, so `una fmt` and `una fix` would refuse it with U8001, which exits with 3
+    /// whatever else is reported (`spec/13 §5`).
+    #[test]
+    fn a_canonical_form_that_does_not_parse_is_an_internal_error() {
+        use una_syntax::{KeywordSet, SourceDb};
+        let broken = "module m\n\nkind Point\n  x: Int\n  y: Int\n\nconst p: Point = Point(\n  , y: 2\n  x: 1\n  ) -- trailing\n";
+        let fixed = "module m\n\nkind Point\n  x: Int\n  y: Int\n\nconst p: Point = Point(y: 2,\n  x: 1) -- trailing\n";
+        assert!(!una_fmt::parses(broken, KeywordSet::V0_5));
+        assert!(una_fmt::parses(fixed, KeywordSet::V0_5));
+        let mut sources = SourceDb::new();
+        let id = sources.add("src/m.una", broken.as_bytes());
+        let diagnostic = super::unparsed_canonical(&sources, id);
+        assert_eq!(diagnostic.code, una_diag::Code::U8001);
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let status = super::report(
+            &[diagnostic],
+            &sources,
+            true,
+            false,
+            &mut stdout,
+            &mut stderr,
+        )
+        .unwrap();
+        assert_eq!(status, ExitStatus::Internal);
+    }
 
     /// The parses that `run` makes of `args`, with its exit status and stderr (#1894).
     fn parses_of(args: &[&str]) -> (usize, ExitStatus, String) {

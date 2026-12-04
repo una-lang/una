@@ -378,24 +378,34 @@ impl Layout<'_> {
     /// 0.4 a comment at its end keeps its source line breaks too, and a line without comments
     /// wraps at its separators (ADR 0125 rules 1 to 4, amendment of 2026-10-25).
     fn code_elements(&self, output: &Output) -> Vec<(Key, Element)> {
-        let mut sequence = Vec::new();
-        for line in self
-            .lines
-            .get(output.first_line..=output.last_line)
-            .unwrap_or_default()
-        {
-            self.emit(line.first, line.last, &mut sequence);
-        }
         // A comment inside the line keeps its source line breaks (ADR 0020 rule 2). In edition
         // 0.4 so does a comment at its end, so that a comment after a wrapped call never joins
         // the call back into one line (ADR 0125 rule 4).
         let keeps_breaks =
             !output.inside.is_empty() || (self.soft_wrap && output.trailing.is_some());
+        // The tokens in printing order, and where each logical line after the first starts in
+        // it. Lines that rule 4 merges are joined: the breaks kept are those inside a logical
+        // line, never the ones a merge removes (#2661). A comment inside the line blocks every
+        // merge and every reordering already (`rewrite.rs`); a comment at its end does not, so
+        // a reordering whose parts span source lines is left out where the breaks are kept, or
+        // the parts would be printed on the lines of their source and out of order (#2661).
+        let mut sequence = Vec::new();
+        let mut joins = Vec::new();
+        for line in self
+            .lines
+            .get(output.first_line..=output.last_line)
+            .unwrap_or_default()
+        {
+            if !sequence.is_empty() {
+                joins.push(sequence.len());
+            }
+            self.emit(line.first, line.last, keeps_breaks, &mut sequence);
+        }
         // Each physical line: its source line and its text.
         let mut physical: Vec<(usize, String)> = Vec::new();
         let mut spacer: Option<Spacer> = None;
         let mut previous: Option<&TokenKind> = None;
-        for &index in &sequence {
+        for (position, &index) in sequence.iter().enumerate() {
             let Some(token) = self.tokens.get(index) else {
                 continue;
             };
@@ -407,9 +417,14 @@ impl Layout<'_> {
                     false
                 }
             };
-            let breaks = keeps_breaks && physical.last().is_some_and(|(last, _)| *last != line);
+            let breaks = keeps_breaks
+                && !joins.contains(&position)
+                && physical.last().is_some_and(|(last, _)| *last != line);
             match physical.last_mut() {
-                Some((_, text)) if !breaks => {
+                Some((last, text)) if !breaks => {
+                    // A merged line continues on the source line of its last token, where the
+                    // next break is measured from.
+                    *last = line;
                     if space {
                         text.push(' ');
                     }
@@ -536,9 +551,10 @@ impl Layout<'_> {
     }
 
     /// Appends the tokens `first..=last` in printing order: dropped tokens left out and
-    /// regions in canonical order.
-    fn emit(&self, first: usize, last: usize, sequence: &mut Vec<usize>) {
-        self.emit_part(first, last, None, sequence);
+    /// regions in canonical order. When the source line breaks are kept (`keeps_breaks`), a
+    /// region that spans more than one source line keeps its source order (#2661).
+    fn emit(&self, first: usize, last: usize, keeps_breaks: bool, sequence: &mut Vec<usize>) {
+        self.emit_part(first, last, None, keeps_breaks, sequence);
     }
 
     /// Like [`Self::emit`], inside the region that starts at `expanding`, whose first part
@@ -548,6 +564,7 @@ impl Layout<'_> {
         first: usize,
         last: usize,
         expanding: Option<usize>,
+        keeps_breaks: bool,
         sequence: &mut Vec<usize>,
     ) {
         let mut index = first;
@@ -561,6 +578,11 @@ impl Layout<'_> {
                 .regions
                 .get(&index)
                 .filter(|_| expanding != Some(index))
+                .filter(|region| {
+                    !keeps_breaks
+                        || self.source.line(self.start_of(index))
+                            == self.source.line(self.start_of(region.last))
+                })
             {
                 for (position, &(low, high)) in region.parts.iter().enumerate() {
                     if let Some(&comma) = position
@@ -569,7 +591,7 @@ impl Layout<'_> {
                     {
                         sequence.push(comma);
                     }
-                    self.emit_part(low, high, Some(index), sequence);
+                    self.emit_part(low, high, Some(index), keeps_breaks, sequence);
                 }
                 index = region.last + 1;
                 continue;
