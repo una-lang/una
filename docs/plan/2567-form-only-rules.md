@@ -2,9 +2,9 @@
 
 Status: **classification record; the Owner decided on 2026-12-04 that every rule audited here stays an error.** Nothing is relaxed, no specification text and no accepted record changes. Audit written on 2026-12-03 from `main` at `b497bc7dd`; decision recorded in `ops/coordination/releases/R0.5.5-OWNER-DECISIONS.md`, item 6.
 
-The Owner decided on 2026-12-02: **a rule that exists only for the form of the source is applied by the tool, never returned to the agent as an error.** The agent's turns go to guarantees (types, authority, information flow, failures, contracts), not to layout. U7001 is handled by #2565 (PR #2640, the amendments of ADR 0011, 0020 and 0125, accepted by the Owner on 2026-12-04). This document classifies every code of edition 0.5 against that rule.
+The Owner decided on 2026-12-02: **a rule that exists only for the form of the source is applied by the tool, never returned to the agent as an error.** The agent's turns go to guarantees (types, authority, information flow, failures, contracts), not to layout. U7001 was the subject of #2565 (PR #2640); the Owner later withdrew that change on 2026-12-04: the canonical form stays required on input, and **U7001 stays an error in every edition**, layout and constructor argument order included (PR #2640 closed; #2565 and #2566 closed as not planned). This document classifies every code of edition 0.5 against the rule of 2026-12-02.
 
-The audit proposed three relaxations (clause order, `let`, and the exact shapes of ADR 0096) as Proposed amendments. **The Owner rejected all of them on 2026-12-04** and kept U2004 an error: the compiler stays strict, and only sharper messages and single-turn repairs that accept no new program proceed (§5, §6).
+The audit proposed three relaxations (clause order, `let`, and the exact shapes of ADR 0096) as Proposed amendments. **The Owner rejected all of them on 2026-12-04**, kept U2004 an error, and kept U7001 an error: the compiler stays strict, and only sharper messages and single-turn repairs that accept no new program proceed (§5, §6).
 
 ## 1. Method
 
@@ -23,13 +23,13 @@ Rules applied to stay strict:
 3. A repair that introduces a name chosen by the tool (a rename, a hoisted binding) is not unique in the card's sense: the agent keeps writing the old name, and the new one is the tool's choice.
 4. A code reported only by the runtime or by a tool's own input (U6xxx, U7013 to U7016, U8001) has no source spelling to normalize; it is classified **guarantee**, with that reason.
 
-**Mechanisms** the card offered for a form-only rule: (a) `una fmt` on output, as in #2565; (b) `una fix` applied without a turn; (c) the checker accepting the alternative spelling and normalizing it. The audit proposed (a) for three parts, from edition 0.5; the Owner rejected each (§5). The classification below still records which codes are form only, mixed or guarantee, as the card asked.
+**Mechanisms** the card offered for a form-only rule: (a) `una fmt` on output, as #2565 proposed; (b) `una fix` applied without a turn; (c) the checker accepting the alternative spelling and normalizing it. The audit proposed (a) for three parts, from edition 0.5; the Owner rejected each (§5). The classification below still records which codes are form only, mixed or guarantee, as the card asked.
 
 ## 2. Summary
 
 | Class | Codes | Which |
 | --- | --- | --- |
-| form only | 1 | U7001 (#2565) |
+| form only | 1 | U7001 (stays an error, Owner 2026-12-04) |
 | mixed | 13 | U0001, U0002, U0006, U0007, U0101, U0102, U1005, U1008, U2004, U2008, U2040, U7007, U7008 |
 | guarantee | 111 | every other code |
 | total | 125 | `spec/13 §4` |
@@ -42,7 +42,7 @@ Of the 13 mixed codes, three have a form-only part that the audit proposed to ap
 | `let` and `let edit` in edition 0.5 | U7007 | stays an error: `const` and `var` are the forms |
 | The exact, non-rename shapes of ADR 0096 rule 3 | U0101 | stays an error: one syntax (charter P4) |
 
-U2004 (mixed) stays an error too. Constructor argument order (ADR 0020 rule 6) is part of U7001 (#2565); the coordinator reads item 6 as keeping it a hard error, under the Owner's confirmation (§5.4). The two non-relaxing follow-ups are cards: #2643 (U2004 repair text) and #2644 (U3013 exact repair), R0.5 / R0.5.6, Backlog.
+U2004 (mixed) stays an error too, and so does U7001, the one form-only code, constructor argument order (ADR 0020 rule 6) included (§5.4). The two non-relaxing follow-ups are cards: #2643 (U2004 repair text) and #2644 (U3013 exact repair), R0.5 / R0.5.6, Backlog.
 
 ## 3. Frequency data
 
@@ -52,7 +52,7 @@ From `una-bench/docs/full-b.md` (Gate 1 Suite B full run, pin v0.1.9, edition 0.
 | --- | --- | --- | --- |
 | U0101 | 603 | mixed | stays an error (Owner, 2026-12-04) |
 | U2004 | 202 | mixed | stays an error; sharper repair text, #2643 (§6.2) |
-| U7001 | 158 | form only | #2565 (accepted 2026-12-04) |
+| U7001 | 158 | form only | stays an error (Owner, 2026-12-04; #2565 withdrawn) |
 | U3013 | 114 | guarantee | stays an error; exact repair, #2644 (§6.3) |
 | U0001 | 85 | mixed | stays an error; mostly `_name`, which already has a rename edit (ADR 0096) |
 | U2001 | 76 | guarantee | unchanged |
@@ -63,23 +63,23 @@ Per run, medians: 35.5 turns, 8.0 repair iterations; syntax is the first diagnos
 
 The shapes inside U0101 come from the measurement that ADR 0096 cites (its Context, item 1, the `full-c` campaign): twelve shapes cover 89% of 1,733 syntax errors, led by an `if … then … else` wrapped across lines (562), `=` at the end of a function header (282), a name starting with `_` (116, U0001), a handling clause on the line of its expression (102), and a lambda body over several lines (78).
 
-Limits: the counts are of edition 0.1 at v0.1.9, one model, one task suite. There is no count of U0102 or U7007 in that run (U7007 did not exist; U0102 is not among the listed codes). The raw transcripts are not in the `una-bench` checkout, so U0101 cannot be split further here. The revisit of #2566 and the snapshot of una-lang/una-bench#56 on the newest edition are the place to measure #2565's change and the repairs of #2643 and #2644.
+Limits: the counts are of edition 0.1 at v0.1.9, one model, one task suite. There is no count of U0102 or U7007 in that run (U7007 did not exist; U0102 is not among the listed codes). The raw transcripts are not in the `una-bench` checkout, so U0101 cannot be split further here. With #2565 and #2566 closed, the snapshot of una-lang/una-bench#56 on the newest edition is the place to measure the repairs of #2643 and #2644.
 
 ## 4. The table
 
-Column "Decision": what happens to the code. "none" means it stays as it is; every code but U7001 (#2565) stays an error. Column "ADR or rule": where the rule is stated. "Not in 0.5" marks a code that a package of edition 0.5 cannot report.
+Column "Decision": what happens to the code. "none" means it stays as it is; every code stays an error. Column "ADR or rule": where the rule is stated. "Not in 0.5" marks a code that a package of edition 0.5 cannot report.
 
 ### 4.1 Syntax (U0xxx)
 
 | Code | Class | Evidence | Decision | ADR or rule |
 | --- | --- | --- | --- | --- |
-| U0001 | mixed | A byte order mark at the start is form only (deleting it changes nothing); control and bidirectional characters can hide code from a reviewer (Trojan Source), a lone `\r` has two readings, and `_name` needs a rename the tool chooses | none: the lexer's rules stay, as #2565 "What stays" says | ADR 0017 rules 2, 3; `spec/01 §1` |
-| U0002 | mixed | A tab is ambiguous indentation: its width decides block structure when tabs and spaces mix; a file of tabs only would convert uniquely | none (#2565 "What stays": indentation that does not parse stays an error) | ADR 0011; `spec/01 §2` |
+| U0001 | mixed | A byte order mark at the start is form only (deleting it changes nothing); control and bidirectional characters can hide code from a reviewer (Trojan Source), a lone `\r` has two readings, and `_name` needs a rename the tool chooses | none: the lexer's rules stay errors | ADR 0017 rules 2, 3; `spec/01 §1` |
+| U0002 | mixed | A tab is ambiguous indentation: its width decides block structure when tabs and spaces mix; a file of tabs only would convert uniquely | none: indentation that does not parse stays an error | ADR 0011; `spec/01 §2` |
 | U0003 | guarantee | Indentation is block structure (ADR 0011); which level a line meant is inference | none | ADR 0011; `spec/01 §2` |
 | U0004 | guarantee | Where an unterminated literal was meant to end is unknown | none | `spec/01 §6` |
 | U0005 | guarantee | Which escape was meant is unknown | none | `spec/01 §6` |
 | U0006 | mixed | The meaning is the same once the inner text is bound first, but the repair introduces a binding whose name the tool would choose (method rule 3) | none | `spec/01 §6` |
-| U0007 | mixed | `1__0` and `1_` have one reading (form only); `010` reads as octal 8 to a C or older JavaScript reader, and an unescaped `}` may be a missing `{` of an interpolation | none: rare, and a lexer rule (#2565 "What stays") | ADR 0017 rule 1 |
+| U0007 | mixed | `1__0` and `1_` have one reading (form only); `010` reads as octal 8 to a C or older JavaScript reader, and an unescaped `}` may be a missing `{` of an interpolation | none: rare, and a lexer rule | ADR 0017 rule 1 |
 | U0101 | mixed | A token with no reading has no meaning (guarantee); but a shape of ADR 0096 rule 3 whose exact edit applies is read "token for token" as one Una form (rule 2(c)), which is form only, except the rows that rename | stays an error (Owner, 2026-12-04; §5.3) | ADR 0096 rules 1 to 3 |
 | U0102 | mixed | Order of header and operation clauses reads nothing (`requires` are conjoined in Π, `spec/12 §3`; ids come from goal text, `spec/12 §8`): form only. A repeated `fails` or `accepts` has two error kinds or labels, and handling clauses compose in order (`if error use e` gives the value that `if none` reads): guarantee | stays an error (Owner, 2026-12-04; §5.1) | `spec/02 §3`, ADR 0017 rule 5, `spec/06 §3` |
 | U0103 | guarantee | A reserved word marks an edition boundary; using it as a name needs a rename the tool would choose | none | `spec/01 §5` |
@@ -202,7 +202,7 @@ Column "Decision": what happens to the code. "none" means it stays as it is; eve
 | U6006 | guarantee | Runtime | none | ADR 0114 |
 | U6007 | guarantee | Runtime | none | ADR 0116 rule 16 |
 | U6009 | guarantee | Runtime | none | ADR 0119 rule 9 |
-| U7001 | form only | Every difference carries a mechanical edit and changes no meaning, once #2565 decision 4 fixes the evaluation order of constructor arguments (ADR 0020 rule 6, ADR 0081) | #2565, accepted 2026-12-04 (layout only, per the coordinator's reading; §5.4) | ADR 0011, 0020, 0125; amendments of 2026-12-03 in PR #2640 |
+| U7001 | form only | Every difference carries a mechanical edit; layout changes no meaning, and constructor argument order would not once the evaluation order of ADR 0081 is implemented (#2645) | stays an error in every edition (Owner, 2026-12-04; #2565 withdrawn; §5.4) | ADR 0011, 0020, 0125 |
 | U7002 | guarantee | Manifest validity; not in 0.5 (`una.toml` holds editions 0.1 to 0.3) | none | ADR 0021 |
 | U7003 | guarantee | Escape budget | none | `spec/12` |
 | U7004 | guarantee | Solver lock; not in 0.5 (`ita.lock` from 0.4, U7009) | none | `spec/12 §9` |
@@ -246,13 +246,13 @@ The Owner rejected every relaxation on 2026-12-04 (`ops/coordination/releases/R0
 
 ### 5.4 Constructor argument order (ADR 0020 rule 6)
 
-Rule 6 is part of the canonical form, so its difference is U7001 (#2565). It bears on meaning: `spec/04 §3` rule 5 and ADR 0081 evaluate constructor arguments in declaration order, while the implementation evaluates them as written (`ordered_values` in `una-check/src/types/elab.rs`, found by #2565). The Owner accepted #2565 on 2026-12-04; the coordinator reads item 6's "arguments follow the original order" as keeping a constructor's argument order a hard error, so the relaxation of #2565 covers layout only (white space, line breaks, wrapping). That reading awaits the Owner's confirmation and is #2565's to implement; nothing here changes it.
+Rule 6 is part of the canonical form, so its difference is U7001. **Decision (Owner, 2026-12-04): U7001 stays an error in every edition, constructor argument order included**; a constructor written out of declaration order, as `Point(y: 1, x: 2)`, is an error. The remaining gap: ADR 0020 rule 6 exempts a line with a comment inside from reordering, so such a constructor on that line is canonical and accepted, and the implementation then evaluates its arguments as written (`ordered_values` in `una-check/src/types/elab.rs`), not in the declaration order of `spec/04 §3` rule 5 and ADR 0081; card #2645 fixes the evaluation order, and whether the exemption itself goes (a dated ADR 0020 amendment, so that a comment does not exempt a constructor from the order) is a pending question for the Owner.
 
 ### 5.5 Form-only parts the audit did not propose
 
 | Part | Code | Why not proposed |
 | --- | --- | --- |
-| A byte order mark at the start of a file | U0001 | A lexer rule, kept by #2565; a mark is invisible, and the measurement shows none |
+| A byte order mark at the start of a file | U0001 | A lexer rule; a mark is invisible, and the measurement shows none |
 | `1__0`, `1_` | U0007 | A lexer rule; no occurrence measured |
 | A repeated `derived from`, merged into one list | U0102 | A rewrite of the clause list, not a layout; no occurrence measured |
 | A misplaced line or section of `ita.una` | U7008 | `una ita` writes the manifest in canonical order; the manifest bears authority (`trust`, `may`) |
