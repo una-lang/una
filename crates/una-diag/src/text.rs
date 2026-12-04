@@ -122,7 +122,7 @@ fn json_hidden(c: char) -> bool {
     (c == '\u{7f}' || !c.is_ascii()) && hidden(c)
 }
 
-/// `json`, a JSON text that serde_json wrote, with every [`json_hidden`] character written as
+/// `json`, a JSON text that serde_json wrote, with every character that `json_hidden` names written as
 /// `\u` and four lowercase hex digits (a surrogate pair above U+FFFF), so that a document piped
 /// to a terminal can neither move its cursor nor reorder a line, and still decodes to the exact
 /// text (#2633). serde_json writes nothing but ASCII outside a string, and inside one it
