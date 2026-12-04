@@ -5,6 +5,12 @@
 //! tier 1, when the requested tier is 1, for the edits of callees' conditions (ADR 0084 and ADR
 //! 0092, amendments of 2026-10-14). Then every module that parses is formatted, each changed
 //! file is written once, and the package is checked at the requested tier for what remains.
+//!
+//! Every load of the run reads the manifest from disk again, and each one is checked as the
+//! first is (#2535, #2606): a manifest with errors is reported and stops the run, and a manifest
+//! that differs from the one the run started with stops it as a usage error. The run never
+//! reads a module in an edition other than the one the manifest stated when it started, and
+//! writes nothing after such a stop.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
@@ -12,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use una_diag::{Code, Diagnostic, Domain, Edit, ObligationKind, Position, Repair, in_output_order};
+use una_project::{Edition, Format};
 use una_syntax::{Interner, SourceDb};
 
 use crate::package::{self, Package, load_with};
@@ -94,10 +101,75 @@ struct Module {
     invalid: bool,
 }
 
+/// What the first load of a run read of the package's manifest, which every later load of the
+/// run must read again (#2606): the manifest's format and text, and for a single file the
+/// edition of the manifest above it.
+#[derive(Debug, PartialEq, Eq)]
+struct Pinned {
+    format: Format,
+    both_manifests: bool,
+    manifest: Option<String>,
+    enclosing_edition: Option<Edition>,
+}
+
+impl Pinned {
+    /// What `package` was loaded with. O(n) in the size of the manifest.
+    fn of(package: &Package) -> Pinned {
+        Pinned {
+            format: package.format,
+            both_manifests: package.both_manifests,
+            manifest: package
+                .manifest
+                .map(|id| package.sources.file(id).text().to_owned()),
+            enclosing_edition: package.enclosing_edition,
+        }
+    }
+}
+
+/// Why a load stopped the run.
+enum Stop {
+    /// A usage error, already reported on stderr: a file cannot be read any more, or the
+    /// manifest changed since the run started.
+    Usage,
+    /// The manifest has these errors now (#2535, #2606).
+    Manifest(Box<Package>, Vec<Diagnostic>),
+}
+
+/// What the run wrote before a stop: nothing, unless the stop came at the final check.
+#[derive(Clone, Copy)]
+struct Written<'a> {
+    rounds: usize,
+    stopped: Stopped,
+    applied: &'a [Applied],
+    formatted: &'a [String],
+}
+
+impl Written<'_> {
+    /// Nothing was written.
+    const NOTHING: Written<'static> = Written {
+        rounds: 0,
+        stopped: Stopped::Done,
+        applied: &[],
+        formatted: &[],
+    };
+}
+
 /// `una fix [path]` (`spec/13 §5`, ADR 0084).
 pub(crate) fn fix_command(
     path: &Path,
     options: FixOptions,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> io::Result<ExitStatus> {
+    fix_with(path, options, &mut || {}, stdout, stderr)
+}
+
+/// [`fix_command`], which calls `before_load` before each load of the package after the
+/// first: the tests change the manifest there, as an editor saving it during the run would.
+fn fix_with(
+    path: &Path,
+    options: FixOptions,
+    before_load: &mut dyn FnMut(),
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<ExitStatus> {
@@ -112,8 +184,17 @@ pub(crate) fn fix_command(
     // and no module formatted or written: its errors are reported (#2535).
     let refused = package::manifest_errors(&package);
     if !refused.is_empty() {
-        return refuse(&package, &refused, &options, stdout, stderr);
+        return refuse(
+            &package,
+            &refused,
+            Written::NOTHING,
+            &options,
+            stdout,
+            stderr,
+        );
     }
+    // Each later load must read this manifest again, or the run stops (#2606).
+    let pinned = Pinned::of(&package);
     let mut modules = modules_of(&package);
     let original: BTreeMap<String, String> = modules
         .iter()
@@ -126,8 +207,9 @@ pub(crate) fn fix_command(
     // the final check reuses them when every file is the same, rather than solve again.
     let mut checked: Option<(Files, Vec<Diagnostic>)> = None;
     let stopped = loop {
-        let Some(package) = reload(path, &modules, stderr)? else {
-            return Ok(ExitStatus::Usage);
+        let package = match reload(path, &modules, &pinned, before_load, stderr)? {
+            Ok(package) => package,
+            Err(stop) => return end(stop, Written::NOTHING, &options, stdout, stderr),
         };
         let (diagnostics, program) = on_large_stack(|| {
             let analysis = analyze(&package, None);
@@ -190,9 +272,11 @@ pub(crate) fn fix_command(
             b.start.col,
         ))
     });
-    let Some(formatted) = format_modules(path, &mut modules, stderr)? else {
-        return Ok(ExitStatus::Usage);
+    let package = match reload(path, &modules, &pinned, before_load, stderr)? {
+        Ok(package) => package,
+        Err(stop) => return end(stop, Written::NOTHING, &options, stdout, stderr),
     };
+    let formatted = format_modules(&package, &mut modules);
     if !options.dry_run {
         for (name, module) in &modules {
             if module.invalid || original.get(name) == Some(&module.text) && !module.crlf {
@@ -210,8 +294,16 @@ pub(crate) fn fix_command(
             }
         }
     }
-    let Some(package) = reload(path, &modules, stderr)? else {
-        return Ok(ExitStatus::Usage);
+    // The files are written: a stop here reports what was written with the manifest's errors.
+    let written = Written {
+        rounds,
+        stopped,
+        applied: &applied,
+        formatted: &formatted,
+    };
+    let package = match reload(path, &modules, &pinned, before_load, stderr)? {
+        Ok(package) => package,
+        Err(stop) => return end(stop, written, &options, stdout, stderr),
     };
     let (mut diagnostics, program) = on_large_stack(|| {
         let analysis = analyze(&package, None);
@@ -286,11 +378,29 @@ pub(crate) fn fix_command(
     )
 }
 
-/// The output of `una fix` for a package whose manifest has `errors` (#2535): no round, no
-/// edit and no file formatted, and the errors, as `una check` reports them.
+/// The output of a run that `stop` ended, after it wrote `written`.
+fn end(
+    stop: Stop,
+    written: Written<'_>,
+    options: &FixOptions,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> io::Result<ExitStatus> {
+    match stop {
+        Stop::Usage => Ok(ExitStatus::Usage),
+        Stop::Manifest(package, errors) => {
+            refuse(&package, &errors, written, options, stdout, stderr)
+        }
+    }
+}
+
+/// The output of `una fix` for a package whose manifest has `errors` (#2535, #2606): what the
+/// run wrote before it found them, which is nothing unless they appeared after the files were
+/// written, and the errors, as `una check` reports them.
 fn refuse(
     package: &Package,
     errors: &[Diagnostic],
+    written: Written<'_>,
     options: &FixOptions,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -299,11 +409,11 @@ fn refuse(
         let document = FixDocument {
             schema: FIX_SCHEMA,
             dry_run: options.dry_run,
-            rounds: 0,
-            stopped: Stopped::Done,
-            applied: &[],
+            rounds: written.rounds,
+            stopped: written.stopped,
+            applied: written.applied,
             skipped: &[],
-            formatted: &[],
+            formatted: written.formatted,
             diagnostics: in_output_order(errors),
         };
         match una_diag::json_text(&document) {
@@ -318,6 +428,13 @@ fn refuse(
         }
         stdout.flush()?;
         return Ok(status(errors));
+    }
+    for edit in written.applied {
+        writeln!(
+            stdout,
+            "fixed {}:{}:{} {} {}",
+            edit.file, edit.start.line, edit.start.col, edit.code, edit.description
+        )?;
     }
     crate::report(
         errors,
@@ -358,25 +475,48 @@ fn texts(modules: &BTreeMap<String, Module>) -> Vec<String> {
     modules.values().map(|module| module.text.clone()).collect()
 }
 
-/// The package at `path` with the modules' current texts. A file that cannot be read any
-/// more is a usage error, reported on `stderr`.
+/// The package at `path` with the modules' current texts, after `before_load`. Its manifest,
+/// read from disk again, is checked as the run's first load checked it (#2535, #2606): one with
+/// errors stops the run with them, and one that differs from `pinned`, the manifest the run
+/// started with, stops it as a usage error reported on `stderr`, so that no module is read in
+/// an edition the run did not start with. A file that cannot be read any more is a usage error
+/// too. O(n) in the size of the package.
 fn reload(
     path: &Path,
     modules: &BTreeMap<String, Module>,
+    pinned: &Pinned,
+    before_load: &mut dyn FnMut(),
     stderr: &mut dyn Write,
-) -> io::Result<Option<Package>> {
+) -> io::Result<Result<Package, Stop>> {
+    before_load();
     let overlay: BTreeMap<PathBuf, String> = modules
         .values()
         .filter(|module| !module.invalid)
         .map(|module| (module.disk.clone(), module.text.clone()))
         .collect();
-    match load_with(path, &overlay) {
-        Ok(package) => Ok(Some(package)),
+    let package = match load_with(path, &overlay) {
+        Ok(package) => package,
         Err(error) => {
             writeln!(stderr, "error: {error}")?;
-            Ok(None)
+            return Ok(Err(Stop::Usage));
         }
+    };
+    let refused = package::manifest_errors(&package);
+    if !refused.is_empty() {
+        return Ok(Err(Stop::Manifest(Box::new(package), refused)));
     }
+    if Pinned::of(&package) != *pinned {
+        let manifest = match package.manifest {
+            Some(id) => format!("`{}`", package.sources.file(id).path()),
+            None => format!("the manifest above `{}`", path.display()),
+        };
+        writeln!(
+            stderr,
+            "error: {manifest} changed while `una fix` ran; no further file is written, run `una fix` again"
+        )?;
+        return Ok(Err(Stop::Usage));
+    }
+    Ok(Ok(package))
 }
 
 /// Every file of a package as it was loaded, by path: the modules, `una.toml` and
@@ -689,17 +829,10 @@ fn offset(text: &str, line_starts: &[usize], position: Position) -> Option<usize
         .nth(col)
 }
 
-/// Formats every module that parses (ADR 0084 rule 4), and returns the paths of those it
-/// changed. `None` when the package cannot be loaded any more.
-fn format_modules(
-    path: &Path,
-    modules: &mut BTreeMap<String, Module>,
-    stderr: &mut dyn Write,
-) -> io::Result<Option<Vec<String>>> {
-    let Some(package) = reload(path, modules, stderr)? else {
-        return Ok(None);
-    };
-    let (manifest, _) = package::project(&package);
+/// Formats every module of `package`, loaded with the texts of `modules`, that parses (ADR 0084
+/// rule 4), and returns the paths of those it changed.
+fn format_modules(package: &Package, modules: &mut BTreeMap<String, Module>) -> Vec<String> {
+    let (manifest, _) = package::project(package);
     let keywords = keyword_set(manifest.edition);
     let checks = on_large_stack(|| {
         let mut interner = Interner::new();
@@ -726,7 +859,7 @@ fn format_modules(
             formatted.push(name.to_owned());
         }
     }
-    Ok(Some(formatted))
+    formatted
 }
 
 /// The first repairs with an edit that the final check still reports and that `una fix` did
@@ -775,8 +908,152 @@ fn status(diagnostics: &[Diagnostic]) -> ExitStatus {
 
 #[cfg(test)]
 mod tests {
-    use super::{Files, keeps_ceiling, reused};
+    use super::{Files, FixOptions, fix_with, keeps_ceiling, reused};
+    use crate::verification::Solving;
+    use crate::{ExitStatus, Tier};
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
     use una_diag::{Code, Diagnostic, Location, Position};
+
+    /// The manifest of the package of [`package`], of `edition`.
+    fn manifest(edition: &str) -> String {
+        format!("ita waits\n  version 0.1.0\n  edition {edition}\n")
+    }
+
+    /// A module that `una fix` repairs in two rounds in edition 0.5: the `=` of the header,
+    /// then the `let` once the file parses (ADR 0137 rule 11).
+    const MODULE: &str = "module m\n\npub double(x: Int) -> Int =\n  let y = x + x\n  y\n";
+
+    /// [`MODULE`] as `una fix` leaves it.
+    const FIXED: &str = "module m\n\npub double(x: Int) -> Int\n=\n  const y = x + x\n  y\n";
+
+    /// A locked package of edition 0.5 whose one module is [`MODULE`], under a directory of its
+    /// own named by `name`.
+    fn package(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("una-2606-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("ita.una"), manifest("0.5")).unwrap();
+        std::fs::write(root.join("src/m.una"), MODULE).unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = crate::run(
+            ["una", "ita", "lock", root.to_str().unwrap()],
+            &mut out,
+            &mut err,
+            false,
+            &|_| Ok(None),
+            crate::Heap::unmeasured(),
+        );
+        assert_eq!(
+            status,
+            ExitStatus::Success,
+            "{}",
+            String::from_utf8_lossy(&err)
+        );
+        root
+    }
+
+    /// `una fix --json` of `root` at tier 0, with `change` called before each load after the
+    /// first with its count from 1: its exit status, its document and its stderr.
+    fn fix(root: &Path, change: &mut dyn FnMut(usize)) -> (ExitStatus, serde_json::Value, String) {
+        let options = FixOptions {
+            tier: Tier::Zero,
+            dry_run: false,
+            json: true,
+            color: false,
+            solving: Solving::new(Duration::from_secs(60)),
+        };
+        let mut loads = 0;
+        let mut before_load = || {
+            loads += 1;
+            change(loads);
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = fix_with(root, options, &mut before_load, &mut out, &mut err).unwrap();
+        let document = serde_json::from_slice(&out).unwrap_or(serde_json::Value::Null);
+        (status, document, String::from_utf8_lossy(&err).into_owned())
+    }
+
+    fn module(root: &Path) -> String {
+        std::fs::read_to_string(root.join("src/m.una")).unwrap()
+    }
+
+    /// The codes of a document's diagnostics.
+    fn codes(document: &serde_json::Value) -> Vec<String> {
+        document["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|diagnostic| diagnostic["code"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// #2606: a valid manifest that stays the same works across the rounds. The run loads the
+    /// package five times after its first load: three rounds, the format and the final check.
+    #[test]
+    fn a_manifest_that_stays_the_same_is_fixed_across_rounds() {
+        let root = package("same");
+        let mut loads = 0;
+        let (status, document, stderr) = fix(&root, &mut |count| loads = count);
+        assert_eq!(status, ExitStatus::Success, "{document} {stderr}");
+        assert_eq!(document["rounds"], 2);
+        assert_eq!(module(&root), FIXED);
+        assert_eq!(loads, 5);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// #2606: a manifest that gets errors during the run, before any load after the first,
+    /// stops the run with its diagnostics and exit code 1, and nothing is written; when the
+    /// errors come at the final check, the files were already written, and the run reports
+    /// what it wrote with the errors and checks nothing in another edition.
+    #[test]
+    fn a_manifest_that_breaks_between_rounds_stops_the_run_with_its_errors() {
+        for at in 1..=5 {
+            let root = package(&format!("broken-{at}"));
+            let manifest_path = root.join("ita.una");
+            let (status, document, stderr) = fix(&root, &mut |count| {
+                if count == at {
+                    // No `edition` line: U7008 (#2535).
+                    std::fs::write(&manifest_path, "ita waits\n  version 0.1.0\n").unwrap();
+                }
+            });
+            assert_eq!(status, ExitStatus::Errors, "load {at}: {document} {stderr}");
+            assert_eq!(codes(&document), ["U7008"], "load {at}: {document}");
+            if at < 5 {
+                assert_eq!(module(&root), MODULE, "load {at}: a file was written");
+                assert_eq!(document["rounds"], 0, "load {at}");
+                assert_eq!(document["applied"], serde_json::json!([]), "load {at}");
+                assert_eq!(document["formatted"], serde_json::json!([]), "load {at}");
+            } else {
+                assert_eq!(module(&root), FIXED);
+                assert_eq!(document["rounds"], 2);
+            }
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
+    /// #2606: a manifest that changes during the run but stays valid, here to another edition,
+    /// stops it as a usage error that names it, before anything more is written.
+    #[test]
+    fn a_manifest_that_changes_between_rounds_stops_the_run() {
+        for at in 1..=5 {
+            let root = package(&format!("changed-{at}"));
+            let manifest_path = root.join("ita.una");
+            let (status, _, stderr) = fix(&root, &mut |count| {
+                if count == at {
+                    std::fs::write(&manifest_path, manifest("0.4")).unwrap();
+                }
+            });
+            assert_eq!(status, ExitStatus::Usage, "load {at}: {stderr}");
+            assert!(
+                stderr.contains("`ita.una` changed while `una fix` ran"),
+                "load {at}: {stderr}"
+            );
+            let expected = if at < 5 { MODULE } else { FIXED };
+            assert_eq!(module(&root), expected, "load {at}");
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
 
     fn files(lock: &str) -> Files {
         [
