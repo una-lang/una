@@ -31,6 +31,20 @@ let pages = together for id in ids
     if error pass
 ```
 
+(v0.5, ADR 0137 rule 7.) In edition `0.5`, where `let_stmt` is a `const` or `var` binding (`spec/17 §1`), the same code reads:
+
+```una
+-- edition 0.5
+together
+  const north = reading() with @sensor = @north
+  const south = reading() with @sensor = @south
+const warmest = max(north, b: south)
+
+const pages = together for id in ids
+  fetch(id)
+    if error pass
+```
+
 1. **Branches.** Each `let` statement of a `together_stmt` is a **branch**. Its expression, with its `with` bindings and its handling clauses, is the branch's task.
 2. **`together for`** stands where a `block_expr` can: as the value of a `let` or of an assignment, or as the last line of a block. Elsewhere, as a line followed by another line of its block, it is U0101 with the message `` a `together for` must be the last line of its block or the value of a `let` or of an assignment ``. Its body is a block, as the body of a `for` loop (`spec/17 §1`), whose final expression is the value of the element's task.
 3. **Malformed bodies.** A `together` body that holds a statement other than `let`, or fewer than two `let` statements, is U2024 at `together`.

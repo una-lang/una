@@ -1,6 +1,6 @@
 ---
 construct: for
-editions: ["0.2"]
+editions: ["0.2", "0.5"]
 spec: ["spec/17 §1", "spec/17 §2", "spec/17 §4", "spec/17 §5", "spec/17 §6", "spec/17 §7", "spec/01 §5", "spec/12 §6", "spec/17 §3", "spec/11 §7"]
 codes: [U0101, U0103, U2017, U2019, U4002, U5002]
 ---
@@ -9,23 +9,24 @@ codes: [U0101, U0103, U2017, U2019, U4002, U5002]
 
 ## What it does
 
-From edition `0.2`, `for x in xs` runs its body once for each element of a list, in order, and `for i in a..<b` or `for i in a..b` once for each integer of a range, in increasing order. A loop is a statement with the value `unit` (the value that carries no information): it does its work by updating `let edit` bindings, names whose value the code may change, declared before it.
+From edition `0.2`, `for x in xs` runs its body once for each element of a list, in order, and `for i in a..<b` or `for i in a..b` once for each integer of a range, in increasing order. A loop is a statement with the value `unit` (the value that carries no information): it does its work by updating `var` bindings, names whose value the code may change, declared before it. The samples on this page are of edition `0.5`, which writes these bindings `var` and the plain ones `const`; editions `0.2` to `0.4` write them `let edit` and `let`, with the same rules (see [`let edit` and `edit` parameters](let-edit.md)).
 
 Learn more: [for over ranges and texts](/learn/loops/for-over-ranges-and-texts/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub order_total(prices: List[Int]) -> Int
 =
-  let edit cents = 0
+  var cents = 0
   for price in prices
     cents = cents + price
   cents
 
 pub shelf_slots(shelves: Int) -> List[Int]
 =
-  let edit slots: List[Int] = []
+  var slots: List[Int] = []
   for i in 0..<shelves
     slots = slots.append(item: i * i)
   slots
@@ -52,11 +53,12 @@ There is no `while` or `loop`, and no `break` or `continue`. In edition `0.4`, `
 An `if` without `else` inside the body, and a loop over fixed-width bounds:
 
 ```una
+-- edition 0.5
 module shop
 
 pub count_expensive(prices: List[Int], limit: Int) -> Int
 =
-  let edit count = 0
+  var count = 0
   for price in prices
     if price > limit
       count = count + 1
@@ -64,7 +66,7 @@ pub count_expensive(prices: List[Int], limit: Int) -> Int
 
 pub bin_codes(low: U8, high: U8) -> List[U8]
 =
-  let edit codes: List[U8] = []
+  var codes: List[U8] = []
   for code in low..high
     codes = codes.append(item: code)
   codes
@@ -73,12 +75,13 @@ pub bin_codes(low: U8, high: U8) -> List[U8]
 The loop variable is not editable:
 
 ```una
+-- edition 0.5
 -- fails with U2019
 module shop
 
 pub order_total(prices: List[Int]) -> Int
 =
-  let edit cents = 0
+  var cents = 0
   for price in prices
     price = price + 1
   cents
@@ -89,22 +92,23 @@ pub order_total(prices: List[Int]) -> Int
 A precondition can bound a particular range. The function below accepts at most 1,000 iterations and returns the count for this input:
 
 ```una
+-- edition 0.5
 module demo
 
 pub count_up(limit: Int) -> Nat
   requires limit >= 0 and limit <= 1000
 =
-  let edit count: Nat = 0
+  var count: Nat = 0
   for i in 0..<limit
     count = count + 1
   count
 
-example "bounded"
+test "bounded"
   do count_up(5)
   expect result == 5
 ```
 
-This example's `expect` checks the chosen input; it is not a proof that every possible call returns the limit. The checker preserves declared refinements such as `Nat`; it does not infer the equality between this counter and the processed prefix. The `requires` bounds the range only when callers prove it; it is not a bound on the cost of each iteration or on allocations the body performs.
+This test's `expect` checks the chosen input; it is not a proof that every possible call returns the limit. The checker preserves declared refinements such as `Nat`; it does not infer the equality between this counter and the processed prefix. The `requires` bounds the range only when callers prove it; it is not a bound on the cost of each iteration or on allocations the body performs.
 
 Runtime limits are separate: `--max-depth` caps calls in progress, and `--max-memory` caps heap held by a run. Exceeding either aborts with U6003; neither proves that a function terminates or that it meets a time/cost contract. See [U6003](../../../../crates/una-explain/explain/U6003.md) for the runtime behavior. A general termination or cost guarantee needs a separate language design.
 
@@ -113,6 +117,7 @@ Runtime limits are separate: `--max-depth` caps calls in progress, and `--max-me
 **Invariants come from types.** The verifier (the part of `una check` that proves each obligation, a fact the program must be shown to keep) checks the body once, for any iteration, with the bindings the loop updates fresh at their declared types. No fact about their values survives the loop, and there is no `invariant` clause. So a refinement (a condition a type adds to its values, as `Int in 0..100`) that one iteration cannot preserve on its own is not proven:
 
 ```una
+-- edition 0.5
 -- fails with U5002
 module shop
 
@@ -120,7 +125,7 @@ pub kind Basket = Int in 0..100
 
 pub basket_size(prices: List[Int]) -> Basket
 =
-  let edit items: Basket = 0
+  var items: Basket = 0
   for price in prices
     items = items + 1
   items
@@ -131,6 +136,7 @@ The diagnostic's reason says what the loop forgets, and what to do: "guard the u
 **A labeled list raises the program counter** (the label of the conditions that decide whether a line runs; see [Branches and failures: implicit flows](/learn/information-flow/branches-and-failures-implicit-flows/)). The body runs under the top label of the list, or of a range's bounds, since how often it runs depends on them. There, `fail` and calls that can fail are U4002:
 
 ```una
+-- edition 0.5
 -- fails with U4002
 module shop
 
@@ -148,6 +154,7 @@ pub audit(prices: secret List[Int]) -> Int
 **A binding taken in the body** is taken in every later iteration:
 
 ```una
+-- edition 0.5
 -- fails with U2017
 module shop
 
@@ -155,9 +162,9 @@ pub ship(take items: List[Int]) -> Int = items.len
 
 pub ship_batches(items: List[Int], batches: List[Int]) -> Int
 =
-  let edit shipped = 0
+  var shipped = 0
   for batch in batches
-    let sent = ship(take items)
+    const sent = ship(take items)
     shipped = shipped + sent
   shipped
 ```
@@ -196,7 +203,7 @@ pub first_count(prices: List[Int]) -> Int
   0
 ```
 
-The loops of edition `0.2` usually update a `let edit` binding, and `edit` is a reserved word in edition `0.1`:
+The loops of editions `0.2` to `0.4` usually update a `let edit` binding, written `var` in edition `0.5`, and `edit` is a reserved word in edition `0.1`:
 
 ```una
 -- edition 0.1

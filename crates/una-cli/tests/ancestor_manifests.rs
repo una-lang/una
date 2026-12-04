@@ -2,8 +2,8 @@
 //! of edition 0.4 planted above a temporary fixture changes the edition of an unsealed single
 //! file, as the upward search of `spec/30` says, and changes nothing below a seal of
 //! `common/hermetic.rs`, for the two failures the stray manifest caused: the U3014 example of
-//! `explain_examples` and the verifier's corpus cross-check on
-//! `verification/fn_type_join_not_refined.una`. The call sites keep their seals: each test file
+//! `explain_examples` (a single file of edition 0.1, kept here since that text moved to edition
+//! 0.5) and the verifier's corpus cross-check on `verification/fn_type_join_not_refined.una`. The call sites keep their seals: each test file
 //! that writes single files under a temporary directory or reads the corpus calls the helpers
 //! as often as it did when #1560 was fixed.
 
@@ -32,18 +32,37 @@ fn planted(name: &str) -> PathBuf {
     base
 }
 
-/// The single `una` block under `heading` in the explain text of `code`.
-fn example(code: Code, heading: &str) -> String {
-    let section = una_explain::text(code)
-        .split(heading)
-        .nth(1)
-        .unwrap()
-        .split("\n## ")
-        .next()
-        .unwrap();
-    let body = section.split("```").nth(1).unwrap();
-    body.split_once('\n').unwrap().1.to_owned()
-}
+/// The failing example of U3014 as its explain text gave it when #1560 was fixed: a single file
+/// of edition 0.1, whose `example` declaration needs a host capability. The explain text now
+/// shows a package of edition 0.5 (#2648), so the single file is kept here.
+const FAILING: &str = "module demo
+
+pub greet(name: Text) -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"hello {name}\")
+
+example \"a greeting\"
+  do greet(\"Ana\")
+  expect true
+";
+
+/// The fixed example that went with [`FAILING`].
+const FIXED: &str = "module demo
+
+handler quiet() for Console
+  op print(line) = unit
+
+pub greet(name: Text) -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"hello {name}\")
+
+example \"a greeting\"
+  given @console = quiet()
+  do greet(\"Ana\")
+  expect performed @console.print
+";
 
 /// The codes of `una check` on `file` at tier 0.
 fn codes(file: &Path) -> Vec<Code> {
@@ -110,15 +129,13 @@ fn sites(path: &Path) -> (Vec<String>, Vec<String>) {
 #[test]
 fn a_planted_manifest_reaches_an_unsealed_file_and_no_sealed_one() {
     let base = planted("explain");
-    let failing = example(Code::U3014, "## Failing example");
-    let fixed = example(Code::U3014, "## Fixed example");
     // Unsealed, the file takes the planted edition 0.4, where the test declaration is written
     // `test` and `example` is an identifier (ADR 0105, amendment of 2026-11-05), so its
     // `example "..."` line is the syntax error U0101 in place of the U3014 of edition 0.1: the
     // failure of #1560, which shows that the plant is effective.
     let unsealed = base.join("unsealed").join("failing.una");
     std::fs::create_dir_all(unsealed.parent().unwrap()).unwrap();
-    std::fs::write(&unsealed, &failing).unwrap();
+    std::fs::write(&unsealed, FAILING).unwrap();
     let found = codes(&unsealed);
     assert!(found.contains(&Code::U0101), "{found:?}");
     assert!(!found.contains(&Code::U3014), "{found:?}");
@@ -127,10 +144,10 @@ fn a_planted_manifest_reaches_an_unsealed_file_and_no_sealed_one() {
     hermetic::seal(&sealed);
     let file = sealed.join("U3014").join("failing.una");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, &failing).unwrap();
+    std::fs::write(&file, FAILING).unwrap();
     assert_eq!(codes(&file), [Code::U3014]);
     let file = sealed.join("U3014").join("fixed.una");
-    std::fs::write(&file, &fixed).unwrap();
+    std::fs::write(&file, FIXED).unwrap();
     assert_eq!(codes(&file), []);
     std::fs::remove_dir_all(&base).unwrap();
 }

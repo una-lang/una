@@ -3163,6 +3163,10 @@ const EXAMPLE_MANIFEST: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\
 const EXAMPLE_ITA: &str =
     "ita shop\n  version 0.1.0\n  edition <edition>\n\nrun\n  entry shop\n  grants\n    console\n";
 
+/// The newest edition, which an example may name in place of its item's first edition (#2648):
+/// new documentation writes the words of the newest edition (`const`, `var`, `test`).
+const NEWEST_EXAMPLE_EDITION: &str = "0.5";
+
 /// The lock of such an example, as `una ita lock` writes it: the solver pins and nothing else.
 const EXAMPLE_ITA_LOCK: &str = "-- Written by `una ita`; do not edit.\nlock 1\n\nsolver\n  encoding \"una-smt-1\"\n  name \"z3\"\n  version \"5.1.0\"\n  logic \"QF_UFLIA\"\n  steps 5000000\n  seed 0\n";
 
@@ -3241,7 +3245,7 @@ fn each_example_of_the_reference_checks_prints_its_output_and_needs_its_item() {
                 .find(|item| item.module == module && item.name == name)
                 .and_then(|item| editions(item).into_iter().min_by_key(|e| edition_order(e)))
                 .unwrap_or("0.2");
-            let edition = if edition_order(first) <= edition_order("0.2") {
+            let first = if edition_order(first) <= edition_order("0.2") {
                 "0.2"
             } else {
                 first
@@ -3253,6 +3257,18 @@ fn each_example_of_the_reference_checks_prints_its_output_and_needs_its_item() {
                 })
                 .sum();
             let read = |file: &str| fs::read_to_string(source.join(file)).ok();
+            // An example may instead be of the newest edition, `NEWEST_EXAMPLE_EDITION`, whose
+            // words new documentation uses (#2648): then its manifest is that edition's.
+            let edition = if read("ita.una").as_deref()
+                == Some(
+                    EXAMPLE_ITA
+                        .replace("<edition>", NEWEST_EXAMPLE_EDITION)
+                        .as_str(),
+                ) {
+                NEWEST_EXAMPLE_EDITION
+            } else {
+                first
+            };
             if edition_order(edition) < edition_order("0.4") {
                 let manifest = read("una.toml").unwrap_or_default();
                 let base = EXAMPLE_MANIFEST

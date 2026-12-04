@@ -1,6 +1,6 @@
 ---
 construct: example
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.5"]
 spec: ["spec/08 §2", "spec/02 §5", "spec/07 §4", "spec/04 §4", "spec/11 §5", "spec/13 §5", "spec/05 §9"]
 codes: [U1001, U1002, U3001, U3014, U3020, U3021]
 ---
@@ -9,7 +9,7 @@ codes: [U1001, U1002, U3001, U3014, U3020, U3021]
 
 ## What it does
 
-An `example` is executable evidence of behavior: a small test written beside the code it exercises, which `una test` runs. This is the declaration of editions `0.1` and `0.2`; edition `0.3` writes it [`test`](test.md), with the same lines and rules, and rejects `example` with a rewrite that `una fix` applies. Edition `0.4` writes it `test` as well, and there `example` is an ordinary name.
+An `example` is executable evidence of behavior: a small test written beside the code it exercises, which `una test` runs. This page describes the declaration of editions `0.1` and `0.2`, and its samples are of edition `0.2`. Edition `0.3` writes it [`test`](test.md), with the same lines and rules, and rejects `example` with a rewrite that `una fix` applies. Editions `0.4` and `0.5` write it `test` as well, and there `example` is an ordinary name. New code in edition `0.5` writes `test`, and `const` and `var` for its bindings: see [`test`](test.md) and [Edition](#edition).
 
 Learn more: [Examples: do and expect](/learn/testing/examples-do-and-expect/), [Fakes: given, expect performed and expect not performed](/learn/testing/fakes-given-expect-performed-and-expect-not-performed/) and [Testing failures: expect fails](/learn/testing/testing-failures-expect-fails/).
 
@@ -186,7 +186,29 @@ Further rules:
 
 ## Edition
 
-Examples are the same in editions `0.1` and `0.2`. In edition `0.3` the declaration is written [`test`](test.md): an `example` declaration there is U0103 with the exact rewrite of the keyword, which `una fix` applies. In edition `0.4` `example` is an ordinary name, with no U0103 and no rewrite. Edition `0.3` also adds boundaries (modules whose authority `una.toml` limits, see [`[boundaries]`](../../configure/boundaries.md)): the `given` handlers of an example of a boundary module count against its ceiling (U3021), and a `do` line that calls into a boundary from outside it grants it nothing by name (U3020). Learn more: [A ceiling for a module: boundaries](/learn/authority/a-ceiling-for-a-module-boundaries/).
+Examples are the same in editions `0.1` and `0.2`. In edition `0.3` the declaration is written [`test`](test.md): an `example` declaration there is U0103 with the exact rewrite of the keyword, which `una fix` applies. In editions `0.4` and `0.5` the declaration is `test` and `example` is an ordinary name, with no U0103 and no rewrite. Edition `0.3` also adds boundaries (modules whose authority `una.toml` limits, see [`[boundaries]`](../../configure/boundaries.md)): the `given` handlers of an example of a boundary module count against its ceiling (U3021), and a `do` line that calls into a boundary from outside it grants it nothing by name (U3020). Learn more: [A ceiling for a module: boundaries](/learn/authority/a-ceiling-for-a-module-boundaries/).
+
+The first example of this page, in edition `0.5`:
+
+```una
+-- edition 0.5
+module shop
+
+pub kind OrderError = | TooMany
+
+pub add_units(units: Int) -> Int
+  fails OrderError
+=
+  if units > 100 then fail TooMany else units + 1
+
+test "adding a unit"
+  do add_units(1)
+  expect result == 2
+
+test "too many units"
+  do add_units(101)
+  expect fails TooMany
+```
 
 ## Normative source
 
