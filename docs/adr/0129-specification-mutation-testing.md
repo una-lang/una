@@ -251,3 +251,35 @@ Each slice is its own card and pull request; each amends `spec/32` with fixtures
 - **Determinism:** two runs with the same seed give identical bytes; a different seed with a sample cap gives a different, reproducible sample.
 - **False positives:** the trivial-contract checks run on every example package; their findings are reviewed and the false-positive rate is recorded with slice 1.
 - **No language change:** the checks and the engine pass the existing conformance suite unchanged.
+
+## Amendment (2026-12-03): slice 1 apart from Una Quality, and exact findings block on public functions
+
+- Status: Accepted by the Owner on 2026-12-04 (una#2568). It records the Owner's decisions of 2026-12-02. The accepted text of this record above this amendment is unchanged; this amendment governs where the two differ.
+- Issue: #2568. Companion amendments of the same date: ADR 0128 (sections K to N, rules 29 to 37) and ADR 0127 (rule 17, a cross-reference).
+- Why: a contract that says nothing is the cheapest way to complete a task without honoring it. The exact checks of rule 14 decide that, so they come first and they block where a caller relies on the contract. Nothing here relaxes a rule.
+
+### I. Order of work: decision 6 of acceptance, amended for slice 1
+
+21. **Slice 1 (#1320) no longer waits for phase 2 of ADR 0127 (#1298), nor for the verified mode of `una quality` (#1407).** The checks of rule 14 run in the compiler and are reported as facts:
+    - `una report` (and its `--json`, `una.report/2`) and `una check --json` carry them, extending the `trivial_ensures` count of `spec/13 §6` to one record per finding: the check, its symbol, whether the symbol is public, the clause and its span, the label (`exact` or `heuristic`), the status (`found` or `inconclusive`, with the marker `review_required`), and the witness constant for `met_by_constant`;
+    - they never change what `una check` accepts, nor its exit code: a finding is a fact, not a diagnostic. The gates that read them are those of rules 22 and 23;
+    - `una quality --mode verified` reads these facts when it lands, as `contract.signals` (`spec/32 §9`) and UQ5201 for the findings rule 23 leaves at `warn`, and computes nothing again (ADR 0127 rule 17).
+    Slices 2 to 4 (mutation, #1321 to #1323) keep their order after phase 3 (#1299). Decision 6 reads, for slice 1: "Slice 1 (#1320) may start at once; its facts feed the guarantee diff (ADR 0128 rule 36) and, when it lands, `una quality --mode verified`."
+22. **Rule 18 is amended for the exact findings.** The guarantee diff reports a new exact finding of a public function or handler operation as a regression that blocks under `--gate` (ADR 0128 rule 36, category `spec.trivial.<check>`, code UQ9104), and every other trivial-contract and sensitivity change as a `change`, as before.
+
+### J. Exact findings block on public functions and handler operations (rules 14 and 19)
+
+23. **Rule 14's severity, amended.** A finding of a check that rule 14 labels `exact` (an unsatisfiable `requires`, an `ensures` valid with no hypothesis, an `ensures` implied by the precondition alone, a vacuous implication, no output constrained, met by a constant when a witness is found, a requirement whose derived functions have only trivial contracts and no test), on a **public** function or handler operation, is `block`, not `warn`:
+    - in `una diff --gate`, as a regression when it is new against the baseline, or at a package's first gated run (ADR 0128 rules 36 and 37);
+    - in the assurance gate of `una quality --gate` when it lands, as UQ9104 with the check named in the record, with no severity below `block` in any preset or in `quality.toml`, as UQ9101 to UQ9109 (ADR 0128 Decisions of acceptance 5, ADR 0127 rule 21): a configuration that sets one lower, or waives one, is UQ0001. Only an approval of the approvals file that the baseline already holds covers one (ADR 0128 rule 32).
+    - A finding of the requirement check blocks for every requirement, whatever the visibility of its derived functions.
+24. **What stays as accepted.**
+    - A check whose query is `inconclusive` gives the finding with `review_required`, as rule 14 says. On a public function or handler operation it blocks, as every undecided comparison does (ADR 0128 rule 4), and only an approval covers it: an undecided check is never a pass.
+    - On a private function an exact finding stays `warn` (UQ5201).
+    - Heuristic findings (a function that declares `fails` and whose every test expects success) and every sampled result (`mutation.*`, `spec.sensitivity`) stay non-blocking as rule 19 sets them: they are estimates, and an estimate never blocks.
+    - Finding no constant witness still claims nothing (rule 14).
+25. **Rule 19 is amended.** UQ5201 keeps its meaning and stays structural, for the findings that do not block: private functions, heuristic checks. The exact findings of rule 23 on public functions and handler operations are reported under UQ9104 of the assurance gate instead, so one finding has one code. The metric ids of rule 19 (`contract.signals.unsatisfiable_requires`, and so on) stay the names of the checks; the categories of the guarantee diff are `spec.trivial.<check>`, with the same `<check>` names as ADR 0128 rule 36 lists them.
+
+### K. Slice 1, as amended
+
+#1320: the checks of rule 14 in the compiler, the facts of rule 21 in `spec/13 §6` and `una check --json`, cached like obligations (at most one query per clause per solver check, and a fixed number per contract for constants), and the fixtures of the Conformance section, each check seeded once on a public function and once on a private one. The false-positive rate on the example packages and the standard library is measured and recorded with the slice; since the exact findings now block, every finding on a public function of the examples and the standard library is fixed in the slice, or recorded on a card of its own, before it merges. Scaling tests at growing clause counts show the linear cost.
