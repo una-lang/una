@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let stock = empty_map().with(key: "lamp", value: 3).with(key: "desk", value: 1)
-  let fewer = stock.without(key: "desk")
+  const stock = empty_map().with(key: "lamp", value: 3).with(key: "desk", value: 1)
+  const fewer = stock.without(key: "desk")
   @console.print("{fewer.len} of {stock.len}")

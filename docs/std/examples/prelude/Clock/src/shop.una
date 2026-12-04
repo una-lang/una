@@ -13,5 +13,5 @@ stamp() -> Int
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let at = stamp() with @clock = fixed(at: 1700000000000)
+  const at = stamp() with @clock = fixed(at: 1700000000000)
   @console.print("order placed at {at}")

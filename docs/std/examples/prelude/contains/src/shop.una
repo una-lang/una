@@ -4,8 +4,8 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let cart = ["lamp", "desk"]
-  let desk = cart.contains(item: "desk")
+  const cart = ["lamp", "desk"]
+  const desk = cart.contains(item: "desk")
   @console.print("desk: {desk}")
-  let chair = cart.contains(item: "chair")
+  const chair = cart.contains(item: "chair")
   @console.print("chair: {chair}")

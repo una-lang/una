@@ -6,7 +6,7 @@ remaining(stock: Nat, sold: Nat) -> Nat = if sold > stock then 0 else stock - so
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let left = remaining(12, sold: 5)
+  const left = remaining(12, sold: 5)
   @console.print("{left} left")
-  let empty = remaining(3, sold: 5)
+  const empty = remaining(3, sold: 5)
   @console.print("{empty} left")

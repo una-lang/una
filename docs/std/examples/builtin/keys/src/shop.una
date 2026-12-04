@@ -4,5 +4,5 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let stock = empty_map().with(key: "lamp", value: 3).with(key: "desk", value: 1)
+  const stock = empty_map().with(key: "lamp", value: 3).with(key: "desk", value: 1)
   @console.print(join(stock.keys(), separator: ", "))

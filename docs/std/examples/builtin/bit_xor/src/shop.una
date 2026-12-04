@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let flags: U8 = 250
-  let flipped = flags.bit_xor(mask: 255)
+  const flags: U8 = 250
+  const flipped = flags.bit_xor(mask: 255)
   @console.print("{flipped}")

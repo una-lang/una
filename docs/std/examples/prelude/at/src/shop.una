@@ -10,6 +10,6 @@ describe(names: List[Text], index: Int) -> Text
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let names = ["lamp", "desk", "chair"]
+  const names = ["lamp", "desk", "chair"]
   @console.print(describe(names, index: 1))
   @console.print(describe(names, index: 3))

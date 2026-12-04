@@ -1,6 +1,6 @@
 ---
 construct: handler
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.5"]
 spec: ["spec/05 §4", "spec/05 §5", "spec/05 §9", "spec/02 §4", "spec/08 §2", "spec/12 §3", "spec/14 §3"]
 codes: [U2001, U3008, U3009, U3010, U3011, U5001]
 ---
@@ -11,9 +11,12 @@ codes: [U2001, U3008, U3009, U3010, U3011, U5001]
 
 A handler implements a [capability](capability.md) in Una: it gives a body to each operation. A caller installs it for one statement with `with`, or an example (a test written next to the code) installs it with `given`, so code that needs the capability runs against the handler instead of the outside world, as a fake store does in a test. Handler bodies are ordinary Una code, fully checked and verified (their contracts proved by the checker).
 
+The samples on this page that bind names or declare tests are of edition `0.5`, marked `-- edition 0.5`: it writes `const` and `var` where editions `0.1` to `0.4` write `let` and `let edit`, and `test` where editions `0.1` and `0.2` write `example`, with the same rules ([`let edit`](../control-flow/let-edit.md), [`test`](../examples/test.md)).
+
 Learn more: [Your own capabilities and handlers](/learn/capabilities/your-own-capabilities-and-handlers/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub capability Store
@@ -29,7 +32,7 @@ read(key: Text) -> Text
 
 pub preview_name() -> Text
 =
-  let name = read("LAMP-01") with @store = fixed(value: "Desk lamp")
+  const name = read("LAMP-01") with @store = fixed(value: "Desk lamp")
   name
 ```
 
@@ -129,7 +132,7 @@ handler broken() for Store
 
 Further rules:
 
-- **Not a value.** A handler is installed only with `with` or `given`. Binding it with `let` is U2001.
+- **Not a value.** A handler is installed only with `with` or `given`. Binding it with `const`, `var` or `let` is U2001.
 - **Worst caller.** An operation body is checked for the worst caller its operation allows, the caller that passes the most sensitive data the operation accepts: every parameter is raised to the operation's `accepts` label (how sensitive its data may be). So a handler of an operation that accepts `internal` data cannot print it, while a fake store that fails or returns fixed values stays valid.
 - **Its own authority.** A handler's `uses` must be held where it is installed.
 - **Host capabilities** may have user handlers too, such as a fake `Keys` in examples. The host implementations are used only by `una run` and by an executable that `una build` makes.

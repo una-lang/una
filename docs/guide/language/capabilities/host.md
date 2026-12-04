@@ -1,6 +1,6 @@
 ---
 construct: Host capabilities and grants
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.5"]
 spec: ["spec/05 §7", "spec/14 §3", "spec/13 §5", "spec/13 §7", "spec/07 §4", "spec/07 §7", "spec/24 §1", "spec/24 §2", "spec/24 §5", "spec/31 §1", "spec/31 §2"]
 codes: [U3012, U4003, U6005]
 ---
@@ -9,21 +9,23 @@ codes: [U3012, U4003, U6005]
 
 ## What it does
 
-Host capabilities are the ones the runtime implements: `Console`, `Clock`, `Env`, `Files` and `Keys`, from edition `0.2` on also `Http`, and from edition `0.4` on also `HttpServer`, which a module imports from `std.host` (see [Serving HTTP](../../serving-http.md)). They enter a program only through `main`'s `uses` clauses, and the runtime provides them only when they are granted (allowed by whoever runs the program), in `una.toml` or with `--grant`. Other functions receive them from their callers by name, like any [capability](capability.md).
+Host capabilities are the ones the runtime implements: `Console`, `Clock`, `Env`, `Files` and `Keys`, from edition `0.2` on also `Http`, and from edition `0.4` on also `HttpServer`, which a module imports from `std.host` (see [Serving HTTP](../../serving-http.md)). They enter a program only through `main`'s `uses` clauses, and the runtime provides them only when they are granted (allowed by whoever runs the program), in the `run` section of `ita.una` (in `una.toml` before edition `0.4`) or with `--grant`. Other functions receive them from their callers by name, like any [capability](capability.md).
+
+The packages on this page are of edition `0.5`, described by `ita.una` and pinned by `ita.lock`; they bind names with `const`, where editions `0.1` to `0.4` write `let`.
 
 Learn more: [The host's capabilities and grants](/learn/capabilities/the-hosts-capabilities-and-grants/).
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[run]
-entry = "shop"
-grants = ["console"]
+run
+  entry shop
+  grants
+    console
 ```
 
 `src/shop.una`
@@ -62,23 +64,23 @@ The grant specs:
 - `files:<path>:read`, `files:<path>:write` and `files:<path>:read,write`;
 - from edition `0.2` on, `http:<origin>` and `http:<origin>:<methods>`.
 
-They are given in `[run] grants` of `una.toml`, or as `--grant` flags of `una run`.
+They are given one per line under `grants` in the `run` section of `ita.una`, as `console` or `files "data/" read` ([Itá manifest](../../configure/ita/manifest.md)), in `[run] grants` of `una.toml` before edition `0.4`, or as `--grant` flags of `una run`.
 
 ## Examples
 
 A host operation of `main` that no grant allows is reported by `una check`, before the program runs:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[run]
-entry = "shop"
-grants = ["console"]
+run
+  entry shop
+  grants
+    console
 ```
 
 `src/shop.una`
@@ -91,23 +93,24 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @clock: Clock[now]
 =
-  let opened = @clock.now()
+  const opened = @clock.now()
   @console.print("opened at {opened}")
 ```
 
 What `Env.get` and `Files.read` return is `internal`, so printing it to the console, which accepts only `public`, is rejected. Lowering a label takes a [policy](../information-flow/policy.md), a declared and reviewed release of data:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[run]
-entry = "shop"
-grants = ["console", "env"]
+run
+  entry shop
+  grants
+    console
+    env
 ```
 
 `src/shop.una`
@@ -120,7 +123,7 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @env: Env[get]
 =
-  let name = @env.get("SHOP_NAME")
+  const name = @env.get("SHOP_NAME")
     if none use ""
   @console.print(name)
 ```

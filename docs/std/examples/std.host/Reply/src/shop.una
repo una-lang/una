@@ -5,5 +5,5 @@ import std.host (Reply)
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let found = Reply(status: 200, headers: [], body: "lamp: 3")
+  const found = Reply(status: 200, headers: [], body: "lamp: 3")
   @console.print("a reply names its status, headers and body")

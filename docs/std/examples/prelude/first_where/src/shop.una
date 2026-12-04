@@ -4,7 +4,7 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let names = ["lamp", "desk", "door"]
+  const names = ["lamp", "desk", "door"]
   when names.first_where(keep: fn(n) -> n.starts_with(prefix: "d"))
     is Some(name) -> @console.print(name)
     is None -> @console.print("none")

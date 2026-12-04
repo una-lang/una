@@ -4,7 +4,7 @@ module shop
 --- writes off three units.
 adjustment(raw: Text) -> Text
 =
-  let outcome = attempt parse_int(raw)
+  const outcome = attempt parse_int(raw)
   when outcome
     is Ok(n) -> "'{raw}': adjust the stock by {n}"
     is Err(failure) -> "'{raw}': {reason(failure)}"

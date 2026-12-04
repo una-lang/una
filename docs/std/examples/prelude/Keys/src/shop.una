@@ -8,11 +8,11 @@ handler no_keys() for Keys
 signed(receipt: Text) -> Bool
   uses @keys: Keys[hmac]
 =
-  let signature = attempt @keys.hmac(key_name: "receipts", data: receipt)
+  const signature = attempt @keys.hmac(key_name: "receipts", data: receipt)
   signature.is_ok()
 
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let ok = signed("order 17") with @keys = no_keys()
+  const ok = signed("order 17") with @keys = no_keys()
   @console.print("receipt signed: {ok}")

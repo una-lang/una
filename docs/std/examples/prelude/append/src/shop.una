@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let cart = ["lamp"].append(item: "chair")
+  const cart = ["lamp"].append(item: "chair")
   @console.print(join(cart, separator: ", "))
   @console.print("{cart.len} items")

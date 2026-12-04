@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let flags: U8 = 250
-  let low = flags.bit_and(mask: 15)
+  const flags: U8 = 250
+  const low = flags.bit_and(mask: 15)
   @console.print("{low}")

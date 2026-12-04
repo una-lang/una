@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let price: U32 = 4000000000
-  let cents = price.to_u64() * 100
+  const price: U32 = 4000000000
+  const cents = price.to_u64() * 100
   @console.print("{cents}")

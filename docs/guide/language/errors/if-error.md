@@ -1,6 +1,6 @@
 ---
 construct: if error and if none
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.5"]
 spec: ["spec/06 §1", "spec/06 §3", "spec/06 §5", "spec/02 §6", "spec/02 §8", "spec/04 §4", "spec/07 §3", "spec/07 §7", "spec/06 §2"]
 codes: [U0101, U0102, U2001, U2013, U3007, U3008, U3009, U3013, U3025, U4002]
 ---
@@ -11,9 +11,12 @@ codes: [U0101, U0102, U2001, U2013, U3007, U3008, U3009, U3013, U3025, U4002]
 
 A statement whose expression can fail is followed by a handling clause, which says what the failure becomes at that line. There is no implicit propagation, so every failure is visible where it can occur. `if none` handles an `Option` (a value that is either `Some` of something or `None`) the same way, at the same place.
 
+The samples on this page that bind names or declare tests are of edition `0.5`, marked `-- edition 0.5`: it writes `const` and `var` where editions `0.1` to `0.4` write `let` and `let edit`, and `test` where editions `0.1` and `0.2` write `example`, with the same rules ([`let edit`](../control-flow/let-edit.md), [`test`](../examples/test.md)).
+
 Learn more: [Handling a failure: the clauses](/learn/failure/handling-a-failure-the-clauses/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Registration
@@ -31,7 +34,7 @@ pub lookup(key: Text) -> Registration
   uses @registrations: Registrations[find]
   fails CheckInError
 =
-  let registration = @registrations.find(key)
+  const registration = @registrations.find(key)
     if error fail Unavailable
     if none fail NotRegistered
   registration
@@ -57,13 +60,14 @@ The clauses and their meaning, where a fallible expression is one that can fail:
 | `if none fail V(...)` | Expression of type `Option[T]` | `None` becomes failure `V`; the result has type `T` |
 | `if none use e` | Expression of type `Option[T]` | `None` becomes `e`; the result has type `T` |
 
-A clause stands on its own line, one level below the statement it handles. A statement may be a `let`, a bare statement or a block's final expression.
+A clause stands on its own line, one level below the statement it handles. A statement may be a binding (`const` or `var` in edition `0.5`, `let` before it), a bare statement or a block's final expression.
 
 ## Examples
 
 `if error pass` propagates a failure of the same kind, and `if error use` recovers with a value:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -76,7 +80,7 @@ pub add_units(units: Int) -> Int
 pub add_twice(units: Int) -> Int
   fails OrderError
 =
-  let once = add_units(units)
+  const once = add_units(units)
     if error pass
   add_units(once)
     if error pass
@@ -108,6 +112,7 @@ pub checkout(units: Int) -> Int
 `if none use` gives a default for an `Option`, and an operation's failure can be recovered at the same line. Here `if error use None` turns a failure of `get` into `None`, and `if none use ""` then turns any `None`, from a failure or from a missing key, into the empty text:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind StoreError = | Timeout
@@ -119,7 +124,7 @@ pub capability Cache
 pub cached(key: Text) -> Text
   uses @cache: Cache[get]
 =
-  let found = @cache.get(key)
+  const found = @cache.get(key)
     if error use None
     if none use ""
   found
@@ -148,6 +153,7 @@ pub reserve_what_is_left(units: Int) -> Int
 A fallible call without a clause is rejected:
 
 ```una
+-- edition 0.5
 -- fails with U3007
 module shop
 
@@ -161,7 +167,7 @@ pub add_units(units: Int) -> Int
 pub add_twice(units: Int) -> Int
   fails OrderError
 =
-  let once = add_units(units)
+  const once = add_units(units)
   add_units(once)
     if error pass
 ```
@@ -190,6 +196,7 @@ pub checkout(units: Int) -> Int
 **Order and repetition.** Each clause appears at most once, and `if error` comes before `if none`:
 
 ```una
+-- edition 0.5
 -- fails with U0102
 module shop
 
@@ -202,7 +209,7 @@ price_of(sku: Int) -> Option[Int] = if sku > 999 then fail Timeout else Some(sku
 pub price(sku: Int) -> Int
   fails LookupError
 =
-  let found = price_of(sku)
+  const found = price_of(sku)
     if none fail Missing
     if error fail Missing
   found
@@ -227,6 +234,7 @@ pub checkout(units: Int) -> Int
 **`if none` needs an `Option`**:
 
 ```una
+-- edition 0.5
 -- fails with U2001
 module shop
 
@@ -235,7 +243,7 @@ pub kind LookupError = | Missing
 pub price(cents: Int) -> Int
   fails LookupError
 =
-  let found = cents
+  const found = cents
     if none fail Missing
   found
 ```
@@ -272,10 +280,10 @@ pub reserve(units: Int) -> Int
 
 Further rules:
 
-- **One effect per line.** A fallible call is the whole expression of its statement, `let` or final expression, so that its clause has one site (U3013). Bind its result with `let` first.
+- **One effect per line.** A fallible call is the whole expression of its statement, binding or final expression, so that its clause has one site (U3013). Bind its result first.
 - **The `fail` of a clause** obeys the rules of `fail`: its variant belongs to the function's error kind (U3009), and it is allowed only when the [Branches and failures: implicit flows](/learn/information-flow/branches-and-failures-implicit-flows/), the label of the conditions that decided whether this line runs, is `public` (U4002).
 - **Labeled failures.** A failure decided by labeled data (data marked with a label above `public`, such as `internal` or `secret`), such as an `Http` request's, carries that label. `if error use` then runs under it, and `if error pass` and `if error fail` are U4002 when it is above `public`.
-- **An `if error` clause on a statement that cannot fail.** In edition `0.3`, an `if error` clause after a statement that cannot fail, such as `let x = n + 1`, is U3025, and `una fix` deletes it. Only `if error` is judged: on an `Option` that cannot fail, such as `let first = codes.first()`, an `if none` clause stays. Editions `0.1` and `0.2` accept the `if error` clause.
+- **An `if error` clause on a statement that cannot fail.** In edition `0.3`, an `if error` clause after a statement that cannot fail, such as `const x = n + 1` (`let` before edition `0.5`), is U3025, and `una fix` deletes it. Only `if error` is judged: on an `Option` that cannot fail, such as `let first = codes.first()`, an `if none` clause stays. Editions `0.1` and `0.2` accept the `if error` clause.
 - **Alternative.** `attempt` handles a failure by turning it into a `Result` value instead. See [`attempt`](attempt.md).
 
 ## Diagnostics

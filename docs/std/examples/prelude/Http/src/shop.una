@@ -11,7 +11,8 @@ handler always_ok() for Http
 ask(item: Text) -> Unit
   uses @http: Http[get]
 =
-  let response = attempt @http.get(url: "https://stock.example/items/{item}", headers: [], key_name: None)
+  const url = "https://stock.example/items/{item}"
+  const response = attempt @http.get(url: url, headers: [], key_name: None)
   unit
 
 pub main() -> Unit

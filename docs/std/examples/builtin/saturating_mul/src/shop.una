@@ -4,9 +4,9 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let boxes: U16 = 300
-  let units = boxes.saturating_mul(by: 300)
-  let bottom: I8 = -128
-  let flipped = bottom.saturating_mul(by: -1)
+  const boxes: U16 = 300
+  const units = boxes.saturating_mul(by: 300)
+  const bottom: I8 = -128
+  const flipped = bottom.saturating_mul(by: -1)
   @console.print("{units}")
   @console.print("{flipped}")

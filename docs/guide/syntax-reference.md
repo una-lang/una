@@ -1,38 +1,8 @@
-# Una Language Guide: Syntax Reference (edition 0.2)
+# Una Language Guide: Syntax Reference (edition 0.5)
 
-**Status.** Informative summary of the normative specification in `docs/spec/`, written for the v0.2 toolchain and packages of edition `0.2`, the default of this guide; the command line (§15) and the diagnostic ranges (§16) are kept current with the toolchain. Where edition `0.1` differs, the text says so. Editions `0.3` and `0.4` are previews, and this page covers only some of what they add: for edition `0.4`, see [Tasks and time](tasks-and-time.md), [Serving HTTP](serving-http.md), [Driven programs](driven-programs.md) and the package manager in [configure/ita](configure/ita/manifest.md). If this guide and `docs/spec/` disagree, the spec wins.
+**Status.** Informative summary of the normative specification in `docs/spec/`, written for packages of edition `0.5`, the newest edition and the default of this guide, a preview under the terms of ADR 0121; the command line (§15) and the diagnostic ranges (§16) are kept current with the toolchain. Edition `0.5` has every construct of editions `0.2` to `0.4`, and binds names with `const` and `var`. Where an older edition differs, the text says so, and [Older editions](#older-editions) maps their words to edition `0.5`. This page covers only some of what editions `0.4` and `0.5` add: see [Tasks and time](tasks-and-time.md), [Serving HTTP](serving-http.md), [Driven programs](driven-programs.md), the package manager in [configure/ita](configure/ita/manifest.md), [collections](../spec/28-collections.md) and [numerics](../spec/29-numerics.md). If this guide and `docs/spec/` disagree, the spec wins.
 
-**Conventions.** Code blocks tagged `una` are whole modules. Each one is checked as the only module of a package of edition `0.2`, unless its first lines say `-- edition 0.1`, and `una check` accepts it at tier 1 in canonical form. A block whose first line is `-- fails with U####` yields that code and no other. A block preceded by a file path belongs to a package with the files named around it. `crates/una-cli/tests/guide.rs` checks every block. Diagnostic codes use the form `U####` (see §16). Where this guide says "error", the compiler rejects the program with the code shown.
-
-**Edition `0.5`.** This reference teaches edition `0.2`, and its blocks write `let`, `let edit` and `example`, the words of edition `0.2`. Edition `0.5` writes `const` for `let`, `var` for `let edit` and `test` for `example` (ADR 0137, ADR 0105), with the same rules; there `let` is U7007, whose repair `una fix` applies, and `example` is an ordinary name. New code in edition `0.5` uses its words, as in this block:
-
-```una
--- edition 0.5
-module demo
-
---- The value of a polynomial at `x` by Horner's rule: `acc = acc * x + c` over its coefficients, highest power first.
-pub horner(coefficients: List[Int], x: Int) -> Int
-=
-  var acc = 0
-  for c in coefficients
-    acc = acc * x + c
-  acc
-
---- The rise of the polynomial from `x = 1` to `x = 2`.
-pub rise(coefficients: List[Int]) -> Int
-=
-  const low = horner(coefficients, x: 1)
-  const high = horner(coefficients, x: 2)
-  high - low
-
-test "2x^2 - 3x + 1 at x = 3"
-  do horner([2, -3, 1], x: 3)
-  expect result == 10
-
-test "2x^2 - 3x + 1 rises by 3 from 1 to 2"
-  do rise([2, -3, 1])
-  expect result == 3
-```
+**Conventions.** Code blocks tagged `una` are whole modules. Each one is checked as the only module of a package of edition `0.5`, with a default `ita.una` and `ita.lock`, unless its first lines name another edition, as `-- edition 0.1` or `-- edition 0.2`, and `una check` accepts it at tier 1 in canonical form. A block whose first line is `-- fails with U####` yields that code and no other. A block preceded by a file path belongs to a package with the files named around it. `crates/una-cli/tests/guide.rs` checks every block. Diagnostic codes use the form `U####` (see §16). Where this guide says "error", the compiler rejects the program with the code shown.
 
 ---
 
@@ -48,7 +18,7 @@ test "2x^2 - 3x + 1 rises by 3 from 1 to 2"
 7. [Capabilities and effects](#7-capabilities-and-effects)
 8. [Information flow](#8-information-flow)
 9. [Requirements](#9-requirements)
-10. [Examples (executable tests)](#10-examples-executable-tests)
+10. [Tests](#10-tests)
 11. [Verification](#11-verification)
 12. [Standard library](#12-standard-library)
 13. [Canonical form](#13-canonical-form)
@@ -56,7 +26,8 @@ test "2x^2 - 3x + 1 rises by 3 from 1 to 2"
 15. [Command line](#15-command-line)
 16. [Diagnostics](#16-diagnostics)
 17. [Complete example package](#17-complete-example-package)
-18. [Not in v0.2](#18-not-in-v02)
+18. [Not in edition 0.5](#18-not-in-edition-05)
+19. [Older editions](#older-editions)
 
 ---
 
@@ -128,7 +99,7 @@ add_all(first: Int, second: Int) -> Int = first + second
 pub total(a: Int, b: Int) -> Int
   requires a >= 0
 =
-  let sum = add_all(first: a, second: b)
+  const sum = add_all(first: a, second: b)
   sum
 ```
 
@@ -168,11 +139,11 @@ Naming problems fall into two cases.
 
 The message names the construct and suggests a fix: "kind `Bad_Name` must be UpperCamelCase, as in `BadName`".
 
-Names cannot start with `_` (U0001, with the hint "names start with a letter"). A reserved keyword cannot name a binding: `let result = ...` is U0101, and the message says what the word is reserved for (`result` names a function's result in `ensures`).
+Names cannot start with `_` (U0001, with the hint "names start with a letter"). A reserved keyword cannot name a binding: `const result = ...` is U0101, and the message says what the word is reserved for (`result` names a function's result in `ensures`).
 
 ### 1.5 Keywords
 
-**Reserved in every edition.** These are never usable as names:
+**Reserved in every edition.** These are never usable as names (`example` and `let` with the exceptions below):
 
 ```text
 accepts and attempt capability checked confidential derived do else ensures
@@ -182,7 +153,7 @@ performed policy predicate pub public reflect requirement requires restricted
 result secret then true trusted unit use uses when where with
 ```
 
-**Keywords of edition `0.2`.** `edit`, `take` and `old` (the memory model, `spec/17`) and `together` (structured concurrency, `spec/19`). In edition `0.1`, `old` is an ordinary name and the others give the U0103 messages of the v0.1 table below.
+**Keywords added by later editions.** Edition `0.2` adds `edit`, `take` and `old` (the memory model, `spec/17`) and `together` (structured concurrency, `spec/19`); in edition `0.1`, `old` is an ordinary name and the others give the U0103 messages of the v0.1 table below. Edition `0.3` adds `test`, the test declaration (§10). Edition `0.4` reserves `diverges` and `within`, and makes `example` an ordinary name. Edition `0.5` adds `const` and `var`, the binding words (§5.1), reserves `let`, which is U7007 with the rewrite that `una fix` applies, and makes `simd` an ordinary name (`spec/01`, ADR 0137).
 
 **Contextual.** These are keywords only inside `requirement` and `policy` blocks, and ordinary names elsewhere (a parameter called `status` or `source` is fine):
 
@@ -192,7 +163,7 @@ active generated human owner proposed purpose regulation source status text to v
 
 `Eq`, `Ord` and `Integer` are prelude names of edition `0.2`, the built-in constraints of §3.3, and `I8` to `U64` are built-in kinds (§3.1). A kind, variant or capability with one of these names is U1002, as is one named like any other built-in type: `Int`, `Nat`, `Bool`, `Text`, `Unit`, `Hashed`, `List`, `Option`, `Result` or `Map` (ADR 0079).
 
-**Reserved for later, or deliberately absent** (U0103). The message is `` `<word>` is `` followed by the text below, as in "`macro` is not supported (charter §6)", and names the plan or the Una alternative. In edition `0.2`:
+**Reserved for later, or deliberately absent** (U0103). The message is `` `<word>` is `` followed by the text below, as in "`macro` is not supported (charter §6)", and names the plan or the Una alternative. In edition `0.2`, which later editions keep with the changes above:
 
 | Word | Message |
 | --- | --- |
@@ -242,7 +213,7 @@ A package of edition `0.1` keeps the table of v0.1 in every version of the compi
 
 `"{event.name}: {label}"` embeds an expression between braces.
 
-- The embedded expression cannot contain a text literal (U0006). Bind it with `let` first.
+- The embedded expression cannot contain a text literal (U0006). Bind it with `const` first.
 - Any value that holds no function and no `Hashed` can be interpolated (U2001 otherwise). It is written in its Una form, as `una test` shows it: `Event(name: "Gala", remaining: 3)`, `[1, 2]`, `Some(3)`. A `Text` inside it is quoted. A value of a type parameter `T` needs `[T: Eq]` (U2026). In edition 0.1, only integers, `Bool` and `Text` can be interpolated (ADR 0068).
 - A missing closing `}` is reported as U0004 at the opening quote.
 - Interpolation **propagates labels**: `"id {phone}"` is as secret as `phone` (§8).
@@ -264,7 +235,7 @@ pub raw(event: Event) -> Text = "{event}"
 
 pub banner(event: Event, status: Status) -> Text
 =
-  let label = when status
+  const label = when status
     is SoldOut -> "sold out"
     is Few -> "few seats left"
     is Open -> "open"
@@ -347,7 +318,7 @@ pub cart_total(cart: Cart) -> Int = total(cart.items)
 ```
 
 - **Module path and file path must match** (U1008): module `shop.cart` lives in `src/shop/cart.una`.
-- **`trusted module`** marks a module allowed to declare policies (§8.5). It must also be listed in `una.toml`.
+- **`trusted module`** marks a module allowed to declare policies (§8.5). It must also be listed in the `trusted` section of `ita.una`.
 - **Imports list names explicitly.** Kinds, functions, capabilities, handlers, policies and predicates are all imported the same way. `std.testing` is the only standard module (§12).
 - **The prelude is imported automatically** (§12).
 - **Visibility:** declarations are private unless marked `pub`. Using a private declaration from another module is U1004. Import cycles are U1003.
@@ -378,7 +349,7 @@ pub cart_total(cart: Cart) -> Int = total(cart.items)
 **Fixed-width integers** (edition `0.2`, `spec/18`). They exist where an exact width matters, such as bytes, protocols and hashing. `Int` stays where it was: list lengths, indices and `Text.len` are `Int`.
 
 - **Distinct types.** `I8` to `U64` are distinct from `Int` and from one another, with no implicit conversion. An operator takes operands of one type (U2001).
-- **Literals** take the fixed-width type their context expects: an annotated `let`, a parameter, a field, a return, the other operand of an operator, or the field of a constructor checked against a known type, as `Some(200)` against `Option[U8]`. A literal that does not fit is U2022.
+- **Literals** take the fixed-width type their context expects: an annotated binding, a parameter, a field, a return, the other operand of an operator, or the field of a constructor checked against a known type, as `Some(200)` against `Option[U8]`. A literal that does not fit is U2022.
 - **Overflow** of `+`, `-`, `*`, `/`, `mod` and unary `-` is a proof obligation of kind `overflow` (§11), never a silent wrap. Clauses (`where`, `requires`, `ensures`) read every integer type as its mathematical value, so `requires a + b <= 255` computes exactly.
 - **Conversions** are built-in methods: `x.to_i8()` to `x.to_u64()` and `x.to_int()`. Widening, where every value fits, needs no proof. Narrowing carries an `overflow` obligation that the value fits.
 - **Wrapping and saturating arithmetic** is written out: `a.wrapping_add(by: b)`, `a.saturating_sub(by: b)` and their siblings, never by default. Bit operations are `a.bit_and(mask: m)`, `bit_or`, `bit_xor`, `bit_not()`, `a.shift_right(by: n)` and `a.wrapping_shift_left(by: n)`.
@@ -541,8 +512,8 @@ module demo
 --- Unconstrained: only what the function parameters provide.
 pub first_or[T](xs: List[T], default: T) -> T = xs.first().or_else(default)
 
---- `Ord` allows comparisons; `max` is generic over `Ord` in edition 0.2.
-pub largest[T: Ord](xs: List[T], floor: T) -> T = xs.fold(initial: floor, step: fn(best, x) -> max(best, b: x))
+--- `Ord` allows comparisons; `max` is generic over `Ord` from edition 0.2.
+pub top[T: Ord](xs: List[T], low: T) -> T = xs.fold(initial: low, step: fn(a, x) -> max(a, b: x))
 
 --- `Eq` allows `==` and `!=`.
 pub same[T: Eq](a: T, b: T) -> Bool = a == b
@@ -690,7 +661,7 @@ Rules:
 
 - **Canonical order:** every `requires`, then every `ensures`, then every `uses` and `uses of` (one capability or parameter per clause), then at most one `fails` and one `fails of`, then at most one `derived from`. Anything else is U0102.
 - **`requires` and `ensures`** must be in RL (U2014).
-- **`result`** exists only in `ensures` clauses and example `expect` lines (U2012). **`old(x)`** exists only in `ensures`, on an `edit` parameter (§5.6).
+- **`result`** exists only in `ensures` clauses and the `expect` lines of tests (U2012). **`old(x)`** exists only in `ensures`, on an `edit` parameter (§5.6).
 - **`ensures` covers normal returns only;** failures carry no postcondition.
 - **Partial correctness:** `ensures` holds if the function returns. Termination is not checked.
 - **Pure means no `uses`.** A function without `uses` cannot contain any `@` (U3004).
@@ -745,7 +716,7 @@ pub parse_all(xs: List[Text]) -> List[Int]
 pub shout(names: List[Text]) -> Unit
   uses @console: Console[print]
 =
-  let printed = names.map(each: fn(n) -> @console.print(n))
+  const printed = names.map(each: fn(n) -> @console.print(n))
   unit
 ```
 
@@ -789,9 +760,9 @@ pub kind Event
 
 pub sample(r: Registration) -> Lookup
 =
-  let e = Event(name: "Meetup", remaining: 120)
-  let found = Found(registration: r)
-  let maybe = Some(r)
+  const e = Event(name: "Meetup", remaining: 120)
+  const found = Found(registration: r)
+  const maybe = Some(r)
   found
 ```
 
@@ -812,8 +783,8 @@ pub kind Event
 
 pub open_names(schedule: List[Event]) -> Int
 =
-  let open_events = schedule.filter(keep: fn(e) -> e.remaining > 0)
-  let names = open_events.map(each: fn(e) -> e.name)
+  const open_events = schedule.filter(keep: fn(e) -> e.remaining > 0)
+  const names = open_events.map(each: fn(e) -> e.name)
   names.len
 ```
 
@@ -830,7 +801,7 @@ pub next() -> fn(Int) -> Int = fn(x: Int) -> x + 1
 - A lambda's parameter types come from the expected type, as in `map`'s `each`; without one, annotate them (`fn(x: Int) -> x + 1`), or it is U2010.
 - Function types are written `fn(A, B) -> C`, optionally with `uses` and `fails`: `fn(Text) -> Unit uses @log: Log[write]`.
 - A lambda is **pure** unless its expected type declares `uses` or `fails`, or is a parameter named by a `uses of` or `fails of` clause.
-- An effectful or fallible lambda is **second-class**: it may be passed as an argument, but not returned, stored or bound with `let` (U3006).
+- An effectful or fallible lambda is **second-class**: it may be passed as an argument, but not returned, stored or bound with `const` or `var` (U3006).
 - **A lambda body is one expression, with no room for a handling clause.** So a lambda cannot call an operation or a function that can fail: `fn(k) -> @audit.record(k)`, where `record` declares `fails`, is U3007. A lambda may still fail directly, as in `fn(k) -> if k > 0 then k else fail Bad`, when its expected type declares `fails`. Put fallible work in a named function with handling clauses, and pass the function by name, as `apply_all(xs, each: parse)` in §4.2.
 - Lambdas capture variables by value. A lambda captures the value an editable binding has when the lambda is created, and cannot assign it (U2019).
 - **The prelude's higher-order functions** (`map`, `filter`, `fold`, `first_where`) declare `uses of` and `fails of` their function parameter in edition `0.2`, so `names.map(each: fn(n) -> @console.print(n))` works (§4.2). In edition `0.1` they accept only pure, non-failing lambdas (U3004 otherwise). Prefer a `for` loop for anything that handles failures, updates bindings or takes several steps.
@@ -840,14 +811,14 @@ pub next() -> fn(Int) -> Int = fn(x: Int) -> x + 1
 ### 4.7 Recursion and the entry point
 
 - Direct and mutual recursion are allowed. There is no tail-call guarantee, and exhausting the call depth or the stack is runtime diagnostic U6003. Loops (§5.5) do not count toward the call depth.
-- The entry point is `pub main() -> Unit` in the module set as `entry` in `una.toml`. It can declare `uses` over host capabilities (§7.7) and a `fails` clause.
+- The entry point is `pub main() -> Unit` in the module set as `entry` in the `run` section of `ita.una`. It can declare `uses` over host capabilities (§7.7) and a `fails` clause.
 - If `main` fails, the runtime prints the variant name and exits with code 1. Payload fields are printed only if they are `public`.
 
 ---
 
 ## 5. Expressions and control flow
 
-### 5.1 Blocks, `let` and statements
+### 5.1 Blocks, `const`, `var` and statements
 
 A block is a sequence of statements followed by a final expression, which is the block's value.
 
@@ -868,14 +839,14 @@ availability(e: Event) -> Availability = if e.remaining == 0 then SoldOut else i
 
 pub status(n: Text, raw: Int) -> Availability
 =
-  let seats = clamp_seats(raw)
-  let event: Event = Event(name: n, remaining: seats)
+  const seats = clamp_seats(raw)
+  const event: Event = Event(name: n, remaining: seats)
   availability(event)
 ```
 
-- A plain `let` is immutable. An editable binding is declared `let edit` (§5.6).
-- A statement that is not a `let`, an assignment, a `for` loop, a `together` block or an `if` without `else` must have type `Unit` (U2011). To ignore a value, bind it.
-- A `let` whose right-hand side is in RL keeps an exact fact that later proofs can use: after `let half = total / 2`, the verifier knows `half == total / 2`. A `let` bound to a function call keeps only what that function's `ensures` promises.
+- A `const` binding is immutable. An editable binding is declared `var` (§5.6). Editions `0.1` to `0.4` write `let` and `let edit`; in edition `0.5` `let` is U7007, with the rewrite that `una fix` applies.
+- A statement that is not a binding, an assignment, a `for` loop, a `together` block or an `if` without `else` must have type `Unit` (U2011). To ignore a value, bind it.
+- A `const` whose right-hand side is in RL keeps an exact fact that later proofs can use: after `const half = total / 2`, the verifier knows `half == total / 2`. A `const` bound to a function call keeps only what that function's `ensures` promises.
 
 ### 5.2 `if`
 
@@ -953,7 +924,7 @@ pub greeting(status: Availability) -> Text
 =
   when status
     is SoldOut ->
-      let note = "try another date"
+      const note = "try another date"
       note
     else -> "welcome"
 ```
@@ -968,7 +939,7 @@ Rules:
 
 ### 5.4 One effect per line
 
-A capability operation, a call to a function that uses capabilities or can fail, or a call with an `edit` or `take` argument, must be the **whole expression** of a statement, a `let` or a final expression, optionally wrapped in `attempt` (U3013). It cannot be nested inside another expression.
+A capability operation, a call to a function that uses capabilities or can fail, or a call with an `edit` or `take` argument, must be the **whole expression** of a statement, a binding or a final expression, optionally wrapped in `attempt` (U3013). It cannot be nested inside another expression.
 
 ```una
 module demo
@@ -991,7 +962,7 @@ pub status_of(key: Text) -> Availability
   uses @registrations: Registrations[find]
   fails CheckInError
 =
-  let registration = @registrations.find(key)
+  const registration = @registrations.find(key)
     if error fail Unavailable
     if none fail NotRegistered
   registration.status
@@ -1024,7 +995,7 @@ module demo
 --- A `for` loop over a list, updating a `let edit` binding.
 pub total(xs: List[Int]) -> Int
 =
-  let edit sum = 0
+  var sum = 0
   for x in xs
     sum = sum + x
   sum
@@ -1032,7 +1003,7 @@ pub total(xs: List[Int]) -> Int
 --- Over a range: `a..<b` excludes `b`, `a..b` includes it. The bounds are evaluated once.
 pub squares(n: Int) -> List[Int]
 =
-  let edit out: List[Int] = []
+  var out: List[Int] = []
   for i in 0..<n
     out = out.append(item: i * i)
   out
@@ -1040,7 +1011,7 @@ pub squares(n: Int) -> List[Int]
 --- The loop variable takes the integer type of the bounds: here `U8`.
 pub bytes(low: U8, high: U8) -> List[U8]
 =
-  let edit out: List[U8] = []
+  var out: List[U8] = []
   for b in low..high
     out = out.append(item: b)
   out
@@ -1048,7 +1019,7 @@ pub bytes(low: U8, high: U8) -> List[U8]
 --- An `if` without `else` is a statement.
 pub count_large(xs: List[Int], limit: Int) -> Int
 =
-  let edit count = 0
+  var count = 0
   for x in xs
     if x > limit
       count = count + 1
@@ -1057,7 +1028,7 @@ pub count_large(xs: List[Int], limit: Int) -> Int
 
 - **The bounds,** and the list, are evaluated once, before the first iteration. There is no `break` and no `continue`.
 - **The loop variable** is a plain binding (U2019 on assignment). A range's bounds are integers of one type, `Int` or a fixed-width type, and a literal bound takes the type of the other, so `for b in low..high` over `U8` bounds gives `b: U8`. An inclusive range ends at its upper bound without computing its successor, so `0..255` over `U8` does not overflow.
-- **As a statement,** a loop has the value `unit`. It updates `let edit` bindings declared before it.
+- **As a statement,** a loop has the value `unit`. It updates `var` bindings declared before it.
 - **Verification.** The refinements of the bindings the loop updates are its invariant: the body is checked once, for any iteration, with those bindings fresh at their declared types, and no fact about their values survives the loop. Inside a range loop, `a <= i < b` (or `<= b`) holds. There is no `invariant` clause.
 - **Failures** inside the body end the loop and the function; the bindings it updated keep their values from before the loop (§5.6).
 - **Labels.** A loop over a list runs under the top label of the list, and a range loop under the labels of its bounds. In such a body, `fail` and calls that can fail are U4002 when that label is not `public`.
@@ -1067,8 +1038,8 @@ pub count_large(xs: List[Int], limit: Int) -> Int
 
 Una has no references and no lifetimes: values stay values, and a binding declared editable can be rebound (ADR 0056, `spec/17`).
 
-- **`let edit x = e`** declares an editable binding, and `x = e` rebinds it. A **place** is an editable binding or a field path of one: `t.last = value` rebuilds `t` with that field changed. Assigning anything else is U2019.
-- **Fixed type.** An editable binding keeps its declared type, refinement and label at every rebind; each rebind carries the refinement obligation of an annotated `let`. Without an annotation, its type is that of its initial value without its refinement.
+- **`var x = e`** declares an editable binding, and `x = e` rebinds it. A **place** is an editable binding or a field path of one: `t.last = value` rebuilds `t` with that field changed. Assigning anything else is U2019.
+- **Fixed type.** An editable binding keeps its declared type, refinement and label at every rebind; each rebind carries the refinement obligation of an annotated `const`. Without an annotation, its type is that of its initial value without its refinement.
 - **`edit` parameters** are passed in and out: `record(edit t: Tally, ...)` receives the caller's value and returns its final value. The caller writes `edit t` at the argument (U2020 for a missing or extra marker), and the argument is a place. In `ensures`, `t` is the final value and `old(t)` the value on entry.
 - **`take` parameters** consume their argument: after `f(take a)`, using `a` is U2017 until an assignment gives it a new value.
 - **Exclusivity.** An `edit p` argument together with any other use of the root binding of `p` in the same call is U2018.
@@ -1092,7 +1063,7 @@ pub record(edit t: Tally, value: Int) -> Unit
 
 pub tally(xs: List[Int]) -> Tally
 =
-  let edit t = Tally(seen: 0, last: 0)
+  var t = Tally(seen: 0, last: 0)
   for x in xs
     edit t.record(value: x)
   t
@@ -1102,14 +1073,14 @@ pub finish(take t: Tally) -> Int = t.seen
 
 pub summary(xs: List[Int]) -> Int
 =
-  let t = tally(xs)
-  let n = finish(take t)
+  const t = tally(xs)
+  const n = finish(take t)
   n
 
 --- List elements change through `set`.
 pub reset_first(xs: List[Int]) -> List[Int]
 =
-  let edit ys = xs
+  var ys = xs
   if ys.len > 0
     edit ys.set(index: 0, item: 0)
   ys
@@ -1123,7 +1094,7 @@ pub finish(take xs: List[Int]) -> Int = xs.len
 
 pub twice(xs: List[Int]) -> Int
 =
-  let n = finish(take xs)
+  const n = finish(take xs)
   xs.len + n
 ```
 
@@ -1133,7 +1104,7 @@ module demo
 
 pub bump(x: Int) -> Int
 =
-  let n = x
+  const n = x
   n = n + 1
   n
 ```
@@ -1160,8 +1131,8 @@ pub warmest() -> Int
   uses @south: Sensor[reading]
 =
   together
-    let north = reading() with @sensor = @north
-    let south = reading() with @sensor = @south
+    const north = reading() with @sensor = @north
+    const south = reading() with @sensor = @south
   max(north, b: south)
 
 reading() -> Int
@@ -1181,7 +1152,7 @@ fetch(id: Int) -> Int
 pub pages(ids: List[Int]) -> List[Int]
   fails FetchError
 =
-  let pages = together for id in ids
+  const pages = together for id in ids
     fetch(id)
       if error pass
   pages
@@ -1189,13 +1160,13 @@ pub pages(ids: List[Int]) -> List[Int]
 --- Over a range, the variable takes the integer type of the bounds.
 pub doubled(n: U8) -> List[Int]
 =
-  let out = together for i in 0..<n
+  const out = together for i in 0..<n
     i.to_int() * 2
   out
 ```
 
-- **`together`** is a statement whose indented body holds two or more `let` statements, its **branches** (U2024 otherwise). Each branch's expression, with its `with` bindings and its handling clauses, runs as a task. The branches' bindings are in scope after the block.
-- **`together for x in xs`** stands where a `let` value can, and runs one task per element of a list or of a range. Its body is a block, and the result is the list of the body's values, in element order. Over a range, `x` takes the integer type of the bounds, as in a `for` loop.
+- **`together`** is a statement whose indented body holds two or more `const` statements, its **branches** (U2024 otherwise). Each branch's expression, with its `with` bindings and its handling clauses, runs as a task. The branches' bindings are in scope after the block.
+- **`together for x in xs`** stands where the value of a binding can, and runs one task per element of a list or of a range. Its body is a block, and the result is the list of the body's values, in element order. Over a range, `x` takes the integer type of the bounds, as in a `for` loop.
 - **Handling clauses** go on their own indented lines below the call, as everywhere (§6.3).
 - **Captures.** A task sees the bindings before the block, never its siblings', and captures their values. Assigning a binding declared outside the task, or passing it as `edit` or `take`, is U2023: return new values from the task instead.
 - **Capabilities** in scope can be used by every task, and so can `uses of` parameters.
@@ -1215,10 +1186,10 @@ bump(edit n: Int) -> Int
 
 pub count(xs: List[Int]) -> Int
 =
-  let edit seen = 0
+  var seen = 0
   together
-    let a = xs.len
-    let b = bump(edit seen)
+    const a = xs.len
+    const b = bump(edit seen)
   seen + a + b
 ```
 
@@ -1229,7 +1200,7 @@ module demo
 pub one() -> Int
 =
   together
-    let a = 1
+    const a = 1
   a
 ```
 
@@ -1324,7 +1295,7 @@ pub lookup(key: Text) -> Registration
   uses @registrations: Registrations[find]
   fails CheckInError
 =
-  let registration = @registrations.find(key)
+  const registration = @registrations.find(key)
     if error fail Unavailable
     if none fail NotRegistered
   registration
@@ -1333,14 +1304,14 @@ pub load(path: Text) -> Text
   uses @store: Store[read]
   fails StoreError
 =
-  let detail = @store.read(path)
+  const detail = @store.read(path)
     if error fail Corrupted(detail: "read failed")
   detail
 
 pub cached(key: Text) -> Option[Text]
   uses @cache: Cache[get]
 =
-  let found = @cache.get(key)
+  const found = @cache.get(key)
     if error use None
   found
 ```
@@ -1364,7 +1335,7 @@ pub capability Registrations
 pub registered(key: Text) -> Bool
   uses @registrations: Registrations[find]
 =
-  let outcome = attempt @registrations.find(key)
+  const outcome = attempt @registrations.find(key)
   when outcome
     is Ok(value) -> value.is_some()
     is Err(failure) -> false
@@ -1376,16 +1347,15 @@ The operand must be one call (U2001), and `attempt` counts as its handling site.
 
 `checked(v, p) else fail V` tests predicate `p` at runtime, with `it` bound to `v`. The package must allow it in its escape budget:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "phones"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita phones
+  version 0.1.0
+  edition 0.5
 
-[escape_budget]
-checked_per_module = 1
+escapes
+  checked per module 1
 ```
 
 `src/phones.una`
@@ -1408,7 +1378,7 @@ pub parse_phone(raw: Text) -> Phone
 - If the test passes, the result is `v` with its type refined by `p`. This is how opaque facts are established.
 - If it fails, the function fails with `V`.
 - `p` must be RL or an opaque predicate call, so it can run.
-- `checked` replaces a proof with a runtime test, so it is **budgeted**: `[escape_budget] checked_per_module` in `una.toml`, default 0 (U7003 when exceeded). Every use is listed in the build report. A narrowing integer conversion can go through `checked` too, on the same budget.
+- `checked` replaces a proof with a runtime test, so it is **budgeted**: `checked per module` in the `escapes` section of `ita.una`, default 0 (U7003 when exceeded). Every use is listed in the build report. A narrowing integer conversion can go through `checked` too, on the same budget.
 
 ### 6.6 What is not a failure
 
@@ -1484,7 +1454,7 @@ pub check_in(key: internal Hashed) -> Availability
   uses @audit: Audit[record]
   fails CheckInError
 =
-  let registration = @registrations.find(key)
+  const registration = @registrations.find(key)
     if error fail Unavailable
     if none fail NotRegistered
   @audit.record(key, status: registration.status)
@@ -1519,22 +1489,22 @@ handler none_found() for Registrations
 known(key: Text) -> Bool
   uses @registrations: Registrations[find]
 =
-  let found = @registrations.find(key)
+  const found = @registrations.find(key)
   found.is_some()
 
 pub check(key: Text, rows: List[Registration]) -> Bool
   uses @primary_store: Registrations[find]
 =
-  let in_store = known(key) with @registrations = @primary_store
-  let in_rows = known(key) with @registrations = in_memory(rows: rows)
-  let nowhere = known(key) with @registrations = none_found()
+  const in_store = known(key) with @registrations = @primary_store
+  const in_rows = known(key) with @registrations = in_memory(rows: rows)
+  const nowhere = known(key) with @registrations = none_found()
   in_store or in_rows or nowhere
 ```
 
 - **`@x = @y`** makes the callee's `@x` the caller's `@y`. Both must be the same capability.
 - **`@x = h(args)`** installs handler `h` as `@x`. The handler's own `uses` become effects of the caller. What happens when the caller lacks them depends on the caller:
   - a `pub` caller that does not declare them gets U3003 at the statement: "handler `h` uses `@inner: Inner[ping]`, but this code declares no `uses`, so its effects would exceed its header";
-  - a private caller has them inferred, and the error appears where the capability is really missing. In an example, for instance, it is U3001: "`g` needs `@inner: Inner[ping]`, which no `given` line binds".
+  - a private caller has them inferred, and the error appears where the capability is really missing. In a test, for instance, it is U3001: "`g` needs `@inner: Inner[ping]`, which no `given` line binds".
 - **Scope:** the binding covers only that statement's expression.
 - **Statements only.** `with` is part of a statement, so it cannot appear in the short function form: `g() -> Unit = f() with @a = h()` is U0101. Use the long form, with the statement in the body.
 - **Several bindings** are separated by commas: `with @a = @b, @c = h()`.
@@ -1553,7 +1523,7 @@ A handler implements a capability in Una. `in_memory` and `none_found` above are
 
 Capability references are **not values**. `@x` cannot be:
 
-- bound with `let`;
+- bound with `const` or `var`;
 - passed as an ordinary argument;
 - returned;
 - stored in a kind;
@@ -1581,7 +1551,7 @@ The runtime implements these; they are part of the prelude.
 | `Http` | `delete(url: Text, headers: List[Header], key_name: Option[Text]) -> internal Response` | `HttpError` | `internal` |
 
 - **Entry.** Host capabilities enter only through `main`'s `uses`, and only if `una run`, or the native executable, grants them. An ungranted capability is U3012 before execution starts.
-- **Grant syntax:** `console`, `clock`, `env`, `keys:<keyfile>`, `files:<path>:read`, `files:<path>:write`, and in edition `0.2` `http:<origin>` or `http:<origin>:<methods>` (by default `get`).
+- **Grant syntax:** in the `run` section of `ita.una`, one per line, `console`, `clock`, `env`, `keys "<keyfile>"`, `files "<path>" read`, `write` or `read, write`, and `http "<origin>"` with its methods (by default `get`); with `--grant`, `keys:<keyfile>`, `files:<path>:read`, `files:<path>:write`, `http:<origin>` or `http:<origin>:<methods>`.
 - **`Http`** (`spec/24`). `Header` has `name: Text` and `value: internal Text`, and `Response` has `status: Int`, `headers: List[Header]` and `body: Text`. A status is not a failure: `HttpError` is `Denied`, `BadUrl`, `BadRequest`, `Unreachable`, `TimedOut`, `TooLarge`, `Tls` or `Protocol`. `key_name: Some(n)` sends the key `n` of the `keys:` grants as `Authorization: Bearer <key>`; a token another header carries goes in as a header value, through a policy to `internal` when it is `secret`. The guide for agents, §17, has an example with a stand-in handler.
 - **`Files` paths.** A path is relative to the grant's prefix: with `files:data:read`, `@files.read("readings.txt")` reads `data/readings.txt`, and `"data/readings.txt"` would look for `data/data/readings.txt` and fail with `NotFound`. A path stays confined to the prefix: an absolute path, or a `..` that leaves it, fails with `Denied`. `FileError` is `NotFound`, `Denied` or `Io`, and `KeyError` is `UnknownKey`.
 - **Tests and handlers.** You can write handlers for host capabilities, for example a fake `Keys` in tests (§17).
@@ -1595,7 +1565,7 @@ The runtime implements these; they are part of the prelude.
 Every type can carry a label: `secret[PII] Phone`, `internal Hashed`. A type without a label is `public`.
 
 - **Levels,** from least to most sensitive: `public` ⊏ `internal` ⊏ `confidential` ⊏ `secret` ⊏ `restricted`.
-- **Categories** are declared per package in `una.toml` (`[labels] categories = ["PII", "Location"]`). An undeclared category is U4007.
+- **Categories** are declared per package in the `labels` section of `ita.una`, one per line, as `PII` and `Location`. An undeclared category is U4007.
 - **Order:** a label flows into another if its level is lower or equal **and** its categories are a subset.
 
 ### 8.2 Explicit and implicit flows
@@ -1652,25 +1622,24 @@ pub show(phone: secret Text) -> Unit
   @console.print("phone {phone}")
 ```
 
-- **Tests are exempt.** `expect` lines in examples observe values for the test harness and are exempt from sink checks.
+- **Tests are exempt.** `expect` lines in tests observe values for the test harness and are exempt from sink checks.
 
 ### 8.5 Declassification: policies in trusted modules
 
 Labels are lowered only through a declared policy, inside a trusted module:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "events"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita events
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["PII"]
+labels
+  PII
 
-[trusted]
-modules = ["events.keys"]
+trusted
+  events.keys
 ```
 
 `src/events/types.una`
@@ -1707,7 +1676,7 @@ hmac_phone(phone: secret[PII] Phone) -> internal Hashed
 
 - **Callable.** The policy becomes a function: `attendee_key(phone)`. Its `uses` and `fails` are those of the `via` function.
 - **Only entry point.** The `via` function must be private (U4005), so the policy is the only way in. Flow checks are not performed inside it; it belongs to the trusted computing base.
-- **Where policies live.** Policies are allowed only in trusted modules (U4004). A trusted module is declared both with `trusted module` and in `una.toml` (U7005 if either is missing).
+- **Where policies live.** Policies are allowed only in trusted modules (U4004). A trusted module is declared both with `trusted module` and in the `trusted` section of `ita.una` (U7005 if either is missing).
 - **Reported.** Every policy call site appears in the build report with its purpose and owner.
 
 ### 8.6 What the guarantee covers
@@ -1751,7 +1720,7 @@ pub availability(remaining: Int) -> Availability
 
 ---
 
-## 10. Examples (executable tests)
+## 10. Tests
 
 ```una
 module demo
@@ -1783,7 +1752,7 @@ pub check_in(key: internal Hashed) -> Availability
   uses @audit: Audit[record]
   fails CheckInError
 =
-  let registration = @registrations.find(key)
+  const registration = @registrations.find(key)
     if error fail Unavailable
     if none fail NotRegistered
   @audit.record(key, status: registration.status)
@@ -1799,14 +1768,14 @@ handler no_registrations() for Registrations
 handler audit_log() for Audit
   op record(key, status) = unit
 
-example "a registered attendee is checked in and audited"
-  given @registrations = one_registration(Registration(name: "Ana", status: Open))
+test "a registered attendee is checked in and audited"
+  given @registrations = one_registration(Registration(name: "attendee 1", status: Open))
   given @audit = audit_log()
   do check_in(fake_hash(1))
   expect result is Open
   expect performed @audit.record
 
-example "an unknown attendee fails and is not audited"
+test "an unknown attendee fails and is not audited"
   given @registrations = no_registrations()
   given @audit = audit_log()
   do check_in(fake_hash(1))
@@ -1816,18 +1785,19 @@ example "an unknown attendee fails and is not audited"
 
 | Line | Meaning |
 | --- | --- |
-| `given @x = h(args)` | install handler `h` as `@x` for this example |
+| `given @x = h(args)` | install handler `h` as `@x` for this test |
 | `do e` | the expression under test |
 | `expect e` | `e` is a `Bool` over `result` and must be `true` |
 | `expect fails V` | `do` failed with variant `V` |
 | `expect performed @x.op` | the effect trace contains at least one `op` on `@x` |
 | `expect not performed @x.op` | the trace contains no `op` on `@x` |
 
-- **No host capabilities.** Examples cannot use them (U3014); everything comes from `given`, so examples are deterministic.
-- **`do` lines** may nest fallible and effectful calls, and any failure ends the example. They need no handling clauses. A `do` line has no editable binding, so a call with `edit` or `take` there is U3013: exercise it through a function that edits a local copy.
+- **The declaration** is `test "name"` from edition `0.3`; editions `0.1` and `0.2` write it `example "name"`, with the same lines.
+- **No host capabilities.** Tests cannot use them (U3014); everything comes from `given`, so tests are deterministic.
+- **`do` lines** may nest fallible and effectful calls, and any failure ends the test. They need no handling clauses. A `do` line has no editable binding, so a call with `edit` or `take` there is U3013: exercise it through a function that edits a local copy.
 - **Names** are unique per module.
-- **Isolation.** Each example runs in a fresh abstract machine. `una test --json` reports the outcome and the full effect trace, with labeled arguments redacted.
-- **`std.testing`** (`fake_hash`) is usable only in examples and in handlers installed only by `given`, and only by calling it, never as a function value (U3015).
+- **Isolation.** Each test runs in a fresh abstract machine. `una test --json` reports the outcome and the full effect trace, with labeled arguments redacted.
+- **`std.testing`** (`fake_hash`) is usable only in tests and in handlers installed only by `given`, and only by calling it, never as a function value (U3015).
 
 ---
 
@@ -1837,7 +1807,7 @@ example "an unknown attendee fails and is not audited"
 
 | Obligation | Created at |
 | --- | --- |
-| `refinement` | every point where a value flows into a refined type: arguments, returns, fields, annotated `let`, and every rebind of an editable binding |
+| `refinement` | every point where a value flows into a refined type: arguments, returns, fields, annotated bindings, and every rebind of an editable binding |
 | `precondition` | every call and capability operation with `requires` |
 | `postcondition` | every normal return of a function or handler operation with `ensures` |
 | `division` | `/` and `mod` by a non-literal |
@@ -1872,7 +1842,7 @@ A U5001 or U5002 comes with the ranked repair candidates that apply at its site,
 
 `checked` is an escape: its repair carries `"escape": {"kind": "checked", "cost": ...}` in `--json`, and the human output says `escape: checked` with its cost. Escapes always come after the repairs that keep the proof, and so do the other escapes, a raised `checked_per_module` (U7003) and a trusted module or policy (U4003, U4004, U7005) (ADR 0095).
 
-Inside an example there is no parameter and no `requires`, so only the guard and `checked` remain. The other kinds have their own repairs, all with escape cost 0:
+Inside a test there is no parameter and no `requires`, so only the guard and `checked` remain. The other kinds have their own repairs, all with escape cost 0:
 
 - a `postcondition`: add a guard or an arm so that the failing path returns a value for which the `ensures` holds, or adjust the `ensures` clause;
 - a `division`: guard the division with `if b != 0`;
@@ -1891,7 +1861,7 @@ A goal that names no value, such as the `0 != 0` of `x / 0`, is false whatever t
 | 1 | tier 0 plus every proof obligation (Z3) | `una check` |
 
 Verification is reproducible:
-- the solver version is pinned in `verification.lock`;
+- the solver version is pinned in `ita.lock` (in `verification.lock` before edition `0.4`);
 - queries are deterministic and cached;
 - every obligation has a stable id (`ob-…`).
 
@@ -1901,7 +1871,7 @@ Verification is reproducible:
 
 **Prelude types:** `Int`, the fixed-width integers `I8` to `U64`, `Nat`, `Bool`, `Text`, `Unit`, `List`, `Option`, `Result`, `Hashed`, the constraints `Eq`, `Ord` and `Integer`, plus the host capabilities of §7.7 with `FileError` and `KeyError`.
 
-**Prelude functions.** All are pure. Their contracts are available to proofs. The signatures are those of edition `0.2`:
+**Prelude functions.** All are pure. Their contracts are available to proofs. The signatures are those of editions `0.2` to `0.5`:
 
 | Function | Contract |
 | --- | --- |
@@ -1928,16 +1898,16 @@ module demo
 
 pub stats(xs: List[Int], tags: List[Text]) -> Int
 =
-  let sorted = sort(xs)
-  let biggest = max(1, b: 2)
-  let first = sorted.first().or_else(default: 0)
-  let doubled = xs.map(each: fn(x) -> x * 2)
-  let positive = xs.filter(keep: fn(x) -> x > 0)
-  let found = tags.first_where(keep: fn(t) -> t.starts_with(prefix: "a"))
-  let has_zero = xs.contains(item: 0)
-  let longer = xs.append(item: 7)
-  let digits = "123".is_digits()
-  let parsed = "42".to_int().or_else(default: 0)
+  const sorted = sort(xs)
+  const biggest = max(1, b: 2)
+  const first = sorted.first().or_else(default: 0)
+  const doubled = xs.map(each: fn(x) -> x * 2)
+  const positive = xs.filter(keep: fn(x) -> x > 0)
+  const found = tags.first_where(keep: fn(t) -> t.starts_with(prefix: "a"))
+  const has_zero = xs.contains(item: 0)
+  const longer = xs.append(item: 7)
+  const digits = "123".is_digits()
+  const parsed = "42".to_int().or_else(default: 0)
   doubled.sum() + positive.len + first + biggest + parsed
 
 --- `sum` takes any integer type and returns an `Int`, so it never overflows.
@@ -2021,8 +1991,8 @@ Every file has one canonical form. `una fmt` rewrites a file into it, and `una c
 
 ```text
 events/
-  una.toml
-  verification.lock
+  ita.una
+  ita.lock
   src/
     events/
       types.una
@@ -2032,19 +2002,19 @@ events/
       main.una
 ```
 
-`una.toml` describes the package. The package of §17 shows every section:
+`ita.una` describes the package ([Itá manifest](configure/ita/manifest.md)). The package of §17 shows every section:
 
-| Key | Meaning |
+| Part | Meaning |
 | --- | --- |
-| `[package]` `name`, `version`, `edition` | required; `edition` is `"0.1"`, `"0.2"` or `"0.3"` (a preview); edition `0.4` is described by `ita.una`, not `una.toml`, and `una migrate` moves a package there |
-| `[labels]` `categories` | the label categories of §8.1 |
-| `[trusted]` `modules` | the trusted modules of §8.5 |
-| `[escape_budget]` `checked_per_module` | how many `checked` each module may use (default 0) |
-| `[run]` `entry`, `grants` | the module whose `main` runs, and the grants of `una run` and of the native executable |
+| `ita <name>`, `version`, `edition` | required; `edition` is `0.4` or `0.5`, both previews; editions `0.1` to `0.3` are described by `una.toml`, and `una migrate` moves such a package to `ita.una` |
+| `labels` | the label categories of §8.1, one per line |
+| `trusted` | the trusted modules of §8.5, one per line |
+| `escapes` | `checked per module <n>`: how many `checked` each module may use (default 0) |
+| `run` | `entry <module>`, the module whose `main` runs, and `grants`, one per line, the grants of `una run` and of the native executable |
 
-- **Editions.** The edition decides the language of the package: edition `0.2` has the memory model (§5.5, §5.6), fixed-width integers (§3.1), recursive kinds (§3.2), constraints (§3.3), effect polymorphism (§4.2) and `together` (§5.7). Edition `0.1` keeps the language of v0.1 in every version of the compiler. A single `.una` file has the default settings, and so edition `0.1`. Edition `0.3` is a preview: it has everything of edition `0.2`, and the rules of ADRs 0092 to 0094 join it as they land, which only ever adds errors. Edition `0.4`, in `ita.una`, is the preview of this release: it adds tasks and time, `for ever`, driven programs, HTTP servers and dependencies through Itá ([Edition](configure/package/edition.md)).
-- `verification.lock` pins the solver so that proofs are reproducible.
-- Unknown keys in `una.toml` are U7002. A missing or invalid lock is U7004.
+- **Editions.** The edition decides the language of the package: edition `0.5` has every construct of the editions before it and binds names with `const` and `var`; edition `0.2` has the memory model (§5.5, §5.6), fixed-width integers (§3.1), recursive kinds (§3.2), constraints (§3.3), effect polymorphism (§4.2) and `together` (§5.7). Edition `0.1` keeps the language of v0.1 in every version of the compiler. A single `.una` file has the default settings, and so edition `0.1`. Edition `0.3` is a preview: it has everything of edition `0.2`, and the rules of ADRs 0092 to 0094 join it as they land, which only ever adds errors. Edition `0.4`, in `ita.una`, is the preview of this release: it adds tasks and time, `for ever`, driven programs, HTTP servers and dependencies through Itá ([Edition](configure/package/edition.md)).
+- `ita.lock`, which `una ita lock` writes, pins the solver so that proofs are reproducible, as `verification.lock` does before edition `0.4`.
+- An unknown section or line of `ita.una`, as an unknown key of `una.toml`, is U7002. A missing or invalid lock is U7004.
 
 ---
 
@@ -2187,19 +2157,20 @@ Every problem has a stable code, precise positions (1-based line and column, col
 | `0 < x < 10` | U0101 | `x in 1..<10` |
 | `x;` | U0001 | remove the `;` |
 | `if !done` | U0001 | `if not done` |
-| `let result = ...` | U0101 | choose another name, such as `outcome` |
+| `const result = ...` | U0101 | choose another name, such as `outcome` |
+| `let x = ...` in edition `0.5` | U7007 | `const x`, or `var x` when it is reassigned; `una fix` rewrites it |
 | `fetch(id) if error pass` on one line | U0101 | the handling clause on its own indented line |
 | `ensures` before `requires` | U0102 | canonical clause order |
 | `seats_after(e, 2)` | U2004 | `seats_after(e, count: 2)` |
 | a `when` missing a variant | U2007 | add the arm or `else` |
 | `e == Found` where `Found` has fields | U2009 | `e is Found` |
-| `f(x)` as a statement, returning `Int` | U2011 | bind it with `let` |
-| `n = n + 1` on a plain `let` | U2019 | `let edit n` |
-| `let b: U8 = 300` | U2022 | a value in range, or a wider type |
+| `f(x)` as a statement, returning `Int` | U2011 | bind it with `const` |
+| `n = n + 1` on a `const` | U2019 | `var n` |
+| `const b: U8 = 300` | U2022 | a value in range, or a wider type |
 | `a == b` on an unconstrained `T` | U2026 | `[T: Eq]` |
 | `@log.write(...)` without `uses` | U3001 | add `uses @log: Log[write]` |
 | `@` inside a function with no `uses` | U3004 | declare the capability |
-| `let db = @db` | U3005 | pass it by name through `uses` |
+| `const db = @db` | U3005 | pass it by name through `uses` |
 | a fallible call with no `if error` | U3007 | add a handling clause or `attempt` |
 | `classify(@store.get(k))` | U3013 | bind the effect on its own line |
 | `fail` inside a branch on secret data | U4002 | return a labeled value |
@@ -2213,39 +2184,44 @@ Every problem has a stable code, precise positions (1-based line and column, col
 
 ## 17. Complete example package
 
-The events package: a phone number validated at the boundary, a trusted policy that hashes it, a check-in with two capabilities and its examples, and a `main` that prints. `una check`, `una test`, `una run` and `una build` all accept it, and the native executable prints what `una run` prints.
+The events package: a phone number validated at the boundary, a trusted policy that hashes it, a check-in with two capabilities and its tests, and a `main` that prints. `una check`, `una test`, `una run` and `una build` all accept it, and the native executable prints what `una run` prints.
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "events"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita events
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["PII", "Location"]
+labels
+  PII
+  Location
 
-[trusted]
-modules = ["events.keys"]
+trusted
+  events.keys
 
-[escape_budget]
-checked_per_module = 1
+escapes
+  checked per module 1
 
-[run]
-entry = "events.main"
-grants = ["console"]
+run
+  entry events.main
+  grants
+    console
 ```
 
-`verification.lock`
+`ita.lock`
 
-```toml
-encoding_version = "una-smt-1"
-solver           = "z3"
-solver_version   = "5.1.0"
-logic            = "QF_UFLIA"
-step_budget      = 5000000
-random_seed      = 0
+```una
+-- Written by `una ita`; do not edit.
+lock 1
+
+solver
+  encoding "una-smt-1"
+  name "z3"
+  version "5.1.0"
+  logic "QF_UFLIA"
+  steps 5000000
+  seed 0
 ```
 
 `src/events/types.una`
@@ -2267,7 +2243,7 @@ pub parse_phone(raw: Text) -> Phone
 =
   checked(raw, valid_phone(it)) else fail Malformed
 
-example "malformed input is rejected"
+test "malformed input is rejected"
   do parse_phone("123")
   expect fails Malformed
 ```
@@ -2314,23 +2290,23 @@ pub describe(e: Event) -> Text = "{e}"
 --- Shows a list of events in their Una forms.
 pub describe_many(events: List[Event]) -> Text = "{events}"
 
-example "an event with no seats is sold out"
+test "an event with no seats is sold out"
   do availability(Event(name: "Launch", remaining: 0))
   expect result is SoldOut
 
-example "an event record can be interpolated"
+test "an event record can be interpolated"
   do describe(Event(name: "Launch", remaining: 0))
   expect result == "Event(name: \"Launch\", remaining: 0)"
 
-example "a list of event records can be interpolated"
+test "a list of event records can be interpolated"
   do describe_many([Event(name: "Launch", remaining: 0)])
   expect result == "[Event(name: \"Launch\", remaining: 0)]"
 
-example "an event with many seats is open"
+test "an event with many seats is open"
   do availability(Event(name: "Meetup", remaining: 120))
   expect result is Open
 
-example "raw counts are clamped"
+test "raw counts are clamped"
   do clamp_seats(9000)
   expect result == 5000
 ```
@@ -2389,18 +2365,18 @@ pub check_in(phone: secret[PII] Phone) -> Availability
   uses @keys: Keys[hmac]
   fails CheckInError
 =
-  let key = attendee_key(phone)
+  const key = attendee_key(phone)
     if error fail Unavailable
-  let registration = @registrations.find(key)
+  const registration = @registrations.find(key)
     if error fail Unavailable
     if none fail NotRegistered
-  let status = availability(registration.event)
+  const status = availability(registration.event)
   @audit.record(key, status)
     if error fail Unavailable
   status
 
-handler one_registration(r: Registration) for Registrations
-  op find(key) = Some(r)
+handler one_registration(event: Event) for Registrations
+  op find(key) = Some(Registration(name: "attendee 1", event: event))
 
 handler no_registrations() for Registrations
   op find(key) = None
@@ -2411,15 +2387,15 @@ handler audit_log() for Audit
 handler fake_keys() for Keys
   op hmac(key_name, data) = fake_hash(1)
 
-example "a registered attendee is checked in and audited"
-  given @registrations = one_registration(Registration(name: "Ana", event: Event(name: "Meetup", remaining: 120)))
+test "a registered attendee is checked in and audited"
+  given @registrations = one_registration(Event(name: "Meetup", remaining: 120))
   given @audit = audit_log()
   given @keys = fake_keys()
   do check_in(parse_phone("11900000001"))
   expect result is Open
   expect performed @audit.record
 
-example "an unknown attendee fails and is not audited"
+test "an unknown attendee fails and is not audited"
   given @registrations = no_registrations()
   given @audit = audit_log()
   given @keys = fake_keys()
@@ -2445,9 +2421,10 @@ label(status: Availability) -> Text
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let events = [Event(name: "Meetup", remaining: clamp_seats(120)), Event(name: "Launch", remaining: 0)]
+  const meetup = Event(name: "Meetup", remaining: clamp_seats(120))
+  const events = [meetup, Event(name: "Launch", remaining: 0)]
   for event in events
-    let status = availability(event)
+    const status = availability(event)
     @console.print("{describe(event)}: {label(status)}")
 ```
 
@@ -2456,32 +2433,32 @@ Running it:
 ```text
 $ una check .
 $ una test .
-6 examples: 6 passed, 0 failed
+8 tests: 8 passed, 0 failed
 $ una run .
-Meetup (120 seats): open
-Launch (0 seats): sold out
+Event(name: "Meetup", remaining: 120): open
+Event(name: "Launch", remaining: 0): sold out
 $ una build .
 built target/una/events
 $ ./target/una/events
-Meetup (120 seats): open
-Launch (0 seats): sold out
+Event(name: "Meetup", remaining: 120): open
+Event(name: "Launch", remaining: 0): sold out
 ```
 
 ---
 
-## 18. Not in v0.2
+## 18. Not in edition 0.5
 
 These are planned or deliberately absent. Using a reserved word gives U0103 (§1.5).
 
 | Area | Status |
 | --- | --- |
 | Shared and isolated references (`shared`, `iso`, `weak`), cyclic structures | not in any edition yet; the words are reserved for a later edition; use arenas and indices |
-| User traits and implementations (`trait`, `impl`), laws of constraints | later; edition `0.2` has `Eq`, `Ord` and `Integer` |
-| Task values, detached tasks, `race`, `select`, timeouts, channels, actors | in editions `0.2` and `0.3`, `together` is the only concurrency; edition `0.4` (preview) adds started tasks (`tasks` and `start`), deadlines (`within`) and races (`first of`) ([spec/27](../spec/27-tasks-and-time.md)); `select`, channels and actors are in no edition |
-| `break`, `continue`, an `invariant` clause for loops | not in v0.2 |
-| A checked left shift | not in v0.2; use `wrapping_shift_left` or a multiplication |
-| Cross-compilation of native executables | not in v0.2; each host builds for itself |
-| Units of measure | edition `0.3` preview ([spec/25](../spec/25-units-of-measure.md), ADR 0104) |
+| User traits and implementations (`trait`, `impl`), laws of constraints | later; editions `0.2` to `0.5` have `Eq`, `Ord` and `Integer` |
+| Task values, detached tasks, `race`, `select`, timeouts, channels, actors | in editions `0.2` and `0.3`, `together` is the only concurrency; edition `0.4`, and `0.5` after it, adds started tasks (`tasks` and `start`), deadlines (`within`) and races (`first of`) ([spec/27](../spec/27-tasks-and-time.md)); `select`, channels and actors are in no edition |
+| `break`, `continue`, an `invariant` clause for loops | in no edition (`spec/17`) |
+| A checked left shift | in no edition (`spec/18 §5`); use `wrapping_shift_left` or a multiplication |
+| Cross-compilation of native executables | not in this release; each host builds for itself (`spec/16`) |
+| Units of measure | from edition `0.3`, a preview ([spec/25](../spec/25-units-of-measure.md), ADR 0104) |
 | Pipeline operator (`\|>`) | not added; method-call chains already cover this form (ADR 0110) |
 | Foreign code and FFI | not permitted in any edition (ADR 0121, rule 17) |
 | Quantified laws and property tests | deferred: verification tiers 2 and 3 ([spec/12](../spec/12-verification.md), the maintainers' backlog) |
@@ -2490,3 +2467,74 @@ These are planned or deliberately absent. Using a reserved word gives U0103 (§1
 | External state semantics (idempotency, delivery, `observe`), durable effect journal | not in 0.5.4, and no edition plans them yet (ADR 0139, rule 6); `observe` is only a reserved word |
 | Services, data access, infrastructure generation | not in 0.5.4, and no edition plans them yet; edition `0.4` (preview) has HTTP servers only ([spec/31](../spec/31-http-servers.md)) |
 | Exceptions, null, inheritance, operator overloading, macros, implicit conversions, global mutable state, ambient authority | never |
+
+---
+
+## Older editions
+
+This reference writes edition `0.5`. The older editions name the same constructs with other words, under the same rules:
+
+| Edition `0.5` | Editions `0.2` to `0.4` | Edition `0.1` | Moved by |
+| --- | --- | --- | --- |
+| `const x = e` | `let x = e` | `let x = e` | `una fix` in edition `0.5` (U7007) |
+| `var x = e` | `let edit x = e` | none | `una fix` in edition `0.5` (U7007) |
+| `test "..."` | `test` in `0.3` and `0.4`, `example` in `0.2` | `example "..."` | `una fix` in edition `0.3` (U0103) |
+| `ita.una`, `ita.lock` | `ita.una` and `ita.lock` in `0.4`, `una.toml` and `verification.lock` in `0.2` and `0.3` | `una.toml` and `verification.lock` | `una migrate` |
+
+A package of edition `0.2` moves to edition `0.5` with `una migrate`, which writes `ita.una` and `ita.lock` of edition `0.4`, then `edition 0.5` in `ita.una` and `una fix`, which rewrites each `let`. A block of edition `0.2`, and the same `let` in edition `0.5`:
+
+```una
+-- edition 0.2
+module demo
+
+--- The `n`-th Fibonacci number, by the recurrence `F(k + 1) = F(k) + F(k - 1)`.
+pub fibonacci(n: Nat) -> Int
+=
+  let edit previous = 0
+  let edit current = 1
+  for k in 0..<n
+    let next = previous + current
+    previous = current
+    current = next
+  previous
+
+example "F(10)"
+  do fibonacci(10)
+  expect result == 55
+```
+
+```una
+-- fails with U7007
+module demo
+
+pub fibonacci(n: Nat) -> Int
+=
+  let edit previous = 0
+  let edit current = 1
+  for k in 0..<n
+    let next = previous + current
+    previous = current
+    current = next
+  previous
+```
+
+The same function in edition `0.5`, as `una fix` writes it:
+
+```una
+module demo
+
+--- The `n`-th Fibonacci number, by the recurrence `F(k + 1) = F(k) + F(k - 1)`.
+pub fibonacci(n: Nat) -> Int
+=
+  var previous = 0
+  var current = 1
+  for k in 0..<n
+    const next = previous + current
+    previous = current
+    current = next
+  previous
+
+test "F(10)"
+  do fibonacci(10)
+  expect result == 55
+```

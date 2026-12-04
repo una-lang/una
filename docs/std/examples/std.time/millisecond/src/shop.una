@@ -5,5 +5,5 @@ import std.time (millisecond)
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let tick = 250 * millisecond
+  const tick = 250 * millisecond
   @console.print("a tick lasts {tick} ms")

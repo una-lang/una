@@ -1,6 +1,6 @@
 ---
 construct: attempt
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.5"]
 spec: ["spec/06 §5", "spec/02 §7", "spec/02 §8", "spec/04 §4", "spec/12 §3", "spec/07 §3", "spec/07 §5", "spec/07 §7", "spec/06 §3"]
 codes: [U2001, U3007, U3013, U3026, U4002]
 ---
@@ -11,9 +11,12 @@ codes: [U2001, U3007, U3013, U3026, U4002]
 
 `attempt f(args)` evaluates one fallible call (a call that can fail) and returns a `Result[T, E]` instead of failing: `Ok(value)` on a normal return, `Err(failure)` on a failure. The caller then branches on the outcome. `attempt` is the call's handling site, so the call needs no `if error` clause (U3007).
 
+The samples on this page that bind names or declare tests are of edition `0.5`, marked `-- edition 0.5`: it writes `const` and `var` where editions `0.1` to `0.4` write `let` and `let edit`, and `test` where editions `0.1` and `0.2` write `example`, with the same rules ([`let edit`](../control-flow/let-edit.md), [`test`](../examples/test.md)).
+
 Learn more: [Failures as values: attempt and Result](/learn/failure/failures-as-values-attempt-and-result/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Registration
@@ -28,7 +31,7 @@ pub capability Registrations
 pub registered(key: Text) -> Bool
   uses @registrations: Registrations[find]
 =
-  let outcome = attempt @registrations.find(key)
+  const outcome = attempt @registrations.find(key)
   when outcome
     is Ok(value) -> value.is_some()
     is Err(failure) -> false
@@ -42,13 +45,14 @@ In the grammar below, each rule gives a name, `=`, what the name stands for and 
 attempt_expr    = "attempt" postfix ;
 ```
 
-The operand is one call of a function or of a capability operation. `attempt` stands as the whole expression of a statement, a `let` or a final expression, as any fallible call does.
+The operand is one call of a function or of a capability operation. `attempt` stands as the whole expression of a statement, a binding or a final expression, as any fallible call does.
 
 ## Examples
 
-After `let x = attempt f(...)`, the arm (one `is` line of a `when`) `is Ok(value)` knows what a normal return of `f` guarantees, its `ensures` included; the arm `is Err` knows nothing more. Here the verifier (the part of `una check` that proves facts about the code) proves `result >= units` from `add_units`'s `ensures`:
+After `const x = attempt f(...)` (`let` before edition `0.5`), the arm (one `is` line of a `when`) `is Ok(value)` knows what a normal return of `f` guarantees, its `ensures` included; the arm `is Err` knows nothing more. Here the verifier (the part of `una check` that proves facts about the code) proves `result >= units` from `add_units`'s `ensures`:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -62,7 +66,7 @@ pub add_units(units: Int) -> Int
 pub add_or_keep(units: Int) -> Int
   ensures result >= units
 =
-  let outcome = attempt add_units(units)
+  const outcome = attempt add_units(units)
   when outcome
     is Ok(value) -> value
     is Err -> units
@@ -91,7 +95,7 @@ pub try_reserve(units: Int) -> Result[Int, Int] = attempt units
 
 ## Edge cases
 
-**One effect per line.** `attempt` does not let a fallible call sit inside a larger expression. Bind the `Result` with `let` first:
+**One effect per line.** `attempt` does not let a fallible call sit inside a larger expression. Bind the `Result` first:
 
 ```una
 -- fails with U3013

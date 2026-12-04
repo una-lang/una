@@ -4,7 +4,7 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let lamp = starts_with("LAMP-01", prefix: "LAMP")
+  const lamp = starts_with("LAMP-01", prefix: "LAMP")
   @console.print("LAMP-01: {lamp}")
-  let lower = starts_with("lamp-01", prefix: "LAMP")
+  const lower = starts_with("lamp-01", prefix: "LAMP")
   @console.print("lamp-01: {lower}")

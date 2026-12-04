@@ -1,6 +1,6 @@
 ---
 construct: take
-editions: ["0.2"]
+editions: ["0.2", "0.5"]
 spec: ["spec/17 §1", "spec/17 §3", "spec/17 §7"]
 codes: [U0103, U2017, U2018, U2020, U2021]
 ---
@@ -11,9 +11,12 @@ codes: [U0103, U2017, U2018, U2020, U2021]
 
 From edition `0.2`, a parameter declared `take` consumes its argument, which means the caller gives the value away: after `f(take a)`, the caller cannot use `a` until an assignment gives it a new value. This lets the backend (the part of the compiler that produces the running program) reuse the memory of the value passed instead of copying it. That reuse is never observable, so the meaning stays that of values.
 
+The samples on this page that bind names or declare tests are of edition `0.5`, marked `-- edition 0.5`: it writes `const` and `var` where editions `0.1` to `0.4` write `let` and `let edit`, and `test` where editions `0.1` and `0.2` write `example`, with the same rules ([`let edit`](../control-flow/let-edit.md), [`test`](../examples/test.md)).
+
 Learn more: [Giving a value up: take](/learn/memory/giving-a-value-up-take/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Cart
@@ -23,7 +26,7 @@ pub checkout(take cart: Cart) -> Int = cart.items
 
 pub close(cart: Cart) -> Int
 =
-  let count = checkout(take cart)
+  const count = checkout(take cart)
   count
 ```
 
@@ -41,17 +44,18 @@ arg             = [ lower_ident ":" ] ( "edit" place | "take" lower_ident | line
 
 ## Examples
 
-A `let edit` binding can be given a new value after it was taken, and is usable again:
+A `var` binding (`let edit` before edition `0.5`) can be given a new value after it was taken, and is usable again:
 
 ```una
+-- edition 0.5
 module shop
 
 pub ship(take items: List[Int]) -> Int = items.len
 
 pub ship_and_refill(items: List[Int]) -> Int
 =
-  let edit stock = items
-  let shipped = ship(take stock)
+  var stock = items
+  const shipped = ship(take stock)
   stock = [1, 2]
   stock.len + shipped
 ```
@@ -59,6 +63,7 @@ pub ship_and_refill(items: List[Int]) -> Int
 Using a binding after it was taken is rejected:
 
 ```una
+-- edition 0.5
 -- fails with U2017
 module shop
 
@@ -66,7 +71,7 @@ pub ship(take items: List[Int]) -> Int = items.len
 
 pub ship_twice(items: List[Int]) -> Int
 =
-  let shipped = ship(take items)
+  const shipped = ship(take items)
   items.len + shipped
 ```
 
@@ -86,6 +91,7 @@ pub ship_unmarked(items: List[Int]) -> Int = ship(items)
 **A binding, not a field**:
 
 ```una
+-- edition 0.5
 -- fails with U2020
 module shop
 
@@ -96,14 +102,14 @@ pub ship(take items: List[Int]) -> Int = items.len
 
 pub ship_order(order: Order) -> Int
 =
-  let shipped = ship(take order.items)
+  const shipped = ship(take order.items)
   shipped
 ```
 
 Further rules:
 
 - **Branches and loops.** A binding taken in one branch of an `if` or a `when` counts as taken after it. A binding taken in a loop body is taken in every later iteration, so it is assigned before the end of the body, or declared inside it (U2017).
-- **Any local binding** can be taken: a plain `let`, a `let edit` or a parameter. Only an assignment revives it, so a plain binding stays taken.
+- **Any local binding** can be taken: a `const` or a `var` (a plain `let` or a `let edit` before edition `0.5`) or a parameter. Only an assignment revives it, so a plain binding stays taken.
 - **Exclusivity.** Another use of a binding after its `take`, even in the same call, is U2017. A `take` together with an `edit` of the same binding in one call is U2018.
 - **Not a value.** A function with a `take` parameter can only be called (U2021).
 - **Not on operations.** Capability operations and handlers cannot declare `take` parameters (U2020).

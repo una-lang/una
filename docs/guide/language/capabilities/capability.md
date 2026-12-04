@@ -1,6 +1,6 @@
 ---
 construct: capability and op
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.5"]
 spec: ["spec/05 §1", "spec/05 §2", "spec/05 §3", "spec/05 §5", "spec/02 §4", "spec/07 §4", "spec/13 §6", "spec/10 §11", "spec/14 §3"]
 codes: [U1002, U3002, U5001]
 ---
@@ -11,9 +11,12 @@ codes: [U1002, U3002, U5001]
 
 A capability is unforgeable authority (no code can make one up: a function gets it from its caller, and `main` from the runtime) over something outside the program, such as a store, a clock or a network. `capability C` declares the operations that authority allows, each with `op`: an operation is one action on the outside world, such as reading a key. Code acts outside the program only through an operation of a capability it holds, written `@name.op(...)`. Every such call is an effect (an action outside the program), recorded in the program's trace (the list of effects a run performed, in order).
 
+The samples on this page that bind names or declare tests are of edition `0.5`, marked `-- edition 0.5`: it writes `const` and `var` where editions `0.1` to `0.4` write `let` and `let edit`, and `test` where editions `0.1` and `0.2` write `example`, with the same rules ([`let edit`](../control-flow/let-edit.md), [`test`](../examples/test.md)).
+
 Learn more: [Your own capabilities and handlers](/learn/capabilities/your-own-capabilities-and-handlers/). Related pages: [`uses`](uses.md), [handlers](handler.md) and [`with`](with.md).
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind StoreError = | Timeout
@@ -28,7 +31,7 @@ pub read(key: Text) -> Text
   uses @store: Store[get]
   fails StoreError
 =
-  let found = @store.get(key)
+  const found = @store.get(key)
     if error pass
     if none use ""
   found

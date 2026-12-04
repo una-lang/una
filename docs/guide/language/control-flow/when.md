@@ -1,6 +1,6 @@
 ---
 construct: when
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.5"]
 spec: ["spec/01 §5", "spec/02 §6", "spec/02 §8", "spec/10 §4", "spec/10 §12", "spec/12 §3", "spec/12 §4", "spec/07 §3", "spec/07 §7", "spec/18 §2"]
 codes: [U0101, U2001, U2007, U2008, U2022, U4002, U4008, U5001]
 ---
@@ -17,6 +17,8 @@ codes: [U0101, U2001, U2007, U2008, U2022, U4002, U4008, U5001]
 - anything, with `else`.
 
 Variant arms must cover every variant (U2007). Range and literal arms without `else` must be proven to cover every value. `when` is Una's only pattern match: `match` is not a keyword.
+
+The samples on this page that bind names or declare tests are of edition `0.5`, marked `-- edition 0.5`: it writes `const` and `var` where editions `0.1` to `0.4` write `let` and `let edit`, and `test` where editions `0.1` and `0.2` write `example`, with the same rules ([`let edit`](../control-flow/let-edit.md), [`test`](../examples/test.md)).
 
 Learn more: [Taking a sum apart: when](/learn/kinds/taking-a-sum-apart-when/).
 
@@ -75,6 +77,7 @@ bind            = lower_ident [ ":" lower_ident ] ;       (* field, or field: lo
 A payload bound under another name, a block arm, and literal arms with `else`:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Registration
@@ -99,7 +102,7 @@ pub greeting(found: Lookup) -> Text
 =
   when found
     is Missing ->
-      let note = "try another name"
+      const note = "try another name"
       note
     else -> "welcome"
 ```

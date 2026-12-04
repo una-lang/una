@@ -1,6 +1,6 @@
 ---
 construct: units of measure
-editions: ["0.3"]
+editions: ["0.3", "0.5"]
 spec: ["spec/02 §1", "spec/03 §2", "spec/13 §7", "spec/18", "spec/25 §1", "spec/25 §2", "spec/25 §3", "spec/25 §5", "spec/25 §8"]
 codes: [U2028, U2030]
 ---
@@ -10,6 +10,8 @@ codes: [U2028, U2030]
 ## What it does
 
 A unit is part of an integer type. `Int of Meter` and `Int of Second` are distinct, so the checker rejects mixing them before the program runs. Units exist only during checking: they are erased from runtime values and outputs. Use `measure` declarations for base units and derived scales, then write `of` on an integer type.
+
+The samples on this page that bind names or declare tests are of edition `0.5`, marked `-- edition 0.5`: it writes `const` and `var` where editions `0.1` to `0.4` write `let` and `let edit`, and `test` where editions `0.1` and `0.2` write `example`, with the same rules ([`let edit`](../control-flow/let-edit.md), [`test`](../examples/test.md)).
 
 ```una
 -- edition 0.3
@@ -89,7 +91,7 @@ pub add(distance: Int of Meter, elapsed: Int of Second) -> Int of Meter = distan
 **Conversions need a target type.** Without an expected unit, the checker cannot choose the converted scale. A conversion from meters to kilometers also is not exact; make any division explicit through `magnitude()` and `measured()` where appropriate:
 
 ```una
--- edition 0.3
+-- edition 0.5
 -- fails with U2030
 module shop
 
@@ -99,7 +101,7 @@ pub measure Kilometer = 1000 * Meter
 
 pub convert_without_target(distance: Int of Kilometer) -> Bool
 =
-  let value = distance.convert()
+  const value = distance.convert()
   true
 ```
 

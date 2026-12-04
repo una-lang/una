@@ -4,6 +4,6 @@ module shop
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let letters = "Café".chars()
+  const letters = "Café".chars()
   @console.print(join(letters, separator: "|"))
   @console.print("{letters.len} characters")

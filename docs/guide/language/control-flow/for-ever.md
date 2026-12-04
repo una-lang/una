@@ -1,6 +1,6 @@
 ---
 construct: for ever
-editions: ["0.4"]
+editions: ["0.4", "0.5"]
 spec: ["spec/26 §1", "spec/26 §2", "spec/26 §3", "spec/26 §4", "spec/26 §5", "spec/26 §6", "spec/26 §7", "spec/26 §8"]
 codes: [U0101, U2028, U2034, U2040, U3027, U3028, U3029, U4002, U5001, U6001, U6007]
 ---
@@ -24,15 +24,17 @@ Edition `0.4` (a preview) adds four things for these cases:
 
 A function that holds a `for ever` may never return, so it must say so in its header with the clause `diverges`. Every reader, and every caller, then sees that a call may run forever.
 
+The samples on this page that bind names or declare tests are of edition `0.5`, marked `-- edition 0.5`: it writes `const` and `var` where editions `0.1` to `0.4` write `let` and `let edit`, and `test` where editions `0.1` and `0.2` write `example`, with the same rules ([`let edit`](../control-flow/let-edit.md), [`test`](../examples/test.md)).
+
 ```una
--- edition 0.4
+-- edition 0.5
 module heartbeat
 
 pub main() -> Unit
   uses @console: Console[print]
   diverges
 =
-  let edit beats = 0
+  var beats = 0
   for ever
     stop when beats == 3
     @console.print("beat {beats}")
@@ -74,14 +76,14 @@ clause     = ... | "diverges" NEWLINE ;      (* after "fails" *)
 - **`on stop`** may follow only a `for ever`.
 - **`diverges`** is a clause of a function header, after `fails`. It is never inferred: a function that may run forever says it.
 
-The bindings that a loop updates (the `let edit` names declared before it) keep the values they have at the point where the loop or the iteration ends. After `stop`, those are the loop's final values; after `skip`, the next iteration starts with them.
+The bindings that a loop updates (the `var` names declared before it, `let edit` before edition `0.5`) keep the values they have at the point where the loop or the iteration ends. After `stop`, those are the loop's final values; after `skip`, the next iteration starts with them.
 
 ## Examples
 
 **`stop` and `skip` in a loop over a list.** The total of the orders, leaving out the canceled ones, until it passes `limit`:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module orders
 
 pub kind Order
@@ -90,7 +92,7 @@ pub kind Order
 
 pub total(orders: List[Order], limit: Int) -> Int
 =
-  let edit total = 0
+  var total = 0
   for order in orders
     if order.cancelled
       skip
@@ -101,10 +103,10 @@ pub total(orders: List[Order], limit: Int) -> Int
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let first = Order(amount: 10, cancelled: false)
-  let second = Order(amount: 99, cancelled: true)
-  let third = Order(amount: 30, cancelled: false)
-  let fourth = Order(amount: 5, cancelled: false)
+  const first = Order(amount: 10, cancelled: false)
+  const second = Order(amount: 99, cancelled: true)
+  const third = Order(amount: 30, cancelled: false)
+  const fourth = Order(amount: 5, cancelled: false)
   @console.print("total {total(orders: [first, second, third, fourth], limit: 35)}")
 ```
 
@@ -113,14 +115,14 @@ Both engines print `total 40`: 10 is added, the canceled 99 is skipped, 30 is ad
 **`for until` with a measure.** How many times a number can be halved before it reaches 1:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module halving
 
 pub halvings(n: Int) -> Int
   requires n >= 1
 =
-  let edit value = n
-  let edit steps = 0
+  var value = n
+  var steps = 0
   for until value <= 1 decreases value
     value = value / 2
     steps = steps + 1
@@ -138,14 +140,14 @@ Both engines print `halvings of 100: 6` and `halvings of 1: 0`. For `halvings(1)
 **A worker stopped by the host.** A `for ever` with no `stop` runs until the host asks it to end:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module worker
 
 pub main() -> Unit
   uses @console: Console[print]
   diverges
 =
-  let edit jobs = 0
+  var jobs = 0
   for ever
     @console.print("job {jobs}")
     jobs = jobs + 1
@@ -167,7 +169,7 @@ and end with exit code 0. Without the flag, this program runs until it gets SIGI
 **A test of a loop that never ends by itself.** A test (`una test`) may end with the line `stop after N`: each `for ever` of its run stops at the start of iteration `N + 1`. Time in a test is virtual, so `elapse` moves the clock at once and the test does not wait:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module poller
 
 import std.testing (elapse)
@@ -187,9 +189,9 @@ pub poll(key: Text) -> Int
   uses @store: Store[get]
   diverges
 =
-  let edit reads = 0
+  var reads = 0
   for ever
-    let value = @store.get(key)
+    const value = @store.get(key)
     reads = reads + 1
   reads
 
@@ -222,19 +224,19 @@ A request is sticky: once one has arrived, it stays for the rest of the run.
 **Grace and the hard stop.** The cleanup is given a limited time. `--stop-grace <seconds>` (1 to 86,400, 10 when not given) is how long the run may go on after the first request. At the end of that time, or at a second request, whichever comes first, the **hard stop** cancels the run at its next call or loop iteration, `on stop` blocks included. The run then ends with U6007 and exit code 1. This `on stop` takes far longer than one second:
 
 ```una
--- edition 0.4
+-- edition 0.5
 module slow_cleanup
 
 pub main() -> Unit
   uses @console: Console[print]
   diverges
 =
-  let edit rounds = 0
+  var rounds = 0
   for ever
     rounds = rounds + 1
   on stop
     @console.print("cleaning up")
-    let edit left = 0
+    var left = 0
     for i in 0..<2_000_000_000
       left = left + 1
     @console.print("cleaned up")
@@ -274,7 +276,7 @@ The message is "`for ever` may run forever here: its function does not say `dive
 **A `diverges` function is not a value.** It can only be called by name, never stored or passed, since a call through a value would hide that it may run forever:
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U3028
 module values
 
@@ -286,7 +288,7 @@ pub spin() -> Unit
 
 pub held() -> Int
 =
-  let f = spin
+  const f = spin
   1
 ```
 
@@ -295,7 +297,7 @@ pub held() -> Int
 **`on stop` must not fail.** It runs when the loop has already ended, and maybe in the middle of a stop, so there is nobody left to hand a failure to. Each fallible call in it is handled where it is:
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U3029
 module tidy
 
@@ -312,7 +314,7 @@ pub run() -> Unit
   fails TidyError
   diverges
 =
-  let edit n = 0
+  var n = 0
   for ever
     stop when n == 3
     n = n + 1
@@ -325,13 +327,13 @@ Writing `tidy(n)` with `if error use unit` on the next line handles the failure,
 **`on stop` follows only a `for ever`.** A loop over a list or a range always ends by itself, so the statements after it do the same work:
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U2034
 module tally
 
 pub count(xs: List[Int]) -> Int
 =
-  let edit n = 0
+  var n = 0
   for x in xs
     n = n + 1
   on stop
@@ -344,13 +346,13 @@ pub count(xs: List[Int]) -> Int
 **Code after `stop` or `skip` never runs.** A statement after an unconditional `stop` or `skip` in the same block is refused:
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U2040
 module dead
 
 pub count(xs: List[Int]) -> Int
 =
-  let edit n = 0
+  var n = 0
   for x in xs
     skip
     n = n + 1
@@ -362,14 +364,14 @@ Statements after `stop when c`, or after an `if` that holds the `stop`, are lega
 **`for until` needs a measure that decreases.** Without `decreases` the loop is a syntax error, U0101, "`for until` needs a `decreases` measure". A measure that the verifier cannot show to get smaller is U5001:
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U5001
 module countdown
 
 pub count_down(n: Int) -> Int
   requires n >= 0
 =
-  let edit value = n
+  var value = n
   for until value <= 0 decreases value
     value = value + 1
   value
@@ -380,13 +382,13 @@ The message is "the measure `value` may not decrease in this iteration". A path 
 **Whether a loop stops must not reveal a secret.** If `stop when c` depends on a `secret` value, the number of iterations, and so everything printed after the loop, would show it:
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U4002
 module limits
 
 pub count(xs: List[Int], limit: secret Int) -> Int
 =
-  let edit n = 0
+  var n = 0
   for x in xs
     stop when x > limit
     n = n + 1
@@ -398,14 +400,14 @@ A `skip` under a branch on a labeled value is legal: the rest of the body is the
 **`for ever within d`.** Each iteration gets the deadline `d` after its start, an `Int of Millisecond` from `std.time`. An `Http` operation still waiting when it passes fails with `HttpError.TimedOut`, the iteration runs on to its end, and the next iteration gets a new deadline. A plain number is U2028, "the deadline of `for ever within` is an `Int of Millisecond` from `std.time`, found `Int`":
 
 ```una
--- edition 0.4
+-- edition 0.5
 -- fails with U2028
 module paced
 
 pub run() -> Unit
   diverges
 =
-  let edit n = 0
+  var n = 0
   for ever within 100
     stop when n == 2
     n = n + 1

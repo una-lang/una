@@ -1,6 +1,7 @@
 //! The guides (`docs/guide/`, #178): every `una` block of `una-for-agents.md` and of
 //! `syntax-reference.md` is a whole module, checked as the only module of a package of edition
-//! `0.2`, or of `0.1` when a leading `-- edition 0.1` line says so. It checks clean at tier 1 in
+//! `0.5`, the newest edition these two guides teach (#2654), or of the edition a leading
+//! `-- edition X` line names (`una-compact.md` too); the other guides default to edition `0.2`. It checks clean at tier 1 in
 //! canonical form (`una fmt --check`), or yields only the code of its leading
 //! `-- fails with U####` line. Blocks introduced by file paths form a package; a package of a
 //! guide a reader follows file by file (`READER_GUIDES`) shows its manifest and its lock, which
@@ -294,10 +295,32 @@ fn check(target: &Path) -> (Output, Vec<String>) {
     (output, codes)
 }
 
+/// The guides written in the newest edition (#2654): a block of theirs with no `-- edition`
+/// line is of edition `0.5`, as a package of theirs that names no manifest.
+const NEWEST_GUIDES: [&str; 3] = [
+    "docs/guide/una-for-agents.md",
+    "docs/guide/syntax-reference.md",
+    "docs/guide/una-compact.md",
+];
+
+/// The edition of a block with no `-- edition` line on the page at `path`.
+fn default_edition(path: &str) -> &'static str {
+    if NEWEST_GUIDES.contains(&path) {
+        "0.5"
+    } else {
+        "0.2"
+    }
+}
+
 /// The leading `--` lines of a `una` block: the code it fails with, and its edition.
 fn directives(body: &str) -> (Option<&str>, &str) {
+    directives_on(body, "0.2")
+}
+
+/// [`directives`], with `default` as the edition of a block that names none.
+fn directives_on<'a>(body: &'a str, default: &'a str) -> (Option<&'a str>, &'a str) {
     let mut fails = None;
-    let mut edition = "0.2";
+    let mut edition = default;
     for line in body.lines().take_while(|line| line.starts_with("--")) {
         if let Some(code) = line.strip_prefix("-- fails with ") {
             fails = Some(code.trim());
@@ -522,7 +545,7 @@ fn check_guide(path: &str, scratch_base: usize) -> [usize; 4] {
         );
         match block.kind() {
             "una" => {
-                let (fails, edition) = directives(&block.body);
+                let (fails, edition) = directives_on(&block.body, default_edition(path));
                 let dir = scratch(scratch_base + at);
                 let file = dir.join(module_file(&block.body));
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -575,7 +598,7 @@ fn check_guide(path: &str, scratch_base: usize) -> [usize; 4] {
         if READER_GUIDES.contains(&path) {
             shows_manifest_and_lock(&dir, files, path, at);
         } else {
-            complete(&dir, "0.2");
+            complete(&dir, default_edition(path));
         }
         let (output, found) = check(&dir);
         // A package may show a failure, named by a leading `-- fails with` line of one of its
@@ -2706,10 +2729,11 @@ fn every_example_of_the_release_notes_is_checked() {
 
 /// The `una` blocks of edition `0.5` of a page (ADR 0137, #1630): each block's 1-based line, its
 /// body, and the code of its leading `-- fails with` line. A block is of edition `0.5` when its
-/// leading `--` lines say `-- edition 0.5`, or when it is a file of a package (a block after a
-/// file path, as `blocks` groups them) whose `ita.una` names edition `0.5`. Fences may be
-/// indented, as in a numbered rule of the specification.
-fn edition_0_5_blocks(text: &str) -> Vec<(usize, String, Option<String>)> {
+/// leading `--` lines say `-- edition 0.5`, or name no edition on a page whose `default` is
+/// `0.5`, or when it is a file of a package (a block after a file path, as `blocks` groups them)
+/// whose `ita.una` names edition `0.5`; a file of a package whose `ita.una` names another
+/// edition is not. Fences may be indented, as in a numbered rule of the specification.
+fn edition_0_5_blocks(text: &str, default: &str) -> Vec<(usize, String, Option<String>)> {
     let mut editions: BTreeMap<usize, String> = BTreeMap::new();
     let grouped = blocks(text);
     for block in &grouped {
@@ -2745,11 +2769,11 @@ fn edition_0_5_blocks(text: &str) -> Vec<(usize, String, Option<String>)> {
         if lang.split_whitespace().next() != Some("una") {
             continue;
         }
-        let (fails, edition) = directives(&body);
+        let (fails, edition) = directives_on(&body, default);
         let package = packaged
             .get(&(start + 1))
             .and_then(|package| editions.get(package));
-        if edition == "0.5" || package.is_some_and(|edition| edition == "0.5") {
+        if package.map_or(edition == "0.5", |edition| edition == "0.5") {
             out.push((start + 1, body.clone(), fails.map(str::to_owned)));
         }
     }
@@ -2804,7 +2828,7 @@ fn every_block_of_edition_0_5_in_the_documents_uses_its_binding_words() {
         let failing_to = text
             .find("## Fixed example")
             .map(|at| text[..at].lines().count());
-        for (line, body, fails) in edition_0_5_blocks(&text) {
+        for (line, body, fails) in edition_0_5_blocks(&text, default_edition(&relative)) {
             checked += 1;
             let in_failing = shows_u7007
                 && failing_from.is_some_and(|from| line > from)
