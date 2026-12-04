@@ -1106,7 +1106,11 @@ mod tests {
         let offset = |at: &serde_json::Value| {
             let line = usize::try_from(at["line"].as_u64().unwrap()).unwrap();
             let col = usize::try_from(at["col"].as_u64().unwrap()).unwrap();
-            let start: usize = text.split_inclusive('\n').take(line - 1).map(str::len).sum();
+            let start: usize = text
+                .split_inclusive('\n')
+                .take(line - 1)
+                .map(str::len)
+                .sum();
             start + col - 1
         };
         let mut out = text.to_owned();
