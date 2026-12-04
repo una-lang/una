@@ -52,9 +52,9 @@ Rule 2's statement that no line width applies is superseded by ADR 0125. The can
 
 The amendment of 2026-10-23 is narrowed by ADR 0125's amendment of 2026-10-25. Rule 2 as accepted, with no line width, remains the canonical form of editions 0.1 to 0.3, so their canonical files do not change. Soft wrapping is the canonical form of edition 0.4 only, with the measured line, the outermost-first choice of separators, the indentation by nesting depth and the comment rule that ADR 0125's amendment defines.
 
-## Amendment (2026-12-04, Proposed): a comment does not exempt a constructor from declaration order
+## Amendment (2026-12-04, Accepted): a comment does not exempt a constructor from declaration order
 
-- Status: Proposed, for the Owner's acceptance (una#2658). The accepted text of this record above this amendment, and its amendments of 2026-10-23 and 2026-10-25, are unchanged; once this amendment is accepted, where they differ, it governs.
+- Status: Accepted by the Owner on 2026-12-04 (una#2658), with every recommended default: items 1 to 8 as written, the kinds from outside the package (item 4) included. Pattern bindings and import names are deferred to later amendments (una#2663, una#2664). The accepted text of this record above this amendment, and its amendments of 2026-10-23 and 2026-10-25, are unchanged; where they differ, this amendment governs.
 - Issue: #2658. Related: #2645 and PR #2646 (a constructor's arguments are evaluated in declaration order), ADR 0081 rule 1, ADR 0011, ADR 0121, ADR 0125 and its amendment of 2026-10-25, ADR 0140, `ops/coordination/releases/R0.5.5-OWNER-DECISIONS.md` items 5 and 6.
 
 ### Why
@@ -82,7 +82,7 @@ const p = Point(y: 2,
   x: 1) -- trailing
 ```
 
-is formatted, by `una fmt` and by the U7001 edit that `una fix` applies, into `Point(` / `, y: 2` / `x: 1` / `) -- trailing`, a syntax error (U0101), with exit code 0. That defect needs its own card; item 3 below defines the output it must give.
+is formatted, by `una fmt` and by the U7001 edit that `una fix` applies, into `Point(` / `, y: 2` / `x: 1` / `) -- trailing`, a syntax error (U0101), with exit code 0. That defect is una#2661; item 3 below defines the output it must give.
 
 ### Decision
 
@@ -159,26 +159,26 @@ is formatted, by `una fmt` and by the U7001 edit that `una fix` applies, into `P
 
 8. **ADR 0011 is reinforced.** In editions 0.3 to 0.5, every constructor that checks spells its arguments in one order, so two agents that write the same constructor converge on the same argument order, comments or not, which is ADR 0011's goal of identical bytes. Line breaks on a line with comments stay the author's, as rule 2 keeps them; this amendment does not change that.
 
-### Questions for acceptance
+### Decided and deferred
 
-Each question has the recommended default, which is the strict one. The decision above is written with every default.
+The Owner accepted the recommended default of each question on 2026-12-04:
 
-1. **Comments (items 1 to 3).** Remove the comment exemption in editions 0.3 to 0.5, with the ownership rule of item 2 and the placement of item 3. **Recommended: accept.**
-2. **Kinds from outside the package (item 4).** Order the constructors of the prelude, the standard modules and the dependencies too. Without it, `Header(value: "v", name: "n")` stays canonical, which the Owner's decision forbids for `Point`. **Recommended: accept.**
-3. **Unresolved names and bad labels (item 5).** Keep the fail-safe; the program is rejected anyway. **Recommended: keep.**
-4. **Editions (item 7).** 0.3, 0.4 and 0.5; 0.1 and 0.2 unchanged until ADR 0140 removes them. **Recommended: accept.**
-5. **Patterns, not decided by this amendment.** The binds of a pattern are not ordered: `is Dot(y, x) -> x + y` is canonical in edition 0.5 with `Dot(x: Int, y: Int)`. A pattern evaluates nothing and binds each field by name, but two spellings of one pattern are against ADR 0011. **Recommended (strict):** a later amendment orders a pattern's binds by declaration in editions 0.3 to 0.5, with the comment rules of items 2 and 3; its own card.
-6. **Import names, not decided by this amendment.** Rule 7 sorts the names of an import "unless a comment sits inside the import". The names carry no order of meaning, but the exemption gives two spellings of one import. **Recommended (strict):** the same treatment by a later amendment, a comment belonging to a name as item 2 defines it for an argument; its own card.
+1. **Comments (items 1 to 3).** The comment exemption is removed in editions 0.3 to 0.5, with the ownership rule of item 2 and the placement of item 3.
+2. **Kinds from outside the package (item 4).** Part of the rule: the constructors of the prelude, the standard modules and the dependencies are ordered too, in editions 0.3 to 0.5, so `Header(value: "v", name: "n")` is U7001 there.
+3. **Unresolved names and bad labels (item 5).** Kept as a fail-safe of the formatter; each such program is rejected by its own diagnostic.
+4. **Editions (item 7).** Editions 0.3, 0.4 and 0.5; editions 0.1 and 0.2 unchanged until ADR 0140 removes them from `main`.
+5. **Pattern bindings: deferred to una#2663.** The bindings of a pattern are not ordered by this amendment: `is Dot(y, x) -> x + y` stays canonical with `Dot(x: Int, y: Int)` until a later amendment, on that card, orders them by declaration in editions 0.3 to 0.5 with the comment rules of items 2 and 3.
+6. **Import names: deferred to una#2664.** Rule 7's exemption for an import with a comment inside stays until a later amendment, on that card, sorts the names whatever comments the import holds, a comment belonging to a name as item 2 defines it for an argument.
 
 ### Cost
 
 Finding the owner of each comment reads the token before or after it, located by a binary search over the tokens: O(log t) per comment, O(c log t) for a file of `t` tokens and `c` comments. Sorting the `k` arguments of a constructor is O(k log k), as before. Printing one argument per line reads each token and comment once: linear in the constructor's length. The field order of a kind from outside the package is one lookup in the table that name resolution already builds, O(log m) for `m` kinds. The formatter stays linear in the file, apart from the sorts.
 
-### Implementation plan (after acceptance; nothing is implemented by this amendment)
+### Implementation plan (on una#2658, after the formatter defect una#2661)
 
-1. **Defect first (its own bug card).** The formatter must never print a syntax error: in editions 0.4 and 0.5, a constructor with arguments on several source lines and a comment only at the end of its logical line gives the output of item 3. Regression cases at once: the example of the Why section in `una fmt`, in the U7001 edit and in `una fix`, edition 0.4 and 0.5.
+1. **Defect first (una#2661).** The formatter must never print a syntax error: in editions 0.4 and 0.5, a constructor with arguments on several source lines and a comment only at the end of its logical line gives the output of item 3. Regression cases at once: the example of the Why section in `una fmt`, in the U7001 edit and in `una fix`, edition 0.4 and 0.5.
 2. **Specification.** `spec/15 §6`: the rule of items 1, 4 and 5, edition-marked as `spec/15 §2` is, with the sentence on comments kept for editions 0.1 and 0.2; `§9`: the ownership and placement of items 2 and 3; `§10`: the message of item 6. `spec/04 §3` rule 4: "The formatter orders them by declaration" gains "in every case from edition 0.3 (`spec/15 §6`)". The guide's page on `una fmt` and the canonical form, with the two examples of item 3.
-3. **Formatter (`crates/una-fmt`).** `rewrite.rs`: `Collector::constructor` no longer calls `line_has_comment` through `region` in editions 0.3 and later (imports keep it until question 6 is decided); a region records, per part, the comments it owns (item 2). `layout.rs`: `code_elements` prints a reordered region of a line with kept breaks by item 3 (in place, or one argument per line), instead of placing tokens by their source line; `emit_part` keeps its recursion for nested regions. The edition comes from the keyword set, as soft wrapping's does.
+3. **Formatter (`crates/una-fmt`).** `rewrite.rs`: `Collector::constructor` no longer calls `line_has_comment` through `region` in editions 0.3 and later (imports keep it until una#2664); a region records, per part, the comments it owns (item 2). `layout.rs`: `code_elements` prints a reordered region of a line with kept breaks by item 3 (in place, or one argument per line), instead of placing tokens by their source line; `emit_part` keeps its recursion for nested regions. The edition comes from the keyword set, as soft wrapping's does.
 4. **Field orders from resolution (item 4).** `Constructors` gains the kinds of the prelude and standard modules of the file's edition, read from the same sources `una-check` embeds, and those of the dependencies' modules, from the package graph that `una check` loads. `una fmt`, `una check`, `una fix` and `una-lsp` build it the same way; when a dependency cannot be loaded, `una check` already stops with its error, and `una fmt` leaves that dependency's constructors as written.
 5. **U7001 (`crates/una-fmt/src/diff.rs`, `una-diag`).** The message of item 6 when a changed region holds a reordered constructor; the `explain` text of U7001 gains the constructor case.
 6. **`una fix`.** No new repair: it applies the U7001 edit. Tests that the repaired file checks and that a second `una fix` changes nothing.
