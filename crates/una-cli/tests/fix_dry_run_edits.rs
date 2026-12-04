@@ -355,8 +355,34 @@ fn a_package_whose_only_diagnostic_is_u7001_has_its_format_edit_listed() {
     assert!(after.status.success(), "{after:?}");
 }
 
+/// A module with `\r\n` line ends (`core.autocrlf` on Windows): `una fix` writes it whole with
+/// `\n` line ends, so its one edit replaces the whole file with exactly those bytes, both when
+/// the rounds change it and when only its line ends change (#2625).
+#[test]
+fn a_file_with_crlf_line_ends_gets_one_edit_of_the_bytes_una_fix_writes() {
+    let crlf = |text: &str| text.replace('\n', "\r\n");
+    let root = package("crlf_edits", &[("receipt.una", &crlf(HABITS))]);
+    let document = reproduces(&root, "0").unwrap();
+    assert_eq!(document["rounds"], 2);
+    let found = edits(&document);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "1:1");
+    assert!(!found[0].1.contains('\r'), "{found:?}");
+
+    let clean = "module clean\n\npub double(x: Int) -> Int = x + x\n";
+    let root = package("crlf_only", &[("clean.una", &crlf(clean))]);
+    let document = reproduces(&root, "0").unwrap();
+    assert_eq!(document["applied"], serde_json::json!([]));
+    assert_eq!(edits(&document), [("1:1".to_owned(), clean.to_owned())]);
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/clean.una")).unwrap(),
+        clean
+    );
+}
+
 /// The repository's conformance packages, of edition 0.4 then moved to edition 0.5 as a
-/// package moves (`spec/13 §7`), and its examples as they are.
+/// package moves (`spec/13 §7`), and its examples as they are; the property test gives every
+/// fourth of them `\r\n` line ends.
 fn corpus() -> Vec<(PathBuf, bool)> {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut found = Vec::new();
@@ -401,6 +427,23 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// Rewrites every module under `dir` (each `.una` file but `ita.una`) with `\r\n` line ends.
+fn to_crlf(dir: &Path) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            to_crlf(&path);
+        } else if path.extension().is_some_and(|e| e == "una")
+            && path.file_name().is_some_and(|n| n != "ita.una")
+        {
+            let text = std::fs::read(&path).unwrap();
+            if let Ok(text) = String::from_utf8(text) {
+                std::fs::write(&path, text.replace("\r\n", "\n").replace('\n', "\r\n")).unwrap();
+            }
+        }
+    }
+}
+
 #[test]
 fn edits_reproduce_una_fix_over_the_repository_s_packages() {
     let corpus = corpus();
@@ -429,6 +472,10 @@ fn edits_reproduce_una_fix_over_the_repository_s_packages() {
                             )
                             .unwrap();
                             una_in(&copy, &["ita", "lock", "."]);
+                        }
+                        // Every fourth package with `\r\n` line ends in its modules.
+                        if index.is_multiple_of(4) {
+                            to_crlf(&copy);
                         }
                         match reproduces(&copy, "0") {
                             Ok(document) => {

@@ -375,27 +375,35 @@ fn myers(a: &[&str], b: &[&str], max: usize) -> Option<Vec<(Range<usize>, Range<
     Some(hunks)
 }
 
-/// The position of byte `offset` of `text`: its 1-based line and its 1-based column, counted in
-/// Unicode scalar values (`spec/13 §1`).
-pub(crate) fn position(text: &str, offset: usize) -> Position {
-    let before = text.get(..offset).unwrap_or(text);
-    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
-    let line = before.matches('\n').count() + 1;
-    let col = before
-        .get(line_start..)
-        .map_or(0, |rest| rest.chars().count())
-        + 1;
-    Position {
-        line: u32::try_from(line).unwrap_or(u32::MAX),
-        col: u32::try_from(col).unwrap_or(u32::MAX),
+/// The positions of the byte `offsets` of `text`, which never decrease: each a 1-based line and
+/// a 1-based column, counted in Unicode scalar values (`spec/13 §1`). One pass over `text`,
+/// O(n + e) for a text of n bytes and e offsets.
+pub(crate) fn positions(text: &str, offsets: &[usize]) -> Vec<Position> {
+    let mut found = Vec::with_capacity(offsets.len());
+    let (mut line, mut col) = (1usize, 1usize);
+    let mut chars = text.char_indices().peekable();
+    for &offset in offsets {
+        while let Some((_, c)) = chars.next_if(|&(at, _)| at < offset) {
+            if c == '\n' {
+                line += 1;
+                col = 1;
+            } else {
+                col += 1;
+            }
+        }
+        found.push(Position {
+            line: u32::try_from(line).unwrap_or(u32::MAX),
+            col: u32::try_from(col).unwrap_or(u32::MAX),
+        });
     }
+    found
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-    use super::{Composed, OriginalEdit, apply, line_diff, myers, position};
+    use super::{Composed, OriginalEdit, apply, line_diff, myers, positions};
 
     /// Applies `edits` (byte ranges of `text`, with replacements) to `text`, from the end.
     fn step(text: &str, edits: &[(std::ops::Range<usize>, &str)]) -> String {
@@ -457,7 +465,7 @@ mod tests {
         let at = after_one.find("let").unwrap();
         let edits = composed(original, &[&[(0..12, round_one)], &[(at..at + 3, "const")]]);
         assert_eq!(edits.last().unwrap(), &edit(12..15, "const"));
-        assert_eq!(position(original, 12).line, 2);
+        assert_eq!(positions(original, &[12])[0].line, 2);
     }
 
     #[test]
@@ -492,15 +500,10 @@ mod tests {
     #[test]
     fn positions_count_unicode_scalar_values() {
         let text = "é\nab€c\n";
-        assert_eq!((position(text, 0).line, position(text, 0).col), (1, 1));
-        let at = text.find('c').unwrap();
-        assert_eq!((position(text, at).line, position(text, at).col), (2, 4));
-        assert_eq!(
-            (
-                position(text, text.len()).line,
-                position(text, text.len()).col
-            ),
-            (3, 1)
-        );
+        let at: Vec<(u32, u32)> = positions(text, &[0, text.find('c').unwrap(), text.len()])
+            .into_iter()
+            .map(|p| (p.line, p.col))
+            .collect();
+        assert_eq!(at, [(1, 1), (2, 4), (3, 1)]);
     }
 }

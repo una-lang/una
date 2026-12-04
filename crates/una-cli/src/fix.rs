@@ -529,8 +529,11 @@ fn print_stopped(stopped: Stopped, stdout: &mut dyn Write) -> io::Result<()> {
 }
 
 /// The edits of every changed module against its original text, by file and then in text
-/// order (#2625): applied to the original text in one pass, from the last to the first, those
-/// of a file give exactly the text `una fix` writes, or would write with `--dry-run`.
+/// order (#2625): applied to the file as read in one pass, from the last to the first, those
+/// of a file give exactly the bytes `una fix` writes, or would write with `--dry-run`. A file
+/// whose bytes differ from its decoded text, by its `\r\n` line ends (ADR 0015 D2), is written
+/// whole with `\n` line ends, so its one edit replaces all of it. O(n + e) per file of n bytes
+/// and e edits, past the composition.
 fn original_edits(
     original: &BTreeMap<String, String>,
     modules: &BTreeMap<String, Module>,
@@ -541,15 +544,34 @@ fn original_edits(
         let Some(text) = original.get(name) else {
             continue;
         };
-        if module.invalid || *text == module.text {
+        if module.invalid || *text == module.text && !module.crlf {
             continue;
         }
-        let composition = composed.get(name).cloned().unwrap_or_default();
-        for edit in composition.edits(text, &module.text) {
+        let found = if module.crlf {
+            vec![fix_edits::OriginalEdit {
+                range: 0..text.len(),
+                replacement: module.text.clone(),
+            }]
+        } else {
+            composed
+                .get(name)
+                .cloned()
+                .unwrap_or_default()
+                .edits(text, &module.text)
+        };
+        let offsets: Vec<usize> = found
+            .iter()
+            .flat_map(|edit| [edit.range.start, edit.range.end])
+            .collect();
+        let at = fix_edits::positions(text, &offsets);
+        for (edit, ends) in found.into_iter().zip(at.chunks(2)) {
+            let (Some(&start), Some(&end)) = (ends.first(), ends.get(1)) else {
+                continue;
+            };
             edits.push(OriginalEdit {
                 file: name.clone(),
-                start: fix_edits::position(text, edit.range.start),
-                end: fix_edits::position(text, edit.range.end),
+                start,
+                end,
                 replacement: edit.replacement,
             });
         }
