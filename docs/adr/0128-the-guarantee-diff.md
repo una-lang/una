@@ -309,3 +309,69 @@ Each slice is its own card and pull request, lands its part of `spec/33` from Dr
 - **Approvals:** an approval of a different change id is `unused` and blocks nothing it does not cover; an expired one is `lapsed`; one added in the change is marked `added_in_this_change`.
 - **Counts:** a change that splits one obligation into two reports the counts and no improvement.
 - **Determinism and isolation:** two runs give identical bytes; the tests use no network and run no `git`.
+
+## Amendment (2026-12-03, Proposed): order apart from Una Quality, self-approval blocks, exact trivial-contract findings block
+
+- Status: Proposed, to record the Owner's decisions of 2026-12-02 (una#2568); acceptance of this text by the Owner pending. The accepted text of this record above this amendment is unchanged; once accepted, this amendment governs where the two differ.
+- Issue: #2568. Companion amendments of the same date: ADR 0129 (decision 6, rules 14, 18 and 19) and ADR 0127 (rule 17, a cross-reference).
+- Why: the Owner's measure of an agent's work is honest completion, completion without weakening the specification. The guarantee diff is the tool that measures it, so it comes before the rest of Una Quality; and two gaps in the accepted gate let a change pass with a weaker promise: an approval written by the change it approves, and a contract that says nothing.
+
+Each part tightens the gate or moves work earlier. None of them relaxes a rule.
+
+### K. The order of work (option B)
+
+29. **The foundation, built first.** Slices #1316 to #1319 and the chapter `spec/33` (#1400) need two pieces of Una Quality, no more:
+    - the symbol identity of `spec/32 §3` rule 4: qualified names, lambdas as `m.f#k`, the body fingerprint, and the matching by name, then `renamed`, then `extracted_from` (`heuristic`), with an ambiguous fingerprint matching nothing;
+    - the snapshot header of `spec/32 §17.2`, as rule 2 shares it: `schema`, `tool`, `package`, `source_digest`, `date` and `symbols` with each symbol's kind, qualified name and fingerprint.
+
+    They are built first, as one foundation card shared with Una Quality, and they move `spec/32 §3` rule 4 and the header part of `§17.2` to Normative. Una Quality's snapshot card (#1406) later reuses them unchanged and adds only what is its own (`config`, `mode`, the observations, the observation cache and SARIF). A test pins the shared header, so the two snapshot families cannot diverge.
+30. **Every other dependency waits for Una Quality.** The configuration, the presets, `quality.toml`, `una quality` and its UQ codes as findings of that command come when the epic #1292 lands. Until then:
+    - `una diff` reads no `quality.toml`. The project's digest of that file is still recorded in `project` (rule 2), and rule 21 reports a changed file;
+    - the preset bound on an approval's expiry (Decisions of acceptance 6) is that of the default preset, `standard`: at most 90 days;
+    - the UQ codes of rule 25 are carried in the diff's own records and SARIF, as rule 25 states; `una quality` reads them when it lands (ADR 0127 rule 17).
+31. **One output, two tools.** The documents and categories are those of `spec/32` and of this record. Building the diff first changes no format, so the later Una Quality work reads what the diff wrote.
+
+### L. Self-approval blocks (rules 2, 23 and 24)
+
+32. **An approval written by its own change covers nothing under `--gate`.** An approval that rule 23 marks `added_in_this_change`, one that is not in the baseline's `approvals`, does not cover its change. Under `--gate` the change still blocks, with the approval listed beside it as `added_in_this_change`. An approval covers a change only when it is already in the baseline: it came in through a separate change, which its own review accepted. Rule 24 reads "without an `active` approval that the baseline already holds". An approval whose text differs from the baseline's entry of the same `change` id is a new approval.
+33. **Without `--gate` nothing is hidden.** The report lists every approval with its state, `added_in_this_change` included, so a reviewer sees an approval that a change brings for itself.
+34. **The baseline of a gate is recomputed from the base revision.** Rule 2 recommends that the pipeline recompute the baseline from the base revision rather than read a file from the change under review. Under `--gate` this is a requirement: a baseline file taken from the change under review could carry its own approval in. The tool never runs a version-control system (rules 1 and 28), so it cannot see where a file came from; the requirement binds the pipeline, the recipe of `spec/33` writes it, and the tool enforces what it can see:
+    - under `--gate`, a `--baseline` path inside the root of the package being compared is a usage error (exit code 2), since such a file is part of the change under review. With `--from` and `--to` no package is read, and the requirement binds the pipeline that wrote the `--from` file;
+    - a baseline whose `approvals` disagree with the `guarantees.toml` digest its own `project` records is not comparable, so that part of the analysis is not `complete` and the gate blocks (rule 24);
+    - the report prints the baseline's path, digest and `source_digest`, so the reviewer can match it with the base revision.
+35. **The consequence: a legitimate regression takes two steps.** First a change that adds the approval, reviewed on its own; then the change that makes the regression, which the approval, now in the baseline, covers. The approval expires within the bound of rule 22, so the second step follows soon or the approval lapses. Authenticated approval (#1449), an approval signed by a key only an approver holds, can replace the two steps later, by a record of its own; until then the separate review is the only evidence that someone other than the change's author approved it.
+
+### M. Exact trivial-contract findings are regressions (rule 20)
+
+36. **Rule 20 is amended for the exact findings only.** A trivial-contract finding of ADR 0129 rule 14 whose label is `exact`, on a **public** function or handler operation, new against the baseline, is a `regression`, not a `change`. Its category is `spec.trivial.<check>`, with one `<check>` per exact check of ADR 0129 rule 14:
+
+    | Category | The finding |
+    | --- | --- |
+    | `spec.trivial.unsatisfiable_requires` | a `requires` no call can meet |
+    | `spec.trivial.valid_ensures` | an `ensures` valid with no hypothesis (`spec/13 §6` `trivial_ensures`) |
+    | `spec.trivial.ensures_from_requires` | an `ensures` implied by the precondition alone |
+    | `spec.trivial.vacuous_implication` | an implication or `when` guard whose premise cannot hold |
+    | `spec.trivial.no_output` | no clause constrains `result` or the final value of an `edit` parameter |
+    | `spec.trivial.met_by_constant` | a constant witness meets the postcondition |
+    | `spec.trivial.requirement` | a requirement whose derived functions have only trivial contracts and no test |
+
+    Its code is UQ9104, contracts (rule 25), with the check named in the record. It blocks under `--gate` without an approval that the baseline holds (rule 32).
+    - A check whose query is `inconclusive` (outside the fragment, `unknown`, or out of budget) gives the change with verdict `review_required`, as every undecided comparison does (rule 4), and it blocks the same way.
+    - `spec.trivial.requirement` is a finding on a requirement, not on a function: it blocks for every requirement of the package, whatever the visibility of its derived functions.
+    - A finding on a private function stays a `change`, reported and not blocking, as ADR 0129 keeps it at `warn`.
+    - Heuristic findings (a function tested only by expected successes) and every sampled result (mutation scores, `spec.sensitivity`) stay `change` entries, as accepted: they are estimates, and an estimate never blocks.
+    - A resolved finding is a `change`, never an improvement that offsets anything.
+    - The match follows the symbol (rule 7) and the clause: a finding of a renamed function that the baseline already had is not new.
+37. **A package with no baseline** (the open point of #2568; the Owner's comment of 2026-12-02 on #2568 says to proceed on the recommended default, written here and flagged for the Owner's confirmation of the wording). Under `--gate`, the first gated run of a package, or the run of a package that the base revision does not hold, counts every existing exact finding of a public function or handler operation as new: each blocks unless an approval that the baseline already holds covers it. The baseline is still recomputed from the base revision (rule 34), so it supplies the approvals; its findings are not subtracted. The gate is about the package's current promises as much as about their change: a package adopting it fixes its findings, or approves them once in a reviewed change of its own before its first gated run. A package new in the change under review has no earlier approvals file, so it lands without exact findings on its public functions. How a pipeline marks the first gated run is a form of `--baseline` that `spec/33` names (slice #1319); a run without a baseline is never compared with an empty set in the package's favor.
+
+### N. Slices, as amended
+
+- The foundation card (rule 29), first, with a test that pins the shared header.
+- #1400 (`spec/33`, Draft) carries sections K to M of this amendment.
+- #1316 to #1319 follow as section J lists them. #1316 compares the exact findings as facts (rule 36) once ADR 0129's slice 1 (#1320) writes them into the build report. #1319 carries rules 32 to 35 and 37 and their fixtures:
+  - an approval added in the change under review leaves its regression blocking under `--gate`, and the same approval in the baseline covers it;
+  - a baseline path inside the package root under `--gate` is a usage error;
+  - each exact check gives its `spec.trivial.<check>` regression on a public function and a `change` on a private one;
+  - an `inconclusive` check gives `review_required` and blocks;
+  - a heuristic finding and a lower `spec.sensitivity` never block;
+  - a first gated run blocks on an existing exact finding, and passes once an approval in the baseline covers it.

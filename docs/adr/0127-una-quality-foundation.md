@@ -342,3 +342,14 @@ Section L. Each phase is its own card; each pull request lands the spec sections
 - A rename keeps a function's history; an ambiguous fingerprint matches nothing.
 - The anti-gaming fixture of section K blocks.
 - No value with a status other than `complete` is ever counted as passing.
+
+## Amendment (2026-12-03, Proposed): cross-reference to the amendments of ADRs 0128 and 0129
+
+- Status: Proposed, to record the Owner's decisions of 2026-12-02 (una#2568); acceptance of this text by the Owner pending. The accepted text of this record above this amendment is unchanged; once accepted, this amendment governs where the two differ.
+- Issue: #2568. It changes no rule of this record: it points rule 17, rule 18 and phase 1f (rule 34) to the amendments of the same date of ADR 0128 (sections K to N) and ADR 0129 (sections I to K).
+
+36. **Rule 17, read with the amendments.**
+    - **Order.** The guarantee diff no longer waits for this record's phases. The symbol identity of `spec/32 §3` rule 4 and the snapshot header of `spec/32 §17.2` are built first, by a foundation card shared with this record (ADR 0128 rule 29); phase 1f (#1406) reuses them unchanged. "Until #1291 lands" in rule 17 is then moot for the codes it names, which the diff computes before `una quality` exists.
+    - **UQ9104 holds more.** The verdicts the assurance gate reads under UQ9104 include the exact trivial-contract findings of public functions and handler operations, categories `spec.trivial.<check>` (ADR 0128 rule 36, ADR 0129 rule 23). They take no severity below `block`, as rule 21 states for UQ9101 to UQ9109.
+    - **Approvals.** The approvals of rule 28 that cover UQ9101 to UQ9109 cover a change under `--gate` only when the baseline already holds them (ADR 0128 rule 32).
+    - **Trivial-contract facts.** `contract.signals` of `spec/32 §9` reads the facts that `una check --json` and `una report` carry (ADR 0129 rule 21) and computes nothing again.
