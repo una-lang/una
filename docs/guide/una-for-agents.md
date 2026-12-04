@@ -281,7 +281,7 @@ pub check_out(m: Member) -> Member
   Member(name: m.name, holding: m.holding + 1)
 
 --- A caller proves the precondition: here, from the literal.
-pub first_checkout() -> Member = check_out(Member(name: "Ana", holding: 0))
+pub first_checkout() -> Member = check_out(Member(name: "member 1", holding: 0))
 ```
 
 A false contract is refuted, with the path and the values that break it:
@@ -527,11 +527,11 @@ pub allowlisted(address: secret Text, hashes: List[internal Hashed]) -> secret B
 
 --- A stand-in for the key service: one known address, the others another hash.
 handler fake_keys() for Keys
-  op hmac(key_name, data) = if data == "ana@example.com" then fake_hash(1) else fake_hash(2)
+  op hmac(key_name, data) = if data == "user1@example.com" then fake_hash(1) else fake_hash(2)
 
 test "a listed address is found"
   given @keys = fake_keys()
-  do allowlisted("ana@example.com", hashes: [fake_hash(1)])
+  do allowlisted("user1@example.com", hashes: [fake_hash(1)])
   expect result == true
 ```
 
