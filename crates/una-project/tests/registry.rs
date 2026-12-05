@@ -29,7 +29,7 @@ use una_project::tlog::note::parse_note;
 use una_project::tlog::owner::{RULE, Unacceptable};
 use una_project::tlog::release::parse_statement;
 use una_project::tlog::state::Advisory;
-use una_project::tlog::state::{Signers, parse_advisory};
+use una_project::tlog::state::{Signers, parse_advisory, parse_yank};
 use una_project::transport::{Directory, Fallback, Transport};
 use una_project::version::{Line, Version};
 use una_syntax::ita::{Text, parse_manifest};
@@ -487,6 +487,56 @@ fn an_advisory_names_each_version_once_and_its_fix_past_them() {
         parse_advisory(&advisory("0.3.0, 0.3.2", &format!("0.3.1 {D}"))).is_err(),
         "a fix within the affected range"
     );
+}
+
+#[test]
+fn a_yank_or_advisory_names_a_package() {
+    // #2674: the fuzz target registry_yank found a yank whose `name` line was empty, and it read.
+    // A statement about a name that is not a package name (ADR 0122 rules 6 and 44) is refused.
+    let yank = |name: &str| {
+        format!("ita-yank/1\nsource acme\nname {name}\nversion 0.3.0\nprevious none\n")
+    };
+    let advisory = |name: &str| {
+        format!(
+            "ita-advisory/1\nsource acme\nname {name}\nprevious none\nid ITA-1\nline 0.3\naffected 0.3.0\nfixed none\nseverity high\nsummary An overflow\n"
+        )
+    };
+    for good in ["ledger", "acme/ledger", "ab/text_utf8"] {
+        assert_eq!(
+            parse_yank(&yank(good)).map(|y| y.name),
+            Ok(good.to_owned()),
+            "{good}"
+        );
+        assert_eq!(
+            parse_advisory(&advisory(good)).map(|a| a.name),
+            Ok(good.to_owned()),
+            "{good}"
+        );
+    }
+    for bad in [
+        "",
+        "/",
+        "acme/",
+        "/ledger",
+        "Ledger",
+        "acme/ledger/x",
+        "acme//ledger",
+        "a/ledger",
+        "led ger",
+        "ledger_",
+        "le__dger",
+        "9ledger",
+        "acme/le\u{202e}dger",
+    ] {
+        assert!(parse_yank(&yank(bad)).is_err(), "yank of `{bad}`");
+        assert!(
+            parse_advisory(&advisory(bad)).is_err(),
+            "advisory of `{bad}`"
+        );
+    }
+    // The fuzz reproducer itself.
+    let found = "ita-yank/1\nsource q.c[me\nname \nversion 0.3.0\nprevious 2 sha256:3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b\n";
+    assert!(parse_yank(found).is_err());
 }
 
 // --- Audit and watch (rules 36, 36.2, 38, 41; U7014) ----------------------------------------
