@@ -94,6 +94,24 @@ fn expect<'t>(fields: &[(&'t str, &'t str)], at: usize, key: &str) -> Result<&'t
     }
 }
 
+/// `name` when it is a package name, `name` or `owner/name` (ADR 0122 rules 6 and 44), the
+/// rule the manifest applies; a statement about any other name is refused (spec/30 §11 rule 11,
+/// #2674). O(length).
+fn package_name(name: &str) -> Result<String, String> {
+    let parsed = match name.split_once('/') {
+        Some((owner, short)) => una_syntax::ita::PkgName {
+            owner: Some(owner.to_owned()),
+            name: short.to_owned(),
+        },
+        None => una_syntax::ita::PkgName {
+            owner: None,
+            name: name.to_owned(),
+        },
+    };
+    crate::ita::check_package_name(&parsed)?;
+    Ok(name.to_owned())
+}
+
 /// Reads a yank's text.
 pub fn parse_yank(text: &str) -> Result<Yank, String> {
     let f = fields(text, YANK)?;
@@ -101,7 +119,7 @@ pub fn parse_yank(text: &str) -> Result<Yank, String> {
         return Err("a yank has `source`, `name`, `version` and `previous`".to_owned());
     }
     let source = expect(&f, 0, "source")?.to_owned();
-    let name = expect(&f, 1, "name")?.to_owned();
+    let name = package_name(expect(&f, 1, "name")?)?;
     let version = Version::parse_full(expect(&f, 2, "version")?)?;
     let previous = parse_previous(expect(&f, 3, "previous")?)?;
     Ok(Yank {
@@ -119,7 +137,7 @@ pub fn parse_advisory(text: &str) -> Result<Advisory, String> {
         return Err("an advisory has `source`, `name`, `previous`, `id`, `line`, `affected`, `fixed`, `severity` and `summary`".to_owned());
     }
     let source = expect(&f, 0, "source")?.to_owned();
-    let name = expect(&f, 1, "name")?.to_owned();
+    let name = package_name(expect(&f, 1, "name")?)?;
     let previous = parse_previous(expect(&f, 2, "previous")?)?;
     let id = expect(&f, 3, "id")?.to_owned();
     let id_ok = !id.is_empty()
