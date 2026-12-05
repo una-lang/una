@@ -566,10 +566,80 @@ fn the_hard_stop_answers_every_held_right_with_503_and_no_event() {
         seen.push(trace);
         let _ = std::fs::remove_dir_all(&dir);
     }
-    assert_eq!(
-        seen[0], seen[1],
-        "the engines' traces differ at the hard stop"
+    // The interpreter's schedule (`spec/27 §8` rule 2) parks the driver at its second `next`
+    // before the stop arrives, so its trace has that `next`, which the stop interrupts. Native
+    // code under the real clock may see the stop before the driver's next iteration start, and
+    // then the second `next` never happens (`spec/26 §6` rule 4: a `for ever` ends at the first
+    // iteration start after a host stop request). #2678, as #2455 for the drain test.
+    let interpreter = unsequenced(&seen[0]);
+    let native = unsequenced(&seen[1]);
+    let shorter = without_second_root_next(&interpreter);
+    assert!(
+        shorter.len() + 1 == interpreter.len(),
+        "the interpreter's trace has a second `next` at the hard stop: {}",
+        seen[0]
     );
+    assert!(
+        native == interpreter || native == shorter,
+        "the engines' traces differ at the hard stop: {} against {}",
+        seen[0],
+        seen[1]
+    );
+}
+
+#[test]
+fn the_hard_stop_comparison_accepts_both_timings_of_the_second_next() {
+    // #2678: the two traces of the linux-arm64 run on b2a665a39.
+    let next = |seq: u64| serde_json::json!({"args": {}, "capability": "HttpServer", "instance": "host:HttpServer", "op": "next", "outcome": {"kind": "redacted", "level": "internal"}, "seq": seq});
+    let print = |seq: u64| serde_json::json!({"args": {"line": "\"holding\""}, "capability": "Console", "instance": "host:Console", "op": "print", "outcome": {"kind": "ok", "value": "unit"}, "seq": seq, "task": "s1.1"});
+    let stop = |seq: u64| serde_json::json!({"outcome": {"kind": "stop"}, "seq": seq});
+    let close = |seq: u64| serde_json::json!({"args": {}, "capability": "HttpServer", "instance": "host:HttpServer", "op": "close", "outcome": {"kind": "ok", "value": "unit"}, "seq": seq});
+    let interpreter = Value::Array(vec![next(1), print(2), next(3), stop(4), close(5)]);
+    let native = Value::Array(vec![next(1), print(2), stop(3), close(4)]);
+    let full = unsequenced(&interpreter);
+    let shorter = without_second_root_next(&full);
+    assert_eq!(unsequenced(&native), shorter);
+    assert_eq!(shorter.len() + 1, full.len());
+    // A trace that lost anything else, the task's `print` or the `close`, is not accepted.
+    let no_print = Value::Array(vec![next(1), next(2), stop(3), close(4)]);
+    let no_close = Value::Array(vec![next(1), print(2), stop(3)]);
+    for wrong in [no_print, no_close] {
+        let wrong = unsequenced(&wrong);
+        assert!(wrong != full && wrong != shorter);
+    }
+}
+
+/// The events of `trace` without their `seq`, which counts the events and so shifts when one is
+/// missing.
+fn unsequenced(trace: &Value) -> Vec<Value> {
+    trace
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| {
+            let mut event = event.clone();
+            if let Some(fields) = event.as_object_mut() {
+                fields.remove("seq");
+            }
+            event
+        })
+        .collect()
+}
+
+/// `events` without the root task's second `next`, if it has one.
+fn without_second_root_next(events: &[Value]) -> Vec<Value> {
+    let second = events
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| event["op"] == "next" && event.get("task").is_none())
+        .nth(1)
+        .map(|(at, _)| at);
+    events
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| Some(*at) != second)
+        .map(|(_, event)| event.clone())
+        .collect()
 }
 
 /// A server that answers each request at once on its own task, without a `tasks` statement:
