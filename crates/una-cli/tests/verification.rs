@@ -2139,8 +2139,7 @@ fn a_forged_or_foreign_cache_entry_is_solved_again() {
     let _ = std::fs::remove_dir_all(&scratch);
     let package = scratch.join("div0");
     std::fs::create_dir_all(package.join("src")).unwrap();
-    let source =
-        repository().join("docs/reviews/v0.1-review/adversarial/escape-proof-cache-forgery");
+    let source = repository().join("tests/fixtures/proof-cache-forgery");
     for file in ["una.toml", "verification.lock", "src/div0.una"] {
         std::fs::copy(source.join(file), package.join(file)).unwrap();
     }
@@ -2272,8 +2271,7 @@ fn the_key_owner_check_does_not_depend_on_the_temporary_directory_1896() {
     }
     let package = scratch.join("div0");
     std::fs::create_dir_all(package.join("src")).unwrap();
-    let source =
-        repository().join("docs/reviews/v0.1-review/adversarial/escape-proof-cache-forgery");
+    let source = repository().join("tests/fixtures/proof-cache-forgery");
     for file in ["una.toml", "verification.lock", "src/div0.una"] {
         std::fs::copy(source.join(file), package.join(file)).unwrap();
     }
@@ -2356,8 +2354,7 @@ fn a_committed_link_on_the_way_to_the_cache_turns_it_off_1540() {
     let _ = std::fs::remove_dir_all(&scratch);
     let package = scratch.join("div0");
     std::fs::create_dir_all(package.join("src")).unwrap();
-    let source =
-        repository().join("docs/reviews/v0.1-review/adversarial/escape-proof-cache-forgery");
+    let source = repository().join("tests/fixtures/proof-cache-forgery");
     for file in ["una.toml", "verification.lock", "src/div0.una"] {
         std::fs::copy(source.join(file), package.join(file)).unwrap();
     }
@@ -2486,8 +2483,7 @@ fn a_damaged_cache_entry_is_solved_again_and_never_reused_11() {
     let _ = std::fs::remove_dir_all(&scratch);
     let package = scratch.join("div0");
     std::fs::create_dir_all(package.join("src")).unwrap();
-    let source =
-        repository().join("docs/reviews/v0.1-review/adversarial/escape-proof-cache-forgery");
+    let source = repository().join("tests/fixtures/proof-cache-forgery");
     for file in ["una.toml", "verification.lock", "src/div0.una"] {
         std::fs::copy(source.join(file), package.join(file)).unwrap();
     }
