@@ -11,8 +11,9 @@ use una_diag::Code;
 use crate::document::parse;
 use crate::ita::{check_package_name, parse_ita_lock, parse_ita_manifest, write_lock};
 use crate::lock::{Lock, parse_lock};
-use crate::manifest::{Edition, Manifest, Profile, parse_manifest};
+use crate::manifest::{Edition, Manifest, Profile, parse_manifest_file};
 use crate::version::Version;
+use una_syntax::SourceFile;
 use una_syntax::ita::PkgName;
 
 /// The result of a migration.
@@ -37,14 +38,23 @@ pub struct Migration {
 /// Why a package cannot be migrated: one sentence each.
 pub type Refusal = Vec<String>;
 
-/// Migrates `una.toml` (`toml`) and `verification.lock` (`lock`, when the package has one).
-/// `name` replaces the package's name when given. Refused when either file is invalid, when the
-/// name is not a package name after `-` becomes `_`, when the version is not a full one, when a
-/// setting has no `ita.una` form, or when the `ita.una` written does not read back to the same
-/// settings (#2627): a migration never drops, widens or defaults a setting.
-pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Migration, Refusal> {
+/// Migrates `una.toml` (`file`, as read from disk and decoded once) and `verification.lock`
+/// (`lock`, when the package has one). `name` replaces the package's name when given. Refused
+/// when either file is invalid, when the name is not a package name after `-` becomes `_`, when
+/// the version is not a full one, when a setting has no `ita.una` form, or when the `ita.una`
+/// written does not read back to the same settings (#2627): a migration never drops, widens or
+/// defaults a setting. `una.toml` is read by [`parse_manifest_file`], so a byte order mark at
+/// its start or an ill-formed UTF-8 sequence anywhere in it is U7002 and refuses the migration
+/// (#2737): decoding replaced the sequence by U+FFFD, which `ita.una` would otherwise hold as a
+/// real character, a silent change of the value or the comment it was in.
+pub fn migrate(
+    file: &SourceFile,
+    lock: Option<&str>,
+    name: Option<&str>,
+) -> Result<Migration, Refusal> {
+    let toml = file.text();
     let mut refusal = Vec::new();
-    let (manifest, errors) = parse_manifest(toml);
+    let (manifest, errors) = parse_manifest_file(file);
     // Edition 0.4 or later in `una.toml` is the one invalid setting migration exists for. It is
     // told apart by its code, its whole message and its place, the value of `[package] edition`,
     // never by a part of a message, which may quote text of `una.toml` (#2627).
@@ -59,7 +69,11 @@ pub fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Mig
                 )
     };
     for error in errors.iter().filter(|e| !edition_error(e)) {
-        refusal.push(format!("una.toml: {} ({})", error.message, error.code));
+        let at = file.position(error.range.start);
+        refusal.push(format!(
+            "una.toml:{}:{}: {} ({})",
+            at.line, at.col, error.message, error.code
+        ));
     }
     let solver = match lock {
         Some(text) => {

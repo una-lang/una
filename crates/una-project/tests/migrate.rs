@@ -7,7 +7,22 @@
 use pretty_assertions::assert_eq;
 use una_project::Edition;
 use una_project::ita::{parse_ita_lock, parse_ita_manifest};
-use una_project::migrate::{Settings, grant_line, migrate, text};
+use una_project::migrate::{Migration, Refusal, Settings, grant_line, text};
+use una_syntax::SourceFile;
+
+/// `una migrate` of `una.toml` written as `toml`.
+fn migrate(toml: &str, lock: Option<&str>, name: Option<&str>) -> Result<Migration, Refusal> {
+    migrate_bytes(toml.as_bytes(), lock, name)
+}
+
+/// `una migrate` of `una.toml` holding `bytes`, decoded once as a file read from disk.
+fn migrate_bytes(
+    bytes: &[u8],
+    lock: Option<&str>,
+    name: Option<&str>,
+) -> Result<Migration, Refusal> {
+    una_project::migrate::migrate(&SourceFile::new("una.toml", bytes), lock, name)
+}
 
 const LOCK: &str = "encoding_version = \"una-smt-1\"\nsolver = \"z3\"\nsolver_version = \"5.1.0\"\nlogic = \"QF_UFLIA\"\nstep_budget = 7\nrandom_seed = 3\n";
 
@@ -392,4 +407,119 @@ fn a_comment_ita_una_cannot_hold_is_left_out_and_listed() {
     );
     let (_, errors) = parse_ita_manifest(&migration.manifest);
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+/// `una.toml` is read as the file on disk (#2737): a byte order mark at its start, or an
+/// ill-formed UTF-8 sequence in a comment, in a string value or cut off at the end of the file,
+/// is U7002 at it and refuses the migration, which writes nothing. Decoded, the sequence is a
+/// U+FFFD that `ita.una` would otherwise hold as a real character: a silent change of the value.
+/// A CRLF file is placed on its normalized text, as every project file is (`spec/01 §1`).
+#[test]
+fn a_una_toml_with_a_byte_order_mark_or_invalid_utf8_refuses_the_migration() {
+    let head = HEAD_0_3.as_bytes();
+    let cases: [(&str, Vec<u8>, &str); 5] = [
+        (
+            "bom",
+            [b"\xef\xbb\xbf", head].concat(),
+            "una.toml:1:1: byte order mark at the start of una.toml (U7002)",
+        ),
+        (
+            "comment",
+            [head, b"# \xff\n"].concat(),
+            "una.toml:5:3: invalid UTF-8 byte sequence in una.toml (U7002)",
+        ),
+        (
+            "string",
+            [head, b"\n[run]\nentry = \"a.main\"\ngrants = [\"files:d\xff/:read\"]\n"].concat(),
+            "una.toml:8:19: invalid UTF-8 byte sequence in una.toml (U7002)",
+        ),
+        (
+            "cut off at the end",
+            [head, b"# \xe2\x82"].concat(),
+            "una.toml:5:3: invalid UTF-8 byte sequence in una.toml (U7002)",
+        ),
+        (
+            "crlf",
+            b"[package]\r\nname = \"a\"\r\n# x \xff\r\nversion = \"1.2.3\"\r\nedition = \"0.3\"\r\n".to_vec(),
+            "una.toml:3:5: invalid UTF-8 byte sequence in una.toml (U7002)",
+        ),
+    ];
+    for (name, bytes, listed) in cases {
+        let reasons = migrate_bytes(&bytes, Some(LOCK), None).unwrap_err();
+        assert_eq!(reasons, [listed], "{name}");
+    }
+    // The controls: the same files without the mark or the sequence migrate.
+    assert!(migrate_bytes(head, Some(LOCK), None).is_ok());
+    assert!(
+        migrate_bytes(
+            &HEAD_0_3.replace('\n', "\r\n").into_bytes(),
+            Some(LOCK),
+            None
+        )
+        .is_ok()
+    );
+}
+
+/// What is valid UTF-8 is not an ill-formed sequence (#2737): a literal U+FFFD (`EF BF BD`)
+/// and a byte order mark inside a comment past the start of the file, which TOML admits, do
+/// not refuse the migration.
+#[test]
+fn a_literal_replacement_character_or_a_mid_file_mark_in_a_comment_migrates() {
+    for (name, comment) in [
+        ("U+FFFD", "# \u{fffd} here\n"),
+        ("mark", "# \u{feff} here\n"),
+    ] {
+        let toml = format!("{HEAD_0_3}{comment}");
+        let migration = migrate(&toml, Some(LOCK), None);
+        assert!(migration.is_ok(), "{name}: {migration:?}");
+    }
+    // The value the refused file above would have silently become: written as U+FFFD, it is
+    // that character, and is carried.
+    let toml =
+        format!("{HEAD_0_3}\n[run]\nentry = \"a.main\"\ngrants = [\"files:d\u{fffd}/:read\"]\n");
+    let migration = migrate(&toml, Some(LOCK), None).unwrap();
+    assert!(
+        migration.manifest.contains("d\u{fffd}/"),
+        "{}",
+        migration.manifest
+    );
+}
+
+/// A comment that `ita.una` cannot hold is left out and listed with its line wherever it is
+/// (#2636, #2731 review): before a table header, inside a multi-line array, and in a CRLF file,
+/// whose lines are counted as written; the settings around it are carried intact.
+#[test]
+fn a_dropped_comment_is_listed_before_a_header_in_an_array_and_in_a_crlf_file() {
+    let toml = format!(
+        "{HEAD_0_3}\n# header \u{202e}x\n[run]\nentry = \"a.main\"\ngrants = [\n  # array \u{202e}y\n  \"console\",\n]\n"
+    );
+    let migration = migrate(&toml, Some(LOCK), None).unwrap();
+    assert_eq!(
+        migration.comments_left,
+        [
+            (6, "# header \u{202e}x".to_owned()),
+            (10, "# array \u{202e}y".to_owned()),
+        ]
+    );
+    assert!(
+        !migration.manifest.contains('\u{202e}'),
+        "{}",
+        migration.manifest
+    );
+    assert!(
+        migration.manifest.contains("console"),
+        "{}",
+        migration.manifest
+    );
+    let (_, errors) = parse_ita_manifest(&migration.manifest);
+    assert_eq!(errors, [], "{}", migration.manifest);
+
+    let crlf = "[package]\r\nname = \"a\"\r\n# clean\r\n# e\u{202e}x\r\nversion = \"1.2.3\"\r\nedition = \"0.3\"\r\n";
+    let migration = migrate(crlf, Some(LOCK), None).unwrap();
+    assert_eq!(migration.comments_left, [(4, "# e\u{202e}x".to_owned())]);
+    assert!(
+        migration.manifest.contains("  -- clean\n") && !migration.manifest.contains('\r'),
+        "{:?}",
+        migration.manifest
+    );
 }
