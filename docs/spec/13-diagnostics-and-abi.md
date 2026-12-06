@@ -446,6 +446,8 @@ Commands take a file or a directory, `.` by default (ADR 0021):
 - A directory is a package only if it contains `una.toml` and `src/`; otherwise the command stops with a usage error (exit code 2). Its modules are the files `src/**/*.una`, hidden entries excepted, and the module in `src/a/b/c.una` MUST be declared `module a.b.c` (U1008).
 - A file is a package of one module, whose root is the file's directory. It has the default settings, the default lock and no module path check.
 
+(#2604.) A TOML document is valid UTF-8, and `una.toml`, like `ita.una` (`spec/30 §1` rule 1), holds no byte order mark: each ill-formed UTF-8 sequence, in a comment or in a string as anywhere else, and a byte order mark at the start of the file are U7002 where they are, in a package and for the edition of a loose file below it (`spec/30`, "Editions"), which such a `una.toml` does not choose.
+
 `una.toml` is a TOML document with these tables and keys, and no others (U7002):
 
 - `[package]`, required: `name`, `version` and `edition`, non-empty strings; `edition` is `"0.1"`. (v0.2, ADR 0056.) `edition` is `"0.1"` or `"0.2"`. The constructs of `spec/17`, `spec/18`, `spec/19` and `spec/20` and the keywords of edition `0.2` exist only in packages of edition `"0.2"` and later, and a single file has edition `"0.1"`, unless a manifest above it names another (`spec/30`, #1175).

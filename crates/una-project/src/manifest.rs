@@ -412,6 +412,38 @@ impl Edition {
     }
 }
 
+/// Parses `una.toml` as read from disk, `file` decoded once (`spec/01 §1`): [`parse_manifest`]
+/// of its text, after the errors of its encoding. A TOML document is valid UTF-8 (`spec/13 §7`
+/// names `una.toml` a TOML document), so each ill-formed UTF-8 sequence, which decoding
+/// replaced by U+FFFD and which TOML would otherwise read as that character in a comment or a
+/// string, is U7002 at it, and so is a byte order mark at the start of the file, which
+/// `ita.una` refuses too (`spec/30 §1` rule 1, #2604). A `una.toml` with either chooses no
+/// edition and is reported as invalid, like the one of edition 0.4. O(n) in the size of the
+/// file.
+pub fn parse_manifest_file(file: &una_syntax::SourceFile) -> (Manifest, Vec<ProjectError>) {
+    let text = file.text();
+    let mut errors = Vec::new();
+    if text.starts_with('\u{feff}') {
+        errors.push(ProjectError::new(
+            Code::U7002,
+            0..'\u{feff}'.len_utf8(),
+            "byte order mark at the start of una.toml",
+        ));
+    }
+    for (offset, c) in text.char_indices() {
+        if c == char::REPLACEMENT_CHARACTER && file.is_invalid_sequence(offset) {
+            errors.push(ProjectError::new(
+                Code::U7002,
+                offset..offset + c.len_utf8(),
+                "invalid UTF-8 byte sequence in una.toml",
+            ));
+        }
+    }
+    let (manifest, parsed) = parse_manifest(text);
+    errors.extend(parsed);
+    (manifest, errors)
+}
+
 /// Parses `una.toml`. the tables and keys of ADR 0021 rule 2 and no others;
 /// every problem is U7002, except a category's naming convention (U1005) and a repeated
 /// category (U1002).
