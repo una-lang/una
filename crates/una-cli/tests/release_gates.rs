@@ -16,6 +16,11 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The disk floor of the preflight (#2685) in the tests' runs: 1 GB, so that a test machine or
+/// container with less free space than a whole run needs still runs them; the floor's own test
+/// sets its own.
+const FREE_GB: &str = "1";
+
 /// Runs the script on `sha` with `gates`, cloning from this repository, into a fresh `out`,
 /// unchecked: no pattern, and a fake `security` first on PATH whose Keychain holds none, so the
 /// machine's own items are never read.
@@ -50,6 +55,7 @@ fn gates_again(sha: &str, out: &Path, gates: &[&str]) -> Output {
         .env_remove("UNA_PRIVACY_PATTERN")
         .env_remove("UNA_NEUTRALITY_PATTERN")
         .env("UNA_GATES_UNCHECKED", "1")
+        .env("UNA_GATES_MIN_FREE_GB", FREE_GB)
         .output()
         .unwrap()
 }
@@ -148,7 +154,7 @@ fn the_clone_gate_checks_out_exactly_the_commit_and_records_it() {
     // A run of some gates is not a validation of the commit.
     assert!(
         record.contains(
-            "Verdict: INCOMPLETE (not run: build, deps, mac, linux, linux-arm64, release, reproducible, determinism, native, timing-channels, owner-replay, sanitize, docs, formal, hunt, hunt-linux-arm64, solver-identity, limits, limits-linux-arm64, limits-linux, toolchain-free)"
+            "Verdict: INCOMPLETE (not run: formal, limits, solver-identity, linux, limits-linux, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, release, reproducible, docs, toolchain-free, limits-linux-arm64, hunt-linux-arm64, linux-arm64)"
         ),
         "{record}"
     );
@@ -194,6 +200,304 @@ fn the_summary_knows_exactly_the_gates_the_script_runs_in_its_order() {
     let gates: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
     assert!(!all.is_empty());
     assert_eq!(gates, all);
+}
+
+/// The order of the gates (#2685, docs/release-gates.md §2 "The order"): one list, `ALL`, by
+/// failure risk, cheapest first, within what each gate needs from another. This holds the list
+/// itself and, apart from it, each dependency the order must keep, so that a later change to the
+/// list that breaks one fails here with its reason.
+#[test]
+fn the_gates_run_in_one_fail_fast_order_that_keeps_their_dependencies() {
+    let script = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
+    let lines: Vec<&str> = script
+        .lines()
+        .filter(|line| line.starts_with("ALL=("))
+        .collect();
+    assert_eq!(lines.len(), 1, "one ALL=(...) list: {lines:?}");
+    let all: Vec<&str> = lines[0]
+        .strip_prefix("ALL=(")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    assert_eq!(
+        all,
+        [
+            // Needs nothing but the clone.
+            "clone",
+            "formal",
+            "limits",
+            "solver-identity",
+            "linux",
+            "limits-linux",
+            // sanitize beside deps and build (#2181).
+            "deps",
+            "build",
+            "sanitize",
+            // The product's gates.
+            "hunt",
+            "determinism",
+            "native",
+            // The long gates, the flaky subsets first.
+            "timing-channels",
+            "mac",
+            "owner-replay",
+            // The archives, and what reads them.
+            "release",
+            "reproducible",
+            "docs",
+            "toolchain-free",
+            // The Linux arm64 Docker gates, cheapest first.
+            "limits-linux-arm64",
+            "hunt-linux-arm64",
+            "linux-arm64",
+        ]
+    );
+    let at = |gate: &str| {
+        all.iter()
+            .position(|g| *g == gate)
+            .unwrap_or_else(|| panic!("no gate {gate} in {all:?}"))
+    };
+    // Every gate runs in the clone.
+    assert_eq!(at("clone"), 0);
+    // The gates that run the product come after the build gate that saves it (#2254).
+    for gate in ["hunt", "determinism", "docs"] {
+        assert!(at("build") < at(gate), "{gate} runs the product");
+    }
+    // The archives of the release gate are read by these (#679, #2256).
+    for gate in ["reproducible", "docs", "toolchain-free"] {
+        assert!(
+            at("release") < at(gate),
+            "{gate} reads the release archives"
+        );
+    }
+    // The hunt builds its re-check with the pinned Lean that formal installs.
+    assert!(at("formal") < at("hunt"));
+    // timing-channels right after native, with no Docker gate before it but the two that read
+    // the hosted evidence on the gate machine.
+    assert_eq!(at("timing-channels"), at("native") + 1);
+    // sanitize starts at the first of deps and build and every other gate waits for it, so the
+    // three are contiguous; the gates before them never wait for sanitize.
+    let mut three = [at("deps"), at("build"), at("sanitize")];
+    three.sort_unstable();
+    assert_eq!(
+        three[2] - three[0],
+        2,
+        "deps, build and sanitize are contiguous"
+    );
+    assert!(
+        script.contains("ISOLATED_GATE=sanitize\nBESIDE_ISOLATED=\" build deps \"\n"),
+        "the schedule this order is made for"
+    );
+    // The cheap gates that need no build come before the build (the card's first group; `docs`
+    // needs the release archive, above).
+    for gate in [
+        "formal",
+        "limits",
+        "solver-identity",
+        "linux",
+        "limits-linux",
+        "deps",
+    ] {
+        assert!(at(gate) < at("build"), "{gate} before build");
+    }
+    // The longest gates come last of all but their own group's order.
+    assert!(at("owner-replay") < at("release"));
+    assert_eq!(at("linux-arm64"), all.len() - 1);
+}
+
+/// Writes an executable `name` into `bin` with `body`.
+fn stand_in(bin: &Path, name: &str, body: &str) {
+    std::fs::create_dir_all(bin).unwrap();
+    std::fs::write(bin.join(name), body).unwrap();
+    let status = Command::new("chmod")
+        .arg("755")
+        .arg(bin.join(name))
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+/// Runs the script through `bash -c` with `prefix` run first in that shell (such as a lower
+/// open-file limit), with a fake `security` (no Keychain), a fake `docker` whose `info` exits
+/// with `info_exit`, Docker Desktop's context, and `env`.
+fn gates_preflight(
+    sha: &str,
+    out: &Path,
+    gates: &[&str],
+    prefix: &str,
+    info_exit: u8,
+    env: &[(&str, &str)],
+) -> Output {
+    let _ = std::fs::remove_dir_all(out);
+    let bin = out.with_extension("preflight-bin");
+    let _ = std::fs::remove_dir_all(&bin);
+    stand_in(&bin, "security", "#!/bin/sh\nexit 44\n");
+    stand_in(
+        &bin,
+        "docker",
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\n  context) echo desktop-linux ;;\n  info) [ {info_exit} = 0 ] && echo 29.0.0 || echo 'Cannot connect to the Docker daemon at unix:///x/docker.sock. Is the docker daemon running?' >&2; exit {info_exit} ;;\nesac\nexit 0\n"
+        ),
+    );
+    // The test's own PATH, with the fakes in front (compiler/conventions.md §1 covers libraries).
+    #[allow(clippy::disallowed_methods)]
+    let inherited = std::env::var("PATH").unwrap();
+    Command::new("bash")
+        .arg("-c")
+        .arg(format!("{prefix}\nexec bash \"$@\""))
+        .arg("bash")
+        .arg(root().join("scripts/release-gates.sh"))
+        .arg(sha)
+        .arg(out)
+        .args(gates)
+        .env("PATH", format!("{}:{inherited}", bin.display()))
+        .env("UNA_GATES_SOURCE", root())
+        .env("DOCKER_CONTEXT", "desktop-linux")
+        .env_remove("DOCKER_HOST")
+        .env_remove("UNA_PRIVACY_PATTERN")
+        .env_remove("UNA_NEUTRALITY_PATTERN")
+        .env("UNA_GATES_UNCHECKED", "1")
+        .env("UNA_GATES_MIN_FREE_GB", FREE_GB)
+        .envs(env.iter().copied())
+        .output()
+        .unwrap()
+}
+
+/// The preflight (#2685): a premise of the machine that is false stops the run before any gate
+/// with exit code 4, "could not run", naming the cause and its fix, and writes nothing into OUT,
+/// so that it is never read as a FAIL; the locale is set for every gate, not refused.
+#[test]
+fn the_preflight_stops_a_run_that_could_not_run_before_any_gate() {
+    let Some(sha) = head() else {
+        return;
+    };
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gates-preflight");
+    let text = |output: &Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    // The Docker daemon does not answer, and a Docker gate is named: could not run, told apart
+    // from a cache volume that lacks its library (#2564).
+    for gate in ["linux", "release", "linux-arm64", "toolchain-free"] {
+        let output = gates_preflight(&sha, &out, &["clone", gate], "", 1, &[]);
+        let both = text(&output);
+        assert_eq!(output.status.code(), Some(4), "{gate}: {both}");
+        assert!(
+            both.contains("release gates: could not run: the Docker daemon is not reachable on the context desktop-linux"),
+            "{gate}: {both}"
+        );
+        assert!(both.contains("do not rebuild them (#2564)"), "{both}");
+        assert!(
+            !out.exists(),
+            "{gate}: the preflight wrote {}",
+            out.display()
+        );
+    }
+    // Without a Docker gate the daemon is not asked.
+    let output = gates_preflight(&sha, &out, &["clone"], "", 1, &[]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+    assert!(
+        !text(&output).contains("Docker daemon"),
+        "{}",
+        text(&output)
+    );
+    // The disk floor: more than any volume holds.
+    let output = gates_preflight(
+        &sha,
+        &out,
+        &["clone"],
+        "",
+        0,
+        &[("UNA_GATES_MIN_FREE_GB", "999999")],
+    );
+    let both = text(&output);
+    assert_eq!(output.status.code(), Some(4), "{both}");
+    assert!(both.contains("GB free on the volume of"), "{both}");
+    assert!(both.contains("under the floor of 999999 GB"), "{both}");
+    assert!(!out.exists());
+    // A floor that is not a whole number of GB is a usage error, never a floor of 0 (an empty
+    // variable is an unset one: the default floor).
+    for floor in ["0", "-1", "35.5", "x", "1e3"] {
+        let output = gates_preflight(
+            &sha,
+            &out,
+            &["clone"],
+            "",
+            0,
+            &[("UNA_GATES_MIN_FREE_GB", floor)],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{floor:?}: {}",
+            text(&output)
+        );
+        assert!(!out.exists());
+    }
+    // An open-file limit that cannot be raised to 10240 (#2111): the hard limit set lower first.
+    let output = gates_preflight(
+        &sha,
+        &out,
+        &["clone"],
+        "ulimit -n 1024 && ulimit -H -n 1024 || exit 97",
+        0,
+        &[],
+    );
+    let both = text(&output);
+    if output.status.code() != Some(97) {
+        assert_eq!(output.status.code(), Some(4), "{both}");
+        assert!(
+            both.contains("could not run: the open-file limit is 1024 (hard 1024), under 10240"),
+            "{both}"
+        );
+        assert!(!out.exists());
+    }
+    // A soft limit under 10240 with room above it is raised, and the run goes on.
+    let output = gates_preflight(
+        &sha,
+        &out,
+        &["clone"],
+        "ulimit -S -n 256 || exit 97",
+        0,
+        &[],
+    );
+    if output.status.code() != Some(97) {
+        assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+        assert!(
+            !text(&output).contains("release gates: preflight: open-file limit 256\n"),
+            "{}",
+            text(&output)
+        );
+    }
+    // Another locale is not refused: every gate runs under LC_ALL=C (#2177), and the log says
+    // what the caller had.
+    let output = gates_preflight(
+        &sha,
+        &out,
+        &["clone"],
+        "",
+        0,
+        &[("LC_ALL", "pt_BR.UTF-8"), ("LANG", "pt_BR.UTF-8")],
+    );
+    let both = text(&output);
+    assert_eq!(output.status.code(), Some(3), "{both}");
+    assert!(
+        both.contains("release gates: preflight: LC_ALL=C LANG=C for every gate (the caller's LC_ALL: pt_BR.UTF-8)"),
+        "{both}"
+    );
+    // No switch skips the preflight.
+    assert!(!script_mentions("--no-preflight"));
+    let _ = std::fs::remove_dir_all(&out);
+}
+
+fn script_mentions(word: &str) -> bool {
+    std::fs::read_to_string(root().join("scripts/release-gates.sh"))
+        .unwrap()
+        .contains(word)
 }
 
 #[test]
@@ -982,6 +1286,7 @@ fn gates_with(
         .arg(out)
         .arg("clone")
         .env("UNA_GATES_SOURCE", root())
+        .env("UNA_GATES_MIN_FREE_GB", FREE_GB)
         .env("PATH", path)
         .env_remove("UNA_PRIVACY_PATTERN")
         .env_remove("UNA_NEUTRALITY_PATTERN")
@@ -1446,6 +1751,7 @@ fn gates_with_docker(
         .env("PATH", format!("{}:{inherited}", bin.display()))
         .env_remove("UNA_PRIVACY_PATTERN")
         .env("UNA_GATES_UNCHECKED", "1")
+        .env("UNA_GATES_MIN_FREE_GB", FREE_GB)
         .env_remove("DOCKER_CONTEXT")
         .env_remove("DOCKER_HOST");
     if let Some(context) = context {
@@ -2010,6 +2316,7 @@ fn gates_of(
         .env_remove("UNA_PRIVACY_PATTERN")
         .env_remove("UNA_NEUTRALITY_PATTERN")
         .env("UNA_GATES_UNCHECKED", "1")
+        .env("UNA_GATES_MIN_FREE_GB", FREE_GB)
         .envs(env.iter().copied())
         .output()
         .unwrap()
@@ -2473,11 +2780,11 @@ fn the_required_gates_follow_the_shipped_targets() {
     for (list, missing) in [
         (
             "aarch64-apple-darwin\naarch64-unknown-linux-gnu\nx86_64-unknown-linux-gnu\n",
-            "build, deps, mac, linux, linux-arm64, release, reproducible, determinism, native, timing-channels, owner-replay, sanitize, docs, formal, hunt, hunt-linux-arm64, solver-identity, limits, limits-linux-arm64, limits-linux, toolchain-free",
+            "formal, limits, solver-identity, linux, limits-linux, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, release, reproducible, docs, toolchain-free, limits-linux-arm64, hunt-linux-arm64, linux-arm64",
         ),
         (
             "aarch64-apple-darwin\n",
-            "build, deps, mac, release, reproducible, determinism, native, timing-channels, owner-replay, sanitize, docs, formal, hunt, solver-identity, limits, toolchain-free",
+            "formal, limits, solver-identity, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, release, reproducible, docs, toolchain-free",
         ),
     ] {
         let script = gates_copy(&tmp.join("gates"), list);

@@ -36,13 +36,12 @@ RUN = re.compile(
     r"(rustc [0-9]+\.[0-9]+\.[0-9]+ \([0-9a-f]+ [0-9]{4}-[0-9]{2}-[0-9]{2}\)|rustc unknown), "
     r"(Docker version [0-9]+\.[0-9]+\.[0-9]+, build [0-9a-f]+|Docker unavailable)"
 )
-# The gates of scripts/release-gates.sh, in its order (its ALL list); a test of
+# The gates of scripts/release-gates.sh, in its order (its ALL list, #2685); a test of
 # crates/una-cli/tests/release_gates.rs keeps the two equal. A row of the record's gate table
-# naming any other gate is refused.
-GATES = ["clone", "build", "deps", "mac", "linux", "linux-arm64", "release", "reproducible",
-         "determinism", "native", "timing-channels", "owner-replay", "sanitize", "docs", "formal", "hunt",
-         "hunt-linux-arm64", "solver-identity", "limits", "limits-linux-arm64", "limits-linux",
-         "toolchain-free"]
+# naming any other gate is refused; the rows may come in any order (a record of an earlier order).
+GATES = ["clone", "formal", "limits", "solver-identity", "linux", "limits-linux", "deps", "build",
+         "sanitize", "hunt", "determinism", "native", "timing-channels", "mac", "owner-replay", "release",
+         "reproducible", "docs", "toolchain-free", "limits-linux-arm64", "hunt-linux-arm64", "linux-arm64"]
 # Earlier names of a gate, each mapped to its name now (docs/release-gates.md §3). The record of a
 # run made before #2081 names the documentation gate `site`, which then also built the website;
 # its row is accepted and copied as it was written, never renamed. A record that names a gate by

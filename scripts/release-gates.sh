@@ -4,8 +4,9 @@
 # clone made for this run, and checks before every gate that the clone is still that commit
 # with no change. A failing gate does not stop the next one.
 #
-# Gates, in order (the required ones when none is named: every gate of the gate machine, and the
-# gates of each target that scripts/release-targets.txt lists, below):
+# Gates (the required ones when none is named: every gate of the gate machine, and the gates of
+# each target that scripts/release-targets.txt lists, below); they run in the order of the list
+# ALL, below, by failure risk, cheapest first (#2685), not in the order described here:
 #   clone        a fresh clone of the commit, from the repository's remote
 #   build        cargo build --release -p una-cli -p una-rt, copied as the product into
 #                OUT/product (#2254, `una` and `libuna_rt.a` with their SHA256SUMS), which then
@@ -96,9 +97,16 @@
 # UNA_GATES_Z3 where the pinned solver is (default: target/z3 of this checkout or of the clone).
 # The Docker gates run on Docker Desktop's context only: run them with
 # DOCKER_CONTEXT=desktop-linux (#1082, below).
+# The preflight (#2685): before any gate, and before OUT is written, the run checks the premises of
+# the machine that a gate would otherwise find false hours in: the Docker daemon answers on the
+# run's context when a Docker gate is named, the open-file limit is at least 10240 (raised when it
+# can be), and the volume of OUT has at least UNA_GATES_MIN_FREE_GB (default 35) GB free. A false
+# one stops the run with exit code 4, "could not run", which names the cause and its fix and is
+# never a FAIL row. The locale is set, not checked: every gate runs under LC_ALL=C (#2177).
 # Exit code: the record's verdict (#1933): 0 for PASS (every gate), 1 for FAIL (a gate failed, or
 # the archives are not exactly one per shipped target), 3 for INCOMPLETE (a required gate did not
-# run); 129 or 143 after a HUP or TERM once the gate in progress has ended, 2 for a usage error,
+# run), 4 for could not run (the preflight, before any gate, #2685);
+# 129 or 143 after a HUP or TERM once the gate in progress has ended, 2 for a usage error,
 # a gate in neither or both of the solver lists (SOLVER_GATES, #1996), a list of shipped targets that cannot be read, a refused Docker
 # context, an OUT that another run holds, or a release tag of an earlier run that cannot be
 # undone in the clone (#1017).
@@ -129,7 +137,27 @@ esac
 unset BASH_ENV ENV
 ulimit -c 0
 
-ALL=(clone build deps mac linux linux-arm64 release reproducible determinism native timing-channels owner-replay sanitize docs formal hunt hunt-linux-arm64 solver-identity limits limits-linux-arm64 limits-linux toolchain-free)
+# The order of the gates (#2685, docs/release-gates.md §2 "The order"): one list, by failure risk,
+# cheapest first, within what each gate needs from another, so that a night's first FAIL comes as
+# early as the dependencies allow. A test of crates/una-cli/tests/release_gates.rs holds it.
+#   1. clone, which every other gate runs in.
+#   2. The gates that need no build of this run: formal (Lean alone), limits and solver-identity
+#      (their own cargo test), and linux and limits-linux, which on the gate machine read the
+#      hosted x86-64 evidence (seconds; its absence made five gates red at once, #2671). Each runs
+#      alone, before sanitize starts, so none of them waits for it.
+#   3. deps, then build, with sanitize beside both (#2181): the schedule starts sanitize at the
+#      first of them, and every gate that is not beside it waits for it to end, so these three are
+#      contiguous and deps, the cheapest, comes last of the gates before them.
+#   4. The gates that run the product (#2254), after build: hunt (after formal, whose pinned Lean
+#      it uses), determinism, native.
+#   5. The long gates, those with the historically flaky subsets first: timing-channels (the
+#      cryptography's scaling tests; right after native, with no Docker gate running beside it),
+#      mac (scripts/local-ci.sh: serve_live and the scaling tests), owner-replay.
+#   6. release, then what reads its archives: reproducible, docs (the docs bundle is built with
+#      the una of the macOS archive, #2256, so it comes after release, not first), toolchain-free.
+#   7. The Linux arm64 Docker gates, cheapest first: limits-linux-arm64, hunt-linux-arm64,
+#      linux-arm64.
+ALL=(clone formal limits solver-identity linux limits-linux deps build sanitize hunt determinism native timing-channels mac owner-replay release reproducible docs toolchain-free limits-linux-arm64 hunt-linux-arm64 linux-arm64)
 
 # The Z3 library built into una (ADR 0124, #1996). A development `una` that cargo builds without
 # UNA_Z3_LIB has no solver, and every check of it is U5003: each gate that runs cargo or a
@@ -346,6 +374,72 @@ unset UNA_PRIVACY_PATTERN
 read_pattern neutrality "${UNA_NEUTRALITY_PATTERN:-}" UNA_NEUTRALITY_PATTERN NEUTRALITY
 unset UNA_NEUTRALITY_PATTERN
 SOURCE=${UNA_GATES_SOURCE:-$(git -C "$REPO" remote get-url origin)}
+
+# The preflight (#2685): the premises of the machine that a gate would otherwise find false hours
+# into the run (a stopped Docker daemon #2564, the open-file limit of a launchd job #2111, the disk,
+# a pt_BR locale #2177), checked here, before any gate and before OUT is written. A false one stops
+# the run with exit code 4, "could not run": the cause and its fix on stderr, no gate row, no
+# record, so it is never read as a FAIL. There is no switch to skip it. The Z3 library is not
+# checked here: each solver gate verifies its own entry (scripts/z3-library.sh, in `run`), and the
+# Docker gates read their cache volumes themselves.
+PREFLIGHT_MIN_FILES=10240
+could_not_run() {
+    echo "release gates: could not run: $1 (#2685)" >&2
+    exit 4
+}
+# The command that follows, stopped after $1 seconds when perl is there to set the alarm.
+bounded() {
+    local seconds=$1
+    shift
+    if command -v perl > /dev/null 2>&1; then
+        perl -e 'alarm shift; exec @ARGV or exit 127' "$seconds" "$@"
+    else
+        "$@"
+    fi
+}
+preflight() {
+    local inherited=${LC_ALL:-} soft hard floor dir free_kb answer
+    # The locale: set, not checked. Every gate runs under LC_ALL=C, as the nightly run does, so
+    # that the caller's locale (pt_BR printed 0,1 for 0.1, #2177) changes no output of a gate.
+    export LC_ALL=C LANG=C
+    echo "release gates: preflight: LC_ALL=C LANG=C for every gate (the caller's LC_ALL: ${inherited:-unset})"
+    # The open-file limit: the timing-channel tests hold hundreds of connections, and a launchd
+    # job starts with 256 (#2111). Raised to 65536, else to the hard limit, and then checked.
+    soft=$(ulimit -n)
+    if [ "$soft" != unlimited ] && [ "$soft" -lt 65536 ]; then
+        hard=$(ulimit -H -n)
+        ulimit -n 65536 2> /dev/null || { [ "$hard" = unlimited ] || ulimit -n "$hard" 2> /dev/null; }
+        soft=$(ulimit -n)
+    fi
+    if [ "$soft" != unlimited ] && [ "$soft" -lt $PREFLIGHT_MIN_FILES ]; then
+        could_not_run "the open-file limit is $soft (hard $(ulimit -H -n)), under $PREFLIGHT_MIN_FILES, and cannot be raised; the timing-channel tests need more (#2111). Fix: raise the hard limit (launchctl limit maxfiles on macOS) and run again"
+    fi
+    echo "release gates: preflight: open-file limit $soft"
+    # The disk: the volume that holds OUT (the clone, its target directories and the logs).
+    floor=${UNA_GATES_MIN_FREE_GB:-35}
+    if ! [[ $floor =~ ^[1-9][0-9]{0,5}$ ]]; then
+        echo "release gates: UNA_GATES_MIN_FREE_GB is a whole number of GB, at least 1, not $floor" >&2
+        exit 2
+    fi
+    dir=$OUT
+    while [ ! -d "$dir" ]; do dir=$(dirname -- "$dir"); done
+    free_kb=$(df -Pk -- "$dir" 2> /dev/null | awk 'NR == 2 { print $4 }')
+    [[ $free_kb =~ ^[0-9]+$ ]] || could_not_run "the free space of the volume of $dir cannot be read (df -Pk)"
+    if [ $((free_kb / 1048576)) -lt "$floor" ]; then
+        could_not_run "only $((free_kb / 1048576)) GB free on the volume of $dir, under the floor of $floor GB (UNA_GATES_MIN_FREE_GB; a whole run peaks at about 42 GB). Fix: free space (old gate directories, docker system df) and run again"
+    fi
+    echo "release gates: preflight: $((free_kb / 1048576)) GB free on the volume of $dir (floor $floor GB)"
+    # The Docker daemon, on the context the run exported above (#1082), when a Docker gate is
+    # named. A daemon that does not answer is named as such, never read as a cache volume that
+    # lacks its library (#2564).
+    if [ $NEEDS_DOCKER = 1 ]; then
+        if ! answer=$(bounded 60 docker info --format '{{.ServerVersion}}' 2>&1); then
+            could_not_run "the Docker daemon is not reachable on the context $DOCKER_CONTEXT, and the run names a Docker gate: $(printf '%s' "$answer" | head -n 1 | cut -c1-200). Fix: start Docker Desktop (open -a Docker), wait until docker info answers, and run again; this says nothing about the Z3 cache volumes, do not rebuild them (#2564)"
+        fi
+        echo "release gates: preflight: the Docker daemon answers on the context $DOCKER_CONTEXT"
+    fi
+}
+preflight
 mkdir -p "$OUT/logs"
 # OUT by its physical path, every link resolved, so that two spellings of one directory (such as
 # /tmp and /private/tmp on macOS) are one OUT to the clone's marker (#1017).

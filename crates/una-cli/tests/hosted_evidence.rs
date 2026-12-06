@@ -922,3 +922,41 @@ fn the_hosted_legs_refuse_a_checkout_or_ancestor_writable_by_others() {
         .status();
     std::fs::remove_dir_all(&base).unwrap();
 }
+
+/// #2685: every push to main dispatches the workflow on main, so that the dispatched run of the
+/// head of main, the only kind of run the checker takes (above), exists before any gate run. The
+/// push's own run runs no leg; its one job may write actions and nothing else beyond reading
+/// contents, runs no code of the repository, and dispatches only while main is the pushed
+/// commit. A dispatched run is never cancelled; the pushes cancel each other's dispatch job.
+#[test]
+fn a_push_to_main_dispatches_the_legs_and_no_dispatched_run_is_cancelled() {
+    let workflow =
+        std::fs::read_to_string(root().join(".github/workflows/linux-x86-64.yml")).unwrap();
+    for needed in [
+        "on:\n  workflow_dispatch:\n",
+        "  push:\n    branches:\n      - main\n",
+        "  pull_request:\n    paths:\n",
+        "cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}\n",
+        "group: linux-x86-64-${{ github.event_name }}-${{ github.event_name == 'push' && github.ref || github.event.pull_request.head.sha || github.sha }}\n",
+        "  dispatch:\n",
+        "    if: github.event_name == 'push'\n",
+        "    permissions:\n      actions: write\n      contents: read\n",
+        "if [ \"$head\" != \"$PUSHED\" ]; then",
+        "gh api -X POST \"repos/$REPO/actions/workflows/linux-x86-64.yml/dispatches\" -f ref=main\n",
+        "  leg:\n    if: github.event_name != 'push'\n",
+    ] {
+        assert!(workflow.contains(needed), "the workflow lacks {needed:?}");
+    }
+    assert!(!workflow.contains("cancel-in-progress: true"));
+    // The top-level token stays read-only; only the dispatch job widens its own.
+    assert!(workflow.contains("\npermissions:\n  contents: read\n"));
+    assert_eq!(workflow.matches("actions: write").count(), 1);
+    // The dispatch job checks out nothing: the one checkout is the legs'.
+    assert_eq!(workflow.matches("uses: actions/checkout@").count(), 1);
+    let dispatch =
+        &workflow[workflow.find("  dispatch:\n").unwrap()..workflow.find("  leg:\n").unwrap()];
+    assert!(!dispatch.contains("uses:"), "{dispatch}");
+    // The checker still takes a dispatched run only (ADR 0124 rule 31 as amended 2026-11-27).
+    let checker = std::fs::read_to_string(root().join("scripts/hosted-evidence.sh")).unwrap();
+    assert!(checker.contains("if r.get(\"event\") == \"workflow_dispatch\"\n"));
+}
