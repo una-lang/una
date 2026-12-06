@@ -2458,9 +2458,11 @@ mod tests {
     }
 
     /// The workers of a block scenario, whatever the machine's cores (#2704). Most of the
-    /// scenarios' lambdas wait for one another in host loops with no check point, which
-    /// compiled code always has, so they hold their worker's thread: the tasks that wait at
-    /// once must run on distinct workers. Placement
+    /// scenarios' lambdas wait for one another in host loops with no check point, so they hold
+    /// their worker's thread, which compiled code never does on the real clock: it always
+    /// reaches a check point, and its blocking host operations park the task, not the worker
+    /// (under `--virtual-time` they run inline on the worker, as the interpreter runs them;
+    /// #2719). The tasks that wait at once must therefore run on distinct workers. Placement
     /// is structural (`spec/27 §1` rule 2), so with the default of a worker per core a 3-core
     /// machine placed the inner block's second task of [`i7_cancelled_block_scenario`] on the
     /// worker that [`fails_after_inner_started`] held, and the run never ended. As

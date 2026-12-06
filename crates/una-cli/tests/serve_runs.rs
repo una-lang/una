@@ -460,6 +460,25 @@ fn bytes_line(at: u64, k: u64, bytes: &str) -> String {
     )
 }
 
+/// The workers of every native run of this file, whatever the machine's cores (#2719). Under
+/// `--virtual-time` a host operation, and `next` of the scripted engine, runs inline on its
+/// task's worker, as the interpreter runs it (ADR 0117 rule 12), so two tasks that wait at once
+/// on one worker run one after the other, which the interpreter does not do. Placement is
+/// structural (`spec/27 §1` rule 2): with the default of a worker per core, a case's tasks
+/// would share workers on the 3-processor hosted runners of #2690 and not on the gate Mac,
+/// and the leg would test a different placement on each. Pinned, every machine runs the
+/// placement the Mac's runs show, as `SCENARIO_WORKERS` does for una-rt's block scenarios
+/// and `runtime::install_test_state_as` for its tests: four.
+const NATIVE_WORKERS: &str = "4";
+
+/// The native executable `name` built in `package`, with its workers pinned to
+/// [`NATIVE_WORKERS`]; arguments added later come after it, and `--workers` is last-wins.
+fn native_command(package: &Path, name: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(package.join("target/una").join(name));
+    command.args(["--workers", NATIVE_WORKERS]);
+    command
+}
+
 /// The two engines of `package`, its executable `name`, each given `args` before the flags of
 /// a script.
 fn both_engines(
@@ -472,7 +491,7 @@ fn both_engines(
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .arg("run")
         .args(args);
-    let mut native = std::process::Command::new(package.join("target/una").join(name));
+    let mut native = native_command(package, name);
     native.args(args);
     [("interpreter", interpreter), ("native", native)]
 }
@@ -832,7 +851,7 @@ fn run_native(dir: &Path, interpreted: &Value, reveal: bool) -> (Vec<Value>, Vec
     let (scratch, package, name) = build_native(dir, if reveal { "-revealed" } else { "" });
     let trace = scratch.join("trace.json");
     let wire = scratch.join("wire.jsonl");
-    let mut child = std::process::Command::new(package.join("target/una").join(&name))
+    let mut child = native_command(&package, &name)
         .env("UNA_TEST_SERVE_SCRIPT", &package)
         .env("UNA_TEST_SERVE_WIRE", &wire)
         .env("UNA_TEST_SERVE_REVEAL", if reveal { "1" } else { "0" })
@@ -1008,7 +1027,7 @@ fn answered(wire: &[Value]) -> usize {
 fn native_seconds(package: &Path, name: &str, n: usize) -> f64 {
     let wire = package.join("wire.jsonl");
     let (ran, seconds) = cpu::cpu_output(
-        std::process::Command::new(package.join("target/una").join(name))
+        native_command(package, name)
             .env("UNA_TEST_SERVE_SCRIPT", package)
             .env("UNA_TEST_SERVE_WIRE", &wire)
             .env("UNA_TEST_SERVE_REVEAL", "0")
@@ -1319,7 +1338,7 @@ fn a_script_runs_through_the_flags_alike_in_both_engines() {
             interpreter
                 .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                 .arg("run");
-            let native = std::process::Command::new(package.join("target/una").join(&name));
+            let native = native_command(&package, &name);
             [("interpreter", interpreter), ("native", native)]
         };
         for (numbering, renumber) in renumberings {
@@ -1375,7 +1394,7 @@ fn a_run_that_aborts_reports_its_abort_then_an_unwritable_serve_out_alike_in_bot
         interpreter
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .arg("run");
-        let native = std::process::Command::new(package.join("target/una").join(&name));
+        let native = native_command(&package, &name);
         [("interpreter", interpreter), ("native", native)]
     };
     let unwritable = package.join("missing-dir/serve-out.jsonl");
@@ -1437,7 +1456,7 @@ fn serve_out_follows_no_link_never_blocks_and_is_private() {
         interpreter
             .env("HOME", env!("CARGO_TARGET_TMPDIR"))
             .arg("run");
-        let native = std::process::Command::new(package.join("target/una").join(&name));
+        let native = native_command(&package, &name);
         [("interpreter", interpreter), ("native", native)]
     };
     for (refused, why) in [
@@ -1554,7 +1573,7 @@ fn the_hard_stop_ends_a_run_with_u6007_and_503_alike_in_both_engines() {
     interpreter
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .args(["run", "--stop-grace", "1"]);
-    let mut native = std::process::Command::new(package.join("target/una").join(&name));
+    let mut native = native_command(&package, &name);
     native.args(["--stop-grace", "1"]);
     let mut runs = Vec::new();
     for (engine, command) in [("interpreter", interpreter), ("native", native)] {
@@ -1712,7 +1731,7 @@ fn a_trace_that_fails_at_the_end_still_writes_serve_out_alike_in_both_engines() 
     interpreter
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .arg("run");
-    let native = std::process::Command::new(package.join("target/una").join(&name));
+    let native = native_command(&package, &name);
     let mut files = Vec::new();
     for (engine, command) in [("interpreter", interpreter), ("native", native)] {
         let fifo = package.join(format!("trace-{engine}.fifo"));
@@ -1752,7 +1771,7 @@ fn an_aborted_run_reports_its_abort_then_serve_out_then_the_trace_alike_in_both_
     interpreter
         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
         .arg("run");
-    let native = std::process::Command::new(package.join("target/una").join(&name));
+    let native = native_command(&package, &name);
     let unwritable = package.join("missing-dir/serve-out.jsonl");
     let mut tails = Vec::new();
     for (engine, command) in [("interpreter", interpreter), ("native", native)] {
