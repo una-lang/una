@@ -37,7 +37,7 @@ pub grows(edit ys: List[Int], k: Int) -> Unit
 pub caller(xs: List[Int]) -> List[Int]
   ensures result.len == xs.len
 =
-  let edit ys = xs
+  var ys = xs
   risky(edit ys, k: 3)
     if error use unit
   ys

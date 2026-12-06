@@ -8,6 +8,6 @@ import release (Slug, SlugError, as_slug)
 pub publish(raw: internal Text) -> Slug
   fails SlugError
 =
-  let slug = as_slug(raw)
+  const slug = as_slug(raw)
     if error pass
   slug

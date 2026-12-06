@@ -12,7 +12,7 @@ pub doubled(xs: List[Int]) -> List[Int]
 pub bound(xs: List[Int]) -> Int
   ensures result == xs.len
 =
-  let ys = together for x in xs
+  const ys = together for x in xs
     x + 1
   ys.len
 

@@ -16,7 +16,7 @@ pub bump(edit xs: List[Int]) -> Unit
 pub zeroed(xs: List[Int]) -> List[Int]
   ensures result.len == xs.len
 =
-  let edit ys = xs
+  var ys = xs
   for i in 0..<ys.len
     edit ys.set(index: i, item: 0)
   ys
@@ -24,7 +24,7 @@ pub zeroed(xs: List[Int]) -> List[Int]
 --- The bound computed before the loop.
 pub doubled(edit xs: List[Int]) -> Unit
 =
-  let n = xs.len
+  const n = xs.len
   for i in 0..<n
     set(edit xs, index: i, item: 2 * i)
 

@@ -10,7 +10,7 @@ pub unchecked(t: Text) -> Json = Decimal(t)
 pub tested(t: Text) -> Json
   fails JsonError
 =
-  let n = checked(t, is_json_number(it)) else fail Syntax(0)
+  const n = checked(t, is_json_number(it)) else fail Syntax(0)
   Decimal(n)
 
 pub same(a: JsonNumber) -> JsonNumber = a
