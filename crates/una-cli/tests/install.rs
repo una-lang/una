@@ -2548,13 +2548,18 @@ fn a_work_directory_whose_name_holds_a_newline_still_matches_the_digest() {
 }
 
 /// A directory owned by neither root nor this test's user and writable by neither its group nor
-/// others, when the machine has one, for the owner check as root.
+/// others, when the machine has one, for the owner check as root. Only a directory this user can
+/// enter qualifies: the installer resolves the deepest existing directory of UNA_HOME with
+/// `cd` before it checks the owner, so one it cannot enter (/var/log/chrony or
+/// /var/spool/rsyslog on the hosted Linux runners, #2701) is refused as unresolvable and never
+/// reaches the owner check. Such a candidate is skipped, not taken.
 fn a_directory_of_another_user() -> Option<PathBuf> {
     let output = Command::new("sh")
         .arg("-c")
         .arg(
             "find /private/var/ /var/ /usr/ /opt/ -maxdepth 2 -type d ! -user 0 ! -user \"$(id -u)\" \
-             ! -perm -0020 ! -perm -0002 2> /dev/null | head -n 1",
+             ! -perm -0020 ! -perm -0002 2> /dev/null | while IFS= read -r d; do \
+             if (cd \"$d\") 2> /dev/null; then printf '%s\\n' \"$d\"; break; fi; done",
         )
         .output()
         .unwrap();
