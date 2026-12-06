@@ -1293,6 +1293,26 @@ fn usage_errors_exit_with_2() {
     );
 }
 
+/// The deflake-on-entry step of the PR check (#2687, docs/compiler/testing.md §9): the self-test of
+/// `scripts/deflake.py` holds its selection, its rule on new wall-clock bounds, its reading of
+/// nextest's stress output and the stop of its load generator, on fixture repositories.
+#[test]
+fn the_deflake_script_passes_its_self_test() {
+    let output = Command::new("python3")
+        .arg("-B")
+        .arg("-I")
+        .arg(root().join("scripts/deflake-test.py"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("deflake-test: PASS"));
+}
+
 /// Runs `scripts/release-summary.py` for `version` on `record`, with `pattern` as
 /// UNA_PRIVACY_PATTERN when given, and returns its exit code and the summary it wrote.
 fn summary(
