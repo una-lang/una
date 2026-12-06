@@ -9,12 +9,12 @@ pub div(a: Int, b: Int) -> Int
   requires b != 0
   fails Problem
 =
-  let q = a / b
+  const q = a / b
   if q > 10 then (fail Oops).len else q
 
 pub use_it() -> Int
   fails Problem
 =
-  let r = div(a: 1, b: 0)
+  const r = div(a: 1, b: 0)
     if error pass
   r

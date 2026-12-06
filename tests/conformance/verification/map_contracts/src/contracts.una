@@ -10,18 +10,18 @@ pub kind Seven = Int where it == 7
 pub put(m: Map[Text, Int], k: Text) -> Map[Text, Int]
   ensures result.len >= m.len and result.len <= m.len + 1
 =
-  let edit n = m
+  var n = m
   edit n.set(key: k, value: 7)
-  let got = n.get(key: k)
+  const got = n.get(key: k)
     if none use 0
-  let seven: Seven = got
+  const seven: Seven = got
   n
 
 --- A new map is empty, and `set` on it gives one entry.
 pub one() -> Int
   ensures result == 1
 =
-  let edit m: Map[Text, Int] = empty_map()
+  var m: Map[Text, Int] = empty_map()
   edit m.set(key: "a", value: 1)
   m.len
 
@@ -41,7 +41,7 @@ pub listed(m: Map[Text, Int]) -> Int
 pub other(m: Map[Text, Int]) -> Bool
   ensures result
 =
-  let edit n = m
+  var n = m
   edit n.set(key: "a", value: 1)
   n.has(key: "b")
 
@@ -56,16 +56,16 @@ pub size(c: Counts) -> Int
 lookup(m: Map[Text, Int], k: Text) -> Int
   requires m.has(key: k)
 =
-  let v = m.get(key: k)
+  const v = m.get(key: k)
     if none use 0
   v
 
 pub present() -> Int
 =
-  let m: Map[Text, Int] = empty_map()
+  const m: Map[Text, Int] = empty_map()
   lookup(m.with(key: "a", value: 1), k: "a")
 
 pub absent() -> Int
 =
-  let m: Map[Text, Int] = empty_map()
+  const m: Map[Text, Int] = empty_map()
   lookup(m, k: "a")

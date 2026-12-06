@@ -19,7 +19,7 @@ pub over_itself(edit xs: List[Int]) -> Unit
 --- check against: the failure hinges on the forgotten state, so it is unknown.
 pub after_another() -> List[Int]
 =
-  let edit xs: List[Int] = []
+  var xs: List[Int] = []
   for i in 0..<1
     xs = xs.append(item: i)
   for j in 0..<1

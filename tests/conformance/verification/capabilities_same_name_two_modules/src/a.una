@@ -14,5 +14,5 @@ pub handler zero() for Store
 pub ratio() -> Int
   uses @store: Store[get]
 =
-  let n = @store.get()
+  const n = @store.get()
   100 / n

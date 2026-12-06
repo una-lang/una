@@ -1955,7 +1955,7 @@ fn goal_texts_name_the_parameters_of_a_function_value_and_print_literals_as_valu
     // R-032: the precondition of a function used as a value is instantiated at the
     // parameters of the lambda that stands for it, and a literal arm prints its value.
     assert_eq!(
-        case_goals("verification/fn_value_precondition_goal_text.una"),
+        case_goals("verification/fn_value_precondition_goal_text"),
         ["U5001 19:17 x == y", "U5001 20:18 needs > 0"]
     );
     assert_eq!(

@@ -22,19 +22,19 @@ loosen(edit n: Int) -> Unit
 
 pub back_through_call() -> Pos
 =
-  let edit p: Pos = 1
+  var p: Pos = 1
   loosen(edit p)
   p
 
 pub field_assigned() -> Crate
 =
-  let edit c = Crate(size: 1, tag: "t")
+  var c = Crate(size: 1, tag: "t")
   c.size = 0
   c
 
 pub assigned_in_branch(flag: Bool) -> Pos
 =
-  let edit p: Pos = 1
+  var p: Pos = 1
   if flag
     p = 0
   p
@@ -45,7 +45,7 @@ pub shrink(edit n: Pos) -> Unit
 
 pub set_outside() -> Unit
 =
-  let edit xs = [1, 2]
+  var xs = [1, 2]
   set(edit xs, index: 2, item: 5)
 
 pub grown(edit xs: List[Int]) -> Unit
