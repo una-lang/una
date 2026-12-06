@@ -357,3 +357,39 @@ fn every_refusal_escapes_hidden_characters() {
         "{reasons:?}"
     );
 }
+
+/// A comment holding a character the lexer of `ita.una` refuses, such as a direction override,
+/// is not carried, whole, and is listed with its line; the migration goes on, its `ita.una`
+/// reads back without an error, and a clean comment beside it is still carried (#2636).
+#[test]
+fn a_comment_ita_una_cannot_hold_is_left_out_and_listed() {
+    let toml = "[package]\n# clean above name\n# evil \u{202e}gnp.exe\nname = \"a\"\n# tab\u{2066}isolate\nversion = \"0.1.0\"\nedition = \"0.3\"\n";
+    let migration = migrate(toml, Some(LOCK), None).unwrap();
+    assert!(
+        migration.manifest.contains("-- clean above name\n"),
+        "{}",
+        migration.manifest
+    );
+    assert!(
+        !migration
+            .manifest
+            .chars()
+            .any(|c| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')),
+        "{}",
+        migration.manifest
+    );
+    assert!(
+        !migration.manifest.contains("evil"),
+        "{}",
+        migration.manifest
+    );
+    assert_eq!(
+        migration.comments_left,
+        [
+            (3, "# evil \u{202e}gnp.exe".to_owned()),
+            (5, "# tab\u{2066}isolate".to_owned()),
+        ]
+    );
+    let (_, errors) = parse_ita_manifest(&migration.manifest);
+    assert!(errors.is_empty(), "{errors:?}");
+}
