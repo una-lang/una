@@ -51,6 +51,10 @@ env:
   NEXTEST_VERSION: 0.9.145
   PARTITIONS: 6
   CARGO_TERM_COLOR: never
+  # The development profile unoptimized, as the release gates build it for the `mac` and
+  # `linux-arm64` gates (scripts/release-gates.sh, docs/compiler/testing.md §3); una-rt and
+  # una-http stay at 0, una-link, object and sha2 at 3.
+  CARGO_PROFILE_DEV_OPT_LEVEL: '0'
 
 concurrency:
   # One group per tested commit; a newer run for the same commit replaces an older one.
@@ -418,6 +422,8 @@ jobs:
               print("tests= passed= failed= skipped="); sys.exit()
           tests = failed = skipped = 0
           for case in root.iter("testcase"):
+              if case.get("classname", "").startswith("@setup-script:"):
+                  continue
               tests += 1
               if case.find("failure") is not None or case.find("error") is not None:
                   failed += 1
@@ -520,6 +526,11 @@ jobs:
                   group = "class-q" if shard == "q" else "class-f"
                   for case in ET.parse(junit).getroot().iter("testcase"):
                       binary = case.get("classname", "")
+                      if binary.startswith("@setup-script:"):
+                          # The setup script of .config/nextest.toml, not a test.
+                          if case.find("failure") is not None or case.find("error") is not None:
+                              problems.append(f"{p} shard {shard}: setup script {binary} failed")
+                          continue
                       state = ("failed" if case.find("failure") is not None or case.find("error") is not None
                                else "skipped" if case.find("skipped") is not None else "passed")
                       totals[(p, group)][state] += 1
