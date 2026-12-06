@@ -45,9 +45,9 @@ permissions:
   contents: read
 
 env:
-  # The commit that a push to a dev/2690-* branch tests: the v0.5.5 candidate, which the Mac's
-  # gates of 2026-12-05 (run 4) passed. Kept equal to the concurrency group's literal below.
-  BRANCH_TARGET: 9d5d4f2f070b2cc9a2ec8aa1fe0011b974ad8ab0
+  # The commit that a push to a dev/2690-* branch tests: main after the hosted test fixes of
+  # #2701, #2702 and #2703 (#2723). Kept equal to the concurrency group's literal below.
+  BRANCH_TARGET: 24237e5843c91561cd9d00e66c98f3482c2d41dc
   NEXTEST_VERSION: 0.9.145
   PARTITIONS: 6
   CARGO_TERM_COLOR: never
@@ -58,7 +58,7 @@ env:
 
 concurrency:
   # One group per tested commit; a newer run for the same commit replaces an older one.
-  group: validate-${{ inputs.sha || (startsWith(github.ref, 'refs/heads/dev/2690-') && '9d5d4f2f070b2cc9a2ec8aa1fe0011b974ad8ab0') || github.sha }}
+  group: validate-${{ inputs.sha || (startsWith(github.ref, 'refs/heads/dev/2690-') && '24237e5843c91561cd9d00e66c98f3482c2d41dc') || github.sha }}
   cancel-in-progress: true
 
 defaults:
