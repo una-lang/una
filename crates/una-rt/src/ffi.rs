@@ -2430,7 +2430,12 @@ mod tests {
         lambdas: Vec<extern "C" fn(i64) -> Returned>,
     ) {
         let trace = limit_trace(scenario);
-        let mut arguments = vec!["--trace".to_owned(), trace.to_string_lossy().into_owned()];
+        let mut arguments = vec![
+            "--trace".to_owned(),
+            trace.to_string_lossy().into_owned(),
+            "--workers".to_owned(),
+            SCENARIO_WORKERS.to_string(),
+        ];
         arguments.extend(args.iter().map(|&arg| arg.to_owned()));
         runtime::start(&arguments, BATCH_META, move || {
             let closures = values::list();
@@ -2450,6 +2455,40 @@ mod tests {
             values::release(closures);
             0
         });
+    }
+
+    /// The workers of a block scenario, whatever the machine's cores (#2704). Most of the
+    /// scenarios' lambdas wait for one another in host loops with no check point, which
+    /// compiled code always has, so they hold their worker's thread: the tasks that wait at
+    /// once must run on distinct workers. Placement
+    /// is structural (`spec/27 §1` rule 2), so with the default of a worker per core a 3-core
+    /// machine placed the inner block's second task of [`i7_cancelled_block_scenario`] on the
+    /// worker that [`fails_after_inner_started`] held, and the run never ended. As
+    /// `runtime::install_test_state_as` does, four, which
+    /// `block_scenario_tasks_that_wait_at_once_run_on_distinct_workers` checks.
+    const SCENARIO_WORKERS: usize = 4;
+
+    #[test]
+    fn block_scenario_tasks_that_wait_at_once_run_on_distinct_workers() {
+        // #2704: the root counts as worker 0; a block's part `i` runs on `(w + i) mod N`.
+        let n = SCENARIO_WORKERS;
+        let worker = |parent: usize, part: usize| crate::sched::placement(parent, part, n);
+        let distinct = |workers: &[usize]| {
+            let mut sorted = workers.to_vec();
+            sorted.sort_unstable();
+            sorted.dedup();
+            sorted.len() == workers.len()
+        };
+        // `i7_cancelled_block_scenario`: outer task 1 waits for both inner tasks, which run
+        // in outer task 2's block, at once.
+        let (first, second) = (worker(0, 1), worker(0, 2));
+        let inner = [worker(second, 1), worker(second, 2)];
+        assert!(distinct(&[first, inner[0], inner[1]]), "{first} {inner:?}");
+        // `i10_cancelled_block_near_budget_scenario` and `i11_outranked_panic_scenario`: outer
+        // task 1 waits on the first task of outer task 2's block.
+        assert_ne!(first, worker(second, 1));
+        // `i10_cancelled_task_scenario`: tasks 2 and 3 wait at once.
+        assert_ne!(worker(0, 2), worker(0, 3));
     }
 
     /// What a block scenario's `main` says once its block ended.

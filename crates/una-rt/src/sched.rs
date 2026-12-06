@@ -1538,7 +1538,7 @@ fn current_worker() -> usize {
 /// about twice as long as under an even spread. The S1 design note records that the slot
 /// measures this slowdown; a placement by a hash of the task's path, still structural, is the
 /// candidate if it is large, through a later amendment.
-fn placement(parent: usize, part: usize, count: usize) -> usize {
+pub(crate) fn placement(parent: usize, part: usize, count: usize) -> usize {
     let count = count.max(1);
     // Each term is reduced first, so the sum never overflows.
     (parent % count + part % count) % count
