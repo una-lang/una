@@ -1,0 +1,6 @@
+ita s18_via_failure_internal_to
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release

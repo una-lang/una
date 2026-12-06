@@ -9,7 +9,7 @@ pub copy(name: Text, content: internal Text) -> Bool
 =
   @files.write("{name}.bak", content: content)
     if error pass
-  let r = attempt @files.read("{name}.txt")
+  const r = attempt @files.read("{name}.txt")
   when r
     is Ok(v) -> true
     is Err(e) -> false

@@ -6,7 +6,7 @@ module main
 mark() -> Int
   uses @files: Files[write]
 =
-  let w = attempt @files.write("marker.txt", content: "")
+  const w = attempt @files.write("marker.txt", content: "")
   1
 
 pub probe(flag: internal Bool) -> Bool
@@ -14,8 +14,8 @@ pub probe(flag: internal Bool) -> Bool
 =
   if flag
     together
-      let a = mark()
-      let b = mark()
+      const a = mark()
+      const b = mark()
     unit
-  let r = attempt @files.read("marker.txt")
+  const r = attempt @files.read("marker.txt")
   is_ok(r)

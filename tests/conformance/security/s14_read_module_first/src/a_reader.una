@@ -6,5 +6,5 @@ module a_reader
 pub found() -> Bool
   uses @files: Files[read]
 =
-  let r = attempt @files.read("marker.txt")
+  const r = attempt @files.read("marker.txt")
   is_ok(r)

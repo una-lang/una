@@ -11,14 +11,14 @@ pub kind Oops = Bad | Worse
 
 pub counted(pins: secret List[Int]) -> Int
 =
-  let edit n = 0
+  var n = 0
   for p in pins
     n = n + 1
   n
 
 pub branched(pins: List[secret Int]) -> Int
 =
-  let edit n = 0
+  var n = 0
   for p in pins
     if p > 3
       n = n + 1
@@ -26,7 +26,7 @@ pub branched(pins: List[secret Int]) -> Int
 
 pub ranged(limit: secret Int) -> Int
 =
-  let edit n = 0
+  var n = 0
   for i in 0..<limit
     n = n + 1
   n
@@ -41,14 +41,14 @@ pub failing(pins: secret List[Int]) -> Unit
 
 pub element(pins: secret List[Int]) -> Int
 =
-  let edit last = 0
+  var last = 0
   for p in pins
     last = p
   last
 
 pub secret_total(pins: secret List[Int]) -> secret Int
 =
-  let edit n: secret Int = 0
+  var n: secret Int = 0
   for p in pins
     n = n + p
   n
@@ -56,7 +56,7 @@ pub secret_total(pins: secret List[Int]) -> secret Int
 pub public_list(xs: List[Int]) -> Int
   fails Oops
 =
-  let edit n = 0
+  var n = 0
   for x in xs
     if x > 3
       fail Bad

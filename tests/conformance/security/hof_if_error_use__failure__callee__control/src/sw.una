@@ -27,7 +27,7 @@ failer[U](x: U, f: fn(U) -> Int) -> Int
 g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int) -> Unit
   uses @log: Log[write]
 =
-  let n = failer(p, f: k)
+  const n = failer(p, f: k)
     if error use 7
   @log.write(1)
 

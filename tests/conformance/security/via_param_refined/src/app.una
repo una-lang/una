@@ -10,6 +10,6 @@ recip(p: Pos) -> Int = 100 / p
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let p = lower(0)
-  let q = recip(p)
+  const p = lower(0)
+  const q = recip(p)
   @console.print("q = {q}")

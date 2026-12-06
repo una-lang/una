@@ -6,8 +6,8 @@ module app.main
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let s: secret Int = 3
-  let r = when s
+  const s: secret Int = 3
+  const r = when s
     is 3 -> 1
     in 4..9 -> 2
     else -> 3

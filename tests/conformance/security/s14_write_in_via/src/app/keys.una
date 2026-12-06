@@ -11,6 +11,6 @@ written(t: internal Text) -> Text
   uses @files: Files[write]
 =
   if t == "a"
-    let w = attempt @files.write("marker.txt", content: "")
+    const w = attempt @files.write("marker.txt", content: "")
     unit
   "done"

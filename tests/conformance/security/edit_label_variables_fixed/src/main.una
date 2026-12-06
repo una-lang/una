@@ -9,13 +9,13 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @env: Env[get]
 =
-  let s = @env.get("S")
+  const s = @env.get("S")
     if none use "x"
-  let edit annotated: Map[Text, Int] = empty_map()
+  var annotated: Map[Text, Int] = empty_map()
   edit annotated.set(key: "a", value: s.len)
-  let edit n = 0
+  var n = 0
   n = s.len
-  let edit xs = []
+  var xs = []
   if s.len > 1
     xs = [1]
   @console.print("{annotated.len} {n} {xs.len}")

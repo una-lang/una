@@ -21,6 +21,6 @@ check_len(xs: List[secret Int]) -> Int
 
 apply[U](x: U, f: fn(U) -> Int) -> Int = f(x)
 
-example "apply on lists"
+test "apply on lists"
   do apply([1], f: fn(xs) -> xs.len)
   expect result == 1

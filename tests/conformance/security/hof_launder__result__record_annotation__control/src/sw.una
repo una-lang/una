@@ -22,9 +22,9 @@ check_len(xs: List[secret Int]) -> Int
 g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int) -> Unit
   uses @log: Log[write]
 =
-  let h: Hold[T] = Hold(value: p)
-  let y = h.value
-  let n = k(y)
+  const h: Hold[T] = Hold(value: p)
+  const y = h.value
+  const n = k(y)
   @log.write(n)
 
 pub leak(s: secret Int) -> Unit

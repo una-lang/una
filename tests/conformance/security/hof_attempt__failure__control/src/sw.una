@@ -22,15 +22,15 @@ check_len(xs: List[secret Int]) -> Int
 apply_f[U](x: U, f: fn(U) -> Int fails Bad) -> Int
   fails Bad
 =
-  let r = f(x)
+  const r = f(x)
     if error pass
   r
 
 g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int fails Bad) -> Unit
   uses @log: Log[write]
 =
-  let n = attempt apply_f(p, f: k)
-  let m = if n is Ok then 1 else 0
+  const n = attempt apply_f(p, f: k)
+  const m = if n is Ok then 1 else 0
   @log.write(m)
 
 pub leak(s: secret Int) -> Unit

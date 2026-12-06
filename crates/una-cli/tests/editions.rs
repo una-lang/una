@@ -46,6 +46,26 @@ struct Difference04 {
 /// 0119 and 0120 are no longer among them: ADR 0139 rule 6 moves them to edition `0.5`, so their
 /// packages are in `EXPECTED_DIFFERENCES_0_5`.
 const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
+    // ADR 0116 rule 0: `within` is a reserved word, so the function of that name is U0103 at
+    // its declaration, and the module that no longer parses reports no U4002 in its body (cases
+    // of editions 0.2 and 0.1 moved to 0.3, ADR 0140 rule 20).
+    Difference04 {
+        case: "security/s17_checked_reads_secret",
+        added: &[("U0103", "src/main.una:17:5")],
+        removed: &[("U4002", "src/main.una:20:3")],
+    },
+    Difference04 {
+        case: "security/s17_checked_reads_secret_0_1",
+        added: &[("U0103", "src/main.una:17:5")],
+        removed: &[("U4002", "src/main.una:20:3")],
+    },
+    // ADR 0073 J5, the same rule as `security/json_labels_0_3` below, in a case of edition 0.2
+    // moved to 0.3 (ADR 0140 rule 20).
+    Difference04 {
+        case: "security/json_labels",
+        added: &[("U4001", "src/json_labels.una:25:43")],
+        removed: &[("U4001", "src/json_labels.una:25:47")],
+    },
     // ADR 0073 J5, accepted amendment of 2026-11-09 (#917): a `Json` constructor accepts a
     // labeled argument from edition 0.4 and labels its result, so the U4001 at the argument
     // moves to where the `secret Json` meets the declared `Json` result.
@@ -1292,7 +1312,14 @@ fn compare_migrated(
             .output()
             .unwrap()
     };
-    let migrated = una(&["migrate", "."]);
+    // A case's directory name with `__` is not a package name: `una migrate` takes the name the
+    // conformance runner's test names use, with each `__` folded to `_`.
+    let directory = package.file_name().unwrap().to_string_lossy().into_owned();
+    let migrated = if directory.contains("__") {
+        una(&["migrate", ".", "--name", &directory.replace("__", "_")])
+    } else {
+        una(&["migrate", "."])
+    };
     let result = match migrated.status.code() {
         Some(0) => {
             let checked = una(&["--json", "check", "."]);

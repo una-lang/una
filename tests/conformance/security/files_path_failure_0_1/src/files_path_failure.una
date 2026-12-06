@@ -15,13 +15,13 @@ pub write_path(path: internal Text) -> Unit
 pub write_path_tag(path: internal Text) -> Bool
   uses @files: Files[write]
 =
-  let r = attempt @files.write(path, content: "x")
+  const r = attempt @files.write(path, content: "x")
   r is Ok
 
 pub write_path_tag_control(path: internal Text) -> internal Bool
   uses @files: Files[write]
 =
-  let r = attempt @files.write(path, content: "x")
+  const r = attempt @files.write(path, content: "x")
   r is Ok
 
 pub write_content(note: internal Text) -> Unit

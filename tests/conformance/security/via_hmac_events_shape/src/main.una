@@ -10,14 +10,14 @@ pub passes(t: secret Text) -> Unit
   uses @keys: Keys[hmac]
   fails KeyError
 =
-  let k = key_of(t)
+  const k = key_of(t)
     if error pass
   unit
 
 handler fake_keys() for Keys
   op hmac(key_name, data) = fake_hash(1)
 
-example "a fake key hashes"
+test "a fake key hashes"
   given @keys = fake_keys()
   do passes("x")
   expect result == unit

@@ -10,5 +10,5 @@ pin() -> secret Int = 1234
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let guess = pick([pin()], y: [1234], p: [pin()], q: [pin(), pin()])
+  const guess = pick([pin()], y: [1234], p: [pin()], q: [pin(), pin()])
   @console.print("{guess.len}")

@@ -8,12 +8,12 @@ pub look() -> Unit
   uses @console: Console[print]
   fails FileError
 =
-  let text = @files.read("a.txt")
+  const text = @files.read("a.txt")
     if error pass
   @console.print("found")
 
 pub save(secret_path: internal Text) -> Unit
   uses @files: Files[write]
 =
-  let w = attempt @files.write(secret_path, content: "x")
+  const w = attempt @files.write(secret_path, content: "x")
   unit

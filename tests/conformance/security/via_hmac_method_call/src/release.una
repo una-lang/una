@@ -18,7 +18,7 @@ hmac_it(t: secret Text) -> internal Hashed
   uses @keys: Keys[hmac]
   fails ViaError
 =
-  let s = t.short(limit: 20)
+  const s = t.short(limit: 20)
     if error pass
   @keys.hmac(key_name: "pepper", data: s)
     if error fail Gone

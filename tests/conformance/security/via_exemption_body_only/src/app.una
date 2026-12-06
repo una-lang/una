@@ -9,5 +9,5 @@ import release (band, offset)
 
 pub show(s: secret[Pin] Int) -> Int
 =
-  let f = offset(s)
+  const f = offset(s)
   band(s) + f(1)

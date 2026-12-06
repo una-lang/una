@@ -9,6 +9,6 @@ pub passes(t: secret Text) -> Unit
   uses @keys: Keys[hmac]
   fails KeyError
 =
-  let k = key_of(t)
+  const k = key_of(t)
     if error pass
   unit

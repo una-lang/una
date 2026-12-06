@@ -15,7 +15,7 @@ pub load(p: Text) -> internal Text
   uses @files: Files[read]
   fails FileError
 =
-  let t = @files.read(p)
+  const t = @files.read(p)
     if error pass
   t
 
@@ -23,7 +23,7 @@ handler fake_files() for Files
   op read(path) = ""
   op write(path, content) = unit
 
-example "an example saves a file"
+test "an example saves a file"
   given @files = fake_files()
   do save("a.txt")
   expect performed @files.write

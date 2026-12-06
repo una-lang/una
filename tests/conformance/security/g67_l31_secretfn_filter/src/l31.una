@@ -6,5 +6,5 @@ module l31
 
 pub leak(xs: List[Int], c: secret Bool) -> Int
 =
-  let p = if c then fn(x: Int) -> x > 0 else fn(x: Int) -> x < 0
+  const p = if c then fn(x: Int) -> x > 0 else fn(x: Int) -> x < 0
   xs.filter(keep: p).len

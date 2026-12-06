@@ -1,0 +1,9 @@
+ita via_exemption_body_only
+  version 0.1.0
+  edition 0.5
+
+labels
+  Pin
+
+trusted
+  release

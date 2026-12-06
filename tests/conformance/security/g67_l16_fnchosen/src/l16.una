@@ -7,5 +7,5 @@ maker[T](a: T, b: T) -> fn(Int) -> Int = if a == b then fn(x: Int) -> 1 else fn(
 
 pub leak(s: secret Int) -> Int
 =
-  let g = maker(s, b: 0)
+  const g = maker(s, b: 0)
   g(1)

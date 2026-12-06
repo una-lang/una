@@ -5,7 +5,7 @@ module n06b
 
 pick[U](x: U, y: U, p: U, q: U) -> U
 =
-  let r = if x == y then p else q
+  const r = if x == y then p else q
   r
 
 pub leak(s: secret Int) -> Int = pick([s], y: [0], p: [], q: [1, 2]).len

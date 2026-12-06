@@ -6,12 +6,12 @@ module main
 mark(n: Int) -> Int
   uses @files: Files[write]
 =
-  let w = attempt @files.write("marker.txt", content: "")
+  const w = attempt @files.write("marker.txt", content: "")
   n
 
 pub probe(xs: List[Int]) -> Bool
   uses @files: Files[read, write]
 =
-  let ys = xs.map(each: mark)
-  let r = attempt @files.read("marker.txt")
+  const ys = xs.map(each: mark)
+  const r = attempt @files.read("marker.txt")
   is_ok(r)

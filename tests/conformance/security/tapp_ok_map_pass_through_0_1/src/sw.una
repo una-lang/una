@@ -9,7 +9,7 @@ pub capability Log
 g[T](p: T, q: T, k: fn(T) -> Int) -> Unit
   uses @log: Log[write]
 =
-  let ns = [p, q].map(each: k)
+  const ns = [p, q].map(each: k)
   @log.write(ns.sum())
 
 pub fine(s: secret Int) -> Unit

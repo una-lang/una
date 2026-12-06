@@ -22,7 +22,7 @@ check_len(xs: List[secret Int]) -> Int
 g[T](a: T, b: T, p: T, q: T, k: fn(Int, T) -> Int) -> Unit
   uses @log: Log[write]
 =
-  let n = [p].fold(initial: 0, step: k)
+  const n = [p].fold(initial: 0, step: k)
   @log.write(n)
 
 pub leak(s: secret Int) -> Unit

@@ -5,8 +5,8 @@ module main
 
 pub f(v: internal Int) -> internal Int
 =
-  let edit xss = []
+  var xss = []
   xss = xss.append(item: [1])
   xss = xss.append(item: [v])
-  let first = xss.first().or_else(default: [])
+  const first = xss.first().or_else(default: [])
   first.first().or_else(default: 0)

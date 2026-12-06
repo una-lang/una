@@ -17,5 +17,5 @@ secret_threshold() -> secret Int = 3
 pub fine(xs: List[Int]) -> secret Int
   uses @log: Log[write]
 =
-  let kept = xs.filter(keep: noisy)
+  const kept = xs.filter(keep: noisy)
   kept.len

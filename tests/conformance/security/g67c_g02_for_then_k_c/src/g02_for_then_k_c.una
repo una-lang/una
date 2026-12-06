@@ -5,7 +5,7 @@ module g02_for_then_k_c
 
 apply[T](xs: List[T], y: T, q: T, k: fn(T) -> Int) -> Int
 =
-  let edit r = q
+  var r = q
   for x in xs
     if x == y
       r = x

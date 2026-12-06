@@ -13,14 +13,14 @@ module channels
 --- Size: setting a secret key and reading the size reveals whether the key was there.
 pub size(s: secret Text) -> Int
 =
-  let edit m: secret Map[Text, Int] = empty_map()
+  var m: secret Map[Text, Int] = empty_map()
   edit m.set(key: "a", value: 1)
   edit m.set(key: s, value: 1)
   m.len
 
 pub size_control(s: secret Text) -> secret Int
 =
-  let edit m: secret Map[Text, Int] = empty_map()
+  var m: secret Map[Text, Int] = empty_map()
   edit m.set(key: "a", value: 1)
   edit m.set(key: s, value: 1)
   m.len
@@ -48,20 +48,20 @@ pub keyed_control(m: Map[secret Text, Int]) -> secret Int = m.len
 --- A secret key into an editable map with a public top label.
 pub into_public(s: secret Text) -> Unit
 =
-  let edit m: Map[Text, Int] = empty_map()
+  var m: Map[Text, Int] = empty_map()
   edit m.set(key: s, value: 1)
   unit
 
 --- A secret value into a public value position.
 pub value_into_public(v: secret Int) -> Unit
 =
-  let edit m: Map[Text, Int] = empty_map()
+  var m: Map[Text, Int] = empty_map()
   edit m.set(key: "a", value: v)
   unit
 
 pub value_control_into(v: secret Int) -> Unit
 =
-  let edit m: Map[Text, secret Int] = empty_map()
+  var m: Map[Text, secret Int] = empty_map()
   edit m.set(key: "a", value: v)
   unit
 

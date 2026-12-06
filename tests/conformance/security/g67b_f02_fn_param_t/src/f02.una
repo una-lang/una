@@ -7,5 +7,5 @@ mk[T](a: T, b: T) -> fn(T) -> Int = fn(x: T) -> if x == a then 1 else 0
 
 pub leak(s: secret Int) -> Int
 =
-  let g = mk([s], b: [0])
+  const g = mk([s], b: [0])
   g([0])

@@ -6,9 +6,9 @@ module main
 --- How often each item occurs.
 pub tally[T: Ord](xs: List[T]) -> Map[T, Int]
 =
-  let edit m = empty_map()
+  var m = empty_map()
   for x in xs
-    let n = m.get(key: x)
+    const n = m.get(key: x)
       if none use 0
     edit m.set(key: x, value: n + 1)
   m
@@ -19,7 +19,7 @@ pub count_of[T: Ord](xs: List[T], item: T) -> Int = tally(xs).get(key: item).or_
 --- The counts of two lists, side by side, in a binding whose values are open.
 summed(a: List[Text], b: List[internal Text]) -> Map[Text, internal Int]
 =
-  let edit both = empty_map()
+  var both = empty_map()
   edit both.set(key: "a", value: count_of(a, item: "x"))
   edit both.set(key: "b", value: count_of(b, item: "x"))
   both
@@ -27,7 +27,7 @@ summed(a: List[Text], b: List[internal Text]) -> Map[Text, internal Int]
 --- The same over public lists: its values stay `public`.
 plain(a: List[Text], b: List[Text]) -> Map[Text, Int]
 =
-  let edit both = empty_map()
+  var both = empty_map()
   edit both.set(key: "a", value: count_of(a, item: "x"))
   edit both.set(key: "b", value: count_of(b, item: "x"))
   both
@@ -36,11 +36,11 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @env: Env[get]
 =
-  let s = @env.get("S")
+  const s = @env.get("S")
     if none use "x"
-  let loud = summed(["x"], b: [s])
-  let l = loud.get(key: "a").or_else(default: 0)
+  const loud = summed(["x"], b: [s])
+  const l = loud.get(key: "a").or_else(default: 0)
   @console.print("{l}")
-  let quiet = plain(["x", "y"], b: ["x"])
-  let q = quiet.get(key: "a").or_else(default: 0)
+  const quiet = plain(["x", "y"], b: ["x"])
+  const q = quiet.get(key: "a").or_else(default: 0)
   @console.print("{q}")

@@ -5,7 +5,7 @@ module g01_mutable_then_k_c
 
 apply[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int) -> Int
 =
-  let edit r = q
+  var r = q
   if a == b
     r = p
   k(r)

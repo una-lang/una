@@ -5,7 +5,7 @@ module g18_edit_then_return_c
 
 pick[T](a: T, b: T, p: T, q: T) -> T
 =
-  let edit r = q
+  var r = q
   if a == b
     r = p
   r

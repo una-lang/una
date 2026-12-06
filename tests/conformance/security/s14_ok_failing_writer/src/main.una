@@ -17,7 +17,7 @@ pub probe() -> Unit
 =
   mark()
     if error pass
-  let r = attempt @files.read("marker.txt")
+  const r = attempt @files.read("marker.txt")
   when r
     is Ok(v) -> @console.print("marked")
     is Err(e) -> @console.print("not marked")

@@ -22,7 +22,7 @@ check_len(xs: List[secret Int]) -> Int
 apply_f[U](x: U, f: fn(U) -> Int fails Bad) -> Int
   fails Bad
 =
-  let r = f(x)
+  const r = f(x)
     if error pass
   r
 
@@ -30,7 +30,7 @@ g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int fails Bad) -> Int
   uses @log: Log[write]
   fails Bad
 =
-  let n = apply_f(p, f: k)
+  const n = apply_f(p, f: k)
     if error pass
   @log.write(1)
   2
@@ -38,6 +38,6 @@ g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int fails Bad) -> Int
 pub leak(s: secret Int) -> Unit
   uses @log: Log[write]
 =
-  let r = g([s], b: [0], p: [], q: [1], k: check_len)
+  const r = g([s], b: [0], p: [], q: [1], k: check_len)
     if error use 3
   @log.write(5)

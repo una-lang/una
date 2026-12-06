@@ -6,14 +6,14 @@ module main
 exists(name: Text) -> Int
   uses @files: Files[read]
 =
-  let r = attempt @files.read(name)
+  const r = attempt @files.read(name)
   if is_ok(r) then 1 else 0
 
 pub probe(secret_path: internal Text) -> Unit
   uses @files: Files[read, write]
   uses @console: Console[print]
 =
-  let w = attempt @files.write(secret_path, content: "x")
-  let a = exists("a.txt")
-  let b = exists("b.txt")
+  const w = attempt @files.write(secret_path, content: "x")
+  const a = exists("a.txt")
+  const b = exists("b.txt")
   @console.print("{a + b} of the files exist")

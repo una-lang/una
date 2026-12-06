@@ -36,12 +36,12 @@ pub joined_control(parts: List[Text], s: secret Text) -> secret Text = parts.joi
 --- Whether a secret parses is secret: handling the failure raises the program counter.
 pub parsed(s: secret Text) -> Int
 =
-  let n = s.parse_int()
+  const n = s.parse_int()
     if error use 0
   n
 
 pub parsed_control(s: secret Text) -> secret Int
 =
-  let n = s.parse_int()
+  const n = s.parse_int()
     if error use 0
   n

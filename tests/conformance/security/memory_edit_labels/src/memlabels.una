@@ -19,16 +19,16 @@ leak(edit out: Int, s: secret Int) -> Unit
 
 pub public_into_secret() -> Int
 =
-  let edit p = 0
+  var p = 0
   hide(edit p)
   p
 
 pub secret_into_public(s: secret Int) -> Unit
 =
-  let edit q: secret Int = s
+  var q: secret Int = s
   count(edit q)
 
 pub same_labels(s: secret Int) -> Unit
 =
-  let edit q: secret Int = s
+  var q: secret Int = s
   hide(edit q)

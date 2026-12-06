@@ -5,7 +5,7 @@ module main
 
 pub count(xs: internal List[Int]) -> internal Int
 =
-  let edit c: internal Int = 0
+  var c: internal Int = 0
   for x in xs
     c = c + 1
   c

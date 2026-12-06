@@ -6,12 +6,12 @@ module main
 mark() -> Unit
   uses @files: Files[write]
 =
-  let w = attempt @files.write("marker.txt", content: "")
+  const w = attempt @files.write("marker.txt", content: "")
   unit
 
 pub probe() -> Bool
   uses @files: Files[read, write]
 =
   mark()
-  let r = attempt @files.read("marker.txt")
+  const r = attempt @files.read("marker.txt")
   is_ok(r)

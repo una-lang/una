@@ -22,7 +22,7 @@ check_len(xs: List[secret Int]) -> Int
 g[T](a: T, b: T, p: T, q: T, ks: List[fn(T) -> Int]) -> Unit
   uses @log: Log[write]
 =
-  let n = when ks.first()
+  const n = when ks.first()
     is Some(f) -> f(p)
     is None -> 0
   @log.write(n)

@@ -7,6 +7,6 @@ pub send(url: Text, note: internal Text) -> internal Int
   uses @http: Http[post]
   fails HttpError
 =
-  let response = @http.post(url, headers: [], body: note, key_name: None)
+  const response = @http.post(url, headers: [], body: note, key_name: None)
     if error pass
   response.status

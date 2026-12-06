@@ -5,7 +5,7 @@ module n06f
 
 pick[U](xs: List[U], y: U, p: U, q: U) -> U
 =
-  let edit r = q
+  var r = q
   for x in xs
     if x == y
       r = p

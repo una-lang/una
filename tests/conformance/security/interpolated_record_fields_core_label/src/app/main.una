@@ -12,8 +12,8 @@ pub main() -> Unit
   uses @console: Console[print]
   fails KeyError
 =
-  let s: secret[PII] Text = "0612345678"
-  let c = Card(holder: "Ana", number: s)
-  let h = @keys.hmac(key_name: "pepper", data: "{c}")
+  const s: secret[PII] Text = "0612345678"
+  const c = Card(holder: "Ana", number: s)
+  const h = @keys.hmac(key_name: "pepper", data: "{c}")
     if error pass
   @console.print("tagged")

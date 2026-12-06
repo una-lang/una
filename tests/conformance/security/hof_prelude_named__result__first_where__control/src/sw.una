@@ -22,7 +22,7 @@ check_len(xs: List[secret Int]) -> Int
 g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Bool) -> Unit
   uses @log: Log[write]
 =
-  let n = if [p].first_where(keep: k).is_some() then 1 else 0
+  const n = if [p].first_where(keep: k).is_some() then 1 else 0
   @log.write(n)
 
 pub leak(s: secret Int) -> Unit

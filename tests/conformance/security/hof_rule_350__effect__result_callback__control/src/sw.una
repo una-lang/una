@@ -22,7 +22,7 @@ check_len(xs: List[secret Int]) -> Int
 logger_res[U](x: U, f: Result[fn(U) -> Int, Int]) -> Unit
   uses @log: Log[write]
 =
-  let n = when f
+  const n = when f
     is Ok(h) -> h(x)
     is Err(e) -> e
   @log.write(n)

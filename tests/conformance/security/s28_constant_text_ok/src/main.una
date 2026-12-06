@@ -6,8 +6,8 @@ module main
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let g = "abc"
-  let b = g is "abc"
+  const g = "abc"
+  const b = g is "abc"
   when g
     is "abc" -> @console.print("yes {b}")
     else -> @console.print("no")
