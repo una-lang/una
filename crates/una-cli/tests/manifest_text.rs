@@ -472,6 +472,13 @@ fn una_migrate_leaves_out_a_comment_ita_una_cannot_hold() {
         "[package]\n# clean note\n# evil \u{202e}gnp.exe\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n",
     );
     let package = root.to_str().unwrap();
+    // The `--json` document lists it too, with its line, as written (#2731 review).
+    let output = una(&root, &["--json", "migrate", "--dry-run", package]);
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        document["comments_not_carried"],
+        serde_json::json!([{"line": 3, "text": "# evil \u{202e}gnp.exe"}])
+    );
     let output = una(&root, &["--color", "never", "migrate", package]);
     let stdout = String::from_utf8(output.stdout).unwrap();
     let stderr = String::from_utf8(output.stderr).unwrap();
@@ -556,4 +563,70 @@ fn the_toolchains_own_text_is_never_escaped() {
         );
     }
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// `una migrate` reads `una.toml` as the file on disk (#2737): a byte order mark at its start,
+/// or an ill-formed UTF-8 sequence in a comment or in a string value, refuses the migration with
+/// U7002 at it, and nothing is written or removed. Decoded, the sequence would be a U+FFFD
+/// written into `ita.una` as a real character, a silent change of the value. The same
+/// manifest without them migrates.
+#[test]
+fn una_migrate_refuses_a_una_toml_with_a_byte_order_mark_or_invalid_utf8() {
+    let head = b"[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n\n[run]\nentry = \"main\"\n";
+    let cases: [(&str, Vec<u8>, &str); 3] = [
+        (
+            "bom",
+            [b"\xef\xbb\xbf", &head[..]].concat(),
+            "una.toml:1:1: byte order mark at the start of una.toml (U7002)",
+        ),
+        (
+            "comment",
+            [&head[..], b"# \xff\n"].concat(),
+            "una.toml:8:3: invalid UTF-8 byte sequence in una.toml (U7002)",
+        ),
+        (
+            "string",
+            [&head[..], b"grants = [\"files:d\xff/:read\"]\n"].concat(),
+            "una.toml:8:19: invalid UTF-8 byte sequence in una.toml (U7002)",
+        ),
+    ];
+    for (name, manifest, listed) in cases {
+        let root = scratch(&format!("migrate-encoding-{name}"));
+        std::fs::write(
+            root.join("src/main.una"),
+            "module main\n\npub main() -> Unit = unit\n",
+        )
+        .unwrap();
+        write(&root, "verification.lock", LOCK);
+        std::fs::write(root.join("una.toml"), &manifest).unwrap();
+        let package = root.to_str().unwrap();
+        for args in [
+            &["--color", "never", "migrate", package][..],
+            &["--color", "never", "migrate", "--dry-run", package],
+            &["--json", "migrate", package],
+        ] {
+            let output = una(&root, args);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{name} {args:?}: {stderr}");
+            assert!(
+                stderr.contains(&format!("error: {listed}")),
+                "{name} {args:?}: {stderr}"
+            );
+            assert!(!root.join("ita.una").exists(), "{name} {args:?}");
+            assert!(!root.join("ita.lock").exists(), "{name} {args:?}");
+            assert_eq!(std::fs::read(root.join("una.toml")).unwrap(), manifest);
+            assert!(root.join("verification.lock").exists(), "{name} {args:?}");
+        }
+        // The control: the same manifest without them migrates.
+        std::fs::write(root.join("una.toml"), head).unwrap();
+        let output = una(&root, &["--color", "never", "migrate", package]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(root.join("ita.una").exists(), "{name}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

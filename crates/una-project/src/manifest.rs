@@ -447,6 +447,13 @@ pub fn parse_manifest_file(file: &una_syntax::SourceFile) -> (Manifest, Vec<Proj
 /// Parses `una.toml`. the tables and keys of ADR 0021 rule 2 and no others;
 /// every problem is U7002, except a category's naming convention (U1005) and a repeated
 /// category (U1002).
+///
+/// `text` must already be checked for its encoding: this reads a decoded text, in which an
+/// ill-formed UTF-8 sequence is already a U+FFFD that TOML takes for a real character, and a
+/// leading byte order mark that the `toml` crate skips, so it reports neither (#2604, #2737).
+/// Every reader of a `una.toml` on disk calls [`parse_manifest_file`] instead, which reports
+/// both as U7002. This stays public only for the manifests the tests of other crates write
+/// as Rust string literals, which are valid UTF-8 without a mark by construction.
 pub fn parse_manifest(text: &str) -> (Manifest, Vec<ProjectError>) {
     let mut manifest = Manifest::default();
     let mut errors = Vec::new();

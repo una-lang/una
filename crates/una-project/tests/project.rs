@@ -1005,3 +1005,51 @@ fn a_listed_empty_grants_is_told_from_no_grants() {
     assert!(some.grants_listed);
     assert!(!parse_manifest(PACKAGE).0.grants_listed);
 }
+
+/// The errors of `bytes` read by `parse_manifest_file`, as "code line:col message".
+fn file_errors(bytes: &[u8]) -> Vec<String> {
+    let file = una_syntax::SourceFile::new("una.toml", bytes);
+    una_project::parse_manifest_file(&file)
+        .1
+        .iter()
+        .map(|error| {
+            let at = file.position(error.range.start);
+            format!("{} {}:{} {}", error.code, at.line, at.col, error.message)
+        })
+        .collect()
+}
+
+/// `parse_manifest_file` flags only what is not valid UTF-8 or a leading mark (#2604, #2737):
+/// a literal U+FFFD and a byte order mark in a comment past the start are valid TOML and are
+/// accepted; a sequence cut off at the end of the file is U7002 at it; in a CRLF file the
+/// position is on the normalized text, the line and the column of the sequence as written.
+#[test]
+fn parse_manifest_file_flags_only_ill_formed_sequences_and_a_leading_mark() {
+    const HEAD: &[u8] = b"[package]\nname = \"p\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n";
+    assert_eq!(file_errors(HEAD), Vec::<String>::new());
+    assert_eq!(
+        file_errors(&[HEAD, "# \u{fffd}\n".as_bytes()].concat()),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        file_errors(&[HEAD, "# \u{feff}\n".as_bytes()].concat()),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        file_errors(&[HEAD, b"# \xe2\x82"].concat()),
+        ["U7002 5:3 invalid UTF-8 byte sequence in una.toml"]
+    );
+    assert_eq!(
+        file_errors(b"[package]\r\nname = \"p\"\r\n# a \xff b\r\nversion = \"0.1.0\"\r\nedition = \"0.3\"\r\n"),
+        ["U7002 3:5 invalid UTF-8 byte sequence in una.toml"]
+    );
+    assert_eq!(
+        file_errors(
+            b"[package]\r\nname = \"p\xc0\xaf\"\r\nversion = \"0.1.0\"\r\nedition = \"0.3\"\r\n"
+        ),
+        [
+            "U7002 2:10 invalid UTF-8 byte sequence in una.toml",
+            "U7002 2:11 invalid UTF-8 byte sequence in una.toml"
+        ]
+    );
+}
