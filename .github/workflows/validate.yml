@@ -57,8 +57,11 @@ env:
   CARGO_PROFILE_DEV_OPT_LEVEL: '0'
 
 concurrency:
-  # One group per tested commit; a newer run for the same commit replaces an older one.
-  group: validate-${{ inputs.sha || (startsWith(github.ref, 'refs/heads/dev/2690-') && '24237e5843c91561cd9d00e66c98f3482c2d41dc') || github.sha }}
+  # A dispatched run has one group per tested commit; a newer run for the same commit replaces an
+  # older one. Pushes to main share one group, so the newest main head supersedes an older run
+  # that is still queued or running (#2734): every push starts about 25 jobs, and with several
+  # merges an hour the hosted queue otherwise grows faster than it drains.
+  group: validate-${{ inputs.sha || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || (startsWith(github.ref, 'refs/heads/dev/2690-') && '24237e5843c91561cd9d00e66c98f3482c2d41dc') || github.sha }}
   cancel-in-progress: true
 
 defaults:
