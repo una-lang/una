@@ -69,5 +69,15 @@ priority = 100
 slow-timeout = { period = "120s", terminate-after = 30 }
 
 [[profile.default.overrides]]
+# Class Q for another reason than the clock (#2702): the hardened runtime's refusals of an injected library and of a
+# debugger hold only with System Integrity Protection on, and the hosted macOS VMs of #2690 run with it off. As an
+# exclusive test it runs on the gate Mac (where it fails, not passes, if SIP is off), the hosted runs report it in
+# their information-only class Q job, and the PR check leaves it to the night. The signature that asks for the
+# hardened runtime stays class F (`the_signature_asks_for_the_hardened_runtime_...`). It takes under a second alone.
+filter = 'binary_id(una-link::link) & test(=the_hardened_runtime_refuses_injected_libraries_and_debuggers_unless_debuggable)'
+threads-required = "num-cpus"
+priority = 100
+
+[[profile.default.overrides]]
 filter = '(package(una-rt) & test(=ffi::tests::every_entry_point_takes_any_word_in_a_run)) | (binary_id(una-cli::serve_runs) & test(=a_serve_section_takes_constant_cpu_time_per_request))'
 priority = 90
