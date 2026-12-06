@@ -14,6 +14,6 @@ pub parse_phone(raw: Text) -> Phone
 =
   checked(raw, valid_phone(it)) else fail Malformed
 
-example "malformed input is rejected"
+test "malformed input is rejected"
   do parse_phone("123")
   expect fails Malformed

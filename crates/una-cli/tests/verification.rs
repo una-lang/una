@@ -550,7 +550,11 @@ fn the_solver_memory_flag_takes_an_integer_from_256_to_1048576() {
 fn host_capabilities_are_declared_in_std_host_with_their_signatures() {
     // ADR 0038 D6, `spec/14 §3`: the verifier sees the host capabilities as declarations of
     // `std.host`, and operations name their capability by that identity.
-    let checked = una_cli::check(&repository().join("examples/hello"), Tier::Zero).unwrap();
+    // The host of edition 0.1, as this test pins it, on `examples/hello`'s module (the example
+    // itself is of edition 0.5 since ADR 0140 rule 19, whose `std.host` declares more).
+    let hello = std::fs::read_to_string(repository().join("examples/hello/src/hello.una")).unwrap();
+    let root = package_of_edition("hello-host-0-1", "0.1", &[("src/hello.una", &hello)]);
+    let checked = una_cli::check(&root, Tier::Zero).unwrap();
     let host: Vec<(String, Vec<String>)> = checked
         .program
         .host
@@ -1477,6 +1481,7 @@ fn the_pantry_counterexample_of_a_nat_refinement_shows_its_values() {
     let guard = "  requires used <= item.amount\n";
     assert_eq!(stock.matches(guard).count(), 1, "{stock}");
     let main = std::fs::read_to_string(example.join("src/pantry/main.una")).unwrap();
+    // In the example's own manifest, of edition 0.5 since ADR 0140 rule 19.
     let root = package_of_edition(
         "pantry-nat-counterexample",
         "0.1",
@@ -1485,6 +1490,11 @@ fn the_pantry_counterexample_of_a_nat_refinement_shows_its_values() {
             ("src/pantry/main.una", &main),
         ],
     );
+    std::fs::remove_file(root.join("una.toml")).unwrap();
+    std::fs::remove_file(root.join("verification.lock")).unwrap();
+    for file in ["ita.una", "ita.lock"] {
+        std::fs::copy(example.join(file), root.join(file)).unwrap();
+    }
     let output = una(&["check", root.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let text = stderr(&output);

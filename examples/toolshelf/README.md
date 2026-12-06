@@ -11,7 +11,7 @@ What it demonstrates:
 - `reflect` [predicates](../../docs/guide/language/types/predicate.md) used in contracts;
 - [`requires`](../../docs/guide/language/functions/requires.md) and [`ensures`](../../docs/guide/language/functions/ensures.md) on functions that call a capability;
 - a fallback with [`attempt`](../../docs/guide/language/errors/attempt.md) and [`with`](../../docs/guide/language/capabilities/with.md);
-- the host capability `Clock`, granted in `una.toml`.
+- the host capability `Clock`, granted in `ita.una`.
 
 ## Run it
 
@@ -23,7 +23,7 @@ una test .
 una report .
 una run .
 una build .
-./target/una/toolshelf-example
+./target/una/toolshelf_example
 ```
 
 `una run .` and the native executable print:
@@ -33,18 +33,18 @@ Ana took the ladder for 14 days
 returned 20 days later, it is 6 days late
 ```
 
-The checkout is due 14 days after today, so a return 20 days after today is 6 days late. The output does not depend on the date, although `main` reads the clock. `una test .` runs the examples of both modules:
+The checkout is due 14 days after today, so a return 20 days after today is 6 days late. The output does not depend on the date, although `main` reads the clock. `una test .` runs the tests of both modules:
 
 ```text una="test ."
-example toolshelf.desk "the backup shelf has what the main shelf lacks" ... ok
-example toolshelf.desk "the main shelf is tried first" ... ok
-example toolshelf.tools "a member with room takes a tool for a week" ... ok
-example toolshelf.tools "a tool that is not on the shelf cannot be taken" ... ok
-example toolshelf.tools "a shelf that is offline stops the checkout" ... ok
-example toolshelf.tools "bringing a tool back frees a place" ... ok
-example toolshelf.tools "a tool returned three days after its due day is three days late" ... ok
+test toolshelf.desk "the backup shelf has what the main shelf lacks" ... ok
+test toolshelf.desk "the main shelf is tried first" ... ok
+test toolshelf.tools "a member with room takes a tool for a week" ... ok
+test toolshelf.tools "a tool that is not on the shelf cannot be taken" ... ok
+test toolshelf.tools "a shelf that is offline stops the checkout" ... ok
+test toolshelf.tools "bringing a tool back frees a place" ... ok
+test toolshelf.tools "a tool returned three days after its due day is three days late" ... ok
 
-7 examples: 7 passed, 0 failed
+7 tests: 7 passed, 0 failed
 ```
 
 ## How it works
@@ -102,7 +102,7 @@ pub check_out(member: Member, name: Text, today: Day, days: KeepDays) -> Checkou
   fails CheckoutError
   derived from SHELF_1, SHELF_2
 =
-  let tool = @shelf.pick(name)
+  const tool = @shelf.pick(name)
     if error fail ShelfDown
     if none fail NotOnShelf(tool: name)
   Checkout(tool, member: Member(name: member.name, holding: member.holding + 1), due: today + days)
@@ -122,7 +122,7 @@ pub check_out_anywhere(member: Member, name: Text, today: Day, days: KeepDays) -
   uses @backup_shelf: Shelf[pick]
   fails CheckoutError
 =
-  let first_try = attempt check_out(member, name, today, days) with @shelf = @main_shelf
+  const first_try = attempt check_out(member, name, today, days) with @shelf = @main_shelf
   when first_try
     is Ok(checkout) -> checkout
     is Err ->
@@ -134,7 +134,7 @@ pub check_out_anywhere(member: Member, name: Text, today: Day, days: KeepDays) -
 
 ### The program
 
-`main` reads the clock and turns milliseconds into days with `now / 86_400_000`. It is the only function that touches the host, and `una.toml` grants it the console and the clock: `grants = ["console", "clock"]`. The shelf in `main` is the `shelf_with` handler over a fixed catalog.
+`main` reads the clock and turns milliseconds into days with `now / 86_400_000`. It is the only function that touches the host, and `ita.una` grants it the console and the clock, `console` and `clock` under `grants`. The shelf in `main` is the `shelf_with` handler over a fixed catalog.
 
 ## What `una check` proves
 
@@ -185,7 +185,7 @@ Delete the `requires can_check_out(member)` line of `check_out`. A member who al
     │
     │ Help 1: repair 1: add a guard (`if` or a `when` arm) that handles the values where `(member.holding + 1) in 0..3` does not hold
     │
-    │ Help 2: repair 2 (escape: checked; a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against [escape_budget] and is listed in the build report): check the value with `checked(value, (member.holding + 1) in 0..3) else fail <Variant>`
+    │ Help 2: repair 2 (escape: checked; a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against `checked per module` in the `escapes` section of ita.una and is listed in the build report): check the value with `checked(value, (member.holding + 1) in 0..3) else fail <Variant>`
     │
     │ Note 1: obligation ob-c04f1a76c228 (refinement) is refuted: (member.holding + 1) in 0..3
     │
@@ -199,7 +199,7 @@ The counterexample names the case: `member.holding = 3`.
 
 ### A caller that breaks the rule
 
-Put the `requires` back, and in the first example of `tools.una` give Ana three tools, `Member(name: "Ana", holding: 3)`. The call in the example is now refuted:
+Put the `requires` back, and in the first test of `tools.una` give Ana three tools, `Member(name: "Ana", holding: 3)`. The call in the test is now refuted:
 
 ```text una="check ." after="mistakes/2"
 [U5001] Error: precondition `can_check_out(Member(name: "Ana", holding: 3))` of this call is refuted
@@ -215,9 +215,9 @@ Put the `requires` back, and in the first example of `tools.una` give Ana three 
     │
     │ Help 1: repair 1: add a guard (`if` or a `when` arm) that handles the values where `can_check_out(Member(name: "Ana", holding: 3))` does not hold
     │
-    │ Help 2: repair 2 (escape: checked; a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against [escape_budget] and is listed in the build report): check the value with `checked(value, can_check_out(Member(name: "Ana", holding: 3))) else fail <Variant>`
+    │ Help 2: repair 2 (escape: checked; a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against `checked per module` in the `escapes` section of ita.una and is listed in the build report): check the value with `checked(value, can_check_out(Member(name: "Ana", holding: 3))) else fail <Variant>`
     │
-    │ Note 1: obligation ob-1ce6f94f8309 (precondition) is refuted: can_check_out(Member(name: "Ana", holding: 3))
+    │ Note 1: obligation ob-43bb383fa1cc (precondition) is refuted: can_check_out(Member(name: "Ana", holding: 3))
     │
     │ Note 2: run `una explain U5001` for an explanation
 ────╯
@@ -229,11 +229,11 @@ In `main`, ask for the ladder for 30 days, `days: 30`:
 
 ```text una="check ." after="mistakes/3"
 [U5001] Error: refinement `30 in 1..28` is refuted
-    ╭─[ src/toolshelf/main.una:15:90 ]
+    ╭─[ src/toolshelf/main.una:18:11 ]
     │
- 15 │   let checkout = check_out(Member(name: "Ana", holding: 0), name: "ladder", today, days: 30) with @shelf = shelf_with(tools: catalog())
-    │                                                                                          ─┬
-    │                                                                                           ╰── refinement `30 in 1..28` is refuted
+ 18 │     days: 30
+    │           ─┬
+    │            ╰── refinement `30 in 1..28` is refuted
     │
     ├─[ src/toolshelf/tools.una:16:28 ]
     │
@@ -251,8 +251,8 @@ The rule is enforced where the value enters, in another module, with a pointer b
 
 ## Extend it
 
-1. **Both shelves down.** Add an example to `desk.una` where both shelves are `offline_shelf()`, and expect `fails ShelfDown`. *Hint:* import `offline_shelf` from `toolshelf.tools`.
-2. **A late fee.** Add `pub late_fee(checkout: Checkout, today: Day) -> Nat`, three units for each late day, with `ensures not overdue(checkout, today) implies result == 0`. *Hint:* reuse `late_days`. Add an example: a checkout due on day 10 and returned on day 16 costs 18.
+1. **Both shelves down.** Add a test to `desk.una` where both shelves are `offline_shelf()`, and expect `fails ShelfDown`. *Hint:* import `offline_shelf` from `toolshelf.tools`.
+2. **A late fee.** Add `pub late_fee(checkout: Checkout, today: Day) -> Nat`, three units for each late day, with `ensures not overdue(checkout, today) implies result == 0`. *Hint:* reuse `late_days`. Add a test: a checkout due on day 10 and returned on day 16 costs 18.
 3. **A fee the solver cannot prove.** Make the fee a tenth of the tool's deposit for each late day: `late_days(checkout, today) * (checkout.tool.deposit / 10)`. `una check .` now reports U5002, not U5001: the obligations are *unknown*, because the encoding of the solver's arithmetic (spec/12 §2) leaves a product of two values uninterpreted, as the diagnostic says. Unknown is not refuted. It means that the proof needs a different shape, such as a fee per day that is a constant, or a fee table chosen with `when`.
 
 ## Learn more
@@ -263,4 +263,4 @@ The rule is enforced where the value enters, in another module, with a pointer b
 
 ## Edition
 
-Edition `0.1` ([edition](../../docs/guide/configure/package/edition.md)).
+Edition `0.5`, a preview, named in `ita.una` and pinned by `ita.lock` ([edition](../../docs/guide/configure/package/edition.md)). It moved from edition `0.1` with `una migrate` (to `0.4`, `ita.una` and `ita.lock`), the edition line of `0.5`, and `una fix` in edition `0.5` (`example` to `test`, `let` to `const`, and the canonical form).

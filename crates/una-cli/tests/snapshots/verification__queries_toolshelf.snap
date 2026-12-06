@@ -146,7 +146,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-bc94c0e349bb refinement toolshelf.desk.example "the backup shelf has what the main shelf lacks" 15 >= 0
+; ob-ca353be49825 refinement toolshelf.desk.test "the backup shelf has what the main shelf lacks" 15 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -162,7 +162,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-e60c9c888bbb precondition toolshelf.desk.example "the backup shelf has what the main shelf lacks" can_check_out(Member(name: "Bo", holding: 2))
+; ob-36ee71b2e9ec precondition toolshelf.desk.test "the backup shelf has what the main shelf lacks" can_check_out(Member(name: "Bo", holding: 2))
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -206,7 +206,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-825eca7d1d85 refinement toolshelf.desk.example "the backup shelf has what the main shelf lacks" 2 in 0..3
+; ob-f3c898ab414b refinement toolshelf.desk.test "the backup shelf has what the main shelf lacks" 2 in 0..3
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -238,7 +238,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-432ca934d092 refinement toolshelf.desk.example "the backup shelf has what the main shelf lacks" 3 in 1..28
+; ob-878723636da6 refinement toolshelf.desk.test "the backup shelf has what the main shelf lacks" 3 in 1..28
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -281,7 +281,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-c43951eac37d refinement toolshelf.desk.example "the main shelf is tried first" 20 >= 0
+; ob-86a5f81c9aa3 refinement toolshelf.desk.test "the main shelf is tried first" 20 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -292,7 +292,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-f44758cd0b94 precondition toolshelf.desk.example "the main shelf is tried first" can_check_out(Member(name: "Ana", holding: 0))
+; ob-481e29aad8d7 precondition toolshelf.desk.test "the main shelf is tried first" can_check_out(Member(name: "Ana", holding: 0))
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -336,7 +336,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-3566ae30c47a refinement toolshelf.desk.example "the main shelf is tried first" 0 in 0..3
+; ob-729604fa28d8 refinement toolshelf.desk.test "the main shelf is tried first" 0 in 0..3
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -368,7 +368,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-26884d695f2f refinement toolshelf.desk.example "the main shelf is tried first" 3 in 1..28
+; ob-054e3cdf3038 refinement toolshelf.desk.test "the main shelf is tried first" 3 in 1..28
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -841,7 +841,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-9ad74532cfb1 refinement toolshelf.tools.example "a member with room takes a tool for a week" 20 >= 0
+; ob-413f2767320a refinement toolshelf.tools.test "a member with room takes a tool for a week" 20 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -852,7 +852,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-664ce646cb09 precondition toolshelf.tools.example "a member with room takes a tool for a week" can_check_out(Member(name: "Ana", holding: 1))
+; ob-9fba10651979 precondition toolshelf.tools.test "a member with room takes a tool for a week" can_check_out(Member(name: "Ana", holding: 1))
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -893,7 +893,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-efc28cde4b50 refinement toolshelf.tools.example "a member with room takes a tool for a week" 1 in 0..3
+; ob-8e6bf32bd358 refinement toolshelf.tools.test "a member with room takes a tool for a week" 1 in 0..3
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -922,7 +922,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-c99da29f6728 refinement toolshelf.tools.example "a member with room takes a tool for a week" 7 in 1..28
+; ob-d9690270c5a4 refinement toolshelf.tools.test "a member with room takes a tool for a week" 7 in 1..28
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -962,7 +962,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-524877117ba2 precondition toolshelf.tools.example "a tool that is not on the shelf cannot be taken" can_check_out(Member(name: "Ana", holding: 0))
+; ob-b5d0331fa928 precondition toolshelf.tools.test "a tool that is not on the shelf cannot be taken" can_check_out(Member(name: "Ana", holding: 0))
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -992,7 +992,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-7b6cbcbb8088 refinement toolshelf.tools.example "a tool that is not on the shelf cannot be taken" 0 in 0..3
+; ob-425117591497 refinement toolshelf.tools.test "a tool that is not on the shelf cannot be taken" 0 in 0..3
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -1008,7 +1008,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-7f61ee652491 refinement toolshelf.tools.example "a tool that is not on the shelf cannot be taken" 7 in 1..28
+; ob-5d2de33b7c49 refinement toolshelf.tools.test "a tool that is not on the shelf cannot be taken" 7 in 1..28
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -1037,7 +1037,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-d3c751e2ecb6 precondition toolshelf.tools.example "a shelf that is offline stops the checkout" can_check_out(Member(name: "Bo", holding: 0))
+; ob-b1aaca1c258b precondition toolshelf.tools.test "a shelf that is offline stops the checkout" can_check_out(Member(name: "Bo", holding: 0))
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -1062,7 +1062,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-f750ba23fc43 refinement toolshelf.tools.example "a shelf that is offline stops the checkout" 0 in 0..3
+; ob-9949bf70f5e1 refinement toolshelf.tools.test "a shelf that is offline stops the checkout" 0 in 0..3
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -1073,7 +1073,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-3993cf412874 refinement toolshelf.tools.example "a shelf that is offline stops the checkout" 3 in 1..28
+; ob-1af63c213ed4 refinement toolshelf.tools.test "a shelf that is offline stops the checkout" 3 in 1..28
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -1097,7 +1097,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-436d76f3dbf7 precondition toolshelf.tools.example "bringing a tool back frees a place" Checkout(tool: Tool(name: "saw", deposit: 15), member: Member(name: "Bo", holding: 3), due: 10).member.holding > 0
+; ob-ddcdc0cedb1f precondition toolshelf.tools.test "bringing a tool back frees a place" Checkout(tool: Tool(name: "saw", deposit: 15), member: Member(name: "Bo", holding: 3), due: 10).member.holding > 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -1146,7 +1146,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-602e541c7b45 refinement toolshelf.tools.example "bringing a tool back frees a place" 15 >= 0
+; ob-6a14ff3098f0 refinement toolshelf.tools.test "bringing a tool back frees a place" 15 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -1162,7 +1162,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-debe288aaa10 refinement toolshelf.tools.example "bringing a tool back frees a place" 3 in 0..3
+; ob-b7b61bd0fd36 refinement toolshelf.tools.test "bringing a tool back frees a place" 3 in 0..3
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -1191,7 +1191,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-64fc0d59bd04 refinement toolshelf.tools.example "a tool returned three days after its due day is three days late" 15 >= 0
+; ob-1587b9c1d42d refinement toolshelf.tools.test "a tool returned three days after its due day is three days late" 15 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -1202,7 +1202,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-084a2f2ed9f9 refinement toolshelf.tools.example "a tool returned three days after its due day is three days late" 1 in 0..3
+; ob-f5c61021c226 refinement toolshelf.tools.test "a tool returned three days after its due day is three days late" 1 in 0..3
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)

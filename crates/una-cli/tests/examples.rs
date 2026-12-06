@@ -315,7 +315,10 @@ fn constructs() -> Vec<(&'static str, Found)> {
         ("an active requirement", |all| {
             all.contains("\n  status active\n")
         }),
-        ("examples", |all| all.contains("\nexample \"")),
+        // `example` blocks, named `test` from edition 0.4 (ADR 0122).
+        ("tests", |all| {
+            all.contains("\ntest \"") || all.contains("\nexample \"")
+        }),
         ("`given`", |all| all.contains("\n  given @")),
         ("`do`", |all| all.contains("\n  do ")),
         ("`expect`", |all| all.contains("\n  expect result")),

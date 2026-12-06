@@ -3,27 +3,27 @@ source: crates/una-syntax/tests/examples.rs
 expression: "dump(&parsed.file, &interner, db.file(id).text())"
 ---
 (module journal.entries)
-(kind pub Entry
+(kind pub Page
   (doc "--- A day's entry. Its text is private to the writer.")
   (record (day {Int}) (body {confidential[Private] Text})))
 (kind pub Mood (sum Calm Busy))
 (kind pub DiaryError (sum Unavailable))
 (capability pub Diary
   (doc "--- Where entries are kept. They hold private text, so the store accepts it.")
-  (op keep ((entry {Entry})) {Unit} (fails DiaryError) (accepts confidential[Private])))
+  (op keep ((entry {Page})) {Unit} (fails DiaryError) (accepts confidential[Private])))
 (fn pub mood
   (doc "--- A long entry means a busy day. The answer depends on the text, so it is as private.")
-  ((entry {Entry}))
+  ((entry {Page}))
   {confidential[Private] Mood}
   (if (> (. (. entry body) len) 280) Busy Calm))
 (fn pub write
   (doc "--- Writes an entry for `day` and keeps it.")
   ((day {Int}) (body {confidential[Private] Text}))
-  {Entry}
+  {Page}
   (ensures (== (. result day) day))
   (uses @diary {Diary[keep]})
   (fails DiaryError)
-  (block (let entry (call Entry day body)) (handled (@diary.keep entry) (if-error-pass)) entry))
+  (block (let entry (call Page day body)) (handled (@diary.keep entry) (if-error-pass)) entry))
 (handler memory_diary
   (doc "--- A diary kept in memory for the examples.")
   ()
@@ -44,5 +44,5 @@ expression: "dump(&parsed.file, &interner, db.file(id).text())"
   (do (call write 2 (body: "Read two chapters.")))
   (expect-fails Unavailable))
 (example "a short entry is a calm day"
-  (do (call mood (call Entry (day: 3) (body: "Quiet."))))
+  (do (call mood (call Page (day: 3) (body: "Quiet."))))
   (expect (is result Calm)))

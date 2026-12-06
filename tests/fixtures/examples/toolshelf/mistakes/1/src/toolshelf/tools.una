@@ -56,7 +56,7 @@ pub check_out(member: Member, name: Text, today: Day, days: KeepDays) -> Checkou
   fails CheckoutError
   derived from SHELF_1, SHELF_2
 =
-  let tool = @shelf.pick(name)
+  const tool = @shelf.pick(name)
     if error fail ShelfDown
     if none fail NotOnShelf(tool: name)
   Checkout(tool, member: Member(name: member.name, holding: member.holding + 1), due: today + days)
@@ -90,29 +90,33 @@ pub handler offline_shelf() for Shelf
   op pick(name) = fail Offline
   op bring_back(tool) = fail Offline
 
-example "a member with room takes a tool for a week"
+test "a member with room takes a tool for a week"
   given @shelf = shelf_with(tools: [Tool(name: "drill", deposit: 20)])
   do check_out(Member(name: "Ana", holding: 1), name: "drill", today: 100, days: 7)
   expect result.due == 107
   expect result.member.holding == 2
   expect performed @shelf.pick
 
-example "a tool that is not on the shelf cannot be taken"
+test "a tool that is not on the shelf cannot be taken"
   given @shelf = shelf_with(tools: [])
   do check_out(Member(name: "Ana", holding: 0), name: "saw", today: 100, days: 7)
   expect fails NotOnShelf
 
-example "a shelf that is offline stops the checkout"
+test "a shelf that is offline stops the checkout"
   given @shelf = offline_shelf()
   do check_out(Member(name: "Bo", holding: 0), name: "saw", today: 100, days: 3)
   expect fails ShelfDown
 
-example "bringing a tool back frees a place"
+test "bringing a tool back frees a place"
   given @shelf = shelf_with(tools: [])
-  do bring_back(Checkout(tool: Tool(name: "saw", deposit: 15), member: Member(name: "Bo", holding: 3), due: 10))
+  do bring_back(Checkout(tool: Tool(name: "saw", deposit: 15),
+      member: Member(name: "Bo", holding: 3), due: 10
+    ))
   expect result.holding == 2
   expect performed @shelf.bring_back
 
-example "a tool returned three days after its due day is three days late"
-  do late_days(Checkout(tool: Tool(name: "saw", deposit: 15), member: Member(name: "Bo", holding: 1), due: 10), today: 13)
+test "a tool returned three days after its due day is three days late"
+  do late_days(Checkout(tool: Tool(name: "saw", deposit: 15),
+      member: Member(name: "Bo", holding: 1), due: 10
+    ), today: 13)
   expect result == 3

@@ -498,8 +498,8 @@ fn a_directory_loads_its_una_sources_in_path_order() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/events");
     let package = una_cli::load(&root).unwrap();
     let file = |id| package.sources.file(id).path();
-    assert_eq!(package.manifest.map(file), Some("una.toml"));
-    assert_eq!(package.lock.map(file), Some("verification.lock"));
+    assert_eq!(package.manifest.map(file), Some("ita.una"));
+    assert_eq!(package.lock.map(file), Some("ita.lock"));
     let names: Vec<&str> = package.modules.iter().map(|&id| file(id)).collect();
     assert_eq!(
         names,
@@ -1431,7 +1431,7 @@ fn core_prints_the_package_s_core_ir_as_una_core_1() {
     // ADR 0109 rule 6: the header records the profile, after the edition; `app` by default.
     assert!(
         text.starts_with(
-            "{\"schema\":\"una.core/1\",\"edition\":\"0.1\",\"profile\":\"app\",\"complete\":"
+            "{\"schema\":\"una.core/1\",\"edition\":\"0.5\",\"profile\":\"app\",\"complete\":"
         ),
         "{text}"
     );

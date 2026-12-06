@@ -844,12 +844,14 @@ build_steps_in_order() {
     product_save || return 1
     # The product holds the solver (ADR 0124, #1996): it checks every package of examples/ at
     # tier 1, whose contracts are proof obligations; a `una` without the solver fails them with
-    # U5003.
+    # U5003. A package's manifest is `una.toml`, or `ita.una` from edition 0.4 (ADR 0122; every
+    # example since ADR 0140 rule 19).
     sh -c '
         una=$1 checked=0
-        for manifest in examples/*/una.toml; do
-            [ -f "$manifest" ] || continue
-            "$una" check --tier 1 "${manifest%/una.toml}" || { echo "release gates: FAIL: the product does not check ${manifest%/una.toml} (#2254)"; exit 1; }
+        for package in examples/*/; do
+            package=${package%/}
+            [ -f "$package/una.toml" ] || [ -f "$package/ita.una" ] || continue
+            "$una" check --tier 1 "$package" || { echo "release gates: FAIL: the product does not check $package (#2254)"; exit 1; }
             checked=$((checked + 1))
         done
         [ "$checked" -gt 0 ] || { echo "release gates: FAIL: no package of examples/ for the product to check (#2254)"; exit 1; }
@@ -1074,7 +1076,8 @@ gate_determinism() {
         [ "$first" = "$second" ]
         hashes() {
             {
-                find tests/conformance examples -name una.toml -exec dirname {} \;
+                find tests/conformance -name una.toml -exec dirname {} \;
+                find examples -mindepth 2 -maxdepth 2 \( -name una.toml -o -name ita.una \) -exec dirname {} \;
                 find tests/conformance -mindepth 2 -maxdepth 2 -type f -name "*.una"
             } | LC_ALL=C sort | while read -r target; do
                 printf "%s %s\n" "$("$UNA_PRODUCT" --json check "$target" | shasum -a 256 | cut -c1-16)" "$target"

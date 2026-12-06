@@ -1,0 +1,18 @@
+ita events_example
+  version 0.1.0
+  edition 0.5
+
+labels
+  PII
+  Location
+
+trusted
+  events.keys
+
+escapes
+  checked per module 1
+
+run
+  entry events.main
+  grants
+    console

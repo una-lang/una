@@ -441,7 +441,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-ba7516648cf5 refinement pantry.stock.example "restocking adds to the amount" 200 >= 0
+; ob-a8d7030ea3c6 refinement pantry.stock.test "restocking adds to the amount" 200 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -457,7 +457,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-5633d1abbd55 refinement pantry.stock.example "restocking adds to the amount" 300 >= 0
+; ob-e427e6d57514 refinement pantry.stock.test "restocking adds to the amount" 300 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -488,7 +488,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-68a43ba25217 precondition pantry.stock.example "using up takes from the amount" 4 <= Item(name: "eggs", amount: 6, measure: Pieces).amount
+; ob-2af1c1c11e25 precondition pantry.stock.test "using up takes from the amount" 4 <= Item(name: "eggs", amount: 6, measure: Pieces).amount
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -519,7 +519,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-07799a1b7afe refinement pantry.stock.example "using up takes from the amount" 6 >= 0
+; ob-043b46172fd8 refinement pantry.stock.test "using up takes from the amount" 6 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -535,7 +535,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-6949e2737304 refinement pantry.stock.example "using up takes from the amount" 4 >= 0
+; ob-70ee8837e7b8 refinement pantry.stock.test "using up takes from the amount" 4 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -566,7 +566,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-f65ca7cd8534 refinement pantry.stock.example "the shopping list names what ran out" 0 >= 0
+; ob-4a633b13d7ae refinement pantry.stock.test "the shopping list names what ran out" 0 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -582,7 +582,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-206d310a74a0 refinement pantry.stock.example "the shopping list names what ran out" 6 >= 0
+; ob-cebcdfc7c13f refinement pantry.stock.test "the shopping list names what ran out" 6 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -616,7 +616,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-f65ca7cd8534 refinement pantry.stock.example "the shopping list names what ran out" 0 >= 0
+; ob-4a633b13d7ae refinement pantry.stock.test "the shopping list names what ran out" 0 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -662,7 +662,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-93457f301c19 refinement pantry.stock.example "totals count one measure only" 500 >= 0
+; ob-070b913bfe3c refinement pantry.stock.test "totals count one measure only" 500 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -678,7 +678,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-6279d2a3aaf3 refinement pantry.stock.example "totals count one measure only" 200 >= 0
+; ob-9291939633c0 refinement pantry.stock.test "totals count one measure only" 200 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -712,7 +712,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-56973adde090 refinement pantry.stock.example "totals count one measure only" 6 >= 0
+; ob-7cf3756e4410 refinement pantry.stock.test "totals count one measure only" 6 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -758,7 +758,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-8465170a9a80 refinement pantry.stock.example "an item the pantry does not have amounts to zero" 6 >= 0
+; ob-128cfc7207ce refinement pantry.stock.test "an item the pantry does not have amounts to zero" 6 >= 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -774,7 +774,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-99dbb8eb05a6 refinement pantry.stock.example "the average of three counts is rounded down" [2, 4, 10].len > 0
+; ob-d0b51ad13abf refinement pantry.stock.test "the average of three counts is rounded down" [2, 4, 10].len > 0
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)

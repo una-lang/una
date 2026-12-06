@@ -69,7 +69,7 @@ fn package(name: &str, grants: &str, source: &str, data: &[(&str, &[u8])]) -> Pa
     )
     .unwrap();
     std::fs::copy(
-        root().join("examples/hello/verification.lock"),
+        root().join("verification.lock"),
         dir.join("verification.lock"),
     )
     .unwrap();
