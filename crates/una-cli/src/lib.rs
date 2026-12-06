@@ -17,6 +17,9 @@ mod ita_registry;
 mod lsp;
 mod migrate;
 mod musl_inputs;
+#[cfg(test)]
+#[cfg(target_os = "macos")]
+mod other_user_image;
 mod package;
 mod preview;
 mod proof_key;
