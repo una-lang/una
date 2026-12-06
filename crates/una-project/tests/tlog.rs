@@ -522,6 +522,133 @@ fn a_release_statement_names_a_package() {
     }
 }
 
+#[test]
+fn a_release_statement_needs_packages_of_a_source() {
+    // #2733: the reader checked `name` (#2676) but took any space-free text as a need's name
+    // and any text as the source. Each `needs` name is a package name by the rule of `name`,
+    // its version a full version (`spec/30 §11` rule 6), and the source a name that
+    // `publish to` could write: `itaty`, or a lowercase word of 1 to 64 bytes that is not
+    // `path`, `git` or `workspace` (`spec/30 §2`, §3 rule 2).
+    use una_project::tlog::release::parse_statement;
+    let base = STATEMENT.replacen("needs itaty text_utf8 1.0.3\n", "", 1);
+    let needing = |line: &str| base.replacen("needs itaty json 2.1.0", line, 1);
+    let longest = format!("{}/{}", "o".repeat(39), "n".repeat(64));
+    for (good, version) in [
+        ("json", "2.1.0"),
+        ("acme/json", "0.0.0"),
+        ("l", "1.0.0-rc.1"),
+        ("a1/l2_b3", "2147483647.0.1"),
+        (longest.as_str(), "2.1.0"),
+    ] {
+        let read = parse_statement(&needing(&format!("needs itaty {good} {version}")));
+        assert_eq!(
+            read.map(|s| (s.needs[0].1.clone(), s.needs[0].2.to_string())),
+            Ok((good.to_owned(), version.to_owned())),
+            "needs {good} {version}"
+        );
+    }
+    let owner_too_long = format!("{}/json", "o".repeat(40));
+    let name_too_long = format!("acme/{}", "n".repeat(65));
+    for bad in [
+        "/",
+        "acme/",
+        "/json",
+        "Json",
+        "acme/Json",
+        "acme/json/x",
+        "acme//json",
+        "a/json",
+        "json_",
+        "js__on",
+        "9json",
+        "_json",
+        "owner:acme",
+        "acme:json",
+        "..",
+        "../json",
+        "acme/js\u{202e}on",
+        "acme/j\u{e9}son",
+        "json\r",
+        owner_too_long.as_str(),
+        name_too_long.as_str(),
+    ] {
+        assert!(
+            parse_statement(&needing(&format!("needs itaty {bad} 2.1.0"))).is_err(),
+            "needs `{bad}`"
+        );
+    }
+    // The version of a need: three parts, no leading zero, no build metadata.
+    for bad in [
+        "2.1",
+        "2",
+        "02.1.0",
+        "2147483648.0.0",
+        "2.1.0+b",
+        "2.1.0-",
+        "2.1.0-01",
+        "v2.1.0",
+        "",
+    ] {
+        assert!(
+            parse_statement(&needing(&format!("needs itaty json {bad}"))).is_err(),
+            "version `{bad}`"
+        );
+    }
+    // A missing or extra word, or a need's name twice, is still refused.
+    for bad in [
+        "needs itaty json",
+        "needs itaty  json 2.1.0",
+        "needs itaty json 2.1.0 x",
+        "needs itaty json 2.1.0\nneeds itaty json 2.2.0",
+    ] {
+        assert!(parse_statement(&needing(bad)).is_err(), "`{bad}`");
+    }
+
+    // The source, and the source of every need with it.
+    let sourced = |source: &str| {
+        STATEMENT
+            .replacen("source itaty", &format!("source {source}"), 1)
+            .replace("needs itaty ", &format!("needs {source} "))
+    };
+    let longest_source = "s".repeat(64);
+    for good in [
+        "itaty",
+        "acme",
+        "a",
+        "test",
+        "corp_2",
+        longest_source.as_str(),
+    ] {
+        assert_eq!(
+            parse_statement(&sourced(good)).map(|s| s.source),
+            Ok(good.to_owned()),
+            "source {good}"
+        );
+    }
+    let source_too_long = "s".repeat(65);
+    for bad in [
+        "",
+        "path",
+        "git",
+        "workspace",
+        "Itaty",
+        "acme_",
+        "ac__me",
+        "9acme",
+        "_acme",
+        "q.c[me",
+        "owner:acme",
+        "acme/corp",
+        "..",
+        "https://acme.example",
+        "ac\u{e9}me",
+        "acme\r",
+        source_too_long.as_str(),
+    ] {
+        assert!(parse_statement(&sourced(bad)).is_err(), "source `{bad}`");
+    }
+}
+
 /// Root metadata of `version`, its root keys `roots` (seeds), signed by the seeds `signers`.
 fn root_document(version: u64, expires: u64, roots: &[u8], signers: &[u8]) -> String {
     let key = |seed: u8, name: &str| {

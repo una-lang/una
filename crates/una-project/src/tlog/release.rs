@@ -85,7 +85,10 @@ pub fn parse_statement(text: &str) -> Result<Statement, String> {
         at += 1;
         Ok(value.to_owned())
     };
+    // The source is a name that `publish to` could write (`spec/30 §2`, §3 rule 2), and the
+    // source of every `needs` line, which must equal it, with it (#2733).
     let source = field("source")?;
+    crate::ita::check_source_name(&source)?;
     // The name the statement is about is a package name, as a yank's or an advisory's is
     // (ADR 0122 rules 6 and 44, #2676).
     let name = super::state::package_name(&field("name")?)?;
@@ -125,9 +128,11 @@ pub fn parse_statement(text: &str) -> Result<Statement, String> {
                 "`{need_name}` is needed from `{need_source}`; a release needs only packages of its own source"
             ));
         }
+        // Each need names a package, by the rule of the statement's own `name` (#2733).
+        let need_name = super::state::package_name(need_name)?;
         needs.push((
             (*need_source).to_owned(),
-            (*need_name).to_owned(),
+            need_name,
             Version::parse_full(need_version)?,
         ));
     }

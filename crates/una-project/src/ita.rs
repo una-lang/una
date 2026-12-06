@@ -231,9 +231,7 @@ pub fn parse_ita_manifest<'a>(text: impl Into<ita::Text<'a>>) -> (Manifest, Vec<
     // package has no `sources`, so the source is the one its workspace's `itaty.una` declares,
     // checked when it is published or yanked (`spec/30 §2` rule 4, §15 rule 1), never here.
     if let Some(target) = &read.publish_to
-        && target.value != ITATY
-        && (RESERVED_SOURCES.contains(&target.value.as_str())
-            || !is_name_word(&target.value, 1, NAME_BYTES))
+        && check_source_name(&target.value).is_err()
     {
         errors.push(error(
             code,
@@ -520,6 +518,22 @@ pub fn is_digest(text: &str) -> bool {
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })
+}
+
+/// Checks a source name as `publish to` writes it, and as a release statement's `source` and
+/// `needs` lines carry it: `itaty`, or a name that `sources` could declare, a lowercase word
+/// of 1 to 64 bytes that is not `path`, `git` or `workspace` (`spec/30 §2` and §3 rule 2,
+/// ADR 0122 rule 8). O(length).
+pub fn check_source_name(source: &str) -> Result<(), String> {
+    if source == ITATY
+        || (!RESERVED_SOURCES.contains(&source) && is_name_word(source, 1, NAME_BYTES))
+    {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{source}` is not a source name: a source is `itaty` or a name that `sources` could declare"
+        ))
+    }
 }
 
 /// Checks `sources` (rule 8) and returns them by name.
