@@ -2066,8 +2066,8 @@ mod tests {
     }
 
     /// The search trusts a directory and a manifest of another user (#2427, #2429), on a disk
-    /// image whose every entry another user owns (`crate::other_user_image`, kept out of this file,
-    /// which starts no program, `tests/ita.rs` rule 31):
+    /// image whose every entry another user owns (`crate::tests::other_user_image`, kept out of
+    /// this file, which starts no program, `tests/ita.rs` rule 31):
     /// - a file of that user, in a directory of that user, taken as a manifest, is
     ///   [`Entry::Present`], so an owner check of a manifest, in [`listed_entry`] or
     ///   [`resolves_in_trust`], fails the test;
@@ -2098,7 +2098,7 @@ mod tests {
             std::fs::set_permissions(stage.join(at), std::fs::Permissions::from_mode(0o755))
                 .unwrap();
         }
-        let (mnt, _detached) = crate::other_user_image::mount(&dir);
+        let (mnt, _detached) = crate::tests::other_user_image::mount(&dir);
         let theirs = mnt.join("theirs");
         let file = theirs.join("clients.plist");
         let pkg = mnt.join("pkg");
