@@ -1,6 +1,6 @@
 """Writes formal/UnaFormal/F1/WithImportTests.lean (#538) from `una --json core --with-rejected`.
 
-The package is `formal/gen/with_import_tests.una` as the module `m` of an edition-0.2 package.
+The package is `formal/gen/with_import_tests.una` as the module `m` of an edition-0.3 package.
 `una check` rejects `run` (C5(b), U4002) and `chime_secret` (ruling E's case (a), U4002); the
 export lists rejected declarations under `rejected`, which are put back into the module, in source
 order, and the document is marked complete. Nothing else of the export changes. A second document,

@@ -1,6 +1,6 @@
 """Writes formal/UnaFormal/F1/FixedImportTests.lean (#548) from `una --json core --with-rejected`.
 
-The package is `formal/gen/fixed_import_tests.una` as the module `m` of an edition-0.2 package.
+The package is `formal/gen/fixed_import_tests.una` as the module `m` of an edition-0.3 package.
 `una check` rejects the `_secret` functions (U4001), so the export lists them under `rejected`;
 the importer reads one complete document, so they are put back into the module, in source order,
 and the document is marked complete. Nothing else of the export changes.

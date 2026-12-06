@@ -1,7 +1,7 @@
 """Writes formal/UnaFormal/F1/QuietImportTests.lean (#1553) from `una --json core --with-rejected`.
 
 The package is `formal/gen/quiet_import_tests.una` as the module `m`, the file `src/m.una`, of an
-edition-0.2 package whose `una.toml` names it `quiet_import_tests`, version `0.1.0`. `una check`
+edition-0.3 package whose `una.toml` names it `quiet_import_tests`, version `0.1.0`. `una check`
 rejects `loud` (U4003), so the export lists it under `rejected`; the importer reads one complete
 document, so it is put back into the module, in source order, and the document is marked
 complete. Nothing else of the export changes. The export wraps the operations of `feed` and
