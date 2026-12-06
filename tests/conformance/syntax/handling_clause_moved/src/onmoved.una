@@ -16,7 +16,7 @@ fetch(id: Int) -> Int
 pub pages(ids: List[Int]) -> List[Int]
   fails FetchError
 =
-  let pages = together for id in ids
+  const pages = together for id in ids
     fetch(id)
       if error pass
   pages

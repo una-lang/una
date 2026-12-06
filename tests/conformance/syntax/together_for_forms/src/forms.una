@@ -5,13 +5,13 @@ module forms
 
 pub bound(xs: List[Int]) -> List[Int]
 =
-  let ys = together for x in xs
+  const ys = together for x in xs
     x + 1
   ys
 
 pub assigned(xs: List[Int]) -> List[Int]
 =
-  let edit ys = [0]
+  var ys = [0]
   ys = together for x in xs
     x * 2
   ys
