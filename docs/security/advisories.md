@@ -11,12 +11,36 @@ A fix made before any release that it would affect is not an advisory. Neither i
 - **Critical:** an accepted program can move `secret` data, or a decision on it, to a public sink through an ordinary construct.
 - **High:** an accepted program breaks a stated guarantee, noninterference or authority, in a narrower shape, or the run uses a handler the checker did not check.
 - **Medium:** an accepted program reveals `internal`-labeled facts, or one bit decided by them.
-- **Low:** details of the machine or account that built a release are exposed in its artifacts.
+- **Low:** details of the machine or account that built a release are exposed in its artifacts, or a crafted package file can make una's output misrender in a terminal.
 - **Availability:** a denial of service: an accepted program that reads untrusted input can be made to use resources, time or memory, without bound or superlinearly in the size of that input.
 
 "Affected" names the releases that `CHANGELOG.md` names. Where it names none, the entry says so, rather than infer a range.
 
 ## Advisories
+
+### UNA-SA-029: una's output wrote hidden characters from package files and source raw to the terminal
+
+- **Severity:** Low
+- **Affected:** every published release from v0.1.0 through v0.5.4, in every edition, for the text of `una.toml` and `verification.lock`, file names, source excerpts, and una's rendering of source text (`una test`, `una core`, `una contract`, `una obligations`, `una trace`); from v0.4.0 through v0.5.4 also for `ita.una` and `ita.lock` and for the line of a started task that ended alone, in both engines; the `--trace` file of native executables from v0.2.0 through v0.5.4, and of `una run` from v0.4.0 through v0.5.4. Reproduced on v0.5.4 and v0.3.16.
+- **Fixed in:** v0.5.5. The v0.3 and v0.1 lines are retired and have no release with the fix: their users should upgrade to the latest release.
+- **Summary:** kind: terminal injection (#2156). Text that una did not write reached the terminal raw in its human output: ESC, BEL, NUL, CSI and OSC sequences, other C0 and C1 controls (U+009B, U+0085), direction overrides (U+202E), line and paragraph separators, zero-width characters and U+FEFF. Three paths were affected. A key or value of `una.toml`, `verification.lock`, `ita.una` or `ita.lock` that decodes to such a character, and a file name or source excerpt holding one, was printed raw in diagnostics, in load errors and in the text of `una report`, `una ita` and `una migrate` (#2603). A test name, a failed expectation's line or a value that `una test` printed, and a text literal or doc comment that `una core`, `una contract`, `una obligations` or `una trace` printed, wrote C1 controls, separators, zero-width characters and U+FEFF raw, and the `--json` documents carried them raw (#2633). The U6003 line of a started task that ended alone named its module's file raw in both engines, and the `--trace` file of `una run` and of executables held C1 controls, separators and U+FEFF of a value raw (#2638). So a crafted manifest, file name or source, for example in a dependency or a downloaded example, could set the terminal's title, clear or hide lines, on some terminals write the clipboard (OSC 52), or reorder text to disguise a message. No guarantee of a Una program is affected: labels, authority and verification are unchanged, and no data left the machine through una itself. Every text una renders itself now writes those characters as `\u{…}`, once, and only them, so the toolchain's own text is unchanged; excerpts show them as U+FFFD with every offset kept; every `--json` document and the trace file write them as `\u` escapes and decode to the exact text (`spec/13 §5`). A program's own output, such as `@console.print` under `una run` and the lines of an executable, is the program's and is written as it is. Users of an affected release should upgrade; until then, read the manifests, file names and sources of a package from an untrusted origin with a tool that shows control characters, or use `--json`, before running una on it in a terminal.
+- **References:** #2603, #2633, #2638, #2156, `spec/13 §5`.
+
+### UNA-SA-028: `una migrate` dropped an empty grant list, so a migrated package lost its check-time refusal of host capabilities
+
+- **Severity:** High
+- **Affected:** v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3 and v0.5.4: `una migrate` of a package whose `una.toml` has `[run] grants = []`.
+- **Fixed in:** v0.5.5.
+- **Summary:** in `una.toml`, `[run] grants = []` states that the program gets no host capability (#925), so `una check` and `una build` refuse a `main` that uses one (U3012). `ita.una` cannot write an empty grant list. `una migrate` wrote no `run grants` line and reported no error, so the migrated package checked and built clean. At run time, `una run` and an executable still refuse a capability the operator does not grant with `--grant`, so a run is not given authority it was not granted. What was lost is the refusal at check and build time that the package had stated. Now `una migrate` refuses such a package and names the setting. It also reads back every setting of the `ita.una` it would write and refuses on any difference, so a migration can no longer drop, widen or default a setting. Users of an affected release should upgrade, and should check any package they migrated from a `una.toml` with `grants = []`, and add the grants they intend, or none of the capabilities, to its code.
+- **References:** #2627, #925, `spec/30 §8`.
+
+### UNA-SA-027: the schedule of rate-limited requests could follow secret data through a cycle of handlers
+
+- **Severity:** High
+- **Affected:** v0.4.0, v0.5.0, v0.5.1, v0.5.2, v0.5.3 and v0.5.4, in editions `0.4` and `0.5`, under `una run` and in native executables run with a limited grant (`http:...;N/second`).
+- **Fixed in:** v0.5.5.
+- **Summary:** a grant can limit how many requests a program makes per second (`L_lim`, `spec/27 §9`). It is accepted only when the code between two requests of one task is not timed by data above the grant's label. The check of that code (P11) summarizes handlers whose operations call each other through their capabilities as one unit. When it did so, it counted only the handlers inside that cycle and dropped the other handlers of the same capability. If one of those made the request, the program was accepted although `secret` work ran between its requests. Where the limit cut a request, whether the next request was cut depended on that work, and the program could send that bit out. Now every handler of the capability counts, and the program is refused with U4001. Users of an affected release should upgrade. Until then, do not combine a limited `http` grant with handlers whose operations call each other through their capabilities in a package that handles `secret` data.
+- **References:** #2622, #2541, `spec/27 §9`, `spec/27 §11`, ADR 0116.
 
 ### UNA-SA-026: the condition of `for until` was trusted without proving its operations
 
