@@ -401,7 +401,7 @@ fn shows_manifest_and_lock(dir: &Path, files: &[&Block], path: &str, at: usize) 
     assert!(
         shown("ita.lock") || shown("verification.lock"),
         "{path}, package at line {at}: shows no lock; a reader's package without one stops with \
-         U7009 or U7004, so the page shows it (or the command that writes it and its result)"
+         U7009 or U7004, so the page shows it, as `una ita lock` writes it"
     );
     if shown("ita.lock") {
         let fresh = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -538,6 +538,13 @@ fn check_guide(path: &str, scratch_base: usize) -> [usize; 4] {
             continue;
         }
         let at = block.line;
+        // A reader copies a guide file by file, so a module shown on its own would be completed
+        // with a default manifest and lock that the reader never gets (review 2 of #2487, L2).
+        assert!(
+            block.kind() != "una" || !READER_GUIDES.contains(&path),
+            "{path}, block at line {at}: a `una` block of a reader's guide belongs to a package \
+             that shows its manifest and lock"
+        );
         assert!(
             ["una", "json", "sh", "text", "ebnf"].contains(&block.kind()),
             "{path}, block at line {at}: a `{}` block outside a package is not checked",
@@ -717,6 +724,40 @@ fn a_package_of_a_readers_guide_without_its_lock_fails() {
     assert_eq!(files.len(), 2);
     assert!(files.iter().all(|file| file.package == Some(1)));
     shows_manifest_and_lock(&scratch(990_000), &files, READER_GUIDES[0], 1);
+}
+
+#[test]
+#[should_panic(expected = "shows no manifest")]
+fn a_package_of_a_readers_guide_without_its_manifest_fails() {
+    // Review 2 of #2487, L2: the manifest assertion can fail.
+    let text = "`ita.lock`\n```text\nlock 1\n```\n`src/demo.una`\n```una\nmodule demo\n```\n";
+    let blocks = blocks(text);
+    let files: Vec<&Block> = blocks.iter().collect();
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|file| file.package == Some(1)));
+    shows_manifest_and_lock(&scratch(990_001), &files, READER_GUIDES[0], 1);
+}
+
+#[test]
+#[should_panic(expected = "is not what")]
+fn a_package_of_a_readers_guide_with_a_wrong_lock_fails() {
+    // Review 2 of #2487, L2: an `ita.lock` shown that `una ita lock` would not write (another
+    // step budget) fails the comparison, so a page cannot show a stale lock.
+    let manifest = "ita demo\n  version 0.1.0\n  edition 0.5\n";
+    let wrong = "lock 1\n\nsolver\n  encoding \"una-smt-1\"\n  name \"z3\"\n  version \"5.1.0\"\n  logic \"QF_UFLIA\"\n  steps 1\n  seed 0\n";
+    let text = format!(
+        "`ita.una`\n```una\n{manifest}```\n`ita.lock`\n```text\n{wrong}```\n`src/demo.una`\n```una\nmodule demo\n```\n"
+    );
+    let blocks = blocks(&text);
+    let files: Vec<&Block> = blocks.iter().collect();
+    assert_eq!(files.len(), 3);
+    assert!(files.iter().all(|file| file.package == Some(1)));
+    let dir = scratch(990_002);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("ita.una"), manifest).unwrap();
+    std::fs::write(dir.join("ita.lock"), wrong).unwrap();
+    std::fs::write(dir.join("src/demo.una"), "module demo\n").unwrap();
+    shows_manifest_and_lock(&dir, &files, READER_GUIDES[0], 1);
 }
 
 #[test]
