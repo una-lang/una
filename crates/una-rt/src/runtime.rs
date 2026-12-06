@@ -2268,6 +2268,14 @@ pub fn quiet_leave(hush: bool) {
     });
 }
 
+/// Under virtual time the run follows the interpreter's schedule, on one worker whatever
+/// `--workers` asks (ADR 0117 rule 12). O(1).
+fn one_worker_under_virtual_time(options: &mut Options) {
+    if options.virtual_time {
+        options.concurrency.workers = 1;
+    }
+}
+
 /// Runs the executable: parses the command line, checks `main`'s capabilities against the
 /// grants, calls `entry`, the compiled `main`, on a thread with the stack that `--max-depth`
 /// needs, and writes the trace. Returns the exit code.
@@ -2298,11 +2306,7 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
         );
         return USAGE;
     }
-    // Under virtual time the run follows the interpreter's schedule, on one worker (ADR 0117
-    // rule 12).
-    if options.virtual_time {
-        options.concurrency.workers = 1;
-    }
+    one_worker_under_virtual_time(&mut options);
     // The run's host stop state is made first, so a signal that comes while the handlers are
     // installed counts for the run.
     let stop = RunStop::new(
@@ -3868,6 +3872,19 @@ mod tests {
         assert!(options.virtual_time);
         assert_eq!(options.stop_after, Some(3));
         assert!(parse_args(&strings(&["--virtual-time=yes"])).is_err());
+    }
+
+    /// ADR 0117 rule 12: a `--virtual-time` run has one worker even when `--workers` asks for
+    /// more, and a run on the real clock keeps the workers it asked for (#2600).
+    #[test]
+    fn virtual_time_runs_on_one_worker_whatever_workers_asks() {
+        let mut virtual_run = parse_args(&strings(&["--virtual-time", "--workers", "4"])).unwrap();
+        assert_eq!(virtual_run.concurrency.workers, 4);
+        one_worker_under_virtual_time(&mut virtual_run);
+        assert_eq!(virtual_run.concurrency.workers, 1);
+        let mut real_run = parse_args(&strings(&["--workers", "4"])).unwrap();
+        one_worker_under_virtual_time(&mut real_run);
+        assert_eq!(real_run.concurrency.workers, 4);
     }
 
     #[test]

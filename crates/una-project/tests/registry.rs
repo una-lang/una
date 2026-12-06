@@ -746,6 +746,22 @@ fn watch_reports_new_entries_and_checks_its_position() {
         )
         .is_err()
     );
+    // The name rule is the manifest's and the log's (#2600): a one-byte owner, an owner of 40
+    // bytes, a doubled `_` and a trailing `_` are refused here as in a log entry.
+    for name in [
+        "a/ledger".to_owned(),
+        format!("{}/ledger", "o".repeat(40)),
+        "acme/led__ger".to_owned(),
+        "acme/ledger_".to_owned(),
+    ] {
+        let text = format!("ita-watch/1\nsource acme\nowner acme 0\nname {name} 1\n");
+        assert!(
+            Position::parse(&text, "acme", "acme").is_err(),
+            "{name} was read as a package's name"
+        );
+        let start = Position::start("acme", "acme");
+        assert!(watch(&mut chain, &start, std::slice::from_ref(&name)).is_err());
+    }
     let report = watch(&mut chain, &position, &[]).unwrap();
     let new: Vec<(String, u64)> = report
         .entries
