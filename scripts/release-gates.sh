@@ -100,7 +100,7 @@
 # The preflight (#2685): before any gate, and before OUT is written, the run checks the premises of
 # the machine that a gate would otherwise find false hours in: the Docker daemon answers on the
 # run's context when a Docker gate is named, the open-file limit is at least 10240 (raised when it
-# can be), and the volume of OUT has at least UNA_GATES_MIN_FREE_GB (default 35) GB free. A false
+# can be), and the volume of OUT has at least UNA_GATES_MIN_FREE_GB (default 45, above the peak of a whole run) GB free. A false
 # one stops the run with exit code 4, "could not run", which names the cause and its fix and is
 # never a FAIL row. The locale is set, not checked: every gate runs under LC_ALL=C (#2177).
 # Exit code: the record's verdict (#1933): 0 for PASS (every gate), 1 for FAIL (a gate failed, or
@@ -416,7 +416,7 @@ preflight() {
     fi
     echo "release gates: preflight: open-file limit $soft"
     # The disk: the volume that holds OUT (the clone, its target directories and the logs).
-    floor=${UNA_GATES_MIN_FREE_GB:-35}
+    floor=${UNA_GATES_MIN_FREE_GB:-45}
     if ! [[ $floor =~ ^[1-9][0-9]{0,5}$ ]]; then
         echo "release gates: UNA_GATES_MIN_FREE_GB is a whole number of GB, at least 1, not $floor" >&2
         exit 2

@@ -35,7 +35,7 @@ Status: Normative for the project's workflow (#232). GitHub Actions is not used,
 
 - The Docker daemon answers (`docker info`, bounded to 60 s) on the run's context, `desktop-linux` (#1082), when a Docker gate is named. A daemon that does not answer is named as such, never read as a Z3 cache volume that lacks its library (#2564).
 - The open-file limit is at least 10240: the run raises its soft limit to 65536, or to the hard limit, and stops when it stays lower (a launchd job starts with 256, #2111).
-- The volume of `OUT` has at least `UNA_GATES_MIN_FREE_GB` GB free (default 35; a whole run peaks at about 42 GB, below). A value that is not a whole number of at least 1 is a usage error (exit code 2).
+- The volume of `OUT` has at least `UNA_GATES_MIN_FREE_GB` GB free (default 45; a whole run peaks at about 42 GB, below). A value that is not a whole number of at least 1 is a usage error (exit code 2).
 - The locale is set, not checked: every gate runs under `LC_ALL=C` and `LANG=C`, as the nightly run does, so the caller's locale changes no gate's output (#2177); the run's log names the caller's `LC_ALL`.
 
 The Z3 library is not checked there: each solver gate verifies its own cache entry before its command (`scripts/z3-library.sh`, #1996), and the Docker gates read their cache volumes. The nightly run (outside this repository) checks more before it starts this script: each shipped target's Z3 cache volume, a quiet machine, the Keychain patterns, the network and the hosted x86-64 evidence of the SHA, which it dispatches and waits for when it is missing.
