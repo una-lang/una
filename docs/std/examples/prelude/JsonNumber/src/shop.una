@@ -10,7 +10,7 @@ priced(raw: Text) -> JsonNumber
 
 shown(raw: Text) -> Text
 =
-  let outcome = attempt priced(raw)
+  const outcome = attempt priced(raw)
   when outcome
     is Ok(price) -> "price {price}"
     else -> "{raw} is not a decimal"
