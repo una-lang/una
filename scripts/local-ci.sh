@@ -18,6 +18,9 @@
 # the release gates' limits leg of that architecture, and none of the steps above; alone, --limits
 # runs scripts/limits.sh here.
 #
+# Every step runs by default. The `mac` gate of scripts/release-gates.sh sets UNA_LOCAL_CI_COVERED
+# to skip the steps that another gate of the same run runs (#2688, below); its log names that gate.
+#
 # Usage: scripts/local-ci.sh [--linux | --linux-arm64] [--limits]
 set -u
 
@@ -223,6 +226,50 @@ if [ "$#" -ne 0 ]; then
     exit 2
 fi
 
+# The steps (#2688): one id per step of this run, the one list that `step` below accepts and that
+# crates/una-cli/tests/release_gates.rs reads, which holds every step to exactly one gate of
+# scripts/release-gates.sh: the `mac` gate, or the gate of its own that runs it there.
+LOCAL_CI_STEPS="released-sections format clippy test timing-oracles timing-crypto timing-scaling
+    no-libm-release-build no-libm-executables no-libm-canaries no-libm fma-canary doc-links
+    rust-api-docs hunt-unit-tests formal formal-replay tls-release load-commands-canaries pack
+    load-commands check-release"
+steps=""
+for entry in $LOCAL_CI_STEPS; do steps="$steps $entry"; done
+LOCAL_CI_STEPS=${steps# }
+# The steps a gate of its own runs in the same run of scripts/release-gates.sh (#2688,
+# docs/release-gates.md §2 "Each check once"): UNA_LOCAL_CI_COVERED, a space-separated list of
+# step=gate, which only the `mac` gate sets, and only for the gates its run names. Such a step
+# is skipped here and its log line names the gate. Unset or empty, the default, every step runs,
+# by hand and in the Linux legs (the container never gets the variable). A
+# value that names no step, or is not step=gate, fails the run before any step.
+covered=""
+for entry in ${UNA_LOCAL_CI_COVERED:-}; do
+    case $entry in
+        *=*) ;;
+        *) fail "UNA_LOCAL_CI_COVERED holds $entry, which is not step=gate (#2688)" ;;
+    esac
+    case " $LOCAL_CI_STEPS " in
+        *" ${entry%%=*} "*) ;;
+        *) fail "UNA_LOCAL_CI_COVERED names ${entry%%=*}, which is no step of scripts/local-ci.sh (#2688)" ;;
+    esac
+    case ${entry#*=} in
+        "" | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) fail "UNA_LOCAL_CI_COVERED names the gate '${entry#*=}' for ${entry%%=*}, which is not a gate's name (#2688)" ;;
+    esac
+    covered="$covered $entry"
+done
+if [ -n "$covered" ]; then
+    echo "== Steps that a gate of their own runs in this run (#2688):$covered"
+fi
+# The gate that covers the step $1, or nothing.
+covered_by() {
+    for entry in $covered; do
+        if [ "${entry%%=*}" = "$1" ]; then
+            printf '%s\n' "${entry#*=}"
+            return 0
+        fi
+    done
+}
+
 # The Z3 built into una (ADR 0124 rules 1 and 19): scripts/z3-library.sh gives the library of
 # supply-chain/z3.lock from the cache (UNA_Z3_CACHE; inside the container a named volume),
 # verified against the digest its build recorded, or builds it once; every cargo step gets it
@@ -231,25 +278,37 @@ UNA_Z3_LIB=$(scripts/z3-library.sh) || fail "the Z3 library of supply-chain/z3.l
 export UNA_Z3_LIB
 
 target=$(rustc -vV | sed -n 's/^host: //p')
+# Runs the step with the id $1 and the name $2 as the command that follows, unless the caller
+# said that a gate of its own run covers it (UNA_LOCAL_CI_COVERED, above): then the log names
+# that gate and the step does not run here (#2688).
 step() {
-    name=$1
-    shift
+    id=$1 name=$2
+    shift 2
+    case " $LOCAL_CI_STEPS " in
+        *" $id "*) ;;
+        *) fail "the step $id ($name) is not in LOCAL_CI_STEPS (#2688)" ;;
+    esac
     echo "== $name"
+    gate=$(covered_by "$id")
+    if [ -n "$gate" ]; then
+        echo "skipped: the $gate gate of this run of scripts/release-gates.sh runs it (step $id, #2688)"
+        return 0
+    fi
     "$@" || fail "$name"
 }
 pack() {
-    step "Pack the release archive of $target" scripts/release.sh "$target"
+    step pack "Pack the release archive of $target" scripts/release.sh "$target"
     # The release `una` just packed, and examples/hello that it links, ask the dynamic loader
     # only for what scripts/load-commands.txt lists (#1103).
-    step "Load commands" scripts/load-commands.sh "$root/target/release-remapped/release/una"
+    step load-commands "Load commands" scripts/load-commands.sh "$root/target/release-remapped/release/una"
     # Under emulation the check runs the packed `una` with one verifier thread, as the serial
     # tests do (#286): a `una run` that starts several solver processes from many threads at once
     # can deadlock inside the translator (#1133). The check's own time limits and single retry
     # are a second guard.
     if [ -n "${UNA_LOCAL_CI_SERIAL:-}" ]; then
-        step "Check the release archive of $target" env RAYON_NUM_THREADS=1 scripts/check-release.sh "$target"
+        step check-release "Check the release archive of $target" env RAYON_NUM_THREADS=1 scripts/check-release.sh "$target"
     else
-        step "Check the release archive of $target" scripts/check-release.sh "$target"
+        step check-release "Check the release archive of $target" scripts/check-release.sh "$target"
     fi
 }
 if [ -n "$release_pack" ]; then
@@ -267,7 +326,7 @@ if [ -n "${UNA_LOCAL_CI_RELEASED_SECTIONS_ON_HOST:-}" ] && [ -f /.dockerenv ]; t
     echo "== Released sections of CHANGELOG.md"
     echo "skipped: checked on the host before the container"
 else
-    step "Released sections of CHANGELOG.md" \
+    step released-sections "Released sections of CHANGELOG.md" \
         env -u UNA_SKIP_RELEASED_SECTIONS scripts/check-released-sections.sh
 fi
 # Likewise the security advisories' releases (#715): the host ran their test with the tags
@@ -277,15 +336,15 @@ if [ -n "${UNA_LOCAL_CI_ADVISORIES_ON_HOST:-}" ] && [ -f /.dockerenv ]; then
     echo "== Security advisories' releases"
     echo "skipped where git reads no tags: checked on the host before the container"
 fi
-step "Format" cargo fmt --all --check
-step "Clippy" cargo clippy --workspace --all-targets --locked -- -D warnings
+step format "Format" cargo fmt --all --check
+step clippy "Clippy" cargo clippy --workspace --all-targets --locked -- -D warnings
 # Under emulation (--linux on an arm64 Mac, through Rosetta), the tests run one at a time, on
 # one thread each: processes spawned from many threads at once can hang there (#286). The
 # native runs, --linux-arm64 among them, keep full parallelism.
 if [ -n "${UNA_LOCAL_CI_SERIAL:-}" ]; then
-    step "Test (serial)" env RAYON_NUM_THREADS=1 cargo test --workspace --locked -- --test-threads=1
+    step test "Test (serial)" env RAYON_NUM_THREADS=1 cargo test --workspace --locked -- --test-threads=1
 else
-    step "Test" cargo test --workspace --locked
+    step test "Test" cargo test --workspace --locked
 fi
 # The security timing oracles (#1145): every test of crates/una-cli/tests/timing_channels.rs is
 # a real-clock oracle of a timing channel, ignored in the ordinary test run and run only here and
@@ -303,11 +362,11 @@ if [ -n "${UNA_LOCAL_CI_SERIAL:-}" ] || [ "$translated" = 1 ]; then
     echo "== Timing channels (cryptography: timing and scaling)"
     echo "skipped: under emulation the real clock is not the runtime's; run on a native host (macOS, --linux-arm64)"
 else
-    step "Timing channels (security oracles)" \
+    step timing-oracles "Timing channels (security oracles)" \
         cargo test --release --locked -p una-cli --test timing_channels -- --ignored --test-threads=1 --nocapture
-    step "Timing channels (cryptography: timing)" \
+    step timing-crypto "Timing channels (cryptography: timing)" \
         cargo test --release --locked -p una-crypto --test timing -- --ignored --test-threads=1 --nocapture
-    step "Timing channels (cryptography: scaling)" \
+    step timing-scaling "Timing channels (cryptography: scaling)" \
         cargo test --release --locked -p una-crypto --test perf -- --test-threads=1 --nocapture
 fi
 # No C math library symbol (#1092), in what ships: a test build unifies the features of
@@ -315,21 +374,21 @@ fi
 # that `una` every runnable program of tests/conformance/runtime that the native backend
 # compiles (scripts/no-libm-build.sh, into a fresh target/no-libm), and reads the release
 # graph's features and the undefined symbols of all of them (scripts/no-libm.sh), strictly.
-step "Build (release) for the C math library check" \
+step no-libm-release-build "Build (release) for the C math library check" \
     env CARGO_TARGET_DIR="$root/target" cargo build --locked --release -p una-cli -p una-rt
 no_libm="$root/target/no-libm"
 rm -rf "${no_libm:?}"
-step "Native executables of the release una" \
+step no-libm-executables "Native executables of the release una" \
     scripts/no-libm-build.sh "$root/target/release/una" "$no_libm"
-step "No C math library symbol (canaries)" scripts/no-libm-test.sh
-step "No C math library symbol" \
+step no-libm-canaries "No C math library symbol (canaries)" scripts/no-libm-test.sh
+step no-libm "No C math library symbol" \
     scripts/no-libm.sh "$root/target/release/una" "$root/target/release/libuna_rt.a" \
     "$no_libm/executables" "$no_libm/una-without-solver"
 # The x86-64 contraction canary (#1228; ADR 0114 Appendix C rule 7, ADR 0120 Appendix A): the
 # float corpus's contraction-sensitive case, built with the shipped flags, passes the FMA gate of
 # scripts/check-fma.sh, and built with contraction forced on it makes the gate fail. It runs on
 # the --linux leg; on an AArch64 host it prints that it is not applicable.
-step "FMA gate (contraction canary)" scripts/fma-canary.sh
+step fma-canary "FMA gate (contraction canary)" scripts/fma-canary.sh
 # The documents' links (#708): every link of the documents names a tracked file or directory,
 # and every fragment a heading of its document; the check's own test refuses each kind of
 # broken link first. It needs only Python 3 and git, so it runs everywhere, the containers
@@ -337,32 +396,32 @@ step "FMA gate (contraction canary)" scripts/fma-canary.sh
 # and the documents are the host's check, said here.
 if [ -n "${UNA_LOCAL_CI_DOC_LINKS_ON_HOST:-}" ] && [ -f /.dockerenv ] \
     && ! git ls-files --error-unmatch README.md >/dev/null 2>&1; then
-    step "Document links (self-test)" scripts/doc-links.py --self-test
+    step doc-links "Document links (self-test)" scripts/doc-links.py --self-test
     echo "skipped: the documents, which git cannot list here; checked on the host before the container"
 else
-    step "Document links" sh -c 'scripts/doc-links.py --self-test && scripts/doc-links.py'
+    step doc-links "Document links" sh -c 'scripts/doc-links.py --self-test && scripts/doc-links.py'
 fi
 # The Rust API documentation (#2442): every crate of the workspace documents with rustdoc's
 # warnings denied, so that no intra-doc link is broken or names an item that the documentation
 # does not show (a private one). A link to an item that exists on one platform only resolves
 # there and fails on the other, so the step runs on macOS and in both Linux containers.
-step "Rust API documentation" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+step rust-api-docs "Rust API documentation" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 
 # The security hunt's tests that need no compiler (#767): its generators, drivers, two-run oracle
 # and release gate. Python runs with -B, so the checkout gets no bytecode files.
-step "Security hunt (unit tests)" sh -c 'cd scripts/security-hunt && PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests'
+step hunt-unit-tests "Security hunt (unit tests)" sh -c 'cd scripts/security-hunt && PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s tests'
 
 # The formal track (docs/plan/formal-track.md §6, #46): the Lean development builds with the
 # pinned toolchain, and no stated theorem depends on `sorry`.
-step "Formal (Lean)" scripts/formal.sh
+step formal "Formal (Lean)" scripts/formal.sh
 
 # The replay of the findings through the re-check (#528): S-01 to S-12, S-04 and S-05 keep their
 # verdicts, compared byte for byte with the recorded output.
-step "Formal replay" docs/reviews/formal-m2-replay/check.sh
+step formal-replay "Formal replay" docs/reviews/formal-m2-replay/check.sh
 
 # A release build never trusts the test certificate authority of una-http (ADR 0074, N-28).
-step "Test (release, TLS trust)" cargo test --release --locked -p una-http --test tls
-step "Load commands (canaries)" scripts/load-commands-test.sh
+step tls-release "Test (release, TLS trust)" cargo test --release --locked -p una-http --test tls
+step load-commands-canaries "Load commands (canaries)" scripts/load-commands-test.sh
 # On Linux the archive is packed and checked in the release image (scripts/local-ci/
 # Dockerfile.release, glibc 2.28, #2105), whose toolchain supply-chain/z3.lock records, in a
 # second container that the host starts after this one, with the same target volume; this
