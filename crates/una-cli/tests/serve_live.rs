@@ -449,7 +449,93 @@ fn a_live_server_answers_over_loopback_and_drains_at_the_host_stop() {
         seen.push(trace);
         let _ = std::fs::remove_dir_all(&dir);
     }
-    assert_eq!(seen[0], seen[1], "the engines' traces differ");
+    // The interpreter's schedule (`spec/27 §8` rule 2) parks the driver in its third `next`
+    // before the started task answers the second request, so the stop, which the test sends
+    // after it reads that answer, interrupts that `next`. Native code under the real clock runs
+    // the started task on another worker beside the driver (`spec/27 §1` rule 2): on a loaded
+    // machine the answer, and the stop, can come before the driver's next iteration start, and
+    // then the third `next` never happens (`spec/26 §6` rule 4: a `for ever` ends at the first
+    // iteration start after a host stop request). #2741, as #2678 for the hard stop.
+    let interpreter = unsequenced(&seen[0]);
+    let native = unsequenced(&seen[1]);
+    let shorter = without_root_next_before_stop(&interpreter);
+    assert!(
+        shorter.len() + 1 == interpreter.len(),
+        "the interpreter's trace has a `next` that the stop interrupts: {}",
+        seen[0]
+    );
+    assert!(
+        native == interpreter || native == shorter,
+        "the engines' traces differ: {} against {}",
+        seen[0],
+        seen[1]
+    );
+}
+
+#[test]
+fn the_drain_comparison_accepts_both_timings_of_the_last_next() {
+    // #2741: the two traces of the linux-x86-64 run on ef35b0bc2, `reply`'s arguments elided.
+    let print = |line: &str| serde_json::json!({"args": {"line": format!("\"{line}\"")}, "capability": "Console", "instance": "host:Console", "op": "print", "outcome": {"kind": "ok", "value": "unit"}});
+    let next = || serde_json::json!({"args": {}, "capability": "HttpServer", "instance": "host:HttpServer", "op": "next", "outcome": {"kind": "redacted", "level": "internal"}});
+    let reply = |task: &str| serde_json::json!({"args": {}, "capability": "HttpServer", "instance": "host:HttpServer", "op": "reply", "outcome": {"kind": "redacted", "level": "internal"}, "task": task});
+    let stop = || serde_json::json!({"outcome": {"kind": "stop"}});
+    let close = || serde_json::json!({"args": {}, "capability": "HttpServer", "instance": "host:HttpServer", "op": "close", "outcome": {"kind": "ok", "value": "unit"}});
+    let interpreter = vec![
+        print("serving"),
+        next(),
+        reply("s1.1"),
+        next(),
+        reply("s1.2"),
+        next(),
+        stop(),
+        close(),
+        print("stopped"),
+    ];
+    let native = vec![
+        print("serving"),
+        next(),
+        reply("s1.1"),
+        next(),
+        reply("s1.2"),
+        stop(),
+        close(),
+        print("stopped"),
+    ];
+    let shorter = without_root_next_before_stop(&interpreter);
+    assert_eq!(native, shorter);
+    assert_eq!(shorter.len() + 1, interpreter.len());
+    // A trace that lost anything else, an earlier `next`, a `reply` or the `close`, is not
+    // accepted, and a trace with no `next` right before its `stop` loses nothing.
+    for gone in [3, 4, 6] {
+        let mut wrong = native.clone();
+        wrong.remove(gone);
+        assert!(wrong != interpreter && wrong != shorter);
+    }
+    assert_eq!(without_root_next_before_stop(&native), native);
+    // A started task's `next` right before the `stop` is not the driver's, and stays.
+    let mut tasked = interpreter.clone();
+    tasked[5]["task"] = serde_json::json!("s1.3");
+    assert_eq!(without_root_next_before_stop(&tasked), tasked);
+}
+
+/// `events` without the root task's `next` right before the `stop` event, if it has one: the
+/// `next` that a host stop interrupts when the driver reached its iteration start before the
+/// stop (#2741).
+fn without_root_next_before_stop(events: &[Value]) -> Vec<Value> {
+    let stop = events
+        .iter()
+        .position(|event| event["outcome"]["kind"] == "stop" && event.get("op").is_none());
+    let interrupted = stop.and_then(|at| at.checked_sub(1)).filter(|&at| {
+        events[at]["capability"] == "HttpServer"
+            && events[at]["op"] == "next"
+            && events[at].get("task").is_none()
+    });
+    events
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| Some(*at) != interrupted)
+        .map(|(_, event)| event.clone())
+        .collect()
 }
 
 /// A `next` under a `within` of 200 ms with no peer: it fails with `TimedOut` on the real clock,
