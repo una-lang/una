@@ -2030,7 +2030,8 @@ mod tests {
     /// and root, fails it. It needs root, so it is ignored and runs only with `--ignored` as
     /// root; run so as another user, it fails, never passes with nothing checked. No leg runs
     /// it today: as an ordinary user, the macOS test
-    /// `on_macos_the_search_trusts_a_directory_and_a_manifest_of_another_user` is the case.
+    /// `on_macos_the_search_trusts_a_directory_and_a_manifest_of_another_user` is the case, on a
+    /// disk image whose entries another user owns.
     #[cfg(unix)]
     #[test]
     #[ignore = "needs root: run with --ignored as root"]
@@ -2064,50 +2065,146 @@ mod tests {
         assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
     }
 
-    /// The fixture of another user that macOS ships: `/private/var/db/locationd/clients.plist`,
-    /// a regular file of mode 0644 in a directory of mode 0755, both owned by `_locationd`
-    /// (205), below directories of root that neither group nor others can write. Checked by
-    /// mode and owner alone, never by [`searched`] or [`entry`], which the test checks; a
-    /// macOS that no longer has it fails the test, which then needs another fixture.
+    /// Detaches the disk image mounted at its path when dropped, also when a test fails, before
+    /// [`Removed`] removes the fixture it is mounted in.
     #[cfg(target_os = "macos")]
-    const MACOS_FILE_OF_ANOTHER_USER: &str = "/private/var/db/locationd/clients.plist";
+    struct Detached(PathBuf);
 
-    /// The search trusts a directory and a manifest of another user (#2427, #2429), on a real
-    /// file of the system that another user owns, in a directory that user owns
-    /// ([`MACOS_FILE_OF_ANOTHER_USER`]):
-    /// - taken as a manifest, the file is [`Entry::Present`], so an owner check of a manifest,
-    ///   in [`listed_entry`] or [`resolves_in_trust`], fails the test;
-    /// - taken as a loose file, the search looks for a manifest in its directory and in every
-    ///   one above it, up to the root, and finds none, so an owner check of the directories
-    ///   searched stops at the first and fails it.
+    #[cfg(target_os = "macos")]
+    impl Drop for Detached {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("hdiutil")
+                .args(["detach", "-quiet", "-force"])
+                .arg(&self.0)
+                .status();
+        }
+    }
+
+    /// Mounts, read-only at `dir/mnt`, a disk image of the tree `dir/stage` whose every entry
+    /// uid 65534 (`nobody`) owns: a fixture of another user that needs no privilege and no file
+    /// of the system (#2703; the hosted macOS runners of #2690 cannot read the system file the
+    /// test used before). An ordinary user cannot give a file away, but can make an HFS+ image
+    /// of a tree it owns, and macOS honors the owners of an image attached with `-owners on`.
+    /// Each catalog record of the image holds its owner in its BSD information, big-endian:
+    /// ownerID, groupID, two flag bytes, then the mode (Apple TN1150, `HFSPlusBSDInfo`). The
+    /// owner of each record of a directory or a regular file that this user owns is rewritten;
+    /// the caller checks the owner of every entry it uses on the mounted volume.
+    #[cfg(target_os = "macos")]
+    fn image_of_another_user(dir: &Path) -> (PathBuf, Detached) {
+        use std::os::unix::fs::MetadataExt;
+        use std::process::Command;
+        let stage = dir.join("stage");
+        let meta = std::fs::metadata(&stage).unwrap();
+        let mut owned = meta.uid().to_be_bytes().to_vec();
+        owned.extend_from_slice(&meta.gid().to_be_bytes());
+        let image = dir.join("theirs.dmg");
+        let made = Command::new("hdiutil")
+            .args(["create", "-quiet", "-fs", "HFS+", "-volname", "theirs"])
+            .args(["-format", "UDRW", "-srcfolder"])
+            .arg(&stage)
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "hdiutil create: {}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        let mut bytes = std::fs::read(&image).unwrap();
+        let mut rewritten = 0;
+        let mut at = 0;
+        while at + 12 <= bytes.len() {
+            let kind = u16::from_be_bytes([bytes[at + 10], bytes[at + 11]]) & 0o170000;
+            if bytes[at..at + 8] == owned[..] && (kind == 0o040000 || kind == 0o100000) {
+                bytes[at..at + 4].copy_from_slice(&65534u32.to_be_bytes());
+                rewritten += 1;
+                at += 12;
+            } else {
+                at += 1;
+            }
+        }
+        assert!(
+            rewritten > 0,
+            "no owner record of this user in {}",
+            image.display()
+        );
+        std::fs::write(&image, &bytes).unwrap();
+        let mnt = dir.join("mnt");
+        std::fs::create_dir(&mnt).unwrap();
+        let attached = Command::new("hdiutil")
+            .args(["attach", "-quiet", "-readonly", "-nobrowse", "-noautoopen"])
+            .args(["-owners", "on", "-mountpoint"])
+            .arg(&mnt)
+            .arg(&image)
+            .output()
+            .unwrap();
+        let detached = Detached(mnt.clone());
+        assert!(
+            attached.status.success(),
+            "hdiutil attach: {}",
+            String::from_utf8_lossy(&attached.stderr)
+        );
+        (mnt, detached)
+    }
+
+    /// The search trusts a directory and a manifest of another user (#2427, #2429), on a disk
+    /// image whose every entry another user owns ([`image_of_another_user`]):
+    /// - a file of that user, in a directory of that user, taken as a manifest, is
+    ///   [`Entry::Present`], so an owner check of a manifest, in [`listed_entry`] or
+    ///   [`resolves_in_trust`], fails the test;
+    /// - the same file taken as a loose file: the search looks for a manifest in its directory
+    ///   and in every one above it, up to the root, and finds none, so an owner check of the
+    ///   directories searched stops at the first and fails it;
+    /// - a package of that user gives its loose file the edition its manifest names.
     ///
-    /// No manifest can be put there without privilege, so the edition read from a manifest of
-    /// another user is [`as_root_a_package_of_another_user_gives_its_edition`]'s case. macOS
-    /// only, where the fixture is part of the system: the macOS legs run it; no Linux image the
-    /// legs use is known to hold a file and a directory of another non-root user, so the Linux
-    /// legs do not build it.
+    /// The image needs `hdiutil`, which macOS has: the macOS legs run it, the Linux legs do not
+    /// build it, and [`as_root_a_package_of_another_user_gives_its_edition`] is the case as root.
     #[cfg(target_os = "macos")]
     #[test]
     fn on_macos_the_search_trusts_a_directory_and_a_manifest_of_another_user() {
-        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let dir = owner_only_fixture("other-dir");
         let _guard = Removed(dir.clone());
         let me = own_uid(&dir);
-        let file = PathBuf::from(MACOS_FILE_OF_ANOTHER_USER);
-        let theirs = file.parent().unwrap().to_path_buf();
-        let file_meta = std::fs::symlink_metadata(&file).unwrap();
-        let dir_meta = std::fs::symlink_metadata(&theirs).unwrap();
-        for (at, meta) in [(&file, &file_meta), (&theirs, &dir_meta)] {
+        let stage = dir.join("stage");
+        std::fs::create_dir_all(stage.join("theirs")).unwrap();
+        std::fs::create_dir_all(stage.join("pkg/src")).unwrap();
+        manifest_at(&stage.join("theirs/clients.plist"), "not a manifest\n");
+        manifest_at(
+            &stage.join("pkg/ita.una"),
+            "ita a\n  version 0.1.0\n  edition 0.4\n",
+        );
+        manifest_at(&stage.join("pkg/src/x.una"), "module x\n");
+        for at in ["", "theirs", "pkg", "pkg/src"] {
+            std::fs::set_permissions(stage.join(at), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+        }
+        let (mnt, _detached) = image_of_another_user(&dir);
+        let theirs = mnt.join("theirs");
+        let file = theirs.join("clients.plist");
+        let pkg = mnt.join("pkg");
+        let loose = pkg.join("src/x.una");
+        for at in [
+            &mnt,
+            &theirs,
+            &file,
+            &pkg,
+            &pkg.join("src"),
+            &pkg.join("ita.una"),
+            &loose,
+        ] {
+            let meta = std::fs::symlink_metadata(at).unwrap();
             assert!(
-                meta.uid() != me && meta.uid() != 0 && meta.mode() & 0o022 == 0,
-                "the fixture {} (uid {}, mode {:o}) is no longer another user's, writable by its \
-                 owner only: pick another",
+                meta.uid() == 65534 && meta.uid() != me && meta.mode() & 0o022 == 0,
+                "the fixture {} (uid {}, mode {:o}) is not another user's, writable by its owner \
+                 only",
                 at.display(),
                 meta.uid(),
                 meta.mode() & 0o7777
             );
         }
-        assert!(file_meta.is_file() && dir_meta.is_dir());
+        assert!(std::fs::symlink_metadata(&file).unwrap().is_file());
+        assert!(std::fs::symlink_metadata(&theirs).unwrap().is_dir());
         for at in theirs.ancestors().skip(1) {
             let meta = std::fs::symlink_metadata(at).unwrap();
             assert_eq!(
@@ -2138,6 +2235,9 @@ mod tests {
             "the search did not look into {} and every directory above it",
             theirs.display()
         );
+        // A package of another user gives its edition.
+        assert_eq!(entry(&pkg.join("ita.una")), Ok(Entry::Present));
+        assert_eq!(enclosing(&loose).unwrap(), Some(Edition::V0_4));
     }
 
     /// The race fixture of #2449: `shared` (0775, where the search stops), `shared/mine`
