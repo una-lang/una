@@ -39,7 +39,7 @@ use std::ops::Range;
 
 use una_diag::Code;
 
-pub use lock::{DEFAULT_SOLVER_VERSION, Lock, parse_lock};
+pub use lock::{DEFAULT_SOLVER_VERSION, Lock, parse_lock, parse_lock_file};
 pub use manifest::{
     Boundary, Ceiling, Contract, Drive, Edition, Extents, Format, MAX_DRIVE_MILLISECONDS,
     MAX_MEMORY_CAP, MAX_SERVE_MILLISECONDS, Manifest, Mount, Profile, Serve, is_grant,

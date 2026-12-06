@@ -10,7 +10,7 @@ use una_project::itaoca::Itaoca;
 use una_project::tree::{EntryId, entry_id};
 use una_project::vendor::Problem;
 use una_project::{
-    Edition, Format, Manifest, ProjectError, Role, discover, parse_lock, parse_manifest_file,
+    Edition, Format, Manifest, ProjectError, Role, discover, parse_lock_file, parse_manifest_file,
 };
 use una_syntax::ita;
 use una_syntax::{FileId, SourceDb, SourceFile, Span};
@@ -1423,7 +1423,9 @@ pub fn project(package: &Package) -> (Manifest, Vec<Diagnostic>) {
         },
     };
     match (package.lock, package.manifest) {
-        (Some(id), _) => located(id, parse_lock(package.sources.file(id).text()).1),
+        // Read as the file on disk: a byte order mark or an ill-formed UTF-8 sequence is U7004
+        // where it is (#2743).
+        (Some(id), _) => located(id, parse_lock_file(package.sources.file(id)).1),
         // A missing lock is located at the start of the package manifest.
         (None, Some(manifest)) => diagnostics.push(Diagnostic::error(
             Code::U7004,

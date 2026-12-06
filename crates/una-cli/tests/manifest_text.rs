@@ -630,3 +630,96 @@ fn una_migrate_refuses_a_una_toml_with_a_byte_order_mark_or_invalid_utf8() {
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+/// `una migrate` reads `verification.lock` as the file on disk too (#2743): a byte order mark
+/// at its start, or an ill-formed UTF-8 sequence in a value or in a comment, refuses the
+/// migration with U7004 at it, and nothing is written or removed. Decoded, the sequence in
+/// `solver_version` would be a U+FFFD pinned in `ita.lock` as the solver's version, a silent
+/// change of the value. `una check` reports the same U7004 at the same place. The same lock
+/// without them migrates.
+#[test]
+fn una_migrate_refuses_a_verification_lock_with_a_byte_order_mark_or_invalid_utf8() {
+    let manifest = b"[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n\n[run]\nentry = \"main\"\n";
+    let (before, after) = LOCK.split_once("5.1.0\"").unwrap();
+    let cases: [(&str, Vec<u8>, &str); 4] = [
+        (
+            "bom",
+            [b"\xef\xbb\xbf", LOCK.as_bytes()].concat(),
+            "verification.lock:1:1: byte order mark at the start of verification.lock (U7004)",
+        ),
+        (
+            "solver_version",
+            [before.as_bytes(), b"5.1.0\xff\"", after.as_bytes()].concat(),
+            "verification.lock:3:24: invalid UTF-8 byte sequence in verification.lock (U7004)",
+        ),
+        (
+            "comment",
+            [LOCK.as_bytes(), b"# \xff\n"].concat(),
+            "verification.lock:7:3: invalid UTF-8 byte sequence in verification.lock (U7004)",
+        ),
+        (
+            "cut off at the end",
+            [LOCK.as_bytes(), b"# \xe2\x82"].concat(),
+            "verification.lock:7:3: invalid UTF-8 byte sequence in verification.lock (U7004)",
+        ),
+    ];
+    for (name, lock, listed) in cases {
+        let root = scratch(&format!("migrate-lock-encoding-{name}"));
+        std::fs::write(
+            root.join("src/main.una"),
+            "module main\n\npub main() -> Unit = unit\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("una.toml"), manifest).unwrap();
+        std::fs::write(root.join("verification.lock"), &lock).unwrap();
+        let package = root.to_str().unwrap();
+        for args in [
+            &["--color", "never", "migrate", package][..],
+            &["--color", "never", "migrate", "--dry-run", package],
+            &["--json", "migrate", package],
+        ] {
+            let output = una(&root, args);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{name} {args:?}: {stderr}");
+            assert!(
+                stderr.contains(&format!("error: {listed}")),
+                "{name} {args:?}: {stderr}"
+            );
+            assert!(!stdout.contains('\u{fffd}'), "{name} {args:?}: {stdout}");
+            assert!(!root.join("ita.una").exists(), "{name} {args:?}");
+            assert!(!root.join("ita.lock").exists(), "{name} {args:?}");
+            assert_eq!(std::fs::read(root.join("una.toml")).unwrap(), manifest);
+            assert_eq!(std::fs::read(root.join("verification.lock")).unwrap(), lock);
+        }
+        // `una check` reads the lock in the same way: the same U7004, message and place.
+        let (place, message) = listed.split_once(": ").unwrap();
+        let mut at = place.split(':').skip(1).map(|n| n.parse::<u64>().unwrap());
+        let (line, col) = (at.next().unwrap(), at.next().unwrap());
+        let output = una(&root, &["--json", "check", "--tier", "0", package]);
+        assert_eq!(output.status.code(), Some(1), "{name}");
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let diagnostic = &document["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "U7004", "{name}: {document}");
+        assert_eq!(
+            format!("{} (U7004)", diagnostic["message"].as_str().unwrap()),
+            message,
+            "{name}"
+        );
+        assert_eq!(diagnostic["primary"]["file"], "verification.lock", "{name}");
+        assert_eq!(diagnostic["primary"]["start"]["line"], line, "{name}");
+        assert_eq!(diagnostic["primary"]["start"]["col"], col, "{name}");
+        // The control: the same package with the lock as written migrates.
+        write(&root, "verification.lock", LOCK);
+        let output = una(&root, &["--color", "never", "migrate", package]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let pinned = std::fs::read_to_string(root.join("ita.lock")).unwrap();
+        assert!(pinned.contains("version \"5.1.0\""), "{name}: {pinned}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

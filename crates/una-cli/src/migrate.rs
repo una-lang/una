@@ -103,8 +103,9 @@ pub(crate) fn migrate_command(
     // ill-formed UTF-8 sequence refuses the migration, and nothing is written (#2737).
     let empty = una_syntax::SourceFile::new("una.toml", b"");
     let toml_file = old.manifest.map_or(&empty, |id| old.sources.file(id));
-    let lock_text = old.lock.map(|id| old.sources.file(id).text().to_owned());
-    let migration = match migrate(toml_file, lock_text.as_deref(), options.name) {
+    // `verification.lock` as read from disk too, its encoding checked in the same way (#2743).
+    let lock_file = old.lock.map(|id| old.sources.file(id));
+    let migration = match migrate(toml_file, lock_file, options.name) {
         Ok(migration) => migration,
         Err(reasons) => {
             for reason in reasons {

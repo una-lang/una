@@ -15,6 +15,37 @@ pub(crate) struct Table<'t, 'i> {
     pub(crate) entries: &'t DeTable<'i>,
 }
 
+/// The errors of the encoding of `file`, a TOML document named `name` as read from disk and
+/// decoded once (`spec/01 §1`), each with `code`: a byte order mark at its start, and each
+/// ill-formed UTF-8 sequence, which decoding replaced by U+FFFD, where it is. A literal U+FFFD
+/// written in the file is valid UTF-8 and is not one (#2604, #2737, #2743). O(n) in the size of
+/// the file.
+pub(crate) fn encoding_errors(
+    file: &una_syntax::SourceFile,
+    code: Code,
+    name: &str,
+) -> Vec<ProjectError> {
+    let text = file.text();
+    let mut errors = Vec::new();
+    if text.starts_with('\u{feff}') {
+        errors.push(ProjectError::new(
+            code,
+            0..'\u{feff}'.len_utf8(),
+            format!("byte order mark at the start of {name}"),
+        ));
+    }
+    for (offset, c) in text.char_indices() {
+        if c == char::REPLACEMENT_CHARACTER && file.is_invalid_sequence(offset) {
+            errors.push(ProjectError::new(
+                code,
+                offset..offset + c.len_utf8(),
+                format!("invalid UTF-8 byte sequence in {name}"),
+            ));
+        }
+    }
+    errors
+}
+
 /// Parses `text`, or reports its syntax error with `code`.
 pub(crate) fn parse<'i>(
     text: &'i str,
