@@ -1,0 +1,35 @@
+# The deflake-on-entry areas (#2687, process v6 phase 0): scripts/deflake.py reads this list.
+# The PR check runs the copy origin/main holds, so a pull request cannot narrow its own selection.
+#
+# One rule per line: a kind, a space, a Python regular expression. Lines starting with # are comments.
+#
+#   path RE    a test function in a file whose path matches RE (searched, from the repository root) is
+#              in the concurrency and timing areas
+#   name RE    a test function whose name matches RE is in those areas, wherever it lives
+#   body RE    a test function whose body matches RE is in those areas, wherever it lives
+#   quiet RE   a file whose path matches RE is class Q (the quiet machine of the night, process v6): a
+#              wall-clock bound in it is allowed, since nothing in it runs in a pull request's check
+#
+# A test that changed and matches a path, name or body rule runs 20 times (50 for lane S) under load.
+# Besides the quiet files, every `#[ignore]`d test and every test of the exclusive groups of
+# .config/nextest.toml (threads-required = "num-cpus", which the PR check never runs) is class Q.
+
+# The scheduler, tasks, timers, deadlines, the reactor and serving, in each engine.
+path ^crates/una-rt/src/(sched|tasks|started|timer|deadline|reactor|driver|interrupt|serve|sockets|runtime)\.rs$
+path ^crates/una-interp/src/(clock|concurrency|tasks|stopping|serve_trace)\.rs$
+path ^crates/una-interp/src/machine/
+path ^crates/una-http/
+path ^crates/una-sys/(src|tests)/
+# The una-cli suites of serving, tasks, clocks, limits and timing.
+path ^crates/una-cli/tests/(serve_[a-z_]+|http|http_limits|limiter|clock_readings|cost_clock|task_switch_report|timing_graph|native_faults|recovery|headless|outer_sandbox|interp_scaling)\.rs$
+path ^crates/una-crypto/tests/(timing|perf)\.rs$
+
+name (^|_)(concurrent|concurrently|concurrency|parallel|race|races|racing|thread|threads|spawn|spawns|spawned|task|tasks|worker|workers|pool|pools|timer|timers|timeout|timeouts|deadline|deadlines|elapse|elapsed|sleep|sleeps|wake|wakes|woken|sched|scheduler|serve|serves|served|server|cancel|cancels|cancelled|abandon|abandons|abandoned|clock|clocks|timing|latency|lock|locks|mutex|channel|channels|interleaving|preempt|preempted|drain|drains|hang|hangs|hung|stall|stalls|late|lateness|wall)(_|$)
+
+body thread::(spawn|scope|sleep|park)|Instant::now|\.elapsed\(\)|SystemTime::now|Barrier|Condvar|mpsc::|recv_timeout|--workers|--virtual-time|set_read_timeout|set_write_timeout
+
+# Class Q files: oracles and suites that only the release gates or the night run.
+quiet ^crates/una-cli/tests/timing_channels\.rs$
+quiet ^crates/una-crypto/tests/(timing|perf)\.rs$
+# The rate-limit suite whose wall-clock bounds fail on a loaded machine even on main (pr-check leaves it out).
+quiet ^crates/una-cli/tests/http_limits\.rs$
