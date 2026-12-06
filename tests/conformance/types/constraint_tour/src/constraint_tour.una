@@ -13,7 +13,9 @@ pub same[T: Eq](a: T, b: T) -> Bool = a == b
 
 pub different[T: Ord](a: T, b: T) -> Bool = a != b
 
-pub largest[T: Ord](xs: List[T], floor: T) -> T = xs.fold(initial: floor, step: fn(best, x) -> max(best, b: x))
+pub largest[T: Ord](xs: List[T], floor: T) -> T = xs.fold(initial: floor,
+  step: fn(best, x) -> max(best, b: x)
+)
 
 pub total[T: Integer](xs: List[T]) -> Int = xs.map(each: fn(x) -> x.to_int()).sum()
 
@@ -25,15 +27,15 @@ pub uses_lowest[T: Integer](a: T, b: T) -> T = lowest(a, b: b)
 
 pub everything(bytes: List[U8], names: List[Text], levels: List[Level], boxes: List[Box]) -> Bool
 =
-  let bytes_total = sum(bytes)
-  let longest = largest(names, floor: "")
-  let top = largest(levels, floor: Low)
-  let sorted = sort(names)
-  let small = min(3, b: 4)
-  let a: I32 = 3
-  let b: I32 = -2
-  let small_i32 = min(a, b: b)
-  let found = boxes.contains(item: Box(size: 1, label: "a"))
-  let same_boxes = same(Box(size: 1, label: "a"), b: Box(size: 1, label: "a"))
-  let low = lowest(High, b: Mid)
+  const bytes_total = sum(bytes)
+  const longest = largest(names, floor: "")
+  const top = largest(levels, floor: Low)
+  const sorted = sort(names)
+  const small = min(3, b: 4)
+  const a: I32 = 3
+  const b: I32 = -2
+  const small_i32 = min(a, b: b)
+  const found = boxes.contains(item: Box(size: 1, label: "a"))
+  const same_boxes = same(Box(size: 1, label: "a"), b: Box(size: 1, label: "a"))
+  const low = lowest(High, b: Mid)
   bytes_total >= 0 and longest.len >= 0 and top != Low and sorted.len == names.len and small == 3 and found and same_boxes and low == Mid

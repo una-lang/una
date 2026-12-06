@@ -25,7 +25,7 @@ pub next(edit n: Int) -> Int
   ensures n == old(n) + 1
   ensures result == old(n)
 =
-  let before = n
+  const before = n
   n = n + 1
   before
 
@@ -34,21 +34,21 @@ pub total(take xs: List[Int]) -> Int = xs.len
 
 pub tour(flag: Bool) -> Pos
 =
-  let edit t = Tally(count: 0, label: "a")
+  var t = Tally(count: 0, label: "a")
   add(edit t, by: 2)
   edit t.add(by: 3)
-  let edit p = Pair(left: t, right: t)
+  var p = Pair(left: t, right: t)
   p.left.count = 10
   add(edit p.right, by: 1)
-  let edit k: Pos = 1
-  let was = next(edit k)
+  var k: Pos = 1
+  const was = next(edit k)
   if flag
     k = k + was
-  let edit xs = [1, 2, 3]
+  var xs = [1, 2, 3]
   set(edit xs, index: 0, item: 5)
-  let n = total(take xs)
+  const n = total(take xs)
   xs = [n]
-  let size = if flag
+  const size = if flag
     k = k + 1
     xs.len
   else

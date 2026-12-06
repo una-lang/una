@@ -1,4 +1,4 @@
--- test: in edition 0.2, a recursive kind needs a finite value, also through mutual recursion and a generic kind, and its recursion takes only type parameters as arguments; a base variant and swapped parameters are fine (spec/10 §12 rule 8, ADR 0060)
+-- test: from edition 0.2, a recursive kind needs a finite value, also through mutual recursion and a generic kind, and its recursion takes only type parameters as arguments; a base variant and swapped parameters are fine (spec/10 §12 rule 8, ADR 0060)
 -- spec: spec/10 §12
 -- expect: error U2002 at src/recrej.una:11:10
 -- expect: error U2002 at src/recrej.una:13:10

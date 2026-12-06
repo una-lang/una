@@ -30,22 +30,22 @@ plain(n: Int) -> Int = n
 
 pub missing_marker() -> Unit
 =
-  let edit t = Tally(count: 0)
+  var t = Tally(count: 0)
   add(t, by: 1)
 
 pub marker_on_plain() -> Int
 =
-  let edit n = 1
+  var n = 1
   plain(edit n)
 
 pub missing_take() -> Int
 =
-  let xs = [1]
+  const xs = [1]
   eat(xs)
 
 pub wrong_marker() -> Int
 =
-  let edit xs = [1]
+  var xs = [1]
   eat(edit xs)
 
 pub not_a_place() -> Unit
@@ -55,12 +55,12 @@ pub not_a_place() -> Unit
 
 pub take_a_field() -> Int
 =
-  let edit w = Wrap(items: [1])
+  var w = Wrap(items: [1])
   eat(take w.items)
 
 pub receiver_unmarked() -> Unit
 =
-  let edit t = Tally(count: 0)
+  var t = Tally(count: 0)
   t.add(by: 1)
 
 pub kind Wrap

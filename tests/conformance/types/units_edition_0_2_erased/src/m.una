@@ -1,4 +1,4 @@
--- test: the erasure twin of units_edition_0_2: the same program without the unit's declaration, which edition 0.2 accepts and edition 0.3 checks the same way (spec/13 §7, ADR 0104)
+-- test: a module with no unit declaration checks clean; the erasure twin of the retired case units_edition_0_2, whose rule the units cases of edition 0.3 keep (ADR 0104, ADR 0140 rule 18)
 -- spec: spec/13 §7
 -- expect: ok
 module m

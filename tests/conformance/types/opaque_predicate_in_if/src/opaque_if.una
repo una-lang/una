@@ -16,6 +16,6 @@ pub parse_slug(raw: Text) -> Slug
 =
   if valid_slug(raw) then raw else fail Malformed
 
-example "a slug with a leading dash is rejected"
+test "a slug with a leading dash is rejected"
   do parse_slug("-x")
   expect fails Malformed
