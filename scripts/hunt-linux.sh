@@ -27,7 +27,8 @@
 # executes lies in a volume. The gate checks that a confined run can use its own directory and
 # read its tools before any run (`sandbox.own_dir_problem`). The evidence is checked afterwards for
 # this checkout's path and the caller's home, which fail the gate: no personal path is published
-# with it.
+# with it. A FIFO, socket or device in the evidence fails the gate too, before the scan reads it
+# (scripts/hunt-evidence-scan.sh, #2580).
 # Docker is reached through the caller's environment (DOCKER_CONTEXT=desktop-linux on a Mac).
 #
 # Usage: scripts/hunt-linux.sh --linux-arm64|--linux OUT TIP
@@ -175,13 +176,8 @@ docker run --rm --platform "linux/$arch" --network none --read-only --cap-drop A
     --volume "$outvol:/from:ro" --volume "$out:/out" --entrypoint /bin/cp "$image" \
     -a /from/. /out/ || fail "copying the gate's evidence from $outvol to $out"
 [ "$status" -eq 0 ] || fail "the gate failed; its output is above, and its evidence is in $out"
-for path in "$root" "$HOME"; do
-    status=0
-    grep -rqF -- "$path" "$out" || status=$?
-    case $status in
-        0) fail "the evidence in $out holds the host path $path" ;;
-        1) ;;
-        *) fail "the scan of the evidence in $out for host paths failed" ;;
-    esac
-done
+# The host paths, by scripts/hunt-evidence-scan.sh, which first refuses any FIFO, socket or
+# device in the evidence: a run can make a FIFO, and a scan that read it would hang (#2580).
+problem=$(scripts/hunt-evidence-scan.sh "$out" "$root" "$HOME") \
+    || fail "${problem:-the scan of the evidence in $out for host paths failed}"
 echo "hunt (Linux): PASS (linux/$arch)"
