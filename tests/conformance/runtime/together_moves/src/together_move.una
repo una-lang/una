@@ -10,7 +10,7 @@ module together_move
 --- `xs` with `n` items added, edited in place when nothing else holds it.
 grown(xs: List[Int], n: Int) -> List[Int]
 =
-  let edit ys = xs
+  var ys = xs
   for i in 1..n
     ys = ys.append(item: i)
   ys
@@ -18,7 +18,7 @@ grown(xs: List[Int], n: Int) -> List[Int]
 --- The items of `xs`, joined by spaces.
 shown(xs: List[Int]) -> Text
 =
-  let edit out = ""
+  var out = ""
   for x in xs
     out = if out == "" then "{x}" else "{out} {x}"
   out
@@ -26,15 +26,15 @@ shown(xs: List[Int]) -> Text
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let edit xs = [1, 2, 3]
+  var xs = [1, 2, 3]
   together
-    let a = grown(xs, n: 1)
-    let b = grown(xs, n: 2)
-  let lengths = together for x in xs
+    const a = grown(xs, n: 1)
+    const b = grown(xs, n: 2)
+  const lengths = together for x in xs
     x + 1
   @console.print("{a.len} {b.len} {lengths.len}")
   @console.print(shown(xs))
-  let edit c = a
+  var c = a
   if c.len > 0
     edit c.set(index: 0, item: 10)
   @console.print("{c.len} {c.at(index: 0).or_else(default: 0)}")

@@ -1,0 +1,8 @@
+ita for_loop_deep_values
+  version 0.1.0
+  edition 0.5
+
+run
+  entry deep
+  grants
+    console

@@ -1437,7 +1437,8 @@ fn trace_arguments_are_keyed_by_source_names() {
     let test = una_in(Path::new(case), &["--json", "test"]);
     for (output, trace) in [
         (&run, json(&run)["trace"].clone()),
-        (&test, json(&test)["examples"][0]["trace"].clone()),
+        // A package of edition 0.5 (ADR 0140 rule 20): `una test` reports its `tests`.
+        (&test, json(&test)["tests"][0]["trace"].clone()),
     ] {
         assert_eq!(output.status.code(), Some(0), "{}", stdout(output));
         let args: Vec<(Value, Value)> = trace
@@ -1497,7 +1498,14 @@ fn no_trace_key_carries_a_binder_suffix() {
 fn case_traces(case: &str) -> Vec<Value> {
     let output = una(&["--json", "test", &format!("tests/conformance/{case}")]);
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
-    json(&output)["examples"]
+    // Edition 0.3 and later report `tests`, editions 0.1 and 0.2 `examples` (ADR 0105).
+    let document = json(&output);
+    let key = if document["tests"].is_array() {
+        "tests"
+    } else {
+        "examples"
+    };
+    document[key]
         .as_array()
         .unwrap()
         .iter()
@@ -1528,7 +1536,7 @@ fn the_review_traces_run_left_to_right_and_redact_every_labeled_position() {
             json!([{"n": "1"}]),
         ]
     );
-    let traces = case_traces("runtime/trace_redaction.una");
+    let traces = case_traces("runtime/trace_redaction");
     assert_eq!(
         traces,
         [json!([{

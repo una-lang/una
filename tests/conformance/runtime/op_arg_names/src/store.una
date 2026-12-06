@@ -30,12 +30,12 @@ handler mem() for Store
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let read = save(7, v: 3) with @s = mem()
+  const read = save(7, v: 3) with @s = mem()
     if error use None
-  let n = or_else(read, default: 0)
+  const n = or_else(read, default: 0)
   @console.print("read: {n}")
 
-example "saves and reads"
+test "saves and reads"
   given @s = mem()
   do or_else(save(7, v: 3), default: 0)
   expect result == 3

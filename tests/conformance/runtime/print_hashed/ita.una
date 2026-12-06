@@ -1,0 +1,12 @@
+ita print_hashed
+  version 0.1.0
+  edition 0.5
+
+trusted
+  hashed.reveal
+
+run
+  entry hashed.main
+  grants
+    console
+    keys "keys.toml"

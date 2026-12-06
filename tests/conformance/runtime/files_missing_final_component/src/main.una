@@ -19,7 +19,7 @@ describe(failure: FileError) -> Text
 show(path: Text) -> Text
   uses @files: Files[read]
 =
-  let content = attempt @files.read(path)
+  const content = attempt @files.read(path)
   when content
     is Ok -> "read"
     is Err(failure) -> describe(failure)
@@ -27,7 +27,7 @@ show(path: Text) -> Text
 save(path: Text) -> Text
   uses @files: Files[write]
 =
-  let saved = attempt @files.write(path, content: "entry")
+  const saved = attempt @files.write(path, content: "entry")
   when saved
     is Ok -> "written"
     is Err(failure) -> describe(failure)
@@ -36,13 +36,13 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @files: Files[read, write]
 =
-  let r0 = show("gone.txt")
+  const r0 = show("gone.txt")
   @console.print("read of a file that does not exist: {r0}")
-  let r1 = show("sub/gone.txt")
+  const r1 = show("sub/gone.txt")
   @console.print("read of one in a directory below: {r1}")
-  let r2 = save("sub/new.txt")
+  const r2 = save("sub/new.txt")
   @console.print("write of a file that does not exist: {r2}")
-  let r3 = show("sub/new.txt")
+  const r3 = show("sub/new.txt")
   @console.print("read of the file written: {r3}")
-  let r4 = show("sub/gone.txt")
+  const r4 = show("sub/gone.txt")
   @console.print("read of the other still: {r4}")

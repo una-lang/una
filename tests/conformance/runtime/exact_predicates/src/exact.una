@@ -36,15 +36,15 @@ pub counted(r: Result[U32, Rejected]) -> Int
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let top: U32 = 4294967295
-  let one: U32 = 1
-  let two: U32 = 2
+  const top: U32 = 4294967295
+  const one: U32 = 1
+  const two: U32 = 2
   @console.print("top: {scaled_large(top)}, one: {scaled_large(one)}, two: {scaled_large(two)}")
-  let a = attempt admit(top)
-  let b = attempt admit(one)
+  const a = attempt admit(top)
+  const b = attempt admit(one)
   @console.print("admitted: {counted(a)}, rejected: {1 - counted(b)}")
-  let c = attempt admit_inline(top)
-  let d = attempt admit_inline(one)
+  const c = attempt admit_inline(top)
+  const d = attempt admit_inline(one)
   @console.print("inline: {counted(c)}, rejected: {1 - counted(d)}")
-  let zero: U32 = 0
+  const zero: U32 = 0
   @console.print("past: {past_top(top)}, zero: {past_top(zero)}")

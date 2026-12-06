@@ -9,12 +9,12 @@ module task_depth_run
 --- returns the number of levels.
 deep(n: Int) -> Int
 =
-  let a = n + 1
-  let b = a * 2
-  let c = b + a
-  let d = c * 3
-  let e = d + b
-  let f = e * c
+  const a = n + 1
+  const b = a * 2
+  const c = b + a
+  const d = c * 3
+  const e = d + b
+  const f = e * c
   if n == 0 then 0 else deep(n - 1) + 1 + (a + b + c + d + e + f) * 0
 
 pub main() -> Unit
@@ -22,6 +22,6 @@ pub main() -> Unit
 =
   @console.print("starting")
   together
-    let x = deep(9900)
-    let y = deep(9900)
+    const x = deep(9900)
+    const y = deep(9900)
   @console.print("{x} {y}")

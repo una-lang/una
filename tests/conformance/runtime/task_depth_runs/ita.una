@@ -1,0 +1,8 @@
+ita task_depth_runs
+  version 0.1.0
+  edition 0.5
+
+run
+  entry task_depth_run
+  grants
+    console

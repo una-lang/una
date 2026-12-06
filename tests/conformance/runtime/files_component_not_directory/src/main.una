@@ -20,7 +20,7 @@ describe(failure: FileError) -> Text
 show(path: Text) -> Text
   uses @files: Files[read]
 =
-  let content = attempt @files.read(path)
+  const content = attempt @files.read(path)
   when content
     is Ok -> "read"
     is Err(failure) -> describe(failure)
@@ -28,7 +28,7 @@ show(path: Text) -> Text
 save(path: Text) -> Text
   uses @files: Files[write]
 =
-  let saved = attempt @files.write(path, content: "entry")
+  const saved = attempt @files.write(path, content: "entry")
   when saved
     is Ok -> "written"
     is Err(failure) -> describe(failure)
@@ -37,15 +37,15 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @files: Files[read, write]
 =
-  let r0 = show("note.txt/new.txt")
+  const r0 = show("note.txt/new.txt")
   @console.print("read of a name in a file: {r0}")
-  let r1 = save("note.txt/new.txt")
+  const r1 = save("note.txt/new.txt")
   @console.print("write of a name in a file: {r1}")
-  let r2 = show("note.txt/x/new.txt")
+  const r2 = show("note.txt/x/new.txt")
   @console.print("read below a name in a file: {r2}")
-  let r3 = save("note.txt/x/new.txt")
+  const r3 = save("note.txt/x/new.txt")
   @console.print("write below a name in a file: {r3}")
-  let r4 = show("sub/note.txt/x/new.txt")
+  const r4 = show("sub/note.txt/x/new.txt")
   @console.print("read below one in a directory below: {r4}")
-  let r5 = show("note.txt")
+  const r5 = show("note.txt")
   @console.print("read of the file: {r5}")

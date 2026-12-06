@@ -45,11 +45,11 @@ pick() -> Int
   fails Oops
 =
   together
-    let x = step("x", code: 0)
+    const x = step("x", code: 0)
       if error pass
-    let y = step("y", code: 1)
+    const y = step("y", code: 1)
       if error pass
-    let z = step("z", code: 2)
+    const z = step("z", code: 2)
       if error pass
   x + y + z
 
@@ -57,12 +57,12 @@ pub main() -> Unit
   uses @console: Console[print]
 =
   together
-    let a = say("a")
-    let b = say("bb")
-  let lengths = together for i in 1..3
+    const a = say("a")
+    const b = say("bb")
+  const lengths = together for i in 1..3
     say("t{i}")
-  let tried = attempt pick()
-  let outcome = when tried
+  const tried = attempt pick()
+  const outcome = when tried
     is Ok(n) -> "ok {n}"
     is Err(e) -> describe(e)
   @console.print("{a + b} {lengths.len} {outcome}")

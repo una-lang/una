@@ -1,0 +1,8 @@
+ita big_integer_thresholds
+  version 0.1.0
+  edition 0.5
+
+run
+  entry big
+  grants
+    console

@@ -19,7 +19,7 @@ shown(e: JsonError) -> Text
 
 outcome(t: Text) -> Text
 =
-  let parsed = attempt t.parse_json()
+  const parsed = attempt t.parse_json()
   when parsed
     is Ok(j) -> "ok"
     is Err(e) -> shown(e)
@@ -28,7 +28,7 @@ name_of(j: Json) -> Text
 =
   when j
     is Object(fields) ->
-      let name = fields.get(key: "name")
+      const name = fields.get(key: "name")
         if none use Null
       when name
         is Str(value) -> value
@@ -45,50 +45,50 @@ plus_one(j: Json) -> Json
 decimal(t: Text) -> Json
   fails JsonError
 =
-  let n = checked(t, is_json_number(it)) else fail Syntax(0)
+  const n = checked(t, is_json_number(it)) else fail Syntax(0)
   Decimal(n)
 
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let text = " \{ \"name\": \"Ana \\\"A\\\" \\u2028\", \"b\": \{\}, \"a\": [1, 2.50, -1E+3, true, null] \} "
-  let doc = text.parse_json()
+  const text = " \{ \"name\": \"Ana \\\"A\\\" \\u2028\", \"b\": \{\}, \"a\": [1, 2.50, -1E+3, true, null] \} "
+  const doc = text.parse_json()
     if error use Null
   @console.print("canonical: {doc.to_json()}")
-  let big = "123456789012345678901234567890".parse_json()
+  const big = "123456789012345678901234567890".parse_json()
     if error use Null
-  let tenth = "0.1".parse_json()
+  const tenth = "0.1".parse_json()
     if error use Null
   @console.print("big: {plus_one(big).to_json()} {tenth}")
-  let empty_array = "[]".parse_json()
+  const empty_array = "[]".parse_json()
     if error use Null
   @console.print("name: {name_of(doc).quote_json()}, missing: {name_of(empty_array)}")
-  let edit deep = ""
+  var deep = ""
   for i in 0..<513
     deep = "{deep}["
-  let e1 = outcome("")
-  let e2 = outcome("[1,]")
-  let e3 = outcome("01")
-  let e4 = outcome("\{\"a\":1,\"a\":2,?\}")
-  let e5 = outcome("\"\\x\"")
-  let e6 = outcome("\"ab\\udc00\"")
-  let e7 = outcome(deep)
-  let e8 = outcome("[[[]]]")
+  const e1 = outcome("")
+  const e2 = outcome("[1,]")
+  const e3 = outcome("01")
+  const e4 = outcome("\{\"a\":1,\"a\":2,?\}")
+  const e5 = outcome("\"\\x\"")
+  const e6 = outcome("\"ab\\udc00\"")
+  const e7 = outcome(deep)
+  const e8 = outcome("[[[]]]")
   @console.print("errors: {e1} / {e2} / {e3} / {e4} / {e5} / {e6} / {e7} / {e8}")
-  let half = decimal("-0.5")
+  const half = decimal("-0.5")
     if error use Null
-  let empty: Map[Text, Json] = empty_map()
-  let built = Array([Str("x"), Object(empty.with(key: "k", value: half))])
-  let raw = "tab\tq\""
+  const empty: Map[Text, Json] = empty_map()
+  const built = Array([Str("x"), Object(empty.with(key: "k", value: half))])
+  const raw = "tab\tq\""
   @console.print("built: {built.to_json()} quoted: {raw.quote_json()}")
-  let edit digits = "["
+  var digits = "["
   for i in 0..<4301
     digits = "{digits}9"
-  let too_long = outcome("{digits}]")
-  let edit fits = ""
+  const too_long = outcome("{digits}]")
+  var fits = ""
   for i in 0..<4300
     fits = "{fits}9"
-  let at_limit = outcome(fits)
-  let integer = decimal("5")
+  const at_limit = outcome(fits)
+  const integer = decimal("5")
     if error use Null
   @console.print("long: {too_long} / {at_limit}, integers: {integer.to_json()}")

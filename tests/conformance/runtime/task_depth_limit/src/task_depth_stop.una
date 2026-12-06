@@ -13,6 +13,6 @@ pub main() -> Unit
 =
   @console.print("starting")
   together
-    let x = countdown(-1)
-    let y = countdown(3)
+    const x = countdown(-1)
+    const y = countdown(3)
   @console.print("finished after {x} {y}")

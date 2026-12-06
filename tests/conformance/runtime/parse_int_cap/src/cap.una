@@ -9,15 +9,15 @@ module cap
 
 digits(t: Text) -> Int
 =
-  let n = t.parse_int()
+  const n = t.parse_int()
     if error use 0
-  let written = "{n}"
+  const written = "{n}"
   written.len
 
 read(t: Text) -> Int
 =
-  let n = or_else(t.to_int(), default: 0)
-  let written = "{n}"
+  const n = or_else(t.to_int(), default: 0)
+  const written = "{n}"
   written.len
 
 found(t: Text) -> Text
@@ -28,22 +28,22 @@ found(t: Text) -> Text
 
 described(t: Text) -> Text
 =
-  let outcome = attempt t.parse_int()
+  const outcome = attempt t.parse_int()
   "{outcome} {found(t)}"
 
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let edit nines = ""
+  var nines = ""
   for i in 0..<4300
     nines = "{nines}9"
-  let edit zeros = "1"
+  var zeros = "1"
   for i in 0..<4300
     zeros = "{zeros}0"
-  let signed = "-{nines}"
+  const signed = "-{nines}"
   @console.print("{digits(nines)} {read(nines)} {digits(signed)}")
   @console.print(described("{nines}9"))
   @console.print(described("0{nines}"))
-  let wrong = "{zeros}x"
-  let outcome = attempt wrong.parse_int()
+  const wrong = "{zeros}x"
+  const outcome = attempt wrong.parse_int()
   @console.print("{outcome}")

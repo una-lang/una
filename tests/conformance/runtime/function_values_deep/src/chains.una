@@ -9,10 +9,10 @@ pub kind Link = End | Next(rest: fn() -> Link)
 --- A chain of `n` records, each holding a function value that closes over the one before.
 pub through_records(n: Int) -> Int
 =
-  let edit link: Link = End
-  let edit count = 0
+  var link: Link = End
+  var count = 0
   for i in 0..<n
-    let previous = link
+    const previous = link
     link = Next(rest: fn() -> previous)
     count = count + 1
   count
@@ -20,10 +20,10 @@ pub through_records(n: Int) -> Int
 --- A chain of `n` function values, each closing over the one before.
 pub through_functions(n: Int) -> Int
 =
-  let edit f: fn() -> Int = fn() -> 0
-  let edit count = 0
+  var f: fn() -> Int = fn() -> 0
+  var count = 0
   for i in 0..<n
-    let previous = f
+    const previous = f
     f = fn() -> previous() + 1
     count = count + 1
   count
