@@ -540,14 +540,23 @@ fn every_timing_oracle_is_ignored_with_the_reason_that_names_its_steps() {
 fn the_rust_api_documentation_builds_with_rustdoc_warnings_denied_in_every_leg() {
     // The step "Rust API documentation" of scripts/local-ci.sh (#2442): the whole workspace
     // documents with rustdoc's warnings denied, so that a broken intra-doc link, or one to a
-    // private item, fails the `mac`, `linux` and `linux-arm64` gates. Read as text: the command
-    // is a whole line of the script, at its top level, so that no leg skips it.
-    const STEP: &str = "step rust-api-docs \"Rust API documentation\" env RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps --locked";
-    let script = std::fs::read_to_string(root().join("scripts/local-ci.sh")).unwrap();
-    assert!(
-        script.lines().any(|line| line == STEP),
-        "scripts/local-ci.sh must run, unindented, `{STEP}`"
+    // private item, fails the `mac`, `linux` and `linux-arm64` gates. Its one command is read as
+    // text; that every leg runs it, from the script's own listing (#2556).
+    const COMMAND: &str =
+        "env RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps --locked";
+    let text = std::fs::read_to_string(root().join("scripts/local-ci.sh")).unwrap();
+    assert_eq!(
+        local_ci_step_commands(&text, "rust-api-docs"),
+        vec![COMMAND.to_owned()]
     );
+    for (leg, steps) in local_ci_legs(&root().join("scripts/local-ci.sh"), &text) {
+        assert!(steps.is_ok(), "the leg {leg}: {steps:?}");
+        let steps = steps.unwrap();
+        assert!(
+            steps.iter().any(|step| step == "rust-api-docs"),
+            "the leg {leg} does not run the step rust-api-docs: {steps:?}"
+        );
+    }
 }
 
 #[test]
@@ -614,25 +623,175 @@ fn the_timing_and_scaling_tests_of_the_cryptography_run_in_the_gate_and_the_step
     );
 }
 
-/// The step ids of `scripts/local-ci.sh` (#2688): the one declared list `LOCAL_CI_STEPS="..."`,
-/// and the ids that its `step <id> "<name>" ...` calls use, in order, one per call.
-fn local_ci_steps(text: &str) -> (Vec<String>, Vec<String>) {
+/// The step ids of `scripts/local-ci.sh` (#2688): the one declared list `LOCAL_CI_STEPS="..."`.
+fn local_ci_steps(text: &str) -> Vec<String> {
     let start = text
         .find("\nLOCAL_CI_STEPS=\"")
         .expect("LOCAL_CI_STEPS in scripts/local-ci.sh")
         + "\nLOCAL_CI_STEPS=\"".len();
     let end = start + text[start..].find('"').expect("the end of LOCAL_CI_STEPS");
-    let declared = text[start..end]
+    text[start..end]
         .split_whitespace()
         .map(str::to_owned)
+        .collect()
+}
+
+/// The steps that `script --list-steps <leg>` lists (#2556): the ids of the steps that the run
+/// would run, in order, from the script's own run, which runs none of them; so a step made
+/// unreachable (after an earlier `exit`, in a function never called, in a heredoc) is missing.
+/// `env` is the run's `UNA_LOCAL_CI_*` environment, the caller's own dropped. An error when the
+/// listing does not exit 0 with its last line.
+fn local_ci_listing(
+    script: &Path,
+    leg: &str,
+    env: &[(String, String)],
+) -> Result<Vec<String>, String> {
+    let mut command = Command::new("/bin/sh");
+    command.arg(script).arg("--list-steps").arg(leg);
+    // A test may read its environment, which the library rule (compiler/conventions.md §1)
+    // does not cover.
+    #[allow(clippy::disallowed_methods)]
+    let inherited: Vec<String> = std::env::vars()
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with("UNA_LOCAL_CI_"))
         .collect();
-    let used = text
+    for name in inherited {
+        command.env_remove(name);
+    }
+    command.envs(env.iter().map(|(name, value)| (name, value)));
+    let output = command.output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() || stdout.lines().last() != Some("local CI: steps listed") {
+        return Err(format!(
+            "the listing did not end: {}\n{stdout}{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    Ok(stdout
         .lines()
-        .filter_map(|line| line.trim_start().strip_prefix("step "))
-        .filter_map(|rest| rest.split_whitespace().next())
+        .filter_map(|line| line.strip_prefix("step "))
         .map(str::to_owned)
-        .collect();
-    (declared, used)
+        .collect())
+}
+
+/// The `UNA_LOCAL_CI_*` variables that a Linux leg of `scripts/local-ci.sh` gives the container
+/// whose `docker run` ends with `runs`, read from that command, with `$serial` as `serial`.
+fn container_env(text: &str, runs: &str, serial: &str) -> Vec<(String, String)> {
+    let joined = text.replace("\\\n", " ");
+    let command = joined
+        .lines()
+        .find(|line| line.trim_start().starts_with("docker run ") && line.contains(runs))
+        .expect("the docker run of a Linux leg's container");
+    let words: Vec<&str> = command.split_whitespace().collect();
+    words
+        .windows(2)
+        .filter(|pair| pair[0] == "--env")
+        .filter_map(|pair| pair[1].trim_matches('"').split_once('='))
+        .filter(|(name, _)| name.starts_with("UNA_LOCAL_CI_"))
+        .map(|(name, value)| (name.to_owned(), value.replace("$serial", serial)))
+        .collect()
+}
+
+/// The steps of each leg of `script` (#2556), by its listing: the `mac` gate's run on this host,
+/// and each Linux leg's two containers, with the environment the script gives them; the `linux`
+/// leg both native (an x86-64 Docker engine) and emulated (`UNA_LOCAL_CI_SERIAL`).
+fn local_ci_legs(script: &Path, text: &str) -> Vec<(&'static str, Result<Vec<String>, String>)> {
+    let linux = |serial: &str| {
+        let tests = local_ci_listing(
+            script,
+            "container",
+            &container_env(text, "\"$image\" scripts/local-ci.sh $mode", serial),
+        )?;
+        let archive = local_ci_listing(
+            script,
+            "release-pack",
+            &container_env(
+                text,
+                "\"$release_image\" scripts/local-ci.sh --release-pack",
+                serial,
+            ),
+        )?;
+        Ok([tests, archive].concat())
+    };
+    vec![
+        ("mac", local_ci_listing(script, "host", &[])),
+        ("linux-arm64", linux("")),
+        ("linux, native", linux("")),
+        ("linux, emulated", linux("1")),
+    ]
+}
+
+/// The steps that docs/release-gates.md documents for each leg of `scripts/local-ci.sh`, of the
+/// steps `declared`: `mac` runs every step; the Linux legs run every step but the released
+/// sections of CHANGELOG.md, which their host checks before the containers start, and the
+/// emulated `linux` leg none of the three timing steps either (§2 "Each check once", the rows
+/// `mac`, `linux`, `linux-arm64`).
+fn local_ci_documented_legs(declared: &[String]) -> Vec<(&'static str, Vec<String>)> {
+    let without = |skipped: &[&str]| -> Vec<String> {
+        declared
+            .iter()
+            .filter(|step| !skipped.contains(&step.as_str()))
+            .cloned()
+            .collect()
+    };
+    let timing = ["timing-oracles", "timing-crypto", "timing-scaling"];
+    vec![
+        ("mac", without(&[])),
+        ("linux-arm64", without(&["released-sections"])),
+        ("linux, native", without(&["released-sections"])),
+        (
+            "linux, emulated",
+            without(&[&["released-sections"][..], &timing[..]].concat()),
+        ),
+    ]
+}
+
+/// Every leg of scripts/local-ci.sh runs, in order, exactly the steps the gates document
+/// (#2556), by the script's own listing; and a step that is in the text but unreachable, after an
+/// earlier `exit`, in a function never called, in a heredoc or under `if false`, is missing from
+/// it, which a textual pin of the step's line did not see.
+#[test]
+fn every_leg_of_local_ci_runs_exactly_the_documented_steps() {
+    let script = root().join("scripts/local-ci.sh");
+    let text = std::fs::read_to_string(&script).unwrap();
+    let declared = local_ci_steps(&text);
+    assert!(declared.len() >= 20, "{declared:?}");
+    let expected = local_ci_documented_legs(&declared);
+    let legs = local_ci_legs(&script, &text);
+    assert_eq!(legs.len(), expected.len());
+    for ((leg, steps), (documented, want)) in legs.into_iter().zip(expected) {
+        assert_eq!(leg, documented);
+        assert!(steps.is_ok(), "the leg {leg}: {steps:?}");
+        let steps = steps.unwrap();
+        assert_eq!(steps, want, "the steps of the leg {leg}");
+    }
+
+    // The negative checks: copies of the script, each with one step made unreachable.
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("step rust-api-docs "))
+        .expect("the step rust-api-docs");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("local-ci-listing");
+    for (case, replacement) in [
+        ("exit", format!("exit 0\n{line}")),
+        ("function", format!("never_called() {{\n{line}\n}}")),
+        ("heredoc", format!(": <<'UNREACHABLE'\n{line}\nUNREACHABLE")),
+        ("if-false", format!("if false; then\n{line}\nfi")),
+    ] {
+        let copy = dir.join(case).join("scripts/local-ci.sh");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(&copy, text.replacen(line, &replacement, 1)).unwrap();
+        let legs = local_ci_legs(&copy, &text);
+        for ((leg, steps), (_, want)) in legs.into_iter().zip(local_ci_documented_legs(&declared)) {
+            assert_ne!(
+                steps.ok(),
+                Some(want),
+                "{case}: the leg {leg} still matches"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The commands of the step `id` of `scripts/local-ci.sh`, one per call: the text after its
@@ -827,7 +986,9 @@ fn gate_runs(gate_text: &str, command: &str) -> bool {
 fn every_step_of_local_ci_is_covered_by_exactly_one_gate() {
     let local_ci = std::fs::read_to_string(root().join("scripts/local-ci.sh")).unwrap();
     let gates = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
-    let (declared, used) = local_ci_steps(&local_ci);
+    let declared = local_ci_steps(&local_ci);
+    // The steps that run, from the script's own listing on this host (#2556), not its text.
+    let used = local_ci_listing(&root().join("scripts/local-ci.sh"), "host", &[]).unwrap();
     let covered = mac_covered(&gates);
     let all = all_gates(&gates);
     assert!(declared.len() >= 20, "{declared:?}");

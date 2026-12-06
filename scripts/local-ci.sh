@@ -18,10 +18,18 @@
 # the release gates' limits leg of that architecture, and none of the steps above; alone, --limits
 # runs scripts/limits.sh here.
 #
+# With --list-steps LEG (#2556), it runs nothing and lists the steps that the run would run, one
+# line `step <id>` each, in order, and ends with `local CI: steps listed`, never with PASS: LEG is
+# `host` (a run here, as the `mac` gate's), `container` (the first container of a Linux leg) or
+# `release-pack` (its second, in the release image). The environment that a Linux leg gives its
+# containers is the caller's to set. crates/una-cli/tests/release_gates.rs compares the lists of
+# each leg with the steps that docs/release-gates.md documents.
+#
 # Every step runs by default. The `mac` gate of scripts/release-gates.sh sets UNA_LOCAL_CI_COVERED
 # to skip the steps that another gate of the same run runs (#2688, below); its log names that gate.
 #
 # Usage: scripts/local-ci.sh [--linux | --linux-arm64] [--limits]
+#        scripts/local-ci.sh --list-steps host|container|release-pack
 set -u
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
@@ -214,8 +222,30 @@ if [ "${1:-}" = --linux ] || [ "${1:-}" = --linux-arm64 ]; then
     echo "local CI: PASS ($target${mode:+, $mode}, in the container)"
     exit 0
 fi
+# Whether this run is inside a container of a Linux leg; and the step-listing mode (#2556), which
+# alone can say so outside one, since it runs no step.
+in_container="" listing=""
+if [ -f /.dockerenv ]; then
+    in_container=1
+fi
+if [ "${1:-}" = --list-steps ]; then
+    case "$#:${2:-}" in
+        2:host) in_container="" ;;
+        2:container | 2:release-pack) in_container=1 ;;
+        *)
+            echo "usage: scripts/local-ci.sh --list-steps host|container|release-pack" >&2
+            exit 2
+            ;;
+    esac
+    listing=1
+    if [ "$2" = release-pack ]; then
+        set -- --release-pack
+    else
+        set --
+    fi
+fi
 release_pack=""
-if [ "$*" = --release-pack ] && [ -f /.dockerenv ]; then
+if [ "$*" = --release-pack ] && [ -n "$in_container" ]; then
     # The second container of a Linux leg (#2105), in the release image: the archive's steps
     # below and nothing else.
     release_pack=1
@@ -274,13 +304,16 @@ covered_by() {
 # supply-chain/z3.lock from the cache (UNA_Z3_CACHE; inside the container a named volume),
 # verified against the digest its build recorded, or builds it once; every cargo step gets it
 # by UNA_Z3_LIB. No z3 on PATH is needed or used by una any more.
-UNA_Z3_LIB=$(scripts/z3-library.sh) || fail "the Z3 library of supply-chain/z3.lock"
-export UNA_Z3_LIB
+if [ -z "$listing" ]; then
+    UNA_Z3_LIB=$(scripts/z3-library.sh) || fail "the Z3 library of supply-chain/z3.lock"
+    export UNA_Z3_LIB
+fi
 
 target=$(rustc -vV | sed -n 's/^host: //p')
 # Runs the step with the id $1 and the name $2 as the command that follows, unless the caller
 # said that a gate of its own run covers it (UNA_LOCAL_CI_COVERED, above): then the log names
-# that gate and the step does not run here (#2688).
+# that gate and the step does not run here (#2688). In the step-listing mode it only prints the id
+# of a step that would run (#2556).
 step() {
     id=$1 name=$2
     shift 2
@@ -288,6 +321,10 @@ step() {
         *" $id "*) ;;
         *) fail "the step $id ($name) is not in LOCAL_CI_STEPS (#2688)" ;;
     esac
+    if [ -n "$listing" ]; then
+        [ -n "$(covered_by "$id")" ] || echo "step $id"
+        return 0
+    fi
     echo "== $name"
     gate=$(covered_by "$id")
     if [ -n "$gate" ]; then
@@ -315,6 +352,10 @@ if [ -n "$release_pack" ]; then
     # The release `una` is built by scripts/release.sh, which unsets UNA_Z3_LIB and takes the
     # library by the lock's digest from the same cache, where the step above put it.
     pack
+    if [ -n "$listing" ]; then
+        echo "local CI: steps listed"
+        exit 0
+    fi
     echo "local CI: PASS ($target, the release archive, in the release image)"
     exit 0
 fi
@@ -322,7 +363,7 @@ fi
 # rebase carried under a released heading fails here, before it merges. The run's evidence never
 # skips it: UNA_SKIP_RELEASED_SECTIONS from the caller is dropped, and only the container, whose
 # host checked the same tree before starting it, skips it, visibly.
-if [ -n "${UNA_LOCAL_CI_RELEASED_SECTIONS_ON_HOST:-}" ] && [ -f /.dockerenv ]; then
+if [ -n "${UNA_LOCAL_CI_RELEASED_SECTIONS_ON_HOST:-}" ] && [ -n "$in_container" ]; then
     echo "== Released sections of CHANGELOG.md"
     echo "skipped: checked on the host before the container"
 else
@@ -332,7 +373,7 @@ fi
 # Likewise the security advisories' releases (#715): the host ran their test with the tags
 # before starting the container, which checks the page alone. Said here, since a passing test's
 # own output is not shown.
-if [ -n "${UNA_LOCAL_CI_ADVISORIES_ON_HOST:-}" ] && [ -f /.dockerenv ]; then
+if [ -n "${UNA_LOCAL_CI_ADVISORIES_ON_HOST:-}" ] && [ -n "$in_container" ]; then
     echo "== Security advisories' releases"
     echo "skipped where git reads no tags: checked on the host before the container"
 fi
@@ -377,7 +418,7 @@ fi
 step no-libm-release-build "Build (release) for the C math library check" \
     env CARGO_TARGET_DIR="$root/target" cargo build --locked --release -p una-cli -p una-rt
 no_libm="$root/target/no-libm"
-rm -rf "${no_libm:?}"
+[ -n "$listing" ] || rm -rf "${no_libm:?}"
 step no-libm-executables "Native executables of the release una" \
     scripts/no-libm-build.sh "$root/target/release/una" "$no_libm"
 step no-libm-canaries "No C math library symbol (canaries)" scripts/no-libm-test.sh
@@ -394,7 +435,7 @@ step fma-canary "FMA gate (contraction canary)" scripts/fma-canary.sh
 # broken link first. It needs only Python 3 and git, so it runs everywhere, the containers
 # included. In a container whose checkout git cannot read, a worktree's, only the self-test runs,
 # and the documents are the host's check, said here.
-if [ -n "${UNA_LOCAL_CI_DOC_LINKS_ON_HOST:-}" ] && [ -f /.dockerenv ] \
+if [ -n "${UNA_LOCAL_CI_DOC_LINKS_ON_HOST:-}" ] && [ -n "$in_container" ] \
     && ! git ls-files --error-unmatch README.md >/dev/null 2>&1; then
     step doc-links "Document links (self-test)" scripts/doc-links.py --self-test
     echo "skipped: the documents, which git cannot list here; checked on the host before the container"
@@ -426,7 +467,7 @@ step load-commands-canaries "Load commands (canaries)" scripts/load-commands-tes
 # Dockerfile.release, glibc 2.28, #2105), whose toolchain supply-chain/z3.lock records, in a
 # second container that the host starts after this one, with the same target volume; this
 # container, in the Ubuntu image of the tests, says so and packs nothing.
-if [ -n "${UNA_LOCAL_CI_PACK_IN_RELEASE_IMAGE:-}" ] && [ -f /.dockerenv ]; then
+if [ -n "${UNA_LOCAL_CI_PACK_IN_RELEASE_IMAGE:-}" ] && [ -n "$in_container" ]; then
     echo "== Pack and check the release archive of $target"
     echo "in the release image, in the next container"
 else
@@ -435,5 +476,9 @@ fi
 # In a container, the most memory the run used, which sizes the job count (#701).
 if [ -n "${UNA_LOCAL_CI_Z3:-}" ] && [ -r /sys/fs/cgroup/memory.peak ]; then
     echo "== peak memory of the container: $(($(cat /sys/fs/cgroup/memory.peak) / 1048576)) MiB, with CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-unset}"
+fi
+if [ -n "$listing" ]; then
+    echo "local CI: steps listed"
+    exit 0
 fi
 echo "local CI: PASS ($target)"
