@@ -32,7 +32,10 @@ describes the step.
            A failure in any repetition fails the step and names the test and the repetition.
            The run is time-boxed at `--budget` seconds (default 180) from the script's start:
            the repetitions that do not fit are reported, never failed; phase 1 (the cloud
-           run) takes the rest.
+           run) takes the rest. The repetition the box ends is cut: a test the box interrupted
+           (SIGINT, SIGKILL or SIGTERM after the cut, which nextest counts as failed) is not a
+           failure, and the repetition is not counted as done; a FAIL line, or more failed
+           tests than the box interrupted, still fails the step (#2725).
 
 Usage: scripts/deflake.py [--list FILE] [--base REV] select | bounds | run [--count N] [--budget S]
 """
@@ -708,6 +711,46 @@ def completed(summary):
 
 
 BAD = ("FAIL", "TIMEOUT", "SIGSEGV", "SIGABRT", "SIGBUS", "SIGILL", "LEAK-FAIL", "ABORT")
+# the signals the time box sends (SIGINT, then SIGKILL after 15 s), and SIGTERM
+CUT_SIGNALS = ("SIGINT", "SIGKILL", "SIGTERM")
+
+
+class Tally:
+    """Reads nextest's stress output line by line (#2687, #2725). `after_cut` is true once the time box
+    has sent its SIGINT. A repetition that ends after the cut with a test that the box interrupted
+    (a SIGINT, SIGKILL or SIGTERM line of that repetition after the cut), or with fewer tests run than
+    selected (`0/2 tests run`), is cut: not completed and not a failure, unless it counts more failed
+    tests than the box interrupted. A failing status line (FAIL, TIMEOUT, ...) is a failure whenever
+    it comes, before or after the cut: a genuine failure is never hidden."""
+
+    def __init__(self):
+        self.done, self.failures, self.failed_iterations, self.cut_iterations = 0, [], [], []
+        self.interrupted = {}
+
+    def feed(self, ln, after_cut):
+        m = ITERATION.search(ln)
+        if m:
+            k, summary = int(m.group(1)), m.group(3)
+            nfail = sum(int(n) for n in re.findall(r"\b(\d+) (?:failed|timed out)", summary))
+            hit = self.interrupted.get(k, 0)
+            if after_cut and (hit > 0 or not completed(summary)):
+                self.cut_iterations.append(k)
+                if nfail > hit:
+                    self.failed_iterations.append(k)
+                return
+            if completed(summary):
+                self.done = max(self.done, k)
+            if nfail:
+                self.failed_iterations.append(k)
+            return
+        m = STATUS.match(ln)
+        if not m:
+            return
+        if m.group(1) in BAD:
+            self.failures.append((m.group(4), m.group(5), int(m.group(2)), int(m.group(3)), m.group(1)))
+        elif after_cut and m.group(1) in CUT_SIGNALS:
+            k = int(m.group(2))
+            self.interrupted[k] = self.interrupted.get(k, 0) + 1
 
 
 def cmd_run(r, rules, base, count, budget):
@@ -739,7 +782,7 @@ def cmd_run(r, rules, base, count, budget):
 
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, on_signal)
-    done, failures, cut, other, failed_iterations = 0, [], False, None, []
+    tally, cut, other = Tally(), False, None
     try:
         import selectors
         proc = subprocess.Popen(["cargo", "nextest", "run", "--workspace", "--locked", "--no-fail-fast", "--no-tests=warn",
@@ -772,22 +815,9 @@ def cmd_run(r, rules, base, count, budget):
             if not ln:
                 break
             sys.stdout.write(ln)
-            m = ITERATION.search(ln)
-            if m:
-                # an iteration the time box cut reads `0/2 tests run`: not a completed repetition
-                if completed(m.group(3)):
-                    done = max(done, int(m.group(1)))
-                # a test the time box interrupted is not a failure of the test
-                if re.search(r"\b[1-9][0-9]* (failed|timed out)", m.group(3)) and (killed_at is None or completed(m.group(3))):
-                    failed_iterations.append(int(m.group(1)))
-                continue
-            m = STATUS.match(ln)
-            if m and m.group(1) in BAD and killed_at is None:
-                failures.append((m.group(4), m.group(5), int(m.group(2)), int(m.group(3)), m.group(1)))
-            elif m and m.group(1) in BAD and killed_at is not None and m.group(1) not in ("SIGKILL", "SIGINT", "SIGTERM"):
-                failures.append((m.group(4), m.group(5), int(m.group(2)), int(m.group(3)), m.group(1)))
+            tally.feed(ln, killed_at is not None)
         rc = proc.wait()
-        if not cut and rc != 0 and not failures:
+        if not cut and rc != 0 and not tally.failures and not tally.failed_iterations:
             other = rc
     finally:
         load.stop()
@@ -795,6 +825,10 @@ def cmd_run(r, rules, base, count, budget):
             os.rmdir(tmp)
         except OSError:
             pass
+    done, failures, failed_iterations = tally.done, tally.failures, tally.failed_iterations
+    for k in tally.cut_iterations:
+        if k not in failed_iterations:
+            print(f"deflake: repetition {k} of {count} was cut by the time box: not counted, not a failure")
     seen = set()
     for binary, test, k, n, status in failures:
         if (binary, test, k) in seen:

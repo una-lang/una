@@ -194,6 +194,42 @@ def test_parsing():
     check(names == ["a", "b"], f"strings, characters, lifetimes and comments do not break the braces: {names}")
 
 
+def tally(lines, cut_at=None):
+    t = deflake.Tally()
+    for i, ln in enumerate(lines):
+        t.feed(ln, cut_at is not None and i >= cut_at)
+    return t
+
+
+def test_cut():
+    # PR #2724 (#2725): repetition 8 cut mid-test by the time box; nextest counts the SIGINT as failed
+    ok = "        PASS [   2.456s] [ 7/20] (1/1) una-cli::serve_runs a_script_runs"
+    end7 = " Stress test [  20.598s] iteration 7/20: 6 tests run: 6 passed, 13 skipped"
+    pass8 = "        PASS [   4.383s] [ 8/20] (5/6) una-cli::serve_runs the_hard_stop_ends_a_run"
+    cancel = "  Cancelling due to interrupt: 1 test still running"
+    sigint8 = "      SIGINT [  15.416s] [ 8/20] (6/6) una-cli::serve_runs a_script_runs_through_the_flags"
+    end8 = " Stress test [  15.556s] iteration 8/20: 6 tests run: 5 passed, 1 failed, 13 skipped"
+    t = tally([ok, end7, pass8, cancel, sigint8, end8], cut_at=3)
+    check(not t.failures and not t.failed_iterations and t.cut_iterations == [8] and t.done == 7,
+          f"a repetition the time box cut mid-test is cut, not failed: {t.__dict__}")
+    fail8 = "        FAIL [   3.100s] [ 8/20] (4/6) una-cli::serve_runs a_trace_that_fails"
+    t = tally([ok, end7, fail8, pass8, cancel, sigint8,
+               " Stress test [  15.556s] iteration 8/20: 6 tests run: 4 passed, 2 failed, 13 skipped"], cut_at=4)
+    check(t.failures and t.failures[0][2] == 8, f"a test that failed before the cut still fails: {t.__dict__}")
+    t = tally([ok, end7, pass8, cancel, sigint8,
+               " Stress test [  15.556s] iteration 8/20: 6 tests run: 4 passed, 2 failed, 13 skipped"], cut_at=3)
+    check(t.failed_iterations == [8], f"more failed tests than the box interrupted still fail: {t.__dict__}")
+    fail_after = "        FAIL [  15.400s] [ 8/20] (6/6) una-cli::serve_runs a_script_runs_through_the_flags"
+    t = tally([ok, end7, pass8, cancel, fail_after, end8], cut_at=3)
+    check(t.failures, f"a FAIL line after the cut is still a failure: {t.__dict__}")
+    t = tally([ok, end7, pass8, sigint8, end8])
+    check(t.failed_iterations == [8] and not t.cut_iterations,
+          f"a test killed by SIGINT with no time box cut is a failure: {t.__dict__}")
+    t = tally([ok, end7, cancel, " Stress test [   0.003s] iteration 8/20: 0/6 tests run: 0 passed, 13 skipped"], cut_at=2)
+    check(not t.failed_iterations and t.cut_iterations == [8] and t.done == 7,
+          f"a repetition cut before any test is cut: {t.__dict__}")
+
+
 def test_load():
     tmp = tempfile.mkdtemp(prefix="deflake-load.")
     os.environ["DEFLAKE_LOAD_CPU"], os.environ["DEFLAKE_LOAD_IO"] = "1", "1"
@@ -216,6 +252,7 @@ def test_load():
 test_selection()
 test_bounds()
 test_parsing()
+test_cut()
 test_load()
 if FAILURES:
     print(f"deflake-test: {len(FAILURES)} failure(s)")
