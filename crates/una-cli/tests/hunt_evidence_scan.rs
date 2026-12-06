@@ -104,9 +104,25 @@ fn a_fifo_in_the_evidence_fails_the_gate_naming_it_and_never_hangs() {
 
 #[test]
 fn a_socket_in_the_evidence_fails_the_gate() {
-    let out = fixture("socket");
+    // A Unix socket's path is limited to 104 bytes on macOS (108 on Linux), and the target
+    // directory of a worktree or of the nightly's clone can be longer than that (#2763): this
+    // fixture lives under a short system path of its own, removed when the test ends.
+    struct Removed(PathBuf);
+    impl Drop for Removed {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let out = Removed(PathBuf::from(format!(
+        "/tmp/una-hunt-socket-{}",
+        std::process::id()
+    )));
+    let _ = fs::remove_dir_all(&out.0);
+    fs::create_dir_all(out.0.join("run")).unwrap();
+    fs::write(out.0.join("run/stdout.txt"), "a run's output\n").unwrap();
+    let out = &out.0;
     let _listener = std::os::unix::net::UnixListener::bind(out.join("run/sock")).unwrap();
-    let (code, why) = scan(&out, &["/no/such/host/path"]);
+    let (code, why) = scan(out, &["/no/such/host/path"]);
     assert_eq!(code, Some(1), "{why}");
     assert!(why.contains("holds a special file"), "{why}");
     assert!(why.ends_with("run/sock"), "{why}");
