@@ -7,5 +7,5 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @clock: Clock[now]
 =
-  let now = @clock.now()
+  const now = @clock.now()
   @console.print("now: {now}")

@@ -52,14 +52,14 @@ parse(a: Int) -> Int
 add_logged(x: Int) -> Int
   uses @log: Log
 =
-  let logged_x = logged(x)
+  const logged_x = logged(x)
   x + logged_x
 
 logged_if_positive(x: Int) -> Int
   uses @log: Log
 =
   if x > 0
-    let logged_x = logged(x)
+    const logged_x = logged(x)
     logged_x
   else
     0
@@ -67,25 +67,25 @@ logged_if_positive(x: Int) -> Int
 shown(x: Int) -> Int
   uses @store: Store
 =
-  let outcome = attempt @store.find(x)
+  const outcome = attempt @store.find(x)
   show(outcome)
 
 one_more_logged(k: Int) -> Int
   uses @log: Log
 =
-  let logged_k = logged(k)
+  const logged_k = logged(k)
   1 + logged_k
 
 pub attempted(k: Int) -> Int
   uses @store: Store
 =
-  let outcome = attempt @store.find(k)
+  const outcome = attempt @store.find(k)
   show(outcome)
 
 pub plain(k: Int) -> Int
   uses @log: Log
 =
-  let logged_k = logged(k)
+  const logged_k = logged(k)
   1 + logged_k
 
 pub in_lambda() -> Int
@@ -107,52 +107,52 @@ pub in_error_clause() -> Option[Int]
   uses @store: Store
   fails StoreError
 =
-  let first = attempt @store.find(1)
+  const first = attempt @store.find(1)
   when first
     is Ok(v) -> v
     is Err(e) ->
-      let second = @store.find(2)
+      const second = @store.find(2)
         if error pass
       second
 
 pub attempt_in_error_clause() -> Option[Int]
   uses @store: Store
 =
-  let first = attempt @store.find(1)
+  const first = attempt @store.find(1)
   when first
     is Ok(v) -> v
     is Err(e) ->
-      let outcome = attempt @store.find(2)
+      const outcome = attempt @store.find(2)
       opt(outcome)
 
 pub in_none_clause() -> Int
   uses @store: Store
   uses @log: Log
 =
-  let v = @store.find(1)
+  const v = @store.find(1)
     if error use None
   when v
     is Some(found) -> found
     is None ->
-      let logged_2 = logged(2)
+      const logged_2 = logged(2)
       logged_2
 
 pub attempt_in_none_clause() -> Int
   uses @store: Store
 =
-  let v = @store.find(1)
+  const v = @store.find(1)
     if error use None
   when v
     is Some(found) -> found
     is None ->
-      let outcome = attempt @store.find(2)
+      const outcome = attempt @store.find(2)
       show(outcome)
 
 pub in_branch(k: Int) -> Int
   uses @log: Log
 =
   if k > 0
-    let logged_k = logged(k)
+    const logged_k = logged(k)
     logged_k
   else
     0
@@ -161,7 +161,7 @@ pub attempt_in_branch(k: Int) -> Int
   uses @store: Store
 =
   if k > 0
-    let outcome = attempt @store.find(k)
+    const outcome = attempt @store.find(k)
     show(outcome)
   else
     0
@@ -169,14 +169,14 @@ pub attempt_in_branch(k: Int) -> Int
 pub in_condition(k: Int) -> Int
   uses @log: Log
 =
-  let logged_k = logged(k)
+  const logged_k = logged(k)
   if logged_k > 0 then 1 else 0
 
 pub right_operand(k: Int) -> Bool
   uses @log: Log
 =
   if k > 0
-    let logged_k = logged(k)
+    const logged_k = logged(k)
     logged_k > 0
   else
     false
@@ -187,13 +187,13 @@ pub attempt_in_right_operand(k: Int) -> Bool
   if k > 0
     true
   else
-    let outcome = attempt @store.find(k)
+    const outcome = attempt @store.find(k)
     show(outcome) > 0
 
 pub left_operand(k: Int) -> Bool
   uses @log: Log
 =
-  let logged_k = logged(k)
+  const logged_k = logged(k)
   logged_k > 0 and k > 0
 
 pub in_arm(k: Int) -> Int
@@ -201,7 +201,7 @@ pub in_arm(k: Int) -> Int
 =
   when k
     is 0 ->
-      let logged_k = logged(k)
+      const logged_k = logged(k)
       1 + logged_k
     else -> 0
 
@@ -210,7 +210,7 @@ pub attempt_in_arm(k: Int) -> Int
 =
   when k
     is 0 ->
-      let outcome = attempt @store.find(k)
+      const outcome = attempt @store.find(k)
       show(outcome)
     else -> 0
 
@@ -218,54 +218,54 @@ pub in_together(k: Int) -> Int
   uses @log: Log
 =
   together
-    let a = one_more_logged(k)
-    let b = 2
+    const a = one_more_logged(k)
+    const b = 2
   a + b
 
 pub argument_of_attempted(k: Int) -> Int
   uses @store: Store
   uses @log: Log
 =
-  let key = logged(k)
-  let outcome = attempt @store.find(key)
+  const key = logged(k)
+  const outcome = attempt @store.find(key)
   show(outcome)
 
 pub edit_nested() -> Int
 =
-  let edit n = 1
-  let r = bump(edit n)
+  var n = 1
+  const r = bump(edit n)
   1 + r
 
 pub edit_attempted() -> Int
   fails StoreError
 =
-  let edit n = 1
-  let r = bump_checked(edit n)
+  var n = 1
+  const r = bump_checked(edit n)
     if error pass
   r
 
 pub edit_attempted_in_branch(k: Int) -> Int
   fails StoreError
 =
-  let edit n = 1
+  var n = 1
   if k > 0
-    let r = bump_checked(edit n)
+    const r = bump_checked(edit n)
       if error pass
     r
   else
     0
 
 predicate opaque same(a: Int) -> Bool =
-  let left = attempt parse(a)
-  let right = attempt parse(a)
+  const left = attempt parse(a)
+  const right = attempt parse(a)
   left == right
 
 pub if_in_together(k: Int) -> Int
   uses @log: Log
 =
   together
-    let a = logged_if_positive(k)
-    let b = 2
+    const a = logged_if_positive(k)
+    const b = 2
   a + b
 
 pub none_clause_in_together(k: Int) -> Int
@@ -273,18 +273,18 @@ pub none_clause_in_together(k: Int) -> Int
   uses @log: Log
 =
   together
-    let a = found_or_logged(k)
-    let b = 2
+    const a = found_or_logged(k)
+    const b = 2
   a + b
 
 found_or_logged(k: Int) -> Int
   uses @store: Store
   uses @log: Log
 =
-  let found = @store.find(k)
+  const found = @store.find(k)
     if error use None
   when found
     is Some(v) -> v
     is None ->
-      let logged_k = logged(k)
+      const logged_k = logged(k)
       logged_k

@@ -124,7 +124,9 @@ fn row(rank: u64, widens: &str, description: &str) -> (u64, String, String) {
 
 #[test]
 fn u3002_keeps_authority_first_at_a_call_and_at_an_operation() {
-    let diagnostics = check_json(&case("authority/attenuated_binding_repair_call.una"));
+    // A package of edition 0.3 (ADR 0140 rule 20), which marks a widening of a public header as
+    // an authority change (ADR 0093 rule 6).
+    let diagnostics = check_json(&case("authority/attenuated_binding_repair_call"));
     // At a call: rebinding the callee's reference, then widening the attenuated binding.
     assert_eq!(
         repairs(&with_code(&diagnostics, "U3002", Some((21, 3)))),
@@ -137,7 +139,7 @@ fn u3002_keeps_authority_first_at_a_call_and_at_an_operation() {
             row(
                 2,
                 "authority",
-                "add `unstock` to the `uses` clause of `@front`"
+                "add `unstock` to the `uses` clause of `@front`; this is an authority change of the public header of `by_call`, which every caller in every module must then hold"
             ),
         ]
     );
@@ -157,7 +159,7 @@ fn u3002_keeps_authority_first_at_a_call_and_at_an_operation() {
         row(
             2,
             "authority",
-            "add `unstock` to the `uses` clause of `@front`"
+            "add `unstock` to the `uses` clause of `@front`; this is an authority change of the public header of `two_permit`, which every caller in every module must then hold"
         )
     );
     let cost = operation["repairs"][1]["widens"]["cost"].as_str().unwrap();

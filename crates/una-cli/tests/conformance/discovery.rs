@@ -289,15 +289,16 @@ mod tests {
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance");
         let (cases, errors) = discover(&root);
         assert_eq!(errors, Vec::<String>::new());
-        for path in [
-            "authority/cap_as_value.una",
-            "security/fail_under_secret_pc.una",
-            "verification/postcondition_refuted.una",
+        // `authority/cap_as_value` became a directory case of edition 0.3 (ADR 0140 rule 20).
+        for (path, kind) in [
+            ("authority/cap_as_value", CaseKind::Directory),
+            ("security/fail_under_secret_pc.una", CaseKind::Single),
+            ("verification/postcondition_refuted.una", CaseKind::Single),
         ] {
             assert!(
                 cases.contains(&CaseLocation {
                     path: path.to_owned(),
-                    kind: CaseKind::Single,
+                    kind,
                 }),
                 "{path} is not discovered"
             );
