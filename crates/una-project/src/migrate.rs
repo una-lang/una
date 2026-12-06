@@ -10,7 +10,7 @@ use una_diag::Code;
 
 use crate::document::parse;
 use crate::ita::{check_package_name, parse_ita_lock, parse_ita_manifest, write_lock};
-use crate::lock::{Lock, parse_lock};
+use crate::lock::{Lock, parse_lock_file};
 use crate::manifest::{Edition, Manifest, Profile, parse_manifest_file};
 use crate::version::Version;
 use una_syntax::SourceFile;
@@ -39,17 +39,19 @@ pub struct Migration {
 pub type Refusal = Vec<String>;
 
 /// Migrates `una.toml` (`file`, as read from disk and decoded once) and `verification.lock`
-/// (`lock`, when the package has one). `name` replaces the package's name when given. Refused
+/// (`lock`, when the package has one, read in the same way). `name` replaces the package's name when given. Refused
 /// when either file is invalid, when the name is not a package name after `-` becomes `_`, when
 /// the version is not a full one, when a setting has no `ita.una` form, or when the `ita.una`
 /// written does not read back to the same settings (#2627): a migration never drops, widens or
 /// defaults a setting. `una.toml` is read by [`parse_manifest_file`], so a byte order mark at
 /// its start or an ill-formed UTF-8 sequence anywhere in it is U7002 and refuses the migration
 /// (#2737): decoding replaced the sequence by U+FFFD, which `ita.una` would otherwise hold as a
-/// real character, a silent change of the value or the comment it was in.
+/// real character, a silent change of the value or the comment it was in. `verification.lock`
+/// is read by [`parse_lock_file`], so the same in it is U7004 and refuses the migration
+/// (#2743): a U+FFFD in `solver_version` would otherwise be written into `ita.lock`.
 pub fn migrate(
     file: &SourceFile,
-    lock: Option<&str>,
+    lock: Option<&SourceFile>,
     name: Option<&str>,
 ) -> Result<Migration, Refusal> {
     let toml = file.text();
@@ -76,15 +78,16 @@ pub fn migrate(
         ));
     }
     let solver = match lock {
-        Some(text) => {
-            let (lock, errors) = parse_lock(text);
+        Some(lock) => {
+            let (read, errors) = parse_lock_file(lock);
             for error in &errors {
+                let at = lock.position(error.range.start);
                 refusal.push(format!(
-                    "verification.lock: {} ({})",
-                    error.message, error.code
+                    "verification.lock:{}:{}: {} ({})",
+                    at.line, at.col, error.message, error.code
                 ));
             }
-            lock
+            read
         }
         None => Lock::default(),
     };

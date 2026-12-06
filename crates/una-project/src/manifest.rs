@@ -421,25 +421,8 @@ impl Edition {
 /// edition and is reported as invalid, like the one of edition 0.4. O(n) in the size of the
 /// file.
 pub fn parse_manifest_file(file: &una_syntax::SourceFile) -> (Manifest, Vec<ProjectError>) {
-    let text = file.text();
-    let mut errors = Vec::new();
-    if text.starts_with('\u{feff}') {
-        errors.push(ProjectError::new(
-            Code::U7002,
-            0..'\u{feff}'.len_utf8(),
-            "byte order mark at the start of una.toml",
-        ));
-    }
-    for (offset, c) in text.char_indices() {
-        if c == char::REPLACEMENT_CHARACTER && file.is_invalid_sequence(offset) {
-            errors.push(ProjectError::new(
-                Code::U7002,
-                offset..offset + c.len_utf8(),
-                "invalid UTF-8 byte sequence in una.toml",
-            ));
-        }
-    }
-    let (manifest, parsed) = parse_manifest(text);
+    let mut errors = crate::document::encoding_errors(file, Code::U7002, "una.toml");
+    let (manifest, parsed) = parse_manifest(file.text());
     errors.extend(parsed);
     (manifest, errors)
 }

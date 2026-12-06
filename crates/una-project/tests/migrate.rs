@@ -21,7 +21,18 @@ fn migrate_bytes(
     lock: Option<&str>,
     name: Option<&str>,
 ) -> Result<Migration, Refusal> {
-    una_project::migrate::migrate(&SourceFile::new("una.toml", bytes), lock, name)
+    migrate_files(bytes, lock.map(str::as_bytes), name)
+}
+
+/// `una migrate` of `una.toml` and `verification.lock` holding these bytes, each decoded once
+/// as a file read from disk.
+fn migrate_files(
+    toml: &[u8],
+    lock: Option<&[u8]>,
+    name: Option<&str>,
+) -> Result<Migration, Refusal> {
+    let lock = lock.map(|bytes| SourceFile::new("verification.lock", bytes));
+    una_project::migrate::migrate(&SourceFile::new("una.toml", toml), lock.as_ref(), name)
 }
 
 const LOCK: &str = "encoding_version = \"una-smt-1\"\nsolver = \"z3\"\nsolver_version = \"5.1.0\"\nlogic = \"QF_UFLIA\"\nstep_budget = 7\nrandom_seed = 3\n";
@@ -521,5 +532,59 @@ fn a_dropped_comment_is_listed_before_a_header_in_an_array_and_in_a_crlf_file() 
         migration.manifest.contains("  -- clean\n") && !migration.manifest.contains('\r'),
         "{:?}",
         migration.manifest
+    );
+}
+
+/// `verification.lock` is read as the file on disk too (#2743): a byte order mark at its start,
+/// or an ill-formed UTF-8 sequence in a value, in a comment or cut off at the end of the file,
+/// is U7004 at it and refuses the migration, which writes nothing. Decoded, the sequence in
+/// `solver_version` is a U+FFFD that `ita.lock` would otherwise pin as the solver's version: a
+/// silent change of the value. The same lock without them migrates, and pins the version as
+/// written.
+#[test]
+fn a_verification_lock_with_a_byte_order_mark_or_invalid_utf8_refuses_the_migration() {
+    let lock = LOCK.as_bytes();
+    // `text` with the byte 0xFF written after the solver's version, inside its string.
+    let bad_version = |text: &str| -> Vec<u8> {
+        let (before, after) = text.split_once("5.1.0\"").unwrap();
+        [before.as_bytes(), b"5.1.0\xff\"", after.as_bytes()].concat()
+    };
+    let cases: [(&str, Vec<u8>, &str); 5] = [
+        (
+            "bom",
+            [b"\xef\xbb\xbf", lock].concat(),
+            "verification.lock:1:1: byte order mark at the start of verification.lock (U7004)",
+        ),
+        (
+            "solver_version",
+            bad_version(LOCK),
+            "verification.lock:3:24: invalid UTF-8 byte sequence in verification.lock (U7004)",
+        ),
+        (
+            "comment",
+            [lock, b"# \xff\n"].concat(),
+            "verification.lock:7:3: invalid UTF-8 byte sequence in verification.lock (U7004)",
+        ),
+        (
+            "cut off at the end",
+            [lock, b"# \xe2\x82"].concat(),
+            "verification.lock:7:3: invalid UTF-8 byte sequence in verification.lock (U7004)",
+        ),
+        (
+            "crlf",
+            bad_version(&LOCK.replace('\n', "\r\n")),
+            "verification.lock:3:24: invalid UTF-8 byte sequence in verification.lock (U7004)",
+        ),
+    ];
+    for (name, bytes, listed) in cases {
+        let reasons = migrate_files(HEAD_0_3.as_bytes(), Some(&bytes), None).unwrap_err();
+        assert_eq!(reasons, [listed], "{name}");
+    }
+    // The control: the same lock without them migrates, its version pinned as written.
+    let migration = migrate_files(HEAD_0_3.as_bytes(), Some(lock), None).unwrap();
+    assert!(
+        migration.lock.contains("\"5.1.0\"") && !migration.lock.contains('\u{fffd}'),
+        "{}",
+        migration.lock
     );
 }

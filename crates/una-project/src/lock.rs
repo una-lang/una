@@ -3,7 +3,7 @@
 use una_diag::Code;
 
 use crate::ProjectError;
-use crate::document::{integer, parse, string};
+use crate::document::{encoding_errors, integer, parse, string};
 
 /// The solver version of the default lock: the version pinned by the repository's
 /// `verification.lock`, which a test keeps in step.
@@ -47,8 +47,26 @@ const FIXED: [(&str, &str); 3] = [
     ("logic", "QF_UFLIA"),
 ];
 
+/// Parses `verification.lock` as read from disk, `file` decoded once (`spec/01 §1`):
+/// [`parse_lock`] of its text, after the errors of its encoding. `verification.lock` is a TOML
+/// document (`spec/12 §9`), which is valid UTF-8, so each ill-formed UTF-8 sequence, which
+/// decoding replaced by U+FFFD and which TOML would otherwise read as that character in a
+/// comment or a string such as `solver_version`, is U7004 at it, and so is a byte order mark at
+/// the start of the file, as for `una.toml` (`spec/13 §7`, #2604, #2743). O(n) in the size of
+/// the file.
+pub fn parse_lock_file(file: &una_syntax::SourceFile) -> (Lock, Vec<ProjectError>) {
+    let mut errors = encoding_errors(file, Code::U7004, "verification.lock");
+    let (lock, parsed) = parse_lock(file.text());
+    errors.extend(parsed);
+    (lock, errors)
+}
+
 /// Parses `verification.lock`. exactly the six keys of `spec/12 §9`, with the
 /// values v0.1 implements; every problem is U7004.
+///
+/// `text` must already be checked for its encoding, as [`parse_manifest`](crate::parse_manifest)
+/// states for `una.toml`: every reader of a `verification.lock` on disk calls
+/// [`parse_lock_file`] instead (#2743).
 pub fn parse_lock(text: &str) -> (Lock, Vec<ProjectError>) {
     let mut lock = Lock::default();
     let mut errors = Vec::new();

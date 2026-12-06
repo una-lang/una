@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use una_diag::{Code, Diagnostic, Location, ObligationKind, ObligationStatus, Position};
-use una_project::parse_lock;
+use una_project::parse_lock_file;
 use una_syntax::{SourceDb, Span};
 use una_verify::{Obligation, Outcome, Problem, Settings, SourceLayout};
 
@@ -219,9 +219,10 @@ pub(crate) fn lock_of(package: &Package) -> (String, una_project::Lock) {
             )
         }
         Some(id) => {
-            let text = package.sources.file(id).text().to_owned();
-            let (lock, _) = parse_lock(&text);
-            (text, lock)
+            // Its errors, those of its encoding included, are U7004 of the package (#2743).
+            let file = package.sources.file(id);
+            let (lock, _) = parse_lock_file(file);
+            (file.text().to_owned(), lock)
         }
         None => {
             let lock = una_project::Lock::default();

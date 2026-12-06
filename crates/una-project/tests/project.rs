@@ -1053,3 +1053,42 @@ fn parse_manifest_file_flags_only_ill_formed_sequences_and_a_leading_mark() {
         ]
     );
 }
+
+/// `parse_lock_file` flags only what is not valid UTF-8 or a leading mark (#2743), as
+/// `parse_manifest_file` does for `una.toml`, with U7004: a literal U+FFFD in a comment is valid
+/// TOML and is accepted; a sequence in `solver_version` is U7004 at it.
+#[test]
+fn parse_lock_file_flags_only_ill_formed_sequences_and_a_leading_mark() {
+    const LOCK: &[u8] = b"encoding_version = \"una-smt-1\"\nsolver = \"z3\"\nsolver_version = \"5.1.0\"\nlogic = \"QF_UFLIA\"\nstep_budget = 7\nrandom_seed = 3\n";
+    let errors = |bytes: &[u8]| -> Vec<String> {
+        let file = una_syntax::SourceFile::new("verification.lock", bytes);
+        una_project::parse_lock_file(&file)
+            .1
+            .iter()
+            .map(|error| {
+                let at = file.position(error.range.start);
+                format!("{} {}:{} {}", error.code, at.line, at.col, error.message)
+            })
+            .collect()
+    };
+    assert_eq!(errors(LOCK), Vec::<String>::new());
+    assert_eq!(
+        errors(&[LOCK, "# \u{fffd}\n".as_bytes()].concat()),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        errors(&[b"\xef\xbb\xbf", LOCK].concat()),
+        ["U7004 1:1 byte order mark at the start of verification.lock"]
+    );
+    let bad = String::from_utf8(LOCK.to_vec())
+        .unwrap()
+        .replace("5.1.0", "5.1.0\u{1}")
+        .into_bytes()
+        .into_iter()
+        .map(|b| if b == 1 { 0xff } else { b })
+        .collect::<Vec<u8>>();
+    assert_eq!(
+        errors(&bad),
+        ["U7004 3:24 invalid UTF-8 byte sequence in verification.lock"]
+    );
+}
