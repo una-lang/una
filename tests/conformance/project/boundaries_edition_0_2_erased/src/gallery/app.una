@@ -1,4 +1,4 @@
--- test: the twin of boundaries_edition_0_2 without its [boundaries] table, which every edition accepts
+-- test: a package without a [boundaries] table checks clean; the twin of the retired case boundaries_edition_0_2, whose table boundaries_ceiling and the other boundaries_* cases of edition 0.3 keep (ADR 0093, ADR 0140 rule 18)
 -- spec: spec/13 §7
 -- expect: ok
 module gallery.app
