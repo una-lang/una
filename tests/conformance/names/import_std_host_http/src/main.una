@@ -1,4 +1,4 @@
--- test: in edition 0.2, std.host also exports Http and its kinds
+-- test: from edition 0.2, std.host also exports Http and its kinds
 -- spec: spec/24 §1
 -- expect: ok
 module main
@@ -10,8 +10,8 @@ import std.host (Header, Http, HttpError, Response)
 pub status(url: Text) -> internal Result[internal Int, internal HttpError]
   uses @http: Http[get]
 =
-  let headers: List[Header] = []
-  let r = attempt @http.get(url, headers: headers, key_name: None)
+  const headers: List[Header] = []
+  const r = attempt @http.get(url, headers: headers, key_name: None)
   when r
     is Ok(response) -> Ok(response.status)
     is Err(e) -> Err(e)
