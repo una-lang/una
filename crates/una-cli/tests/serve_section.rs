@@ -119,6 +119,49 @@ impl Served {
     }
 }
 
+/// `una` with `args` in `dir`, bounded: its output when it ends within `secs` seconds; past that
+/// the run is killed and the test fails with `served`, the message naming what it means that it
+/// still runs (review 2 of #2540, L5: a run that serves for ever fails, never hangs the suite).
+/// Its stdout and stderr go to files beside the package, so a full pipe never stops it.
+fn una_bounded(dir: &Path, args: &[&str], secs: u64, served: &str) -> Output {
+    let out = dir.with_extension("stdout");
+    let err = dir.with_extension("stderr");
+    let mut run = Served(Some(
+        Command::new(pinned_una::una_with_runtime())
+            .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+            .env("NO_COLOR", "1")
+            .args(args)
+            .current_dir(dir)
+            .stdout(std::fs::File::create(&out).unwrap())
+            .stderr(std::fs::File::create(&err).unwrap())
+            .spawn()
+            .unwrap(),
+    ));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    let status = loop {
+        if let Some(status) = run.child().try_wait().unwrap() {
+            run.0 = None;
+            break status;
+        }
+        // A failed assertion drops `run`, which kills it.
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{served}: `una {}` still ran after {secs} s; its stderr: {}",
+            args.join(" "),
+            std::fs::read_to_string(&err).unwrap_or_default()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let output = Output {
+        status,
+        stdout: std::fs::read(&out).unwrap(),
+        stderr: std::fs::read(&err).unwrap(),
+    };
+    let _ = std::fs::remove_file(&out);
+    let _ = std::fs::remove_file(&err);
+    output
+}
+
 /// Spawns `command`, which serves the section of `HEALTH` on `port`; waits for the first line
 /// of its stderr, the notice of the address it serves (`spec/31 §6` rule 14), which comes before
 /// any request; asks it `GET /health`, then sends it SIGTERM: the notice, the reply's status
@@ -446,7 +489,13 @@ fn una_run_stops_a_checked_serve_within_before_it_serves() {
     .unwrap();
     let checked = una(&dir, &["check", "."]);
     assert!(checked.status.success(), "{}", stderr(&checked));
-    let run = una(&dir, &["run", "."]);
+    // Bounded: without the guard the driver serves for ever (review 2 of #2540, L5).
+    let run = una_bounded(
+        &dir,
+        &["run", "."],
+        30,
+        "the driver served a `within` it does not run",
+    );
     assert_eq!(run.status.code(), Some(2), "{}", stderr(&run));
     assert!(
         stderr(&run).contains(

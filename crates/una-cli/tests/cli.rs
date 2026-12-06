@@ -182,8 +182,11 @@ fn the_pinned_una_is_a_link_to_the_build_under_test() {
 /// each with its reason; a new one is either a pinned `una` or a new entry with a reason.
 #[test]
 fn no_test_starts_una_by_the_path_cargo_replaces() {
-    // Spelled in two parts, so that this file's own count is only the uses it lists.
-    let cargo_path = concat!("env!(\"CARGO_BIN_", "EXE_una\")");
+    // The variable's name in any spelling of its read (`env!`, `std::env!`, `option_env!`, a
+    // line break inside the macro), outside `//` comments, in every `.rs` file under `tests/`,
+    // nested directories included (review 1 of #2553, L1). Spelled in two parts, so that this
+    // file's own count is only the uses it lists.
+    let token = concat!("CARGO_BIN_", "EXE_una");
     let allowed: std::collections::BTreeMap<&str, usize> = [
         // The pin itself: the file it links.
         ("common/pinned_una.rs", 2),
@@ -201,23 +204,53 @@ fn no_test_starts_una_by_the_path_cargo_replaces() {
     .into_iter()
     .collect();
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    // The uses of `token` in `text` outside `//` comments, not followed by a character that
+    // would make it another variable's name (`..._una-lsp`). O(length).
+    let uses = |text: &str| -> usize {
+        text.lines()
+            .map(|line| {
+                let code = line.split_once("//").map_or(line, |(code, _)| code);
+                code.match_indices(token)
+                    .filter(|(at, _)| {
+                        code[at + token.len()..]
+                            .chars()
+                            .next()
+                            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                    })
+                    .count()
+            })
+            .sum()
+    };
     let mut found = std::collections::BTreeMap::new();
-    for dir in [tests.clone(), tests.join("common")] {
+    let mut dirs = vec![tests.clone()];
+    while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
             if path.extension().is_none_or(|e| e != "rs") {
                 continue;
             }
-            let count = std::fs::read_to_string(&path)
-                .unwrap()
-                .matches(cargo_path)
-                .count();
+            let count = uses(&std::fs::read_to_string(&path).unwrap());
             if count > 0 {
                 let name = path.strip_prefix(&tests).unwrap().to_string_lossy();
-                found.insert(name.into_owned(), count);
+                found.insert(name.replace('\\', "/"), count);
             }
         }
     }
+    // The scan sees the spellings it must: a guard that finds nothing proves nothing.
+    assert_eq!(
+        uses(concat!(
+            "std::env!(\n  \"CARGO_BIN_",
+            "EXE_una\"); option_env!(\"CARGO_BIN_",
+            "EXE_una\") // env!(\"CARGO_BIN_",
+            "EXE_una\")"
+        )),
+        2
+    );
+    assert_eq!(uses(concat!("env!(\"CARGO_BIN_", "EXE_una-lsp\")")), 0);
     let allowed: std::collections::BTreeMap<String, usize> = allowed
         .into_iter()
         .map(|(name, count)| (name.to_owned(), count))
