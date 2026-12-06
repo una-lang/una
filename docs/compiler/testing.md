@@ -246,3 +246,39 @@ The harness gives the check one timeout for the whole script and kills only the 
 - It skips, with a note and without turning red, when less than 25 GB is free, when the 1-minute load is 8 or more, or when a gate is running.
 - Its report gives the commit, the duration and result of each gate, and the failing tests.
 - A failure opens a P0 issue and writes a red marker on the gate machine. The merge procedure checks that marker before each merge: while it is present, nothing merges except the fix. The next green nightly removes it.
+
+## 9. Release gates and their per-PR predictors
+
+A pull request passes the PR check of process v5 and v6 (`ops/pr-check.sh` on the gate machine, outside this repository), not the release gates of `docs/release-gates.md`; those run on the head of `main` every night. A failure that only a release gate can see is found the next night, after the change merged. Each class of such a failure therefore needs a cheap check in the PR check that fails the pull request for the same reason: a **predictor** (#2686, part of #2684). A predictor is not the gate and is no evidence for a release; it only moves the most likely red night to the pull request.
+
+The PR check runs `scripts/parity.sh plan` (the copy `origin/main` holds, as for `scripts/gate-tier.sh`) on the changed paths, and runs only the predictors it names. Each is path-triggered:
+
+| Predictor | Runs when the change touches | What it runs | Cost on the gate machine |
+|---|---|---|---|
+| `rustdoc` (#2673) | `crates/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain*`, `.cargo/` | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`, the command of `scripts/local-ci.sh` | 0 to 23 s |
+| `parity-miri` | `crates/una-rt/`, `scripts/sanitize.sh`, `scripts/sanitize-miri-ignored.txt`, `docs/release-gates.md` | `scripts/parity.sh counts-miri`: the `miri` mention count against the one `scripts/sanitize.sh` and `docs/release-gates.md` state; the tests that una-rt's unit tests built with `--cfg miri` ignore, against `scripts/sanitize-miri-ignored.txt`; the tests that build lists against the ordinary build's | 77 s cold (its own target directory, `target/parity-miri`), under 1 s warm, plus the una-rt test unit after a change |
+| `parity-limits` | `scripts/limits.sh`, `crates/una-cli/tests/{solver_limits,release_gates}.rs`, `crates/una-sys/tests/solver_confinement.rs` | `scripts/parity.sh counts-limits`: the test of `release_gates.rs` that holds the case counts of `scripts/limits.sh` to the test files | under 1 s after the check's build |
+| release-gate suites | `crates/una-rt/`, `crates/una-interp/`, `crates/una-http/`, `crates/una-sys/`, `scripts/`, `supply-chain/{tools,z3}.lock`, `.github/workflows/`, the test files `release_gates.rs` reads | the long suites `una-cli::release_gates` and `una-cli::http` join the nextest selection (lane S runs them already) | see the PR's measurement in #2686 |
+| `parity-shared` | `crates/una-rt/` | `scripts/parity.sh shared-process`: una-rt's unit tests in one process, the form `cargo test -p una-rt --lib` has in the `build` and `mac` gates (nextest runs one process per test), from a fresh temporary directory, as `scripts/sanitize.sh` runs the binary from outside the package | about 160 to 180 s (measured 2026-12-06 under another check's load), set by the longest test, the FFI scenario |
+| `parity-fuzz` | a crate a fuzz target names (`una-core`, `una-rt`, `una-project`, `una-syntax`, `una-link`), the target's source or seeds; every target for `fuzz/Cargo.*`, `scripts/fuzz-targets.sh`, `scripts/check-toolchain.toml` | `scripts/parity.sh fuzz T...`: the targets built as the `sanitize` gate builds them, its listing, instrumentation and canary checks, then each target for 60 s from its seeds with the gate's seed, at most 360 s in all (an equal share each, at least 10 s), against the smoke floors of `scripts/fuzz-smoke.sh` | the build (incremental in `target/fuzz-smoke`), then 60 s a target, 360 s at most |
+
+Every release gate, with its predictor or the reason it has none:
+
+| Gate | Per-PR predictor | Why none, or what is left |
+|---|---|---|
+| `clone` | the PR check's tree check: `HEAD` is the checked SHA and the tree has no uncommitted or untracked source | |
+| `build` | the nextest selection (the tests); `parity-shared` (una-rt in one process); `rustdoc` | `cargo test --workspace` in one process per binary runs only for una-rt's unit tests: the other binaries' shared-process failures stay for the night. The cold release build, the product's tier 1 check of `examples/` and the C math library check need release artifacts (minutes): none per PR |
+| `deps` | `una-cli::dependencies` (the review record lists exactly the packages of `Cargo.lock` and `fuzz/Cargo.lock`), in the selection whenever a lock changes | `cargo-deny` against a fetched advisory database: an advisory published after the merge is not a property of the change |
+| `mac` | fmt, clippy, the tests, `rustdoc`, doc links, the changelog fragments, as above | the released sections of `CHANGELOG.md` need the tags; the timing oracles need a quiet machine; the C math library check needs release artifacts; the formal replay and the Lean build: see `formal` |
+| `linux`, `linux-arm64` | none | a container run of several minutes; rule 1 of `docs/release-gates.md` asks for `scripts/local-ci.sh --linux-arm64` on a pull request that changes what the Linux run runs |
+| `release`, `reproducible`, `toolchain-free` | the release-gate suites (the fixtures of `scripts/release.sh`, `scripts/local-release.sh`, `scripts/check-release.sh`) | a release archive from cold, twice, takes tens of minutes |
+| `determinism` | the conformance and determinism suites, in every selection | the second run and its comparison stay for the night |
+| `native` | the gate-tier extras: the `interpreter::` and `linkers::` tests of each changed program | the whole equivalence test is a long suite |
+| `timing-channels` | none | real-clock oracles need a quiet machine (class Q of process v6) |
+| `owner-replay` | none | the bounded model to depth 5 takes minutes; its counts are those of one run of the model |
+| `sanitize` | `parity-miri` (the Miri lists and the mention count, without Miri); `parity-fuzz` (the targets whose crate changed); `parity-shared` (the run from outside the package) | Miri itself (undefined behavior), AddressSanitizer on una-rt's unit tests and on the native equivalence test, and the full fuzz counts and floors: tens of minutes on the checking toolchain |
+| `docs` | doc links (`scripts/doc-links.py`) | the docs bundle and its neutrality pattern need the gate machine's keychain |
+| `formal` | none | the Lean build takes minutes; `formal/` is a fast path and rarely changes |
+| `hunt`, `hunt-linux-arm64` | none | the fixed run needs the product's `una` and the sandbox; tens of minutes |
+| `solver-identity` | none | every query of the repository against two solvers, in a release build |
+| `limits`, `limits-linux-arm64`, `limits-linux` | `parity-limits` (the counts); the release-gate suites (the leg and its counting) | the cases themselves run in a release build, natively on each target |
