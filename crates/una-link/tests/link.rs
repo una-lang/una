@@ -509,38 +509,33 @@ fn a_branch_beyond_128_mib_is_u7015() {
     assert_eq!(problem.code, Code::U7015, "{}", problem.message);
 }
 
+/// Links `hi` as `name`, plain or debuggable, writes it as an executable and checks that
+/// `codesign --verify --strict` accepts it.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn signed_hi(name: &str, debuggable: bool) -> std::path::PathBuf {
+    let bytes = link(
+        &hi().bytes(),
+        &runtime(),
+        &Options {
+            identifier: name,
+            debuggable,
+        },
+    )
+    .unwrap();
+    let path = running::write(name, &bytes);
+    running::signed(&path);
+    path
+}
+
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
-fn the_hardened_runtime_refuses_injected_libraries_and_debuggers_unless_debuggable() {
-    use std::process::{Command, Stdio};
-    let program = hi().bytes();
-    let plain = running::write(
-        "plain",
-        &link(&program, &runtime(), &options("plain")).unwrap(),
-    );
-    let debuggable = running::write(
-        "debuggable",
-        &link(
-            &program,
-            &runtime(),
-            &Options {
-                identifier: "debuggable",
-                debuggable: true,
-            },
-        )
-        .unwrap(),
-    );
-    running::signed(&plain);
-    running::signed(&debuggable);
-    // libgmalloc prints a banner when it is loaded; the hardened runtime does not load it.
-    let injected = Command::new(&plain)
-        .env("DYLD_INSERT_LIBRARIES", "/usr/lib/libgmalloc.dylib")
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&injected.stdout), "hi\nhi\n");
-    assert!(!String::from_utf8_lossy(&injected.stderr).contains("GuardMalloc"));
+fn the_signature_asks_for_the_hardened_runtime_and_allows_a_debugger_only_if_debuggable() {
     // The signature's layout: one CodeDirectory with adhoc, runtime and linker-signed; the
-    // entitlements only with `debuggable`.
+    // entitlements only with `debuggable`. This is what the linker controls; that the system
+    // enforces the hardened runtime it asks for is the test below, which needs SIP.
+    use std::process::Command;
+    let plain = signed_hi("layout-plain", false);
+    let debuggable = signed_hi("layout-debuggable", true);
     let shown = |path: &std::path::Path| {
         let out = Command::new("codesign")
             .args(["-d", "-vvv", "--entitlements", "-"])
@@ -561,6 +556,52 @@ fn the_hardened_runtime_refuses_injected_libraries_and_debuggers_unless_debuggab
     assert!(plain_shown.contains("v=20500"), "{plain_shown}");
     assert!(!plain_shown.contains("get-task-allow"), "{plain_shown}");
     assert!(shown(&debuggable).contains("com.apple.security.get-task-allow"));
+    // Without injection, the program runs as linked.
+    let out = Command::new(&plain).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "hi\nhi\n");
+}
+
+/// What `csrutil status` says of System Integrity Protection, when it says it is enabled in
+/// full; otherwise the reason this machine cannot show the hardened runtime's refusals.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn sip_enabled() -> Result<(), String> {
+    let out = std::process::Command::new("csrutil")
+        .arg("status")
+        .output()
+        .map_err(|e| format!("`csrutil status` did not run: {e}"))?;
+    let said = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() && said == "System Integrity Protection status: enabled." {
+        Ok(())
+    } else {
+        Err(format!("`csrutil status` says: {said:?}"))
+    }
+}
+
+/// Class Q (Mac only, #2702): .config/nextest.toml runs this test in an exclusive group, so the
+/// hosted runs of #2690 report it in their information-only class Q job, and the PR check leaves
+/// it to the night. The hardened runtime's refusals hold only with System Integrity Protection
+/// on, and the hosted macOS VMs run with it off (they load an injected library). Where SIP is not
+/// fully on, the test fails as not applicable, by name, before anything else: it never passes
+/// there.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn the_hardened_runtime_refuses_injected_libraries_and_debuggers_unless_debuggable() {
+    use std::process::{Command, Stdio};
+    if let Err(why) = sip_enabled() {
+        panic!(
+            "NOT APPLICABLE on this machine, not a pass: System Integrity Protection is not fully \
+             enabled ({why}), and without it macOS does not enforce the hardened runtime this test \
+             checks. Class Q: it runs on the gate Mac (#2702)."
+        );
+    }
+    let plain = signed_hi("plain", false);
+    // libgmalloc prints a banner when it is loaded; the hardened runtime does not load it.
+    let injected = Command::new(&plain)
+        .env("DYLD_INSERT_LIBRARIES", "/usr/lib/libgmalloc.dylib")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&injected.stdout), "hi\nhi\n");
+    assert!(!String::from_utf8_lossy(&injected.stderr).contains("GuardMalloc"));
     // lldb is refused at once without the entitlement.
     let mut lldb = Command::new("lldb")
         .args(["--batch", "-o", "process launch"])
