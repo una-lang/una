@@ -469,6 +469,59 @@ fn release_statements_parse_strictly() {
     assert!(none.authority.is_empty());
 }
 
+#[test]
+fn a_release_statement_names_a_package() {
+    // #2676: the reader took any text on the `name` line, the gap #2674 closed for yanks and
+    // advisories. A statement about a name that is not a package name (ADR 0122 rules 6 and
+    // 44) is refused when it is read, whatever later step would compare it.
+    use una_project::tlog::release::parse_statement;
+    let named = |name: &str| STATEMENT.replacen("name acme/ledger", &format!("name {name}"), 1);
+    let longest = format!("{}/{}", "o".repeat(39), "n".repeat(64));
+    for good in [
+        "ledger",
+        "acme/ledger",
+        "ab/text_utf8",
+        "l",
+        "a1/l2_b3",
+        longest.as_str(),
+    ] {
+        assert_eq!(
+            parse_statement(&named(good)).map(|s| s.name),
+            Ok(good.to_owned()),
+            "{good}"
+        );
+    }
+    let owner_too_long = format!("{}/ledger", "o".repeat(40));
+    let name_too_long = format!("acme/{}", "n".repeat(65));
+    for bad in [
+        "",
+        " ",
+        "/",
+        "acme/",
+        "/ledger",
+        "Ledger",
+        "acme/Ledger",
+        "acme/ledger/x",
+        "acme//ledger",
+        "a/ledger",
+        "led ger",
+        "ledger ",
+        "ledger_",
+        "le__dger",
+        "9ledger",
+        "_ledger",
+        "owner:acme",
+        "acme:ledger",
+        "acme/le\u{202e}dger",
+        "acme/l\u{e9}dger",
+        "acme/ledger\r",
+        owner_too_long.as_str(),
+        name_too_long.as_str(),
+    ] {
+        assert!(parse_statement(&named(bad)).is_err(), "release of `{bad}`");
+    }
+}
+
 /// Root metadata of `version`, its root keys `roots` (seeds), signed by the seeds `signers`.
 fn root_document(version: u64, expires: u64, roots: &[u8], signers: &[u8]) -> String {
     let key = |seed: u8, name: &str| {
