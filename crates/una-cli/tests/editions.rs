@@ -466,6 +466,13 @@ const REFUSED_BY_MIGRATE: &[(&str, &str)] = &[(
     "`[run] grants = []` grants no host capability, which ita.una cannot write",
 )];
 
+/// The conformance packages of edition `0.3` that hold a module out of canonical form on purpose,
+/// to pin its U7001: `una migrate` writes the canonical form of edition `0.4`, which repairs what
+/// the case pins, so the comparison does not apply. Each must still be rewritten by more than
+/// white space, so the list stays exact; the rule it pins in edition `0.4` and later is the
+/// canonical form itself (ADR 0140 rule 20).
+const CANONICALIZED_BY_MIGRATE: &[&str] = &["fmt/imported_constructor_order"];
+
 /// Whether `package` is one of [`REJECTED_AS_INTERNAL`].
 fn rejected_as_internal(package: &Path) -> bool {
     package
@@ -607,6 +614,12 @@ fn every_edition_0_3_package_checks_the_same_in_edition_0_4() {
         })
         .collect();
     for Difference04 { case: name, .. } in EXPECTED_DIFFERENCES_0_4 {
+        assert!(
+            cases.iter().any(|(case, _)| case == name),
+            "{name} is not an edition 0.3 package"
+        );
+    }
+    for name in CANONICALIZED_BY_MIGRATE {
         assert!(
             cases.iter().any(|(case, _)| case == name),
             "{name} is not an edition 0.3 package"
@@ -1388,6 +1401,17 @@ fn compare_migrated(
                 {
                     rewritten.push(relative.to_string_lossy().replace('\\', "/"));
                 }
+            }
+            if CANONICALIZED_BY_MIGRATE
+                .iter()
+                .any(|name| package.ends_with(name))
+            {
+                std::fs::remove_dir_all(work).unwrap();
+                return if rewritten.is_empty() {
+                    Err("listed as rewritten, but una migrate changes only white space".to_owned())
+                } else {
+                    Ok(())
+                };
             }
             if !rewritten.is_empty() {
                 missing.push(format!(
