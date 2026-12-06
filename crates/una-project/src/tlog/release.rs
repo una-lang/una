@@ -86,7 +86,9 @@ pub fn parse_statement(text: &str) -> Result<Statement, String> {
         Ok(value.to_owned())
     };
     let source = field("source")?;
-    let name = field("name")?;
+    // The name the statement is about is a package name, as a yank's or an advisory's is
+    // (ADR 0122 rules 6 and 44, #2676).
+    let name = super::state::package_name(&field("name")?)?;
     let version = Version::parse_full(&field("version")?)?;
     let previous = match field("previous")?.as_str() {
         "none" => None,

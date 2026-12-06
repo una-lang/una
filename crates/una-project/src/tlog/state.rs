@@ -95,9 +95,9 @@ fn expect<'t>(fields: &[(&'t str, &'t str)], at: usize, key: &str) -> Result<&'t
 }
 
 /// `name` when it is a package name, `name` or `owner/name` (ADR 0122 rules 6 and 44), the
-/// rule the manifest applies; a statement about any other name is refused (spec/30 §11 rule 11,
-/// #2674). O(length).
-fn package_name(name: &str) -> Result<String, String> {
+/// rule the manifest applies; a yank, advisory or release statement about any other name is
+/// refused (spec/30 §11 rules 6 and 11, #2674, #2676). O(length).
+pub(crate) fn package_name(name: &str) -> Result<String, String> {
     let parsed = match name.split_once('/') {
         Some((owner, short)) => una_syntax::ita::PkgName {
             owner: Some(owner.to_owned()),
