@@ -26,8 +26,9 @@ pub struct Migration {
     pub name: (String, String),
     /// The edition `una.toml` named.
     pub edition: Edition,
-    /// The comments of `una.toml` that precede no key or table, as written, by line: listed in
-    /// the command's output, since `ita.una` has no place for them.
+    /// The comments of `una.toml` that precede no key or table, or that hold a character the
+    /// lexer of `ita.una` refuses, as written, by line: listed in the command's output, since
+    /// `ita.una` has no place for them (#2636).
     pub comments_left: Vec<(usize, String)>,
     /// Whether `verification.lock` was missing, so the default solver section was written.
     pub default_lock: bool,
@@ -499,13 +500,17 @@ impl Writer {
         self.comments_at(0, comments);
     }
 
+    /// Carries each comment that the lexer of `ita.una` reads as written; one that holds a
+    /// character it refuses, such as a direction override, is left out whole, never escaped,
+    /// and so is listed as not carried (#2636).
     fn comments_at(&mut self, depth: usize, comments: &[(usize, String)]) {
         for (line, comment) in comments {
+            let carried = format!("--{}", comment.strip_prefix('#').unwrap_or(comment));
+            if !readable_comment(&carried) {
+                continue;
+            }
             self.used.insert(*line);
-            self.line(
-                depth,
-                &format!("--{}", comment.strip_prefix('#').unwrap_or(comment)),
-            );
+            self.line(depth, &carried);
         }
     }
 
@@ -515,6 +520,20 @@ impl Writer {
         self.comments(&comments.before_table(table));
         self.line(0, name);
     }
+}
+
+/// Whether `comment`, a `--` comment of one line, lexes in `ita.una` without an error: the
+/// lexer of `spec/01` is the one judge of the characters a comment may hold (ADR 0017). O(n)
+/// in its length.
+fn readable_comment(comment: &str) -> bool {
+    if comment.contains('\n') {
+        return false;
+    }
+    let mut sources = una_syntax::SourceDb::new();
+    let id = sources.add("ita.una", format!("{comment}\n").as_bytes());
+    let mut interner = una_syntax::Interner::new();
+    let lexed = una_syntax::lex_project(sources.file(id), id, &mut interner);
+    lexed.errors.is_empty() && lexed.comments.len() == 1
 }
 
 /// The comments of `una.toml`, by what follows them.

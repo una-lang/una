@@ -454,6 +454,51 @@ fn una_migrate_prints_comments_escaped_and_writes_them_exactly() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// A comment of `una.toml` that holds a direction override, which `ita.una` refuses, no longer
+/// refuses the migration (#2636): it is not carried, the note names its line, escaped, the
+/// `ita.una` written parses and holds no U+202E, and a clean comment is still carried.
+#[test]
+fn una_migrate_leaves_out_a_comment_ita_una_cannot_hold() {
+    let root = scratch("migrate-bidi-comment");
+    std::fs::write(
+        root.join("src/main.una"),
+        "module main\n\npub main() -> Unit = unit\n",
+    )
+    .unwrap();
+    write(&root, "verification.lock", LOCK);
+    write(
+        &root,
+        "una.toml",
+        "[package]\n# clean note\n# evil \u{202e}gnp.exe\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n",
+    );
+    let package = root.to_str().unwrap();
+    let output = una(&root, &["--color", "never", "migrate", package]);
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(raw(&stdout), [], "{stdout:?}");
+    assert!(
+        stdout.contains(r"not carried: una.toml:3: # evil \u{202e}gnp.exe"),
+        "{stdout}"
+    );
+    let written = std::fs::read_to_string(root.join("ita.una")).unwrap();
+    assert!(written.contains("-- clean note\n"), "{written}");
+    assert!(
+        !written.contains('\u{202e}') && !written.contains("evil"),
+        "{written}"
+    );
+    let (_, errors) = una_project::ita::parse_ita_manifest(&written);
+    assert!(errors.is_empty(), "{errors:?}");
+    let output = una(&root, &["--color", "never", "check", package]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// The escaping changes hidden characters only (#2603): the six characters `\u{1b}` of a key
 /// are printed as written, as an escaped ESC is, which human output does not tell apart (it is
 /// not reversible); the `--json` document does.
