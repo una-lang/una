@@ -9,11 +9,20 @@
 # never the merge commit) and uploads its log, manifest and digests as an artifact named
 # linux-x86-64-<leg>-<commit>. The release gates read those artifacts for the gated commit
 # through scripts/hosted-evidence.sh, and copy them into the release record. No secret is used;
-# the token is read-only.
+# the token is read-only, but for the one job that a push to main runs (#2685): it dispatches this
+# workflow on main, so that the dispatched run of the new head, the evidence the gates read, exists
+# before any gate run starts.
 name: Linux x86-64 native evidence
 
 on:
   workflow_dispatch:
+  # Every push to main dispatches the legs on main (#2685, the job `dispatch` below). The push's
+  # own run runs no leg: the gates take the evidence of a dispatched run only, whose workflow file
+  # is the gated commit's own (scripts/hosted-evidence.sh, ADR 0124 rule 31 as amended
+  # 2026-11-27).
+  push:
+    branches:
+      - main
   pull_request:
     paths:
       - .github/workflows/linux-x86-64.yml
@@ -42,12 +51,39 @@ permissions:
 
 concurrency:
   # One group per event and commit, so that a pull request's run and a dispatched one never
-  # cancel each other (#2332).
-  group: linux-x86-64-${{ github.event_name }}-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  # cancel each other (#2332). A dispatched run is never cancelled (#2685): a second dispatch of
+  # one commit waits for the first. The pushes to main share one group, so a newer push cancels
+  # the dispatch job of an older one that has not ended; the dispatched runs are not in it.
+  group: linux-x86-64-${{ github.event_name }}-${{ github.event_name == 'push' && github.ref || github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  dispatch:
+    # On a push to main only: dispatch this workflow on main when main is still the pushed commit
+    # (a newer push dispatches its own). It checks out and runs no code of the repository; its
+    # token may write actions, to dispatch, and read contents, and nothing else.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch the legs on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PUSHED: ${{ github.sha }}
+        run: |
+          head=$(gh api "repos/$REPO/branches/main" --jq .commit.sha)
+          if [ "$head" != "$PUSHED" ]; then
+            echo "main is at $head now, not $PUSHED: the push of $head dispatches it"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/actions/workflows/linux-x86-64.yml/dispatches" -f ref=main
+          echo "dispatched linux-x86-64.yml on main at $PUSHED"
   leg:
+    if: github.event_name != 'push'
     name: ${{ matrix.leg }}${{ matrix.copy && format(' ({0})', matrix.copy) || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
