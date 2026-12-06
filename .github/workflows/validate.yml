@@ -1,0 +1,579 @@
+# Cloud validation, part 1 (#2690, epic #2684, process v6, Owner decision 1 of 2026-12-05): the
+# workspace tests on GitHub-hosted runners, Linux x86-64, Linux arm64 and macOS arm64. Each
+# platform builds the tests once (`cargo nextest archive`) and runs them from that archive in six
+# partitions in parallel. This workflow is not a gate yet: docs/release-gates.md rule 4 stands,
+# and the hosted runs become gates for the class F tests only as #2690 to #2693 land and the
+# release gates document says so. The tests run as the gates run them (docs/compiler/testing.md
+# §3): `cargo nextest run --workspace --locked --no-fail-fast` with the repository's
+# .config/nextest.toml, and the documentation tests with `cargo test --workspace --doc --locked`.
+#
+# What stays on the Mac (class Q): the tests that compare wall-clock readings, which
+# .config/nextest.toml runs alone (`threads-required = "num-cpus"`, ADR 0132 rule 18, #2558). The
+# partitions leave them out by those overrides' own filters, read from the checked-out commit, so
+# the list has one source; a seventh job per platform runs them for information only and never
+# fails the run.
+#
+# The commit under test: a push to main tests its own commit; workflow_dispatch tests the commit
+# that its input `sha` names, which must be on a branch of this repository; a push to a branch
+# `dev/2690-*` tests the fixed commit BRANCH_TARGET below (the workflow file comes from the
+# branch, the code from that commit). No job holds a secret, the token is read-only, and every
+# action is pinned by its full commit hash. Artifacts are named by the tested commit, each with a
+# manifest and SHA256SUMS.
+#
+# The Z3 library built into una (ADR 0124): on Linux it is built in the release image
+# (scripts/local-ci/Dockerfile.release), whose toolchain supply-chain/z3.lock records, and it is
+# used only when its SHA-256 is the lock's [library] digest of the target, whether it comes from
+# the cache or from a fresh build. On macOS the lock's digest is that of one Apple clang; a
+# runner whose clang gives another digest builds the library from the digest-checked source in
+# every run, and nothing it builds is cached. The cache key holds the lock's digest; a cache
+# entry is never trusted by its key.
+name: Validate (hosted tests)
+
+on:
+  push:
+    branches:
+      - main
+      - dev/2690-*
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The full commit hash to test (on a branch of this repository)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # The commit that a push to a dev/2690-* branch tests: main after the hosted test fixes of
+  # #2701, #2702 and #2703 (#2723). Kept equal to the concurrency group's literal below.
+  BRANCH_TARGET: 24237e5843c91561cd9d00e66c98f3482c2d41dc
+  NEXTEST_VERSION: 0.9.145
+  PARTITIONS: 6
+  CARGO_TERM_COLOR: never
+  # The development profile unoptimized, as the release gates build it for the `mac` and
+  # `linux-arm64` gates (scripts/release-gates.sh, docs/compiler/testing.md §3); una-rt and
+  # una-http stay at 0, una-link, object and sha2 at 3.
+  CARGO_PROFILE_DEV_OPT_LEVEL: '0'
+
+concurrency:
+  # One group per tested commit; a newer run for the same commit replaces an older one.
+  group: validate-${{ inputs.sha || (startsWith(github.ref, 'refs/heads/dev/2690-') && '24237e5843c91561cd9d00e66c98f3482c2d41dc') || github.sha }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  target:
+    name: Commit under test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - name: Pick the commit
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_SHA: ${{ inputs.sha }}
+          PUSH_SHA: ${{ github.sha }}
+        run: |
+          case "$EVENT:$REF" in
+            workflow_dispatch:*) sha=$INPUT_SHA ;;
+            push:refs/heads/main) sha=$PUSH_SHA ;;
+            push:refs/heads/dev/2690-*) sha=$BRANCH_TARGET ;;
+            *) echo "error: no commit to test for $EVENT on $REF" >&2; exit 1 ;;
+          esac
+          if ! printf '%s\n' "$sha" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "error: not a full commit hash: $sha" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "commit under test: $sha ($EVENT on $REF)"
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pick.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The commit is on a branch of this repository
+        env:
+          SHA: ${{ steps.pick.outputs.sha }}
+        run: |
+          # A commit of a fork can be fetched by its hash through this repository; only one that
+          # a branch here holds is tested.
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "error: HEAD is $(git rev-parse HEAD), not $SHA" >&2; exit 1; }
+          branches=$(git branch -r --contains "$SHA")
+          [ -n "$branches" ] || { echo "error: $SHA is on no branch of this repository" >&2; exit 1; }
+          printf 'on: %s\n' $branches
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: target
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86-64
+            runner: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+            docker: linux/amd64
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            triple: aarch64-unknown-linux-gnu
+            docker: linux/arm64
+          - platform: macos-arm64
+            runner: macos-26
+            triple: aarch64-apple-darwin
+            docker: ''
+    env:
+      SHA: ${{ needs.target.outputs.sha }}
+      PLATFORM: ${{ matrix.platform }}
+      TRIPLE: ${{ matrix.triple }}
+    steps:
+      - name: Check out the commit under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.target.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - &prepare
+        name: Prepare the runner
+        run: |
+          start=$(date +%s)
+          echo "JOB_START=$start" >> "$GITHUB_ENV"
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "error: HEAD is not $SHA" >&2; exit 1; }
+          # una's search for a manifest stops at a directory or manifest that its group or all
+          # users can write (spec/30 §1 rule 4, #2427): no such entry in the checkout.
+          chmod -R go-w "$GITHUB_WORKSPACE"
+          dir=$GITHUB_WORKSPACE
+          while [ "$dir" != / ]; do ls -ld "$dir"; dir=$(dirname "$dir"); done
+          case $(uname -s) in
+            Linux)
+              # /usr/bin/time -p for the processor-time tests (crates/una-cli/tests/common/cpu.rs).
+              command -v /usr/bin/time >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q time; }
+              ;;
+          esac
+          # The toolchain of rust-toolchain.toml, with its targets and components.
+          command -v rustup >/dev/null || { echo "error: no rustup on this runner" >&2; exit 1; }
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+          # cargo-nextest, the release asset checked against its SHA-256 (GitHub's digest of
+          # the asset of nextest-rs/nextest's release cargo-nextest-0.9.145).
+          case $(uname -s)-$(uname -m) in
+            Linux-x86_64) asset=x86_64-unknown-linux-gnu sum=32aa82416099eb12fffae9cf1a279ad201fecbd3f74826c613e32e9006b29867 ;;
+            Linux-aarch64) asset=aarch64-unknown-linux-gnu sum=0ad2815fd91a7ecec3a7e25c749b584f66729ac688fd26b2fd494f7ff94b7fd0 ;;
+            Darwin-arm64) asset=universal-apple-darwin sum=52ecaedb4f5af9267ef7ed02bc937d2a15a94ff96cb663080e81311f798c9905 ;;
+            *) echo "error: no cargo-nextest pinned for $(uname -sm)" >&2; exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/nextest"
+          curl --fail --location --silent --show-error --retry 3 --output "$RUNNER_TEMP/nextest.tar.gz" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/cargo-nextest-$NEXTEST_VERSION-$asset.tar.gz"
+          actual=$(shasum -a 256 "$RUNNER_TEMP/nextest.tar.gz" | cut -d ' ' -f 1)
+          [ "$actual" = "$sum" ] || { echo "error: cargo-nextest digest $actual, pinned $sum" >&2; exit 1; }
+          tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C "$RUNNER_TEMP/nextest"
+          echo "$RUNNER_TEMP/nextest" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nextest/cargo-nextest" nextest --version
+      - name: The Z3 library's digest in supply-chain/z3.lock
+        id: lock
+        run: |
+          want=$(sed -n '/^\[library\]$/,/^\[/s/^"'"$TRIPLE"'" *= *"\([0-9a-f]\{64\}\)"$/\1/p' supply-chain/z3.lock)
+          [ -n "$want" ] || { echo "error: supply-chain/z3.lock has no [library] digest for $TRIPLE" >&2; exit 1; }
+          echo "digest=$want" >> "$GITHUB_OUTPUT"
+          echo "the lock's library for $TRIPLE: $want"
+      - name: Restore the Z3 library
+        id: z3-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/z3-lib
+          key: z3-${{ matrix.triple }}-${{ steps.lock.outputs.digest }}-${{ hashFiles('supply-chain/z3.lock', 'supply-chain/z3/**', 'scripts/build-z3.sh', 'scripts/local-ci/Dockerfile.release') }}
+      - name: The Z3 library, checked by its SHA-256
+        id: z3
+        env:
+          WANT: ${{ steps.lock.outputs.digest }}
+          DOCKER_PLATFORM: ${{ matrix.docker }}
+        run: |
+          lib=$RUNNER_TEMP/z3-lib/libz3shell.a
+          digest() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
+          source=none
+          if [ -f "$lib" ]; then
+            got=$(digest "$lib")
+            if [ "$got" = "$WANT" ]; then
+              source=cache
+            else
+              echo "the cached library's digest is $got, not the lock's $WANT: refused, built again"
+              rm -rf "${RUNNER_TEMP:?}/z3-lib"
+            fi
+          fi
+          if [ "$source" = none ]; then
+            out=$RUNNER_TEMP/z3-build
+            rm -rf "${out:?}"
+            mkdir -p "$out" "$RUNNER_TEMP/z3-lib"
+            if [ -n "$DOCKER_PLATFORM" ]; then
+              # The release image, whose toolchain the lock's [library] digest was built with,
+              # as its unprivileged user; the checkout is mounted read-only.
+              toolchain=$(sed -n 's/^channel *= *"\([^"]*\)"$/\1/p' rust-toolchain.toml)
+              docker build --platform "$DOCKER_PLATFORM" --build-arg "TOOLCHAIN=$toolchain" \
+                --file scripts/local-ci/Dockerfile.release --tag una-validate-release scripts/local-ci
+              chmod 777 "$out"
+              docker run --rm --platform "$DOCKER_PLATFORM" --user 1000:1000 \
+                --volume "$GITHUB_WORKSPACE:/work:ro" --volume "$out:/out" --workdir /work \
+                una-validate-release scripts/build-z3.sh --out /out
+            else
+              scripts/build-z3.sh --out "$out"
+            fi
+            built=$(find "$out" -path '*/lib/libz3shell.a' -type f | head -n 1)
+            [ -n "$built" ] || { echo "error: the Z3 build wrote no library" >&2; exit 1; }
+            cat "$(dirname "$(dirname "$built")")/build-record.txt"
+            cp "$built" "$lib"
+            source=built
+          fi
+          got=$(digest "$lib")
+          if [ "$got" = "$WANT" ]; then
+            match=yes
+          elif [ -n "$DOCKER_PLATFORM" ]; then
+            echo "error: the library built in the release image has digest $got, not the lock's $WANT" >&2
+            exit 1
+          else
+            # macOS: this runner's Apple clang gives another library than the lock's. It was
+            # built in this job from the source whose digest build-z3.sh checked against the
+            # lock, and it is not cached.
+            match=no
+            echo "note: this runner's library $got is not the lock's $WANT (another Apple clang: $(c++ --version | head -n 1)); built here from the checked source, not cached"
+          fi
+          echo "the Z3 library: $got (from $source, the lock's digest: $match)"
+          echo "UNA_Z3_LIB=$lib" >> "$GITHUB_ENV"
+          {
+            echo "z3_library_sha256=$got"
+            echo "z3_library_source=$source"
+            echo "z3_library_is_lock=$match"
+          } >> "$GITHUB_OUTPUT"
+      - name: Keep the Z3 library
+        if: steps.z3.outputs.z3_library_source == 'built' && steps.z3.outputs.z3_library_is_lock == 'yes'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/z3-lib
+          key: ${{ steps.z3-cache.outputs.cache-primary-key }}
+      - name: Build the tests (cargo nextest archive)
+        run: |
+          start=$(date +%s)
+          cargo nextest archive --workspace --locked --archive-file "$RUNNER_TEMP/tests.tar.zst"
+          echo "ARCHIVE_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+          ls -l "$RUNNER_TEMP/tests.tar.zst"
+      - name: The documentation tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          start=$(date +%s)
+          cargo test --workspace --doc --locked 2>&1 | tee "$RUNNER_TEMP/evidence/doctests.log"
+          echo "DOCTEST_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+      - name: Manifest of the build
+        if: always()
+        env:
+          Z3_SHA256: ${{ steps.z3.outputs.z3_library_sha256 }}
+          Z3_SOURCE: ${{ steps.z3.outputs.z3_library_source }}
+          Z3_IS_LOCK: ${{ steps.z3.outputs.z3_library_is_lock }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          ev=$RUNNER_TEMP/evidence
+          mkdir -p "$ev"
+          archive_sha256=""
+          [ -f "$RUNNER_TEMP/tests.tar.zst" ] && archive_sha256=$(shasum -a 256 "$RUNNER_TEMP/tests.tar.zst" | cut -d ' ' -f 1)
+          {
+            echo "kind=build"
+            echo "platform=$PLATFORM"
+            echo "commit=$SHA"
+            echo "result=$([ "$JOB_STATUS" = success ] && echo PASS || echo FAIL)"
+            echo "image=${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "kernel=$(uname -srvm)"
+            echo "processors=$(getconf _NPROCESSORS_ONLN)"
+            echo "rustc=$(rustc -V)"
+            echo "nextest=$NEXTEST_VERSION"
+            echo "cxx=$(c++ --version | head -n 1)"
+            echo "z3_library_sha256=$Z3_SHA256"
+            echo "z3_library_source=$Z3_SOURCE"
+            echo "z3_library_is_lock=$Z3_IS_LOCK"
+            echo "archive_sha256=$archive_sha256"
+            echo "archive_seconds=${ARCHIVE_SECONDS:-}"
+            echo "doctest_seconds=${DOCTEST_SECONDS:-}"
+            echo "job_seconds=$(( $(date +%s) - JOB_START ))"
+            echo "run=$RUN_URL"
+            echo "attempt=$RUN_ATTEMPT"
+          } > "$ev/build.manifest"
+          cat "$ev/build.manifest"
+          (cd "$ev" && shasum -a 256 $(ls | grep -v '^SHA256SUMS$') > SHA256SUMS)
+      - name: Keep the archive of the tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validate-archive-${{ matrix.platform }}-${{ needs.target.outputs.sha }}
+          path: ${{ runner.temp }}/tests.tar.zst
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - name: Keep the build's evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validate-build-${{ matrix.platform }}-${{ needs.target.outputs.sha }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 90
+
+  test:
+    name: Test ${{ matrix.platform }} ${{ matrix.shard }}
+    needs: [target, build]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    # The class Q job (shard q) runs the wall-clock tests for information only.
+    continue-on-error: ${{ matrix.shard == 'q' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux-x86-64, linux-arm64, macos-arm64]
+        shard: ['1', '2', '3', '4', '5', '6', q]
+        include:
+          - platform: linux-x86-64
+            runner: ubuntu-24.04
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+          - platform: macos-arm64
+            runner: macos-26
+    env:
+      SHA: ${{ needs.target.outputs.sha }}
+      PLATFORM: ${{ matrix.platform }}
+      SHARD: ${{ matrix.shard }}
+    steps:
+      - name: Check out the commit under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.target.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - *prepare
+      - name: Fetch the archive of the tests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: validate-archive-${{ matrix.platform }}-${{ needs.target.outputs.sha }}
+          path: ${{ runner.temp }}/archive
+      - name: Dependencies for the tests that run cargo
+        run: |
+          # The setup script of .config/nextest.toml builds una-rt, and some tests run
+          # `cargo metadata` and `cargo tree` offline, the fuzz targets' graph among them.
+          cargo fetch --locked
+          cargo fetch --locked --manifest-path fuzz/Cargo.toml
+      - name: Run the tests
+        id: run
+        run: |
+          ev=$RUNNER_TEMP/evidence
+          mkdir -p "$ev"
+          # The class Q tests: the overrides of .config/nextest.toml that run alone
+          # (`threads-required = "num-cpus"`), by their own filters.
+          q=$(python3 - <<'EOF'
+          import tomllib
+          with open(".config/nextest.toml", "rb") as f:
+              config = tomllib.load(f)
+          filters = [o["filter"] for o in config["profile"]["default"].get("overrides", [])
+                     if o.get("threads-required") == "num-cpus"]
+          assert filters, "no class Q override in .config/nextest.toml"
+          print(" | ".join("(" + f + ")" for f in filters))
+          EOF
+          )
+          printf '%s\n' "$q" > "$ev/class-q.filter"
+          # The repository's configuration, with JUnit output added for the per-test results.
+          config=$RUNNER_TEMP/nextest.toml
+          cp .config/nextest.toml "$config"
+          printf '\n[profile.default.junit]\npath = "junit.xml"\nstore-success-output = false\n' >> "$config"
+          if [ "$SHARD" = q ]; then
+            set -- -E "$q"
+          else
+            set -- -E "not ($q)" --partition "count:$SHARD/$PARTITIONS"
+          fi
+          start=$(date +%s)
+          status=0
+          cargo nextest run --archive-file "$RUNNER_TEMP/archive/tests.tar.zst" \
+            --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite \
+            --config-file "$config" --no-fail-fast "$@" 2>&1 | tee "$ev/tests.log" || status=$?
+          echo "TEST_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+          junit=$GITHUB_WORKSPACE/target/nextest/default/junit.xml
+          [ -f "$junit" ] && cp "$junit" "$ev/junit.xml"
+          exit "$status"
+      - name: Manifest of the partition
+        if: always()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_OUTCOME: ${{ steps.run.outcome }}
+        run: |
+          ev=$RUNNER_TEMP/evidence
+          mkdir -p "$ev"
+          counts=$(python3 - "$ev/junit.xml" <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          try:
+              root = ET.parse(sys.argv[1]).getroot()
+          except (OSError, ET.ParseError):
+              print("tests= passed= failed= skipped="); sys.exit()
+          tests = failed = skipped = 0
+          for case in root.iter("testcase"):
+              if case.get("classname", "").startswith("@setup-script:"):
+                  continue
+              tests += 1
+              if case.find("failure") is not None or case.find("error") is not None:
+                  failed += 1
+              elif case.find("skipped") is not None:
+                  skipped += 1
+          print(f"tests={tests} passed={tests - failed - skipped} failed={failed} skipped={skipped}")
+          EOF
+          )
+          {
+            echo "kind=partition"
+            echo "platform=$PLATFORM"
+            echo "shard=$SHARD"
+            echo "partitions=$PARTITIONS"
+            echo "commit=$SHA"
+            echo "result=$([ "$RUN_OUTCOME" = success ] && echo PASS || echo FAIL)"
+            for kv in $counts; do echo "$kv"; done
+            echo "image=${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "kernel=$(uname -srvm)"
+            echo "processors=$(getconf _NPROCESSORS_ONLN)"
+            echo "nextest=$NEXTEST_VERSION"
+            echo "test_seconds=${TEST_SECONDS:-}"
+            echo "job_seconds=$(( $(date +%s) - JOB_START ))"
+            echo "run=$RUN_URL"
+            echo "attempt=$RUN_ATTEMPT"
+          } > "$ev/partition.manifest"
+          cat "$ev/partition.manifest"
+          (cd "$ev" && shasum -a 256 $(ls | grep -v '^SHA256SUMS$') > SHA256SUMS)
+      - name: Keep the partition's evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validate-test-${{ matrix.platform }}-${{ matrix.shard }}-${{ needs.target.outputs.sha }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 90
+
+  summary:
+    name: Summary
+    needs: [target, build, test]
+    if: always() && needs.target.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SHA: ${{ needs.target.outputs.sha }}
+    steps:
+      - name: Fetch the evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: validate-{build,test}-*-${{ needs.target.outputs.sha }}
+          path: ${{ runner.temp }}/in
+      - name: Check and count
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          out=$RUNNER_TEMP/summary
+          mkdir -p "$out"
+          python3 - "$RUNNER_TEMP/in" "$out" <<'EOF'
+          import collections, hashlib, os, sys, xml.etree.ElementTree as ET
+          src, out = sys.argv[1], sys.argv[2]
+          sha, partitions = os.environ["SHA"], int(os.environ["PARTITIONS"])
+          platforms = ["linux-x86-64", "linux-arm64", "macos-arm64"]
+          problems, rows, per_binary = [], [], collections.Counter()
+          totals = collections.defaultdict(collections.Counter)
+          failures = []
+          def manifest(path):
+              return dict(l.rstrip("\n").split("=", 1) for l in open(path) if "=" in l)
+          def checked(d):
+              sums = os.path.join(d, "SHA256SUMS")
+              if not os.path.exists(sums):
+                  problems.append(f"{d}: no SHA256SUMS"); return False
+              for line in open(sums):
+                  digest, name = line.split(None, 1)
+                  name = name.strip().lstrip("*")
+                  with open(os.path.join(d, name), "rb") as f:
+                      if hashlib.sha256(f.read()).hexdigest() != digest:
+                          problems.append(f"{d}/{name}: digest differs"); return False
+              return True
+          for p in platforms:
+              d = os.path.join(src, f"validate-build-{p}-{sha}")
+              if not os.path.isdir(d) or not checked(d):
+                  problems.append(f"{p}: no checked build evidence"); continue
+              m = manifest(os.path.join(d, "build.manifest"))
+              rows.append(("build", p, "", m.get("result"), m.get("job_seconds"), m.get("z3_library_sha256"), m.get("z3_library_is_lock")))
+              if m.get("result") != "PASS" or m.get("commit") != sha:
+                  problems.append(f"{p}: build {m.get('result')} on {m.get('commit')}")
+              for shard in [str(i) for i in range(1, partitions + 1)] + ["q"]:
+                  d = os.path.join(src, f"validate-test-{p}-{shard}-{sha}")
+                  if not os.path.isdir(d) or not checked(d):
+                      if shard != "q": problems.append(f"{p} {shard}: no checked evidence")
+                      continue
+                  m = manifest(os.path.join(d, "partition.manifest"))
+                  rows.append(("test", p, shard, m.get("result"), m.get("job_seconds"), m.get("tests"), m.get("failed")))
+                  if m.get("commit") != sha:
+                      problems.append(f"{p} {shard}: commit {m.get('commit')}")
+                  junit = os.path.join(d, "junit.xml")
+                  if not os.path.exists(junit):
+                      if shard != "q": problems.append(f"{p} {shard}: no junit.xml")
+                      continue
+                  group = "class-q" if shard == "q" else "class-f"
+                  for case in ET.parse(junit).getroot().iter("testcase"):
+                      binary = case.get("classname", "")
+                      if binary.startswith("@setup-script:"):
+                          # The setup script of .config/nextest.toml, not a test.
+                          if case.find("failure") is not None or case.find("error") is not None:
+                              problems.append(f"{p} shard {shard}: setup script {binary} failed")
+                          continue
+                      state = ("failed" if case.find("failure") is not None or case.find("error") is not None
+                               else "skipped" if case.find("skipped") is not None else "passed")
+                      totals[(p, group)][state] += 1
+                      per_binary[(p, group, binary, state)] += 1
+                      if state == "failed":
+                          failures.append(f"{p}\t{shard}\t{binary}\t{case.get('name')}")
+                          if shard != "q": problems.append(f"{p} shard {shard}: {binary} {case.get('name')} failed")
+                  if m.get("result") != "PASS" and shard != "q":
+                      problems.append(f"{p} shard {shard}: {m.get('result')}")
+          with open(os.path.join(out, "per-binary.tsv"), "w") as f:
+              f.write("platform\tclass\tbinary\tstate\tcount\n")
+              for (p, g, b, s), n in sorted(per_binary.items()):
+                  f.write(f"{p}\t{g}\t{b}\t{s}\t{n}\n")
+          with open(os.path.join(out, "failures.tsv"), "w") as f:
+              f.write("platform\tshard\tbinary\ttest\n")
+              f.writelines(l + "\n" for l in failures)
+          with open(os.path.join(out, "summary.md"), "w") as f:
+              f.write(f"# Hosted validation of {sha}\n\n| platform | class | passed | failed | skipped |\n|---|---|---|---|---|\n")
+              for (p, g), c in sorted(totals.items()):
+                  f.write(f"| {p} | {g} | {c['passed']} | {c['failed']} | {c['skipped']} |\n")
+              f.write("\n| job | platform | shard | result | seconds | tests or Z3 digest | failed or lock |\n|---|---|---|---|---|---|---|\n")
+              for r in rows:
+                  f.write("| " + " | ".join(str(x or "") for x in r) + " |\n")
+              f.write("\n" + ("Problems:\n" + "".join(f"- {x}\n" for x in problems) if problems else "No problem: every class F partition passed.\n"))
+          with open(os.path.join(out, "result"), "w") as f:
+              f.write("FAIL\n" if problems else "PASS\n")
+          EOF
+          {
+            echo "kind=summary"
+            echo "commit=$SHA"
+            echo "result=$(cat "$out/result")"
+            echo "run=$RUN_URL"
+            echo "attempt=$RUN_ATTEMPT"
+          } > "$out/summary.manifest"
+          cat "$out/summary.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          (cd "$RUNNER_TEMP/in" && find . -type f | sort | xargs shasum -a 256) > "$out/INPUTS.SHA256SUMS"
+          (cd "$out" && shasum -a 256 $(ls | grep -v '^SHA256SUMS$') > SHA256SUMS)
+          [ "$(cat "$out/result")" = PASS ]
+      - name: Keep the summary
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: validate-summary-${{ needs.target.outputs.sha }}
+          path: ${{ runner.temp }}/summary
+          if-no-files-found: error
+          retention-days: 90
