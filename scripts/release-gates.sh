@@ -23,7 +23,8 @@
 #   deps         scripts/deps-audit.sh (#770): cargo-deny at its pinned version against the
 #                advisory database fetched now (advisories, licenses, bans, crates.io only), and
 #                the supply-chain review record; the database's commit goes into the record
-#   mac          scripts/local-ci.sh
+#   mac          scripts/local-ci.sh, without the steps that another gate of the run runs
+#                (MAC_COVERED, #2688): its log names that gate for each
 #   linux        scripts/local-ci.sh --linux (Docker, linux/amd64) where the Docker engine is
 #                x86-64; elsewhere the hosted x86-64 runner's evidence of SHA, checked by
 #                scripts/hosted-evidence.sh into OUT/hosted (#2106); required only when
@@ -70,7 +71,8 @@
 #                published bundle, and no step of this run clones, installs or builds it. A
 #                missing Python 3 is a FAIL
 #   formal       scripts/formal.sh: the Lean development of the formal track builds with its pinned
-#                toolchain, and no stated theorem depends on `sorry` (#46)
+#                toolchain, and no stated theorem depends on `sorry` (#46); then the replay of the
+#                findings through the re-check, docs/reviews/formal-m2-replay/check.sh (#528, #2688)
 #   hunt         the security hunt's fixed, seeded run (scripts/security-hunt, `python3 -m hunt
 #                gate`), with the product's `una` (#2254): its generators through the must-reject and must-keep drivers, the
 #                two-run oracle and the comparison with the formal model's re-check, with five
@@ -158,6 +160,35 @@ ulimit -c 0
 #   7. The Linux arm64 Docker gates, cheapest first: limits-linux-arm64, hunt-linux-arm64,
 #      linux-arm64.
 ALL=(clone formal limits solver-identity linux limits-linux deps build sanitize hunt determinism native timing-channels mac owner-replay release reproducible docs toolchain-free limits-linux-arm64 hunt-linux-arm64 linux-arm64)
+
+# Each check once (#2688, docs/release-gates.md §2 "Each check once"): the steps of
+# scripts/local-ci.sh that a gate of their own runs, as step=gate. When that gate is named in
+# the same run, the mac gate tells scripts/local-ci.sh so (UNA_LOCAL_CI_COVERED), which skips the
+# step and names the gate in its log; when it is not, mac runs the step. Only mac skips: the
+# Linux legs are another platform's evidence and run every step. A test of
+# crates/una-cli/tests/release_gates.rs holds every step of scripts/local-ci.sh to exactly one
+# gate (mac, or the one named here), and each gate named here to running the step's command.
+MAC_COVERED=(
+    test=build
+    no-libm-release-build=build
+    no-libm-executables=build
+    no-libm-canaries=build
+    no-libm=build
+    load-commands-canaries=build
+    timing-oracles=timing-channels
+    timing-crypto=timing-channels
+    timing-scaling=timing-channels
+    formal=formal
+    formal-replay=formal
+    doc-links=docs
+)
+for entry in "${MAC_COVERED[@]}"; do
+    case " ${ALL[*]} " in
+        *" ${entry#*=} "*) [ "${entry#*=}" != mac ] && continue ;;
+    esac
+    echo "release gates: ${entry%%=*} of MAC_COVERED names ${entry#*=}, which is not a gate other than mac (#2688)" >&2
+    exit 2
+done
 
 # The Z3 library built into una (ADR 0124, #1996). A development `una` that cargo builds without
 # UNA_Z3_LIB has no solver, and every check of it is U5003: each gate that runs cargo or a
@@ -511,6 +542,8 @@ export UNA_RELEASED_SECTIONS_SCOPE=ancestors
 # documents' links (#708), whatever the caller's shell exports.
 unset UNA_SKIP_RELEASED_SECTIONS UNA_LOCAL_CI_RELEASED_SECTIONS_ON_HOST UNA_LOCAL_CI_ADVISORIES_ON_HOST \
     UNA_LOCAL_CI_DOC_LINKS_ON_HOST
+# Nor does a caller's list of covered steps reach local-ci: only gate_mac sets it (#2688).
+unset UNA_LOCAL_CI_COVERED
 
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
@@ -941,7 +974,16 @@ gate_toolchain-free() {
 
 gate_deps() { run deps scripts/deps-audit.sh; }
 
-gate_mac() { run mac scripts/local-ci.sh; }
+# scripts/local-ci.sh, told which of its steps a gate of this run runs (MAC_COVERED, #2688): a
+# gate named in this run, whatever its place in the order. Those steps it skips, and its log names
+# the gate; with none named, it runs every step, as by hand.
+gate_mac() {
+    local entry covered=""
+    for entry in "${MAC_COVERED[@]}"; do
+        case " ${GATES[*]} " in *" ${entry#*=} "*) covered="$covered $entry" ;; esac
+    done
+    run mac env UNA_LOCAL_CI_COVERED="${covered# }" scripts/local-ci.sh
+}
 
 gate_linux() { hosted_or_local linux linux scripts/local-ci.sh --linux; }
 
@@ -1153,7 +1195,10 @@ gate_docs() {
             done
         fi' sh "$OUT" "$version" "$mac"
 }
-gate_formal() { run formal scripts/formal.sh; }
+# The Lean development (scripts/formal.sh), then the replay of the findings through the re-check
+# (#528, docs/reviews/formal-m2-replay/check.sh), which ran only in scripts/local-ci.sh before
+# #2688: the formal gate now covers both steps, and mac skips them when it is named.
+gate_formal() { run formal sh -c 'scripts/formal.sh && docs/reviews/formal-m2-replay/check.sh'; }
 
 gate_timing-channels() {
     # The security timing oracles (#1145, crates/una-cli/tests/timing_channels.rs): each test is

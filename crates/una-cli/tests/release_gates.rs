@@ -542,7 +542,7 @@ fn the_rust_api_documentation_builds_with_rustdoc_warnings_denied_in_every_leg()
     // documents with rustdoc's warnings denied, so that a broken intra-doc link, or one to a
     // private item, fails the `mac`, `linux` and `linux-arm64` gates. Read as text: the command
     // is a whole line of the script, at its top level, so that no leg skips it.
-    const STEP: &str = "step \"Rust API documentation\" env RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps --locked";
+    const STEP: &str = "step rust-api-docs \"Rust API documentation\" env RUSTDOCFLAGS=\"-D warnings\" cargo doc --workspace --no-deps --locked";
     let script = std::fs::read_to_string(root().join("scripts/local-ci.sh")).unwrap();
     assert!(
         script.lines().any(|line| line == STEP),
@@ -612,6 +612,412 @@ fn the_timing_and_scaling_tests_of_the_cryptography_run_in_the_gate_and_the_step
             .count(),
         "every test of perf.rs returns at once in a debug build"
     );
+}
+
+/// The step ids of `scripts/local-ci.sh` (#2688): the one declared list `LOCAL_CI_STEPS="..."`,
+/// and the ids that its `step <id> "<name>" ...` calls use, in order, one per call.
+fn local_ci_steps(text: &str) -> (Vec<String>, Vec<String>) {
+    let start = text
+        .find("\nLOCAL_CI_STEPS=\"")
+        .expect("LOCAL_CI_STEPS in scripts/local-ci.sh")
+        + "\nLOCAL_CI_STEPS=\"".len();
+    let end = start + text[start..].find('"').expect("the end of LOCAL_CI_STEPS");
+    let declared = text[start..end]
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let used = text
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix("step "))
+        .filter_map(|rest| rest.split_whitespace().next())
+        .map(str::to_owned)
+        .collect();
+    (declared, used)
+}
+
+/// The commands of the step `id` of `scripts/local-ci.sh`, one per call: the text after its
+/// quoted name, with continued lines joined.
+fn local_ci_step_commands(text: &str, id: &str) -> Vec<String> {
+    let joined = text.replace("\\\n", " ");
+    let head = format!("step {id} \"");
+    joined
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix(head.as_str()))
+        .filter_map(|rest| {
+            rest.split_once("\" ")
+                .map(|(_, command)| command.to_owned())
+        })
+        .collect()
+}
+
+/// `MAC_COVERED` of `scripts/release-gates.sh` (#2688): its `step=gate` entries, in order.
+fn mac_covered(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .skip_while(|line| *line != "MAC_COVERED=(")
+        .skip(1)
+        .take_while(|line| *line != ")")
+        .map(|line| {
+            let (step, gate) = line.trim().split_once('=').expect("step=gate");
+            (step.to_owned(), gate.to_owned())
+        })
+        .collect()
+}
+
+/// The gates of `ALL=(...)` of `scripts/release-gates.sh`.
+fn all_gates(text: &str) -> Vec<String> {
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("ALL=("))
+        .expect("ALL in scripts/release-gates.sh");
+    line["ALL=(".len()..line.len() - 1]
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The gate that covers each step of `scripts/local-ci.sh` (#2688): the gate that `covered`
+/// names for it, or else `mac`, which runs every step it does not skip. An error names a step
+/// that no gate covers (a step that runs but is not declared, a declared step that never runs, a
+/// gate that is not a gate of `gates` or is `mac` itself, or `mac` missing) or one covered twice.
+fn step_coverage(
+    declared: &[String],
+    used: &[String],
+    covered: &[(String, String)],
+    gates: &[String],
+) -> Result<Vec<(String, String)>, String> {
+    for id in used {
+        if !declared.contains(id) {
+            return Err(format!(
+                "the step {id} runs but is not in LOCAL_CI_STEPS: no gate covers it"
+            ));
+        }
+    }
+    let mut seen: Vec<&String> = Vec::new();
+    for id in declared {
+        if seen.contains(&id) {
+            return Err(format!("the step {id} is declared twice"));
+        }
+        seen.push(id);
+        if !used.contains(id) {
+            return Err(format!("the step {id} is declared but never runs"));
+        }
+    }
+    for (at, (id, gate)) in covered.iter().enumerate() {
+        if !declared.contains(id) {
+            return Err(format!("MAC_COVERED names {id}, which is no step"));
+        }
+        if covered[..at].iter().any(|(other, _)| other == id) {
+            return Err(format!("the step {id} is covered by two gates"));
+        }
+        if gate == "mac" || !gates.contains(gate) {
+            return Err(format!(
+                "the step {id} is covered by {gate}, which is not a gate other than mac: no gate covers it"
+            ));
+        }
+    }
+    if !gates.iter().any(|gate| gate == "mac") {
+        return Err("there is no mac gate: no gate covers the steps it runs".to_owned());
+    }
+    Ok(declared
+        .iter()
+        .map(|id| {
+            let gate = covered
+                .iter()
+                .find(|(step, _)| step == id)
+                .map_or("mac", |(_, gate)| gate.as_str());
+            (id.clone(), gate.to_owned())
+        })
+        .collect())
+}
+
+/// A command or script text in the form the coverage check compares: continued lines joined,
+/// white space collapsed, a leading `sh -c '...'` unwrapped, a leading `env` with its `NAME=value`
+/// and `-u NAME` words dropped, and each argument that is a quoted variable (`"$..."`) read as
+/// `ARG`, since the gate and the step name the same file by different variables.
+fn command_form(text: &str) -> String {
+    let joined = text.replace("\\\n", " ");
+    let mut words: Vec<&str> = joined.split_whitespace().collect();
+    if words.first() == Some(&"sh") && words.get(1) == Some(&"-c") {
+        words.drain(..2);
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut leading = true;
+    let mut index = 0;
+    while index < words.len() {
+        let word = words[index].trim_start_matches('\'').trim_end_matches('\'');
+        index += 1;
+        if leading && word == "env" {
+            continue;
+        }
+        if leading && word == "-u" {
+            index += 1;
+            continue;
+        }
+        if leading && word.contains('=') && !word.starts_with('-') {
+            continue;
+        }
+        leading = false;
+        if word.starts_with("\"$") && word.ends_with('"') {
+            out.push("ARG".to_owned());
+        } else {
+            out.push(word.to_owned());
+        }
+    }
+    out.join(" ")
+}
+
+/// The text of the shell function `name` of `script` and of every function of the script it
+/// names, transitively: what a gate runs.
+fn function_texts(script: &str, name: &str) -> String {
+    let names: Vec<&str> = script
+        .lines()
+        .filter_map(|line| {
+            line.strip_suffix("() {")
+                .or_else(|| line.split_once("() { ").map(|(n, _)| n))
+        })
+        .filter(|name| !name.contains(' '))
+        .collect();
+    let body = |name: &str| -> String {
+        let head = format!("{name}() {{");
+        let lines: Vec<&str> = script.lines().collect();
+        let Some(at) = lines.iter().position(|line| line.starts_with(&head)) else {
+            return String::new();
+        };
+        if lines[at].trim_end().ends_with('}') {
+            return lines[at].to_owned();
+        }
+        lines[at + 1..]
+            .iter()
+            .take_while(|line| **line != "}")
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut todo = vec![name.to_owned()];
+    let mut done: Vec<String> = Vec::new();
+    let mut text = String::new();
+    while let Some(next) = todo.pop() {
+        if done.contains(&next) {
+            continue;
+        }
+        let part = body(&next);
+        for word in part.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-')) {
+            if names.contains(&word) && !done.iter().any(|seen| seen == word) {
+                todo.push(word.to_owned());
+            }
+        }
+        text.push_str(&part);
+        text.push('\n');
+        done.push(next);
+    }
+    text
+}
+
+/// Whether the gate's text runs the step's command, both in `command_form`.
+fn gate_runs(gate_text: &str, command: &str) -> bool {
+    let command = command_form(command);
+    !command.is_empty() && command_form(gate_text).contains(&command)
+}
+
+/// Each check once (#2688, docs/release-gates.md §2 "Each check once"): every step of
+/// scripts/local-ci.sh is covered by exactly one gate, `mac` or the gate that `MAC_COVERED`
+/// names, which must run the step's command; and the check itself fails on a step that no gate
+/// covers or that two cover.
+#[test]
+fn every_step_of_local_ci_is_covered_by_exactly_one_gate() {
+    let local_ci = std::fs::read_to_string(root().join("scripts/local-ci.sh")).unwrap();
+    let gates = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
+    let (declared, used) = local_ci_steps(&local_ci);
+    let covered = mac_covered(&gates);
+    let all = all_gates(&gates);
+    assert!(declared.len() >= 20, "{declared:?}");
+    assert!(!covered.is_empty());
+    let coverage = step_coverage(&declared, &used, &covered, &all).unwrap();
+    assert_eq!(coverage.len(), declared.len());
+    // The card's steps (#2688) are covered by their own gates.
+    for (step, gate) in [
+        ("test", "build"),
+        ("timing-oracles", "timing-channels"),
+        ("timing-crypto", "timing-channels"),
+        ("timing-scaling", "timing-channels"),
+        ("formal", "formal"),
+        ("formal-replay", "formal"),
+        ("doc-links", "docs"),
+    ] {
+        assert!(
+            coverage.contains(&(step.to_owned(), gate.to_owned())),
+            "{step} must be covered by {gate}: {coverage:?}"
+        );
+    }
+    // Each gate that covers a step runs that step's command (one of its calls: the step "Test"
+    // has a serial form for the emulated container only).
+    for (step, gate) in &covered {
+        let commands = local_ci_step_commands(&local_ci, step);
+        assert!(!commands.is_empty(), "no command of the step {step}");
+        let text = function_texts(&gates, &format!("gate_{gate}"));
+        assert!(
+            commands.iter().any(|command| gate_runs(&text, command)),
+            "the gate {gate} does not run the step {step} ({commands:?})"
+        );
+    }
+    // The mac gate tells local-ci.sh, and only it does.
+    assert!(gate_body(&gates, "mac").iter().any(|line| {
+        line.contains("run mac env UNA_LOCAL_CI_COVERED=\"${covered# }\" scripts/local-ci.sh")
+    }));
+    assert!(gates.contains("\nunset UNA_LOCAL_CI_COVERED\n"));
+    assert_eq!(gates.matches("UNA_LOCAL_CI_COVERED=").count(), 1);
+
+    // The negative checks: the same function on fixtures.
+    let strings = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    let pairs = |pairs: &[(&str, &str)]| {
+        pairs
+            .iter()
+            .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let steps = strings(&["format", "timing"]);
+    let gates_of_run = strings(&["build", "mac", "timing-channels"]);
+    let good = pairs(&[("timing", "timing-channels")]);
+    assert_eq!(
+        step_coverage(&steps, &steps, &good, &gates_of_run).unwrap(),
+        pairs(&[("format", "mac"), ("timing", "timing-channels")])
+    );
+    for (declared, used, covered, gates_of_run, why) in [
+        // A step that runs but is not declared: covered by none.
+        (
+            strings(&["format"]),
+            strings(&["format", "uncovered"]),
+            good.clone(),
+            gates_of_run.clone(),
+            "uncovered",
+        ),
+        // A step covered by a gate that does not exist: covered by none.
+        (
+            steps.clone(),
+            steps.clone(),
+            pairs(&[("timing", "nightly")]),
+            gates_of_run.clone(),
+            "nightly",
+        ),
+        // A step "covered" by mac itself, which would skip it there: covered by none.
+        (
+            steps.clone(),
+            steps.clone(),
+            pairs(&[("timing", "mac")]),
+            gates_of_run.clone(),
+            "mac",
+        ),
+        // No mac gate: the steps it runs are covered by none.
+        (
+            steps.clone(),
+            steps.clone(),
+            good.clone(),
+            strings(&["build", "timing-channels"]),
+            "no mac gate",
+        ),
+        // A step covered twice.
+        (
+            steps.clone(),
+            steps.clone(),
+            pairs(&[("timing", "timing-channels"), ("timing", "build")]),
+            gates_of_run.clone(),
+            "two gates",
+        ),
+        // A declared step that never runs, and a covered step that is no step.
+        (
+            strings(&["format", "timing", "ghost"]),
+            steps.clone(),
+            good.clone(),
+            gates_of_run.clone(),
+            "ghost",
+        ),
+        (
+            steps.clone(),
+            steps.clone(),
+            pairs(&[("ghost", "build")]),
+            gates_of_run.clone(),
+            "ghost",
+        ),
+    ] {
+        let error = step_coverage(&declared, &used, &covered, &gates_of_run).unwrap_err();
+        assert!(error.contains(why), "{error}");
+    }
+    // A gate that does not run the step's command does not cover it.
+    let fixture = "gate_docs() {\n    run docs sh -c 'scripts/site-bundle.sh \"$out\"'\n}\n";
+    assert!(!gate_runs(
+        &function_texts(fixture, "gate_docs"),
+        "sh -c 'scripts/doc-links.py --self-test && scripts/doc-links.py'"
+    ));
+    assert!(gate_runs(
+        "scripts/no-libm-build.sh \"$una\" \"$no_libm\" \\\n && x",
+        "scripts/no-libm-build.sh \"$root/target/release/una\" \"$no_libm\""
+    ));
+}
+
+/// The mac gate names to scripts/local-ci.sh exactly the covering gates of its own run (#2688),
+/// never a caller's list; and scripts/local-ci.sh refuses a list it cannot read before any step.
+#[test]
+fn the_mac_gate_skips_only_what_a_gate_of_its_run_covers() {
+    if head().is_none() {
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gates-covered");
+    let (script, sha, out) = gate_fixture(&dir, SHIPPED);
+    let log = dir.join("covered.log");
+    let log_path = log.display().to_string();
+    let gates_text = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
+    let covered = mac_covered(&gates_text);
+    let of = |gates: &[&str]| {
+        covered
+            .iter()
+            .filter(|(_, gate)| gates.contains(&gate.as_str()))
+            .map(|(step, gate)| format!("{step}={gate}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    for gates in [
+        vec!["mac"],
+        vec!["formal", "mac"],
+        vec!["mac", "docs"],
+        vec!["formal", "build", "timing-channels", "mac", "docs"],
+    ] {
+        let _ = std::fs::remove_file(&log);
+        gates_of(
+            &script,
+            &sha,
+            &out,
+            &gates,
+            &dir.join("source"),
+            &[
+                ("STUB_COVERED_LOG", &log_path),
+                ("UNA_LOCAL_CI_COVERED", "format=deps"),
+            ],
+        );
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap_or_default(),
+            format!("{}\n", of(&gates)),
+            "{gates:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    // A list that local-ci.sh cannot read fails it before any step: with no PATH, a list that
+    // passed would stop at the solver library instead, with another message.
+    for (value, message) in [
+        ("nostep=build", "which is no step"),
+        ("test", "which is not step=gate"),
+        ("formal=BAD", "which is not a gate's name"),
+        ("formal=", "which is not a gate's name"),
+    ] {
+        let output = Command::new("/bin/sh")
+            .arg(root().join("scripts/local-ci.sh"))
+            .env("PATH", "")
+            .env("UNA_LOCAL_CI_COVERED", value)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{value}: {stderr}");
+        assert!(stderr.contains(message), "{value}: {stderr}");
+    }
 }
 
 /// The `una` that the release archive of this host ships (#2029), which the website's own flow
@@ -2375,7 +2781,7 @@ fn gate_fixture(dir: &Path, list: &str) -> (PathBuf, String, PathBuf) {
         ),
         (
             "scripts/local-ci.sh",
-            "#!/bin/sh\n[ -z \"${STUB_Z3_LOG:-}\" ] || echo \"local-ci.sh $* ${UNA_Z3_LIB-<unset>}\" >> \"$STUB_Z3_LOG\"\n[ -z \"${STUB_LOG:-}\" ] || echo \"local-ci.sh $*\" >> \"$STUB_LOG\"\n[ -z \"${STUB_LIMITS_FAIL:-}\" ]\n".to_owned(),
+            "#!/bin/sh\n[ -z \"${STUB_COVERED_LOG:-}\" ] || echo \"${UNA_LOCAL_CI_COVERED-<unset>}\" >> \"$STUB_COVERED_LOG\"\n[ -z \"${STUB_Z3_LOG:-}\" ] || echo \"local-ci.sh $* ${UNA_Z3_LIB-<unset>}\" >> \"$STUB_Z3_LOG\"\n[ -z \"${STUB_LOG:-}\" ] || echo \"local-ci.sh $*\" >> \"$STUB_LOG\"\n[ -z \"${STUB_LIMITS_FAIL:-}\" ]\n".to_owned(),
         ),
     ] {
         std::fs::write(source.join(path), text).unwrap();
