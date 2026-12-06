@@ -1512,3 +1512,82 @@ Options compared:
 - **C. Refuse mixed-order keys only.** With a key of prime order, a mixed-order `R` can never satisfy the cofactorless equation, so B and C accept the same signatures today; but the cofactored equation accepts some of them. Rejected for the same reason as B, and the refusal kind would not say why.
 
 **Spec sentence, applied with the implementation:** `spec/30 §11` rule 2 reads "the public key and `R` canonical encodings (`y` below p) of points of the prime-order subgroup (neither of small order nor of mixed order)".
+
+## Amendment of 2026-12-06: an empty grant list in `ita.una` (`run grants none`)
+
+- Status: **Proposed (2026-12-06), for the Owner's decision.** Not accepted. Nothing below is implemented, and the spec is not changed, until the Owner accepts it; until then rules 5, 12 and 63 read as written, and `una migrate` keeps refusing `[run] grants = []` (`spec/30 §8` rule 5).
+- Card #2635, from the finding of #2627 (PR #2634).
+- This amendment adds to the accepted text above, which is unchanged.
+
+**Context.** In `una.toml`, a listed `[run] grants` is the final set that `una check` holds `main` to, and a listed empty array, `grants = []`, is such a set: it grants no host capability, so every host operation of `main` is U3012 at its `uses` clause (`spec/13 §5`, #925). An absent key lists nothing: `una check` then reports only the capabilities no grant could provide, and the grants come from `--grant` at `una run`. The two are different settings, and the reader keeps them apart (`grants_listed`).
+
+`ita.una` can write only the second. Rule 5's production is `[ "grants" NEWLINE INDENT grant { grant } DEDENT ]`: a `grants` line takes at least one grant, and leaving the line out is "not listed". So a package of edition `0.4` or later cannot state "this program is granted no host capability", the strictest setting `una.toml` has. Before PR #2634, `una migrate` dropped `grants = []`, and a migrated package that used a host capability checked clean where it had been U3012: a guarantee weakened by a tool. Since PR #2634, `una migrate` refuses such a package by name and writes nothing, which is safe but leaves the setting with no form in the format every package moves to.
+
+**Decision (proposed).**
+
+1. **The form.** Rule 5's `run` production gains one alternative for its `grants` line:
+
+   ```ebnf
+   run          = "run" NEWLINE INDENT [ "entry" module_path NEWLINE ]
+                  [ "max_memory" int_lit NEWLINE ]
+                  [ "grants" ( "none" NEWLINE
+                             | NEWLINE INDENT grant { grant } DEDENT ) ] DEDENT ;
+   ```
+
+   `grants none` is the listed empty set: it has the meaning of `[run] grants = []` exactly. `una check` holds `main`, and the `handle` and `on_stop` of a host-driven server (`spec/31`), to it, so every host operation they declare is U3012 at its `uses` clause. `una run` takes as final grants the `--grant` flags alone, as it does for `grants = []` (`spec/13 §5`: the manifest's grants and the flags together).
+
+   ```una
+   run
+     entry tool
+     grants none
+   ```
+
+2. **Unchanged: omitting the line.** A `run` section with no `grants` line, and a package with no `run` section, still list no grants, with today's meaning. No existing `ita.una` changes meaning.
+
+3. **The reader.** `grants none` sets the grants to listed and empty: the same settings the `una.toml` reader gives for `grants = []`, so every consumer (`una check`, `una run`, the report, the language server) sees exactly what it sees for that `una.toml`. Each of these is U7008 at its line, and a `run` section with such a line is read with no grants listed, as rule 13 reads any invalid line, while the error fails the command:
+   - a `grants none` line with lines below it (an indented block);
+   - a `grants` line followed by anything else on the line, such as `grants none, console`, `grants console` or `grants none none`;
+   - a line `none` inside a `grants` block, among other grants or alone: `none` is not a grant;
+   - a second `grants` line, in either form (rule 3's repeated line, unchanged);
+   - a `grants` line with neither `none` nor a block below it (unchanged: still an error, never read as empty).
+
+   The word `none` is matched exactly, case-sensitively, as every keyword of `ita.una` is; `None`, `NONE` and `"none"` are U7008. `none` is already a word of `ita.una` in the `serve` items (`peer none`, `spec/31 §2` rule 3), so no new lexical form is added.
+
+4. **The writer and the canonical form.** `una fmt ita.una` writes the line as `grants none`, two spaces in from `run`, after `entry` and `max_memory`, as the `grants` line is placed today. A tool that writes `ita.una` (`una migrate`, and any later repair that adds a grant) writes `grants none` for a listed empty set and never writes an empty `grants` line. A repair that grants an operation where the file says `grants none` replaces that line with a `grants` block holding the grant; it is a widening (ADR 0097), which `una fix` never applies.
+
+5. **`una migrate`.** Rule 63's row `[run] entry`, `grants` covers the empty list: `[run] grants = []` becomes `grants none` in `run`, and a `run` section is written when `una.toml` lists grants, even an empty list, as it is when it names an entry or a memory budget. The comment carried above the key is carried above `grants none`. The refusal of `grants = []` that PR #2634 added is removed; the read-back check of `spec/30 §8` rule 5 stays and now compares a listed empty set on both sides, so a migration that wrote no `grants` line for `grants = []` is still refused by name. An absent `grants` key still writes no `grants` line.
+
+6. **Editions.** The form is read in every edition `ita.una` serves (`0.4` and `0.5`, ADR 0139). It adds a form and changes none, so it needs no edition gate under ADR 0121's preview terms. An older `una` that reads `grants none` reports U7008 and fails the command: it never reads the line as "not listed".
+
+7. **Dependencies.** Rule 52 is unchanged: a dependency's `run` section is not read, whatever its `grants` line says.
+
+**Spec text, applied with the implementation on acceptance.**
+
+- `spec/30 §2` rule 2, the production `run`, as in item 1.
+- `spec/30 §2` rule 5, the `run` item: after "then `grants`, one grant per line, …, whose problems are U7008 at their lines." add: "`grants none`, on one line, lists no grant: it is the listed empty set of `spec/13 §5`, the meaning of `[run] grants = []`, so `una check` reports every host operation of `main` as U3012. A `grants` line with no grant below it and no `none`, a `grants none` line with lines below it or with anything after `none`, and a line `none` under `grants` are U7008. A `run` section with no `grants` line lists no grants."
+- `spec/30 §8` rule 3, the row `[run] entry`, `grants`: "`run`, `entry`, `grants` with one line per spec, as `files "data/" read, write`; `grants = []` as `grants none`".
+- `spec/30 §8` rule 5: the sentence "A setting that `ita.una` cannot write is refused in the same way, by name: `[run] grants = []`, the final set that grants nothing (`spec/13 §5`), since `run grants` lists at least one grant, and a function of `[contracts]` locked to no clause." reads "A setting that `ita.una` cannot write is refused in the same way, by name: a function of `[contracts]` locked to no clause." The read-back sentence is unchanged.
+- `spec/13 §5`, after "A listed empty array, `grants = []`, is such a list: …(#925).": "In `ita.una` that list is `run grants none` (`spec/30 §2` rule 5)."
+- `docs/guide/configure/ita/migrate.md` and the `ita.una` reference of the guide, to match.
+
+**Diagnostics.** No new code. Every error of the form is U7008 at its line (rule 13); the check of a listed empty set is U3012, as for `grants = []`. The text of `una explain U7008` SHOULD name `grants none` as the form of an empty list where it shows a `grants` line with no grant. `una migrate` loses one refusal message.
+
+**Costs.** Reading the line is O(1): one more token compared after `grants`. The writer and `una migrate` are unchanged in order, O(n) in the size of `una.toml`; the read-back check already parses the written file once. No new space beyond the existing `grants_listed` flag.
+
+**Security.** The form grants nothing and widens nothing: it is the most restrictive setting `run` can state, and it states it explicitly.
+- No ambient authority. `grants none` gives no host capability. A program that declares one is U3012 at `una check` and does not run (`spec/13 §5`, ADR 0028).
+- Fail-closed. Every malformed variant is U7008 and fails the command. In particular, an empty `grants` line stays an error. If a truncated or half-edited file read as "no grants", it would silently change what the manifest states. Omitting the line keeps its meaning, so no existing package changes.
+- `none` cannot be combined with a grant. The `none` alternative takes no block, `none` is not a `grant`, and a second `grants` line is a repeated line. A manifest therefore says either "listed, empty" or "listed, these grants", never both. No reader has to choose which part wins.
+- Same meaning as `una.toml`. The reader produces the settings that `grants = []` produces, and `una migrate`'s read-back check compares them. A migration therefore cannot weaken the setting, which was the original finding of #2627.
+- What it does not do. Like `grants = []`, `grants none` is what the package's manifest grants. It is not a lock on the person who runs the program: `--grant` at `una run` still adds grants, as it does today for `una.toml`. Changing that would change the meaning of `grants = []` too. It is outside this card.
+
+**Options compared.**
+- **A. `grants none` on the `grants` line (chosen).** It is explicit, one line long and visible in a diff. It reuses a word `ita.una` already has (`peer none`). It cannot be combined with grants. It is a positive statement, so an accidental deletion or truncation never produces it.
+- **B. An empty `grants` line with no block below it.** Rejected. An empty `grants` line is an error today, and that error is useful: it catches a block deleted by mistake, or grants indented at the wrong level. Making it mean "no grants" would turn such an edit into a silent change of meaning. The emptiness would also have no visible word in a review.
+- **C. Omitting `run`, or its `grants` line, to mean "no grants".** Rejected. Omitting already means "not listed": `una check` does not hold host operations to the manifest, and grants come from `--grant`. Changing that would change the meaning of every existing package that relies on `--grant`. The task requires omission to keep its meaning.
+- **D. A `none` line inside a `grants` block** (`grants`, then `none` indented below it). Rejected. It takes two lines for one fact, and it allows `none` beside real grants, which would need its own exclusion rule. It also reads as if `none` were a grant.
+- **E. A TOML-like `grants []`.** Rejected: it is not the syntax of `ita.una` (rule 4), which has no list brackets in its grammar.
+
+**Questions for the Owner.**
+1. Accept option A, `run grants none`, with the meaning of `[run] grants = []`?
+2. Confirm that `--grant` at `una run` still adds to a listed empty set, as it does for `una.toml` today. A stricter "no grant at all, flags included" would be a separate decision, for `una.toml` and `ita.una` alike.
