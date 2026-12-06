@@ -933,43 +933,6 @@ fn edition_0_3_rebinds_with_an_edit_only_when_one_binding_qualifies() {
 }
 
 #[test]
-fn editions_0_1_and_0_2_keep_their_u3001_and_u3002_repairs() {
-    let found = narrowing("0_2");
-    assert_eq!(
-        found[0],
-        (
-            (22, 3),
-            vec![
-                row(
-                    "",
-                    "add `with @files = @store` to this statement, since `@store` permits `read`",
-                    " with @files = @store"
-                ),
-                row(
-                    "authority",
-                    "add `read` to the `uses` clause of `@files`",
-                    "uses @files: Files[read, write]"
-                ),
-            ]
-        )
-    );
-    assert_eq!(
-        found[1],
-        (
-            (27, 3),
-            vec![row(
-                "authority",
-                "declare `uses @files: Files[read]` in the header",
-                "\n  uses @files: Files[read]"
-            )]
-        )
-    );
-    for (_, rows) in &found {
-        assert!(rows.iter().all(|(_, d, _)| !d.contains(PUBLIC)), "{rows:?}");
-    }
-}
-
-#[test]
 fn una_fix_applies_the_narrowed_rebindings_of_edition_0_3_and_never_a_widening() {
     let copy = copy_of("authority/narrowing_repairs_edition_0_3");
     let document = fix(&copy);

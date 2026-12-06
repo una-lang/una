@@ -1,4 +1,4 @@
--- test: the twin of narrowed_rebinding_edition_0_2 without its narrowing, which every edition accepts
+-- test: a rebinding with no narrowing checks clean; the twin of the retired case narrowed_rebinding_edition_0_2, whose rule narrowed_rebinding keeps (ADR 0093, ADR 0140 rule 18)
 -- spec: spec/05 §4
 -- expect: ok
 module main
@@ -11,7 +11,7 @@ capability Files
 copy(path: Text) -> Unit
   uses @files: Files[read, write]
 =
-  let data = @files.read(path)
+  const data = @files.read(path)
   @files.write(path, data: data)
 
 pub show(path: Text) -> Unit
