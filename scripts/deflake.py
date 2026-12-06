@@ -700,8 +700,13 @@ class Load:
         self.procs = []
 
 
-STATUS = re.compile(r"^\s*(PASS|FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGBUS|SIGILL|SIGKILL|SIGTERM|SIGINT|SIGHUP|LEAK-FAIL|LEAK|ABORT|CANCEL\w*|SLOW|TRY \d+ \w+)\s+\[\s*[0-9.]+s\]\s+\[(\d+)/(\d+)\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+(\S+)")
+STATUS = re.compile(r"^\s*(PASS|FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGBUS|SIGILL|SIGKILL|SIGTERM|SIGINT|SIGHUP|LEAK-FAIL|LEAK|ABORT|CANCEL\w*|SLOW|TRY \d+ \w+)\s+\[\s*[0-9.]+s\]\s+\[\s*(\d+)/(\d+)\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+(\S+)")
 ITERATION = re.compile(r"Stress test \[\s*[0-9.]+s\] iteration (\d+)/(\d+):(.*)$")
+def completed(summary):
+    """Whether the end line of an iteration says it ran all its tests (a cut one reads `0/2 tests run`)."""
+    return bool(re.match(r"\s*\d+ tests? run:", summary))
+
+
 BAD = ("FAIL", "TIMEOUT", "SIGSEGV", "SIGABRT", "SIGBUS", "SIGILL", "LEAK-FAIL", "ABORT")
 
 
@@ -734,7 +739,7 @@ def cmd_run(r, rules, base, count, budget):
 
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, on_signal)
-    done, failures, cut, other = 0, [], False, None
+    done, failures, cut, other, failed_iterations = 0, [], False, None, []
     try:
         import selectors
         proc = subprocess.Popen(["cargo", "nextest", "run", "--workspace", "--locked", "--no-fail-fast", "--no-tests=warn",
@@ -769,7 +774,12 @@ def cmd_run(r, rules, base, count, budget):
             sys.stdout.write(ln)
             m = ITERATION.search(ln)
             if m:
-                done = max(done, int(m.group(1)))
+                # an iteration the time box cut reads `0/2 tests run`: not a completed repetition
+                if completed(m.group(3)):
+                    done = max(done, int(m.group(1)))
+                # a test the time box interrupted is not a failure of the test
+                if re.search(r"\b[1-9][0-9]* (failed|timed out)", m.group(3)) and (killed_at is None or completed(m.group(3))):
+                    failed_iterations.append(int(m.group(1)))
                 continue
             m = STATUS.match(ln)
             if m and m.group(1) in BAD and killed_at is None:
@@ -791,6 +801,8 @@ def cmd_run(r, rules, base, count, budget):
             continue
         seen.add((binary, test, k))
         print(f"deflake: {status} {binary} {test} in repetition {k} of {n} under load")
+    if failed_iterations and not failures:
+        die(f"run: repetition(s) {', '.join(map(str, failed_iterations))} of {count} failed (above)")
     if failures:
         die(f"run: {len(seen)} failing repetition(s); a test that fails under load must not enter main")
     if other is not None:

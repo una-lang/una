@@ -14,6 +14,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "deflake.py")
 LIST = os.path.join(HERE, "deflake.txt")
+sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 import deflake  # noqa: E402
 
@@ -179,10 +180,15 @@ def test_parsing():
     m = deflake.STATUS.match("        FAIL [   0.734s] [7/20] (1/1) una-http::resolve hung_lookups_never_delay")
     check(m and m.group(1) == "FAIL" and m.group(2) == "7" and m.group(3) == "20" and m.group(4) == "una-http::resolve"
           and m.group(5) == "hung_lookups_never_delay", "a failing line of a stress run")
+    m = deflake.STATUS.match("        FAIL [   0.090s] [ 1/20] (1/1) una-rt sched::tests::a_turn")
+    check(m and m.group(2) == "1" and m.group(4) == "una-rt" and m.group(5) == "sched::tests::a_turn",
+          "a failing line whose repetition is padded")
     m = deflake.STATUS.match("        PASS [   0.740s] [1/3] una-http::resolve some_test")
     check(m and m.group(1) == "PASS" and m.group(4) == "una-http::resolve", "a passing line without a counter")
     m = deflake.ITERATION.search(" Stress test [   0.866s] iteration 2/3: 1 test run: 1 passed, 0 skipped")
-    check(m and m.group(1) == "2" and m.group(2) == "3", "the end of an iteration")
+    check(m and m.group(1) == "2" and m.group(2) == "3" and deflake.completed(m.group(3)), "the end of an iteration")
+    m = deflake.ITERATION.search(" Stress test [   0.003s] iteration 28/50: 0/2 tests run: 0 passed, 403 skipped")
+    check(m and not deflake.completed(m.group(3)), "an iteration the time box cut")
     toks, _ = deflake.lex('fn a() { let s = r#"}"#; let c = \'}\'; let l: &\'static str = "{"; /* } */ }\nfn b() {}\n')
     names = [f.name for f in deflake.items(toks)]
     check(names == ["a", "b"], f"strings, characters, lifetimes and comments do not break the braces: {names}")
