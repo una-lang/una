@@ -760,8 +760,12 @@ fn local_ci_and_the_gates_never_take_the_skip_from_the_caller() {
         );
     }
     assert!(local_ci.contains(
-        "if [ -n \"${UNA_LOCAL_CI_RELEASED_SECTIONS_ON_HOST:-}\" ] && [ -f /.dockerenv ]; then"
+        "if [ -n \"${UNA_LOCAL_CI_RELEASED_SECTIONS_ON_HOST:-}\" ] && [ -n \"$in_container\" ]; then"
     ));
+    // In a container is `/.dockerenv`, or the step-listing mode, which runs no step (#2556).
+    assert!(local_ci.contains("if [ -f /.dockerenv ]; then\n    in_container=1\nfi\n"));
+    assert!(local_ci.contains("        2:container | 2:release-pack) in_container=1 ;;\n"));
+    assert_eq!(local_ci.matches("in_container=1").count(), 2);
     let gates = std::fs::read_to_string(scripts.join("release-gates.sh")).unwrap();
     assert!(gates.contains(
         "unset UNA_SKIP_RELEASED_SECTIONS UNA_LOCAL_CI_RELEASED_SECTIONS_ON_HOST UNA_LOCAL_CI_ADVISORIES_ON_HOST \\\n    UNA_LOCAL_CI_DOC_LINKS_ON_HOST\n"
