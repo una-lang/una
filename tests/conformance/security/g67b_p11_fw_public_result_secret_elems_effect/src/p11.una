@@ -15,5 +15,5 @@ lg(x: Int) -> Bool
 pub fine(xs: List[Int]) -> Unit
   uses @log: Log[write]
 =
-  let r = xs.first_where(keep: lg)
+  const r = xs.first_where(keep: lg)
   unit

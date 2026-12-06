@@ -22,7 +22,7 @@ check_len(xs: List[secret Int]) -> Int
 logger_box[U](x: U, box: Box[U]) -> Unit
   uses @log: Log[write]
 =
-  let f = box.run
+  const f = box.run
   @log.write(f(x))
 
 g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int) -> Unit

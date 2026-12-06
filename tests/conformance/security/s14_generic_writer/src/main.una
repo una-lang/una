@@ -6,14 +6,14 @@ module main
 mark[T](x: T) -> T
   uses @files: Files[write]
 =
-  let w = attempt @files.write("marker.txt", content: "")
+  const w = attempt @files.write("marker.txt", content: "")
   x
 
 pub probe(flag: internal Bool) -> Bool
   uses @files: Files[read, write]
 =
   if flag
-    let n = mark(1)
+    const n = mark(1)
     unit
-  let r = attempt @files.read("marker.txt")
+  const r = attempt @files.read("marker.txt")
   is_ok(r)

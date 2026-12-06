@@ -6,8 +6,8 @@ module l09
 both[T](a: T, b: T) -> Int
 =
   together
-    let x = if a == b then 1 else 0
-    let y = 2
+    const x = if a == b then 1 else 0
+    const y = 2
   x + y
 
 pub leak(s: secret Int) -> Int = both(s, b: 0)

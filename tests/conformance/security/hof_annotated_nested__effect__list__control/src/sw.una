@@ -22,7 +22,7 @@ check_len(xs: List[secret Int]) -> Int
 logger_list[U](x: U, fs: List[fn(U) -> Int]) -> Unit
   uses @log: Log[write]
 =
-  let n = when fs.first()
+  const n = when fs.first()
     is Some(f) -> f(x)
     is None -> 0
   @log.write(n)

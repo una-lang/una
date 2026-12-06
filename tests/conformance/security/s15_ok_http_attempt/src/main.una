@@ -6,8 +6,8 @@ module main
 pub send(url: Text, note: internal Text, token: internal Text) -> internal Option[internal Int]
   uses @http: Http[post]
 =
-  let auth = Header(name: "X-Token", value: token)
-  let r = attempt @http.post(url, headers: [auth], body: note, key_name: None)
+  const auth = Header(name: "X-Token", value: token)
+  const r = attempt @http.post(url, headers: [auth], body: note, key_name: None)
   when r
     is Ok(response) -> Some(response.status)
     is Err(e) -> None

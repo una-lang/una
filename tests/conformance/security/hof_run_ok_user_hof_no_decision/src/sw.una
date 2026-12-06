@@ -24,7 +24,7 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @env: Env[get]
 =
-  let s = @env.get("S")
+  const s = @env.get("S")
     if none use ""
   run(s.len) with @log = to_console()
 

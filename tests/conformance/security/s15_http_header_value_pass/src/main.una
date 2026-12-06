@@ -7,7 +7,7 @@ pub fetch(url: Text, token: internal Text) -> internal Int
   uses @http: Http[get]
   fails HttpError
 =
-  let auth = Header(name: "X-Token", value: token)
-  let response = @http.get(url, headers: [auth], key_name: None)
+  const auth = Header(name: "X-Token", value: token)
+  const response = @http.get(url, headers: [auth], key_name: None)
     if error pass
   response.status

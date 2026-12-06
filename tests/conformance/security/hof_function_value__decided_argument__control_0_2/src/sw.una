@@ -5,7 +5,7 @@ module sw
 
 g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int) -> Int
 =
-  let n = k(if a == b then p else q)
+  const n = k(if a == b then p else q)
   0
 
 pub main(s: secret Int) -> secret Int = g(s, b: 0, p: 1, q: 2, k: fn(x) -> 0)

@@ -30,55 +30,55 @@ put[T](edit xs: List[T], item: T) -> Unit
 
 pub place_first(v: secret Int) -> Int
 =
-  let edit x = 0
+  var x = 0
   replace(edit x, item: v)
   x
 
 pub place_last(v: secret Int) -> Int
 =
-  let edit x = 0
+  var x = 0
   replace_first(v, x: edit x)
   x
 
 pub prelude_set(v: secret Int) -> List[Int]
 =
-  let edit xs = [0]
+  var xs = [0]
   set(edit xs, index: 0, item: v)
   xs
 
 pub prelude_set_method(v: secret Int) -> List[Int]
 =
-  let edit xs = [0]
+  var xs = [0]
   edit xs.set(index: 0, item: v)
   xs
 
 pub field_place(v: secret Int) -> Holder
 =
-  let edit t = Holder(items: [0])
+  var t = Holder(items: [0])
   edit t.items.set(index: 0, item: v)
   t
 
 pub fixed_width(v: secret U8) -> List[U8]
 =
-  let edit xs: List[U8] = [0]
+  var xs: List[U8] = [0]
   set(edit xs, index: 0, item: v)
   xs
 
 pub user_generic_list(v: secret Int) -> List[Int]
 =
-  let edit xs = [0]
+  var xs = [0]
   put(edit xs, item: v)
   xs
 
 pub printed(v: secret Int) -> Unit
   uses @log: Log[write]
 =
-  let edit x = 0
+  var x = 0
   replace(edit x, item: v)
   @log.write("{x}")
 
 pub public_value(v: Int) -> Int
 =
-  let edit x = 0
+  var x = 0
   replace(edit x, item: v)
   x

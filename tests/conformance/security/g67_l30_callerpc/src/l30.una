@@ -7,5 +7,5 @@ id_list[T](x: T) -> List[T] = [x]
 
 pub leak(c: secret Bool) -> Int
 =
-  let xs = if c then id_list(1) else id_list(2)
+  const xs = if c then id_list(1) else id_list(2)
   xs.fold(initial: 0, step: fn(acc, v) -> acc + v)

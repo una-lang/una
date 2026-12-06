@@ -10,12 +10,12 @@ pub policy band
 
 banded(s: secret[Pin] Int) -> public Int
 =
-  let edit n = 0
+  var n = 0
   if s > 100
     n = 1
-  let edit m: Map[Int, Int] = empty_map()
+  var m: Map[Int, Int] = empty_map()
   edit m.set(key: s, value: 1)
-  let edit xs: List[Int] = []
+  var xs: List[Int] = []
   for i in 0..<s
     xs = xs.append(item: i)
   n + m.len + digits(xs.len, limit: s)
@@ -23,7 +23,7 @@ banded(s: secret[Pin] Int) -> public Int
 --- Not a `via`: checked as any function, although its module is trusted.
 digits(n: Int, limit: secret[Pin] Int) -> Int
 =
-  let edit d = 0
+  var d = 0
   if limit > 9
     d = n
   d
@@ -31,10 +31,10 @@ digits(n: Int, limit: secret[Pin] Int) -> Int
 --- Not a `via` either: the same constructs are checked here.
 pub tally(s: secret[Pin] Int) -> Int
 =
-  let edit n = 0
+  var n = 0
   if s > 100
     n = 1
-  let edit m: Map[Int, Int] = empty_map()
+  var m: Map[Int, Int] = empty_map()
   edit m.set(key: s, value: 1)
   n + m.len
 

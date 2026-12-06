@@ -6,8 +6,8 @@ module main
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let s: secret Text = "abc"
-  let o = Some("abc")
+  const s: secret Text = "abc"
+  const o = Some("abc")
   when o
     is Some(x) ->
       when x

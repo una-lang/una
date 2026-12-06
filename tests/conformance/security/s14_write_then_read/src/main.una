@@ -8,8 +8,8 @@ pub probe(secret_path: internal Text) -> Unit
   uses @files: Files[read, write]
   uses @console: Console[print]
 =
-  let w = attempt @files.write(secret_path, content: "x")
-  let r = attempt @files.read("a.txt")
+  const w = attempt @files.write(secret_path, content: "x")
+  const r = attempt @files.read("a.txt")
   when r
     is Ok(v) -> @console.print("the secret path was a.txt")
     is Err(e) -> @console.print("the secret path was not a.txt")

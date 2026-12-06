@@ -8,11 +8,11 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @env: Env[get]
 =
-  let s = @env.get("S")
+  const s = @env.get("S")
     if none use "x"
-  let edit xs = []
+  var xs = []
   xs = xs.append(item: Ok(0))
   for i in 0..<2
-    let r = xs.at(index: i).or_else(default: Ok(0))
+    const r = xs.at(index: i).or_else(default: Ok(0))
     @console.print("{r}")
     xs = xs.append(item: Err(s.len))

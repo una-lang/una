@@ -7,10 +7,10 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @env: Env[get]
 =
-  let s = @env.get("S")
+  const s = @env.get("S")
     if none use "x"
-  let edit o = None
+  var o = None
   o = Some([1])
-  let early = o.or_else(default: [])
+  const early = o.or_else(default: [])
   o = Some([s.len])
   @console.print("{early}")

@@ -17,6 +17,6 @@ pub name_for(phone: secret[PII] Phone) -> Option[Text]
   uses @keys: Keys[hmac]
   fails LookupError
 =
-  let key = phone_key(phone)
+  const key = phone_key(phone)
     if error fail Unavailable
   @directory.find(key)

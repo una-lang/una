@@ -1797,7 +1797,8 @@ fn core_with_rejected_needs_json() {
 fn a_keys_handler_named_outside_its_declaration_says_why_the_via_fails_closed() {
     // ADR 0098: `hmac_it` has the shape, but `fake_keys` is named in a doc comment outside its
     // declaration and examples, so its policy's failure keeps the `to` label. The U4002 at the
-    // `if error pass` names the handler and where it is named.
+    // `if error pass` names the handler and where it is named. The case is of edition 0.5 (ADR
+    // 0140 rule 20), whose messages name a test declaration `test` (ADR 0105).
     let output = una(&[
         "--json",
         "check",
@@ -1816,7 +1817,7 @@ fn a_keys_handler_named_outside_its_declaration_says_why_the_via_fails_closed() 
     assert_eq!(related[1]["start"]["col"], 15);
     assert_eq!(
         related[1]["message"],
-        "the `via` `hmac_it` would have a public failure (ADR 0098), but the `Keys` handler `fake_keys` is named here, outside its declaration and examples"
+        "the `via` `hmac_it` would have a public failure (ADR 0098), but the `Keys` handler `fake_keys` is named here, outside its declaration and tests"
     );
 
     // The same shape with no stray mention has no such note: it is accepted.

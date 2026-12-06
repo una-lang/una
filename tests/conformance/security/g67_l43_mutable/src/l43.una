@@ -5,7 +5,7 @@ module l43
 
 count_eq[T](xs: List[T], p: T) -> Int
 =
-  let edit n = 0
+  var n = 0
   for x in xs
     if x == p
       n = n + 1

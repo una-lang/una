@@ -5,7 +5,7 @@ module main
 
 pub positives(xs: List[internal Int]) -> Int
 =
-  let edit c: Int = 0
+  var c: Int = 0
   for x in xs
     if x > 0
       c = c + 1

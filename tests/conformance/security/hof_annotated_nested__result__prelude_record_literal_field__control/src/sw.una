@@ -22,7 +22,7 @@ check_len(xs: List[secret Int]) -> Int
 g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int) -> Unit
   uses @log: Log[write]
 =
-  let n = [p].map(each: Box(run: fn(x: T) -> k(x)).run).sum()
+  const n = [p].map(each: Box(run: fn(x: T) -> k(x)).run).sum()
   @log.write(n)
 
 pub leak(s: secret Int) -> Unit

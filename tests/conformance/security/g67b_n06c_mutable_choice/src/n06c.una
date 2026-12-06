@@ -5,7 +5,7 @@ module n06c
 
 pick[U](x: U, y: U, p: U, q: U) -> U
 =
-  let edit r = q
+  var r = q
   if x == y
     r = p
   r

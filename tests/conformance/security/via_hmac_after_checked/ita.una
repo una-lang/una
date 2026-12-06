@@ -1,0 +1,9 @@
+ita via_hmac_after_checked
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release
+
+escapes
+  checked per module 1

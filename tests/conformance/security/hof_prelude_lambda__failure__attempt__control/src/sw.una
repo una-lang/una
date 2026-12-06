@@ -22,8 +22,8 @@ check_len(xs: List[secret Int]) -> Int
 g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int fails Bad) -> Unit
   uses @log: Log[write]
 =
-  let n = [p].map(each: fn(x: T) -> attempt k(x))
-  let m = when n.first()
+  const n = [p].map(each: fn(x: T) -> attempt k(x))
+  const m = when n.first()
     is Some(r) -> if r is Ok then 1 else 0
     is None -> 2
   @log.write(m)

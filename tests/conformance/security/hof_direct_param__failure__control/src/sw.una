@@ -23,7 +23,7 @@ g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int fails Bad) -> Int
   uses @log: Log[write]
   fails Bad
 =
-  let n = k(p)
+  const n = k(p)
     if error pass
   @log.write(1)
   2
@@ -31,6 +31,6 @@ g[T](a: T, b: T, p: T, q: T, k: fn(T) -> Int fails Bad) -> Int
 pub leak(s: secret Int) -> Unit
   uses @log: Log[write]
 =
-  let r = g([s], b: [0], p: [], q: [1], k: check_len)
+  const r = g([s], b: [0], p: [], q: [1], k: check_len)
     if error use 3
   @log.write(5)

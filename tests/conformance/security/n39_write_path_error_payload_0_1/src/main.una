@@ -9,7 +9,7 @@ pub probe(path: internal Text) -> Unit
   uses @files: Files[write]
   uses @console: Console[print]
 =
-  let r = attempt @files.write(path, content: "x")
+  const r = attempt @files.write(path, content: "x")
   when r
     is Ok(v) -> unit
     is Err(e) ->

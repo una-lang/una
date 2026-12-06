@@ -22,7 +22,7 @@ check_len(xs: List[secret Int]) -> Int
 logger_opt[U](x: U, f: Option[fn(U) -> Int]) -> Unit
   uses @log: Log[write]
 =
-  let n = when f
+  const n = when f
     is Some(h) -> h(x)
     is None -> 0
   @log.write(n)

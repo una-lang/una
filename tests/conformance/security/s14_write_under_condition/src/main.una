@@ -7,7 +7,7 @@ module main
 mark() -> Unit
   uses @files: Files[write]
 =
-  let w = attempt @files.write("marker.txt", content: "")
+  const w = attempt @files.write("marker.txt", content: "")
   unit
 
 pub probe(flag: internal Bool) -> Unit
@@ -16,7 +16,7 @@ pub probe(flag: internal Bool) -> Unit
 =
   if flag
     mark()
-  let r = attempt @files.read("marker.txt")
+  const r = attempt @files.read("marker.txt")
   when r
     is Ok(v) -> @console.print("the flag was set")
     is Err(e) -> @console.print("the flag was not set")

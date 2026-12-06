@@ -7,7 +7,7 @@ mk[T](a: T, b: T, p: T, q: T) -> fn(Int) -> Option[T] = fn(n: Int) -> Some(if a 
 
 pub leak(s: secret Int) -> Int
 =
-  let g = mk([s], b: [0], p: [], q: [1, 2])
+  const g = mk([s], b: [0], p: [], q: [1, 2])
   when g(0)
     is Some(v) -> v.len
     is None -> 0

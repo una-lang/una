@@ -13,7 +13,7 @@ pub probe() -> Unit
   uses @files: Files[read]
   uses @console: Console[print]
 =
-  let r = attempt @files.read("a.txt")
+  const r = attempt @files.read("a.txt")
   when r
     is Ok(v) -> @console.print("present")
     is Err(e) -> @console.print("absent")

@@ -12,7 +12,7 @@ pub kind Box[T]
 g[T](p: T, box: Box[T]) -> Unit
   uses @log: Log[write]
 =
-  let f = box.run
+  const f = box.run
   @log.write(f(p))
 
 pub fine(s: secret Int) -> Unit

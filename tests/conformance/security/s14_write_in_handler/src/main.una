@@ -10,7 +10,7 @@ pub capability Marker
 mark_file() -> Unit
   uses @files: Files[write]
 =
-  let w = attempt @files.write("marker.txt", content: "")
+  const w = attempt @files.write("marker.txt", content: "")
   unit
 
 pub handler on_disk() for Marker
@@ -24,7 +24,7 @@ pub probe(flag: internal Bool) -> Bool
   uses @files: Files[read, write]
 =
   mark_it(flag) with @marker = on_disk()
-  let r = attempt @files.read("marker.txt")
+  const r = attempt @files.read("marker.txt")
   is_ok(r)
 
 mark_it(flag: internal Bool) -> Unit

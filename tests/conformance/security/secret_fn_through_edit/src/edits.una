@@ -20,13 +20,13 @@ choose(edit rule: Rule, s: secret Bool) -> Unit
 
 pub through_edit_field(s: secret Bool, xs: List[Int]) -> Int
 =
-  let edit rule = Rule(keep: positive, name: "rule")
+  var rule = Rule(keep: positive, name: "rule")
   choose(edit rule, s)
   xs.filter(keep: rule.keep).len
 
 pub through_let_edit(s: secret Bool, xs: List[Int]) -> Int
 =
-  let edit keep: secret fn(Int) -> Bool = positive
+  var keep: secret fn(Int) -> Bool = positive
   if s
     keep = negative
   xs.filter(keep).len

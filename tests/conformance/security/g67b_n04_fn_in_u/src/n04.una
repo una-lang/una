@@ -7,5 +7,5 @@ pick[U](x: U, y: U, p: fn(Int) -> U, q: fn(Int) -> U) -> fn(Int) -> U = if x == 
 
 pub leak(s: secret Int) -> Int
 =
-  let g = pick([s], y: [0], p: fn(n: Int) -> [n], q: fn(n: Int) -> [n, n])
+  const g = pick([s], y: [0], p: fn(n: Int) -> [n], q: fn(n: Int) -> [n, n])
   g(0).len

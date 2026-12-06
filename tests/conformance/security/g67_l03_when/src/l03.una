@@ -7,7 +7,7 @@ kind Tier = Low | High
 
 tiered[T](a: T, b: T) -> Int
 =
-  let t = if a == b then High else Low
+  const t = if a == b then High else Low
   when t
     is Low -> 0
     is High -> 1

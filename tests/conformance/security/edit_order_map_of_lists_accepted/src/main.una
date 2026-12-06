@@ -5,9 +5,9 @@ module main
 
 pub f(v: internal Int) -> internal Int
 =
-  let edit m = empty_map()
+  var m = empty_map()
   edit m.set(key: "a", value: [1])
   edit m.set(key: "b", value: [v])
-  let xs = m.get(key: "a")
+  const xs = m.get(key: "a")
     if none use []
   xs.first().or_else(default: 0)

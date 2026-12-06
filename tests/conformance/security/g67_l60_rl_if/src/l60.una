@@ -5,7 +5,7 @@ module l60
 
 cmp[T](a: T, b: T) -> Int
 =
-  let r = if a == b
+  const r = if a == b
     1
   else
     0

@@ -13,7 +13,7 @@ ping(n: Int) -> Unit
 pong(n: Int) -> Unit
   uses @files: Files[write]
 =
-  let w = attempt @files.write("marker.txt", content: "")
+  const w = attempt @files.write("marker.txt", content: "")
   ping(n)
 
 pub probe(flag: internal Bool) -> Unit
@@ -22,7 +22,7 @@ pub probe(flag: internal Bool) -> Unit
 =
   if flag
     ping(3)
-  let r = attempt @files.read("marker.txt")
+  const r = attempt @files.read("marker.txt")
   when r
     is Ok(v) -> @console.print("set")
     is Err(e) -> @console.print("not set")
