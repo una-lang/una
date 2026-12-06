@@ -10,7 +10,7 @@ use una_project::itaoca::Itaoca;
 use una_project::tree::{EntryId, entry_id};
 use una_project::vendor::Problem;
 use una_project::{
-    Edition, Format, Manifest, ProjectError, Role, discover, parse_lock, parse_manifest,
+    Edition, Format, Manifest, ProjectError, Role, discover, parse_lock, parse_manifest_file,
 };
 use una_syntax::ita;
 use una_syntax::{FileId, SourceDb, SourceFile, Span};
@@ -657,7 +657,7 @@ fn search_manifests(
                 walk_hook::fire(&walk_hook::Step::Read(&toml));
                 // Decoded as the package's own `una.toml` is (#2535).
                 let file = SourceFile::new("una.toml", &text);
-                let (manifest, errors) = parse_manifest(file.text());
+                let (manifest, errors) = parse_manifest_file(&file);
                 if !errors.is_empty() {
                     return Err(invalid(&toml, &file, &errors));
                 }
@@ -1106,7 +1106,7 @@ pub fn manifest_errors(package: &Package) -> Vec<Diagnostic> {
     let file = package.sources.file(id);
     let errors = match package.format {
         Format::Ita => parse_ita_manifest(file).1,
-        Format::Toml => parse_manifest(file.text()).1,
+        Format::Toml => parse_manifest_file(file).1,
     };
     errors
         .into_iter()
@@ -1409,7 +1409,7 @@ pub fn project(package: &Package) -> (Manifest, Vec<Diagnostic>) {
     }
     let manifest = match package.manifest {
         Some(id) => {
-            let (manifest, errors) = parse_manifest(package.sources.file(id).text());
+            let (manifest, errors) = parse_manifest_file(package.sources.file(id));
             located(id, errors);
             manifest
         }

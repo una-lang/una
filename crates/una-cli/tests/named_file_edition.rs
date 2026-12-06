@@ -278,3 +278,80 @@ fn a_package_whose_manifest_has_errors_is_neither_formatted_nor_fixed() {
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+/// A valid `una.toml` of edition 0.3.
+const TOML_0_3: &[u8] = b"[package]\nname = \"s\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n";
+
+/// A `una.toml` is a TOML document, which is valid UTF-8, and it holds no byte order mark, as
+/// `ita.una` holds none (`spec/13 §7`, `spec/30 §1` rule 1, #2604): an ill-formed UTF-8
+/// sequence, in a comment or in a string, or a byte order mark at its start, is U7002 where it
+/// is. A loose file below such a manifest is refused, as below any manifest with errors
+/// (#2535), and a package with it reports U7002; the same manifest without them gives its
+/// edition.
+#[test]
+fn a_una_toml_with_invalid_utf8_or_a_byte_order_mark_is_invalid_in_both_modes() {
+    let in_comment = [TOML_0_3, b"# \xff\n"].concat();
+    let in_string =
+        b"[package]\nname = \"s\xff\"\nversion = \"0.1.0\"\nedition = \"0.3\"\n".to_vec();
+    let with_bom = [b"\xef\xbb\xbf", TOML_0_3].concat();
+    let cases: [(&str, &[u8], &str); 3] = [
+        (
+            "comment",
+            &in_comment,
+            "5:3: invalid UTF-8 byte sequence in una.toml (U7002)",
+        ),
+        (
+            "string",
+            &in_string,
+            "2:10: invalid UTF-8 byte sequence in una.toml (U7002)",
+        ),
+        (
+            "bom",
+            &with_bom,
+            "1:1: byte order mark at the start of una.toml (U7002)",
+        ),
+    ];
+    for (name, manifest, listed) in cases {
+        let root = scratch(&format!("toml-encoding-{name}"));
+        std::fs::write(root.join("una.toml"), manifest).unwrap();
+        let file = root.join("src/s.una");
+        std::fs::write(&file, FORMATTED).unwrap();
+        let file_arg = file.to_str().unwrap();
+        // Loose-file mode: the manifest chooses no edition, and none is assumed.
+        for args in [&["check", file_arg][..], &["fmt", "--check", file_arg]] {
+            let output = una(&root, args);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{args:?} {name}: {stderr}");
+            assert!(
+                stderr.contains(&format!("{}`", root.join("una.toml").display()))
+                    && stderr.contains("it is a manifest with errors")
+                    && stderr.contains(listed),
+                "{args:?} {name}: {stderr}"
+            );
+        }
+        // Package mode: U7002 at the sequence or the mark.
+        let check = una(&root, &["check", "--json", root.to_str().unwrap()]);
+        assert_eq!(check.status.code(), Some(1), "{name}");
+        let found = codes(&check);
+        assert!(found.contains(&"U7002".to_owned()), "{name}: {found:?}");
+        let fmt = una(&root, &["fmt", "--check", "--json", root.to_str().unwrap()]);
+        assert_eq!(fmt.status.code(), Some(1), "{name}");
+        assert_eq!(codes(&fmt), ["U7002"], "{name}");
+        // The control: the same manifest without them gives its edition, in both modes.
+        std::fs::write(root.join("una.toml"), TOML_0_3).unwrap();
+        let output = una(&root, &["check", file_arg]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let check = una(&root, &["check", "--json", root.to_str().unwrap()]);
+        assert!(
+            !codes(&check).contains(&"U7002".to_owned()),
+            "{name}: {:?}",
+            codes(&check)
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
