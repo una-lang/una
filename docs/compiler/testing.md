@@ -207,7 +207,7 @@ The gate does not run the copies of these scripts that the change itself holds. 
   - every integration test of `una-http` and `una-sys`.
 - The exclusive timing tests: the overrides of `.config/nextest.toml` that reserve every slot.
 
-To that subset it adds what the change needs:
+To that subset it adds what the change needs, less the exclusive timing tests, which run only on the quiet machine of the nightly and the release candidate even when the change edits their test file (ADR 0132 rule 18, class Q, #2558):
 
 - the test binary of each changed test file, and for a snapshot (`<binary>__<test>.snap`) the binary its name starts with;
 - `una-explain` and the `explain_examples` suite for a changed `una-explain` file;

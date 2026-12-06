@@ -15,7 +15,7 @@
 #       cargo nextest run --workspace --locked --no-fail-fast
 #       cargo test --workspace --doc --locked
 # fast: the same three steps, with nextest limited to the fixed subset below plus the tests the
-#       change needs (the `extra:` lines of gate-tier.sh). The fixed subset is every test except
+#       change needs (the `extra:` lines of gate-tier.sh, less the exclusive timing tests). The fixed subset is every test except
 #       the long suites of gate-tier.sh's `skipped:` line and the exclusive timing tests (the
 #       overrides of .config/nextest.toml that reserve every slot); doc tests always run.
 #
@@ -119,9 +119,12 @@ if [ "$tier" != fast ]; then
     exit $?
 fi
 
+# An extra never brings an exclusive timing test back: its wall-clock bound runs only on the quiet
+# machine of the nightly and the release candidate (ADR 0132 rule 18, class Q, #2558), even when the
+# change edits its test file.
 expr="(all() - ($skipped) - ($exclusive))"
 while IFS= read -r e; do
-    [ -n "$e" ] && expr="$expr | ($e)"
+    [ -n "$e" ] && expr="$expr | (($e) - ($exclusive))"
 done <<EOF
 $extras
 EOF

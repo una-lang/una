@@ -1442,6 +1442,15 @@ fn a_thousand_and_ten_thousand_started_tasks_parked_on_requests_grow_linearly() 
     // workers; their memory stays within a budget linear in their number, and the time to
     // serve ten times as many stays within a linear bound with generous slack. Each size
     // counts the fastest of its runs (#2530).
+    //
+    // Class Q (ADR 0132 rule 18, #2558): the bound is on the wall clock, so the test runs
+    // alone on a quiet machine. Its name holds `linear`, which the exclusive timing filter of
+    // `.config/nextest.toml` matches (`threads-required = "num-cpus"`): the nightly and the
+    // release candidate run it, the PR check does not. It has no counted twin in the PR check
+    // (rule 17): the cost it bounds is the scheduler's and the helper pool's per parked task,
+    // which no counter of a built executable observes; the requests the server reads grow by
+    // construction, and the memory budget depends on how many tasks the timing lets pile up.
+    // A counter of that cost belongs in the runtime first (rule 17's last sentence).
     let server = Server::start();
     let one = run_started(server.port, 1_000);
     let ten = run_started(server.port, 10_000);
