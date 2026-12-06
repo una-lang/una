@@ -45,5 +45,5 @@ pub kind Fixed
 --- The type of `empty_map()` comes from its context.
 pub sizes() -> Int
 =
-  let m: Map[Text, Int] = empty_map()
+  const m: Map[Text, Int] = empty_map()
   m.len

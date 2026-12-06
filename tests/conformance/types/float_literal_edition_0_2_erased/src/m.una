@@ -1,4 +1,4 @@
--- test: the erasure twin of float_literal_edition_0_2: the same program without its float function, which edition 0.2 accepts and edition 0.3 checks the same way (spec/13 §7, ADR 0114 rule 15)
+-- test: a module with no float literal checks clean; the erasure twin of the retired case float_literal_edition_0_2, whose rule the float cases of edition 0.3 keep (ADR 0114 rule 15, ADR 0140 rule 18)
 -- spec: spec/29 §13
 -- expect: ok
 module m

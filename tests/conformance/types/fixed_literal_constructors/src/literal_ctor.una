@@ -20,12 +20,12 @@ take_option(o: Option[I8]) -> Int
 
 pub literals() -> Int
 =
-  let o: Option[U8] = Some(3)
-  let low: Option[I8] = Some(-128)
-  let big: Option[I64] = Some(-5)
-  let ok: Result[U16, Oops] = Ok(65535)
-  let boxed: Box[U32] = Box(value: 3)
-  let nested: Option[Option[U8]] = Some(Some(255))
-  let pair = Pair(a: Some(5), b: Some(1))
-  let passed = take_option(Some(-1))
+  const o: Option[U8] = Some(3)
+  const low: Option[I8] = Some(-128)
+  const big: Option[I64] = Some(-5)
+  const ok: Result[U16, Oops] = Ok(65535)
+  const boxed: Box[U32] = Box(value: 3)
+  const nested: Option[Option[U8]] = Some(Some(255))
+  const pair = Pair(a: Some(5), b: Some(1))
+  const passed = take_option(Some(-1))
   passed

@@ -121,7 +121,7 @@ fn u7003_proves_first_and_raises_the_budget_last() {
 fn u2016_tests_without_the_fact_first_and_checks_last() {
     // In code, for a predicate whose body calls no other opaque predicate, a function with its
     // body keeps the escape budget, and `checked` comes last.
-    let value = check_json(&case("types/opaque_predicate_as_value.una"));
+    let value = check_json(&case("types/opaque_predicate_as_value"));
     assert_eq!(
         repairs(&at(&value, "U2016", 14, 11)),
         [

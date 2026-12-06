@@ -1,4 +1,4 @@
--- test: in edition 0.2, kinds contain themselves directly, mutually, generically and through a record, with exhaustive `when`, `is`, and contracts of recursive functions proven by induction on their own contracts (spec/03 §2 rule 5, spec/10 §12 rule 8, ADR 0060)
+-- test: from edition 0.2, kinds contain themselves directly, mutually, generically and through a record, with exhaustive `when`, `is`, and contracts of recursive functions proven by induction on their own contracts (spec/03 §2 rule 5, spec/10 §12 rule 8, ADR 0060)
 -- spec: spec/03 §2
 -- expect: ok
 module rectour

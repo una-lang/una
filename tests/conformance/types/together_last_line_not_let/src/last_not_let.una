@@ -7,14 +7,14 @@ module last_not_let
 pub value(a: Int, b: Int) -> Int
 =
   together
-    let x = a
-    let y = b
+    const x = a
+    const y = b
     a + b
 
 pub assigned(a: Int, b: Int) -> Unit
 =
-  let edit total = 0
+  var total = 0
   together
-    let x = a
-    let y = b
+    const x = a
+    const y = b
     total = a

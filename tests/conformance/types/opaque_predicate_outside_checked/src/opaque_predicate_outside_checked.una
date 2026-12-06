@@ -48,6 +48,6 @@ pub guarded(raw: Text) -> Int
 
 predicate reflect both(t: Text) -> Bool = t.len > 1 and short(t)
 
-example "a slug is recognized"
+test "a slug is recognized"
   do short("abc")
   expect result == true

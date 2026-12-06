@@ -18,10 +18,10 @@ pub unwrap(b: Box[Int]) -> Int = b.item + b.label.len
 pub retry(x: Int) -> Int
   fails Failure
 =
-  let first = risky(x)
+  const first = risky(x)
     if error fail Lost
   first
 
-example "a failure of the do line"
+test "a failure of the do line"
   do risky(0)
   expect fails Broken

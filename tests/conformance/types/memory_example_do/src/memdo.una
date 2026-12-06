@@ -15,10 +15,10 @@ pub bumped(n: Int) -> Int
   bump(edit copy)
   copy
 
-example "a marker on a do line"
+test "a marker on a do line"
   do bump(edit 1)
   expect result == unit
 
-example "through a function that edits a local copy"
+test "through a function that edits a local copy"
   do bumped(1)
   expect result == 2

@@ -29,7 +29,7 @@ checked_half(n: Int) -> Int
 --- Counts up to `n` with a local editable binding.
 count_to(n: Int) -> Int
 =
-  let edit total = 0
+  var total = 0
   for i in 1..n
     total = total + i
   total
@@ -39,21 +39,21 @@ pub branches(a: Int, b: Int) -> Int
   fails Oops
 =
   together
-    let x = logged("a")
-    let y = checked_half(b)
+    const x = logged("a")
+    const y = checked_half(b)
       if error pass
-    let z = logged("z") with @log = quiet()
-    let w: Int = count_to(a)
+    const z = logged("z") with @log = quiet()
+    const w: Int = count_to(a)
   x + y + z + w
 
 pub nested(a: Int) -> Int
 =
   together
-    let left = count_to(a)
-    let right = if a > 0
+    const left = count_to(a)
+    const right = if a > 0
       together
-        let p = count_to(1)
-        let q = count_to(2)
+        const p = count_to(1)
+        const q = count_to(2)
       p + q
     else
       0
@@ -63,20 +63,20 @@ pub each(xs: List[Int], act: fn(Int) -> Int) -> Int
   uses of act
 =
   together
-    let first = act(1)
-    let second = act(2)
+    const first = act(1)
+    const second = act(2)
   first + second
 
 pub doubled(xs: List[Int]) -> List[Int]
 =
   together for x in xs
-    let edit y = x
+    var y = x
     y = y * 2
     y
 
 pub squares(n: Int) -> List[Int]
 =
-  let squared = together for i in 1..n
+  const squared = together for i in 1..n
     i * i
   squared
 
