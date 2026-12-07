@@ -33,21 +33,21 @@ find(edit xs: List[Int], at: Int) -> Option[Int]
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let edit t = Tally(count: 0, label: "a")
+  var t = Tally(count: 0, label: "a")
   add(edit t, by: 2)
   edit t.add(by: 3)
-  let edit n = 1
+  var n = 1
   risky(edit n, go: true)
     if error use unit
-  let failed = n
+  const failed = n
   risky(edit n, go: false)
     if error use unit
-  let edit xs = [5, 6]
-  let hit = find(edit xs, at: 1)
+  var xs = [5, 6]
+  const hit = find(edit xs, at: 1)
     if none use 7
-  let miss = find(edit xs, at: 9)
+  const miss = find(edit xs, at: 9)
     if none use 7
-  let edit k = 0
+  var k = 0
   if t.count > 4
     k = 10
   @console.print("{t.count} {failed} {n} {hit} {miss} {xs.sum} {k}")

@@ -1,0 +1,8 @@
+ita fixed_results_at_the_edges
+  version 0.1.0
+  edition 0.5
+
+run
+  entry edges
+  grants
+    console

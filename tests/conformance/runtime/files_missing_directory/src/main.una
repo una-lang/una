@@ -23,7 +23,7 @@ describe(failure: FileError) -> Text
 show(path: Text) -> Text
   uses @files: Files[read]
 =
-  let content = attempt @files.read(path)
+  const content = attempt @files.read(path)
   when content
     is Ok -> "read"
     is Err(failure) -> describe(failure)
@@ -31,7 +31,7 @@ show(path: Text) -> Text
 save(path: Text) -> Text
   uses @files: Files[write]
 =
-  let saved = attempt @files.write(path, content: "entry")
+  const saved = attempt @files.write(path, content: "entry")
   when saved
     is Ok -> "written"
     is Err(failure) -> describe(failure)
@@ -40,21 +40,21 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @files: Files[read, write]
 =
-  let r0 = show("missing/new.txt")
+  const r0 = show("missing/new.txt")
   @console.print("read below a missing directory: {r0}")
-  let r1 = save("missing/new.txt")
+  const r1 = save("missing/new.txt")
   @console.print("write below a missing directory: {r1}")
-  let r2 = show("missing/deeper/new.txt")
+  const r2 = show("missing/deeper/new.txt")
   @console.print("read two directories below it: {r2}")
-  let r3 = save("missing/deeper/new.txt")
+  const r3 = save("missing/deeper/new.txt")
   @console.print("write two directories below it: {r3}")
-  let r4 = show("sub/missing/new.txt")
+  const r4 = show("sub/missing/new.txt")
   @console.print("read below one missing in a directory that exists: {r4}")
-  let r5 = save("sub/missing/new.txt")
+  const r5 = save("sub/missing/new.txt")
   @console.print("write below one missing in a directory that exists: {r5}")
-  let r6 = show("missing/a\u{0}b")
+  const r6 = show("missing/a\u{0}b")
   @console.print("read of a name with a NUL below it: {r6}")
-  let r7 = save("missing/a\u{0}b")
+  const r7 = save("missing/a\u{0}b")
   @console.print("write of a name with a NUL below it: {r7}")
-  let r8 = show("missing/new.txt")
+  const r8 = show("missing/new.txt")
   @console.print("read again after the writes: {r8}")

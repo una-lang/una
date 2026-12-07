@@ -9,27 +9,27 @@ pub kind Bad = | TooSmall
 pub gap(x: Int, y: Int) -> Int
   fails Bad
 =
-  let v = checked(x, it > y) else fail TooSmall
+  const v = checked(x, it > y) else fail TooSmall
   100 / (v - y)
 
 pub field_gap(p: Option[Int], y: Int) -> Int
   fails Bad
 =
-  let v = checked(y, it != 0 and p is Some) else fail TooSmall
+  const v = checked(y, it != 0 and p is Some) else fail TooSmall
   100 / v
 
-example "above"
+test "above"
   do gap(5, y: 3)
   expect result == 50
 
-example "below"
+test "below"
   do gap(1, y: 3)
   expect fails TooSmall
 
-example "equal"
+test "equal"
   do gap(3, y: 3)
   expect fails TooSmall
 
-example "field"
+test "field"
   do field_gap(None, y: 4)
   expect fails TooSmall

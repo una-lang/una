@@ -1,0 +1,11 @@
+ita exact_predicates
+  version 0.1.0
+  edition 0.5
+
+escapes
+  checked per module 2
+
+run
+  entry exact
+  grants
+    console

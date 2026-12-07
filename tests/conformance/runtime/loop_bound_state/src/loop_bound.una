@@ -14,9 +14,9 @@ pub kind Stop = Early | Late
 pub stops(limit: Int, at: Int) -> Int
   fails Stop
 =
-  let start = 4611686018427387900 + 1
-  let edit end = start + limit
-  let edit steps = 0
+  const start = 4611686018427387900 + 1
+  var end = start + limit
+  var steps = 0
   for i in start..<end
     if steps == at
       fail Early
@@ -34,27 +34,27 @@ pub shown(r: Result[Int, Stop]) -> Text
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let base = 4611686018427387900
-  let edit n = base + 5
+  const base = 4611686018427387900
+  var n = base + 5
   for i in base..<n
     n = i + 10
   @console.print("big: {n}")
-  let edit low = 4611686018427387900
-  let edit high = base + 6
+  var low = 4611686018427387900
+  var high = base + 6
   for i in low..high
     high = i + 1
     low = i - 1
   @console.print("inclusive: {high} {low}")
-  let edit m = 5
+  var m = 5
   for i in 0..<m
     m = i + 6
   @console.print("small: {m}")
-  let edit xs = [1, 2, 3]
-  let edit sum = 0
+  var xs = [1, 2, 3]
+  var sum = 0
   for x in xs
     xs = [x, x]
     sum = sum + x
   @console.print("list: {xs.len} {sum}")
-  let stopped = attempt stops(4, at: 2)
-  let finished = attempt stops(3, at: 9)
+  const stopped = attempt stops(4, at: 2)
+  const finished = attempt stops(3, at: 9)
   @console.print("failed: {shown(stopped)} {shown(finished)}")

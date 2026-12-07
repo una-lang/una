@@ -8,22 +8,22 @@ module edges
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let least: I64 = -9223372036854775808
-  let least8: I8 = -128
-  let a = least mod -1
-  let b = least8 mod -1
-  let c = (least + 1) / -1
-  let d = (least8 + 1) / -1
+  const least: I64 = -9223372036854775808
+  const least8: I8 = -128
+  const a = least mod -1
+  const b = least8 mod -1
+  const c = (least + 1) / -1
+  const d = (least8 + 1) / -1
   @console.print("{a} {b} {c} {d}")
-  let x: U8 = 200
-  let y: U8 = 55
-  let s = x + y
-  let t = y - y
-  let h: I8 = -64
-  let p = h * 2
-  let n = -(least8 + 1)
-  let u: U32 = 65535
-  let w = u * 65537
-  let i: I32 = -2147483648
-  let j = i * 1
+  const x: U8 = 200
+  const y: U8 = 55
+  const s = x + y
+  const t = y - y
+  const h: I8 = -64
+  const p = h * 2
+  const n = -(least8 + 1)
+  const u: U32 = 65535
+  const w = u * 65537
+  const i: I32 = -2147483648
+  const j = i * 1
   @console.print("{s} {t} {p} {n} {w} {j}")

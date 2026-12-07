@@ -149,6 +149,20 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
         ],
         removed: &[],
     },
+    // ADR 0116 rule 0: `within` is a reserved word, so a function of that name is U0103 at its
+    // declaration and at each call; a module that does not parse has no canonical form, so the
+    // line over 100 columns that `una migrate` cannot rewrap is U7001 (a case of edition 0.2
+    // moved to 0.3, ADR 0140 rule 20).
+    Difference04 {
+        case: "runtime/constraint_native",
+        added: &[
+            ("U7001", "src/constraint_native.una:22:1"),
+            ("U0103", "src/constraint_native.una:25:1"),
+            ("U0103", "src/constraint_native.una:69:14"),
+            ("U0103", "src/constraint_native.una:70:16"),
+        ],
+        removed: &[],
+    },
     // ADR 0116 rule 5: `stop when` and `skip` are statements from edition 0.4.
     Difference04 {
         case: "syntax/loop_exits_before_0_4",

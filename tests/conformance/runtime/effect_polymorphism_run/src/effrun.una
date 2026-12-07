@@ -1,4 +1,4 @@
--- test: in edition 0.2, `map`, `filter`, `fold`, `first_where` and a user function with `uses of` run effectful and failing functions left to right, once per element; a failure stops them, and effects already performed stay performed (spec/14 §1, ADR 0062)
+-- test: from edition 0.2, `map`, `filter`, `fold`, `first_where` and a user function with `uses of` run effectful and failing functions left to right, once per element; a failure stops them, and effects already performed stay performed (spec/14 §1, ADR 0062)
 -- spec: spec/14 §1
 -- grant: console
 -- expect: run-output "map ann"
@@ -40,15 +40,15 @@ pub each_of(xs: List[Text], f: fn(Text) -> Unit) -> Unit
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let names = ["ann", "bo", "", "cy"]
-  let shown = names.map(each: fn(n) -> @console.print("map {n}"))
+  const names = ["ann", "bo", "", "cy"]
+  const shown = names.map(each: fn(n) -> @console.print("map {n}"))
   each_of(names, f: fn(n) -> @console.print("each {n}"))
-  let total = names.fold(initial: 0, step: fn(sum, n) -> sum + n.len)
-  let lengths = names.map(each: parse)
+  const total = names.fold(initial: 0, step: fn(sum, n) -> sum + n.len)
+  const lengths = names.map(each: parse)
     if error use [0]
-  let kept = names.filter(keep: fn(n) -> if n.len > 2 then true else fail Worse)
+  const kept = names.filter(keep: fn(n) -> if n.len > 2 then true else fail Worse)
     if error use []
-  let first = names.first_where(keep: fn(n) -> n.len == 2)
-  let shouted = names.map(each: shout)
+  const first = names.first_where(keep: fn(n) -> n.len == 2)
+  const shouted = names.map(each: shout)
     if error use []
   @console.print("{total} {lengths.sum} {kept.len} {first is Some} {shouted.len}")

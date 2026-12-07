@@ -1,0 +1,8 @@
+ita parse_int_cap
+  version 0.1.0
+  edition 0.5
+
+run
+  entry cap
+  grants
+    console

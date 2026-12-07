@@ -5,8 +5,8 @@
     {
       "id": "checked",
       "title": "Explicit checked validation",
-      "status": "supported",
-      "edition": "0.1",
+      "status": "preview",
+      "edition": "0.3",
       "minimum_release": null,
       "normative": [
         "docs/spec/06-errors.md"
@@ -42,8 +42,8 @@
     {
       "id": "generics.constraints",
       "title": "Built-in constraints",
-      "status": "supported",
-      "edition": "0.2",
+      "status": "preview",
+      "edition": "0.3",
       "minimum_release": null,
       "normative": [
         "docs/spec/20-constraints-on-generics.md"
@@ -67,8 +67,8 @@
     {
       "id": "memory.edit",
       "title": "Value-semantic edit and rollback",
-      "status": "supported",
-      "edition": "0.2",
+      "status": "preview",
+      "edition": "0.3",
       "minimum_release": null,
       "normative": [
         "docs/spec/17-memory-model.md"
@@ -104,8 +104,8 @@
     {
       "id": "tasks.together",
       "title": "Structured together blocks",
-      "status": "supported",
-      "edition": "0.2",
+      "status": "preview",
+      "edition": "0.3",
       "minimum_release": null,
       "normative": [
         "docs/spec/19-structured-concurrency.md"
@@ -117,8 +117,8 @@
     {
       "id": "text.interpolation",
       "title": "Interpolation of values in their Una form",
-      "status": "supported",
-      "edition": "0.2",
+      "status": "preview",
+      "edition": "0.3",
       "minimum_release": null,
       "normative": [
         "docs/spec/11-dynamic-semantics.md"

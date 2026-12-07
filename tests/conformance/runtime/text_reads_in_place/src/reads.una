@@ -21,7 +21,9 @@
 -- expect: run-output "true false true"
 module reads
 
-show(name: Text, a: Text, b: Text) -> Text = "{name}: {a.starts_with(prefix: b)} {a.ends_with(suffix: b)} {a == b} {a < b}"
+show(name: Text, a: Text,
+  b: Text
+) -> Text = "{name}: {a.starts_with(prefix: b)} {a.ends_with(suffix: b)} {a == b} {a < b}"
 
 pub kind Tag
   label: Text
@@ -29,19 +31,19 @@ pub kind Tag
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let empty = ""
-  let abc = "abc"
-  let ab = "ab"
-  let bc = "bc"
-  let abd = "abd"
-  let ea = "éa"
-  let acute = "é"
-  let plain = "e"
-  let acute_e = "ée"
-  let grave = "è"
-  let ja3 = "日本語"
-  let ja2 = "日本"
-  let ja1 = "語"
+  const empty = ""
+  const abc = "abc"
+  const ab = "ab"
+  const bc = "bc"
+  const abd = "abd"
+  const ea = "éa"
+  const acute = "é"
+  const plain = "e"
+  const acute_e = "ée"
+  const grave = "è"
+  const ja3 = "日本語"
+  const ja2 = "日本"
+  const ja1 = "語"
   @console.print(show(name: "empty,empty", a: empty, b: empty))
   @console.print(show(name: "abc,empty", a: abc, b: empty))
   @console.print(show(name: "empty,abc", a: empty, b: abc))
@@ -57,12 +59,12 @@ pub main() -> Unit
   @console.print(show(name: "ja3,ja2", a: ja3, b: ja2))
   @console.print(show(name: "ja3,ja1", a: ja3, b: ja1))
   @console.print(show(name: "ja2,ja2", a: ja2, b: ja2))
-  let items = [empty, acute, ja2]
-  let ja2_again = "日本"
+  const items = [empty, acute, ja2]
+  const ja2_again = "日本"
   @console.print("{items.contains(item: ja2_again)} {items.contains(item: ja1)} {items.contains(item: empty)} {items.contains(item: ea)}")
-  let sorted = sort([ja1, acute, abc, empty, ea, ja2])
+  const sorted = sort([ja1, acute, abc, empty, ea, ja2])
   @console.print("{sorted} {min(ja1, b: abc)} {max(ja1, b: abc)} {min(abc, b: ja1)}")
-  let same = Tag(label: ja2) == Tag(label: ja2_again)
-  let other = Tag(label: ja2) == Tag(label: ja1)
-  let blank = Tag(label: empty) == Tag(label: "")
+  const same = Tag(label: ja2) == Tag(label: ja2_again)
+  const other = Tag(label: ja2) == Tag(label: ja1)
+  const blank = Tag(label: empty) == Tag(label: "")
   @console.print("{same} {other} {blank}")

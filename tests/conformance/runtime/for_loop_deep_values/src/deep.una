@@ -10,7 +10,7 @@ pub kind Node
 
 pub chain(n: Int) -> Option[Node]
 =
-  let edit chain: Option[Node] = None
+  var chain: Option[Node] = None
   for i in 0..<n
     chain = Some(Node(value: i, next: chain))
   chain
@@ -18,7 +18,7 @@ pub chain(n: Int) -> Option[Node]
 pub main() -> Unit
   uses @console: Console[print]
 =
-  let a = chain(300000)
-  let b = chain(300000)
-  let same = a == b
+  const a = chain(300000)
+  const b = chain(300000)
+  const same = a == b
   @console.print("built {same}")

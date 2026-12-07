@@ -24,9 +24,9 @@ pick() -> Int
   fails Oops
 =
   together
-    let x = maybe(1)
+    const x = maybe(1)
       if error pass
-    let y = maybe(2)
+    const y = maybe(2)
       if error pass
   x + y
 
@@ -40,12 +40,12 @@ pub main() -> Unit
   uses @console: Console[print]
 =
   together
-    let a = big(1)
-    let b = big(3)
-  let words = together for i in 1..3
+    const a = big(1)
+    const b = big(3)
+  const words = together for i in 1..3
     big(i)
-  let tried = attempt pick()
-  let outcome = when tried
+  const tried = attempt pick()
+  const outcome = when tried
     is Ok(n) -> "ok {n}"
     is Err(e) -> describe(e)
   @console.print("{a} {b}")

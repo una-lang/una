@@ -1,0 +1,8 @@
+ita in_place_aliasing
+  version 0.1.0
+  edition 0.5
+
+run
+  entry aliasing
+  grants
+    console

@@ -19,7 +19,7 @@ written[T: Eq](x: T) -> Text = "{x}"
 made() -> internal Hashed
   uses @keys: Keys[hmac]
 =
-  let h = @keys.hmac("k", data: "d")
+  const h = @keys.hmac("k", data: "d")
     if error pass
   h
 
@@ -28,11 +28,11 @@ pub main() -> Unit
   uses @keys: Keys[hmac]
   fails KeyError
 =
-  let h = made()
+  const h = made()
     if error pass
-  let line = "{written(h)} {written(R(h: h))} {written([h])} {written(Some(h))}"
+  const line = "{written(h)} {written(R(h: h))} {written([h])} {written(Some(h))}"
   @console.print(shown(line))
 
-example "a hash through a type parameter"
+test "a hash through a type parameter"
   do written(fake_hash(1))
   expect result == "<hashed>"
