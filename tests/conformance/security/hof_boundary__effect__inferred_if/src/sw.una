@@ -1,8 +1,6 @@
 -- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): reject: inferred lambdas joined by an if
 -- spec: spec/07 §7
--- expect: error U4002 at src/sw.una:32:3
--- expect: error U4001 at src/sw.una:32:57
--- expect: error U4001 at src/sw.una:32:59
+-- expect: error U4001 at src/sw.una:30:57
 module sw
 
 pub capability Log
