@@ -13,10 +13,13 @@
 #     scripts/hosted-evidence.sh does: event workflow_dispatch, head_sha the gated commit;
 #   - a successful run: the wait ends and the gate's command reads the evidence, which alone
 #     decides whether it passes;
-#   - an unfinished run (queued, in progress), or a listing that cannot be read: it lists again
+#   - an unfinished run (queued, in progress), or a listing that cannot be read (a call that takes
+#     over HOSTED_CALL_LIMIT seconds is stopped and counts as one): it lists again
 #     every HOSTED_POLL seconds and prints `release gates: waiting for hosted run N (workflow,
 #     job, status), elapsed X` into the gate's log and the run's output at most HOSTED_PROGRESS
 #     seconds apart, so a watcher can tell a wait from a hang;
+#   - HOSTED_AUTH_LIMIT consecutive listings refused for authentication: could not run, without
+#     waiting out the bound;
 #   - only failed runs: the gate FAILs with `hosted evidence: FAIL (...)`, without its command;
 #   - no run at all: a run dispatched just before (the nightly's readiness check dispatches a
 #     missing one) may take minutes to be listed, so it waits HOSTED_APPEAR seconds from the
@@ -35,6 +38,13 @@ HOSTED_WORKFLOW=linux-x86-64.yml
 HOSTED_POLL=60
 HOSTED_PROGRESS=300
 HOSTED_APPEAR=600
+# Each call to GitHub ends within HOSTED_CALL_LIMIT seconds, or is stopped with its process group
+# and read as a listing that cannot be read (#2775, review 1 M2): a stalled call must not hold the
+# wait past its bound. HOSTED_AUTH_LIMIT consecutive listings refused for authentication (HTTP 401
+# or 403 other than a rate limit, or gh logged out) end the wait at once, as could not run: waiting
+# out the bound would change nothing (review 1 L4).
+HOSTED_CALL_LIMIT=60
+HOSTED_AUTH_LIMIT=3
 HOSTED_MINUTES_DEFAULT=180
 HOSTED_MINUTES_MIN=5
 HOSTED_MINUTES_MAX=720
@@ -52,13 +62,40 @@ hosted_limit() {
     HOSTED_DEADLINE="" HOSTED_FIRST="" HOSTED_ENDED="" HOSTED_STATUS=""
 }
 
+# Runs `gh` (UNA_HOSTED_GH) with the arguments, its output on stdout, its errors on stderr, in a
+# process group of its own that is killed after HOSTED_CALL_LIMIT seconds (status 124). macOS has
+# no `timeout`; perl is on every gate machine.
+hosted_gh() {
+    perl -e '
+        my $limit = shift;
+        my $pid = fork;
+        die "fork: $!" unless defined $pid;
+        if ($pid == 0) { setpgrp(0, 0); exec @ARGV or exit 127; }
+        local $SIG{ALRM} = sub { kill "KILL", -$pid; kill "KILL", $pid; exit 124; };
+        alarm $limit;
+        waitpid($pid, 0);
+        exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+    ' "$HOSTED_CALL_LIMIT" "${UNA_HOSTED_GH:-gh}" "$@"
+}
+
 # The state of the dispatched runs of the workflow on the commit $1, one line `STATE ID STATUS`:
 # success (the newest successful run), running (the newest unfinished run, with its status),
-# failed (the newest run, with its conclusion), missing, or unknown (the listing cannot be read).
+# failed (the newest run, with its conclusion), missing, auth (the listing was refused for
+# authentication), or unknown (the listing cannot be read, or took longer than HOSTED_CALL_LIMIT).
 hosted_state() {
-    local listing
-    listing=$("${UNA_HOSTED_GH:-gh}" api "repos/${UNA_HOSTED_REPOSITORY:-una-lang/una}/actions/workflows/$HOSTED_WORKFLOW/runs?head_sha=$1&event=workflow_dispatch&per_page=100" 2> /dev/null) \
-        || { echo unknown; return 0; }
+    local listing errors
+    errors=$(mktemp "${TMPDIR:-/tmp}/release-gates-hosted.XXXXXX") || { echo unknown; return 0; }
+    if ! listing=$(hosted_gh api "repos/${UNA_HOSTED_REPOSITORY:-una-lang/una}/actions/workflows/$HOSTED_WORKFLOW/runs?head_sha=$1&event=workflow_dispatch&per_page=100" 2> "$errors"); then
+        if grep -Eqi 'HTTP 40[13]|Bad credentials|gh auth login|not logged in' "$errors" \
+            && ! grep -Eqi 'rate limit' "$errors"; then
+            echo auth
+        else
+            echo unknown
+        fi
+        rm -f "$errors"
+        return 0
+    fi
+    rm -f "$errors"
     printf '%s' "$listing" | python3 -I -c '
 import json, sys
 sha = sys.argv[1]
@@ -89,7 +126,7 @@ else:
 
 # The job of the run $1 that has not ended yet (the first listed), else `-`: for the progress line.
 hosted_job() {
-    "${UNA_HOSTED_GH:-gh}" api "repos/${UNA_HOSTED_REPOSITORY:-una-lang/una}/actions/runs/$1/jobs?per_page=100" 2> /dev/null \
+    hosted_gh api "repos/${UNA_HOSTED_REPOSITORY:-una-lang/una}/actions/runs/$1/jobs?per_page=100" 2> /dev/null \
         | python3 -I -c '
 import json, sys
 try:
@@ -115,7 +152,7 @@ hosted_elapsed() {
 # ended by the run's bound, the gate could not run; 2: no successful run can come (only failed
 # runs, or none appeared), the gate FAILs. HOSTED_RESULT holds the last line.
 hosted_wait() {
-    local gate=$1 log=$2 start now state id status last="" line
+    local gate=$1 log=$2 start now state id status last="" line auth=0 pause
     if [ -n "$HOSTED_ENDED" ]; then
         HOSTED_RESULT="release gates: the hosted run $HOSTED_ENDED of $SHA has ended with success; $gate reads its evidence (#2775)"
         printf '%s\n' "$HOSTED_RESULT" | tee -a "$log"
@@ -133,6 +170,17 @@ hosted_wait() {
     while :; do
         read -r state id status <<< "$(hosted_state "$SHA")"
         now=$(quiet_clock)
+        if [ "$state" = auth ]; then
+            auth=$((auth + 1))
+            if [ $auth -ge $HOSTED_AUTH_LIMIT ]; then
+                HOSTED_RESULT="release gates: could not run $gate: GitHub refused $auth consecutive listings of the hosted runs for authentication (HTTP 401 or 403, or gh logged out), after $(hosted_elapsed $((now - start))) of waiting; log gh in again and run the gate (#2775); not a PASS"
+                printf '%s\n' "$HOSTED_RESULT" | tee -a "$log"
+                HOSTED_STATUS=1
+                return 1
+            fi
+        else
+            auth=0
+        fi
         case $state in
             success)
                 HOSTED_ENDED=$id
@@ -162,21 +210,24 @@ hosted_wait() {
             HOSTED_STATUS=1
             return 1
         fi
-        # The progress line: printed now when the next one would come more than HOSTED_PROGRESS
-        # seconds after the last.
-        if [ -z "$last" ] || [ $((now + HOSTED_POLL - last)) -gt $HOSTED_PROGRESS ]; then
+        # The progress line: at the first listing, then whenever HOSTED_PROGRESS seconds have passed
+        # since the last; the pause below never sleeps past the time the next one is due (review 1
+        # L1), so a slow listing delays a line by that listing's time at most (HOSTED_CALL_LIMIT).
+        if [ -z "$last" ] || [ $((now - last)) -ge $HOSTED_PROGRESS ]; then
             case $state in
                 running) line="release gates: waiting for hosted run $id ($HOSTED_WORKFLOW, $(hosted_job "$id"), $status), elapsed $(hosted_elapsed $((now - start))), before $gate (#2775)" ;;
                 missing) line="release gates: waiting for hosted run (none listed yet) ($HOSTED_WORKFLOW, -, missing), elapsed $(hosted_elapsed $((now - start))), before $gate (#2775)" ;;
+                auth) line="release gates: waiting for hosted run (the listing was refused for authentication) ($HOSTED_WORKFLOW, -, auth), elapsed $(hosted_elapsed $((now - start))), before $gate (#2775)" ;;
                 *) line="release gates: waiting for hosted run (the listing cannot be read) ($HOSTED_WORKFLOW, -, unknown), elapsed $(hosted_elapsed $((now - start))), before $gate (#2775)" ;;
             esac
             printf '%s\n' "$line" | tee -a "$log"
             last=$now
         fi
-        if [ $((HOSTED_DEADLINE - now)) -lt $HOSTED_POLL ]; then
-            quiet_sleep $((HOSTED_DEADLINE - now))
-        else
-            quiet_sleep $HOSTED_POLL
-        fi
+        # The pause: HOSTED_POLL, cut to the bound and to the next progress line's due time.
+        pause=$HOSTED_POLL
+        [ $((HOSTED_DEADLINE - now)) -ge $pause ] || pause=$((HOSTED_DEADLINE - now))
+        [ $((last + HOSTED_PROGRESS - now)) -ge $pause ] || pause=$((last + HOSTED_PROGRESS - now))
+        [ $pause -ge 1 ] || pause=1
+        quiet_sleep $pause
     done
 }

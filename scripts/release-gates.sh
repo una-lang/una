@@ -171,8 +171,10 @@ ulimit -c 0
 #   6. linux and limits-linux, which on the gate machine read the hosted x86-64 evidence: late,
 #      so the gates of this machine run while the hosted run (over two hours) does, and the first
 #      reader waits for it at its turn (#2775); before release, the other reader, so a missing or
-#      red evidence FAILs in seconds before release's long build. Where the Docker engine is
-#      x86-64 they run here, still Linux Docker legs after the macOS ones.
+#      red evidence FAILs before release's long build (a red run at once, a missing one after the
+#      wait's 10-minute appear window). The trade-off: a red hosted run is now found at linux's
+#      turn, hours into the run, not at its start. Where the Docker engine is x86-64 they run
+#      here, still Linux Docker legs after the macOS ones.
 #   7. release, then what reads its archives: reproducible, docs (the docs bundle is built with
 #      the una of the macOS archive, #2256, so it comes after release, not first), toolchain-free.
 #   8. The Linux arm64 Docker gates, cheapest first: limits-linux-arm64, hunt-linux-arm64,

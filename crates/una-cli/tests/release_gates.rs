@@ -1837,6 +1837,51 @@ fn a_gate_that_reads_the_hosted_evidence_waits_for_its_run_and_never_passes_with
         "{gate_log}"
     );
 
+    // A call to GitHub that stalls is stopped (HOSTED_CALL_LIMIT, 10 seconds in this copy) and read
+    // as a listing that cannot be read: the wait keeps its progress lines and its bound instead
+    // of hanging on the call (review 1 M2).
+    reset("hang\n");
+    let started = std::time::Instant::now();
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["linux"],
+        &source,
+        &with(&[("UNA_GATES_HOSTED_MINUTES", "5")]),
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+    // Six listings of 10 seconds each; stalled to the end, they would take 6 minutes.
+    assert!(started.elapsed().as_secs() < 200, "{:?}", started.elapsed());
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    assert!(
+        gate_log.contains("waiting for hosted run (the listing cannot be read)")
+            && gate_log.contains("could not run linux"),
+        "{gate_log}"
+    );
+    assert!(rows(&out).iter().all(|row| row[0] != "linux"));
+
+    // Refused for authentication three times in a row: could not run at once, without waiting
+    // out the bound (review 1 L4), and never a read of the evidence.
+    reset("auth\n");
+    let output = gates_of(&script, &sha, &out, &["linux"], &source, &with(&[]));
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+    assert!(
+        !std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("hosted-evidence.sh")
+    );
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    assert!(
+        gate_log.contains("could not run linux: GitHub refused 3 consecutive listings of the hosted runs for authentication")
+            && gate_log.contains("after 2m00s of waiting"),
+        "{gate_log}"
+    );
+    // An authentication error between unfinished listings does not count toward the three.
+    reset("auth\nauth\nin_progress\nauth\nauth\nsuccess\n");
+    let output = gates_of(&script, &sha, &out, &["linux"], &source, &with(&[]));
+    assert_eq!(result_of(&out, "linux"), "PASS", "{}", text(&output));
+
     // A failed run, after a wait: linux FAILs without reading, and the record names why.
     reset("in_progress\nfailure\n");
     let output = gates_of(&script, &sha, &out, &["linux"], &source, &with(&[]));
@@ -3507,6 +3552,11 @@ fn gates_copy(dir: &Path, targets: &str) -> PathBuf {
            STUB_NOW=1700000000\nquiet_clock() { echo \"$STUB_NOW\"; }\n\
            quiet_sleep() { STUB_NOW=$((STUB_NOW + $1)); }\n";
     std::fs::write(dir.join("scripts/release-gates-quiet.sh"), quiet).unwrap();
+    // The hosted wait (#2775): a call to GitHub is stopped after 10 seconds, not 60, so a stalled
+    // stand-in `gh` costs the test less (and a loaded machine still answers within it).
+    let hosted = std::fs::read_to_string(root().join("scripts/release-gates-hosted.sh")).unwrap()
+        + "HOSTED_CALL_LIMIT=10\n";
+    std::fs::write(dir.join("scripts/release-gates-hosted.sh"), hosted).unwrap();
     std::fs::write(dir.join("scripts/release-targets.txt"), targets).unwrap();
     dir.join("scripts/release-gates.sh")
 }
@@ -3516,7 +3566,8 @@ fn gates_copy(dir: &Path, targets: &str) -> PathBuf {
 /// a successful run of a pull request (event `pull_request`, never evidence) and the dispatched
 /// run 4242 in the state of the first line of the file `STUB_GH_STATES`, which each listing
 /// removes but for the last: `queued` or `in_progress` (unfinished), `success`, `failure`, `none`
-/// (no dispatched run) or `error` (the listing fails); `success` when the file is not given. The
+/// (no dispatched run), `error` (the listing fails), `auth` (refused: HTTP 401) or `hang` (the
+/// call stalls for 60 seconds, then lists an unfinished run); `success` when the file is not given. The
 /// jobs of run 4242: `z3-library` completed, `linux` in progress.
 const GH_STUB: &str = r#"#!/bin/sh
 [ -z "${STUB_GH_LOG:-}" ] || echo "gh $*" >> "$STUB_GH_LOG"
@@ -3535,6 +3586,10 @@ case $2 in
         pr="{\"id\":9999,\"event\":\"pull_request\",\"head_sha\":\"$sha\",\"status\":\"completed\",\"conclusion\":\"success\"}"
         case $state in
             error) echo "HTTP 502" >&2; exit 1 ;;
+            auth) echo "HTTP 401: Bad credentials (https://api.github.com/)" >&2; exit 1 ;;
+            hang) sleep 60; state=in_progress ;;
+        esac
+        case $state in
             none) echo "{\"workflow_runs\":[$pr]}" ;;
             success | failure) echo "{\"workflow_runs\":[$pr,{\"id\":4242,\"event\":\"workflow_dispatch\",\"head_sha\":\"$sha\",\"status\":\"completed\",\"conclusion\":\"$state\"}]}" ;;
             *) echo "{\"workflow_runs\":[$pr,{\"id\":4242,\"event\":\"workflow_dispatch\",\"head_sha\":\"$sha\",\"status\":\"$state\",\"conclusion\":null}]}" ;;
