@@ -1515,7 +1515,7 @@ Options compared:
 
 ## Amendment of 2026-12-06: an empty grant list in `ita.una` (`run grants none`)
 
-- Status: **Proposed (2026-12-06), for the Owner's decision.** Not accepted. Nothing below is implemented, and the spec is not changed, until the Owner accepts it; until then rules 5, 12 and 63 read as written, and `una migrate` keeps refusing `[run] grants = []` (`spec/30 §8` rule 5).
+- Status: **Accepted (2026-12-07), by the Owner (decision 52): both questions below, as proposed.** Proposed 2026-12-06. The implementation and the spec text below land together under card #2635; until they merge, rules 5, 12 and 63 read as written, and `una migrate` keeps refusing `[run] grants = []` (`spec/30 §8` rule 5).
 - Card #2635, from the finding of #2627 (PR #2634).
 - This amendment adds to the accepted text above, which is unchanged.
 
@@ -1523,7 +1523,7 @@ Options compared:
 
 `ita.una` can write only the second. Rule 5's production is `[ "grants" NEWLINE INDENT grant { grant } DEDENT ]`: a `grants` line takes at least one grant, and leaving the line out is "not listed". So a package of edition `0.4` or later cannot state "this program is granted no host capability", the strictest setting `una.toml` has. Before PR #2634, `una migrate` dropped `grants = []`, and a migrated package that used a host capability checked clean where it had been U3012: a guarantee weakened by a tool. Since PR #2634, `una migrate` refuses such a package by name and writes nothing, which is safe but leaves the setting with no form in the format every package moves to.
 
-**Decision (proposed).**
+**Decision.**
 
 1. **The form.** Rule 5's `run` production gains one alternative for its `grants` line:
 
@@ -1588,6 +1588,6 @@ Options compared:
 - **D. A `none` line inside a `grants` block** (`grants`, then `none` indented below it). Rejected. It takes two lines for one fact, and it allows `none` beside real grants, which would need its own exclusion rule. It also reads as if `none` were a grant.
 - **E. A TOML-like `grants []`.** Rejected: it is not the syntax of `ita.una` (rule 4), which has no list brackets in its grammar.
 
-**Questions for the Owner.**
-1. Accept option A, `run grants none`, with the meaning of `[run] grants = []`?
-2. Confirm that `--grant` at `una run` still adds to a listed empty set, as it does for `una.toml` today. A stricter "no grant at all, flags included" would be a separate decision, for `una.toml` and `ita.una` alike.
+**Questions for the Owner, and the answers (2026-12-07, decision 52).**
+1. Accept option A, `run grants none`, with the meaning of `[run] grants = []`? **Accepted.**
+2. Confirm that `--grant` at `una run` still adds to a listed empty set, as it does for `una.toml` today. A stricter "no grant at all, flags included" would be a separate decision, for `una.toml` and `ita.una` alike. **Confirmed:** `--grant` still adds to a listed empty set, unchanged from today.
