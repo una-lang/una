@@ -39,8 +39,8 @@ pub regulate() -> Percent
   uses @sensor: Sensor[read]
   uses @vent: Vent[set]
 =
-  let temperature = @sensor.read()
-  let wanted = opening(temperature)
+  const temperature = @sensor.read()
+  const wanted = opening(temperature)
   @vent.set(wanted)
   wanted
 
@@ -52,8 +52,8 @@ pub warmest() -> Celsius
   uses @north: Sensor[read]
   uses @south: Sensor[read]
 =
-  let north = reading() with @sensor = @north
-  let south = reading() with @sensor = @south
+  const north = reading() with @sensor = @north
+  const south = reading() with @sensor = @south
   max(north, b: south)
 
 --- Sets the vent for the warmer side.
@@ -62,8 +62,8 @@ pub regulate_warmest() -> Percent
   uses @south: Sensor[read]
   uses @vent: Vent[set]
 =
-  let temperature = warmest()
-  let wanted = opening(temperature)
+  const temperature = warmest()
+  const wanted = opening(temperature)
   @vent.set(wanted)
   wanted
 
@@ -80,18 +80,18 @@ pub handler printed_vent() for Vent
 pub handler quiet_vent() for Vent
   op set(open) = unit
 
-example "above 35 degrees the vent opens fully"
+test "above 35 degrees the vent opens fully"
   do opening(36)
   expect result == 100
 
-example "a cold greenhouse stays closed"
+test "a cold greenhouse stays closed"
   given @sensor = fixed_sensor(degrees: 12)
   given @vent = quiet_vent()
   do regulate()
   expect result == 0
   expect performed @vent.set
 
-example "the vent follows the warmer side"
+test "the vent follows the warmer side"
   given @north = fixed_sensor(degrees: 18)
   given @south = fixed_sensor(degrees: 30)
   given @vent = quiet_vent()

@@ -27,12 +27,12 @@ pub check_in(phone: secret[PII] Phone) -> Availability
   uses @keys: Keys[hmac]
   fails CheckInError
 =
-  let key = attendee_key(phone)
+  const key = attendee_key(phone)
     if error fail Unavailable(reason: "keys")
-  let registration = @registrations.find(key)
+  const registration = @registrations.find(key)
     if error fail Unavailable(reason: "registrations")
     if none fail NotRegistered
-  let status = availability(registration.event)
+  const status = availability(registration.event)
   @audit.record(key, status)
     if error fail Unavailable(reason: "audit")
   status
@@ -49,15 +49,17 @@ handler audit_log() for Audit
 handler fake_keys() for Keys
   op hmac(key_name, data) = fake_hash(1)
 
-example "a registered attendee is checked in and audited"
-  given @registrations = one_registration(Registration(name: "Ana", event: Event(name: "Launch", remaining: 820)))
+test "a registered attendee is checked in and audited"
+  given @registrations = one_registration(Registration(name: "Ana",
+      event: Event(name: "Launch", remaining: 820)
+    ))
   given @audit = audit_log()
   given @keys = fake_keys()
   do check_in(parse_phone("12345678901"))
   expect result is Open
   expect performed @audit.record
 
-example "an unknown attendee fails and is not audited"
+test "an unknown attendee fails and is not audited"
   given @registrations = no_registrations()
   given @audit = audit_log()
   given @keys = fake_keys()

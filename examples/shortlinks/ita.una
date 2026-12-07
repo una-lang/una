@@ -1,0 +1,11 @@
+ita shortlinks_example
+  version 0.1.0
+  edition 0.5
+
+escapes
+  checked per module 1
+
+run
+  entry shortlinks.main
+  grants
+    console

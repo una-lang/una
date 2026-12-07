@@ -11,7 +11,7 @@ What it demonstrates:
 - contracts with [`requires`](../../docs/guide/language/functions/requires.md) and [`ensures`](../../docs/guide/language/functions/ensures.md);
 - `Option` and an exhaustive [`when`](../../docs/guide/language/control-flow/when.md);
 - a generic function that takes a function value;
-- seven [`example`](../../docs/guide/language/examples/example.md) blocks.
+- seven [`test`](../../docs/guide/language/examples/test.md) blocks.
 
 ## Run it
 
@@ -22,7 +22,7 @@ una check .   # copy examples/pantry
 una test .
 una run .
 una build .
-./target/una/pantry-example
+./target/una/pantry_example
 ```
 
 `una run .` and the native executable print:
@@ -32,23 +32,23 @@ to buy: rice, oil
 grams in stock: 700
 ```
 
-The pantry holds no rice and no oil, so they are on the list. Rice (0 g) and flour (700 g) are the items measured in grams. `una test .` runs the seven examples of `src/pantry/stock.una`:
+The pantry holds no rice and no oil, so they are on the list. Rice (0 g) and flour (700 g) are the items measured in grams. `una test .` runs the seven tests of `src/pantry/stock.una`:
 
 ```text una="test ."
-example pantry.stock "restocking adds to the amount" ... ok
-example pantry.stock "using up takes from the amount" ... ok
-example pantry.stock "the shopping list names what ran out" ... ok
-example pantry.stock "totals count one measure only" ... ok
-example pantry.stock "an item the pantry does not have amounts to zero" ... ok
-example pantry.stock "a bin counts the entries that match" ... ok
-example pantry.stock "the average of three counts is rounded down" ... ok
+test pantry.stock "restocking adds to the amount" ... ok
+test pantry.stock "using up takes from the amount" ... ok
+test pantry.stock "the shopping list names what ran out" ... ok
+test pantry.stock "totals count one measure only" ... ok
+test pantry.stock "an item the pantry does not have amounts to zero" ... ok
+test pantry.stock "a bin counts the entries that match" ... ok
+test pantry.stock "the average of three counts is rounded down" ... ok
 
-7 examples: 7 passed, 0 failed
+7 tests: 7 passed, 0 failed
 ```
 
 ## How it works
 
-The package has two modules. `pantry.stock` holds the types and the functions, with their examples. `pantry.main` builds this morning's stock and prints the report. It may only print.
+The package has two modules. `pantry.stock` holds the types and the functions, with their tests. `pantry.main` builds this morning's stock and prints the report. It may only print.
 
 ### The types
 
@@ -96,7 +96,7 @@ pub use_up(item: Item, used: Nat) -> Item
 pub average(counts: NonEmpty[Int]) -> Int = counts.sum() / counts.len
 ```
 
-Every division carries an obligation: the divisor is not zero. The parameter type says the list has at least one entry, so the solver proves it here. The caller pays instead: the example `average([2, 4, 10])` must show that its list is not empty, and the solver proves that too.
+Every division carries an obligation: the divisor is not zero. The parameter type says the list has at least one entry, so the solver proves it here. The caller pays instead: the test `average([2, 4, 10])` must show that its list is not empty, and the solver proves that too.
 
 ### Absence and generics
 
@@ -119,7 +119,7 @@ pub amount_of(items: List[Item], name: Text) -> Nat
 - each `ensures` above, for every input;
 - every `Nat` stays at or above zero, including `item.amount - used`, which `use_up`'s `requires` makes safe;
 - `average` never divides by zero;
-- every call meets its callee's `requires`, such as the call to `use_up` in its example, `4 <= Item(name: "eggs", amount: 6, measure: Pieces).amount`.
+- every call meets its callee's `requires`, such as the call to `use_up` in its test, `4 <= Item(name: "eggs", amount: 6, measure: Pieces).amount`.
 
 The type checker adds the rest without the solver: every `when` on a choice covers all its variants, and every value has the type its place requires.
 
@@ -139,7 +139,7 @@ Delete the `requires used <= item.amount` line of `use_up`. `una check .` report
     │
     │ Help 1: repair 1: add a guard (`if` or a `when` arm) that handles the values where `(item.amount - used) >= 0` does not hold
     │
-    │ Help 2: repair 2 (escape: checked; a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against [escape_budget] and is listed in the build report): check the value with `checked(value, (item.amount - used) >= 0) else fail <Variant>`
+    │ Help 2: repair 2 (escape: checked; a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against `checked per module` in the `escapes` section of ita.una and is listed in the build report): check the value with `checked(value, (item.amount - used) >= 0) else fail <Variant>`
 ...
 ```
 
@@ -151,9 +151,9 @@ Change the parameter of `average` to `counts: List[Int]`. The solver finds the e
 
 ```text una="check ." after="mistakes/2"
 [U5001] Error: division obligation `counts.len != 0` is refuted
-    ╭─[ src/pantry/stock.una:67:41 ]
+    ╭─[ src/pantry/stock.una:71:41 ]
     │
- 67 │ pub average(counts: List[Int]) -> Int = counts.sum() / counts.len
+ 71 │ pub average(counts: List[Int]) -> Int = counts.sum() / counts.len
     │                                         ────────────┬────────────
     │                                                     ╰────────────── division obligation `counts.len != 0` is refuted
     │
@@ -175,9 +175,9 @@ Delete the `is None -> 0` arm of `amount_of`:
 
 ```text una="check ." after="mistakes/3"
 [U2007] Error: `when` does not match variant `None` of `Option`
-    ╭─[ src/pantry/stock.una:56:3 ]
+    ╭─[ src/pantry/stock.una:60:3 ]
     │
- 56 │   when find(items, name)
+ 60 │   when find(items, name)
     │   ──┬─
     │     ╰─── `when` does not match variant `None` of `Option`
     │
@@ -190,15 +190,15 @@ Delete the `is None -> 0` arm of `amount_of`:
 ## Extend it
 
 1. **Name the units.** Add `pub unit_name(measure: Measure) -> Text`, a `when` with one arm per measure (`"g"`, `"pcs"`, `"ml"`). Then add a variant, `Kilograms`, to `Measure`. `una check .` reports a U2007 at your `when`: the checker finds every match that the new case affects.
-2. **Warn before it runs out.** Add `pub running_low(items: List[Item], below: Nat) -> List[Item]` with `ensures result.len <= items.len`, and an example where eggs at 2 are below 3 and flour at 700 is not. *Hint:* `missing` has the same shape.
-3. **Use edition `0.2`.** Set `edition = "0.2"` in `una.toml`. The package still checks. Then replace the `fold` in `main` that joins the names with `join(needed, separator: ", ")`, a prelude function of edition `0.2`. The output does not change.
+2. **Warn before it runs out.** Add `pub running_low(items: List[Item], below: Nat) -> List[Item]` with `ensures result.len <= items.len`, and a test where eggs at 2 are below 3 and flour at 700 is not. *Hint:* `missing` has the same shape.
+3. **Use `join`.** Replace the `fold` in `main` that joins the names with `join(needed, separator: ", ")`, a prelude function. The output does not change.
 
 ## Learn more
 
-- Construct pages: [`kind`](../../docs/guide/language/types/kind.md), [`where`](../../docs/guide/language/types/where.md), [`requires`](../../docs/guide/language/functions/requires.md), [`ensures`](../../docs/guide/language/functions/ensures.md), [`when`](../../docs/guide/language/control-flow/when.md), [`example`](../../docs/guide/language/examples/example.md).
+- Construct pages: [`kind`](../../docs/guide/language/types/kind.md), [`where`](../../docs/guide/language/types/where.md), [`requires`](../../docs/guide/language/functions/requires.md), [`ensures`](../../docs/guide/language/functions/ensures.md), [`when`](../../docs/guide/language/control-flow/when.md), [`test`](../../docs/guide/language/examples/test.md).
 - Learn, the tutorial on the Una website: "Kinds" (`/learn/kinds/`); "Collections" (`/learn/collections/`); "Contracts and the verifier" (`/learn/contracts/`).
 - Specification: [kinds (spec/03 §2)](../../docs/spec/03-types.md), [refinements (spec/03 §3)](../../docs/spec/03-types.md), [clauses (spec/04 §2)](../../docs/spec/04-functions-and-contracts.md), [obligation generation (spec/12 §3)](../../docs/spec/12-verification.md), [the prelude (spec/14 §1)](../../docs/spec/14-standard-library.md).
 
 ## Edition
 
-Edition `0.1` ([edition](../../docs/guide/configure/package/edition.md)). It also checks unchanged under edition `0.2`, as the third exercise shows.
+Edition `0.5`, a preview, named in `ita.una` and pinned by `ita.lock` ([edition](../../docs/guide/configure/package/edition.md)). It moved from edition `0.1` with `una migrate` (to `0.4`, `ita.una` and `ita.lock`), the edition line of `0.5`, and `una fix` in edition `0.5` (`example` to `test`, `let` to `const`, and the canonical form).

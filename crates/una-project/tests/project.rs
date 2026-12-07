@@ -55,9 +55,11 @@ fn the_specification_example_and_the_examples_are_valid() {
         .map(|c| c.value.as_str())
         .collect();
     assert_eq!(categories, ["PII", "Location"]);
-    for example in ["examples/events/una.toml", "examples/hello/una.toml"] {
+    // The examples' manifests are `ita.una` from edition 0.4 (ADR 0122; ADR 0140 rule 19).
+    for example in ["examples/events/ita.una", "examples/hello/ita.una"] {
         let text = std::fs::read_to_string(repository().join(example)).unwrap();
-        assert_eq!(parse_manifest(&text).1, vec![], "{example}");
+        let (_, errors) = una_project::ita::parse_ita_manifest(&text);
+        assert!(errors.is_empty(), "{example}: {errors:?}");
     }
 }
 

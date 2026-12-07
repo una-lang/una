@@ -276,7 +276,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-12ae5ba796ef refinement greenhouse.climate.example "above 35 degrees the vent opens fully" 36 in -40..80
+; ob-ce953e30a574 refinement greenhouse.climate.test "above 35 degrees the vent opens fully" 36 in -40..80
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -287,7 +287,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-40d92a0f1027 refinement greenhouse.climate.example "a cold greenhouse stays closed" 12 in -40..80
+; ob-a15fd65807da refinement greenhouse.climate.test "a cold greenhouse stays closed" 12 in -40..80
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -298,7 +298,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-0c86386b4464 refinement greenhouse.climate.example "the vent follows the warmer side" 18 in -40..80
+; ob-63a072be0dee refinement greenhouse.climate.test "the vent follows the warmer side" 18 in -40..80
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)
@@ -309,7 +309,7 @@ expression: first
 (get-info :reason-unknown)
 (exit)
 
-; ob-180f9e706d18 refinement greenhouse.climate.example "the vent follows the warmer side" 30 in -40..80
+; ob-2cd52fbd86ba refinement greenhouse.climate.test "the vent follows the warmer side" 30 in -40..80
 (set-option :produce-models true)
 (set-option :smt.random_seed 0)
 (set-option :rlimit 5000000)

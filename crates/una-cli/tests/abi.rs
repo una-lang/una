@@ -80,7 +80,7 @@ fn the_report_of_the_events_example() {
     assert_eq!(report["schema"], "una.report/2");
     assert_eq!(
         report["package"],
-        json!({"name": "events-example", "version": "0.1.0", "profile": "app"})
+        json!({"name": "events_example", "version": "0.1.0", "profile": "app"})
     );
     assert_eq!(
         report["obligations"],
@@ -96,7 +96,7 @@ fn the_report_of_the_events_example() {
             "policy": "events.keys.attendee_key",
             "purpose": "attendee lookup and audit correlation",
             "owner": "privacy",
-            "site": {"file": "src/events/checkin.una", "start": {"line": 30, "col": 13}}
+            "site": {"file": "src/events/checkin.una", "start": {"line": 30, "col": 15}}
         })
     );
     assert_eq!(
@@ -131,7 +131,11 @@ fn the_report_of_the_events_example() {
     assert_eq!(keys.len(), 20);
     assert_eq!(
         report["edition"],
-        json!({"name": "0.1", "preview": false, "preview_constructs": []})
+        json!({"name": "0.5", "preview": true, "preview_constructs": [
+            {"construct": "ita.lock", "record": "ADR 0122", "sites": 1, "unsettled": []},
+            {"construct": "ita.una", "record": "ADR 0122", "sites": 1, "unsettled": []},
+            {"construct": "const and var", "record": "ADR 0137", "sites": 6, "unsettled": []}
+        ]})
     );
     assert_eq!(report["warnings"], json!([]));
     assert_eq!(report["tcb"]["serve_grants"], json!([]));
@@ -184,10 +188,12 @@ fn the_report_of_the_events_example() {
         stdout(&output)
     );
     // ADR 0109 rule 7: the profile follows the package's name, `app` by default; ADR 0121
-    // rule 8: the edition follows, without `(preview)` for a stable one.
+    // rule 8: the edition follows, with `(preview)` for a preview one, as `examples/events`'s
+    // edition 0.5 is (ADR 0140 rule 19), and the preview constructs it uses.
     assert!(
-        stdout(&output)
-            .starts_with("package events-example 0.1.0\nprofile: app\nedition: 0.1\nlock: "),
+        stdout(&output).starts_with(
+            "package events_example 0.1.0\nprofile: app\nedition: 0.5 (preview): ita.lock (ADR 0122, 1 site), ita.una (ADR 0122, 1 site), const and var (ADR 0137, 6 sites)\nlock: "
+        ),
         "{}",
         stdout(&output)
     );
@@ -717,8 +723,9 @@ fn every_command_prints_one_json_document_with_its_schema() {
         ),
         (
             Path::new("."),
+            // `examples/events` is of edition 0.5, whose `test` blocks report `una.test/2`.
             vec!["--json", "test", "examples/events"],
-            "una.test/1",
+            "una.test/2",
         ),
         (
             Path::new("."),

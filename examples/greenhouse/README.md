@@ -2,7 +2,7 @@
 
 A greenhouse vent controller: it reads a thermometer and opens a roof vent to match, and it traces its main rule to a regulation.
 
-This is the first example with capabilities of its own. The sensor and the vent are declared in Una, so the same control code runs against real hardware in a deployment and against fakes in its examples. It also shows how a rule written by people, here a ventilation regulation, becomes a `requirement` that a function names and that the solver proves.
+This is the first example with capabilities of its own. The sensor and the vent are declared in Una, so the same control code runs against real hardware in a deployment and against fakes in its tests. It also shows how a rule written by people, here a ventilation regulation, becomes a `requirement` that a function names and that the solver proves.
 
 What it demonstrates:
 
@@ -22,7 +22,7 @@ una test .
 una report .
 una run .
 una build .
-./target/una/greenhouse-example
+./target/una/greenhouse_example
 ```
 
 `una run .` and the native executable print:
@@ -32,19 +32,19 @@ vent at 66%
 the warmer side asks for 66% open
 ```
 
-`main` reads two fixed sensors, 24 and 31 degrees. The warmer side is 31 degrees, which is 11 degrees above 20, so the vent opens 11 × 6 = 66 percent. The first line comes from the vent handler, the second from `main`. `una test .` runs the three examples of `greenhouse.climate`:
+`main` reads two fixed sensors, 24 and 31 degrees. The warmer side is 31 degrees, which is 11 degrees above 20, so the vent opens 11 × 6 = 66 percent. The first line comes from the vent handler, the second from `main`. `una test .` runs the three tests of `greenhouse.climate`:
 
 ```text una="test ."
-example greenhouse.climate "above 35 degrees the vent opens fully" ... ok
-example greenhouse.climate "a cold greenhouse stays closed" ... ok
-example greenhouse.climate "the vent follows the warmer side" ... ok
+test greenhouse.climate "above 35 degrees the vent opens fully" ... ok
+test greenhouse.climate "a cold greenhouse stays closed" ... ok
+test greenhouse.climate "the vent follows the warmer side" ... ok
 
-3 examples: 3 passed, 0 failed
+3 tests: 3 passed, 0 failed
 ```
 
 ## How it works
 
-The package has two modules. `greenhouse.climate` holds the rule, the capabilities, the control functions, the handlers and the examples. `greenhouse.main` wires real values to them.
+The package has two modules. `greenhouse.climate` holds the rule, the capabilities, the control functions, the handlers and the tests. `greenhouse.main` wires real values to them.
 
 ### The requirement
 
@@ -110,8 +110,8 @@ pub warmest() -> Celsius
   uses @north: Sensor[read]
   uses @south: Sensor[read]
 =
-  let north = reading() with @sensor = @north
-  let south = reading() with @sensor = @south
+  const north = reading() with @sensor = @north
+  const south = reading() with @sensor = @south
   max(north, b: south)
 ```
 
@@ -119,10 +119,10 @@ pub warmest() -> Celsius
 
 ### Handlers: fakes and devices
 
-`fixed_sensor` always reads the degrees it was given. Its parameter is a `Celsius`, which is how the solver proves that it keeps `read`'s promise. `printed_vent` prints each setting, so it declares `uses @console: Console[print]` itself. `quiet_vent` does nothing, for the examples. The examples install handlers with `given`, and `main` installs them with `with`:
+`fixed_sensor` always reads the degrees it was given. Its parameter is a `Celsius`, which is how the solver proves that it keeps `read`'s promise. `printed_vent` prints each setting, so it declares `uses @console: Console[print]` itself. `quiet_vent` does nothing, for the tests. The tests install handlers with `given`, and `main` installs them with `with`:
 
 ```text file="src/greenhouse/main.una"
-  let wanted = regulate_warmest() with @north = fixed_sensor(degrees: 24), @south = fixed_sensor(degrees: 31), @vent = printed_vent()
+  const wanted = regulate_warmest() with @north = fixed_sensor(degrees: 24), @south = fixed_sensor(degrees: 31), @vent = printed_vent()
 ```
 
 ## What `una check` proves
@@ -171,7 +171,7 @@ Change the middle arm to `(temperature - 20) * 7`. At 35 degrees that is 105, wh
     │
     │ Help 1: repair 1: add a guard (`if` or a `when` arm) that handles the values where `result in 0..100` does not hold
     │
-    │ Help 2: repair 2 (escape: checked; a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against [escape_budget] and is listed in the build report): check the value with `checked(value, result in 0..100) else fail <Variant>`
+    │ Help 2: repair 2 (escape: checked; a runtime test replaces the static proof: the program fails at run time where the proof would have rejected it; it counts against `checked per module` in the `escapes` section of ita.una and is listed in the build report): check the value with `checked(value, result in 0..100) else fail <Variant>`
     │
     │ Note 1: obligation ob-1c29f81ef245 (refinement) is refuted: result in 0..100
     │
@@ -238,15 +238,15 @@ A fake is checked like any other code. A test that passes against a fake therefo
 ## Extend it
 
 1. **A second rule.** Add a requirement `GREENHOUSE_2`, "Below 25 degrees a vent opens at most halfway", with `source human`, `owner growers` and `status active`. Add `ensures temperature < 25 implies result <= 50` to `opening`, and name both requirements: `derived from GREENHOUSE_1, GREENHOUSE_2`. `una check .` proves it, and `una trace GREENHOUSE_2` lists `opening`. Then tighten the bound to `result <= 20` and read the counterexample: 24 degrees opens 24 percent.
-2. **A third sensor.** Add `@east` to `warmest` and `regulate_warmest`, and a third `fixed_sensor` in `main` and in the example. *Hint:* `max` takes two values, so call it twice.
-3. **Test one step.** Add an example for 28 degrees, `do opening(28)`, and work out the `expect` line from the formula before you run `una test .`.
+2. **A third sensor.** Add `@east` to `warmest` and `regulate_warmest`, and a third `fixed_sensor` in `main` and in the test. *Hint:* `max` takes two values, so call it twice.
+3. **Test one step.** Add a test for 28 degrees, `do opening(28)`, and work out the `expect` line from the formula before you run `una test .`.
 
 ## Learn more
 
-- Construct pages: [`requirement`](../../docs/guide/language/requirements/requirement.md), [`where` and ranges](../../docs/guide/language/types/where.md), [`capability`](../../docs/guide/language/capabilities/capability.md), [`handler`](../../docs/guide/language/capabilities/handler.md), [`uses`](../../docs/guide/language/capabilities/uses.md), [`with`](../../docs/guide/language/capabilities/with.md), [`ensures`](../../docs/guide/language/functions/ensures.md), [`when`](../../docs/guide/language/control-flow/when.md), [`example`](../../docs/guide/language/examples/example.md).
+- Construct pages: [`requirement`](../../docs/guide/language/requirements/requirement.md), [`where` and ranges](../../docs/guide/language/types/where.md), [`capability`](../../docs/guide/language/capabilities/capability.md), [`handler`](../../docs/guide/language/capabilities/handler.md), [`uses`](../../docs/guide/language/capabilities/uses.md), [`with`](../../docs/guide/language/capabilities/with.md), [`ensures`](../../docs/guide/language/functions/ensures.md), [`when`](../../docs/guide/language/control-flow/when.md), [`test`](../../docs/guide/language/examples/test.md).
 - Learn, the tutorial on the Una website: "Contracts and the verifier" (`/learn/contracts/`); "Capabilities" (`/learn/capabilities/`); "Testing" (`/learn/testing/`).
 - Specification: [capability declarations (spec/05 §2)](../../docs/spec/05-capabilities-and-effects.md), [passing capabilities (spec/05 §4)](../../docs/spec/05-capabilities-and-effects.md), [handlers (spec/05 §5)](../../docs/spec/05-capabilities-and-effects.md), [requirements (spec/08 §1)](../../docs/spec/08-requirements-and-examples.md), [examples (spec/08 §2)](../../docs/spec/08-requirements-and-examples.md), [the build report (spec/13 §6)](../../docs/spec/13-diagnostics-and-abi.md).
 
 ## Edition
 
-Edition `0.1` ([edition](../../docs/guide/configure/package/edition.md)).
+Edition `0.5`, a preview, named in `ita.una` and pinned by `ita.lock` ([edition](../../docs/guide/configure/package/edition.md)). It moved from edition `0.1` with `una migrate` (to `0.4`, `ita.una` and `ita.lock`), the edition line of `0.5`, and `una fix` in edition `0.5` (`example` to `test`, `let` to `const`, and the canonical form).

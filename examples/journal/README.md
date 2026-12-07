@@ -22,7 +22,7 @@ una test .
 una report .
 una run .
 una build .
-./target/una/journal-example
+./target/una/journal_example
 ```
 
 `una run .` and the native executable print:
@@ -31,14 +31,14 @@ una build .
 today's entry runs to about 2 hundred characters
 ```
 
-The entry, `entries/today.txt`, has a little over 200 characters, and the program shows only the whole hundreds. `una test .` runs the examples of `src/journal/entries.una`:
+The entry, `entries/today.txt`, has a little over 200 characters, and the program shows only the whole hundreds. `una test .` runs the tests of `src/journal/entries.una`:
 
 ```text una="test ."
-example journal.entries "an entry is kept" ... ok
-example journal.entries "a full diary reports it" ... ok
-example journal.entries "a short entry is a calm day" ... ok
+test journal.entries "an entry is kept" ... ok
+test journal.entries "a full diary reports it" ... ok
+test journal.entries "a short entry is a calm day" ... ok
 
-3 examples: 3 passed, 0 failed
+3 tests: 3 passed, 0 failed
 ```
 
 Set `JOURNAL_COPY` to copy the entry as well: with `JOURNAL_COPY=copy.txt`, the run also writes `entries/copy.txt`. The grant confines writes to `entries/`, so a path such as `../outside.txt` is refused, and the program ignores the refusal.
@@ -49,32 +49,35 @@ The package has three modules: `journal.entries`, the data and the diary; `journ
 
 ### The manifest
 
-```text file="una.toml"
-[labels]
-categories = ["Private"]
+```text file="ita.una"
+labels
+  Private
 
-[trusted]
-modules = ["journal.release"]
+trusted
+  journal.release
 
-[run]
-entry = "journal.main"
-grants = ["console", "env", "files:entries:read,write"]
+run
+  entry journal.main
+  grants
+    console
+    env
+    files "entries" read, write
 ```
 
-- `[labels]` declares the categories that the package's labels may name.
-- `[trusted]` lists the modules that may hold policies. A module is trusted only when the manifest lists it and its header says `trusted module`, so neither file alone can make it so.
-- `files:entries:read,write` grants reading and writing under `entries/` and nowhere else. Paths in the code are relative to that directory: `@files.read("today.txt")` reads `entries/today.txt`.
+- `labels` declares the categories that the package's labels may name.
+- `trusted` lists the modules that may hold policies. A module is trusted only when the manifest lists it and its header says `trusted module`, so neither file alone can make it so.
+- `files "entries" read, write` grants reading and writing under `entries/` and nowhere else. Paths in the code are relative to that directory: `@files.read("today.txt")` reads `entries/today.txt`.
 
 ### Labeled data
 
 ```text file="src/journal/entries.una"
-pub kind Entry
+pub kind Page
   day: Int
   body: confidential[Private] Text
 
 ...
 pub capability Diary
-  op keep(entry: Entry) -> Unit
+  op keep(entry: Page) -> Unit
     fails DiaryError
     accepts confidential[Private]
 ```
@@ -84,7 +87,7 @@ The body of an entry is `confidential`, in the category `Private`. A capability 
 Labels spread to everything computed from labeled data:
 
 ```text file="src/journal/entries.una"
-pub mood(entry: Entry) -> confidential[Private] Mood = if entry.body.len > 280 then Busy else Calm
+pub mood(entry: Page) -> confidential[Private] Mood = if entry.body.len > 280 then Busy else Calm
 ```
 
 `mood` returns only `Calm` or `Busy`, but which one depends on the body, so the answer is as private as the body. The checker would reject `Mood` without the label: a branch on private data raises the label of what it chooses.
@@ -110,9 +113,9 @@ A policy is the only way to lower a label. It names the types before and after, 
 ### The program, and a failure that would reveal
 
 ```text file="src/journal/main.una"
-  let text = @files.read("today.txt")
+  const text = @files.read("today.txt")
     if error use ""
-  let hundreds = length_band(text)
+  const hundreds = length_band(text)
   @console.print("today's entry runs to about {hundreds} hundred characters")
 ```
 
@@ -131,7 +134,7 @@ The guarantee is noninterference: two runs whose entries differ only in their pr
 ```text una="report ."
 ...
 information:
-  journal.release.length_band at src/journal/main.una:18:18, purpose "show how much was written without showing what", owner journal_owner
+  journal.release.length_band at src/journal/main.una:18:20, purpose "show how much was written without showing what", owner journal_owner
 ...
 ```
 
@@ -176,9 +179,9 @@ Change `if error use ""` after the read to `if error pass`:
 [U4002] Error: `if error pass` depends on `internal` data, so its failure would reveal it; return a labeled value instead of failing
     ╭─[ src/journal/main.una:17:5 ]
     │
- 16 │   let text = @files.read("today.txt")
-    │              ────────────┬───────────
-    │                          ╰───────────── the labeled condition
+ 16 │   const text = @files.read("today.txt")
+    │                ────────────┬───────────
+    │                            ╰───────────── the labeled condition
  17 │     if error pass
     │     ──────┬──────
     │           ╰──────── `if error pass` depends on `internal` data, so its failure would reveal it; return a labeled value instead of failing
@@ -200,11 +203,11 @@ Whether a function fails is observable, like a printed line. A failure is allowe
 
 ## Learn more
 
-- Construct pages: [labels](../../docs/guide/language/information-flow/labels.md), [`policy`](../../docs/guide/language/information-flow/policy.md), [`trusted module`](../../docs/guide/language/information-flow/trusted.md), [`capability`](../../docs/guide/language/capabilities/capability.md), [`handler`](../../docs/guide/language/capabilities/handler.md), [`fails`](../../docs/guide/language/errors/fails.md), [`if error`](../../docs/guide/language/errors/if-error.md), [`example`](../../docs/guide/language/examples/example.md).
+- Construct pages: [labels](../../docs/guide/language/information-flow/labels.md), [`policy`](../../docs/guide/language/information-flow/policy.md), [`trusted module`](../../docs/guide/language/information-flow/trusted.md), [`capability`](../../docs/guide/language/capabilities/capability.md), [`handler`](../../docs/guide/language/capabilities/handler.md), [`fails`](../../docs/guide/language/errors/fails.md), [`if error`](../../docs/guide/language/errors/if-error.md), [`test`](../../docs/guide/language/examples/test.md).
 - Configuration: [`categories`](../../docs/guide/configure/labels/categories.md), [trusted `modules`](../../docs/guide/configure/trusted/modules.md), [`grants`](../../docs/guide/configure/run/grants.md).
 - Learn, the tutorial on the Una website: "Information flow" (`/learn/information-flow/`).
 - Specification: [the guarantee (spec/07 §1)](../../docs/spec/07-information-flow.md), [labels (spec/07 §2)](../../docs/spec/07-information-flow.md), [typing rules (spec/07 §3)](../../docs/spec/07-information-flow.md), [sinks (spec/07 §4)](../../docs/spec/07-information-flow.md), [policies (spec/07 §5)](../../docs/spec/07-information-flow.md), [trusted modules (spec/07 §6)](../../docs/spec/07-information-flow.md), [host capabilities (spec/14 §3)](../../docs/spec/14-standard-library.md).
 
 ## Edition
 
-Edition `0.1` ([edition](../../docs/guide/configure/package/edition.md)). The record `Entry` would need another name in edition `0.2`, where `Entry` is the built-in type of map entries.
+Edition `0.5`, a preview, named in `ita.una` and pinned by `ita.lock` ([edition](../../docs/guide/configure/package/edition.md)). It moved from edition `0.1` with `una migrate` (to `0.4`, `ita.una` and `ita.lock`), the edition line of `0.5`, and `una fix` in edition `0.5` (`example` to `test`, `let` to `const`). Its record was named `Entry` in edition `0.1`; from edition `0.2`, `Entry` is the built-in type of map entries, so the record is `Page`.

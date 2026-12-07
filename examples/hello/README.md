@@ -2,11 +2,11 @@
 
 The smallest Una package: one function that prints one line.
 
-Start here. The program is trivial, but every package has the same three files that this one has, and the line it prints already goes through a capability. In Una, a function acts on the outside world only through capabilities, a public function names them in its header, and `una run` hands a program only the host capabilities that its `una.toml` grants. This example shows that rule at its smallest size.
+Start here. The program is trivial, but every package has the same three files that this one has, and the line it prints already goes through a capability. In Una, a function acts on the outside world only through capabilities, a public function names them in its header, and `una run` hands a program only the host capabilities that its `ita.una` grants. This example shows that rule at its smallest size.
 
 What it demonstrates:
 
-- the three files of a package: `una.toml`, `verification.lock` and a module under `src/`;
+- the three files of a package: `ita.una`, `ita.lock` and a module under `src/`;
 - an entry point and a grant ([`entry`](../../docs/guide/configure/run/entry.md), [`grants`](../../docs/guide/configure/run/grants.md));
 - a function header that declares its authority with [`uses`](../../docs/guide/language/capabilities/uses.md), and a [host capability](../../docs/guide/language/capabilities/host.md), `Console`.
 
@@ -28,24 +28,24 @@ una build .
 Hello, Una
 ```
 
-`una check .` prints nothing and exits with status 0: the package has no errors. `una test .` finds no `example` blocks, so it reports `0 examples: 0 passed, 0 failed`. `una build .` compiles the package to a native executable and prints `built target/una/hello`.
+`una check .` prints nothing and exits with status 0: the package has no errors. `una test .` finds no `test` blocks, so it reports `0 tests: 0 passed, 0 failed`. `una build .` compiles the package to a native executable and prints `built target/una/hello`.
 
 ## How it works
 
-### The manifest: `una.toml`
+### The manifest: `ita.una`
 
-```text file="una.toml"
-[package]
-name = "hello"
-version = "0.1.0"
-edition = "0.1"
+```text file="ita.una"
+ita hello
+  version 0.1.0
+  edition 0.5
 
-[run]
-entry = "hello"
-grants = ["console"]
+run
+  entry hello
+  grants
+    console
 ```
 
-`[package]` names the package and picks the [edition](../../docs/guide/configure/package/edition.md) of the language it is written in. `[run]` tells `una run` and `una build` where the program starts: `main` in the module `hello`. `grants` lists the host capabilities that the program receives when it runs. Here it gets the console and nothing else: no files, no clock, no network, no environment.
+The first part names the package and picks the [edition](../../docs/guide/configure/package/edition.md) of the language it is written in. The `run` section tells `una run` and `una build` where the program starts: `main` in the module `hello`. `grants` lists the host capabilities that the program receives when it runs. Here it gets the console and nothing else: no files, no clock, no network, no environment.
 
 ### The module: `src/hello.una`
 
@@ -66,9 +66,9 @@ Read the header from top to bottom:
 
 The body calls `@console.print`. Because the operation is named in the header, a reviewer knows what `main` may do without reading the body. A caller of `main` would need to hold the same authority.
 
-### The lock: `verification.lock`
+### The lock: `ita.lock`
 
-`verification.lock` pins the solver that proves the package's contracts: its name, version, logic, step budget and random seed. The same lock gives the same proofs on every machine. This package has no contract to prove, but every package carries the file ([`verification.lock`](../../docs/guide/configure/verification-lock.md)).
+`ita.lock` pins the solver that proves the package's contracts: its name, version, logic, step budget and random seed. The same lock gives the same proofs on every machine. This package has no contract to prove, but every package carries the file; `una ita lock` writes it ([`ita.lock`](../../docs/guide/configure/ita/lock.md)).
 
 ## What `una check` proves
 
@@ -117,42 +117,42 @@ pub main() -> Unit
   uses @console: Console[print]
   uses @clock: Clock[now]
 =
-  let now = @clock.now()
+  const now = @clock.now()
   @console.print("Hello, Una, at {now}")
 ```
 
 `una check .` reports the missing grant:
 
 ```text una="check ." after="mistakes/2"
-[U3012] Error: `main` uses `now` of `Clock`, which `[run] grants` does not grant
+[U3012] Error: `main` uses `now` of `Clock`, which `run grants` does not grant
    ╭─[ src/hello.una:5:3 ]
    │
  5 │   uses @clock: Clock[now]
    │   ───────────┬───────────
-   │              ╰───────────── `main` uses `now` of `Clock`, which `[run] grants` does not grant
+   │              ╰───────────── `main` uses `now` of `Clock`, which `run grants` does not grant
    │
-   │ Help: repair 1 (widens grant: the program then gets this host authority when it runs): grant `now` of `Clock` in `[run] grants` of `una.toml`, or with `--grant`
+   │ Help: repair 1 (widens grant: the program then gets this host authority when it runs): grant `now` of `Clock` in `run grants` of `ita.una`, or with `--grant`
    │
    │ Note: run `una explain U3012` for an explanation
 ───╯
 ```
 
-There is no ambient authority. A host capability that is not granted is not there, and `una run .` refuses to start the program with the same code. Add `"clock"` to `grants`, or pass `--grant clock` to `una run`.
+There is no ambient authority. A host capability that is not granted is not there, and `una run .` refuses to start the program with the same code. Add `clock` under `grants` in `ita.una`, or pass `--grant clock` to `una run`.
 
 ## Extend it
 
-1. **Greet by name.** Move the text into a pure function, `pub greeting(name: Text) -> Text = "Hello, {name}"`, call it from `main`, and add an `example` block below it: `do greeting("Ada")` and `expect result == "Hello, Ada"`. `una test .` now reports `1 example: 1 passed, 0 failed`. A pure function needs no `uses`, and its examples need no fakes.
-2. **Print the time.** Declare `uses @clock: Clock[now]` on `main`, print the value of `@clock.now()` (milliseconds since the Unix epoch), and grant `"clock"` in `una.toml`. Then remove the grant again and read the U3012 above.
+1. **Greet by name.** Move the text into a pure function, `pub greeting(name: Text) -> Text = "Hello, {name}"`, call it from `main`, and add a `test` block below it: `do greeting("Ada")` and `expect result == "Hello, Ada"`. `una test .` now reports `1 test: 1 passed, 0 failed`. A pure function needs no `uses`, and its tests need no fakes.
+2. **Print the time.** Declare `uses @clock: Clock[now]` on `main`, print the value of `@clock.now()` (milliseconds since the Unix epoch), and grant `clock` in `ita.una`. Then remove the grant again and read the U3012 above.
 3. **Read the report.** Run `una report .` and find the `authority` part and the host capabilities in the trusted base. Each new `uses` that you add shows up there.
 
 ## Learn more
 
-- Construct pages: [`uses`](../../docs/guide/language/capabilities/uses.md), [host capabilities](../../docs/guide/language/capabilities/host.md), [capabilities](../../docs/guide/language/capabilities/capability.md), [`example`](../../docs/guide/language/examples/example.md).
-- Configuration: [`entry`](../../docs/guide/configure/run/entry.md), [`grants`](../../docs/guide/configure/run/grants.md), [`edition`](../../docs/guide/configure/package/edition.md), [`verification.lock`](../../docs/guide/configure/verification-lock.md).
+- Construct pages: [`uses`](../../docs/guide/language/capabilities/uses.md), [host capabilities](../../docs/guide/language/capabilities/host.md), [capabilities](../../docs/guide/language/capabilities/capability.md), [`test`](../../docs/guide/language/examples/test.md).
+- Configuration: [`entry`](../../docs/guide/configure/run/entry.md), [`grants`](../../docs/guide/configure/run/grants.md), [`edition`](../../docs/guide/configure/package/edition.md), [`ita.una`](../../docs/guide/configure/ita/manifest.md), [`ita.lock`](../../docs/guide/configure/ita/lock.md).
 - Tutorial: [Getting started](../../docs/guide/getting-started.md).
 - Learn, the tutorial on the Una website: "Hello, Una" (`/learn/hello/`); "Capabilities" (`/learn/capabilities/`).
 - Specification: [capabilities and effects (spec/05 §3)](../../docs/spec/05-capabilities-and-effects.md), [host capabilities (spec/05 §7)](../../docs/spec/05-capabilities-and-effects.md), [the entry point (spec/04 §8)](../../docs/spec/04-functions-and-contracts.md), [the command line (spec/13 §5)](../../docs/spec/13-diagnostics-and-abi.md).
 
 ## Edition
 
-Edition `0.1`. The program uses nothing that edition `0.2` added, so it reads the same in every edition ([edition](../../docs/guide/configure/package/edition.md)).
+Edition `0.5`, a preview, named in `ita.una` and pinned by `ita.lock` ([edition](../../docs/guide/configure/package/edition.md)). It moved from edition `0.1` with `una migrate` (to `0.4`, `ita.una` and `ita.lock`) and the edition line of `0.5`; its module did not change, since it uses nothing that a later edition changed.

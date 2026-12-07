@@ -933,7 +933,7 @@ fn a_limited_grant_flag_needs_edition_0_4() {
     )
     .unwrap();
     std::fs::copy(
-        root().join("examples/hello/verification.lock"),
+        root().join("verification.lock"),
         dir.join("verification.lock"),
     )
     .unwrap();

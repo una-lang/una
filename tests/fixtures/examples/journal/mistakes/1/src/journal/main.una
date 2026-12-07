@@ -13,11 +13,11 @@ pub main() -> Unit
   -- The copy below writes where `JOURNAL_COPY` says, which is `internal`, so whether a file
   -- exists is `internal` too, in this run and later ones: the read's failure is not passed
   -- on, and a missing entry counts as empty.
-  let text = @files.read("today.txt")
+  const text = @files.read("today.txt")
     if error use ""
-  let hundreds = length_band(text)
+  const hundreds = length_band(text)
   @console.print("today: {text}")
-  let copy_to = @env.get("JOURNAL_COPY")
+  const copy_to = @env.get("JOURNAL_COPY")
     if none use ""
   if copy_to == ""
     unit

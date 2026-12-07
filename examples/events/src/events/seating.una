@@ -31,14 +31,14 @@ pub availability(e: Event) -> Availability
 --- Clamps a raw seat count into the seat range.
 pub clamp_seats(raw: Int) -> Seats = if raw < 0 then 0 else if raw > 5000 then 5000 else raw
 
-example "an event without seats is sold out"
+test "an event without seats is sold out"
   do availability(Event(name: "Launch", remaining: 0))
   expect result is SoldOut
 
-example "an event with many seats is open"
+test "an event with many seats is open"
   do availability(Event(name: "Workshop", remaining: 820))
   expect result is Open
 
-example "raw seat counts are clamped"
+test "raw seat counts are clamped"
   do clamp_seats(9000)
   expect result == 5000

@@ -963,7 +963,7 @@ fn package(name: &str, manifest_extra: &str, files: &[(&str, &str)]) -> PathBuf 
     )
     .unwrap();
     std::fs::copy(
-        root().join("examples/hello/verification.lock"),
+        root().join("verification.lock"),
         dir.join("verification.lock"),
     )
     .unwrap();

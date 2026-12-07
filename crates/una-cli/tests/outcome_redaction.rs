@@ -61,7 +61,7 @@ fn package(name: &str, manifest: &Manifest<'_>, program: &str) -> PathBuf {
             )
             .unwrap();
             std::fs::copy(
-                root().join("examples/hello/verification.lock"),
+                root().join("verification.lock"),
                 dir.join("verification.lock"),
             )
             .unwrap();

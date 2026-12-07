@@ -194,8 +194,8 @@ step "una and its tests, linked by the system linker" \
 # active, or this gate would check nothing.
 canary=$root/target/sanitize/canary
 mkdir -p "$canary/src"
-cp examples/hello/verification.lock "$canary/"
-printf '[package]\nname = "canary"\nversion = "0.1.0"\nedition = "0.1"\n\n[run]\nentry = "canary"\ngrants = ["console"]\n' \
+cp verification.lock "$canary/"
+printf '[package]\nname = "canary"\nversion = "0.1.0"\nedition = "0.3"\n\n[run]\nentry = "canary"\ngrants = ["console"]\n' \
     > "$canary/una.toml"
 printf 'module canary\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print("sanitized")\n' \
     > "$canary/src/canary.una"

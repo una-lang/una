@@ -97,14 +97,14 @@ fn test_runs_the_examples_of_the_reference_example() {
     assert_eq!(stderr(&output), "");
     assert_eq!(
         stdout(&output),
-        "example events.checkin \"a registered attendee is checked in and audited\" ... ok\n\
-         example events.checkin \"an unknown attendee fails and is not audited\" ... ok\n\
-         example events.seating \"an event without seats is sold out\" ... ok\n\
-         example events.seating \"an event with many seats is open\" ... ok\n\
-         example events.seating \"raw seat counts are clamped\" ... ok\n\
-         example events.types \"malformed input is rejected\" ... ok\n\
+        "test events.checkin \"a registered attendee is checked in and audited\" ... ok\n\
+         test events.checkin \"an unknown attendee fails and is not audited\" ... ok\n\
+         test events.seating \"an event without seats is sold out\" ... ok\n\
+         test events.seating \"an event with many seats is open\" ... ok\n\
+         test events.seating \"raw seat counts are clamped\" ... ok\n\
+         test events.types \"malformed input is rejected\" ... ok\n\
          \n\
-         6 examples: 6 passed, 0 failed\n"
+         6 tests: 6 passed, 0 failed\n"
     );
 }
 
@@ -154,7 +154,8 @@ fn json_documents_carry_the_tier() {
     assert_eq!(output.stdout, again.stdout);
     insta::assert_snapshot!("test_events_json", stdout(&output));
     let document = json(&output);
-    assert_eq!(document["schema"], "una.test/1");
+    // `examples/events` is of edition 0.5, whose `test` blocks report `una.test/2`.
+    assert_eq!(document["schema"], "una.test/2");
     assert_eq!(document["tier"], 1);
     assert_eq!(document["passed"], 6);
     assert_eq!(document["failed"], 0);
