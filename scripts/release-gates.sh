@@ -48,8 +48,9 @@
 #                and its scaling tests, which do nothing in a debug build (ADR 0133 rule 10):
 #                `cargo test --release --locked -p una-crypto --test perf -- --test-threads=1
 #                --nocapture`; the three always run, and one that fails fails the gate; it runs
-#                right after `native`, with no Docker gate running, so the machine is as quiet
-#                as the run gets
+#                right after `native`, with no Docker gate running, and, as every class Q gate,
+#                only once the machine is quiet (QUIET_GATES, below, #2780): the end of `native`
+#                is no proof of that (on 2026-12-06 the 1-minute load was 6 to 9 there)
 #   owner-replay scripts/owner-replay-gate.sh (#1997, ADR 0122 Amendment 14): the replay of an
 #                owner's chain (spec/30 §14 rule 5) against the oracle of its contract and
 #                against the literal reference of the amendment, at every question, on every
@@ -105,9 +106,15 @@
 # can be), and the volume of OUT has at least UNA_GATES_MIN_FREE_GB (default 45, above the peak of a whole run) GB free. A false
 # one stops the run with exit code 4, "could not run", which names the cause and its fix and is
 # never a FAIL row. The locale is set, not checked: every gate runs under LC_ALL=C (#2177).
+# The quiet machine (#2780): before the command of each class Q gate (QUIET_GATES, below), the run
+# waits for two consecutive quiet readings 2 minutes apart, for at most UNA_GATES_QUIET_MINUTES
+# (default 60, from 5 to 720; any other value is a usage error) and, when UNA_GATES_QUIET_DEADLINE
+# is set (seconds since the epoch; any other value is a usage error), never past it; a gate whose
+# wait ends without them could not run: no row, so the verdict is INCOMPLETE.
 # Exit code: the record's verdict (#1933): 0 for PASS (every gate), 1 for FAIL (a gate failed, or
 # the archives are not exactly one per shipped target), 3 for INCOMPLETE (a required gate did not
-# run), 4 for could not run (the preflight, before any gate, #2685);
+# run, or a named class Q gate could not run for want of a quiet machine, #2780), 4 for could not
+# run (the preflight, before any gate, #2685);
 # 129 or 143 after a HUP or TERM once the gate in progress has ended, 2 for a usage error,
 # a gate in neither or both of the solver lists (SOLVER_GATES, #1996), a list of shipped targets that cannot be read, a refused Docker
 # context, an OUT that another run holds, or a release tag of an earlier run that cannot be
@@ -153,7 +160,8 @@ ulimit -c 0
 #   4. The gates that run the product (#2254), after build: hunt (after formal, whose pinned Lean
 #      it uses), determinism, native.
 #   5. The long gates, those with the historically flaky subsets first: timing-channels (the
-#      cryptography's scaling tests; right after native, with no Docker gate running beside it),
+#      cryptography's scaling tests; right after native, with no Docker gate running beside it,
+#      once the machine is quiet, #2780),
 #      mac (scripts/local-ci.sh: serve_live and the scaling tests), owner-replay.
 #   6. release, then what reads its archives: reproducible, docs (the docs bundle is built with
 #      the una of the macOS archive, #2256, so it comes after release, not first), toolchain-free.
@@ -288,6 +296,40 @@ case ${UNA_GATES_PARALLEL-1} in
 esac
 ISOLATED_GATE=sanitize
 BESIDE_ISOLATED=" build deps "
+
+# The quiet machine (#2780, docs/release-gates.md §2 "The quiet machine"): the class Q gates,
+# those whose verdict depends on an unloaded machine, start their command only once two
+# consecutive readings, minutes apart, find the machine quiet (scripts/release-gates-quiet.sh),
+# and could not run, with no row and so an INCOMPLETE verdict, when it is not quiet within
+# UNA_GATES_QUIET_MINUTES (default 60). timing-channels, mac, linux and linux-arm64 run the
+# timing oracles, the cryptography's statistical timing tests or wall-clock scaling tests; hunt
+# and hunt-linux-arm64 judge each compiler run against a timeout; limits and its Linux legs
+# measure memory, CPU and wall-clock limits; owner-replay runs under a watchdog; solver-identity
+# compares the solver's answers, which a time limit can change, and determinism compares two runs
+# of `una --json check` of every case, whose solver children run under the same processor-time
+# limit (a false FAIL only, as solver-identity's). UNA_GATES_QUIET_DEADLINE, seconds since the
+# epoch, bounds the whole run: once it has passed, each class Q gate left could not run at once.
+# linux and limits-linux wait only
+# when they run here; reading the hosted runner's evidence measures nothing on this machine. The
+# other gates compare outputs or digests, with no clock or solver limit in their verdict; build runs beside
+# sanitize by design (#2181, #2250: its load can give a false FAIL there, never a false PASS).
+QUIET_GATES=" timing-channels mac linux linux-arm64 hunt hunt-linux-arm64 limits limits-linux limits-linux-arm64 owner-replay solver-identity determinism "
+. "$REPO/scripts/release-gates-quiet.sh"
+quiet_limit || exit 2
+for gate in $QUIET_GATES; do
+    case " ${ALL[*]} " in
+        *" $gate "*) ;;
+        *)
+            echo "release gates: $gate of QUIET_GATES is not a gate (#2780)" >&2
+            exit 2
+            ;;
+    esac
+done
+# The gates of this run that could not run, for want of a quiet machine. Only hosted_or_local
+# sets RUN_READS_EVIDENCE, for the one `run` that reads the hosted evidence: one from the
+# caller's environment would skip the wait, so it is cleared.
+NOT_RUN=()
+unset RUN_READS_EVIDENCE
 # ISOLATED=1 when this run runs the isolated gate beside another: in parallel mode, with that
 # gate and at least one of the gates it runs beside named. ISOLATED_INDEX is its first position.
 # BESIDE_NAMED: the gates of this run that it runs beside, for the messages (#2250).
@@ -764,8 +806,17 @@ run() {
     local gate=$1 log=$OUT/logs/$1.log start result=FAIL
     shift
     start=$(date +%s)
+    : > "$log"
     if ! exact; then
-        echo "the clone is not exactly $SHA with no change; run the clone gate first" > "$log"
+        echo "the clone is not exactly $SHA with no change; run the clone gate first" >> "$log"
+    elif case "$QUIET_GATES" in *" $gate "*) [ -z "${RUN_READS_EVIDENCE:-}" ] ;; *) false ;; esac \
+        && ! quiet_wait "$gate" "$log"; then
+        # A class Q gate on a machine that was not quiet within the limit (#2780): could not
+        # run. No row, so never a PASS: the verdict is INCOMPLETE and the exit code 3.
+        NOT_RUN+=("$gate")
+        [ $ISOLATED = 1 ] && : > "$ROWS/$CURRENT_INDEX"
+        echo "== $gate: COULD NOT RUN (the machine was not quiet within $((QUIET_LIMIT / 60)) minutes, #2780)"
+        return 0
     elif (
         cd "$CLONE" || exit 1
         # A solver gate's library (#1996, above): a path to a regular, non-empty file, or the
@@ -787,7 +838,7 @@ run() {
         else
             "$@"
         fi
-    ) > "$log" 2>&1; then
+    ) >> "$log" 2>&1; then
         result=PASS
     fi
     record "$gate" "$result" $(($(date +%s) - start))
@@ -905,7 +956,7 @@ hosted_or_local() { # gate leg local-command...
     if (cd "$CLONE" && scripts/hosted-evidence.sh --native-engine); then
         run "$gate" "$@"
     else
-        run "$gate" scripts/hosted-evidence.sh "$SHA" "$leg" "$OUT/hosted"
+        RUN_READS_EVIDENCE=1 run "$gate" scripts/hosted-evidence.sh "$SHA" "$leg" "$OUT/hosted"
     fi
 }
 
@@ -1449,6 +1500,10 @@ print("- Findings: %s; errors: %s" % (len(s["findings"]), len(s["errors"])))
     missing=()
     for gate in "${REQUIRED[@]}"; do
         awk -F'\t' -v g="$gate" 'NR > 1 && $1 == g { found = 1 } END { exit !found }' "$RESULTS" || missing+=("$gate")
+    done
+    # A named gate that could not run for want of a quiet machine (#2780), required or not.
+    for gate in ${NOT_RUN[@]+"${NOT_RUN[@]}"}; do
+        case " ${missing[*]-} " in *" $gate "*) ;; *) missing+=("$gate") ;; esac
     done
     if [ -n "$failed" ]; then
         echo "Verdict: FAIL ($failed)"
