@@ -1,7 +1,7 @@
 [package]
 name = "tapp_run_map_callback_0_1"
 version = "0.1.0"
-edition = "0.1"
+edition = "0.3"
 
 [run]
 entry = "sw"
