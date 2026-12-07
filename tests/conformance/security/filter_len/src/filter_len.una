@@ -1,0 +1,6 @@
+-- test: prelude `filter` with a secret predicate, then `.len` (review control): from edition 0.2 the predicate's label joins the top label of `filter`'s result (ADR 0067, spec/14 §1 "Result labels"), so `.len` is secret and the public result is U4001 (edition 0.1 rejected it at the lambda, ADR 0051)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/filter_len.una:6:42
+module filter_len
+
+pub count(xs: List[secret Int]) -> Int = xs.filter(keep: fn(x) -> x > 0).len

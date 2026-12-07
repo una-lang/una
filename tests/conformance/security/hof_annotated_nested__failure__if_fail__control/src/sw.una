@@ -1,6 +1,6 @@
--- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): accept: control: an annotated lambda in an if whose other branch fails
+-- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): control: an annotated lambda in an if whose other branch fails: no flow code; from edition 0.3 the `if error pass` after `logger_f`, which cannot fail, is U3025 (ADR 0100, spec/06 §3)
 -- spec: spec/07 §7
--- expect: ok
+-- expect: error U3025 at src/sw.una:33:5
 module sw
 
 pub capability Log

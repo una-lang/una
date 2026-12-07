@@ -1,6 +1,6 @@
--- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): rule: control: a function returned by a generic function, called with the decision
+-- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): accept: control: a function returned by a generic function, called with `p`, which no decision chose: `pass_on`'s result summary is empty (ADR 0067, spec/07 §7 rule 8); edition 0.1 raised it by D-137
 -- spec: spec/07 §7
--- expect: error U4003 at src/sw.una:29:14
+-- expect: ok
 module sw
 
 pub capability Log
