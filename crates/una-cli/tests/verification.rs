@@ -207,12 +207,30 @@ fn a_second_run_reports_every_obligation_as_cached() {
 #[test]
 fn the_queries_of_the_examples_are_byte_identical_across_runs() {
     // M8 acceptance criterion and `spec/12 §4`: declarations sorted by name, assertions in
-    // generation order. Every package under `examples/` has its own snapshot (R-036).
+    // generation order. Every package under `examples/`, with a `una.toml` or an `ita.una`, has
+    // its own snapshot (R-036; review 2 of #2487, L1).
     let queries = |example: &Path| {
         let (checked, obligations) = generated(example);
         assert_eq!(checked.diagnostics, [], "{}", example.display());
-        let text = std::fs::read_to_string(example.join("verification.lock")).unwrap();
-        let (lock, _) = una_project::parse_lock(&text);
+        // The solver settings as `una check` takes them (`verification::lock_of`): from
+        // `ita.lock`'s solver section, keyed by its canonical text, or from `verification.lock`.
+        let (text, lock) = if example.join("ita.una").is_file() {
+            let text = std::fs::read_to_string(example.join("ita.lock")).unwrap();
+            let (lock, errors) = una_project::ita::parse_ita_lock(&text);
+            assert_eq!(errors, [], "{}", example.display());
+            (
+                format!(
+                    "{}\n{}",
+                    una_verify::KEY_DOMAIN,
+                    una_project::ita::solver_text(&lock.solver)
+                ),
+                lock.solver,
+            )
+        } else {
+            let text = std::fs::read_to_string(example.join("verification.lock")).unwrap();
+            let (lock, _) = una_project::parse_lock(&text);
+            (text, lock)
+        };
         let lock = una_verify::Lock {
             text,
             solver_version: lock.solver_version,
@@ -235,10 +253,10 @@ fn the_queries_of_the_examples_are_byte_identical_across_runs() {
     let mut examples: Vec<PathBuf> = std::fs::read_dir(repository().join("examples"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| path.join("una.toml").is_file())
+        .filter(|path| path.join("una.toml").is_file() || path.join("ita.una").is_file())
         .collect();
     examples.sort();
-    assert!(examples.len() >= 7, "{examples:?}");
+    assert!(examples.len() >= 12, "{examples:?}");
     for example in &examples {
         let name = example.file_name().unwrap().to_string_lossy().into_owned();
         let first = queries(example);
