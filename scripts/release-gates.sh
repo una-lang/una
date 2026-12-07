@@ -111,9 +111,16 @@
 # (default 60, from 5 to 720; any other value is a usage error) and, when UNA_GATES_QUIET_DEADLINE
 # is set (seconds since the epoch; any other value is a usage error), never past it; a gate whose
 # wait ends without them could not run: no row, so the verdict is INCOMPLETE.
+# The hosted x86-64 run (#2775): before the command of each gate that reads its evidence, the run
+# waits for the run to end, listing it every minute through the REST API and printing a progress
+# line at most 5 minutes apart, bounded for the whole run by UNA_GATES_HOSTED_MINUTES (default
+# 180, from 5 to 720; any other value is a usage error) and UNA_GATES_QUIET_DEADLINE; a gate whose
+# run has not ended by then could not run (INCOMPLETE), and one whose run failed or never appeared
+# FAILs (scripts/release-gates-hosted.sh).
 # Exit code: the record's verdict (#1933): 0 for PASS (every gate), 1 for FAIL (a gate failed, or
 # the archives are not exactly one per shipped target), 3 for INCOMPLETE (a required gate did not
-# run, or a named class Q gate could not run for want of a quiet machine, #2780), 4 for could not
+# run, or a named class Q gate could not run for want of a quiet machine, #2780, or a gate that
+# reads the hosted x86-64 evidence for want of its run within the bound, #2775), 4 for could not
 # run (the preflight, before any gate, #2685);
 # 129 or 143 after a HUP or TERM once the gate in progress has ended, 2 for a usage error,
 # a gate in neither or both of the solver lists (SOLVER_GATES, #1996), a list of shipped targets that cannot be read, a refused Docker
@@ -151,9 +158,7 @@ ulimit -c 0
 # early as the dependencies allow. A test of crates/una-cli/tests/release_gates.rs holds it.
 #   1. clone, which every other gate runs in.
 #   2. The gates that need no build of this run: formal (Lean alone), limits and solver-identity
-#      (their own cargo test), and linux and limits-linux, which on the gate machine read the
-#      hosted x86-64 evidence (seconds; its absence made five gates red at once, #2671). Each runs
-#      alone, before sanitize starts, so none of them waits for it.
+#      (their own cargo test). Each runs alone, before sanitize starts, so none of them waits for it.
 #   3. deps, then build, with sanitize beside both (#2181): the schedule starts sanitize at the
 #      first of them, and every gate that is not beside it waits for it to end, so these three are
 #      contiguous and deps, the cheapest, comes last of the gates before them.
@@ -163,11 +168,18 @@ ulimit -c 0
 #      cryptography's scaling tests; right after native, with no Docker gate running beside it,
 #      once the machine is quiet, #2780),
 #      mac (scripts/local-ci.sh: serve_live and the scaling tests), owner-replay.
-#   6. release, then what reads its archives: reproducible, docs (the docs bundle is built with
+#   6. linux and limits-linux, which on the gate machine read the hosted x86-64 evidence: late,
+#      so the gates of this machine run while the hosted run (over two hours) does, and the first
+#      reader waits for it at its turn (#2775); before release, the other reader, so a missing or
+#      red evidence FAILs before release's long build (a red run at once, a missing one after the
+#      wait's 10-minute appear window). The trade-off: a red hosted run is now found at linux's
+#      turn, hours into the run, not at its start. Where the Docker engine is x86-64 they run
+#      here, still Linux Docker legs after the macOS ones.
+#   7. release, then what reads its archives: reproducible, docs (the docs bundle is built with
 #      the una of the macOS archive, #2256, so it comes after release, not first), toolchain-free.
-#   7. The Linux arm64 Docker gates, cheapest first: limits-linux-arm64, hunt-linux-arm64,
+#   8. The Linux arm64 Docker gates, cheapest first: limits-linux-arm64, hunt-linux-arm64,
 #      linux-arm64.
-ALL=(clone formal limits solver-identity linux limits-linux deps build sanitize hunt determinism native timing-channels mac owner-replay release reproducible docs toolchain-free limits-linux-arm64 hunt-linux-arm64 linux-arm64)
+ALL=(clone formal limits solver-identity deps build sanitize hunt determinism native timing-channels mac owner-replay linux limits-linux release reproducible docs toolchain-free limits-linux-arm64 hunt-linux-arm64 linux-arm64)
 
 # Each check once (#2688, docs/release-gates.md §2 "Each check once"): the steps of
 # scripts/local-ci.sh that a gate of their own runs, as step=gate. When that gate is named in
@@ -316,6 +328,16 @@ BESIDE_ISOLATED=" build deps "
 QUIET_GATES=" timing-channels mac linux linux-arm64 hunt hunt-linux-arm64 limits limits-linux limits-linux-arm64 owner-replay solver-identity determinism "
 . "$REPO/scripts/release-gates-quiet.sh"
 quiet_limit || exit 2
+# The hosted x86-64 run (#2775, docs/release-gates.md §2 "The hosted x86-64 evidence"): a gate
+# that reads its evidence waits for it at its own turn (scripts/release-gates-hosted.sh), bounded
+# for the whole run by UNA_GATES_HOSTED_MINUTES and UNA_GATES_QUIET_DEADLINE; a gate whose run has
+# not ended by then could not run (no row, INCOMPLETE), and one whose run failed or never
+# appeared FAILs. HOSTED_GATES are the gates that read it on a machine whose Docker engine is not
+# x86-64: linux and limits-linux (hosted_or_local), and the x86-64 legs of release, reproducible
+# and toolchain-free when x86_64-unknown-linux-gnu ships.
+. "$REPO/scripts/release-gates-hosted.sh"
+hosted_limit || exit 2
+HOSTED_GATES=" linux limits-linux release reproducible toolchain-free "
 for gate in $QUIET_GATES; do
     case " ${ALL[*]} " in
         *" $gate "*) ;;
@@ -325,7 +347,8 @@ for gate in $QUIET_GATES; do
             ;;
     esac
 done
-# The gates of this run that could not run, for want of a quiet machine. Only hosted_or_local
+# The gates of this run that could not run, for want of a quiet machine or of the hosted x86-64
+# run within the bound (#2775). Only hosted_or_local
 # sets RUN_READS_EVIDENCE, for the one `run` that reads the hosted evidence: one from the
 # caller's environment would skip the wait, so it is cleared.
 NOT_RUN=()
@@ -801,6 +824,26 @@ exact() {
         && [ -z "$(git -C "$CLONE" status --porcelain --untracked-files=all 2>/dev/null)" ]
 }
 
+# Whether gate $1 reads the hosted x86-64 evidence in this run (#2775): linux and limits-linux when
+# hosted_or_local chose the evidence (RUN_READS_EVIDENCE), and release, reproducible and
+# toolchain-free when x86_64-unknown-linux-gnu ships and the Docker engine here is not x86-64.
+reads_hosted() {
+    local target
+    case "$HOSTED_GATES" in *" $1 "*) ;; *) return 1 ;; esac
+    case $1 in
+        linux | limits-linux) [ -n "${RUN_READS_EVIDENCE:-}" ] ;;
+        *)
+            for target in $TARGETS; do
+                if [ "$target" = x86_64-unknown-linux-gnu ]; then
+                    ! (cd "$CLONE" && scripts/hosted-evidence.sh --native-engine)
+                    return
+                fi
+            done
+            return 1
+            ;;
+    esac
+}
+
 # Runs gate $1 as the command that follows, in the clone, once it is checked to be exact.
 run() {
     local gate=$1 log=$OUT/logs/$1.log start result=FAIL
@@ -817,6 +860,16 @@ run() {
         [ $ISOLATED = 1 ] && : > "$ROWS/$CURRENT_INDEX"
         echo "== $gate: COULD NOT RUN (the machine was not quiet within $((QUIET_LIMIT / 60)) minutes, #2780)"
         return 0
+    elif reads_hosted "$gate" && ! hosted_wait "$gate" "$log"; then
+        # The hosted x86-64 run (#2775): not ended by the run's bound, the gate could not run,
+        # with no row (INCOMPLETE, never PASS); failed or never listed, the gate FAILs without
+        # its command (its log holds the `hosted evidence: FAIL` line).
+        if [ "$HOSTED_STATUS" = 1 ]; then
+            NOT_RUN+=("$gate")
+            [ $ISOLATED = 1 ] && : > "$ROWS/$CURRENT_INDEX"
+            echo "== $gate: COULD NOT RUN (the hosted x86-64 run of $SHA had not ended by the run's bound, #2775)"
+            return 0
+        fi
     elif (
         cd "$CLONE" || exit 1
         # A solver gate's library (#1996, above): a path to a regular, non-empty file, or the
@@ -1501,7 +1554,8 @@ print("- Findings: %s; errors: %s" % (len(s["findings"]), len(s["errors"])))
     for gate in "${REQUIRED[@]}"; do
         awk -F'\t' -v g="$gate" 'NR > 1 && $1 == g { found = 1 } END { exit !found }' "$RESULTS" || missing+=("$gate")
     done
-    # A named gate that could not run for want of a quiet machine (#2780), required or not.
+    # A named gate that could not run, for want of a quiet machine (#2780) or of the hosted x86-64
+    # run within the bound (#2775), required or not.
     for gate in ${NOT_RUN[@]+"${NOT_RUN[@]}"}; do
         case " ${missing[*]-} " in *" $gate "*) ;; *) missing+=("$gate") ;; esac
     done
