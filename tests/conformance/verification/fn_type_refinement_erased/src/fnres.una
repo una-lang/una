@@ -1,4 +1,4 @@
--- test: a lambda that returns 0 where `fn(Int) -> Pos` is expected is refuted at its result, and calls through the value assume `Pos`, so the divisions are proven (R-013, adversarial verify-fn-type-refinement-erased)
+-- test: a lambda that returns 0 where `fn(Int) -> Pos` is expected is refuted at its result, and calls through the value assume `Pos`, so the divisions are proven; `apply` is private and calls `g` as a whole `let`, so it gets `uses of g` inferred (spec/04 §5 rule 3, ADR 0062) and the lambda's result is refuted at the lambda (R-013, adversarial verify-fn-type-refinement-erased)
 -- spec: spec/12 §3
 -- expect: error U5001 at src/fnres.una:25:17
 -- expect: error U5001 at src/fnres.una:26:39

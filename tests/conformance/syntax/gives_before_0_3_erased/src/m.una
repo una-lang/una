@@ -1,4 +1,4 @@
--- test: the erasure twin of gives_before_0_3: the same program without `gives`, which edition 0.2 accepts and edition 0.3 checks the same way (spec/13 §7, ADR 0094 rule 6)
+-- test: an operation of a header's `uses` with no `gives`, beside a function named `gives`, checks clean; the erasure twin of the retired case gives_before_0_3 (ADR 0140 rule 18), whose `gives` labels gives_in_0_3 keeps (ADR 0094 rule 6)
 -- spec: spec/01 §5
 -- expect: ok
 module m

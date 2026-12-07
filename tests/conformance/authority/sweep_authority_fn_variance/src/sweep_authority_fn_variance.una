@@ -1,7 +1,8 @@
--- test: function types are covariant in `fails` and contravariant through their parameters at the call argument, the only flow site of a second-class value; `run_pure`, private without `uses`, gets `uses of f` inferred (spec/04 §5 rule 3), so an effectful argument is admitted there (label sweep)
+-- test: function types are covariant in `uses` and `fails` and contravariant through their parameters at the call argument, the only flow site of a second-class value; `run_pure` is `pub`, so its parameter stays pure (ADR 0062 infers `uses of` only for a private function) (label sweep)
 -- spec: spec/05 §6
--- expect: error U3009 at src/sweep_authority_fn_variance.una:49:42
--- expect: error U3006 at src/sweep_authority_fn_variance.una:66:11
+-- expect: error U3003 at src/sweep_authority_fn_variance.una:48:12
+-- expect: error U3009 at src/sweep_authority_fn_variance.una:50:42
+-- expect: error U3006 at src/sweep_authority_fn_variance.una:67:11
 module sweep_authority_fn_variance
 
 capability Log
@@ -23,7 +24,7 @@ boom(x: Int) -> Int
 
 plain(x: Int) -> Int = x
 
-run_pure(f: fn(Text) -> Unit) -> Unit = f("x")
+pub run_pure(f: fn(Text) -> Unit) -> Unit = f("x")
 
 run_logged(f: fn(Text) -> Unit uses @log: Log[write]) -> Unit
   uses @log: Log[write]
