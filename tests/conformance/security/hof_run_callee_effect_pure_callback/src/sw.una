@@ -1,4 +1,4 @@
--- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): leak (U4002 expected): run form; a pure callback's result on a decided value is written by the generic callee's own effect
+-- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): leak (U4001 at the function value; edition 0.1 also reported U4002): run form; a pure callback's result on a decided value is written by the generic callee's own effect
 -- spec: spec/07 §7
 -- expect: error U4001 at src/sw.una:26:38
 module sw
