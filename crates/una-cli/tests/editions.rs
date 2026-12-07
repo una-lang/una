@@ -195,6 +195,12 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
             ("U1001", "src/loops.una:12:7"),
         ],
     },
+    // The same rule; a case of edition 0.2 moved to 0.3 (ADR 0140 rule 20).
+    Difference04 {
+        case: "syntax/bare_stop_before_0_4_edition_0_2",
+        added: &[],
+        removed: &[("U1001", "src/loops.una:9:5")],
+    },
     Difference04 {
         case: "syntax/stop_skip_bound_before_0_4",
         added: &[

@@ -1,4 +1,4 @@
--- test: edition 0.2 reserves `shared`, `iso` and `weak` for v0.3, rejects `var`, `region`, `while` and `loop` with the messages of the memory model, and makes `old` a keyword (spec/17 §9)
+-- test: from edition 0.2, the keyword table reserves `shared`, `iso` and `weak` for v0.3, rejects `var`, `region`, `while` and `loop` with the messages of the memory model, and makes `old` a keyword (spec/17 §9)
 -- spec: spec/17 §9
 -- expect: error U0103 at src/words02.una:18:3
 -- expect: error U0103 at src/words02.una:20:5
