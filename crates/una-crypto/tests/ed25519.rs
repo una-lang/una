@@ -369,7 +369,11 @@ fn a_mixed_order_r_that_the_cofactored_equation_accepts_is_refused() {
 }
 
 /// An honest signature whose `R` has a torsion component added, under its own prime-order key:
-/// refused for every component.
+/// refused for every component. A sanity case only (review 1 of #2547, L1): changing `R`
+/// changes the hash `k = H(R || A || M)`, so no verifier accepts the result, cofactored or not,
+/// with or without the order test; it catches only a verifier that accepts nearly anything.
+/// The case that tells the order test apart is
+/// [`a_mixed_order_r_that_the_cofactored_equation_accepts_is_refused`].
 #[test]
 fn an_honest_signature_with_a_torsion_component_added_to_r_is_refused() {
     use curve25519_dalek::constants::EIGHT_TORSION;

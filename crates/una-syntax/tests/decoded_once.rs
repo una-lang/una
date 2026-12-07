@@ -23,6 +23,11 @@ const READERS: &[&str] = &[
     "parse_workspace(",
     "ita::parse_manifest(",
     "ita::parse_lock(",
+    // The readers of `una.toml` and `verification.lock` text, which take a `&str`: a decoded
+    // text must not reach them either (reviews of #2740 and #2745, Low 2; the file on disk is
+    // read with `parse_lock_file` and the manifest's checked reader).
+    "una_project::parse_manifest(",
+    "una_project::parse_lock(",
     "ita::lines(",
     "ita::format(",
     "mirrors::parse(",
@@ -177,6 +182,14 @@ fn the_guard_finds_a_decoded_text_passed_to_a_reader() {
     assert_eq!(
         offenders("let again = SourceFile::new(\"ita.una\", file.text().as_bytes());\n"),
         [1]
+    );
+    assert_eq!(
+        offenders("let lock = una_project::parse_lock(sources.file(id).text());\n"),
+        [1]
+    );
+    assert_eq!(
+        offenders("let text = file.text();\nlet m = una_project::parse_manifest(text);\n"),
+        [2]
     );
     assert!(offenders("let (lock, _) = parse_ita_lock(sources.file(id));\n").is_empty());
     assert!(

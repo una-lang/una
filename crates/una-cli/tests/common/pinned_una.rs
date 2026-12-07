@@ -45,7 +45,11 @@ const RUNTIME: &str = "libuna_rt.a";
 /// holds a hard link to the build and a symbolic link to that library. The library is read,
 /// not launched, so no first-launch scan meets its path missing, and a symbolic link costs no
 /// copy of it (more than 100 MB in a debug build), which Cargo rewrites at each build of
-/// `una-rt`. When no runtime library is built there (a test that builds natively calls
+/// `una-rt`. The library is deliberately not pinned (review 1 of #2553, L3): a concurrent build
+/// of `una-rt` in the same target directory can leave it missing for a moment, or newer than
+/// the pinned `una`, while a test builds natively. Pinning it would take a hard link in a
+/// directory named by both inodes and a cleanup of its own, for an exposure that only a second
+/// Cargo command building `una-rt` during the tests opens. When no runtime library is built there (a test that builds natively calls
 /// `native_build::runtime` first), it is [`una`] itself, which finds none, as
 /// `CARGO_BIN_EXE_una` would not either. The build of `una` is the one pinned first in every
 /// case, so the runs of a test execute one build.
@@ -181,14 +185,39 @@ fn remove_stale(parent: &Path, current: &Path) {
     for (_, metadata) in &builds {
         *ours.entry(metadata.ino()).or_default() += 1;
     }
+    // The links this call removed, of each build: removing one changes the build's link count
+    // and change time, which the check below expects.
+    let mut removed = std::collections::BTreeMap::<u64, u64>::new();
     for (path, metadata) in &builds {
         if path == current {
             continue;
         }
         let replaced = ours.get(&metadata.ino()) == Some(&metadata.nlink())
             && u64::try_from(metadata.ctime()).is_ok_and(|ctime| now >= ctime + day);
-        if replaced {
-            let _ = std::fs::remove_dir_all(path);
+        if replaced
+            && unchanged(&path.join(&name), metadata, &removed)
+            && std::fs::remove_dir_all(path).is_ok()
+        {
+            *removed.entry(metadata.ino()).or_default() += 1;
         }
     }
+}
+
+/// Whether the build at `at` is still the one `seen` described, checked just before its
+/// directory is removed (review 1 of #2553, L2): the same inode, with the links this call
+/// removed (`removed`) as the only change of its link count, and, when this call removed none,
+/// the same change time. Another cleaner, or a new build that reuses the inode number and is
+/// pinned under the same name, changes one of them, and the directory is kept.
+fn unchanged(
+    at: &Path,
+    seen: &std::fs::Metadata,
+    removed: &std::collections::BTreeMap<u64, u64>,
+) -> bool {
+    let Ok(now) = std::fs::metadata(at) else {
+        return false;
+    };
+    let ours = removed.get(&seen.ino()).copied().unwrap_or(0);
+    now.ino() == seen.ino()
+        && Some(now.nlink()) == seen.nlink().checked_sub(ours)
+        && (ours > 0 || (now.ctime(), now.ctime_nsec()) == (seen.ctime(), seen.ctime_nsec()))
 }

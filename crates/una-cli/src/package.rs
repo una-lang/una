@@ -2070,9 +2070,10 @@ mod tests {
     /// The search trusts a directory and a manifest of another user (#2427, #2429), on a disk
     /// image whose every entry another user owns (`crate::tests::other_user_image`, kept out of
     /// this file, which starts no program, `tests/ita.rs` rule 31):
-    /// - a file of that user, in a directory of that user, taken as a manifest, is
-    ///   [`Entry::Present`], so an owner check of a manifest, in [`listed_entry`] or
-    ///   [`resolves_in_trust`], fails the test;
+    /// - a file of that user, in a directory of that user, taken as a manifest, and a link of
+    ///   this user to it, are [`Entry::Present`], so an owner check of a manifest, in
+    ///   [`listed_entry`] or where a link's resolution ends in [`resolves_in_trust`], fails the
+    ///   test;
     /// - the same file taken as a loose file: the search looks for a manifest in its directory
     ///   and in every one above it, up to the root, and finds none, so an owner check of the
     ///   directories searched stops at the first and fails it;
@@ -2137,6 +2138,12 @@ mod tests {
         }
         // The file, taken as a manifest, is trusted whoever owns it.
         assert_eq!(entry(&file), Ok(Entry::Present));
+        // A link to it, in a directory of this user, is too: the link's resolution ends at a
+        // file of another user, so an owner check where it ends ([`resolves_in_trust`]) fails
+        // here (review 2 of #2533, L1).
+        let link = dir.join("link-to-theirs.una");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(entry(&link), Ok(Entry::Present), "{}", link.display());
         // The directory, and every one above it, is searched.
         let _unhooked = Unhooked;
         let searched_dirs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
