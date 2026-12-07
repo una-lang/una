@@ -1321,6 +1321,204 @@ fn the_clone_release_tag_is_undone_and_only_in_the_clone() {
     );
 }
 
+/// Runs `scripts/release-gates-quiet-test.sh` (#2780): the wait for a quiet machine before each
+/// class Q gate, on a stand-in machine and clock, and the real readers of this machine.
+#[test]
+fn the_wait_for_a_quiet_machine_passes_its_self_test() {
+    let output = Command::new("bash")
+        .arg(root().join("scripts/release-gates-quiet-test.sh"))
+        .env("TMPDIR", env!("CARGO_TARGET_TMPDIR"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("release-gates-quiet-test: PASS"));
+}
+
+/// The class Q gates (#2780, docs/release-gates.md §2 "The quiet machine"): every gate whose
+/// verdict depends on an unloaded machine waits for a quiet one, and no other. A gate added to
+/// either side changes this list on purpose.
+#[test]
+fn the_class_q_gates_are_those_whose_verdict_depends_on_the_load() {
+    let script = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
+    let mut quiet = gate_list(&script, "QUIET_GATES");
+    quiet.sort();
+    assert_eq!(
+        quiet,
+        [
+            "hunt",
+            "hunt-linux-arm64",
+            "limits",
+            "limits-linux",
+            "limits-linux-arm64",
+            "linux",
+            "linux-arm64",
+            "mac",
+            "owner-replay",
+            "solver-identity",
+            "timing-channels",
+        ]
+    );
+    // The wait sits in `run`, after the clone is checked and before the command, for every gate
+    // of the list, except the one `run` of hosted_or_local that reads the hosted evidence.
+    assert_eq!(script.matches("quiet_wait \"$gate\" \"$log\"").count(), 1);
+    assert_eq!(script.matches("RUN_READS_EVIDENCE=1 run ").count(), 1);
+    assert!(script.contains("\nunset RUN_READS_EVIDENCE\n"));
+}
+
+#[test]
+fn a_class_q_gate_on_a_machine_that_is_never_quiet_could_not_run() {
+    if head().is_none() {
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gates-quiet");
+    let (script, sha, out) = gate_fixture(&dir, SHIPPED);
+    let log = dir.join("limits.log");
+    let log_path = log.display().to_string();
+    let source = dir.join("source");
+    let text = |output: &Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    // Quiet at once: the gate runs and passes, its log starting with the readings.
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["limits"],
+        &source,
+        &[("STUB_LOG", &log_path)],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+    assert_eq!(result_of(&out, "limits"), "PASS");
+    let gate_log = std::fs::read_to_string(out.join("logs/limits.log")).unwrap();
+    assert!(
+        gate_log.contains("quiet machine before limits (#2780): check 2 at")
+            && gate_log.contains("the machine is quiet before limits after 120s (2 checks"),
+        "{gate_log}"
+    );
+    // Never quiet, with the caller's flag that only hosted_or_local may set: could not run. The
+    // command never ran, there is no row, the verdict is INCOMPLETE, never PASS, even for a
+    // named gate that is not required, and a gate after it still runs.
+    let _ = std::fs::remove_file(&log);
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["limits", "deps"],
+        &source,
+        &[
+            ("STUB_LOG", &log_path),
+            ("STUB_LOUD", "1"),
+            ("UNA_GATES_QUIET_MINUTES", "5"),
+            ("RUN_READS_EVIDENCE", "1"),
+        ],
+    );
+    let both = text(&output);
+    assert_eq!(output.status.code(), Some(3), "{both}");
+    assert!(
+        both.contains(
+            "== limits: COULD NOT RUN (the machine was not quiet within 5 minutes, #2780)"
+        ),
+        "{both}"
+    );
+    assert!(!both.contains("== limits: PASS"), "{both}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "");
+    assert!(rows(&out).iter().all(|row| row[0] != "limits"));
+    assert_eq!(result_of(&out, "deps"), "PASS");
+    let gate_log = std::fs::read_to_string(out.join("logs/limits.log")).unwrap();
+    assert!(
+        gate_log.contains("idle=10.0% load1=0.50 cpus=8 ours=[]: not quiet: idle under 60%")
+            && gate_log.contains("check 3 at")
+            && gate_log.contains(
+                "could not run limits: the machine was not quiet within 5 minutes (3 checks"
+            ),
+        "{gate_log}"
+    );
+    let record = std::fs::read_to_string(out.join("record.md")).unwrap();
+    assert!(
+        record.contains("Verdict: INCOMPLETE (not run: "),
+        "{record}"
+    );
+    assert!(
+        record.contains(", limits)") || record.contains(" limits,"),
+        "{record}"
+    );
+    // A named class Q gate that is not required (only `linux-arm64`'s target ships here, so
+    // `limits-linux` is not) is in the verdict too.
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["limits-linux"],
+        &source,
+        &[
+            ("STUB_LOG", &log_path),
+            ("STUB_LOUD", "1"),
+            ("UNA_GATES_QUIET_MINUTES", "5"),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+    let record = std::fs::read_to_string(out.join("record.md")).unwrap();
+    assert!(record.contains(", limits-linux)"), "{record}");
+    // Reading the hosted evidence measures nothing here: limits-linux off an x86-64 engine does
+    // not wait, whatever the machine.
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["limits-linux"],
+        &source,
+        &[
+            ("STUB_LOG", &log_path),
+            ("STUB_LOUD", "1"),
+            ("STUB_HOSTED", "1"),
+        ],
+    );
+    assert_eq!(result_of(&out, "limits-linux"), "PASS", "{}", text(&output));
+    assert!(
+        !std::fs::read_to_string(out.join("logs/limits-linux.log"))
+            .unwrap()
+            .contains("quiet machine")
+    );
+    // A gate that is not class Q never waits.
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["deps"],
+        &source,
+        &[("STUB_LOUD", "1")],
+    );
+    assert_eq!(result_of(&out, "deps"), "PASS", "{}", text(&output));
+    // A limit that is not a whole number of minutes from 5 to 720 stops the run before any gate.
+    for bad in ["0", "4", "721", "abc", ""] {
+        let _ = std::fs::remove_dir_all(out.join("logs"));
+        let output = gates_of(
+            &script,
+            &sha,
+            &out,
+            &["limits"],
+            &source,
+            &[("UNA_GATES_QUIET_MINUTES", bad)],
+        );
+        assert_eq!(output.status.code(), Some(2), "{bad}: {}", text(&output));
+        assert!(
+            text(&output).contains("UNA_GATES_QUIET_MINUTES is the limit of the wait"),
+            "{bad}"
+        );
+        assert!(!out.join("logs").exists(), "{bad}: a gate ran");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Plants the release tag `v9.9.9` in the clone of `out` as a killed release gate leaves it,
 /// listed to be undone, with `pending` appended to that list when given.
 fn plant_tag(sha: &str, out: &Path, pending: Option<&str>) {
@@ -2858,6 +3056,15 @@ fn gates_copy(dir: &Path, targets: &str) -> PathBuf {
         )
         .unwrap();
     }
+    // The quiet machine (#2780): the copy's readers stand in for a machine that is quiet at once,
+    // or never when `STUB_LOUD` is set, and its pause only moves a stand-in clock, so a class Q
+    // gate of a fixture starts at once (scripts/release-gates-quiet-test.sh tests the wait).
+    let quiet = std::fs::read_to_string(root().join("scripts/release-gates-quiet.sh")).unwrap()
+        + "quiet_idle() { if [ -n \"${STUB_LOUD:-}\" ]; then echo 10.0; else echo 99.0; fi; }\n\
+           quiet_load1() { echo 0.50; }\nquiet_cpus() { echo 8; }\nquiet_ours() { :; }\n\
+           STUB_NOW=0\nquiet_clock() { echo \"$STUB_NOW\"; }\n\
+           quiet_sleep() { STUB_NOW=$((STUB_NOW + $1)); }\n";
+    std::fs::write(dir.join("scripts/release-gates-quiet.sh"), quiet).unwrap();
     std::fs::write(dir.join("scripts/release-targets.txt"), targets).unwrap();
     dir.join("scripts/release-gates.sh")
 }
