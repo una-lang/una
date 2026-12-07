@@ -311,9 +311,10 @@ pub fn parse_ita_manifest<'a>(text: impl Into<ita::Text<'a>>) -> (Manifest, Vec<
                 ));
             }
         }
-        // A `grants` section is the final set of `una check` and `una build` (#925); its
-        // grammar holds at least one grant line.
-        manifest.grants_listed = !run.grants.is_empty();
+        // A `grants` section is the final set of `una check` and `una build` (#925): a block of
+        // at least one grant, or `grants none`, the listed empty set, which reads as
+        // `[run] grants = []` does (ADR 0122 amendment of 2026-12-06).
+        manifest.grants_listed = !run.grants.is_empty() || run.grants_none.is_some();
         // The `serve` grants that are valid, by address and port, for the overlap check of
         // `spec/31 §2` rule 6, which reports the later grant of each overlap.
         // Addresses only (`core::net`, no socket): this crate opens no connection.

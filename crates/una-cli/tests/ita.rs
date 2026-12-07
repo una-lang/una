@@ -421,26 +421,89 @@ fn migrate_keeps_a_budget_of_0_and_the_package_still_refuses_checked() {
 }
 
 #[test]
-fn migrate_refuses_an_empty_grant_list_and_writes_nothing() {
-    // #2627: `grants = []` makes `una check` hold `main` to no grant (#925); `ita.una` cannot
-    // write an empty `run grants`, and leaving it out would let `main` use any capability.
+fn migrate_writes_an_empty_grant_list_as_grants_none() {
+    // ADR 0122 amendment of 2026-12-06, item 5 (#2635): `grants = []` makes `una check` hold
+    // `main` to no grant (#925); `una migrate` writes it `grants none`, and the migrated package
+    // is still U3012 (the finding of #2627).
     let source = "module demo\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"hi\")\n";
     let dir = toml_package("migrate-no-grants", "0.2", source);
     let toml = std::fs::read_to_string(dir.join("una.toml")).unwrap();
     let toml = format!("{toml}\n[run]\nentry = \"demo\"\ngrants = []\n");
     std::fs::write(dir.join("una.toml"), &toml).unwrap();
     assert_eq!(codes(&dir), ["U3012"]);
-    let (code, out, err) = una(&["una", "migrate", path(&dir)]);
-    assert_eq!((code, out.as_str()), (2, ""), "{err}");
-    assert!(err.contains("`[run] grants = []`"), "{err}");
-    assert!(!dir.join("ita.una").exists());
-    assert!(!dir.join("ita.lock").exists());
-    assert_eq!(std::fs::read_to_string(dir.join("una.toml")).unwrap(), toml);
+    let (code, _, err) = una(&["una", "migrate", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
     assert_eq!(
-        std::fs::read_to_string(dir.join("src/demo.una")).unwrap(),
-        source
+        std::fs::read_to_string(dir.join("ita.una")).unwrap(),
+        "ita demo_pkg\n  version 0.1.0\n  edition 0.4\n\nrun\n  entry demo\n  grants none\n"
     );
+    assert!(!dir.join("una.toml").exists());
     assert_eq!(codes(&dir), ["U3012"]);
+}
+
+#[test]
+fn grants_none_holds_main_to_no_grant_and_run_takes_the_flags() {
+    // ADR 0122 amendment of 2026-12-06, items 1 and 3, `spec/13 §5`: `grants none` is the
+    // listed empty set, as `[run] grants = []`. `una check` reports U3012 at the `uses` clause
+    // of `main`; `una run` takes the `--grant` flags alone as the final grants (Q2).
+    let main = "module demo\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"hi\")\n";
+    let with = |name: &str, run: &str| {
+        let dir = package(
+            name,
+            &format!("ita demo\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry demo\n{run}"),
+        );
+        std::fs::write(dir.join("src/demo.una"), main).unwrap();
+        let (code, _, err) = una(&["una", "ita", "lock", path(&dir)]);
+        assert_eq!(code, 0, "{err}");
+        dir
+    };
+    let none = with("grants-none", "  grants none\n");
+    let (code, out, _) = una(&["una", "--json", "check", path(&none)]);
+    assert_eq!(code, 1, "{out}");
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        document["diagnostics"].as_array().unwrap().len(),
+        1,
+        "{out}"
+    );
+    assert_eq!(document["diagnostics"][0]["code"], "U3012");
+    assert_eq!(
+        document["diagnostics"][0]["primary"]["start"],
+        serde_json::json!({"line": 4, "col": 3})
+    );
+    // An absent `grants` line lists nothing: `una check` leaves the grants to `--grant`.
+    let absent = with("grants-absent", "");
+    assert_eq!(codes(&absent), Vec::<String>::new());
+    // `una run` with no flag stops at U3012; with `--grant console` the program runs.
+    let (code, _, err) = una(&["una", "run", path(&none)]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("U3012"), "{err}");
+    let (code, out, err) = una(&["una", "run", path(&none), "--grant", "console"]);
+    assert_eq!((code, out.as_str()), (0, "hi\n"), "{err}");
+    // A malformed line is U7008 and never reads as the empty set.
+    for (name, run) in [
+        ("grants-empty-line", "  grants\n"),
+        ("grants-none-block", "  grants none\n    console\n"),
+        ("grants-none-trailing", "  grants none console\n"),
+        ("grants-none-in-block", "  grants\n    none\n"),
+        ("grants-none-case", "  grants None\n"),
+    ] {
+        let dir = package(
+            name,
+            &format!("ita demo\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry demo\n{run}"),
+        );
+        std::fs::write(dir.join("src/demo.una"), main).unwrap();
+        let (code, out, _) = una(&["una", "--json", "check", path(&dir)]);
+        assert_eq!(code, 1, "{name}: {out}");
+        let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let found: Vec<&str> = document["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["code"].as_str().unwrap())
+            .collect();
+        assert!(found.contains(&"U7008"), "{name}: {out}");
+    }
 }
 
 /// Migrates a package of edition 0.2 whose module `demo` is `source`, beside the canonical

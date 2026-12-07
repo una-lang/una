@@ -950,6 +950,10 @@ pub struct Run {
     pub max_memory: Option<At<u64>>,
     /// The grants.
     pub grants: Vec<Grant>,
+    /// `grants none` (ADR 0122 amendment of 2026-12-06): the range of the line that lists the
+    /// empty set of grants, the meaning of `[run] grants = []` (`spec/13 §5`). Set only when
+    /// the line is valid; when it is set, `grants` is empty.
+    pub grants_none: Option<Range<usize>>,
 }
 
 /// The `drive` section (ADR 0116 rule 1, ADR 0122 rule 11).
@@ -1626,6 +1630,10 @@ fn module_lines(line: &Line, out: &mut Vec<At<String>>, errors: &mut Vec<Error>)
 fn run(line: &Line, errors: &mut Vec<Error>) -> Run {
     let mut run = Run::default();
     let mut grants_seen = false;
+    // A malformed `grants` line, in either form, lists no grants (ADR 0122 amendment of
+    // 2026-12-06, item 3): its error fails the command, and no reader has to choose which of
+    // two forms wins.
+    let mut grants_invalid = false;
     for child in &line.children {
         let mut cursor = Cursor::new(child);
         if cursor.eat_word("entry") {
@@ -1675,21 +1683,13 @@ fn run(line: &Line, errors: &mut Vec<Error>) -> Run {
                 Err(error) => errors.push(error),
             }
         } else if cursor.eat_word("grants") {
-            if let Err(error) = cursor.end() {
-                errors.push(error);
-                continue;
-            }
             if grants_seen {
                 errors.push(Error::new(child.range.clone(), "`grants` appears twice"));
+                grants_invalid = true;
                 continue;
             }
             grants_seen = true;
-            for grant_line in &child.children {
-                match grant(grant_line, errors) {
-                    Ok(grant) => run.grants.push(grant),
-                    Err(error) => errors.push(error),
-                }
-            }
+            grants_invalid |= !grants_line(child, &mut cursor, &mut run, errors);
         } else {
             errors.push(Error::new(
                 child.range.clone(),
@@ -1697,7 +1697,79 @@ fn run(line: &Line, errors: &mut Vec<Error>) -> Run {
             ));
         }
     }
+    if grants_invalid {
+        run.grants.clear();
+        run.grants_none = None;
+    }
     run
+}
+
+/// The `grants` line of `run`, after its word `grants`: `grants none` on one line, the listed
+/// empty set (ADR 0122 amendment of 2026-12-06), or `grants` with one grant per line below it.
+/// Returns whether the line is valid; each problem is an error at its line. Every malformed form
+/// is an error, so none of them reads as an empty list: an empty `grants` line, anything after
+/// `grants` but `none`, anything after `none`, lines below `grants none`, and a line `none`
+/// below `grants`. O(1) beyond the grants themselves: one token compared after `grants`.
+fn grants_line(
+    line: &Line,
+    cursor: &mut Cursor<'_>,
+    run: &mut Run,
+    errors: &mut Vec<Error>,
+) -> bool {
+    if cursor.eat_word("none") {
+        let mut valid = true;
+        if let Some(token) = cursor.peek() {
+            errors.push(Error::new(
+                token.range.start..line.range.end,
+                "nothing follows `grants none`: it lists no grant, and a grant goes on its own line below `grants`",
+            ));
+            valid = false;
+        }
+        if let Some(first) = line.children.first() {
+            errors.push(Error::new(
+                first.range.clone(),
+                "`grants none` lists no grant and has no lines below it; to grant capabilities, write `grants` with one grant per line below it",
+            ));
+            valid = false;
+        }
+        if valid {
+            run.grants_none = Some(line.range.clone());
+        }
+        return valid;
+    }
+    if let Some(token) = cursor.peek() {
+        errors.push(Error::new(
+            token.range.start..line.range.end,
+            format!(
+                "unexpected {} after `grants`: write `grants none` for no grant, or `grants` with one grant per line below it",
+                token.item.describe()
+            ),
+        ));
+        return false;
+    }
+    if line.children.is_empty() {
+        errors.push(Error::new(
+            line.range.clone(),
+            "`grants` has no grant below it: list one grant per line below it, or write `grants none` for no grant",
+        ));
+        return false;
+    }
+    let mut valid = true;
+    for grant_line in &line.children {
+        if grant_line.word(0) == Some("none") {
+            errors.push(Error::new(
+                grant_line.range.clone(),
+                "`none` is not a grant: a `run` that grants nothing says `grants none` on one line, with no lines below it",
+            ));
+            valid = false;
+            continue;
+        }
+        match grant(grant_line, errors) {
+            Ok(grant) => run.grants.push(grant),
+            Err(error) => errors.push(error),
+        }
+    }
+    valid
 }
 
 /// A limit line (ADR 0117 rule 8): `at most <n> per second|minute|hour`, `at most <n> at once`
