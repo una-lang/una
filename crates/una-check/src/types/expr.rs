@@ -2064,10 +2064,11 @@ impl<'a> Checker<'_, 'a, '_> {
                             // its body assumes for the parameter. D-145: a label
                             // or function type the written type drops is U4001 or U3003 at it.
                             self.fn_flow_param(written.span, &lowered, &from_shape);
-                            let given = self.labeled(&from_shape);
+                            // With the variables in it, so that the flow is checked again
+                            // once they are final (#2793).
                             self.flow(
                                 written.span,
-                                &given,
+                                &from_shape,
                                 &lowered,
                                 &format!("lambda parameter `{name}`"),
                             );

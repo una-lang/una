@@ -9,7 +9,7 @@ use super::Report;
 use super::authority::{Base, Pass};
 use super::check::Checker;
 use super::label::{Accepts, Label};
-use super::ty::{FnUse, KindLabels, ShowLabeled, Ty};
+use super::ty::{Flagged, FnUse, KindLabels, ShowLabeled, Ty};
 
 /// `from ⊑ to`, where a symbolic label is below `to` only if `to` contains it or is `⊤`
 /// (`spec/07 §7` rule 8, ADR 0038 D3.2).
@@ -522,6 +522,31 @@ impl Checker<'_, '_, '_> {
         self.flow_as(span, found, &view, Some(declared), into, advice);
     }
 
+    /// Checks again, with the final labels of the declaration's variables, each flow that
+    /// passed while a variable in it was not final (#2793). A flow refused now is U4001 at its
+    /// span, as it would have been had the variables been final when it was checked; a span
+    /// that has a U4001 already keeps that one. O(F × S) for `F` such flows of types of size
+    /// `S`, as when they were first checked.
+    pub(crate) fn settle_flows(&mut self) {
+        let flows = std::mem::take(&mut self.unsettled_flows);
+        for flow in flows {
+            if self.report.has(Code::U4001, flow.span) {
+                continue;
+            }
+            // The label rules applied where the flow was recorded.
+            self.flow_checked(
+                flow.span,
+                &flow.found,
+                &flow.expected,
+                flow.shown.as_ref(),
+                &flow.into,
+                flow.advice,
+            );
+        }
+        // A flow refused above records nothing; one that passes again is final now.
+        self.unsettled_flows.clear();
+    }
+
     /// [`Checker::flow`] into `expected`; the message shows `shown` instead when given, and
     /// `advice` is offered as a repair without an edit.
     fn flow_as(
@@ -536,11 +561,39 @@ impl Checker<'_, '_, '_> {
         if !self.labels() {
             return;
         }
+        self.flow_checked(span, found, expected, shown, into, advice);
+    }
+
+    /// [`Checker::flow_as`] where the label rules apply.
+    fn flow_checked(
+        &mut self,
+        span: Span,
+        found: &Ty,
+        expected: &Ty,
+        shown: Option<&Ty>,
+        into: &str,
+        advice: Option<String>,
+    ) {
         let (found_ty, expected_ty) = (self.labeled(found), self.labeled(expected));
         let top = self.top();
         let Some((from, to, covariant)) =
             violation(&found_ty, &expected_ty, true, &top, &self.env.kind_labels)
         else {
+            // A variable of the declaration in either type may still be raised by what comes
+            // later, as the call that applies a generic call's function result at once or the
+            // call it is an argument of: a solved variable keeps the join of every type it
+            // meets (`spec/07 §7` rule 1). The flow is then checked again with the final labels
+            // (#2793).
+            if found.flags().var || expected.flags().var {
+                self.unsettled_flows.push(UnsettledFlow {
+                    span,
+                    found: found.clone(),
+                    expected: expected.clone(),
+                    shown: shown.cloned(),
+                    into: into.to_owned(),
+                    advice,
+                });
+            }
             return;
         };
         let expected_ty = shown.map_or(expected_ty, |shown| self.labeled(shown));
@@ -1144,4 +1197,16 @@ pub(crate) fn close_quiet(env: &super::env::Env<'_>, findings: &mut super::Findi
     if handlers {
         findings.quiet.extend(timed);
     }
+}
+
+/// A flow into a declared type that passed while a variable in it could still be raised, kept
+/// to be checked again when the declaration ends ([`Checker::settle_flows`]).
+#[derive(Clone, Debug)]
+pub(crate) struct UnsettledFlow {
+    span: Span,
+    found: Ty,
+    expected: Ty,
+    shown: Option<Ty>,
+    into: String,
+    advice: Option<String>,
 }
