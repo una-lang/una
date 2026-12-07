@@ -1,6 +1,6 @@
 -- test: a lambda that returns 0 where `fn(Int) -> Pos` is expected is refuted at its result, and calls through the value assume `Pos`, so the divisions are proven (R-013, adversarial verify-fn-type-refinement-erased)
 -- spec: spec/12 §3
--- expect: error U5001 at src/fnres.una:25:26
+-- expect: error U5001 at src/fnres.una:25:17
 -- expect: error U5001 at src/fnres.una:26:39
 module fnres
 

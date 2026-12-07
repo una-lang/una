@@ -1,6 +1,6 @@
--- test: a refined kind as the type argument of a user generic sum is rejected (R-012)
+-- test: a refined kind as the type argument of a user generic sum keeps its refinement from edition 0.3 (ADR 0103), so constructing it with a value that breaks the refinement is refuted (R-012)
 -- spec: spec/03 §3
--- expect: error U2002 at src/genmaybe.una:12:16
+-- expect: error U5001 at src/genmaybe.una:21:24
 module genmaybe
 
 -- Promoted from the v0.1 review, adversarial package `verify-generic-sum-refinement`.

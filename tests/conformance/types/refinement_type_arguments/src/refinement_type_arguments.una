@@ -1,7 +1,7 @@
--- test: refined kinds as written type arguments of Option and List are rejected, so no unchecked signature remains (R-012)
+-- test: refined kinds as written type arguments of Option and List keep their refinement from edition 0.3 (ADR 0103), so a flow of an unrefined value into them is refuted and no unchecked signature remains (R-012)
 -- spec: spec/03 §3
--- expect: error U2002 at 11:28
--- expect: error U2002 at 13:27
+-- expect: error U5001 at src/refinement_type_arguments.una:11:40
+-- expect: error U5001 at src/refinement_type_arguments.una:13:34
 module refinement_type_arguments
 
 -- Promoted from the v0.1 review, adversarial `verify-refinement-type-arguments.una`.

@@ -1,0 +1,18 @@
+-- test: a private helper with inferred effects passed as `map` argument: `map`'s `uses of each` (ADR 0062) admits the effectful value, and the helper, named only as a value, has no source for `@log` (review control)
+-- spec: spec/05 §9
+-- expect: error U3001 at src/inferred_fn_value_into_map.una:12:3
+module inferred_fn_value_into_map
+
+capability Log
+  op write(line: Text) -> Unit
+  op flush() -> Unit
+
+helper(x: Int) -> Int
+=
+  @log.write("x")
+  x
+
+pub run(xs: List[Int]) -> List[Int]
+  uses @log: Log[write]
+=
+  xs.map(each: helper)
