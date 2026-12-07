@@ -1,0 +1,14 @@
+-- test: test names are unique per module (`test`, written `example` before edition 0.3, ADR 0105)
+-- spec: spec/08 §2
+-- expect: error U1002 at src/duplicate_example.una:12:6
+module duplicate_example
+
+pub double(x: Int) -> Int = x * 2
+
+test "doubling"
+  do double(2)
+  expect result == 4
+
+test "doubling"
+  do double(3)
+  expect result == 6

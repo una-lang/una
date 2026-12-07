@@ -1,6 +1,6 @@
--- test: effectful lambda into a pure function parameter (review control)
+-- test: an effectful lambda into a private function's parameter without `uses`: the function gets `uses of f` inferred (spec/04 §5 rule 3, ADR 0062), so the lambda's `@log.write` counts for `run`, which declares it (review control)
 -- spec: spec/05 §9
--- expect: error U3004 at 15:18
+-- expect: ok
 module lambda_into_pure_param
 
 capability Log

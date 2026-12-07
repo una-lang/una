@@ -1,0 +1,8 @@
+-- test: a kind that contains itself has a finite value, or is U2002 at the kind (ADR 0060, from edition 0.2)
+-- spec: spec/03 §2
+-- expect: error U2002 at src/recursive_kind.una:6:10
+module recursive_kind
+
+pub kind Node
+  value: Int
+  next: Node

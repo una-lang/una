@@ -41,8 +41,8 @@ tester[T](x: T) -> fn(T) -> Bool = fn(y) -> y == x
 
 pub leak_function(s: secret Int) -> Bool
 =
-  let test = tester(s)
-  test(1)
+  let pred = tester(s)
+  pred(1)
 
 --- An option whose presence depends on a `T` value.
 found[T](xs: List[T], x: T) -> Option[Int] = if xs.contains(item: x) then Some(1) else None

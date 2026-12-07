@@ -1,6 +1,6 @@
--- test: private helper with inferred effects called inside a pure `map` lambda (review control)
+-- test: a private helper with inferred effects called inside a `map` lambda: `map` declares `uses of each` from edition 0.2 (ADR 0062), so the lambda's `@log.write` counts for `run`, which declares it (review control)
 -- spec: spec/05 §9
--- expect: error U3001 at 12:3
+-- expect: ok
 module inferred_into_map
 
 capability Log
