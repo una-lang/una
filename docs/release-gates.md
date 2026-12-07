@@ -61,23 +61,30 @@ Until #2685 the gates ran in the order they were added. The record lists the gat
 - Time and disk, from the green nightly run of 2026-11-21 (19 647 s of gates): `build` and `deps` took 2 397 s and `sanitize` 3 802 s, so the plan saves up to about 40 minutes, less what the two lose to each other and what `sanitize` spends building its own target from cold (it reused `OUT/clone/target` before). That run's `OUT/clone/target` reached 22 GB, of which `sanitize` wrote about 3.7 GB (`target/sanitize`, `target/fuzz`, `target/miri`). The estimate for `OUT/clone-sanitize/target` is 11 to 13 GB (those 3.7 GB and a debug build of `una-cli` and its tests). While the two run, `OUT/clone` holds what `build` wrote (about 16 GB) and no Docker gate has run yet: about 29 GB at that point, against a peak of the whole run of about 42 GB (the free space fell from 156 GB to 114 GB). Once `sanitize` passes its clone is deleted, and `OUT/clone` no longer holds its 3.7 GB, so the later peak falls by as much. The plan does not raise the run's peak.
 - A larger plan, which #2181 aims at (`mac`, `linux-arm64` and `hunt-linux-arm64` beside `sanitize`), needs the timing steps of `mac` and `linux-arm64` moved into gates that run alone, and `sanitize` and the hunt given target directories of their own; that changes what those gates run, so it needs its own decision.
 
-**The quiet machine** (#2780). A class Q gate is one whose verdict depends on an unloaded machine. Before its command, after the clone is checked, the run waits for a quiet machine with the criterion the nightly run checks once before its first gate. The script's `QUIET_GATES` lists these gates, and a test of `crates/una-cli/tests/release_gates.rs` holds the list:
+**The quiet machine** (#2780). A class Q gate is one whose verdict depends on an unloaded machine. Before its command, after the clone is checked, the run waits for a quiet machine. The criterion is stricter than the one the nightly run checks once before its first gate: the nightly reads the idle time and our processes 5 minutes apart and does not test the load average; this wait also tests the load average and reads 2 minutes apart. The script's `QUIET_GATES` lists these gates, and a test of `crates/una-cli/tests/release_gates.rs` holds the list:
 
 - `timing-channels`, `mac`, `linux` and `linux-arm64` run the timing oracles, the cryptography's statistical timing tests, or wall-clock scaling tests.
 - `hunt` and `hunt-linux-arm64` judge each compiler run against a timeout.
 - `limits`, `limits-linux` and `limits-linux-arm64` measure memory, CPU and wall-clock limits.
 - `owner-replay` runs under a 60-minute watchdog.
 - `solver-identity` compares the solver's answers, which a time limit can change.
+- `determinism` compares two runs of `una --json check` of every case and example, whose solver children run under the same processor-time limit. Like `solver-identity`, load can only give it a false `FAIL`.
 
-`linux` and `limits-linux` wait only when they run on this machine. On the gate machine they read the hosted runner's evidence, which measures nothing here. The other gates compare outputs or digests, with no clock in their verdict. `build` runs beside `sanitize` by design (the schedule, above): its load there can give a false `FAIL`, never a false `PASS`.
+`linux` and `limits-linux` wait only when they run on this machine. On the gate machine they read the hosted runner's evidence, which measures nothing here. The other gates compare outputs or digests, with no clock or solver limit in their verdict. `build` runs beside `sanitize` by design (the schedule, above): its load there can give a false `FAIL`, never a false `PASS`.
 
 The wait, in `scripts/release-gates-quiet.sh`:
 
-- A reading is quiet when the CPU is at least 60% idle (`top` on macOS, `/proc/stat` on Linux), the 1-minute load average is under half the CPUs, and no build or check of ours runs outside the run's own processes. "Ours" means `cargo`, `rustc`, `scripts/check.py`, `pr-check.sh`, `ops/merge.sh`, a `target/debug` or `target/release` `una`, or another `release-gates.sh`. A reading that cannot be read is not quiet.
+- A reading is quiet when the CPU is at least 60% idle (`top` on macOS, `/proc/stat` on Linux), the 1-minute load average is under half the CPUs, and no build or check of ours runs outside the run's own processes. A reading that cannot be read is not quiet.
+- A process is "ours" by what it runs, never by a word among its arguments:
+  - its executable is `cargo`, `rustc`, `cargo-nextest` or `una-bench`, or a `una` under a `target/` or `targets/` directory (`.una-harness/targets/<run>/` included);
+  - or it is a shell, Python or Perl running `ops/pr-check.sh`, `ops/merge.sh`, `scripts/check.py`, `release-gates.sh`, or the una-bench harness (`-m harness.bench.*`).
+  - A pull-request check queued in `ops/tools/sem.py` behind the nightly run waits for a slot and runs nothing, so it is not counted; once it holds the slot, its `pr-check.sh` is.
+  - A process that left the run's own tree (one that daemonized) is counted. The log line names it, and the run's deadline (below) bounds what it can cost.
 - The gate starts after two consecutive quiet readings, 2 minutes apart, so at least 2 minutes after the previous gate.
 - Each reading is printed and appended to the gate's log, one line per check, so a progress line comes at least every 2 minutes. The nightly run copies the output into its `operator/run.log`.
-- The limit is `UNA_GATES_QUIET_MINUTES`, a whole number of minutes from 5 to 720 (default 60). Any other value stops the run with exit code 2 before any gate. No value skips the wait.
-- When the limit passes first, the gate could not run. Its command does not run, it gets no row in `results.tsv`, and the run prints `== <gate>: COULD NOT RUN (...)`. The verdict is `INCOMPLETE (not run: ...)` and names it, whether it is required or not, and the exit code is 3 unless a gate failed. It is never a `PASS`, and the next gate still runs.
+- The limit per gate is `UNA_GATES_QUIET_MINUTES`, a whole number of minutes from 5 to 720 (default 60). Any other value stops the run with exit code 2 before any gate. No value skips the wait.
+- The run's deadline is `UNA_GATES_QUIET_DEADLINE`, when set: an absolute time in whole seconds since the epoch (9 to 11 digits; any other value stops the run with exit code 2 before any gate). Once it has passed, each class Q gate left could not run at once, with no reading. The nightly run sets it to 08:00 local of the next morning, so a night whose machine stays loaded ends instead of holding the Mac into the working day.
+- When the limit or the deadline passes first, the gate could not run. Its command does not run, it gets no row in `results.tsv`, and the run prints `== <gate>: COULD NOT RUN (...)`. The verdict is `INCOMPLETE (not run: ...)` and names it, whether it is required or not, and the exit code is 3 unless a gate failed. It is never a `PASS`, and the next gate still runs.
 
 The wait changes how a gate starts, never what it runs or what passes: the thresholds, the tests, the order and the protected categories stay as they are.
 

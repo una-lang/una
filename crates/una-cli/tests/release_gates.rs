@@ -1350,6 +1350,7 @@ fn the_class_q_gates_are_those_whose_verdict_depends_on_the_load() {
     assert_eq!(
         quiet,
         [
+            "determinism",
             "hunt",
             "hunt-linux-arm64",
             "limits",
@@ -1498,6 +1499,63 @@ fn a_class_q_gate_on_a_machine_that_is_never_quiet_could_not_run() {
         &[("STUB_LOUD", "1")],
     );
     assert_eq!(result_of(&out, "deps"), "PASS", "{}", text(&output));
+    // The run's deadline (UNA_GATES_QUIET_DEADLINE): once passed, every class Q gate left could
+    // not run at once, with no reading, and a gate that is not class Q still runs; before it, a
+    // quiet machine runs the gate as before.
+    let _ = std::fs::remove_file(&log);
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["limits", "deps", "limits-linux-arm64"],
+        &source,
+        &[
+            ("STUB_LOG", &log_path),
+            ("UNA_GATES_QUIET_DEADLINE", "1700000000"),
+        ],
+    );
+    let both = text(&output);
+    assert_eq!(output.status.code(), Some(3), "{both}");
+    for gate in ["limits", "limits-linux-arm64"] {
+        assert!(
+            both.contains(&format!("== {gate}: COULD NOT RUN")),
+            "{gate}: {both}"
+        );
+        let gate_log = std::fs::read_to_string(out.join(format!("logs/{gate}.log"))).unwrap();
+        assert!(
+            gate_log.contains("the run's deadline for a quiet machine has passed (0 checks")
+                && !gate_log.contains("check 1 at"),
+            "{gate_log}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "");
+    assert_eq!(result_of(&out, "deps"), "PASS");
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["limits"],
+        &source,
+        &[("UNA_GATES_QUIET_DEADLINE", "1700003600")],
+    );
+    assert_eq!(result_of(&out, "limits"), "PASS", "{}", text(&output));
+    for bad in ["", "08:00", "17000000", "1700000000.5"] {
+        let _ = std::fs::remove_dir_all(out.join("logs"));
+        let output = gates_of(
+            &script,
+            &sha,
+            &out,
+            &["limits"],
+            &source,
+            &[("UNA_GATES_QUIET_DEADLINE", bad)],
+        );
+        assert_eq!(output.status.code(), Some(2), "{bad}: {}", text(&output));
+        assert!(
+            text(&output).contains("UNA_GATES_QUIET_DEADLINE is the time after which"),
+            "{bad}"
+        );
+        assert!(!out.join("logs").exists(), "{bad}: a gate ran");
+    }
     // A limit that is not a whole number of minutes from 5 to 720 stops the run before any gate.
     for bad in ["0", "4", "721", "abc", ""] {
         let _ = std::fs::remove_dir_all(out.join("logs"));
@@ -3057,12 +3115,13 @@ fn gates_copy(dir: &Path, targets: &str) -> PathBuf {
         .unwrap();
     }
     // The quiet machine (#2780): the copy's readers stand in for a machine that is quiet at once,
-    // or never when `STUB_LOUD` is set, and its pause only moves a stand-in clock, so a class Q
+    // or never when `STUB_LOUD` is set, and its pause only moves a stand-in clock, which starts at
+    // 1700000000 seconds since the epoch at each run (for UNA_GATES_QUIET_DEADLINE), so a class Q
     // gate of a fixture starts at once (scripts/release-gates-quiet-test.sh tests the wait).
     let quiet = std::fs::read_to_string(root().join("scripts/release-gates-quiet.sh")).unwrap()
         + "quiet_idle() { if [ -n \"${STUB_LOUD:-}\" ]; then echo 10.0; else echo 99.0; fi; }\n\
            quiet_load1() { echo 0.50; }\nquiet_cpus() { echo 8; }\nquiet_ours() { :; }\n\
-           STUB_NOW=0\nquiet_clock() { echo \"$STUB_NOW\"; }\n\
+           STUB_NOW=1700000000\nquiet_clock() { echo \"$STUB_NOW\"; }\n\
            quiet_sleep() { STUB_NOW=$((STUB_NOW + $1)); }\n";
     std::fs::write(dir.join("scripts/release-gates-quiet.sh"), quiet).unwrap();
     std::fs::write(dir.join("scripts/release-targets.txt"), targets).unwrap();

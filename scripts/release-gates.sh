@@ -108,8 +108,9 @@
 # never a FAIL row. The locale is set, not checked: every gate runs under LC_ALL=C (#2177).
 # The quiet machine (#2780): before the command of each class Q gate (QUIET_GATES, below), the run
 # waits for two consecutive quiet readings 2 minutes apart, for at most UNA_GATES_QUIET_MINUTES
-# (default 60, from 5 to 720; any other value is a usage error); a gate whose wait ends without
-# them could not run: no row, so the verdict is INCOMPLETE.
+# (default 60, from 5 to 720; any other value is a usage error) and, when UNA_GATES_QUIET_DEADLINE
+# is set (seconds since the epoch; any other value is a usage error), never past it; a gate whose
+# wait ends without them could not run: no row, so the verdict is INCOMPLETE.
 # Exit code: the record's verdict (#1933): 0 for PASS (every gate), 1 for FAIL (a gate failed, or
 # the archives are not exactly one per shipped target), 3 for INCOMPLETE (a required gate did not
 # run, or a named class Q gate could not run for want of a quiet machine, #2780), 4 for could not
@@ -304,11 +305,15 @@ BESIDE_ISOLATED=" build deps "
 # timing oracles, the cryptography's statistical timing tests or wall-clock scaling tests; hunt
 # and hunt-linux-arm64 judge each compiler run against a timeout; limits and its Linux legs
 # measure memory, CPU and wall-clock limits; owner-replay runs under a watchdog; solver-identity
-# compares the solver's answers, which a time limit can change. linux and limits-linux wait only
+# compares the solver's answers, which a time limit can change, and determinism compares two runs
+# of `una --json check` of every case, whose solver children run under the same processor-time
+# limit (a false FAIL only, as solver-identity's). UNA_GATES_QUIET_DEADLINE, seconds since the
+# epoch, bounds the whole run: once it has passed, each class Q gate left could not run at once.
+# linux and limits-linux wait only
 # when they run here; reading the hosted runner's evidence measures nothing on this machine. The
-# other gates compare outputs or digests, with no clock in their verdict; build runs beside
+# other gates compare outputs or digests, with no clock or solver limit in their verdict; build runs beside
 # sanitize by design (#2181, #2250: its load can give a false FAIL there, never a false PASS).
-QUIET_GATES=" timing-channels mac linux linux-arm64 hunt hunt-linux-arm64 limits limits-linux limits-linux-arm64 owner-replay solver-identity "
+QUIET_GATES=" timing-channels mac linux linux-arm64 hunt hunt-linux-arm64 limits limits-linux limits-linux-arm64 owner-replay solver-identity determinism "
 . "$REPO/scripts/release-gates-quiet.sh"
 quiet_limit || exit 2
 for gate in $QUIET_GATES; do

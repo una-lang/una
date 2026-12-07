@@ -5,7 +5,8 @@
 # readers, so no case sleeps: a machine quiet at once starts after its two readings; one quiet
 # after some checks waits for them, and a streak broken by one loud reading starts again; one
 # never quiet ends at the limit as could-not-run; a reading that cannot be read is never quiet;
-# a bad limit is refused. Then the real readers on this machine: numbers, and the process list
+# a bad limit or deadline is refused; a passed deadline ends every wait at once; only what a
+# process runs makes it a build of ours, not a word among its arguments. Then the real readers on this machine: numbers, and the process list
 # without this test's own processes but with an orphan named like cargo.
 #
 # Usage: scripts/release-gates-quiet-test.sh
@@ -146,6 +147,54 @@ check "a quiet reading is quiet" quiet_judge 60 3.99 8 0 ""
 check "idle 59.9% is not" eval '! quiet_judge 59.9 1.0 8 0 "" > /dev/null'
 check "load1 4.00 of 8 is not" eval '! quiet_judge 95 4.00 8 0 "" > /dev/null'
 
+# The run's deadline (UNA_GATES_QUIET_DEADLINE): once passed, no wait and no reading at all; one
+# that passes during a wait ends it at the next check; unset, the limit alone bounds the wait.
+# Here the stand-in clock reads 1000000000 at the start of a wait: a deadline equal to it has
+# passed, and one 300 s later ends a 60-minute wait after the check at 240 s.
+quiet_clock() { echo $((NOW + 999999000)); }
+UNA_GATES_QUIET_DEADLINE=1000000000 wait_with q
+check "a passed deadline: not started" same "$WAIT_STATUS" 1
+check "a passed deadline: no reading" same "$(checks "$work/log")" 0
+check "a passed deadline: could not run, in the log" has "$work/log" "could not run t: the run's deadline for a quiet machine has passed (0 checks, UNA_GATES_QUIET_DEADLINE 1000000000"
+check "a passed deadline: not a PASS" has "$work/out" "not a PASS"
+UNA_GATES_QUIET_DEADLINE=1000000300 wait_with l
+check "a deadline during the wait: not started" same "$WAIT_STATUS" 1
+check "a deadline during the wait: three checks" same "$(checks "$work/log")" 3
+check "a deadline during the wait: the deadline is named" has "$work/log" "the run's deadline for a quiet machine has passed (3 checks"
+UNA_GATES_QUIET_DEADLINE=1000000300 wait_with q
+check "quiet before the deadline: started" same "$WAIT_STATUS" 0
+UNA_GATES_QUIET_DEADLINE=1000000120 wait_with q
+check "quiet only past the deadline: not started" same "$WAIT_STATUS" 1
+quiet_clock() { echo "$NOW"; }
+deadline_of() { (UNA_GATES_QUIET_DEADLINE=$1 quiet_limit 2> /dev/null && echo "${QUIET_DEADLINE:-unset}") || echo refused; }
+check "a deadline of 10 digits" same "$(deadline_of 1796000000)" 1796000000
+check "no deadline" same "$( (unset UNA_GATES_QUIET_DEADLINE; quiet_limit && echo "${QUIET_DEADLINE:-unset}") )" unset
+for bad in "" 0 12345678 123456789012 abc 1796000000.5 " 1796000000" "1796000000 " -1796000000 08:00 "1796000000;true" 0179600000; do
+    check "the deadline '$bad' is refused" same "$(deadline_of "$bad")" refused
+done
+check "a refused deadline names the variable" sh -c 'UNA_GATES_QUIET_DEADLINE=08:00 bash -c ". \"\$1/scripts/release-gates-quiet.sh\"; quiet_limit" sh "$1" 2>&1 | grep -q "UNA_GATES_QUIET_DEADLINE is the time after which"' sh "$root"
+unset UNA_GATES_QUIET_DEADLINE
+
+# What counts as ours: what a process runs, never a word among its arguments. A pr-check queued
+# in sem.py runs nothing; the pr-check it starts once it holds a slot does.
+is_ours() { printf '%s\n' "$1" | awk "$(quiet_ours_awk)"'{ exit !ours($0) }'; }
+for c in "cargo build --release" "/u/.rustup/toolchains/x/bin/rustc --crate-name a" \
+    "/u/.cargo/bin/cargo-nextest nextest run" "/W/.una-harness/targets/2780/debug/una check x" \
+    "/W/una/target/release/una run p" "target/debug/una test" "una-bench run" \
+    "/bin/bash /W/ops/pr-check.sh --rebase /W/una/wt" "/bin/bash /W/ops/merge.sh 12" \
+    "python3 -B scripts/check.py" "/bin/bash scripts/release-gates.sh 0123 out" \
+    "/opt/x/Python.app/Contents/MacOS/Python -I -m harness.bench.run execute" \
+    "python3.12 -I /W/una/scripts/check.py --all"; do
+    check "ours: $c" is_ours "$c"
+done
+for c in "/opt/x/Python.app/Contents/MacOS/Python -I /W/ops/tools/sem.py 1 prcheck -- /W/ops/pr-check.sh --rebase /W/una/wt" \
+    "python3 -I /W/ops/tools/sem.py 1 prcheck -- /W/ops/pr-check.sh /W/una/wt" \
+    "/bin/zsh -c cargo build" "/bin/sh -c scripts/release-gates.sh 0123 out" "vim scripts/release-gates.sh" "grep -E cargo|pr-check.sh" \
+    "/usr/local/bin/una lsp" "/u/.una/bin/una check x" "caffeinate -i scripts/release-gates.sh" \
+    "python3 -m http.server" "tail -f /W/ops/merge.sh" "/bin/bash -x" ""; do
+    check "not ours: '$c'" eval '! is_ours "$c"'
+done
+
 # The limit: whole minutes from 5 to 720, the default 60; anything else is refused, and no
 # value skips the wait.
 limit_of() { (UNA_GATES_QUIET_MINUTES=$1 quiet_limit 2> /dev/null && echo "$QUIET_LIMIT") || echo refused; }
@@ -167,9 +216,12 @@ if [ "$(uname -s)" = Darwin ] || [ "$(uname -s)" = Linux ]; then
     v=$(real_quiet_cpus)
     check "the CPU count is a number ($v)" eval '[[ $v =~ ^[1-9][0-9]*$ ]]'
     # A process of ours outside this test's tree (an orphan) is seen; one inside it is not. Each
-    # is a sleep whose command line names a cargo (`exec -a`), short enough not to be cut.
+    # is a sleep whose command line names a cargo (`exec -a`), short enough not to be cut. A
+    # pr-check queued in sem.py, outside the tree too, is not ours: it waits and runs nothing.
     orphan=/quiet-test-$$-orphan/cargo child=/quiet-test-$$-child/cargo
+    queued="/quiet-test-$$-queued/python3 -I /W/ops/tools/sem.py 1 prcheck -- /W/ops/pr-check.sh"
     ( bash -c 'exec -a "$1" sleep 30' sh "$orphan" < /dev/null > /dev/null 2>&1 & )
+    ( bash -c 'exec -a "$1" sleep 30' sh "$queued" < /dev/null > /dev/null 2>&1 & )
     bash -c 'exec -a "$1" sleep 30' sh "$child" < /dev/null > /dev/null 2>&1 &
     child_pid=$!
     sleep 1
@@ -178,7 +230,10 @@ if [ "$(uname -s)" = Darwin ] || [ "$(uname -s)" = Linux ]; then
     check "an orphan cargo is a build of ours" eval 'printf "%s\n" "$ours" | grep -q -F "$orphan 30"'
     check "this run's own cargo is not" eval '! printf "%s\n" "$ours" | grep -q -F "$child"'
     check "nor this run itself" eval '! printf "%s\n" "$ours" | grep -q -F "release-gates-quiet-test.sh"'
+    check "the queued pr-check is seen by ps" eval 'ps -axo command= | grep -q -F "/quiet-test-$$-queued/"'
+    check "nor a queued pr-check" eval '! printf "%s\n" "$ours" | grep -q -F "/quiet-test-$$-queued/"'
     pkill -f "^$orphan 30" 2> /dev/null
+    pkill -f "^/quiet-test-$$-queued/" 2> /dev/null
     kill "$child_pid" 2> /dev/null
     wait "$child_pid" 2> /dev/null
 else
