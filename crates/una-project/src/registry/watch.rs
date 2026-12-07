@@ -49,21 +49,11 @@ fn too_many(source: &str) -> String {
     )
 }
 
-/// Whether `name` is a package's name: `name` or `owner/name`, each part a lowercase identifier
-/// of at most 64 bytes.
+/// Whether `name` is a package's name: `name` or `owner/name` by the one rule the manifest and
+/// every log entry apply ([`crate::tlog::state::package_name`], ADR 0122 rules 6 and 44), so a
+/// local watch position or submission record names no package a log entry could not.
 fn is_package_name(name: &str) -> bool {
-    let part = |text: &str| {
-        !text.is_empty()
-            && text.len() <= 64
-            && text.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
-            && text
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-    };
-    match name.split_once('/') {
-        Some((owner, short)) => part(owner) && part(short),
-        None => part(name),
-    }
+    crate::tlog::state::package_name(name).is_ok()
 }
 
 /// Where watching an owner stopped: the count of entries seen of each chain, and the
