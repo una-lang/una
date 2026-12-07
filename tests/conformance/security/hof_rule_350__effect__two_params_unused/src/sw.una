@@ -1,6 +1,6 @@
--- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): reject: two type parameters: the decided argument goes to a parameter the callback never sees (conservative)
+-- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): accept: two type parameters: the decided argument goes to `y`, which `two` never reads, and `f` receives only `c`, which no decision chose, so what `two` writes does not depend on the decision (spec/07 §7 rule 8, decisions given to functions); edition 0.1 rejected it conservatively
 -- spec: spec/07 §7
--- expect: error U4002 at src/sw.una:17:3
+-- expect: ok
 module sw
 
 pub capability Log

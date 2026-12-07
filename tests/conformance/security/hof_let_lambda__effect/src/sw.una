@@ -1,7 +1,6 @@
--- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): rule: an effectful lambda cannot be bound by let (U3006)
+-- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): rule: a lambda bound by let has no `uses`, so its call of the effectful `k` is U3003 (spec/04 §3, spec/05 §9) and the program, which would give the decision to `k`, does not compile; the decision given to a let-bound lambda is pinned by hof_let_lambda__result (U4003), and to an effectful callback by hof_direct_param__effect (U4002)
 -- spec: spec/07 §7
--- expect: error U3003 at src/sw.una:26:23
--- expect: error U4001 at src/sw.una:27:5
+-- expect: error U3003 at src/sw.una:25:23
 module sw
 
 pub capability Log
