@@ -154,7 +154,7 @@ fn the_clone_gate_checks_out_exactly_the_commit_and_records_it() {
     // A run of some gates is not a validation of the commit.
     assert!(
         record.contains(
-            "Verdict: INCOMPLETE (not run: formal, limits, solver-identity, linux, limits-linux, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, release, reproducible, docs, toolchain-free, limits-linux-arm64, hunt-linux-arm64, linux-arm64)"
+            "Verdict: INCOMPLETE (not run: formal, limits, solver-identity, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, linux, limits-linux, release, reproducible, docs, toolchain-free, limits-linux-arm64, hunt-linux-arm64, linux-arm64)"
         ),
         "{record}"
     );
@@ -228,8 +228,6 @@ fn the_gates_run_in_one_fail_fast_order_that_keeps_their_dependencies() {
             "formal",
             "limits",
             "solver-identity",
-            "linux",
-            "limits-linux",
             // sanitize beside deps and build (#2181).
             "deps",
             "build",
@@ -242,6 +240,10 @@ fn the_gates_run_in_one_fail_fast_order_that_keeps_their_dependencies() {
             "timing-channels",
             "mac",
             "owner-replay",
+            // The readers of the hosted x86-64 evidence, late, so the hosted run runs beside
+            // the gates of this machine and the first reader waits for it at its turn (#2775).
+            "linux",
+            "limits-linux",
             // The archives, and what reads them.
             "release",
             "reproducible",
@@ -273,9 +275,42 @@ fn the_gates_run_in_one_fail_fast_order_that_keeps_their_dependencies() {
     }
     // The hunt builds its re-check with the pinned Lean that formal installs.
     assert!(at("formal") < at("hunt"));
-    // timing-channels right after native, with no Docker gate before it but the two that read
-    // the hosted evidence on the gate machine.
+    // timing-channels right after native, with no Docker gate before it.
     assert_eq!(at("timing-channels"), at("native") + 1);
+    for gate in [
+        "linux",
+        "limits-linux",
+        "release",
+        "reproducible",
+        "toolchain-free",
+        "limits-linux-arm64",
+        "hunt-linux-arm64",
+        "linux-arm64",
+    ] {
+        assert!(at("timing-channels") < at(gate), "{gate} is a Docker gate");
+    }
+    // The gates that read the hosted x86-64 evidence come after every gate of this machine that
+    // does not (#2775): the hosted run, over two hours, runs beside them; linux and limits-linux
+    // come before release, the other reader, so a red evidence FAILs before its long build.
+    for gate in ["linux", "limits-linux"] {
+        for local in [
+            "formal",
+            "limits",
+            "solver-identity",
+            "deps",
+            "build",
+            "sanitize",
+            "hunt",
+            "determinism",
+            "native",
+            "timing-channels",
+            "mac",
+            "owner-replay",
+        ] {
+            assert!(at(local) < at(gate), "{local} before {gate}");
+        }
+        assert!(at(gate) < at("release"), "{gate} before release");
+    }
     // sanitize starts at the first of deps and build and every other gate waits for it, so the
     // three are contiguous; the gates before them never wait for sanitize.
     let mut three = [at("deps"), at("build"), at("sanitize")];
@@ -291,14 +326,7 @@ fn the_gates_run_in_one_fail_fast_order_that_keeps_their_dependencies() {
     );
     // The cheap gates that need no build come before the build (the card's first group; `docs`
     // needs the release archive, above).
-    for gate in [
-        "formal",
-        "limits",
-        "solver-identity",
-        "linux",
-        "limits-linux",
-        "deps",
-    ] {
+    for gate in ["formal", "limits", "solver-identity", "deps"] {
         assert!(at(gate) < at("build"), "{gate} before build");
     }
     // The longest gates come last of all but their own group's order.
@@ -1575,6 +1603,360 @@ fn a_class_q_gate_on_a_machine_that_is_never_quiet_could_not_run() {
         assert!(!out.join("logs").exists(), "{bad}: a gate ran");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The elapsed times, in seconds, of the progress lines `waiting for hosted run ... elapsed XmYYs`
+/// (or `XhYYmZZs`) in `text`, in order.
+fn hosted_progress(text: &str) -> Vec<u64> {
+    text.lines()
+        .filter(|line| line.starts_with("release gates: waiting for hosted run "))
+        .map(|line| {
+            let elapsed = line.split(", elapsed ").nth(1).unwrap();
+            let elapsed = elapsed.split(',').next().unwrap();
+            let mut seconds = 0;
+            let mut number = 0;
+            for c in elapsed.chars() {
+                assert!(
+                    matches!(c, '0'..='9' | 'h' | 'm' | 's'),
+                    "elapsed {elapsed}"
+                );
+                match c {
+                    '0'..='9' => number = number * 10 + u64::from(c.to_digit(10).unwrap()),
+                    'h' => (seconds, number) = (seconds + number * 3600, 0),
+                    'm' => (seconds, number) = (seconds + number * 60, 0),
+                    's' => (seconds, number) = (seconds + number, 0),
+                    _ => {}
+                }
+            }
+            seconds
+        })
+        .collect()
+}
+
+/// The hosted x86-64 run waited for at the gate that reads it (#2775): the gates of this machine
+/// run first while the run is unfinished, the reader waits for it at its turn with a progress line
+/// at most 5 minutes apart and then reads the evidence; an unfinished run at the bound could not
+/// run, and a failed or missing run FAILs without the reader. None of them passes.
+#[test]
+fn a_gate_that_reads_the_hosted_evidence_waits_for_its_run_and_never_passes_without_it() {
+    if head().is_none() {
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gates-hosted-wait");
+    let (script, sha, out) = gate_fixture(&dir, SHIPPED);
+    let log = dir.join("stub.log");
+    let gh_log = dir.join("gh.log");
+    let states = dir.join("states");
+    let (log_path, gh_path, states_path) = (
+        log.display().to_string(),
+        gh_log.display().to_string(),
+        states.display().to_string(),
+    );
+    let source = dir.join("source");
+    let text = |output: &Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    let reset = |lines: &str| {
+        let _ = std::fs::remove_file(&log);
+        let _ = std::fs::remove_file(&gh_log);
+        std::fs::write(&states, lines).unwrap();
+    };
+    let hosted_env = [
+        ("STUB_LOG", log_path.as_str()),
+        ("STUB_GH_LOG", gh_path.as_str()),
+        ("STUB_GH_STATES", states_path.as_str()),
+        ("STUB_HOSTED", "1"),
+    ];
+    let with = |extra: &[(&'static str, &'static str)]| {
+        let mut env: Vec<(&str, &str)> = hosted_env.to_vec();
+        env.extend_from_slice(extra);
+        env
+    };
+
+    // Queued, in progress for 9 minutes, then a success: the gate of this machine (limits) runs
+    // first, linux waits at its turn and then reads the evidence and passes.
+    reset(&format!("queued\n{}success\n", "in_progress\n".repeat(9)));
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["limits", "linux"],
+        &source,
+        &with(&[]),
+    );
+    let both = text(&output);
+    assert_eq!(output.status.code(), Some(3), "{both}");
+    assert_eq!(result_of(&out, "limits"), "PASS", "{both}");
+    assert_eq!(result_of(&out, "linux"), "PASS", "{both}");
+    let calls = std::fs::read_to_string(&log).unwrap();
+    let limits_at = calls.find("limits.sh").expect(&calls);
+    let read_at = calls
+        .find(&format!("hosted-evidence.sh {sha} linux"))
+        .expect(&calls);
+    assert!(limits_at < read_at, "{calls}");
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    for line in [
+        "release gates: waiting for hosted run 4242 (linux-x86-64.yml, linux, queued), elapsed 0m00s, before linux (#2775)",
+        "release gates: waiting for hosted run 4242 (linux-x86-64.yml, linux, in_progress), elapsed 5m00s, before linux (#2775)",
+        "has ended with success, after 10m00s of waiting before linux",
+    ] {
+        assert!(gate_log.contains(line), "{line}: {gate_log}");
+        // The run's output, which the nightly copies into operator/run.log.
+        assert!(both.contains(line), "{line}: {both}");
+    }
+    // The reader ran after the wait ended: its line follows the wait's last.
+    assert!(
+        gate_log.find("has ended with success").unwrap()
+            < gate_log.find("the runner's log of linux").unwrap(),
+        "{gate_log}"
+    );
+    // A progress line at most 5 minutes apart, from the start of the wait to its end (10 min).
+    let progress = hosted_progress(&gate_log);
+    assert_eq!(progress.first(), Some(&0), "{gate_log}");
+    let mut last = 0;
+    for at in progress.iter().copied().chain([600]) {
+        assert!(at - last <= 300, "{progress:?}");
+        last = at;
+    }
+    // REST only: every call `gh api repos/...`, never GraphQL; the stand-in exits 9 otherwise.
+    let gh = std::fs::read_to_string(&gh_log).unwrap();
+    assert!(
+        gh.lines().count() >= 11
+            && gh
+                .lines()
+                .all(|l| l.starts_with("gh api repos/una-lang/una/actions/")),
+        "{gh}"
+    );
+    assert!(!gh.contains("graphql"), "{gh}");
+
+    // A second reader of the same run waits no more: one listing when it ended with success.
+    reset("in_progress\nsuccess\n");
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["linux", "limits-linux"],
+        &source,
+        &with(&[]),
+    );
+    assert_eq!(result_of(&out, "limits-linux"), "PASS", "{}", text(&output));
+    let gate_log = std::fs::read_to_string(out.join("logs/limits-linux.log")).unwrap();
+    assert!(
+        gate_log.contains("the hosted run 4242 of") && !gate_log.contains("waiting for hosted run"),
+        "{gate_log}"
+    );
+
+    // Never ending: at the run's bound (UNA_GATES_HOSTED_MINUTES) linux could not run, with no
+    // row and no read of the evidence, a later reader could not run at once, the gate after them
+    // still runs, and the verdict is INCOMPLETE, never PASS.
+    reset("in_progress\n");
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["linux", "limits-linux", "deps"],
+        &source,
+        &with(&[("UNA_GATES_HOSTED_MINUTES", "5")]),
+    );
+    let both = text(&output);
+    assert_eq!(output.status.code(), Some(3), "{both}");
+    for gate in ["linux", "limits-linux"] {
+        assert!(
+            both.contains(&format!(
+                "== {gate}: COULD NOT RUN (the hosted x86-64 run of {sha} had not ended by the run's bound, #2775)"
+            )),
+            "{gate}: {both}"
+        );
+        assert!(rows(&out).iter().all(|row| row[0] != gate), "{gate}");
+        assert!(!both.contains(&format!("== {gate}: PASS")), "{both}");
+    }
+    assert!(
+        !std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("hosted-evidence.sh")
+    );
+    assert_eq!(result_of(&out, "deps"), "PASS");
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    assert!(
+        gate_log.contains("could not run linux: the hosted run 4242 (linux-x86-64.yml) is still in_progress at the run's bound, after 5m00s of waiting"),
+        "{gate_log}"
+    );
+    // One line at the start; the bound, 5 minutes later, ends the wait before the next.
+    assert_eq!(hosted_progress(&gate_log), [0], "{gate_log}");
+    let gate_log = std::fs::read_to_string(out.join("logs/limits-linux.log")).unwrap();
+    assert!(
+        gate_log.contains("could not run limits-linux")
+            && gate_log.contains("after 0m00s of waiting"),
+        "{gate_log}"
+    );
+    let record = std::fs::read_to_string(out.join("record.md")).unwrap();
+    assert!(
+        record.contains("Verdict: INCOMPLETE (not run: "),
+        "{record}"
+    );
+    assert!(record.contains("linux, limits-linux"), "{record}");
+
+    // The run's deadline (UNA_GATES_QUIET_DEADLINE, the stand-in clock starts at 1700000000)
+    // bounds the wait too.
+    reset("in_progress\n");
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["linux"],
+        &source,
+        &with(&[("UNA_GATES_QUIET_DEADLINE", "1700000120")]),
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    assert!(
+        gate_log.contains("at the run's bound, after 2m00s of waiting"),
+        "{gate_log}"
+    );
+
+    // A listing that cannot be read is no evidence: waited on, then could not run.
+    reset("error\n");
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["linux"],
+        &source,
+        &with(&[("UNA_GATES_HOSTED_MINUTES", "5")]),
+    );
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+    assert!(rows(&out).iter().all(|row| row[0] != "linux"));
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    assert!(
+        gate_log.contains("waiting for hosted run (the listing cannot be read)")
+            && gate_log.contains("could not run linux"),
+        "{gate_log}"
+    );
+
+    // A failed run, after a wait: linux FAILs without reading, and the record names why.
+    reset("in_progress\nfailure\n");
+    let output = gates_of(&script, &sha, &out, &["linux"], &source, &with(&[]));
+    let both = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{both}");
+    assert_eq!(result_of(&out, "linux"), "FAIL", "{both}");
+    assert!(
+        !std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("hosted-evidence.sh")
+    );
+    let failed = format!(
+        "hosted evidence: FAIL (linux of {sha}: the dispatched run 4242 of linux-x86-64.yml ended failure"
+    );
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    assert!(gate_log.contains(&failed), "{gate_log}");
+    let record = std::fs::read_to_string(out.join("record.md")).unwrap();
+    assert!(record.contains(&format!("- linux: {failed}")), "{record}");
+
+    // No dispatched run (a pull request's successful run is no evidence): waited for 10 minutes
+    // to appear, then linux FAILs without reading.
+    reset("none\n");
+    let output = gates_of(&script, &sha, &out, &["linux"], &source, &with(&[]));
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert_eq!(result_of(&out, "linux"), "FAIL");
+    assert!(
+        !std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("hosted-evidence.sh")
+    );
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    assert!(
+        gate_log.contains("waiting for hosted run (none listed yet)")
+            && gate_log.contains(
+                "no dispatched run of linux-x86-64.yml on this commit, none appeared within 600s"
+            ),
+        "{gate_log}"
+    );
+
+    // Where the Docker engine is x86-64 the leg runs here: no wait, no call to GitHub.
+    reset("in_progress\n");
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["linux"],
+        &source,
+        &[
+            ("STUB_LOG", log_path.as_str()),
+            ("STUB_GH_LOG", gh_path.as_str()),
+            ("STUB_GH_STATES", states_path.as_str()),
+        ],
+    );
+    assert_eq!(result_of(&out, "linux"), "PASS", "{}", text(&output));
+    assert!(!gh_log.exists());
+
+    // A limit that is not a whole number of minutes from 5 to 720 stops the run before any gate.
+    for bad in ["0", "4", "721", "abc", ""] {
+        let _ = std::fs::remove_dir_all(out.join("logs"));
+        let output = gates_of(
+            &script,
+            &sha,
+            &out,
+            &["linux"],
+            &source,
+            &[("UNA_GATES_HOSTED_MINUTES", bad)],
+        );
+        assert_eq!(output.status.code(), Some(2), "{bad}: {}", text(&output));
+        assert!(
+            text(&output).contains("UNA_GATES_HOSTED_MINUTES is the limit of the wait"),
+            "{bad}"
+        );
+        assert!(!out.join("logs").exists(), "{bad}: a gate ran");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // The release gate reads the x86-64 archive's evidence when that target ships: it waits too,
+    // and a failed run FAILs it before its build.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gates-hosted-wait-release");
+    let (script, sha, out) = gate_fixture(
+        &dir,
+        "aarch64-apple-darwin\naarch64-unknown-linux-gnu\nx86_64-unknown-linux-gnu\n",
+    );
+    let log = dir.join("stub.log");
+    let states = dir.join("states");
+    let (log_path, states_path) = (log.display().to_string(), states.display().to_string());
+    let env = [
+        ("STUB_LOG", log_path.as_str()),
+        ("STUB_GH_STATES", states_path.as_str()),
+        ("STUB_HOSTED", "1"),
+    ];
+    std::fs::write(&states, "in_progress\nfailure\n").unwrap();
+    let output = gates_of(&script, &sha, &out, &["release"], &source_of(&dir), &env);
+    assert_eq!(result_of(&out, "release"), "FAIL", "{}", text(&output));
+    assert!(
+        !std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("local-release.sh")
+    );
+    let gate_log = std::fs::read_to_string(out.join("logs/release.log")).unwrap();
+    assert!(
+        gate_log.contains("waiting for hosted run 4242")
+            && gate_log.contains("hosted evidence: FAIL (release of"),
+        "{gate_log}"
+    );
+    std::fs::write(&states, "in_progress\nsuccess\n").unwrap();
+    let output = gates_of(&script, &sha, &out, &["release"], &source_of(&dir), &env);
+    assert!(
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("local-release.sh"),
+        "{}",
+        text(&output)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The scratch repository of `gate_fixture(dir, ..)`.
+fn source_of(dir: &Path) -> PathBuf {
+    dir.join("source")
 }
 
 /// Plants the release tag `v9.9.9` in the clone of `out` as a killed release gate leaves it,
@@ -3104,6 +3486,7 @@ fn gates_copy(dir: &Path, targets: &str) -> PathBuf {
     std::fs::create_dir_all(dir.join("scripts")).unwrap();
     for file in [
         "release-gates.sh",
+        "release-gates-hosted.sh",
         "release-gates-tag.sh",
         "release-targets.sh",
         "release-summary.py",
@@ -3128,6 +3511,42 @@ fn gates_copy(dir: &Path, targets: &str) -> PathBuf {
     dir.join("scripts/release-gates.sh")
 }
 
+/// The stand-in `gh` of `gates_of` (#2775): REST only (`gh api`; anything else exits 9), each
+/// call logged to `STUB_GH_LOG` when set. The listing of the commit's linux-x86-64.yml runs holds
+/// a successful run of a pull request (event `pull_request`, never evidence) and the dispatched
+/// run 4242 in the state of the first line of the file `STUB_GH_STATES`, which each listing
+/// removes but for the last: `queued` or `in_progress` (unfinished), `success`, `failure`, `none`
+/// (no dispatched run) or `error` (the listing fails); `success` when the file is not given. The
+/// jobs of run 4242: `z3-library` completed, `linux` in progress.
+const GH_STUB: &str = r#"#!/bin/sh
+[ -z "${STUB_GH_LOG:-}" ] || echo "gh $*" >> "$STUB_GH_LOG"
+[ "$1" = api ] || exit 9
+case $2 in
+    repos/una-lang/una/actions/workflows/linux-x86-64.yml/runs\?*)
+        sha=${2#*head_sha=}
+        sha=${sha%%&*}
+        state=success
+        if [ -n "${STUB_GH_STATES:-}" ]; then
+            state=$(head -n 1 "$STUB_GH_STATES")
+            if [ "$(wc -l < "$STUB_GH_STATES")" -gt 1 ]; then
+                tail -n +2 "$STUB_GH_STATES" > "$STUB_GH_STATES.tmp" && mv "$STUB_GH_STATES.tmp" "$STUB_GH_STATES"
+            fi
+        fi
+        pr="{\"id\":9999,\"event\":\"pull_request\",\"head_sha\":\"$sha\",\"status\":\"completed\",\"conclusion\":\"success\"}"
+        case $state in
+            error) echo "HTTP 502" >&2; exit 1 ;;
+            none) echo "{\"workflow_runs\":[$pr]}" ;;
+            success | failure) echo "{\"workflow_runs\":[$pr,{\"id\":4242,\"event\":\"workflow_dispatch\",\"head_sha\":\"$sha\",\"status\":\"completed\",\"conclusion\":\"$state\"}]}" ;;
+            *) echo "{\"workflow_runs\":[$pr,{\"id\":4242,\"event\":\"workflow_dispatch\",\"head_sha\":\"$sha\",\"status\":\"$state\",\"conclusion\":null}]}" ;;
+        esac
+        ;;
+    repos/una-lang/una/actions/runs/4242/jobs\?*)
+        echo '{"jobs":[{"name":"z3-library","status":"completed"},{"name":"linux","status":"in_progress"}]}'
+        ;;
+    *) exit 9 ;;
+esac
+"#;
+
 /// Runs `script` as `gates_again` runs the repository's, unchecked, with no Keychain, cloning
 /// from `source`, with `env` set, and a fake `docker` whose context is Docker Desktop's.
 fn gates_of(
@@ -3147,10 +3566,12 @@ fn gates_of(
         "#!/bin/sh\ncase \"$1 $2\" in 'context show') echo desktop-linux ;; esac\nexit 0\n",
     )
     .unwrap();
+    std::fs::write(bin.join("gh"), GH_STUB).unwrap();
     let status = Command::new("chmod")
         .arg("755")
         .arg(bin.join("security"))
         .arg(bin.join("docker"))
+        .arg(bin.join("gh"))
         .status()
         .unwrap();
     assert!(status.success());
@@ -3166,6 +3587,9 @@ fn gates_of(
         .env("UNA_GATES_SOURCE", source)
         .env("DOCKER_CONTEXT", "desktop-linux")
         .env_remove("DOCKER_HOST")
+        .env_remove("UNA_HOSTED_GH")
+        .env_remove("UNA_HOSTED_REPOSITORY")
+        .env_remove("UNA_GATES_HOSTED_MINUTES")
         .env_remove("UNA_PRIVACY_PATTERN")
         .env_remove("UNA_NEUTRALITY_PATTERN")
         .env("UNA_GATES_UNCHECKED", "1")
@@ -3633,7 +4057,7 @@ fn the_required_gates_follow_the_shipped_targets() {
     for (list, missing) in [
         (
             "aarch64-apple-darwin\naarch64-unknown-linux-gnu\nx86_64-unknown-linux-gnu\n",
-            "formal, limits, solver-identity, linux, limits-linux, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, release, reproducible, docs, toolchain-free, limits-linux-arm64, hunt-linux-arm64, linux-arm64",
+            "formal, limits, solver-identity, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, linux, limits-linux, release, reproducible, docs, toolchain-free, limits-linux-arm64, hunt-linux-arm64, linux-arm64",
         ),
         (
             "aarch64-apple-darwin\n",
