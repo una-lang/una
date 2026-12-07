@@ -1,0 +1,15 @@
+-- test: the `uses` of `handle` are held to `run grants none`, the listed empty set, as `main`'s are (spec/31 §7, spec/30 §2 rule 5)
+-- spec: spec/30 §2
+-- expect: error U3012 at src/srv.una:12:3
+module srv
+
+import std.host (Reply, Request)
+
+--- Reads the time and answers every request with `ok`. The reading is not in the reply: in a
+--- `serve` package it carries `L_srv`, the top label of the preview (ADR 0116 amendment of
+--- 2026-11-09).
+pub handle(request: internal Request) -> internal Reply
+  uses @clock: Clock[now]
+=
+  let now = @clock.now()
+  Reply(status: 200, headers: [], body: "ok")

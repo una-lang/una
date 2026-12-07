@@ -265,13 +265,76 @@ fn a_budget_of_0_is_carried_as_written() {
 }
 
 #[test]
+fn an_empty_grant_list_migrates_to_grants_none() {
+    // ADR 0122 amendment of 2026-12-06, item 5: `grants = []` is the final set of `una check`
+    // (#925), written `grants none`, with its comment, and read back as the same listed empty
+    // set; a `run` section is written for it alone.
+    let migrated = round_trip(&format!(
+        "{HEAD_0_3}\n[run]\nentry = \"a\"\n# No host capability.\ngrants = []\n"
+    ));
+    assert!(
+        migrated.ends_with("\nrun\n  entry a\n  -- No host capability.\n  grants none\n"),
+        "{migrated}"
+    );
+    let migrated = round_trip(&format!("{HEAD_0_3}\n[run]\ngrants = []\n"));
+    assert!(migrated.ends_with("\nrun\n  grants none\n"), "{migrated}");
+    let (after, errors) = parse_ita_manifest(&migrated);
+    assert_eq!(errors, []);
+    assert!(after.grants_listed);
+    assert!(after.grants.is_empty());
+    let migrated = round_trip(&format!(
+        "{HEAD_0_3}\n[run]\nentry = \"a\"\nmax_memory = 64\ngrants = []\n"
+    ));
+    assert!(
+        migrated.ends_with("\nrun\n  entry a\n  max_memory 64\n  grants none\n"),
+        "{migrated}"
+    );
+    // An absent key writes no `grants` line, and no `run` section with nothing else in it.
+    let migrated = round_trip(&format!("{HEAD_0_3}\n[run]\nentry = \"a\"\n"));
+    assert!(!migrated.contains("grants"), "{migrated}");
+    let migrated = round_trip(&format!("{HEAD_0_3}\n[run]\n"));
+    assert!(!migrated.contains("run"), "{migrated}");
+    let (after, _) = parse_ita_manifest(&migrated);
+    assert!(!after.grants_listed);
+}
+
+#[test]
+fn grants_none_reads_as_an_empty_grant_list_in_una_toml() {
+    // ADR 0122 amendment of 2026-12-06, item 3: the reader gives `grants none` the settings
+    // `[run] grants = []` has, and tells both from an absent key and from a malformed line.
+    let (toml, errors) =
+        una_project::parse_manifest(&format!("{HEAD_0_3}\n[run]\nentry = \"a\"\ngrants = []\n"));
+    assert_eq!(errors, []);
+    let head = "ita a\n  version 1.2.3\n  edition 0.4\n\nrun\n  entry a\n";
+    let (ita, errors) = parse_ita_manifest(&format!("{head}  grants none\n"));
+    assert_eq!(errors, []);
+    assert_eq!(Settings::of(&ita), Settings::of(&toml));
+    let (absent, errors) = parse_ita_manifest(head);
+    assert_eq!(errors, []);
+    assert_eq!(
+        Settings::of(&absent).differences(&Settings::of(&toml)),
+        ["`[run] grants`"]
+    );
+    for malformed in [
+        "  grants\n",
+        "  grants none\n    console\n",
+        "  grants none console\n",
+        "  grants\n    none\n",
+        "  grants None\n",
+        "  grants none\n  grants none\n",
+    ] {
+        let (read, errors) = parse_ita_manifest(&format!("{head}{malformed}"));
+        assert!(
+            errors.iter().all(|e| e.code == una_diag::Code::U7008) && !errors.is_empty(),
+            "{malformed:?}: {errors:?}"
+        );
+        assert!(!read.grants_listed, "{malformed:?}");
+    }
+}
+
+#[test]
 fn a_setting_that_ita_una_cannot_write_refuses_the_migration() {
-    // #2627: `grants = []` is the final set of `una check` (#925), so a `main` that uses a
-    // capability is U3012; `run grants` cannot be empty, and dropping it would check nothing.
     let refused = |toml: &str| migrate(toml, Some(LOCK), None).unwrap_err();
-    let reasons = refused(&format!("{HEAD_0_3}\n[run]\nentry = \"a\"\ngrants = []\n"));
-    assert_eq!(reasons.len(), 1, "{reasons:?}");
-    assert!(reasons[0].contains("`[run] grants = []`"), "{reasons:?}");
     // A function locked to no clause.
     let reasons = refused(&format!("{HEAD_0_3}\n[contracts]\n\"a.f\" = []\n"));
     assert!(reasons[0].contains("`a.f`"), "{reasons:?}");

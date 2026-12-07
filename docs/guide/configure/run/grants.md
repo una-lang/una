@@ -57,7 +57,7 @@ The grant specs:
 | `http:` with limit suffixes, such as `http:<origin>;10/second` (edition `0.4`; this spec form is for `--grant`, and `ita.una` writes limits as lines) | the same, at most at that rate |
 | `serve:<scheme>://<address>:<port>`, with `;<item>` suffixes (edition `0.4`; this spec form is for `--grant`, and `ita.una` writes a `serve` line with item lines) | accepting connections at that address, and `HttpServer` (see [Serving HTTP](../../serving-http.md)) |
 
-`una run` also takes `--grant <spec>` flags; the grants of `una.toml` and of the flags apply together. The grants of edition `0.4` are given with `--grant`, or in the `run` section of `ita.una` (see [`ita.una`](../ita/manifest.md)); in `ita.una`, limits and `serve` items are lines below their grant. In `una.toml`, a `serve:` spec is U7002 in every edition.
+`una run` also takes `--grant <spec>` flags; the grants of `una.toml` and of the flags apply together. The grants of edition `0.4` are given with `--grant`, or in the `run` section of `ita.una` (see [`ita.una`](../ita/manifest.md)); in `ita.una`, limits and `serve` items are lines below their grant. In `una.toml`, a `serve:` spec is U7002 in every edition. An empty list, `grants = []`, is a list too: it grants nothing, so `una check` reports every host operation of `main` (U3012), and `una run` takes only its `--grant` flags. In `ita.una` that list is `grants none`; a `run` with no `grants` line, like a `[run]` with no `grants` key, leaves the grants to `--grant`.
 
 ## Examples
 

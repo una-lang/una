@@ -742,6 +742,30 @@ fn a_package_of_edition_0_4_or_0_5_is_found_through_ita_una_at_tier_0() {
 }
 
 #[test]
+fn the_editor_holds_main_to_grants_none_as_una_check_does() {
+    // ADR 0122 amendment of 2026-12-06, item 3 (#2635): the server reads `ita.una` through the
+    // reader `una check` uses, so `run grants none` is the listed empty set there too: the
+    // host operation of `main` is U3012 in the editor, as on the command line.
+    let main = "module app\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"hi\")\n";
+    let dir = ita_package("grants-none", "0.5", &[("app.una", main)]);
+    std::fs::write(
+        dir.join("ita.una"),
+        "ita grants_none\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry app\n  grants none\n",
+    )
+    .unwrap();
+    let file = dir.join("src/app.una");
+    let cli = cli_check(&dir);
+    assert_eq!(cli["diagnostics"][0]["code"], "U3012", "{cli}");
+    let mut session = Session::start(None);
+    session.open(&file, main);
+    assert_eq!(
+        session.published(&file),
+        converted(&dir, &cli["diagnostics"])
+    );
+    session.finish();
+}
+
+#[test]
 fn a_package_of_edition_0_4_or_0_5_is_found_through_ita_una_at_tier_1() {
     let text = "module app\n\nimport util (twice)\n\npub kind Pos = Int where it > 0\n\npub half(n: Pos) -> Pos = n - 1\n\npub next(n: Pos) -> Pos = twice(n)\n";
     for edition in ["0.4", "0.5"] {

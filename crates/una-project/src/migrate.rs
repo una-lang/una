@@ -238,16 +238,9 @@ const QUOTED_NAME: usize = 200;
 const QUOTED_MESSAGE: usize = 1000;
 
 /// The settings of `una.toml` that `ita.una` cannot write (#2627): each refuses the migration,
-/// since writing nothing in their place would give the package a looser default.
+/// since writing nothing in their place would give the package a looser default. `[run]
+/// grants = []` is not one: it is written `grants none` (ADR 0122 amendment of 2026-12-06).
 fn inexpressible(manifest: &Manifest, refusal: &mut Refusal) {
-    // `grants = []` is a final set that grants nothing (#925), and `una check` holds every
-    // `main` to it; `run grants` lists at least one grant, and without it nothing is checked.
-    if manifest.grants_listed && manifest.grants.is_empty() {
-        refusal.push(
-            "una.toml: `[run] grants = []` grants no host capability, which ita.una cannot write, since its `run grants` lists at least one grant; list the grants the program needs, or remove the key"
-                .to_owned(),
-        );
-    }
     for contract in &manifest.contracts {
         if contract.clauses.is_empty() {
             refusal.push(format!(
@@ -427,7 +420,10 @@ fn sections(manifest: &Manifest, budget_written: bool, comments: &Comments, out:
             }
         }
     }
-    if manifest.entry.is_some() || manifest.max_memory.is_some() || !manifest.grants.is_empty() {
+    // A listed `grants`, an empty list included, writes the section (ADR 0122 amendment of
+    // 2026-12-06, item 5); an absent key writes no `grants` line.
+    let grants_listed = manifest.grants_listed || !manifest.grants.is_empty();
+    if manifest.entry.is_some() || manifest.max_memory.is_some() || grants_listed {
         out.section(comments, "run", "run");
         if let Some(entry) = &manifest.entry {
             out.comments_at(1, &comments.before_key("run", "entry"));
@@ -437,7 +433,11 @@ fn sections(manifest: &Manifest, budget_written: bool, comments: &Comments, out:
             out.comments_at(1, &comments.before_key("run", "max_memory"));
             out.line(1, &format!("max_memory {budget}"));
         }
-        if !manifest.grants.is_empty() {
+        if grants_listed && manifest.grants.is_empty() {
+            // `grants = []`: the listed empty set, never an empty `grants` line.
+            out.comments_at(1, &comments.before_key("run", "grants"));
+            out.line(1, "grants none");
+        } else if grants_listed {
             out.comments_at(1, &comments.before_key("run", "grants"));
             out.line(1, "grants");
             for grant in &manifest.grants {

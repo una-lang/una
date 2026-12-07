@@ -461,10 +461,9 @@ const REJECTED_AS_INTERNAL: &[&str] = &[
 /// The conformance packages of edition `0.3` whose `una.toml` `una migrate` refuses by design,
 /// each with the text of its refusal: the case pins a manifest that `ita.una` cannot write, so it
 /// stays in edition `0.3`, the newest edition a `una.toml` names (ADR 0140 rules 11 and 18).
-const REFUSED_BY_MIGRATE: &[(&str, &str)] = &[(
-    "authority/empty_grants",
-    "`[run] grants = []` grants no host capability, which ita.una cannot write",
-)];
+/// None today: `authority/empty_grants`, `[run] grants = []`, migrates to `run grants none`
+/// since the ADR 0122 amendment of 2026-12-06 (#2635), and is compared as every other case.
+const REFUSED_BY_MIGRATE: &[(&str, &str)] = &[];
 
 /// The conformance packages of edition `0.3` that hold a module out of canonical form on purpose,
 /// to pin its U7001: `una migrate` writes the canonical form of edition `0.4`, which repairs what

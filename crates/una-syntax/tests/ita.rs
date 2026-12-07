@@ -899,3 +899,129 @@ fn error_ranges_index_the_text_with_crlf_line_ends() {
         );
     }
 }
+
+#[test]
+fn grants_none_is_the_listed_empty_set() {
+    // ADR 0122 amendment of 2026-12-06, item 1: `grants none` lists no grant, after `entry`
+    // and `max_memory`, as the `grants` line is placed.
+    let head = "ita x\n  version 0.1.0\n  edition 0.4\n\nrun\n";
+    for body in [
+        "  grants none\n",
+        "  entry main\n  grants none\n",
+        "  entry main\n  max_memory 64\n  grants none\n",
+        "  grants none  -- no host capability\n",
+    ] {
+        let (manifest, errors) = parse_manifest(&format!("{head}{body}"));
+        assert_eq!(messages(&errors), Vec::<String>::new(), "{body}");
+        let run = manifest.run.unwrap();
+        assert!(run.grants.is_empty(), "{body}");
+        assert!(run.grants_none.is_some(), "{body}");
+    }
+    // Edition 0.5 reads it too (item 6): no edition gate.
+    let (manifest, errors) = parse_manifest(
+        "ita x\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry main\n  grants none\n",
+    );
+    assert!(errors.is_empty(), "{:?}", messages(&errors));
+    assert!(manifest.run.unwrap().grants_none.is_some());
+    // A block lists its grants and is not `none`.
+    let (manifest, errors) = parse_manifest(&format!("{head}  grants\n    console\n"));
+    assert!(errors.is_empty());
+    let run = manifest.run.unwrap();
+    assert_eq!(run.grants.len(), 1);
+    assert_eq!(run.grants_none, None);
+    // No `grants` line: nothing listed.
+    let (manifest, errors) = parse_manifest(&format!("{head}  entry main\n"));
+    assert!(errors.is_empty());
+    let run = manifest.run.unwrap();
+    assert!(run.grants.is_empty());
+    assert_eq!(run.grants_none, None);
+}
+
+#[test]
+fn a_malformed_grants_line_is_an_error_and_lists_nothing() {
+    // ADR 0122 amendment of 2026-12-06, item 3: each malformed form is an error at its line,
+    // and the `run` section is read with no grants listed: never as the empty set.
+    let head = "ita x\n  version 0.1.0\n  edition 0.4\n\nrun\n  entry main\n";
+    let cases = [
+        // A block under `grants none`.
+        (
+            "  grants none\n    console\n",
+            "`grants none` lists no grant",
+            8,
+        ),
+        // Anything after `grants none`, or after `grants`.
+        (
+            "  grants none, console\n",
+            "nothing follows `grants none`",
+            7,
+        ),
+        ("  grants none none\n", "nothing follows `grants none`", 7),
+        ("  grants console\n", "after `grants`", 7),
+        ("  grants None\n", "after `grants`", 7),
+        ("  grants NONE\n", "after `grants`", 7),
+        ("  grants \"none\"\n", "after `grants`", 7),
+        // A line `none` inside a block, alone or among grants.
+        ("  grants\n    none\n", "`none` is not a grant", 8),
+        (
+            "  grants\n    console\n    none\n",
+            "`none` is not a grant",
+            9,
+        ),
+        (
+            "  grants\n    none\n    console\n",
+            "`none` is not a grant",
+            8,
+        ),
+        // `None` inside a block is not a grant either.
+        ("  grants\n    None\n", "found `None`", 8),
+        // A repeated line, in either form.
+        (
+            "  grants none\n  grants none\n",
+            "`grants` appears twice",
+            8,
+        ),
+        (
+            "  grants none\n  grants\n    console\n",
+            "`grants` appears twice",
+            8,
+        ),
+        (
+            "  grants\n    console\n  grants none\n",
+            "`grants` appears twice",
+            9,
+        ),
+        // An empty `grants` line: still an error, never read as empty.
+        ("  grants\n", "`grants` has no grant below it", 7),
+    ];
+    for (body, expected, line) in cases {
+        let text = format!("{head}{body}");
+        let (manifest, errors) = parse_manifest(&text);
+        let found = errors
+            .iter()
+            .find(|e| e.message.contains(expected))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{body:?}: expected {expected:?}, got {:?}",
+                    messages(&errors)
+                )
+            });
+        let at = text[..found.range.start].matches('\n').count() + 1;
+        assert_eq!(at, line, "{body:?}: {}", found.message);
+        let run = manifest.run.unwrap();
+        assert!(run.grants.is_empty(), "{body:?}");
+        assert_eq!(run.grants_none, None, "{body:?}");
+    }
+}
+
+#[test]
+fn the_canonical_form_writes_grants_none_in_place() {
+    // ADR 0122 amendment of 2026-12-06, item 4: `una fmt` writes `grants none` two spaces in
+    // from `run`, one space between the words.
+    let text = "ita x\n  version 0.1.0\n  edition 0.4\n\nrun\n  entry main\n  grants    none\n";
+    assert_eq!(
+        format(text).unwrap(),
+        "ita x\n  version 0.1.0\n  edition 0.4\n\nrun\n  entry main\n  grants none\n"
+    );
+    let canonical = "ita x\n  version 0.1.0\n  edition 0.4\n\nrun\n  entry main\n  max_memory 64\n  grants none\n";
+    assert_eq!(format(canonical).unwrap(), canonical);
+}

@@ -1,0 +1,9 @@
+-- test: `run grants none` in ita.una is the listed empty set of [run] grants = [], so every host use of main is U3012 (spec/13 §5, spec/30 §2 rule 5)
+-- spec: spec/30 §2
+-- expect: error U3012 at src/app/main.una:7:3
+module app.main
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("hi")
