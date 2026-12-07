@@ -12,6 +12,8 @@ reason(failure: HttpError) -> Text
     is TooLarge -> "the response is too large"
     is Tls -> "the certificate failed"
     is Protocol -> "not HTTP/1.1"
+    is Interrupted -> "the host asked to stop while it waited"
+    is RateLimited -> "the grant's queue at its limit was full"
 
 pub main() -> Unit
   uses @console: Console[print]

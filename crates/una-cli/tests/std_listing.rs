@@ -3181,6 +3181,21 @@ const EXAMPLE_ONLY: [&str; 2] = ["std.host HttpServer", "std.host Exchange"];
 /// escape budget is 0 by default.
 const CHECKED_BUDGET: &str = "\n[escape_budget]\nchecked_per_module = 1\n";
 
+/// The same budget in an `ita.una` (ADR 0122), the section `una migrate` writes for it between
+/// the package and `run`: an example of the newest edition that uses `checked` exactly once may
+/// carry it (#2657).
+const CHECKED_BUDGET_ITA: &str = "\nescapes\n  checked per module 1\n";
+
+/// The examples' `ita.una` of `edition`, with the budget of one `checked` when `checks` is 1.
+fn example_ita(edition: &str, checks: usize) -> String {
+    let manifest = EXAMPLE_ITA.replace("<edition>", edition);
+    if checks == 1 {
+        manifest.replacen("\n\nrun\n", &format!("\n{CHECKED_BUDGET_ITA}\nrun\n"), 1)
+    } else {
+        manifest
+    }
+}
+
 /// `una ARGS` in `dir`.
 fn una(dir: &Path, args: &[&str]) -> std::process::Output {
     std::process::Command::new(pinned_una::una_with_runtime())
@@ -3239,7 +3254,7 @@ fn each_example_of_the_reference_checks_prints_its_output_and_needs_its_item() {
             // The manifest grants no more than printing, and allows one `checked` only to an
             // example that uses exactly one. It is of edition 0.2, or of the item's first edition
             // when the item is newer (#904): from edition 0.4 an `ita.una` with its `ita.lock`
-            // (ADR 0122), which allow no `checked`.
+            // (ADR 0122), which allow no `checked` but in an example of the newest edition (#2657).
             let first = items
                 .iter()
                 .find(|item| item.module == module && item.name == name)
@@ -3260,11 +3275,8 @@ fn each_example_of_the_reference_checks_prints_its_output_and_needs_its_item() {
             // An example may instead be of the newest edition, `NEWEST_EXAMPLE_EDITION`, whose
             // words new documentation uses (#2648): then its manifest is that edition's.
             let edition = if read("ita.una").as_deref()
-                == Some(
-                    EXAMPLE_ITA
-                        .replace("<edition>", NEWEST_EXAMPLE_EDITION)
-                        .as_str(),
-                ) {
+                == Some(example_ita(NEWEST_EXAMPLE_EDITION, checks).as_str())
+            {
                 NEWEST_EXAMPLE_EDITION
             } else {
                 first
@@ -3293,8 +3305,15 @@ fn each_example_of_the_reference_checks_prints_its_output_and_needs_its_item() {
                 }
             } else {
                 let manifest = read("ita.una").unwrap_or_default();
-                let allowed = EXAMPLE_ITA.replace("<edition>", edition);
-                if manifest != allowed || checks != 0 {
+                // Only the newest edition's examples may use `checked`, once, with its budget
+                // (#2657); an example of an item's first edition from 0.4 uses none.
+                let allowed = example_ita(edition, checks);
+                let checks_allowed = if edition == NEWEST_EXAMPLE_EDITION {
+                    checks <= 1
+                } else {
+                    checks == 0
+                };
+                if manifest != allowed || !checks_allowed {
                     problems.push(format!(
                         "{example}: ita.una is not the examples' manifest of edition {edition}, with {checks} uses of `checked`: {manifest:?}"
                     ));
