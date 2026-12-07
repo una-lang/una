@@ -1,6 +1,6 @@
 """Writes formal/UnaFormal/F1/BoundaryImportTests.lean (#562) from `una --json core`.
 
-The package is `formal/gen/boundary_import_tests/`, edition 0.2, with the modules `app` and
+The package is `formal/gen/boundary_import_tests/`, edition 0.3, with the modules `app` and
 `vendor`. The export does not write `una.toml`'s `[boundaries]` yet (edition 0.3, #562's R9), so
 the documents are the export with a `boundaries` key added, one ceiling for `vendor` each:
 

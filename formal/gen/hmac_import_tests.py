@@ -1,6 +1,6 @@
 """Writes formal/UnaFormal/F1/HmacImportTests.lean (#587) from `una --json core --with-rejected`.
 
-The packages are `formal/gen/hmac_import_tests/{plain,branch,interp,with}/`, edition 0.2, each with the
+The packages are `formal/gen/hmac_import_tests/{plain,branch,interp,with}/`, edition 0.3, each with the
 modules `main` and the trusted `release`, from the conformance cases `via_hmac_only_public_failure`,
 `via_hmac_under_branch` and `via_hmac_interpolated_key` of ADR 0098 (#497); `with` adds a handler
 of `Keys` that delegates under another key name, installed around `passes` by a `with`, as
