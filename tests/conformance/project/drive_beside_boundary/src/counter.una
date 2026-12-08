@@ -1,0 +1,16 @@
+-- test: the module of `drive` in the root, outside every boundary, is run with the run's grants; the boundary and the dependency it calls get none by name (spec/05 §4 rule 5, spec/30 §12 rule 5)
+-- spec: spec/13 §7
+-- expect: ok
+module counter
+
+import meter (advance)
+import std.drive (Tick)
+import util.window (clamped)
+
+pub init() -> Int = 0
+
+pub step(edit count: Int, input: Tick) -> Unit
+  uses @console: Console[print]
+=
+  count = clamped(advance(count, missed: input.missed), cap: 1000)
+  @console.print("step {count}")

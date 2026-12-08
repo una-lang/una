@@ -1,0 +1,18 @@
+ita case
+  version 0.1.0
+  edition 0.4
+
+needs
+  util from path "deps/util"
+    accept name
+
+boundaries
+  views
+
+run
+  grants
+    console
+    serve "http://127.0.0.1:8080"
+
+serve
+  module health

@@ -1,0 +1,17 @@
+-- test: the module of `serve` in the root, outside every boundary, is run with the run's grants; the boundary and the dependency it calls get none by name (spec/05 §4 rule 5, spec/30 §12 rule 5)
+-- spec: spec/13 §7
+-- expect: ok
+module health
+
+import std.host (Reply, Request)
+import util.paths (is_health)
+import views (body_of)
+
+pub handle(request: internal Request) -> internal Reply
+  uses @console: Console[print]
+=
+  @console.print("request")
+  if is_health(request.segments)
+    Reply(status: 200, headers: [], body: body_of(true))
+  else
+    Reply(status: 404, headers: [], body: body_of(false))

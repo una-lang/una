@@ -834,7 +834,8 @@ fn parse_ceiling(text: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// U7002 for keys whose extents overlap, a boundary that is also trusted, and a `[run]` entry
-/// inside a boundary (ADR 0093 rules 8 to 10). The keys are sorted, so a key and a key below it
+/// inside a boundary (ADR 0093 rules 8 to 10); U7008 for the module of `drive` or `serve`
+/// inside a boundary, which the host runs with the run's grants as it runs the entry. The keys are sorted, so a key and a key below it
 /// are found in one pass: O(k log k).
 pub(crate) fn boundary_conflicts(manifest: &Manifest, errors: &mut Vec<ProjectError>) {
     let code = manifest.format.code();
@@ -892,6 +893,26 @@ pub(crate) fn boundary_conflicts(manifest: &Manifest, errors: &mut Vec<ProjectEr
                 entry.value, boundary.module.value
             ),
         ));
+    }
+    // The host calls the module of `drive` or `serve` with the run's grants by name, as it calls
+    // `main`, so it sits outside every boundary too (`spec/05 §4` rule 5, `spec/30 §12`).
+    let driven = [
+        ("drive", manifest.drive.as_ref().map(|drive| &drive.module)),
+        ("serve", manifest.serve.as_ref().map(|serve| &serve.module)),
+    ];
+    for (section, module) in driven {
+        if let Some(module) = module
+            && let Some(boundary) = boundary_of(&module.value)
+        {
+            errors.push(ProjectError::new(
+                code,
+                module.range.clone(),
+                format!(
+                    "the `{section}` module `{}` is inside the boundary `{}`, whose grants would bypass its ceiling",
+                    module.value, boundary.module.value
+                ),
+            ));
+        }
     }
 }
 

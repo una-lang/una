@@ -1368,6 +1368,25 @@ pub fn project(package: &Package) -> (Manifest, Vec<Diagnostic>) {
                 ),
             });
         }
+        // The modules the host drives get the run's grants by name, as the entry does.
+        let driven = [
+            ("drive", manifest.drive.as_ref().map(|drive| &drive.module)),
+            ("serve", manifest.serve.as_ref().map(|serve| &serve.module)),
+        ];
+        for (section, module) in driven {
+            if let Some(module) = module
+                && inside(&module.value)
+            {
+                reaching.push(ProjectError {
+                    code: Code::U7008,
+                    range: module.range.clone(),
+                    message: format!(
+                        "the `{section}` module `{}` is a dependency's module; only the root's modules are run with its grants",
+                        module.value
+                    ),
+                });
+            }
+        }
         located(manifest_id, reaching);
         match package.lock {
             Some(id) => {

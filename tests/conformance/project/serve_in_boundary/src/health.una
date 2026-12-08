@@ -1,0 +1,12 @@
+-- test: the module of `serve` inside a boundary is U7008: the host calls its `handle` and `on_stop` with the run's grants by name, which would bypass the ceiling (spec/05 §4 rule 5)
+-- spec: spec/13 §7
+-- expect: error U7008 at ita.una:14:10
+module health
+
+import std.host (Reply, Request)
+
+pub handle(request: internal Request) -> internal Reply
+  uses @console: Console[print]
+=
+  @console.print("request")
+  Reply(status: 200, headers: [], body: "ok")

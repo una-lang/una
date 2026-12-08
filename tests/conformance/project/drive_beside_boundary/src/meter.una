@@ -1,0 +1,4 @@
+module meter
+
+--- The count after one tick and the ticks it missed.
+pub advance(count: Int, missed: Int) -> Int = count + 1 + missed
