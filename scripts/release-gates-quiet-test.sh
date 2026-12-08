@@ -198,7 +198,7 @@ done
 # The limit: whole minutes from 5 to 720, the default 60; anything else is refused, and no
 # value skips the wait.
 limit_of() { (UNA_GATES_QUIET_MINUTES=$1 quiet_limit 2> /dev/null && echo "$QUIET_LIMIT") || echo refused; }
-check "the default limit is 60 minutes" sh -c 'unset UNA_GATES_QUIET_MINUTES; . "$1/scripts/release-gates-quiet.sh"; quiet_limit && [ "$QUIET_LIMIT" = 3600 ]' sh "$root"
+check "the default limit is 60 minutes" bash -c 'unset UNA_GATES_QUIET_MINUTES; . "$1/scripts/release-gates-quiet.sh"; quiet_limit && [ "$QUIET_LIMIT" = 3600 ]' sh "$root"
 check "5 minutes" same "$(limit_of 5)" 300
 check "720 minutes" same "$(limit_of 720)" 43200
 for bad in "" 0 4 721 -5 abc 60s " 60" "60 " 1e3 060 99999 "60;true"; do
