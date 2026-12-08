@@ -1,0 +1,4 @@
+[package]
+name = "generic_fn_result_direct_read_capture_0_3"
+version = "0.1.0"
+edition = "0.3"

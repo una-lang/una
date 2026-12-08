@@ -424,13 +424,16 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// The flows into declared types that passed while a type variable in them could still be
     /// raised, checked again once the declaration ends ([`Checker::settle_flows`], #2793).
     pub(crate) unsettled_flows: Vec<super::flow::UnsettledFlow>,
+    /// The labels of values whose type held a variable, as code read them, checked again once
+    /// the declaration ends ([`Checker::settle_flows`], #2793).
+    pub(crate) unsettled_reads: Vec<super::flow::UnsettledRead>,
     /// The statement whose expression is checked, for repairs that add a `with` binding.
     pub(crate) statement: Option<Statement>,
     /// In a `do` line, the operands of `attempt` and the lambdas, whose failures do not reach
     /// the `do` expression's error kind (D-170).
     pub(crate) absorbed: Vec<Span>,
     /// The number of diagnostics when the declaration started.
-    started: usize,
+    pub(crate) started: usize,
 }
 
 /// A statement `line_expr [ with_clause ]` whose expression is checked (`spec/05 §3`).
@@ -655,6 +658,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             instantiations: Vec::new(),
             escaped: Vec::new(),
             unsettled_flows: Vec::new(),
+            unsettled_reads: Vec::new(),
             statement: None,
             absorbed: Vec::new(),
             started,

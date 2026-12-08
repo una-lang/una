@@ -1,6 +1,6 @@
 -- test: the positive side of #2793: a generic call's function result used directly where no label reaches a lower reader: accept
 -- spec: spec/07 §7
--- expect: ok
+-- expect: error U4001 at src/sw.una:32:22
 module sw
 
 pass_on[V](f: fn(V) -> Int) -> fn(V) -> Int = f

@@ -525,14 +525,30 @@ impl Checker<'_, '_, '_> {
     /// Checks again, with the final labels of the declaration's variables, each flow that
     /// passed while a variable in it was not final (#2793). A flow refused now is U4001 at its
     /// span, as it would have been had the variables been final when it was checked; a span
-    /// that has a U4001 already keeps that one. O(F × S) for `F` such flows of types of size
-    /// `S`, as when they were first checked.
+    /// that has a U4001 already keeps that one. O(F × (S + log D)) for `F` such flows and
+    /// reads of types of size `S` and `D` diagnostics of the declaration, plus O(D) once.
     pub(crate) fn settle_flows(&mut self) {
+        if self.unsettled_flows.is_empty() && self.unsettled_reads.is_empty() {
+            return;
+        }
+        // The places of this declaration's U4001, gathered once: a flow is checked again only
+        // where none is reported, in O(log D) for D diagnostics of the declaration.
+        let mut refused: std::collections::BTreeSet<una_diag::Location> = self
+            .report
+            .diagnostics
+            .get(self.started..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|d| d.code == Code::U4001)
+            .map(|d| d.primary.clone())
+            .collect();
         let flows = std::mem::take(&mut self.unsettled_flows);
         for flow in flows {
-            if self.report.has(Code::U4001, flow.span) {
+            let place = self.report.location(flow.span);
+            if refused.contains(&place) {
                 continue;
             }
+            let before = self.report.count();
             // The label rules applied where the flow was recorded.
             self.flow_checked(
                 flow.span,
@@ -542,9 +558,48 @@ impl Checker<'_, '_, '_> {
                 &flow.into,
                 flow.advice,
             );
+            if self.report.count() != before {
+                refused.insert(place);
+            }
         }
         // A flow refused above records nothing; one that passes again is final now.
         self.unsettled_flows.clear();
+        let reads = std::mem::take(&mut self.unsettled_reads);
+        let top = self.top();
+        for read in reads {
+            let place = self.report.location(read.span);
+            if refused.contains(&place) {
+                continue;
+            }
+            let now = self.deep(&read.ty);
+            if below(&now, &read.label, &top) {
+                continue;
+            }
+            refused.insert(place);
+            let shown = ShowLabeled(&self.labeled(&read.ty), self).to_string();
+            let message = format!(
+                "{} is `{}` where the code was checked, and this value is `{shown}`: a flow from `{now}` to `{}`",
+                read.what, read.label, read.label
+            );
+            self.report.error(Code::U4001, read.span, message);
+        }
+    }
+
+    /// Records that code read the labels of a value of type `ty` at `span`, described by `what`,
+    /// while a variable in `ty` may still rise: once the declaration ends, every label `ty`
+    /// then has MUST be below what was read, or the code computed with labels that were too
+    /// low (U4001 at `span`, #2793).
+    pub(crate) fn read_labels(&mut self, span: Span, ty: &Ty, what: &str) {
+        if !self.labels() || !ty.flags().var {
+            return;
+        }
+        let label = self.deep(ty);
+        self.unsettled_reads.push(UnsettledRead {
+            span,
+            ty: ty.clone(),
+            label,
+            what: what.to_owned(),
+        });
     }
 
     /// [`Checker::flow`] into `expected`; the message shows `shown` instead when given, and
@@ -1209,4 +1264,14 @@ pub(crate) struct UnsettledFlow {
     shown: Option<Ty>,
     into: String,
     advice: Option<String>,
+}
+
+/// The labels code read of a value whose type held a variable, kept to be checked again when
+/// the declaration ends ([`Checker::read_labels`]).
+#[derive(Clone, Debug)]
+pub(crate) struct UnsettledRead {
+    span: Span,
+    ty: Ty,
+    label: Label,
+    what: String,
 }

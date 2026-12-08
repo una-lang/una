@@ -1,6 +1,7 @@
 -- test: a labeled value reaches a lower reader through the function result of a generic call used directly, not bound first (#2793): reject: immediate lambda
 -- spec: spec/07 §7
--- expect: error U4001 at src/sw.una:16:51
+-- expect: error U4001 at src/sw.una:17:45
+-- expect: error U4001 at src/sw.una:17:51
 module sw
 
 pass_on[V](f: fn(V) -> Int) -> fn(V) -> Int = f
