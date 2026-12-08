@@ -749,7 +749,9 @@ impl<'a> Checker<'_, 'a, '_> {
     /// A lambda given for an `of` parameter, checked in its caller's context: its operations
     /// use the caller's capabilities, under the caller's program counter raised by `raise`
     /// (`spec/07 §7` rule 9), and they count for the call (ADR 0062). `types` are its
-    /// parameter types, already bound from `mark` on.
+    /// parameter types, already bound from `mark` on; `read_params` are its parameters whose
+    /// expected type holds a variable, whose labels as the body reads them are checked again
+    /// once the declaration ends, as for any lambda (#2793).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn inherited_lambda(
         &mut self,
@@ -760,6 +762,7 @@ impl<'a> Checker<'_, 'a, '_> {
         types: Vec<Ty>,
         result: Option<Ty>,
         mark: usize,
+        read_params: &[(Span, Ty, String)],
     ) -> Ty {
         let pc_from = if argument.raise.is_public() {
             self.ctx.pc_from
@@ -789,6 +792,16 @@ impl<'a> Checker<'_, 'a, '_> {
             if let Some(result) = &result {
                 checker.flow(body.span, &found, result, "the result of this lambda");
                 checker.fn_flow(body.span, result, &found);
+            }
+            // A later argument may raise a variable in a parameter's type after the body read
+            // its labels, as a lambda given for another parameter whose result is that
+            // variable (#2793).
+            for (at, given, name) in read_params {
+                checker.read_labels(
+                    *at,
+                    given,
+                    &format!("lambda parameter `{name}`, as its body reads it,"),
+                );
             }
             found
         });

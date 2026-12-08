@@ -2156,7 +2156,16 @@ impl<'a> Checker<'_, 'a, '_> {
         self.summary_needs(Owner::Lambda(span), &uses, level);
         self.captured_needs(&uses, span);
         if let Some(argument) = inherit {
-            return self.inherited_lambda(argument, params, body, span, types, result, mark);
+            return self.inherited_lambda(
+                argument,
+                params,
+                body,
+                span,
+                types,
+                result,
+                mark,
+                &read_params,
+            );
         }
         if (!uses.is_empty() || fails.is_some())
             && !site.argument
