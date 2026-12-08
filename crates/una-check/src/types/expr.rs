@@ -2064,10 +2064,11 @@ impl<'a> Checker<'_, 'a, '_> {
                             // its body assumes for the parameter. D-145: a label
                             // or function type the written type drops is U4001 or U3003 at it.
                             self.fn_flow_param(written.span, &lowered, &from_shape);
-                            let given = self.labeled(&from_shape);
+                            // With the variables in it, so that the flow is checked again
+                            // once they are final (#2793).
                             self.flow(
                                 written.span,
-                                &given,
+                                &from_shape,
                                 &lowered,
                                 &format!("lambda parameter `{name}`"),
                             );
@@ -2081,6 +2082,18 @@ impl<'a> Checker<'_, 'a, '_> {
                 // into its parameter, contravariantly.
                 (None, Some(from_shape)) => {
                     let assumed = self.labeled(&from_shape);
+                    // A variable in it may rise after the body has read its labels, in an
+                    // operator, a condition or an interpolation, later in the body itself or
+                    // after it: the body assumes the labels the parameter has now, when it is
+                    // bound, a variable still unsolved counted as `public`, so the values the
+                    // lambda receives flow into them, checked again once the variables are
+                    // final (#2793). For every lambda, one given for an `of` parameter
+                    // included.
+                    self.read_labels(
+                        param.name.span,
+                        &from_shape,
+                        &format!("lambda parameter `{name}`, as its body reads it,"),
+                    );
                     (assumed.clone(), assumed)
                 }
                 (None, None) => {

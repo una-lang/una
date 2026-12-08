@@ -1,0 +1,20 @@
+-- test: the repairs of the conservative refusals of #2793: an annotated lambda parameter, and a `fold` accumulator whose element type is known when it is bound: accept
+-- spec: spec/07 §7
+-- expect: ok
+module sw
+
+both_secret[V](f: fn(V) -> secret Int, g: fn(Int) -> V) -> secret Int = f(g(0))
+
+pub passed(s: secret Int) -> secret Int = both_secret(f: fn(x: secret Int) -> x, g: fn(n) -> s)
+
+pub collected(xs: List[secret Int]) -> List[secret Int] = xs.fold(initial: [],
+  step: fn(acc: List[secret Int], x) -> acc.append(item: x)
+)
+
+pub concat[T](front: List[T], back: List[T]) -> List[T] = back.fold(initial: front,
+  step: fn(acc, x) -> acc.append(item: x)
+)
+
+pub newest_first[T](items: List[T]) -> List[T] = items.fold(initial: [],
+  step: fn(acc: List[T], x) -> concat([x], back: acc)
+)

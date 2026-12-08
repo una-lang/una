@@ -9,7 +9,7 @@ use super::Report;
 use super::authority::{Base, Pass};
 use super::check::Checker;
 use super::label::{Accepts, Label};
-use super::ty::{FnUse, KindLabels, ShowLabeled, Ty};
+use super::ty::{Flagged, FnUse, KindLabels, ShowLabeled, Ty};
 
 /// `from ⊑ to`, where a symbolic label is below `to` only if `to` contains it or is `⊤`
 /// (`spec/07 §7` rule 8, ADR 0038 D3.2).
@@ -522,6 +522,114 @@ impl Checker<'_, '_, '_> {
         self.flow_as(span, found, &view, Some(declared), into, advice);
     }
 
+    /// Checks again, with the final labels of the declaration's variables, each flow that
+    /// passed while a variable in it was not final (#2793). A flow refused now is U4001 at its
+    /// span, as it would have been had the variables been final when it was checked; a span
+    /// that has a U4001 already keeps that one. O(F × (S + log D)) for `F` such flows and
+    /// reads of types of size `S` and `D` diagnostics of the declaration, plus O(D) once.
+    pub(crate) fn settle_flows(&mut self) {
+        if self.unsettled_flows.is_empty() && self.unsettled_reads.is_empty() {
+            return;
+        }
+        // The places of this declaration's U4001, gathered once: a flow is checked again only
+        // where none is reported, in O(log D) for D diagnostics of the declaration.
+        let mut refused: std::collections::BTreeSet<una_diag::Location> = self
+            .report
+            .diagnostics
+            .get(self.started..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|d| d.code == Code::U4001)
+            .map(|d| d.primary.clone())
+            .collect();
+        let flows = std::mem::take(&mut self.unsettled_flows);
+        for flow in flows {
+            let place = self.report.location(flow.span);
+            if refused.contains(&place) {
+                continue;
+            }
+            let before = self.report.count();
+            // The label rules applied where the flow was recorded.
+            self.flow_checked(
+                flow.span,
+                &flow.found,
+                &flow.expected,
+                flow.shown.as_ref(),
+                &flow.into,
+                flow.advice,
+            );
+            if self.report.count() != before {
+                refused.insert(place);
+            }
+        }
+        // A flow refused above records nothing; one that passes again is final now.
+        self.unsettled_flows.clear();
+        let reads = std::mem::take(&mut self.unsettled_reads);
+        let top = self.top();
+        for read in reads {
+            let place = self.report.location(read.span);
+            if refused.contains(&place) {
+                continue;
+            }
+            let now = self.deep(&read.ty);
+            if !below(&now, &read.label, &top) {
+                refused.insert(place);
+                let shown = ShowLabeled(&self.labeled(&read.ty), self).to_string();
+                let message = format!(
+                    "{} is `{}` where the code was checked, and this value is `{shown}`: a flow from `{now}` to `{}`",
+                    read.what, read.label, read.label
+                );
+                self.report.error(Code::U4001, read.span, message);
+                continue;
+            }
+            // Position by position: the deep label leaves out the results of function types
+            // and joins every position into one, so a rise at one position hides behind a
+            // label another already had. The type the body assumed flows into it from the type
+            // it has now, as an argument into a parameter: a function result read through a
+            // call, as `h(0)` of `h: fn(Int) -> V`, counts. A variable unsolved when the labels
+            // were recorded had none, so its value counts as `public` at every position: a rise
+            // after that point, later in the same body included, is refused.
+            let assumed = read
+                .assumed
+                .replace_vars(&|var| self.vars.resolve(&Ty::Var(var)));
+            let final_ty = self.labeled(&read.ty);
+            let Some((from, to, _)) =
+                violation(&final_ty, &assumed, true, &top, &self.env.kind_labels)
+            else {
+                continue;
+            };
+            refused.insert(place);
+            let message = format!(
+                "{} is `{}` where the code was checked, and this value is `{}`: a flow from `{from}` to `{to}`",
+                read.what,
+                ShowLabeled(&assumed, self),
+                ShowLabeled(&final_ty, self)
+            );
+            self.report.error(Code::U4001, read.span, message);
+        }
+    }
+
+    /// Records that code may read the labels of a value of type `ty` at `span`, described by
+    /// `what`, from now on, while a variable in `ty` may still rise: once the declaration ends,
+    /// every label `ty` then has MUST be below the label it has now, at every position the
+    /// code could observe, function results included, a variable unsolved now counted as
+    /// `public`, or the code computed with labels that were too low (U4001 at `span`, #2793).
+    /// A lambda records each parameter when it binds it, before its body is checked.
+    pub(crate) fn read_labels(&mut self, span: Span, ty: &Ty, what: &str) {
+        if !self.labels() || !ty.flags().var {
+            return;
+        }
+        let label = self.deep(ty);
+        let assumed = self.labeled(ty);
+        self.unsettled_reads.push(UnsettledRead {
+            span,
+            ty: ty.clone(),
+            label,
+            assumed,
+            what: what.to_owned(),
+        });
+    }
+
     /// [`Checker::flow`] into `expected`; the message shows `shown` instead when given, and
     /// `advice` is offered as a repair without an edit.
     fn flow_as(
@@ -536,11 +644,39 @@ impl Checker<'_, '_, '_> {
         if !self.labels() {
             return;
         }
+        self.flow_checked(span, found, expected, shown, into, advice);
+    }
+
+    /// [`Checker::flow_as`] where the label rules apply.
+    fn flow_checked(
+        &mut self,
+        span: Span,
+        found: &Ty,
+        expected: &Ty,
+        shown: Option<&Ty>,
+        into: &str,
+        advice: Option<String>,
+    ) {
         let (found_ty, expected_ty) = (self.labeled(found), self.labeled(expected));
         let top = self.top();
         let Some((from, to, covariant)) =
             violation(&found_ty, &expected_ty, true, &top, &self.env.kind_labels)
         else {
+            // A variable of the declaration in either type may still be raised by what comes
+            // later, as the call that applies a generic call's function result at once or the
+            // call it is an argument of: a solved variable keeps the join of every type it
+            // meets (`spec/07 §7` rule 1). The flow is then checked again with the final labels
+            // (#2793).
+            if found.flags().var || expected.flags().var {
+                self.unsettled_flows.push(UnsettledFlow {
+                    span,
+                    found: found.clone(),
+                    expected: expected.clone(),
+                    shown: shown.cloned(),
+                    into: into.to_owned(),
+                    advice,
+                });
+            }
             return;
         };
         let expected_ty = shown.map_or(expected_ty, |shown| self.labeled(shown));
@@ -1144,4 +1280,30 @@ pub(crate) fn close_quiet(env: &super::env::Env<'_>, findings: &mut super::Findi
     if handlers {
         findings.quiet.extend(timed);
     }
+}
+
+/// A flow into a declared type that passed while a variable in it could still be raised, kept
+/// to be checked again when the declaration ends ([`Checker::settle_flows`]).
+#[derive(Clone, Debug)]
+pub(crate) struct UnsettledFlow {
+    span: Span,
+    found: Ty,
+    expected: Ty,
+    shown: Option<Ty>,
+    into: String,
+    advice: Option<String>,
+}
+
+/// The labels code read of a value whose type held a variable, kept to be checked again when
+/// the declaration ends ([`Checker::read_labels`]).
+#[derive(Clone, Debug)]
+pub(crate) struct UnsettledRead {
+    span: Span,
+    ty: Ty,
+    /// The deep label of `ty` when it was recorded.
+    label: Label,
+    /// `ty` with its labels when it was recorded, its solved variables replaced; a variable
+    /// then unsolved stays one.
+    assumed: Ty,
+    what: String,
 }

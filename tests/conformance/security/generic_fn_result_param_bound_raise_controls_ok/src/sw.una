@@ -1,0 +1,30 @@
+-- test: the positive side of #2793 for a body that reads a lambda parameter and raises its variable: the raise is public, or the parameter was labeled when it was bound: accept
+-- spec: spec/07 §7
+-- expect: ok
+module sw
+
+pass_on2[V](f: fn(V) -> Int) -> fn(V) -> Int = f
+
+pass_fn[V](f: fn(fn(Int) -> V) -> Int) -> fn(fn(Int) -> V) -> Int = f
+
+sink2[V](a: V, b: V) -> Int = 0
+
+sink[V](a: fn(Int) -> V, b: fn(Int) -> V) -> Int = 0
+
+both2[V](f: fn(V) -> Int, g: fn(Int) -> V) -> Int = f(g(0))
+
+pub listed(p: Int) -> Int = pass_on2(fn(x) -> (if "{x}" == "3" then 1 else 0) + [x, p].len)(p)
+
+pub generic(p: Int) -> Int
+=
+  const f = pass_on2(fn(x) -> (if "{x}" == "3" then 1 else 0) + sink2(x, b: p))
+  f(p)
+
+pub through_result(p: Int) -> Int
+=
+  const f = pass_fn(fn(h) -> (if "{h(0)}" == "3" then 1 else 0) + sink(h, b: fn(n: Int) -> p))
+  f(fn(n: Int) -> p)
+
+pub inferred(p: Int) -> Int = both2(f: fn(x) -> "{x}".len + [x, p].len, g: fn(n) -> p)
+
+pub elements(s: secret Int) -> secret Int = [s].map(each: fn(x) -> "{x}".len + [x, s].len).sum()

@@ -1,0 +1,34 @@
+-- test: the edges of #2793, refused as before: a generic call's function result bound first, a result through ident, a non-generic wrapper, a result type that does not mention the type parameter
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:28:5
+-- expect: error U4001 at src/sw.una:30:54
+-- expect: error U4001 at src/sw.una:32:51
+-- expect: error U4001 at src/sw.una:34:63
+module sw
+
+pass_on[V](f: fn(V) -> Int) -> fn(V) -> Int = f
+
+pick[V](f: fn(V) -> Int, h: fn(V) -> Int) -> fn(V) -> Int = h
+
+apply[U](x: U, f: fn(U) -> Int) -> Int = f(x)
+
+capture[U](x: U, f: fn(U) -> Int) -> fn(Int) -> Int = fn(n) -> f(x) + n
+
+idf(x: Int) -> Int = x
+
+ident[V](v: V) -> V = v
+
+wrap(f: fn(Int) -> Int) -> fn(Int) -> Int = f
+
+konst[V](v: V) -> fn(Int) -> Int = fn(n) -> n
+
+pub bound(s: secret Int) -> Int
+=
+  const h = pass_on(idf)
+  h(s)
+
+pub through_ident(s: secret Int) -> Int = ident(idf)(s)
+
+pub not_generic(s: secret Int) -> Int = wrap(idf)(s)
+
+pub result_without_parameter(s: secret Int) -> Int = konst(1)(s)

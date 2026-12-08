@@ -460,6 +460,8 @@ fn lambda_bodies_keep_the_labels_they_assume_for_their_parameters() {
         ),
         [
             "U4001 t.una:3:76 parameter `step` of `fold` is `fn(secret Int, secret Int) -> secret Int`, and this value is `fn(Int, secret Int) -> secret Int`: a flow from `secret` to `public`",
+            // The accumulator is held to its labels when it was bound (#2793).
+            "U4001 t.una:3:79 lambda parameter `total`, as its body reads it, is `public` where the code was checked, and this value is `secret Int`: a flow from `secret` to `public`",
         ]
     );
 }

@@ -1,0 +1,19 @@
+-- test: a labeled value reaches a lower reader through a lambda given for a parameter an `of` clause names, checked in its caller's context, whose parameter type a later argument raises (#2793): reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:15:52
+-- expect: error U4001 at src/sw.una:17:58
+-- expect: error U4001 at src/sw.una:19:53
+module sw
+
+both_of[V](f: fn(V) -> Int, g: fn(Int) -> V) -> Int = f(g(0))
+
+pub both_declared[V](f: fn(V) -> Int, g: fn(Int) -> V) -> Int
+  uses of f
+=
+  f(g(0))
+
+pub inferred(s: secret Int) -> Int = both_of(f: fn(x) -> x + 0, g: fn(n) -> s)
+
+pub declared(s: secret Int) -> Int = both_declared(f: fn(x) -> x + 0, g: fn(n) -> s)
+
+pub condition(s: secret Int) -> Int = both_of(f: fn(x) -> if x > 0 then 1 else 0, g: fn(n) -> s)

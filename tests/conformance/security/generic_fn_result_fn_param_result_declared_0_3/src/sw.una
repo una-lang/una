@@ -1,0 +1,13 @@
+-- test: a lambda parameter of function type whose result is a type variable is held to the labels its body read through a call of it, when the variable rises later (#2793): reject: a declared `uses of`
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:13:53
+module sw
+
+pub both_fn_decl[V](f: fn(fn(Int) -> V) -> Int, g: fn(Int) -> V) -> Int
+  uses of f
+  uses of g
+=
+  let w = g(0)
+  f(fn(n) -> w)
+
+pub leak(s: secret Int) -> Int = both_fn_decl(f: fn(h) -> if h(0) > 0 then 1 else 0, g: fn(n) -> s)

@@ -1,0 +1,30 @@
+-- test: the positive side of #2793 for a `for` loop over the result of a generic call: no label reaches a lower reader: accept
+-- spec: spec/07 §7
+-- expect: ok
+module sw
+
+ident[T](x: T) -> T = x
+
+pass_on[V](f: fn(V) -> Int) -> fn(V) -> Int = f
+
+idf(x: Int) -> Int = x
+
+sid(x: secret Int) -> secret Int = x
+
+pub public_data(p: Int) -> Int
+=
+  var total = 0
+  for x in ident([p])
+    total = total + x
+  for g in [pass_on(idf)]
+    total = total + g(p)
+  total
+
+pub secret_reader(s: secret Int) -> secret Int
+=
+  var total: secret Int = 0
+  for x in ident([s])
+    total = total + x
+  for g in [ident(sid)]
+    total = total + g(s)
+  total

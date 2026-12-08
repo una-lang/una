@@ -1,0 +1,18 @@
+-- test: safe programs that #2793 refuses: a lambda parameter is held to its labels when it was bound, a variable then unsolved counted as `public`, whatever the body reads, so a parameter passed through, an unannotated `fold` accumulator started from `[]` over labeled elements, and `.len` of a list of functions whose results rise are U4001 at the parameter; annotating the parameter repairs each: reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:12:61
+-- expect: error U4001 at src/sw.una:15:12
+-- expect: error U4001 at src/sw.una:18:50
+module sw
+
+both_secret[V](f: fn(V) -> secret Int, g: fn(Int) -> V) -> secret Int = f(g(0))
+
+pass_list[V](f: fn(List[fn(Int) -> V]) -> Int) -> fn(List[fn(Int) -> V]) -> Int = f
+
+pub passed(s: secret Int) -> secret Int = both_secret(f: fn(x) -> x, g: fn(n) -> s)
+
+pub collected(xs: List[secret Int]) -> List[secret Int] = xs.fold(initial: [],
+  step: fn(acc, x) -> acc.append(item: x)
+)
+
+pub counted(s: secret Int) -> Int = pass_list(fn(hs) -> if hs.len > 0 then 1 else 0)([fn(n) -> s])

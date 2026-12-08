@@ -1,0 +1,36 @@
+-- test: the positive side of #2793 for lambda parameters of function type and kind type: no label reaches a lower reader: accept
+-- spec: spec/07 §7
+-- expect: ok
+module sw
+
+pub kind Pair[A, B]
+  a: A
+  b: B
+
+pass_fn[V](f: fn(fn(Int) -> V) -> Int) -> fn(fn(Int) -> V) -> Int = f
+
+both_fn[V](f: fn(fn(Int) -> V) -> Int, g: fn(Int) -> V) -> Int = f(fn(n) -> g(n))
+
+pass_ff[V](f: fn(fn(Int) -> fn(Int) -> V) -> Int) -> fn(fn(Int) -> fn(Int) -> V) -> Int = f
+
+pass_list[V](f: fn(List[fn(Int) -> V]) -> Int) -> fn(List[fn(Int) -> V]) -> Int = f
+
+pass_pair[V](f: fn(Pair[V, secret Int]) -> Int) -> fn(Pair[V, secret Int]) -> Int = f
+
+pub immediate(p: Int) -> Int = pass_fn(fn(h) -> if h(0) > 0 then 1 else 0)(fn(n) -> p)
+
+pub inferred(p: Int) -> Int = both_fn(f: fn(h) -> if h(0) > 0 then 1 else 0, g: fn(n) -> p)
+
+pub nested(p: Int) -> Int = pass_ff(fn(h) -> if h(0)(0) > 0 then 1 else 0)(fn(n) -> fn(m) -> p)
+
+pub listed(p: Int) -> Int = pass_list(fn(hs) -> hs.map(each: fn(h) -> h(0)).sum())([fn(n) -> p])
+
+pub paired(p: Int, t: secret Int) -> Int
+=
+  let pair = Pair(a: p, b: t)
+  pass_pair(fn(q) -> if q.a > 0 then 1 else 0)(pair)
+
+pub constant(t: secret Int) -> Int
+=
+  let pair = Pair(a: 1, b: t)
+  pass_pair(fn(q) -> if q.a > 0 then 1 else 0)(pair)

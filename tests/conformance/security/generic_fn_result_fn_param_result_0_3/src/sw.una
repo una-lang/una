@@ -1,0 +1,8 @@
+-- test: a lambda parameter of function type whose result is a type variable is held to the labels its body read through a call of it, when the variable rises later (#2793): reject: a generic call's result applied at once
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:8:45
+module sw
+
+pass_fn[V](f: fn(fn(Int) -> V) -> Int) -> fn(fn(Int) -> V) -> Int = f
+
+pub leak(s: secret Int) -> Int = pass_fn(fn(h) -> if h(0) > 0 then 1 else 0)(fn(n) -> s)

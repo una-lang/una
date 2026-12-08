@@ -1,0 +1,17 @@
+-- test: a lambda given for a parameter an `of` clause names, inferred or declared, is held to the labels its parameter had when it was bound, so a body that reads it and then raises its variable is refused (#2793): reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:15:50
+-- expect: error U4001 at src/sw.una:17:50
+module sw
+
+both2[V](f: fn(V) -> Int, g: fn(Int) -> V) -> Int = f(g(0))
+
+pub both3[V](f: fn(V) -> Int, g: fn(Int) -> V) -> Int
+  uses of f
+=
+  const w = g(0)
+  f(w)
+
+pub inferred(s: secret Int) -> Int = both2(f: fn(x) -> "{x}".len + [x, s].len, g: fn(n) -> s)
+
+pub declared(s: secret Int) -> Int = both3(f: fn(x) -> "{x}".len + [x, s].len, g: fn(n) -> s)

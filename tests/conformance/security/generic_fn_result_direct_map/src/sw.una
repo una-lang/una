@@ -1,0 +1,16 @@
+-- test: a labeled value reaches a lower reader through the function result of a generic call used directly, not bound first (#2793): reject: map
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:16:56
+module sw
+
+pass_on[V](f: fn(V) -> Int) -> fn(V) -> Int = f
+
+pick[V](f: fn(V) -> Int, h: fn(V) -> Int) -> fn(V) -> Int = h
+
+apply[U](x: U, f: fn(U) -> Int) -> Int = f(x)
+
+capture[U](x: U, f: fn(U) -> Int) -> fn(Int) -> Int = fn(n) -> f(x) + n
+
+idf(x: Int) -> Int = x
+
+pub leak(s: secret Int) -> Int = [s].map(each: pass_on(idf)).sum()

@@ -1,0 +1,26 @@
+-- test: a lambda parameter is held to the labels its body read at every position of its type, a result nested in function results, the results of a list of functions, and one kind argument beside another already labeled (#2793): reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:19:47
+-- expect: error U4001 at src/sw.una:21:49
+-- expect: error U4001 at src/sw.una:21:72
+-- expect: error U4001 at src/sw.una:26:16
+module sw
+
+pub kind Pair[A, B]
+  a: A
+  b: B
+
+pass_ff[V](f: fn(fn(Int) -> fn(Int) -> V) -> Int) -> fn(fn(Int) -> fn(Int) -> V) -> Int = f
+
+pass_list[V](f: fn(List[fn(Int) -> V]) -> Int) -> fn(List[fn(Int) -> V]) -> Int = f
+
+pass_pair[V](f: fn(Pair[V, secret Int]) -> Int) -> fn(Pair[V, secret Int]) -> Int = f
+
+pub nested(s: secret Int) -> Int = pass_ff(fn(h) -> if h(0)(0) > 0 then 1 else 0)(fn(n) -> fn(m) -> s)
+
+pub listed(s: secret Int) -> Int = pass_list(fn(hs) -> hs.map(each: fn(h) -> h(0)).sum())([fn(n) -> s])
+
+pub paired(s: secret Int, t: secret Int) -> Int
+=
+  let pair = Pair(a: s, b: t)
+  pass_pair(fn(p) -> if p.a > 0 then 1 else 0)(pair)

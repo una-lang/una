@@ -1,0 +1,8 @@
+-- test: a lambda parameter of function type whose result is a type variable is held to the labels its body read through a call of it, when the variable rises later (#2793): reject: a private helper with an inferred `uses of`
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:8:48
+module sw
+
+both_fn[V](f: fn(fn(Int) -> V) -> Int, g: fn(Int) -> V) -> Int = f(fn(n) -> g(n))
+
+pub leak(s: secret Int) -> Int = both_fn(f: fn(h) -> if h(0) > 0 then 1 else 0, g: fn(n) -> s)

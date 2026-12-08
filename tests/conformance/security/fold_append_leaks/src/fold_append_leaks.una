@@ -1,13 +1,17 @@
 -- test: a fold or append whose result depends on labeled elements keeps their label, so these leaks stay rejected (issue #89, ADR 0051); `generic_count` compares values of `T` with `==`, which needs `T: Eq` from edition 0.2 (U2026, ADR 0066, spec/20 §3)
 -- spec: spec/07 §7
--- expect: error U2026 at src/fold_append_leaks.una:21:93
--- expect: error U4001 at src/fold_append_leaks.una:13:43
--- expect: error U4001 at src/fold_append_leaks.una:13:69
--- expect: error U4001 at src/fold_append_leaks.una:15:55
--- expect: error U4001 at src/fold_append_leaks.una:17:44
--- expect: error U4001 at src/fold_append_leaks.una:17:70
--- expect: error U4001 at src/fold_append_leaks.una:19:59
--- expect: error U4001 at src/fold_append_leaks.una:21:76
+-- expect: error U2026 at src/fold_append_leaks.una:25:93
+-- expect: error U4001 at src/fold_append_leaks.una:17:43
+-- expect: error U4001 at src/fold_append_leaks.una:17:69
+-- expect: error U4001 at src/fold_append_leaks.una:19:55
+-- expect: error U4001 at src/fold_append_leaks.una:21:44
+-- expect: error U4001 at src/fold_append_leaks.una:21:70
+-- expect: error U4001 at src/fold_append_leaks.una:23:59
+-- expect: error U4001 at src/fold_append_leaks.una:25:76
+-- expect: error U4001 at src/fold_append_leaks.una:17:72
+-- expect: error U4001 at src/fold_append_leaks.una:19:85
+-- expect: error U4001 at src/fold_append_leaks.una:21:73
+-- expect: error U4001 at src/fold_append_leaks.una:25:79
 module fold_append_leaks
 
 pub summed(xs: List[secret Int]) -> Int = xs.fold(initial: 0, step: fn(acc, x) -> acc + x)

@@ -1,0 +1,25 @@
+-- test: a `for` loop over the result of a generic call binds its variable with the labels the result has, so a labeled element or argument reaching a lower reader is refused (#2793): reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:17:13
+-- expect: error U4001 at src/sw.una:24:23
+module sw
+
+ident[T](x: T) -> T = x
+
+pass_on[V](f: fn(V) -> Int) -> fn(V) -> Int = f
+
+idf(x: Int) -> Int = x
+
+pub elements(s: secret Int) -> Int
+=
+  let edit total = 0
+  for x in ident([s])
+    total = total + x
+  total
+
+pub functions(s: secret Int) -> Int
+=
+  let edit total = 0
+  for g in [pass_on(idf)]
+    total = total + g(s)
+  total
