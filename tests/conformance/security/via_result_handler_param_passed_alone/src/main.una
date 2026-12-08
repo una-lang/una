@@ -1,6 +1,6 @@
--- test: the twin of `via_result_handler_param_passed` without a task construct in the package: the `within` has a `public` concurrent label, so the package is accepted (spec/07 §5 rule 7, #1710)
+-- test: the twin of `via_result_handler_param_passed` without a task construct in the package: the `within` has a `public` concurrent label, so rule 7 refuses nothing; the policy call is U4009 alone, since the caller's function value, through the handler it installs, would choose what the via releases (spec/07 §5 rules 7 and 8, #1710, #2806)
 -- spec: spec/07 §5
--- expect: ok
+-- expect: error U4009 at src/main.una:17:3
 module main
 
 import release (Tool, key_of, with_fn)

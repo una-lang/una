@@ -2125,7 +2125,7 @@ Every problem has a stable code, precise positions (1-based line and column, col
 | U1001 to U1010 | names: resolution, duplicates, cycles, visibility, conventions, requirements, file paths, reserved module names, a module named like a dependency |
 | U2001 to U2040 (no U2036) | types: mismatches, labels, exhaustiveness, constructors, RL, predicates, conventions, literals, tasks, constraints, units, floats, loops, `first of` and `start`, decimals, tensors, `simd required` |
 | U3001 to U3033 (no U3030, U3031) | authority: capabilities, effects, failures, handlers, one effect per line, `of` clauses, boundaries, `diverges`, `HttpServer` in a branch |
-| U4001 to U4008 (no U4006) | security: flows, implicit flows, sinks, policies, categories, interpolation in a pattern |
+| U4001 to U4009 (no U4006) | security: flows, implicit flows, sinks, policies, categories, interpolation in a pattern, a policy call on a program's handler |
 | U5001 to U5003 | verification: refuted, unknown, solver missing |
 | U6001, U6003 to U6009 (no U6008) | runtime: `main` failed, call depth or memory limit exceeded, header values, UTF-8, the floating-point environment, a host stop, no random bytes for keyed hashing |
 | U7001 to U7005, U7007 to U7015 | project: formatting, `una.toml`, escape budget, lock, trusted modules, forms a preview changed, `ita.una`, `ita.lock`, verification of packages, resolution, audits, executable layout |

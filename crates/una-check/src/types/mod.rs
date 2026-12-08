@@ -674,6 +674,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     let vias = via::plain_vias(&env, &report);
     env.plain_vias = vias.plain;
     env.blocked_vias = vias.blocked;
+    env.installed_handlers = vias.installed;
     let facts = facts::KindFacts::new(&env);
     facts::kind_recursion(&env, &mut report);
     // Edition 0.5: functions named like a built-in method of a collection (ADR 0119 rules 0

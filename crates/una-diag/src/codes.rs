@@ -271,6 +271,8 @@ pub enum Code {
     U4007,
     /// A text literal with interpolation in a pattern.
     U4008,
+    /// A policy call whose `via` uses a capability the program may serve with its own handler.
+    U4009,
     /// Obligation refuted.
     U5001,
     /// Obligation unknown.
@@ -330,7 +332,7 @@ pub enum Code {
 
 impl Code {
     /// Every registered code, in the order of `spec/13 §4`.
-    pub const ALL: [Code; 125] = [
+    pub const ALL: [Code; 126] = [
         Code::U0001,
         Code::U0002,
         Code::U0003,
@@ -430,6 +432,7 @@ impl Code {
         Code::U4005,
         Code::U4007,
         Code::U4008,
+        Code::U4009,
         Code::U5001,
         Code::U5002,
         Code::U5003,
@@ -969,6 +972,11 @@ impl Code {
                 code: "U4008",
                 domain: Domain::Security,
                 meaning: "A text literal with interpolation in a pattern",
+            },
+            Code::U4009 => &Entry {
+                code: "U4009",
+                domain: Domain::Security,
+                meaning: "A policy call whose `via` uses a capability the program may serve with its own handler",
             },
             Code::U5001 => &Entry {
                 code: "U5001",

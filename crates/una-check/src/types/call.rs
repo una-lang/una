@@ -1571,6 +1571,7 @@ impl<'a> Checker<'_, 'a, '_> {
         // T-Declassify: `pc ⊑ ℓ(to)` (`spec/07 §5` rule 2).
         let to = def.result.base.top_label();
         self.declassify_under_pc(span, callee, &to);
+        self.via_on_host_bindings(def, callee, span);
         if let Some(fails) = &def.fails {
             // A failure of the `via` function is released as its value is: it is decided by
             // the `from` value inside the trusted body, so it is visible only where the release
@@ -1616,6 +1617,62 @@ impl<'a> Checker<'_, 'a, '_> {
             }
         }
         def.result.base.clone()
+    }
+
+    /// U4009 (`spec/07 §5` rule 8, #2806): a policy's `via` runs on its caller's bindings
+    /// (`spec/05 §3` rule 4), and no label is checked inside it (rule 3), so a handler the
+    /// program installs for a capability the `via` uses would choose what the policy releases.
+    /// A program's handler can reach a call through a `with` on it, around any caller, or
+    /// inside a function value or another handler, so the call is refused whenever the package
+    /// names such a handler outside its declaration and examples: only then is every binding of
+    /// that capability the call can run on the host's. The policy's `uses` are its `via`
+    /// function's, inferred ones included, which bound every capability the `via` reaches.
+    fn via_on_host_bindings(&mut self, def: &FnDef<'a>, callee: &str, span: Span) {
+        if self.pass != super::authority::Pass::Check {
+            return;
+        }
+        // A capability that does not resolve, on either side, counts as any: fail closed.
+        let found = def.uses.iter().find_map(|need| {
+            self.env
+                .installed_handlers
+                .iter()
+                .find(
+                    |handler| match (handler.capability, need.usage.capability) {
+                        (Some(served), Some(used)) => served == used,
+                        _ => true,
+                    },
+                )
+                .map(|handler| (need, handler))
+        });
+        let Some((need, handler)) = found else {
+            return;
+        };
+        let capability = self.cap_name(need.usage.capability);
+        let binding = &need.usage.name;
+        let mut diagnostic = self.report.make(
+            Code::U4009,
+            span,
+            format!(
+                "{callee} runs its `via` on this call's binding `@{binding}` of `{capability}`, and the program may install its own handler `{}` of `{capability}`: that handler, not the policy, would choose what the call releases",
+                handler.name
+            ),
+        );
+        if let Some(at) = handler.at {
+            diagnostic.related.push(self.report.related(
+                at,
+                format!(
+                    "the handler `{}` is named here, outside its declaration and {}",
+                    handler.name,
+                    self.edition().tests_word()
+                ),
+            ));
+        }
+        diagnostic.repairs.push(Report::advice(format!(
+            "call {callee} only on the host's `{capability}`: use the handler `{}` only in {}, or serve the call's needs with a capability the `via` does not use",
+            handler.name,
+            self.edition().tests_word()
+        )));
+        self.report.push(diagnostic);
     }
 
     /// `@c.op(args)`, typed with the operation of the capability bound to `@c`; an unbound

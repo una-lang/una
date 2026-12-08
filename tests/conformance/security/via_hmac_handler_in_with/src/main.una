@@ -1,6 +1,7 @@
--- test: a Keys handler installed by a with around a call of the policy keeps its failure at the to label: the handler, not the key name, decides whether it fails (ADR 0098)
+-- test: a Keys handler installed by a with around a call of the policy keeps its failure at the to label: the handler, not the key name, decides whether it fails (ADR 0098); the policy call is also U4009, since the package names a handler of a capability the via uses (spec/07 §5 rule 8, #2806)
 -- spec: spec/07 §5
--- expect: error U4002 at src/main.una:13:5
+-- expect: error U4002 at src/main.una:14:5
+-- expect: error U4009 at src/main.una:13:13
 module main
 
 import release (key_of)

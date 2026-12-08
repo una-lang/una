@@ -540,6 +540,10 @@ pub(crate) struct Env<'a> {
     /// declaration and examples keeps from it, by function id: the handler's name and the first
     /// place it is named, which the U4002 at a call of their policy shows.
     pub(crate) blocked_vias: BTreeMap<usize, (String, Span)>,
+    /// The handlers named in the package outside their declaration and examples, which a
+    /// run of the program may install (#2806): a policy whose `via` uses a binding of one's
+    /// capability is refused at its calls (U4009).
+    pub(crate) installed_handlers: Vec<super::via::Installed>,
     /// The module of the map's built-in method `update`, in edition 0.5 (ADR 0119 rule 18):
     /// in no scope, so only method syntax on a map reaches it.
     pub(crate) map_module: Option<usize>,
@@ -692,6 +696,7 @@ impl<'a> Env<'a> {
             testing_server: false,
             plain_vias: BTreeSet::new(),
             blocked_vias: BTreeMap::new(),
+            installed_handlers: Vec::new(),
             map_module: None,
             map_update: None,
             collections: None,

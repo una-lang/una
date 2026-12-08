@@ -1,6 +1,7 @@
--- test: a Keys handler named in a comment of program code keeps the policy failure at the to label: the check fails closed (ADR 0098)
+-- test: a Keys handler named in a comment of program code keeps the policy failure at the to label: the check fails closed (ADR 0098); the policy call is also U4009, since the package names a handler of a capability the via uses (spec/07 §5 rule 8, #2806)
 -- spec: spec/07 §5
--- expect: error U4002 at src/main.una:14:5
+-- expect: error U4002 at src/main.una:15:5
+-- expect: error U4009 at src/main.una:14:13
 module main
 
 import release (key_of)

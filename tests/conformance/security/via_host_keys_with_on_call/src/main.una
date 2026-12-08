@@ -1,0 +1,20 @@
+-- test: a Keys handler installed by a with on a policy call would choose what the via releases, here whether the secret has more than 11 characters, so the call is refused (spec/07 §5 rule 8, #2806)
+-- spec: spec/07 §5
+-- expect: error U4009 at src/main.una:20:11
+module main
+
+import release (key_of)
+
+handler longer() for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    const yes = @keys.hmac(key_name: "pepper", data: "yes")
+      if error pass
+    const no = @keys.hmac(key_name: "pepper", data: "no")
+      if error pass
+    if data.len > 11 then yes else no
+
+pub keyed(phone: secret Text) -> internal Result[internal Hashed, internal KeyError]
+  uses @keys: Keys[hmac]
+=
+  attempt key_of(phone) with @keys = longer()
