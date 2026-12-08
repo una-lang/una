@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use una_core::{Atom, BinOp, Bound, Clause, Expr, Name, Path, Rhs, ShapeFun, Term, Type};
+use una_core::{Atom, BinOp, Bound, Clause, Expr, Name, OnStop, Path, Rhs, ShapeFun, Term, Type};
 use una_syntax::Span;
 
 /// The state positions whose starting length a value shares, per component of the value: one
@@ -53,6 +53,37 @@ impl<'p, 'l> Frames<'p, 'l> {
         if let Some(known) = self.done.get(&span) {
             return known.clone();
         }
+        let preserved = self.kept(state, body);
+        self.done.insert(span, preserved.clone());
+        preserved
+    }
+
+    /// Whether each state binding of the loop at `span` keeps its length after the loop (ADR
+    /// 0071 D2): the loop's value is its state where it ended, or, with `on stop`, the state
+    /// that block returns (`spec/26 §5` rules 4 and 6), so a binding keeps its length only
+    /// when the body preserves it and `on stop`, when there is one, returns it at the length
+    /// the block received. One pass over the body, cached, and one over the block.
+    pub(crate) fn after(
+        &mut self,
+        span: Span,
+        state: &[(Name, Type)],
+        body: &Expr,
+        on_stop: Option<&OnStop>,
+    ) -> Vec<bool> {
+        let mut preserved = self.preserved(span, state, body);
+        if let Some(on_stop) = on_stop {
+            let block = self.kept(&on_stop.state, &on_stop.body);
+            for (index, kept) in preserved.iter_mut().enumerate() {
+                *kept = *kept && block.get(index).copied().unwrap_or(false);
+            }
+        }
+        preserved
+    }
+
+    /// Whether each binding of `state` keeps its length through `body`, whose value is the
+    /// tuple of the state: every path that completes, through its end, `skip` or `stop`, gives
+    /// it a value whose length is the one it had at the start.
+    fn kept(&mut self, state: &[(Name, Type)], body: &Expr) -> Vec<bool> {
         let mut env: BTreeMap<Name, Shape> = BTreeMap::new();
         for (index, (name, _)) in state.iter().enumerate() {
             env.insert(name.clone(), vec![BTreeSet::from([index])]);
@@ -61,15 +92,13 @@ impl<'p, 'l> Frames<'p, 'l> {
         let shape = self.expr(body, &mut env);
         let exits = self.exits.pop().flatten();
         let shape = join(shape, exits);
-        let preserved: Vec<bool> = (0..state.len())
+        (0..state.len())
             .map(|index| match &shape {
                 // No path completes an iteration: the loop fails at its first one, or has none.
                 None => true,
                 Some(shape) => shape.get(index).is_some_and(|set| set.contains(&index)),
             })
-            .collect();
-        self.done.insert(span, preserved.clone());
-        preserved
+            .collect()
     }
 
     /// The shape of the value of `expr`, joined over the paths that complete; `None` when
@@ -421,6 +450,12 @@ mod tests {
     /// exact clause, `flipped` has it the other way round, `grows` a weaker one, and any other
     /// callee no contract.
     fn preserved(body: &Expr) -> bool {
+        after(body, None)
+    }
+
+    /// The frame after the same loop, whose `on stop` block, when there is one, binds the state
+    /// as `s` and runs `on_stop`.
+    fn after(body: &Expr, on_stop: Option<Expr>) -> bool {
         let params = vec![("p".to_owned(), ty()), ("i".to_owned(), ty())];
         let keeps = vec![eq(len(post()), len(Term::Var("p".to_owned())))];
         let flipped = vec![eq(len(Term::Var("p".to_owned())), len(post()))];
@@ -440,8 +475,16 @@ mod tests {
             _ => None,
         };
         let mut done = BTreeMap::new();
-        Frames::new(&contract, &mut done).preserved(span(), &[("xs".to_owned(), ty())], body)
-            == [true]
+        let on_stop = on_stop.map(|body| OnStop {
+            state: vec![("s".to_owned(), ty())],
+            body,
+        });
+        Frames::new(&contract, &mut done).after(
+            span(),
+            &[("xs".to_owned(), ty())],
+            body,
+            on_stop.as_ref(),
+        ) == [true]
     }
 
     #[test]
@@ -485,5 +528,23 @@ mod tests {
             goal: String::new(),
         };
         assert!(preserved(&branch(stops)));
+    }
+
+    #[test]
+    fn after_the_loop_on_stop_must_keep_the_length_too() {
+        // `spec/26 §5` rule 6: the loop's value is the state `on stop` returns (#2815).
+        assert!(after(&through("keeps", "xs"), Some(through("keeps", "s"))));
+        assert!(!after(
+            &through("keeps", "xs"),
+            Some(through("append", "s"))
+        ));
+        assert!(!after(
+            &through("keeps", "xs"),
+            Some(through("keeps", "other"))
+        ));
+        assert!(!after(
+            &through("append", "xs"),
+            Some(through("keeps", "s"))
+        ));
     }
 }
