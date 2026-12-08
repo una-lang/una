@@ -2966,7 +2966,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         label,
                         ..
                     } = &set.ty
-                    && has_refinements(&set.ty)
+                    && stored_at(&set.ty)
                 {
                     let target = Type::Base {
                         base: base.clone(),
@@ -3007,7 +3007,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         label,
                         ..
                     } = &set.ty
-                    && has_refinements(&set.ty)
+                    && stored_at(&set.ty)
                 {
                     let target = Type::Base {
                         base: base.clone(),

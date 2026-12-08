@@ -1,0 +1,62 @@
+-- test: in edition 0.5, a function value stored by `set` or `push` on a field place, or written inline as a constructor or a lambda, is checked against the stored-at function type at the stored value (ADR 0037 rule 2, ADR 0103 rule 3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/m.una:29:38
+-- expect: error U5001 at src/m.una:38:27
+-- expect: error U5001 at src/m.una:47:21
+-- expect: error U5001 at src/m.una:54:29
+-- expect: error U5001 at src/m.una:61:35
+module m
+
+import std.collections (Stack, empty_stack)
+
+pub kind Pos = Int where it > 0
+
+zero(x: Int) -> Int = 0
+
+--- A record that holds refined function collections.
+pub kind Registry
+  handlers: Map[Int, fn(Int) -> Pos]
+  stack: Stack[fn(Int) -> Pos]
+
+--- A generic box.
+pub kind Box[T]
+  value: T
+
+--- `set` on a field place.
+pub field_map_set() -> Int
+=
+  var r = Registry(handlers: empty_map(), stack: empty_stack())
+  edit r.handlers.set(key: 1, value: zero)
+  when r.handlers.get(key: 1)
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- `push` on a field place.
+pub field_stack_push() -> Int
+=
+  var r = Registry(handlers: empty_map(), stack: empty_stack())
+  edit r.stack.push(item: zero)
+  when r.stack.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- A constructor written inline as the stored value.
+pub inline_some() -> Int
+=
+  var s: Stack[Option[fn(Int) -> Pos]] = empty_stack()
+  edit s.push(item: Some(zero))
+  0
+
+--- A generic kind's constructor written inline as the stored value.
+pub inline_box() -> Int
+=
+  var m: Map[Int, Box[fn(Int) -> Pos]] = empty_map()
+  edit m.set(key: 1, value: Box(value: zero))
+  0
+
+--- A lambda written inline as the stored value.
+pub inline_lambda() -> Int
+=
+  var s: Stack[fn(Int) -> Pos] = empty_stack()
+  edit s.push(item: fn(x: Int) -> x)
+  0

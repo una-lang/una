@@ -1,0 +1,21 @@
+-- test: in edition 0.5, a function value pushed onto a stack whose item type is a kind that stands for a refined function type is checked against it, so a function whose result is 0 is refuted at the stored value and the division by what it returns is not proven from the stored type (ADR 0037 rule 2, ADR 0103 rule 3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/m.una:18:21
+module m
+
+import std.collections (Stack, empty_stack)
+
+pub kind Pos = Int where it > 0
+
+--- A kind whose representation is a refined function type.
+pub kind PosFn = fn(Int) -> Pos
+
+zero(x: Int) -> Int = 0
+
+pub alias_push() -> Int
+=
+  var s: Stack[PosFn] = empty_stack()
+  edit s.push(item: zero)
+  when s.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0
