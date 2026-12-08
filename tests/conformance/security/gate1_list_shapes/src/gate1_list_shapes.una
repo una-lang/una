@@ -1,6 +1,7 @@
--- test: the generic list helpers of three Gate 1 scaffolds are accepted: concat (ADR 0051), and newest_first and ranked_by, which call a user generic function inside a fold lambda, since the result summaries of ADR 0067 raise a generic call's result only where its body puts the type argument's labels (spec/07 §7 rule 8), so `concat` and `insert` give `T` only in place; the order ranked_by gives is decided by `before`, whose declared `Bool` a caller's predicate over labeled values cannot flow into (U4001 at the caller); edition 0.1 raised every position by D-137 (issue #92)
+-- test: the generic list helpers of three Gate 1 scaffolds are accepted: concat (ADR 0051), and newest_first and ranked_by, which call a user generic function inside a fold lambda, since the result summaries of ADR 0067 raise a generic call's result only where its body puts the type argument's labels (spec/07 §7 rule 8), so `concat` and `insert` give `T` only in place; the order ranked_by gives is decided by `before`, whose declared `Bool` a caller's predicate over labeled values cannot flow into (U4001 at the caller); edition 0.1 raised every position by D-137 (issue #92); since #2793 a lambda parameter is held to the labels it had when it was bound, a type variable then unsolved counted as `public`, so an unannotated `fold` accumulator started from `[]` whose element type the step raises to a labeled or symbolic label is U4001 at that parameter, which annotating it repairs (spec/07 §7 rule 2)
 -- spec: spec/14 §1
--- expect: ok
+-- expect: error U4001 at src/gate1_list_shapes.una:9:83
+-- expect: error U4001 at src/gate1_list_shapes.una:11:106
 module gate1_list_shapes
 
 pub concat[T](front: List[T], back: List[T]) -> List[T] = back.fold(initial: front, step: fn(acc, x) -> acc.append(item: x))

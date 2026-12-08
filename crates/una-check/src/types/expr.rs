@@ -20,7 +20,7 @@ use super::env::{Constraint, Entity, FnKind, KindDef};
 use super::fixed;
 use super::label::Label;
 use super::records::Res;
-use super::ty::{Flagged, FnRefinements, FnTy, FnUse, KindId, Refinement, Shared, Ty};
+use super::ty::{FnRefinements, FnTy, FnUse, KindId, Refinement, Shared, Ty};
 use super::unify::Origin;
 
 impl<'a> Checker<'_, 'a, '_> {
@@ -2016,8 +2016,6 @@ impl<'a> Checker<'_, 'a, '_> {
         let mut types = Vec::new();
         // The parameter types the body assumes, and their refinements.
         let mut own_types = Vec::new();
-        // The parameters without an annotation whose expected type holds a variable.
-        let mut read_params: Vec<(Span, Ty, String)> = Vec::new();
         let mut own_refinements: Vec<Vec<Refinement>> = Vec::new();
         // ADR 0037 rule 1: the lambda's type keeps the refinements of the expected function
         // type, or without one those of its annotations.
@@ -2085,13 +2083,17 @@ impl<'a> Checker<'_, 'a, '_> {
                 (None, Some(from_shape)) => {
                     let assumed = self.labeled(&from_shape);
                     // A variable in it may rise after the body has read its labels, in an
-                    // operator, a condition or an interpolation: the labels it has once the
-                    // body is checked bound every label the body read, so the values the
+                    // operator, a condition or an interpolation, later in the body itself or
+                    // after it: the body assumes the labels the parameter has now, when it is
+                    // bound, a variable still unsolved counted as `public`, so the values the
                     // lambda receives flow into them, checked again once the variables are
-                    // final (#2793).
-                    if from_shape.flags().var {
-                        read_params.push((param.name.span, from_shape.clone(), name.to_owned()));
-                    }
+                    // final (#2793). For every lambda, one given for an `of` parameter
+                    // included.
+                    self.read_labels(
+                        param.name.span,
+                        &from_shape,
+                        &format!("lambda parameter `{name}`, as its body reads it,"),
+                    );
                     (assumed.clone(), assumed)
                 }
                 (None, None) => {
@@ -2156,16 +2158,7 @@ impl<'a> Checker<'_, 'a, '_> {
         self.summary_needs(Owner::Lambda(span), &uses, level);
         self.captured_needs(&uses, span);
         if let Some(argument) = inherit {
-            return self.inherited_lambda(
-                argument,
-                params,
-                body,
-                span,
-                types,
-                result,
-                mark,
-                &read_params,
-            );
+            return self.inherited_lambda(argument, params, body, span, types, result, mark);
         }
         if (!uses.is_empty() || fails.is_some())
             && !site.argument
@@ -2236,13 +2229,6 @@ impl<'a> Checker<'_, 'a, '_> {
             if let Some(result) = &result {
                 checker.flow(body.span, &found, result, "the result of this lambda");
                 checker.fn_flow(body.span, result, &found);
-            }
-            for (at, given, name) in &read_params {
-                checker.read_labels(
-                    *at,
-                    given,
-                    &format!("lambda parameter `{name}`, as its body reads it,"),
-                );
             }
             found
         });

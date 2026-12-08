@@ -9,8 +9,6 @@ both_secret[V](f: fn(V) -> secret Int, g: fn(Int) -> V) -> secret Int = f(g(0))
 
 pub public_data(p: Int) -> Int = both_of(f: fn(x) -> x + 0, g: fn(n) -> p + n)
 
-pub secret_passed(s: secret Int) -> secret Int = both_secret(f: fn(x) -> x, g: fn(n) -> s)
-
 pub known(s: secret Int) -> secret Int = both_secret(f: fn(x: secret Int) -> x + 0, g: fn(n) -> s)
 
 pub secret_elements(xs: List[secret Int]) -> secret Int = xs.map(each: fn(x) -> x * 2).sum()

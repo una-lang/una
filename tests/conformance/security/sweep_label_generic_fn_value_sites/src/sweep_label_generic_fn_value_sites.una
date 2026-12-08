@@ -1,15 +1,16 @@
 -- test: a generic function used as a value, stored in a field, a list or a join, passed to a generic function or captured by a lambda, keeps the labels of its type arguments (label sweep)
 -- spec: spec/07 §7
--- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:26:21
--- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:33:3
--- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:35:41
--- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:40:3
--- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:46:3
--- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:59:3
--- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:64:3
--- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:64:32
--- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:70:3
--- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:77:3
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:27:21
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:34:3
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:36:41
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:41:3
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:47:3
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:60:3
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:65:3
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:65:32
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:71:3
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:78:3
+-- expect: error U4001 at src/sweep_label_generic_fn_value_sites.una:65:35
 module sweep_label_generic_fn_value_sites
 
 is_pin[T](x: T, y: T) -> Int = if x == y then 1 else 0

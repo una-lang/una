@@ -1,8 +1,9 @@
 -- test: a value decided by values of a type parameter reaches a public sink through the function result of a generic call used directly (#2793): reject: decided fold step
 -- spec: spec/07 §7
--- expect: error U4001 at src/sw.una:22:62
--- expect: error U4001 at src/sw.una:22:90
--- expect: error U4003 at src/sw.una:23:14
+-- expect: error U4001 at src/sw.una:23:62
+-- expect: error U4001 at src/sw.una:23:90
+-- expect: error U4003 at src/sw.una:24:14
+-- expect: error U4001 at src/sw.una:23:65
 module sw
 
 pub capability Log

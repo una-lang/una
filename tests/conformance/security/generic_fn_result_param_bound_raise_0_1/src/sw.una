@@ -1,0 +1,41 @@
+-- test: a lambda parameter is held to the labels it had when it was bound, a variable then unsolved counted as `public`, so a body that reads it and then raises its variable itself (a list literal, a generic call, `pick`, an `if` join, a function result) is refused (#2793): reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:27:36
+-- expect: error U4001 at src/sw.una:27:48
+-- expect: error U4001 at src/sw.una:31:23
+-- expect: error U4001 at src/sw.una:31:29
+-- expect: error U4001 at src/sw.una:32:3
+-- expect: error U4001 at src/sw.una:36:22
+-- expect: error U4001 at src/sw.una:36:28
+-- expect: error U4001 at src/sw.una:37:3
+-- expect: error U4001 at src/sw.una:39:36
+-- expect: error U4001 at src/sw.una:39:48
+-- expect: error U4001 at src/sw.una:41:36
+-- expect: error U4001 at src/sw.una:41:48
+module sw
+
+pass_on2[V](f: fn(V) -> Int) -> fn(V) -> Int = f
+
+pass_fn[V](f: fn(fn(Int) -> V) -> Int) -> fn(fn(Int) -> V) -> Int = f
+
+sink2[V](a: V, b: V) -> Int = 0
+
+sink[V](a: fn(Int) -> V, b: fn(Int) -> V) -> Int = 0
+
+pick[T](a: T, b: T) -> T = a
+
+pub listed(s: secret Int) -> Int = pass_on2(fn(x) -> "{x}".len + [x, s].len)(s)
+
+pub generic(s: secret Int) -> Int
+=
+  let f = pass_on2(fn(x) -> (if "{x}" == "3" then 1 else 0) + sink2(x, b: s))
+  f(s)
+
+pub through_result(s: secret Int) -> Int
+=
+  let f = pass_fn(fn(h) -> (if "{h(0)}" == "3" then 1 else 0) + sink(h, b: fn(n: Int) -> s))
+  f(fn(n: Int) -> s)
+
+pub picked(s: secret Int) -> Int = pass_on2(fn(x) -> "{x}".len + [pick(x, b: s)].len)(s)
+
+pub joined(s: secret Int) -> Int = pass_on2(fn(x) -> "{x}".len + [if true then x else s].len)(s)

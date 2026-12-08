@@ -1,0 +1,4 @@
+[package]
+name = "generic_fn_result_param_bound_raise_0_3"
+version = "0.1.0"
+edition = "0.3"

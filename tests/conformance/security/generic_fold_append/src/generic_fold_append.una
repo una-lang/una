@@ -1,6 +1,7 @@
--- test: unannotated lambdas over generic and labeled elements are accepted with fold, append, map, filter and first_where (issue #89, ADR 0051)
+-- test: unannotated lambdas over generic and labeled elements are accepted with fold, append, map, filter and first_where (issue #89, ADR 0051); since #2793 a lambda parameter is held to the labels it had when it was bound, a type variable then unsolved counted as `public`, so an unannotated `fold` accumulator started from `[]` whose element type the step raises to a labeled or symbolic label is U4001 at that parameter, which annotating it repairs (spec/07 §7 rule 2)
 -- spec: spec/14 §1
--- expect: ok
+-- expect: error U4001 at src/generic_fold_append.una:9:73
+-- expect: error U4001 at src/generic_fold_append.una:23:89
 module generic_fold_append
 
 pub concat[T](front: List[T], back: List[T]) -> List[T] = back.fold(initial: front, step: fn(acc, x) -> acc.append(item: x))

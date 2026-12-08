@@ -586,8 +586,9 @@ impl Checker<'_, '_, '_> {
             // and joins every position into one, so a rise at one position hides behind a
             // label another already had. The type the body assumed flows into it from the type
             // it has now, as an argument into a parameter: a function result read through a
-            // call, as `h(0)` of `h: fn(Int) -> V`, counts. A variable unsolved when the body
-            // ended was read at no label, so its value counts as `public` at every position.
+            // call, as `h(0)` of `h: fn(Int) -> V`, counts. A variable unsolved when the labels
+            // were recorded had none, so its value counts as `public` at every position: a rise
+            // after that point, later in the same body included, is refused.
             let assumed = read
                 .assumed
                 .replace_vars(&|var| self.vars.resolve(&Ty::Var(var)));
@@ -608,11 +609,12 @@ impl Checker<'_, '_, '_> {
         }
     }
 
-    /// Records that code read the labels of a value of type `ty` at `span`, described by `what`,
-    /// while a variable in `ty` may still rise: once the declaration ends, every label `ty`
-    /// then has MUST be below what was read, at every position the code could observe,
-    /// function results included, or the code computed with labels that were too low (U4001
-    /// at `span`, #2793).
+    /// Records that code may read the labels of a value of type `ty` at `span`, described by
+    /// `what`, from now on, while a variable in `ty` may still rise: once the declaration ends,
+    /// every label `ty` then has MUST be below the label it has now, at every position the
+    /// code could observe, function results included, a variable unsolved now counted as
+    /// `public`, or the code computed with labels that were too low (U4001 at `span`, #2793).
+    /// A lambda records each parameter when it binds it, before its body is checked.
     pub(crate) fn read_labels(&mut self, span: Span, ty: &Ty, what: &str) {
         if !self.labels() || !ty.flags().var {
             return;
@@ -1298,10 +1300,10 @@ pub(crate) struct UnsettledFlow {
 pub(crate) struct UnsettledRead {
     span: Span,
     ty: Ty,
-    /// The deep label of `ty` when it was read.
+    /// The deep label of `ty` when it was recorded.
     label: Label,
-    /// `ty` with its labels when it was read, its solved variables replaced; a variable then
-    /// unsolved stays one.
+    /// `ty` with its labels when it was recorded, its solved variables replaced; a variable
+    /// then unsolved stays one.
     assumed: Ty,
     what: String,
 }

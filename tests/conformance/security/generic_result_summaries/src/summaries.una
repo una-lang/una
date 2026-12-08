@@ -1,6 +1,10 @@
--- test: a call of a user generic function raises each position of its result only by the type arguments whose symbolic labels its body can put there, so the Gate 1 helpers, a generic insertion by comparison, recursive and mutually recursive helpers, and the positions of options, results, kinds, nested lists and function results are accepted (ADR 0067, spec/07 §7 rule 8, #92)
+-- test: a call of a user generic function raises each position of its result only by the type arguments whose symbolic labels its body can put there, so the Gate 1 helpers, a generic insertion by comparison, recursive and mutually recursive helpers, and the positions of options, results, kinds, nested lists and function results are accepted (ADR 0067, spec/07 §7 rule 8, #92); since #2793 a lambda parameter is held to the labels it had when it was bound, a type variable then unsolved counted as `public`, so an unannotated `fold` accumulator started from `[]` whose element type the step raises to a labeled or symbolic label is U4001 at that parameter, which annotating it repairs (spec/07 §7 rule 2)
 -- spec: spec/07 §7
--- expect: ok
+-- expect: error U4001 at src/summaries.una:20:12
+-- expect: error U4001 at src/summaries.una:25:12
+-- expect: error U4001 at src/summaries.una:55:12
+-- expect: error U4001 at src/summaries.una:59:12
+-- expect: error U4001 at src/summaries.una:74:12
 module summaries
 
 pub kind Box[T]
