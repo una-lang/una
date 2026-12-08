@@ -1649,11 +1649,16 @@ impl<'a> Checker<'_, 'a, '_> {
         };
         let capability = self.cap_name(need.usage.capability);
         let binding = &need.usage.name;
+        let whose = if handler.standard {
+            "the standard"
+        } else {
+            "its own"
+        };
         let mut diagnostic = self.report.make(
             Code::U4009,
             span,
             format!(
-                "{callee} runs its `via` on this call's binding `@{binding}` of `{capability}`, and the program may install its own handler `{}` of `{capability}`: that handler, not the policy, would choose what the call releases",
+                "{callee} runs its `via` on this call's binding `@{binding}` of `{capability}`, and the program may install {whose} handler `{}` of `{capability}`: that handler, not the policy, would choose what the call releases",
                 handler.name
             ),
         );
@@ -1668,7 +1673,7 @@ impl<'a> Checker<'_, 'a, '_> {
             ));
         }
         diagnostic.repairs.push(Report::advice(format!(
-            "call {callee} only on the host's `{capability}`: use the handler `{}` only in {}, or serve the call's needs with a capability the `via` does not use",
+            "call {callee} only on the host's `{capability}`: use the handler `{}` only in {}, or serve the call's needs with a capability the `via` does not use; a `via` that uses a capability the host does not provide can be called only in {1}",
             handler.name,
             self.edition().tests_word()
         )));

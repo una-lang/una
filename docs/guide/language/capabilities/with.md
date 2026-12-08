@@ -2,7 +2,7 @@
 construct: "@ bindings and with"
 editions: ["0.1", "0.2", "0.5"]
 spec: ["spec/05 §4", "spec/05 §5", "spec/05 §6", "spec/05 §9", "spec/02 §6", "spec/02 §8", "spec/10 §6", "spec/10 §10"]
-codes: [U1002, U2001, U3001, U3005, U3006, U3010, U3016, U3020, U3024]
+codes: [U1002, U2001, U3001, U3005, U3006, U3010, U3016, U3020, U3024, U4009]
 ---
 
 # `@` bindings and `with`
@@ -156,6 +156,7 @@ Further rules:
 - **Attenuation** (narrowing what a callee may do). A caller may give a reference with more operations than the callee needs. The callee uses only its own.
 - **The handler's own `uses`** must be held where it is installed.
 - **A handler for the right capability.** `with @x = h(...)` needs `h` to implement the capability the callee expects at `@x` (U3010).
+- **Not around a policy.** A package whose code installs a handler of a capability, anywhere outside its tests, cannot call a policy whose `via` uses that capability: the handler would choose what the policy releases (U4009, see [policy](../information-flow/policy.md)).
 - **One binding per reference** in a clause (U1002).
 - **No type argument holds an effectful function type,** so such a value cannot be stored in a list either (U3016).
 - **Why.** Authority moves only downward, along calls, through `uses` and `with`. So every function's reachable authority is visible in its header, and capability confinement holds (no code can act through a capability it was not given) without an escape analysis (a compiler pass that tracks where values may travel).
@@ -172,6 +173,7 @@ Further rules:
 - [U3016](../../../../crates/una-explain/explain/U3016.md): a type argument that holds an effectful or failing function type.
 - [U3020](../../../../crates/una-explain/explain/U3020.md): from edition `0.3`, a call into a boundary that gets a capability by name instead of through `with`.
 - [U3024](../../../../crates/una-explain/explain/U3024.md): from edition `0.3`, a call into a boundary from which a policy call is reachable.
+- [U4009](../../../../crates/una-explain/explain/U4009.md): a policy call in a package that names, outside its tests, a handler of a capability the policy's `via` uses.
 
 ## Edition
 

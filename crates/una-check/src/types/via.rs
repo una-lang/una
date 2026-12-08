@@ -36,8 +36,9 @@ use super::ty::CapId;
 /// The `via` functions of the package whose failure reveals nothing (ADR 0098 rule 2), by
 /// function id, and those of the shape that a `Keys` handler named elsewhere keeps from it,
 /// with that handler and where it is named; and every handler a run may install (#2806).
-/// Linear in the size of the package's text, with a lookup of each word among the names of
-/// the package's handlers: O(N log H).
+/// One pass over the package's text, with a lookup of each word among the H names of the
+/// handlers, and a sort of each module's C comments and D declarations: O(N log H + C log C +
+/// D log D).
 pub(crate) fn plain_vias(env: &Env<'_>, report: &Report<'_>) -> PlainVias {
     let installed = installed_handlers(env, report);
     // A handler of `Keys` installed by the program's code could decide a failure on anything
@@ -101,15 +102,10 @@ fn installed_handlers(env: &Env<'_>, report: &Report<'_>) -> Vec<Installed> {
         }
         // A comment outside every declaration, a doc comment included, is not in a
         // declaration's span: it counts too, so a mention there fails closed.
-        for comment in &module.tree.comments {
-            let inside = decls.iter().any(|decl| {
-                decl.span.file == comment.span.file
-                    && decl.span.start <= comment.span.start
-                    && comment.span.end <= decl.span.end
-            });
-            if !inside {
-                named_at(report, comment.span, &names, &mut mentions);
-            }
+        let decl_spans: Vec<Span> = decls.iter().map(|decl| decl.span).collect();
+        let comment_spans: Vec<Span> = module.tree.comments.iter().map(|c| c.span).collect();
+        for comment in stray_comments(&decl_spans, &comment_spans, &mut 0) {
+            named_at(report, comment, &names, &mut mentions);
         }
     }
     let within = |span: &Span, outer: Option<Span>| {
@@ -131,6 +127,7 @@ fn installed_handlers(env: &Env<'_>, report: &Report<'_>) -> Vec<Installed> {
                     capability: handler.capability,
                     name: name.to_owned(),
                     at: stray,
+                    standard: once == 0,
                 }
             })
         })
@@ -159,6 +156,42 @@ pub(crate) struct Installed {
     pub(crate) name: String,
     /// The first place it is named outside its declaration, or its declaration.
     pub(crate) at: Option<Span>,
+    /// Whether a standard module declares it, as `limiter`.
+    pub(crate) standard: bool,
+}
+
+/// The comments that lie in no declaration, with both lists sorted by position and walked
+/// together: O(C log C + D log D). Declarations do not overlap, so only the last one that
+/// starts at or before a comment can hold it; were they to overlap, a comment would only count
+/// as outside more often, which fails closed. `steps` counts the walk, for the scaling test.
+fn stray_comments(decls: &[Span], comments: &[Span], steps: &mut usize) -> Vec<Span> {
+    let key = |span: &Span| (span.file, span.start);
+    let mut decls = decls.to_vec();
+    decls.sort_by_key(key);
+    let mut comments = comments.to_vec();
+    comments.sort_by_key(key);
+    let mut stray = Vec::new();
+    let mut next = 0;
+    for comment in comments {
+        while decls
+            .get(next)
+            .is_some_and(|decl| key(decl) <= key(&comment))
+        {
+            next += 1;
+            *steps += 1;
+        }
+        *steps += 1;
+        let inside = next
+            .checked_sub(1)
+            .and_then(|last| decls.get(last))
+            .is_some_and(|decl| {
+                decl.file == comment.file && decl.start <= comment.start && comment.end <= decl.end
+            });
+        if !inside {
+            stray.push(comment);
+        }
+    }
+    stray
 }
 
 /// Records, for each word of `span`'s text that is one of `names`, where it occurs.
@@ -308,7 +341,38 @@ fn exits(text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::exits;
+    use super::{exits, stray_comments};
+    use una_syntax::{SourceDb, Span};
+
+    /// `n` declarations, each with a comment before it and one inside it, in reverse order.
+    fn module(n: usize) -> (Vec<Span>, Vec<Span>) {
+        let file = SourceDb::new().add("a.una", b"");
+        let span = |start, end| Span { file, start, end };
+        let decls = (0..n).rev().map(|i| span(10 * i + 2, 10 * i + 9)).collect();
+        let comments = (0..n)
+            .rev()
+            .flat_map(|i| [span(10 * i, 10 * i + 1), span(10 * i + 4, 10 * i + 5)])
+            .collect();
+        (decls, comments)
+    }
+
+    #[test]
+    fn stray_comments_are_found_in_linear_steps() {
+        let mut counts = Vec::new();
+        for n in [1_000, 2_000, 4_000, 8_000] {
+            let (decls, comments) = module(n);
+            let mut steps = 0;
+            let stray = stray_comments(&decls, &comments, &mut steps);
+            assert_eq!(stray.len(), n, "one comment of each pair is outside");
+            assert!(stray.iter().all(|c| c.start % 10 == 0));
+            counts.push(steps);
+        }
+        // Each doubling at most doubles the walk, with a margin of 10 %; a scan of every
+        // declaration for each comment would quadruple it.
+        for pair in counts.windows(2) {
+            assert!(pair[1] * 10 <= pair[0] * 22, "{counts:?}");
+        }
+    }
 
     #[test]
     fn exits_count_whole_words_only() {

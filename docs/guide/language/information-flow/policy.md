@@ -2,7 +2,7 @@
 construct: "policy: declassification"
 editions: ["0.1", "0.2"]
 spec: ["spec/07 §5", "spec/07 §6", "spec/02 §4", "spec/13 §6", "spec/14 §3", "spec/10 §13.4"]
-codes: [U4002, U4004, U4005]
+codes: [U4002, U4004, U4005, U4009]
 ---
 
 # `policy`: declassification
@@ -221,6 +221,66 @@ import shop.release (length_band)
 pub note_size(note: confidential[Private] Text, flag: secret Bool) -> secret Nat = if flag then length_band(note) else 0
 ```
 
+**The `via` runs on the host's capabilities.** A `via` function runs on its caller's bindings and its labels are not checked, so a handler of a capability it uses would see the released value and could answer any fact about it. A policy call is therefore U4009 when the package names a handler of a capability its `via` uses anywhere but in that handler's declaration and in the package's tests (examples in editions before `0.5`), such as a `with` around the call or around any function that makes it. A handler installed only by `given` in a test is fine:
+
+`una.toml`
+
+```toml
+[package]
+name = "shop"
+version = "0.1.0"
+edition = "0.2"
+
+[labels]
+categories = ["Private"]
+
+[trusted]
+modules = ["shop.release"]
+```
+
+`src/shop/release.una`
+
+```una
+trusted module shop.release
+
+pub policy customer_key
+  from confidential[Private] Text
+  to internal Hashed
+  via keyed
+  purpose "look customers up without showing their email"
+  owner support
+
+keyed(email: confidential[Private] Text) -> internal Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "customer_pepper", data: email)
+    if error pass
+```
+
+`src/shop/lookup.una`
+
+```una
+-- fails with U4009
+module shop.lookup
+
+import shop.release (customer_key)
+
+handler chooser() for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    let yes = @keys.hmac(key_name: "customer_pepper", data: "yes")
+      if error pass
+    let no = @keys.hmac(key_name: "customer_pepper", data: "no")
+      if error pass
+    if data.len > 20 then yes else no
+
+pub long_email(email: confidential[Private] Text) -> internal Result[internal Hashed, internal KeyError]
+  uses @keys: Keys[hmac]
+=
+  attempt customer_key(email) with @keys = chooser()
+```
+
 Further rules:
 
 - **Inside `via`, labels are not checked.** The `via` function is part of the trusted code that `una report` lists under `tcb`; its refinements, preconditions and postconditions are still proven.
@@ -233,6 +293,7 @@ Further rules:
 - [U4002](../../../../crates/una-explain/explain/U4002.md): a policy call under a program counter above its `to` label, or `if error pass` or `if error fail` on a policy failure labeled above `public`.
 - [U4004](../../../../crates/una-explain/explain/U4004.md): a policy outside a trusted module.
 - [U4005](../../../../crates/una-explain/explain/U4005.md): a `via` function that is public, has a `requires` clause, is used other than through its policy, or whose types do not match the policy's.
+- [U4009](../../../../crates/una-explain/explain/U4009.md): a policy call in a package that names, outside its tests, a handler of a capability the policy's `via` uses.
 
 ## Edition
 
