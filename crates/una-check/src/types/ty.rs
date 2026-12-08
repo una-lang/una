@@ -1164,6 +1164,39 @@ impl Ty {
         }
     }
 
+    /// `self` with every unification variable replaced by `f` of its index, at every position,
+    /// the failure kinds of function types included: `self` itself when it holds none.
+    pub(crate) fn replace_vars(&self, f: &dyn Fn(usize) -> Ty) -> Ty {
+        if !self.flags().var {
+            return self.clone();
+        }
+        match self {
+            Ty::Var(var) => f(*var),
+            Ty::Labeled(label, inner) => self.relabeled(inner.replace_vars(f), label),
+            Ty::Refined(refinements, inner) => {
+                Ty::Refined(refinements.clone(), reuse(inner, inner.replace_vars(f)))
+            }
+            Ty::List(element) => Ty::List(reuse(element, element.replace_vars(f))),
+            Ty::Dense(dense, element) => Ty::Dense(*dense, reuse(element, element.replace_vars(f))),
+            Ty::Map(key, value) => Ty::Map(
+                reuse(key, key.replace_vars(f)),
+                reuse(value, value.replace_vars(f)),
+            ),
+            Ty::Kind(id, args) => Ty::Kind(*id, map_args(args, |arg| arg.replace_vars(f))),
+            Ty::Coll(coll, args) => Ty::Coll(*coll, map_args(args, |arg| arg.replace_vars(f))),
+            Ty::Measured(unit, inner) => {
+                Ty::Measured(unit.clone(), reuse(inner, inner.replace_vars(f)))
+            }
+            Ty::Fn(function) => Ty::Fn(map_function(
+                function,
+                |p| p.replace_vars(f),
+                |r| r.replace_vars(f),
+                Some(&|k: &Ty| k.replace_vars(f)),
+            )),
+            other => other.clone(),
+        }
+    }
+
     /// `self` with every label, at every position, replaced by `f` of it.
     pub(crate) fn map_labels(&self, f: &dyn Fn(&Label) -> Label) -> Ty {
         match self {

@@ -1,0 +1,26 @@
+-- test: a lambda parameter of function type whose result is a type variable is held to the labels its body read through a call of it, when the variable rises later (#2793): reject: the program of the review, which printed whether a secret length exceeds 3
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:26:25
+module sw
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+pub handler to_console() for Log
+  uses @console: Console[print]
+  op write(n) = @console.print("{n}")
+
+pass_fn[V](f: fn(fn(Int) -> V) -> Int) -> fn(fn(Int) -> V) -> Int = f
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @env: Env[get]
+=
+  const s = @env.get("S")
+    if none use ""
+  run(s.len) with @log = to_console()
+
+run(v: secret Int) -> Unit
+  uses @log: Log[write]
+=
+  @log.write(pass_fn(fn(h) -> if h(0) > 3 then 1 else 0)(fn(n) -> v))

@@ -572,14 +572,37 @@ impl Checker<'_, '_, '_> {
                 continue;
             }
             let now = self.deep(&read.ty);
-            if below(&now, &read.label, &top) {
+            if !below(&now, &read.label, &top) {
+                refused.insert(place);
+                let shown = ShowLabeled(&self.labeled(&read.ty), self).to_string();
+                let message = format!(
+                    "{} is `{}` where the code was checked, and this value is `{shown}`: a flow from `{now}` to `{}`",
+                    read.what, read.label, read.label
+                );
+                self.report.error(Code::U4001, read.span, message);
                 continue;
             }
+            // Position by position: the deep label leaves out the results of function types
+            // and joins every position into one, so a rise at one position hides behind a
+            // label another already had. The type the body assumed flows into it from the type
+            // it has now, as an argument into a parameter: a function result read through a
+            // call, as `h(0)` of `h: fn(Int) -> V`, counts. A variable unsolved when the body
+            // ended was read at no label, so its value counts as `public` at every position.
+            let assumed = read
+                .assumed
+                .replace_vars(&|var| self.vars.resolve(&Ty::Var(var)));
+            let final_ty = self.labeled(&read.ty);
+            let Some((from, to, _)) =
+                violation(&final_ty, &assumed, true, &top, &self.env.kind_labels)
+            else {
+                continue;
+            };
             refused.insert(place);
-            let shown = ShowLabeled(&self.labeled(&read.ty), self).to_string();
             let message = format!(
-                "{} is `{}` where the code was checked, and this value is `{shown}`: a flow from `{now}` to `{}`",
-                read.what, read.label, read.label
+                "{} is `{}` where the code was checked, and this value is `{}`: a flow from `{from}` to `{to}`",
+                read.what,
+                ShowLabeled(&assumed, self),
+                ShowLabeled(&final_ty, self)
             );
             self.report.error(Code::U4001, read.span, message);
         }
@@ -587,17 +610,20 @@ impl Checker<'_, '_, '_> {
 
     /// Records that code read the labels of a value of type `ty` at `span`, described by `what`,
     /// while a variable in `ty` may still rise: once the declaration ends, every label `ty`
-    /// then has MUST be below what was read, or the code computed with labels that were too
-    /// low (U4001 at `span`, #2793).
+    /// then has MUST be below what was read, at every position the code could observe,
+    /// function results included, or the code computed with labels that were too low (U4001
+    /// at `span`, #2793).
     pub(crate) fn read_labels(&mut self, span: Span, ty: &Ty, what: &str) {
         if !self.labels() || !ty.flags().var {
             return;
         }
         let label = self.deep(ty);
+        let assumed = self.labeled(ty);
         self.unsettled_reads.push(UnsettledRead {
             span,
             ty: ty.clone(),
             label,
+            assumed,
             what: what.to_owned(),
         });
     }
@@ -1272,6 +1298,10 @@ pub(crate) struct UnsettledFlow {
 pub(crate) struct UnsettledRead {
     span: Span,
     ty: Ty,
+    /// The deep label of `ty` when it was read.
     label: Label,
+    /// `ty` with its labels when it was read, its solved variables replaced; a variable then
+    /// unsolved stays one.
+    assumed: Ty,
     what: String,
 }
