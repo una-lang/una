@@ -1,9 +1,7 @@
--- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): U3006, U4001: an effectful callback re-wrapped by a generic function value; `k` given to `relay`, whose type argument the decided argument of `apply_eff` raises, is U4001 (#2793)
+-- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): U3006, U4001: an effectful callback re-wrapped by a generic function value; `k` given to `relay`, whose type argument the decided argument of `apply_eff` raises, is U4001, checked again with the final labels of `V` (spec/07 §7 rules 2 and 8, #2793); edition 0.1 also reported the effectful call under the decided condition (U4002) and raised the function value `relay(k: k)` (D-137)
 -- spec: spec/07 §7
--- expect: error U3006 at src/sw.una:21:91
--- expect: error U4002 at src/sw.una:26:3
--- expect: error U4001 at src/sw.una:26:41
--- expect: error U4001 at src/sw.una:26:50
+-- expect: error U3006 at src/sw.una:19:91
+-- expect: error U4001 at src/sw.una:24:50
 module sw
 
 pub capability Log

@@ -1,8 +1,6 @@
--- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): reject: map with an annotated lambda returned by a generic function; the decided element reaches the lambda's annotated parameter `x: T` too (#2793)
+-- test: a function value given data decided by values of a type parameter, through the prelude or a generic function (#346, #350, the review matrix): reject: map with an annotated lambda returned by a generic function; the decided element reaches the lambda's annotated parameter `x: T`, U4001 at the annotation, checked again with the final labels of `T` (spec/07 §7 rules 2 and 8, #2793); edition 0.1 also raised the function value given to `each` (D-137) and the written sum (U4003)
 -- spec: spec/07 §7
--- expect: error U4001 at src/sw.una:29:47
--- expect: error U4001 at src/sw.una:29:61
--- expect: error U4003 at src/sw.una:30:14
+-- expect: error U4001 at src/sw.una:27:61
 module sw
 
 pub capability Log
