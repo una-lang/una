@@ -47,15 +47,10 @@ struct Difference04 {
 /// packages are in `EXPECTED_DIFFERENCES_0_5`.
 const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
     // ADR 0116 rule 0: `within` is a reserved word, so the function of that name is U0103 at
-    // its declaration, and the module that no longer parses reports no U4002 in its body (cases
-    // of editions 0.2 and 0.1 moved to 0.3, ADR 0140 rule 20).
+    // its declaration, and the module that no longer parses reports no U4002 in its body (a case
+    // of edition 0.2 moved to 0.3, ADR 0140 rule 20; its edition 0.1 twin was deleted, rule 18).
     Difference04 {
         case: "security/s17_checked_reads_secret",
-        added: &[("U0103", "src/main.una:17:5")],
-        removed: &[("U4002", "src/main.una:20:3")],
-    },
-    Difference04 {
-        case: "security/s17_checked_reads_secret_0_1",
         added: &[("U0103", "src/main.una:17:5")],
         removed: &[("U4002", "src/main.una:20:3")],
     },

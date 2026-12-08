@@ -1,4 +1,4 @@
--- test: in edition 0.1, after a write to an `internal` path, how many of a list of files exist is `internal` too (S-14)
+-- test: after a write to an `internal` path, how many files exist, summed from a helper that returns `1` or `0`, is `internal` too (S-14; the helper's result is U4001)
 -- spec: spec/07 §7
 -- expect: error U4001 at src/main.una:10:6
 module main
