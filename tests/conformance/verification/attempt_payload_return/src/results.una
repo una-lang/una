@@ -1,0 +1,53 @@
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: a function's result `Result[Pos, Oops]` or `Result[List[Pos], Oops]` returned by `attempt`, as the whole body and as a branch of an `if` block is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/results.una:37:45
+-- expect: error U5001 at src/results.una:42:5
+module results
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+pub g(n: Int) -> List[Int]
+  fails Oops
+=
+  if n > 100 then fail Bad else [0]
+
+pub g_pos(n: Int) -> List[Pos]
+  fails Oops
+=
+  if n > 100 then fail Bad else [1]
+
+pub h(n: Int) -> Int
+  fails Oops
+=
+  if n > 100 then fail Bad else 0
+
+pub h_pos(n: Int) -> Pos
+  fails Oops
+=
+  if n > 100 then fail Bad else 1
+
+pub h_ensures(n: Int) -> Int
+  ensures result > 0
+  fails Oops
+=
+  if n > 100 then fail Bad else 1
+
+pub bad_tail(n: Int) -> Result[Pos, Oops] = attempt h(n)
+
+pub bad_branch(c: Bool, n: Int, ys: List[Pos]) -> Result[List[Pos], Oops]
+=
+  if c
+    attempt g(n)
+  else
+    Ok(ys)
+
+pub good_tail(n: Int) -> Result[Pos, Oops] = attempt h_ensures(n)
+
+pub good_branch(c: Bool, n: Int, ys: List[Pos]) -> Result[List[Pos], Oops]
+=
+  if c
+    attempt g_pos(n)
+  else
+    Ok(ys)
