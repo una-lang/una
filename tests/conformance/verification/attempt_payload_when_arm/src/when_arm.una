@@ -1,0 +1,38 @@
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: an arm of a `when` that is `attempt h(v)`, into a `const` annotated `Result[Pos, Oops]`; the callee's `ensures` proves the refinement as its declared type does is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/when_arm.una:29:19
+module when_arm
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+pub h(n: Int) -> Int
+  fails Oops
+=
+  if n > 100 then fail Bad else 0
+
+pub h_pos(n: Int) -> Pos
+  fails Oops
+=
+  if n > 100 then fail Bad else 1
+
+pub h_ensures(n: Int) -> Int
+  ensures result > 0
+  fails Oops
+=
+  if n > 100 then fail Bad else 1
+
+pub bad(o: Option[Int]) -> Int
+=
+  const y: Result[Pos, Oops] = when o
+    is Some(v) -> attempt h(v)
+    is None -> Ok(1)
+  0
+
+pub good(o: Option[Int], n: Int) -> Int
+=
+  const y: Result[Pos, Oops] = when o
+    is Some(v) -> attempt h_pos(v)
+    is None -> attempt h_ensures(n)
+  0

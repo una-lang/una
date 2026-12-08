@@ -1,0 +1,37 @@
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: an assignment `y = attempt h(n)` to a `var` of type `Result[Pos, Oops]` is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/assignment.una:29:7
+module assignment
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+pub h(n: Int) -> Int
+  fails Oops
+=
+  if n > 100 then fail Bad else 0
+
+pub h_pos(n: Int) -> Pos
+  fails Oops
+=
+  if n > 100 then fail Bad else 1
+
+pub h_ensures(n: Int) -> Int
+  ensures result > 0
+  fails Oops
+=
+  if n > 100 then fail Bad else 1
+
+pub bad(n: Int) -> Int
+=
+  var y: Result[Pos, Oops] = Ok(1)
+  y = attempt h(n)
+  0
+
+pub good(n: Int) -> Int
+=
+  var y: Result[Pos, Oops] = Ok(1)
+  y = attempt h_pos(n)
+  y = attempt h_ensures(n)
+  0

@@ -1,0 +1,42 @@
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: each branch of a `first of` that is an `attempt`, into a `const` annotated `Result[Pos, Oops]` is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/first_of.una:29:5
+module first_of
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+pub h(n: Int) -> Int
+  fails Oops
+=
+  if n > 100 then fail Bad else 0
+
+pub h_pos(n: Int) -> Pos
+  fails Oops
+=
+  if n > 100 then fail Bad else 1
+
+pub h_ensures(n: Int) -> Int
+  ensures result > 0
+  fails Oops
+=
+  if n > 100 then fail Bad else 1
+
+pub bad(n: Int) -> Int
+=
+  const r: Result[Pos, Oops] = first of
+    attempt h(n)
+    attempt h_pos(n + 1)
+  when r
+    is Ok(p) -> 100 / p
+    is Err -> 0
+
+pub good(n: Int) -> Int
+=
+  const r: Result[Pos, Oops] = first of
+    attempt h_pos(n)
+    attempt h_ensures(n + 1)
+  when r
+    is Ok(p) -> 100 / p
+    is Err -> 0
