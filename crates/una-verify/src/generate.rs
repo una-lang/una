@@ -867,6 +867,14 @@ fn has_refinements(ty: &Type) -> bool {
     }
 }
 
+/// Whether a value stored at `ty` is a flow site with obligations: `ty` has a refinement, at
+/// its top or nested, or holds a function type, whose flow compares parameters and results
+/// (ADR 0037 rule 2, ADR 0103 rule 3). A function type with no refinement of its own can
+/// still receive a value whose parameter is refined, which is the contravariant obligation.
+fn stored_at(ty: &Type) -> bool {
+    has_refinements(ty) || contains_fn(ty)
+}
+
 /// `ty` with the type parameters `params` replaced by `args`.
 fn substitute(ty: &Type, params: &[String], args: &[Type]) -> Type {
     match ty {
@@ -2881,10 +2889,10 @@ impl<'p, 'i> Walker<'p, 'i> {
                         let kv = kv.clone();
                         for (index, target) in kv.iter().enumerate() {
                             if let Some(value) = values.get(index + 1)
-                                && has_refinements(target)
+                                && stored_at(target)
                             {
                                 let at = arg_spans.get(index + 1).copied().unwrap_or(*span);
-                                self.refined_flow(target, value, at, ctx);
+                                self.refinement_sites(target, value, at, ctx);
                             }
                         }
                     }
@@ -2901,10 +2909,10 @@ impl<'p, 'i> Walker<'p, 'i> {
                         }) = values.first().map(|seq| &seq.ty)
                         && let (Some(target), Some(value)) =
                             (element.first().cloned(), values.get(1))
-                        && has_refinements(&target)
+                        && stored_at(&target)
                     {
                         let at = arg_spans.get(1).copied().unwrap_or(*span);
-                        self.refined_flow(&target, value, at, ctx);
+                        self.refinement_sites(&target, value, at, ctx);
                     }
                     self.seq_facts(*op, &values, &x, ctx);
                 }
@@ -2924,10 +2932,10 @@ impl<'p, 'i> Walker<'p, 'i> {
                         let positions = positions.clone();
                         for (index, target) in positions.iter().enumerate() {
                             if let Some(value) = values.get(index + 1)
-                                && has_refinements(target)
+                                && stored_at(target)
                             {
                                 let at = arg_spans.get(index + 1).copied().unwrap_or(*span);
-                                self.refined_flow(target, value, at, ctx);
+                                self.refinement_sites(target, value, at, ctx);
                             }
                         }
                     }
@@ -2942,10 +2950,10 @@ impl<'p, 'i> Walker<'p, 'i> {
                         ..
                     }) = values.first().map(|set| &set.ty)
                     && let (Some(target), Some(value)) = (item.first().cloned(), values.get(1))
-                    && has_refinements(&target)
+                    && stored_at(&target)
                 {
                     let at = arg_spans.get(1).copied().unwrap_or(*span);
-                    self.refined_flow(&target, value, at, ctx);
+                    self.refinement_sites(&target, value, at, ctx);
                 }
                 // `union` stores the other set's items at the receiver's item type: the other
                 // set flows into the receiver's type, with the obligations of its nested
@@ -2966,7 +2974,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         label: label.clone(),
                     };
                     let at = arg_spans.get(1).copied().unwrap_or(*span);
-                    self.refined_flow(&target, other, at, ctx);
+                    self.refinement_sites(&target, other, at, ctx);
                 }
                 // ADR 0119 rule 1 and ADR 0103 rule 3: a hash map's `set`, `with` and the
                 // `with` of `update` store the key and the value at the map's types, and a hash
@@ -2983,10 +2991,10 @@ impl<'p, 'i> Walker<'p, 'i> {
                     let stored = stored.clone();
                     for (index, target) in stored.iter().enumerate() {
                         if let Some(value) = values.get(index + 1)
-                            && has_refinements(target)
+                            && stored_at(target)
                         {
                             let at = arg_spans.get(index + 1).copied().unwrap_or(*span);
-                            self.refined_flow(target, value, at, ctx);
+                            self.refinement_sites(target, value, at, ctx);
                         }
                     }
                 }
@@ -3007,7 +3015,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         label: label.clone(),
                     };
                     let at = arg_spans.get(1).copied().unwrap_or(*span);
-                    self.refined_flow(&target, other, at, ctx);
+                    self.refinement_sites(&target, other, at, ctx);
                 }
                 // ADR 0119 V2 to V4: the facts of an operation of a set, a hash set or a hash
                 // map.
