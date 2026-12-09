@@ -919,13 +919,21 @@ fn step_coverage(
 
 /// A command or script text in the form the coverage check compares: continued lines joined,
 /// white space collapsed, a leading `sh -c '...'` unwrapped, a leading `env` with its `NAME=value`
-/// and `-u NAME` words dropped, and each argument that is a quoted variable (`"$..."`) read as
-/// `ARG`, since the gate and the step name the same file by different variables.
+/// and `-u NAME` words dropped, a leading `scripts/time-policy.py noisy-run --file PATH --`
+/// dropped (the policy of a noisy runner, which runs the command as is elsewhere: Owner decision
+/// 61, #2827), and each argument that is a quoted variable (`"$..."`) read as `ARG`, since the
+/// gate and the step name the same file by different variables.
 fn command_form(text: &str) -> String {
     let joined = text.replace("\\\n", " ");
     let mut words: Vec<&str> = joined.split_whitespace().collect();
     if words.first() == Some(&"sh") && words.get(1) == Some(&"-c") {
         words.drain(..2);
+    }
+    if words.len() > 5
+        && words[..3] == ["scripts/time-policy.py", "noisy-run", "--file"]
+        && words[4] == "--"
+    {
+        words.drain(..5);
     }
     let mut out: Vec<String> = Vec::new();
     let mut leading = true;
@@ -3700,10 +3708,11 @@ fn gate_fixture(dir: &Path, list: &str) -> (PathBuf, String, PathBuf) {
         ),
         // The hosted x86-64 evidence (#2106): `--native-engine` answers as `STUB_HOSTED` says
         // (unset: native, the legs run here), and a read of the evidence logs its arguments to
-        // `STUB_LOG` and fails when `STUB_LIMITS_FAIL` is set.
+        // `STUB_LOG` and fails when `STUB_LIMITS_FAIL` is set. The linux leg's evidence names
+        // the timing-channel tests of `STUB_TIMING_WARN` as warnings when that is set (#2827).
         (
             "scripts/hosted-evidence.sh",
-            "#!/bin/sh\nif [ \"$*\" = --native-engine ]; then [ -z \"${STUB_HOSTED:-}\" ]; exit; fi\necho \"hosted-evidence.sh $1 $2\" >> \"$STUB_LOG\"\nmkdir -p \"$3/$2\" && echo \"leg=$2\" > \"$3/$2/$2.manifest\"\necho \"| the runner's log of $2\"\na=target/local-release/v9.9.9/una-9.9.9-x86_64-unknown-linux-gnu.tar.gz\n[ \"$2\" != archive ] || [ ! -f \"$a\" ] || echo \"hosted: archive ${a##*/} sha256 $(shasum -a 256 \"$a\" | cut -d ' ' -f 1)\"\n[ -z \"${STUB_LIMITS_FAIL:-}\" ]\n".to_owned(),
+            "#!/bin/sh\nif [ \"$*\" = --native-engine ]; then [ -z \"${STUB_HOSTED:-}\" ]; exit; fi\necho \"hosted-evidence.sh $1 $2\" >> \"$STUB_LOG\"\nmkdir -p \"$3/$2\" && echo \"leg=$2\" > \"$3/$2/$2.manifest\"\necho \"| the runner's log of $2\"\n[ -z \"${STUB_TIMING_WARN:-}\" ] || [ \"$2\" != linux ] || echo \"hosted: timing-channel WARN $STUB_TIMING_WARN (needs the quiet-Mac confirmation, #2827)\"\na=target/local-release/v9.9.9/una-9.9.9-x86_64-unknown-linux-gnu.tar.gz\n[ \"$2\" != archive ] || [ ! -f \"$a\" ] || echo \"hosted: archive ${a##*/} sha256 $(shasum -a 256 \"$a\" | cut -d ' ' -f 1)\"\n[ -z \"${STUB_LIMITS_FAIL:-}\" ]\n".to_owned(),
         ),
         (
             "scripts/local-ci.sh",
@@ -4165,6 +4174,198 @@ fn the_manifest_of_the_docs_bundle_names_the_shipped_targets() {
     assert!(
         script.contains(r#"$(for t in $targets; do printf '"%s",' "$t"; done | sed 's/,$//')"#)
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The time-based checks (Owner decision 61, #2827, docs/release-gates.md §2 "Time-based
+/// checks"): the self-test of `scripts/time-policy.py` holds its audit, the noisy runner's
+/// downgrade and the phase on fixtures, and the audit of this repository passes: every test file
+/// that reads a clock or sets a deadline has a class in `scripts/time-checks.tsv`, so an
+/// unclassified one, which stays blocking, fails here before it merges.
+#[test]
+fn every_time_based_check_has_a_class_and_the_policy_passes_its_self_test() {
+    for args in [
+        vec!["scripts/time-policy-test.py"],
+        vec!["scripts/time-policy.py", "audit"],
+    ] {
+        let output = Command::new("python3")
+            .arg("-B")
+            .arg("-I")
+            .args(&args)
+            .current_dir(root())
+            .env_remove("UNA_TIME_CHANNEL_NOISY")
+            .env_remove("UNA_TIME_POLICY_ROOT")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.status.success(), "{args:?}: {text}");
+        assert!(text.contains(": PASS"), "{args:?}: {text}");
+    }
+    // The timing steps of scripts/local-ci.sh go through the noisy runner's policy, which runs
+    // the command as is anywhere but on a GitHub-hosted runner; only hosted-x86-64.sh sets the
+    // mark, the container gets it, and the release gates clear it.
+    let local_ci = std::fs::read_to_string(root().join("scripts/local-ci.sh")).unwrap();
+    for (id, file) in [
+        ("timing-oracles", "crates/una-cli/tests/timing_channels.rs"),
+        ("timing-crypto", "crates/una-crypto/tests/timing.rs"),
+    ] {
+        let commands = local_ci_step_commands(&local_ci, id);
+        assert!(
+            commands.iter().any(|command| command
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .starts_with(&format!(
+                    "scripts/time-policy.py noisy-run --file {file} -- cargo test --release"
+                ))),
+            "{id}: {commands:?}"
+        );
+    }
+    assert!(local_ci.contains("--env UNA_TIME_CHANNEL_NOISY \\\n"));
+    let hosted = std::fs::read_to_string(root().join("scripts/hosted-x86-64.sh")).unwrap();
+    assert!(hosted.contains("UNA_TIME_CHANNEL_NOISY=1 scripts/local-ci.sh --linux ||"));
+    let gates = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
+    assert!(gates.contains("\nunset UNA_TIME_CHANNEL_NOISY\n"));
+    assert!(!gates.contains("UNA_TIME_CHANNEL_NOISY="));
+}
+
+/// The confirmation of the hosted runner's timing-channel warnings by the quiet Mac (Owner
+/// decision 61, #2827): when the linux leg's evidence names such tests, the `linux` gate passes
+/// only when the `timing-channels` gate of the same run passed, fails when it failed (confirmed),
+/// and could not run (no row, INCOMPLETE, never a PASS and never a red the Mac did not confirm)
+/// when the run has no result of it. Evidence with no warning passes as before.
+#[test]
+fn a_timing_channel_warning_of_the_hosted_runner_is_red_only_when_the_quiet_mac_confirms_it() {
+    if head().is_none() {
+        return;
+    }
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gates-timing-confirmation");
+    let (script, sha, out) = gate_fixture(&dir, SHIPPED);
+    let log = dir.join("stub.log");
+    let log_path = log.display().to_string();
+    // A stand-in cargo for the timing-channels gate: each test's line as libtest prints it, the
+    // warned test's outcome `STUB_WARNED` and another test's `STUB_OTHER`, then the exit status
+    // `STUB_CARGO_STATUS`.
+    let cargo = dir.join("cargo-bin");
+    std::fs::create_dir_all(&cargo).unwrap();
+    std::fs::write(
+        cargo.join("cargo"),
+        "#!/bin/sh\necho \"cargo $*\"\necho \"test serve_prefix_secret_native ... ${STUB_WARNED:-ok}\"\necho \"test serve_prefix_early_peers_native ... ${STUB_OTHER:-ok}\"\nexit ${STUB_CARGO_STATUS:-0}\n",
+    )
+    .unwrap();
+    let status = Command::new("chmod")
+        .arg("755")
+        .arg(cargo.join("cargo"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let path = format!(
+        "{}:{}",
+        cargo.display(),
+        path_with(&out.with_extension("bin"))
+    );
+    let warned = "crates/una-cli/tests/timing_channels.rs::serve_prefix_secret_native";
+    let text = |output: &Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    let run = |gates: &[&str], warn: &str, outcomes: (&str, &str), cargo_status: &str| {
+        gates_of(
+            &script,
+            &sha,
+            &out,
+            gates,
+            &dir.join("source"),
+            &[
+                ("STUB_LOG", log_path.as_str()),
+                ("STUB_HOSTED", "1"),
+                ("STUB_TIMING_WARN", warn),
+                ("STUB_WARNED", outcomes.0),
+                ("STUB_OTHER", outcomes.1),
+                ("STUB_CARGO_STATUS", cargo_status),
+                ("PATH", path.as_str()),
+            ],
+        )
+    };
+    // The quiet Mac passed every oracle: a warning, not red.
+    let output = run(&["timing-channels", "linux"], warned, ("ok", "ok"), "0");
+    assert_eq!(
+        result_of(&out, "timing-channels"),
+        "PASS",
+        "{}",
+        text(&output)
+    );
+    assert_eq!(result_of(&out, "linux"), "PASS", "{}", text(&output));
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    assert!(
+        gate_log.contains(&format!("release gates: WARN, not red: the hosted runner failed the timing-channel tests {warned}; the quiet Mac's timing-channels gate of this run passed every one of them")),
+        "{gate_log}"
+    );
+    // The quiet Mac failed the same test: confirmed, red.
+    let output = run(
+        &["timing-channels", "linux"],
+        warned,
+        ("FAILED", "ok"),
+        "101",
+    );
+    assert_eq!(
+        result_of(&out, "timing-channels"),
+        "FAIL",
+        "{}",
+        text(&output)
+    );
+    assert_eq!(result_of(&out, "linux"), "FAIL", "{}", text(&output));
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    assert!(
+        gate_log.contains("confirmed, a security finding"),
+        "{gate_log}"
+    );
+    // The quiet Mac failed another test only: its own gate is red, and the runner's warning is
+    // not confirmed by it.
+    let output = run(
+        &["timing-channels", "linux"],
+        warned,
+        ("ok", "FAILED"),
+        "101",
+    );
+    assert_eq!(
+        result_of(&out, "timing-channels"),
+        "FAIL",
+        "{}",
+        text(&output)
+    );
+    assert_eq!(result_of(&out, "linux"), "PASS", "{}", text(&output));
+    // The quiet Mac's gate did not reach the warned test (a build error): could not run.
+    let output = run(
+        &["timing-channels", "linux"],
+        warned,
+        ("not run", "ok"),
+        "101",
+    );
+    assert!(
+        text(&output).contains("== linux: COULD NOT RUN (timing-channel warnings"),
+        "{}",
+        text(&output)
+    );
+    // No result of the timing-channels gate in this run: could not run, never PASS.
+    let output = run(&["linux"], warned, ("ok", "ok"), "0");
+    let both = text(&output);
+    assert_eq!(output.status.code(), Some(3), "{both}");
+    assert!(
+        both.contains("== linux: COULD NOT RUN (timing-channel warnings of the hosted runner need the quiet Mac's timing-channels gate of this run, #2827)"),
+        "{both}"
+    );
+    assert!(!rows(&out).iter().any(|row| row[0] == "linux"), "{both}");
+    // No warning: the evidence alone decides, as before, with or without the Mac's gate.
+    let output = run(&["linux"], "", ("ok", "ok"), "101");
+    assert_eq!(result_of(&out, "linux"), "PASS", "{}", text(&output));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

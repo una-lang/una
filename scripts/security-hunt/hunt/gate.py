@@ -407,18 +407,69 @@ def timeouts_decided(oracle_rows):
                + r.get("native", {}).get("pass_timed_out", 0) for r in oracle_rows)
 
 
-def budget_error(elapsed, backend=None):
-    """The error of a gate that took `elapsed` seconds on `backend` (this platform's by default),
-    over its budget in `TIME_BUDGETS` or with none pinned, or None."""
+# The budget is a performance check (Owner decision 61, #2827; docs/release-gates.md §2
+# "Time-based checks"): until the workspace reaches 1.0.0 a gate over its budget and under
+# RED_FACTOR times it only warns (`budget_warning`); at RED_FACTOR times it, or over it from 1.0.0
+# on, it fails. Every run's own time limit, a guard against a hang, is not this budget and still
+# fails as before. A version that cannot be read blocks (fail closed).
+RED_FACTOR = 3
+
+
+def workspace_version():
+    """The version of `[workspace.package]` in the repository's Cargo.toml, or None."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))), "Cargo.toml")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    m = re.search(r'^\[workspace\.package\][^\[]*?^version\s*=\s*"([^"]+)"', text, re.M | re.S)
+    return m.group(1) if m else None
+
+
+def performance_warns(version):
+    """Whether a performance check only warns at `version`: before 1.0.0."""
+    return version is not None and version.split(".")[0] == "0"
+
+
+def _over_budget(elapsed, backend, version):
+    """(budget, over, warns) for a gate that took `elapsed` seconds on `backend`."""
     backend = sandbox.backend() if backend is None else backend
     budget = TIME_BUDGETS.get(backend)
+    version = workspace_version() if version is None else version
+    if budget is None:
+        return backend, None, False, False
+    over = elapsed > budget
+    warns = over and performance_warns(version) and elapsed < RED_FACTOR * budget
+    return backend, budget, over, warns
+
+
+def budget_error(elapsed, backend=None, version=None):
+    """The error of a gate that took `elapsed` seconds on `backend` (this platform's by default),
+    with none pinned, or over its budget in `TIME_BUDGETS` where that fails: at RED_FACTOR times
+    it, or over it from 1.0.0 on (`version`, the workspace's by default); or None."""
+    backend, budget, over, warns = _over_budget(elapsed, backend, version)
     if budget is None:
         return (f"the gate took {elapsed:.0f} seconds, and no time budget is pinned for the "
                 f"{backend} sandbox")
-    if elapsed > budget:
+    if over and not warns:
         return (f"the gate took {elapsed:.0f} seconds, over its budget of {budget} for the "
-                f"{backend} sandbox: a slower toolchain, or a machine too loaded to measure on")
+                f"{backend} sandbox: a slower toolchain, or a machine too loaded to measure on "
+                f"(a performance check: red at {RED_FACTOR}x its budget before 1.0.0, Owner "
+                f"decision 61)")
     return None
+
+
+def budget_warning(elapsed, backend=None, version=None):
+    """The warning line of a gate over its budget and under RED_FACTOR times it before 1.0.0, or
+    None."""
+    backend, budget, over, warns = _over_budget(elapsed, backend, version)
+    if not warns:
+        return None
+    return (f"time-check: WARN performance: hunt gate budget: the gate took {elapsed:.0f} "
+            f"seconds, over its budget of {budget} for the {backend} sandbox (under "
+            f"{RED_FACTOR}x it; performance checks warn until 1.0.0, Owner decision 61, #2827)")
 
 
 def canary_reject_boundary():
@@ -1303,6 +1354,8 @@ def run(una, out_dir, tip, core_check, z3):
     elapsed = time.monotonic() - started
     if budget_error(elapsed):
         errors.append(budget_error(elapsed))
+    if budget_warning(elapsed):
+        print(budget_warning(elapsed), flush=True)
     verdict = "PASS" if not errors and not findings else "FAIL"
     summary = {
         "verdict": verdict, "seed": SEED, "count_per_operator": COUNT,

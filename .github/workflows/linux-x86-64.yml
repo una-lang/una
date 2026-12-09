@@ -28,6 +28,8 @@ on:
       - .github/workflows/linux-x86-64.yml
       - scripts/hosted-x86-64.sh
       - scripts/hosted-evidence.sh
+      - scripts/time-policy.py
+      - scripts/time-checks.tsv
       - scripts/local-ci.sh
       - scripts/local-ci/**
       - scripts/limits.sh

@@ -206,6 +206,55 @@ fn a_complete_native_artifact_of_the_gated_commit_passes_and_is_kept() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// The timing-channel tests that failed on the runner as a warning (Owner decision 61, #2827):
+/// the linux leg's manifest names them as `timing_channel_warn`, the evidence still passes and
+/// prints them for the `linux` gate's confirmation, and a value that is not `PATH::TEST` words
+/// fails the evidence.
+#[test]
+fn the_runner_s_timing_channel_warnings_are_named_for_the_quiet_mac_s_confirmation() {
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hosted-evidence-timing");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let served = tmp.join("served");
+    let warned = "crates/una-cli/tests/timing_channels.rs::serve_prefix_secret_interpreter crates/una-cli/tests/timing_channels.rs::serve_prefix_secret_native";
+    artifact(
+        &served,
+        "linux",
+        SHA,
+        &[("timing_channel_warn", warned)],
+        "",
+    );
+    let output = evidence(&tmp, "linux", &one_run(), &hosted_jobs(), &served);
+    let out = stdout(&output);
+    assert_eq!(output.status.code(), Some(0), "{out}");
+    assert!(
+        out.lines().any(|line| line
+            == format!(
+                "hosted: timing-channel WARN {warned} (needs the quiet-Mac confirmation, #2827)"
+            )),
+        "{out}"
+    );
+    // None named: no such line.
+    artifact(&served, "linux", SHA, &[("timing_channel_warn", "")], "");
+    let output = evidence(&tmp, "linux", &one_run(), &hosted_jobs(), &served);
+    let out = stdout(&output);
+    assert_eq!(output.status.code(), Some(0), "{out}");
+    assert!(!out.contains("hosted: timing-channel WARN"), "{out}");
+    // A value that is not PATH::TEST: the evidence fails.
+    artifact(
+        &served,
+        "linux",
+        SHA,
+        &[("timing_channel_warn", "serve_prefix_secret_native;rm")],
+        "",
+    );
+    let output = evidence(&tmp, "linux", &one_run(), &hosted_jobs(), &served);
+    let out = stdout(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(out.contains("timing_channel_warn names"), "{out}");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 #[test]
 fn any_other_commit_machine_result_or_digest_fails() {
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hosted-evidence-fail");
@@ -404,9 +453,12 @@ fn the_gates_take_the_x86_64_legs_from_the_hosted_evidence_off_an_x86_64_engine(
         "gate_limits-linux() { hosted_or_local limits-linux limits-linux scripts/local-ci.sh --linux --limits; }"
     ));
     assert!(
-        gates
-            .contains("run \"$gate\" scripts/hosted-evidence.sh \"$SHA\" \"$leg\" \"$OUT/hosted\"")
+        gates.contains("reader=(scripts/hosted-evidence.sh \"$SHA\" \"$leg\" \"$OUT/hosted\")")
     );
+    assert!(gates.contains("RUN_READS_EVIDENCE=1 run \"$gate\" \"${reader[@]}\""));
+    // The linux leg's reader is the same checker, behind the quiet Mac's confirmation of the
+    // runner's timing-channel warnings (#2827).
+    assert!(gates.contains("    output=$(scripts/hosted-evidence.sh \"$sha\" linux \"$dir\")"));
     assert!(gates.contains("not the archive the hosted runner checked"));
     let release = std::fs::read_to_string(root().join("scripts/local-release.sh")).unwrap();
     assert!(

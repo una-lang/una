@@ -24,7 +24,9 @@
 # `key=value`: leg, commit (the checkout's HEAD), result (PASS or FAIL), the runner's image
 # (ImageOS, ImageVersion), the kernel (uname -srvm), the processor (its model name and count),
 # the verdict of scripts/emulation.sh, the Docker engine's architecture, the run's URL and
-# attempt, log_sha256, and per leg library_sha256 or archive and archive_sha256.
+# attempt, log_sha256, and per leg library_sha256, archive and archive_sha256, or (linux)
+# timing_channel_warn, the timing-channel tests that failed on the runner as a warning (#2827),
+# space-separated, empty when none did.
 # scripts/hosted-evidence.sh reads it on the gate machine.
 #
 # Before any leg, and again after it, the checkout is refused when an entry of it or a
@@ -224,8 +226,13 @@ rerun_alone() {
     done
 }
 
+# A GitHub-hosted runner is a noisy machine for the timing oracles (Owner decision 61, #2827):
+# with UNA_TIME_CHANNEL_NOISY=1 a failure of the timing steps made only of tests that
+# scripts/time-checks.tsv classes timing-channel is a warning (scripts/time-policy.py noisy-run),
+# named in the manifest as timing_channel_warn, and the gate machine's `linux` gate passes on it
+# only when its quiet Mac's `timing-channels` gate of the same run passes.
 linux() {
-    scripts/local-ci.sh --linux || { rerun_alone; return 1; }
+    UNA_TIME_CHANNEL_NOISY=1 scripts/local-ci.sh --linux || { rerun_alone; return 1; }
 }
 
 # The release archive of this commit, as scripts/local-release.sh builds it on the gate machine
@@ -286,6 +293,13 @@ else
         result=PASS
     fi
     # What the leg made, read here: the step ran in the pipeline's subshell.
+    # The timing-channel tests that failed on this noisy runner (#2827), each `PATH::TEST`, from
+    # the exact lines of scripts/time-policy.py, for the gate machine's confirmation.
+    if [ "$result" = PASS ] && [ "$leg" = linux ]; then
+        warned=$(sed -n 's/^time-policy: WARN timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*\) (noisy runner, needs the quiet-Mac confirmation, #2827)$/\1/p' "$log" \
+            | LC_ALL=C sort -u | tr '\n' ' ')
+        extra="timing_channel_warn=${warned% }"
+    fi
     if [ "$result" = PASS ] && [ "$leg" = z3-library ]; then
         library=$(sed -n 's/^library: x86_64-unknown-linux-gnu \([0-9a-f]\{64\}\)$/\1/p' "$log" | head -n 1)
         [ -n "$library" ] && extra="library_sha256=$library" || result=FAIL

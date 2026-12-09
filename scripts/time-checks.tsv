@@ -1,0 +1,137 @@
+# The class of every time-based check (Owner decision 61, #2827; docs/release-gates.md §2
+# "Time-based checks"): class<TAB>path<TAB>scope<TAB>note. Scope `*` is every time-based check of
+# the file; a test function's name gives that test its own class instead of the file's.
+#   performance     measures speed; warns until 1.0.0 where it goes through the policy helpers
+#                   (crates/una-cli/tests/common/timing.rs, the hunt's budget), red at 3x its limit
+#   timing-channel  security: whether time depends on a secret; blocking; on a noisy hosted runner a
+#                   failure is a warning that the quiet Mac's timing-channels gate confirms or clears
+#   hard-timeout    a hang or runaway guard, or a deadline of the product that must fire; blocking
+# A time-based check with no row stays blocking. scripts/time-policy.py audit checks this table.
+performance	crates/una-check/tests/boundary_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/conc_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/constant_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/dead_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-check/tests/dense.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-check/tests/handler_timing_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/install_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/limit_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/quiet_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/start_reach_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/task_switch_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/timing_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-cli/tests/common/cpu.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/common/hermetic.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/common/history.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/common/native_build.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/common/pinned_una.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/common/timing.rs	*	the shared scaling helper (assert_growth) and the policy of performance checks
+hard-timeout	crates/una-cli/tests/core_depth.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/dense_native_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-cli/tests/dense_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-cli/tests/dense_tensor_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-cli/tests/drive.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/gives_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-cli/tests/guide.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/http.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/http_limits.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/hunt_evidence_scan.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/interp_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-cli/tests/ita.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/ita_registry.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/limiter.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/loop_state_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-cli/tests/lsp.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/manifest_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-cli/tests/native.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-cli/tests/native.rs	*	its other time limits guard against a hang or a runaway
+hard-timeout	crates/una-cli/tests/outcome_redaction.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/recovery.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-cli/tests/registry.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/release_gates.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/runtime.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-cli/tests/runtime.rs	*	its other time limits guard against a hang or a runaway
+hard-timeout	crates/una-cli/tests/serve_drain.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/serve_grants.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-cli/tests/serve_live.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/serve_runs.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-cli/tests/serve_runs.rs	*	its other time limits guard against a hang or a runaway
+hard-timeout	crates/una-cli/tests/serve_section.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/systems_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+timing-channel	crates/una-cli/tests/timing_channels.rs	*	the security timing oracles (Mann-Whitney U, p < 0.001) and their controls; their connect loops are part of each oracle; a failure on a noisy runner needs the quiet Mac's confirmation
+hard-timeout	crates/una-cli/tests/verification.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-crypto/tests/perf.rs	*	throughput floors and scaling of the cryptography (ADR 0133 rule 10); warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+timing-channel	crates/una-crypto/tests/timing.rs	*	the cryptography's statistical timing tests (Welch's t, |t| < 10, ADR 0133 rule 9)
+hard-timeout	crates/una-fmt/tests/properties.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/abandon.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/interrupt.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/limits.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/local.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/provider_tls.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/reach_connect.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/resolve.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/serve_cut.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/serve_cut_causes.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/serve_live.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/serve_port.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/serve_rearm.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/serve_scaling.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/serve_start.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-http/tests/tls.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-interp/tests/stale_pipe.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-itaty/tests/end_to_end.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-link/tests/elf_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-link/tests/link.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-link/tests/scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-project/tests/content.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-project/tests/extents_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-project/tests/project.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-project/tests/registry.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-project/tests/resolve.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-sys/tests/poll.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-sys/tests/solver_confinement.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+hard-timeout	crates/una-sys/tests/wait.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-check/tests/dense.rs	checking_dense_operators_is_linear_in_the_program	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-cli/tests/http.rs	a_thousand_and_ten_thousand_started_tasks_parked_on_requests_grow_linearly	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-cli/tests/http.rs	fifteen_thousand_started_tasks_parked_on_requests_run_within_a_linear_budget	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-cli/tests/http.rs	a_thousand_and_four_thousand_started_tasks_park_on_requests_at_once	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-cli/tests/http.rs	ten_and_fifteen_thousand_started_tasks_park_on_requests_at_once	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-project/tests/content.rs	the_digest_and_the_reader_scale_linearly	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-project/tests/registry.rs	bundles_read_in_linear_time	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-project/tests/resolve.rs	resolution_is_linear_in_the_graph	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-sys/tests/poll.rs	registrations_cost_the_same_at_every_count	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-http/tests/serve_scaling.rs	accepting_and_closing_connections_is_constant_work_each	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-http/tests/serve_scaling.rs	timers_are_constant_work_each	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-http/tests/serve_scaling.rs	requests_are_delivered_and_answered_in_constant_work_each	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-http/tests/serve_scaling.rs	reply_charges_under_pressure_are_log_work_each	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-verify/src/generate.rs	goal_normalization_scales_linearly_with_wrapped_delimiters	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-interp/src/host.rs	fake_hash_is_linear_in_its_seeds_limbs	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-core/src/decimal/tests.rs	the_digit_cap_is_shared_and_linear	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-core/src/decimal/tests.rs	refusing_a_text_past_the_cap_is_linear_in_its_digits	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-core/src/decimal/tests.rs	parsing_under_the_cap_is_at_most_quadratic_in_its_digits	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-core/src/http/serve/tests.rs	overlap_scales_linearly_in_grants	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-http/src/reply/tests.rs	writing_is_linear	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-http/src/request/tests.rs	reading_is_linear	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-http/src/request/tests.rs	a_test_request_is_linear_in_its_target_and_body	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-http/src/serve/script_file/tests.rs	reading_is_linear_in_the_script	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-http/src/strict/tests.rs	chunked_reading_is_linear	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-rt/src/interrupt.rs	registrations_scale_linearly	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-rt/src/sockets.rs	waiters_that_leave_cost_constant_time_each	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-rt/src/values.rs	a_text_of_more_than_max_int_digits_is_refused_before_any_conversion	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-rt/src/values.rs	two_fresh_chains_compare_in_time_linear_in_their_depth	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+timing-channel	crates/una-rt/src/sched.rs	a_turn_lasts_its_slice_from_its_own_start_whatever_ran_before	ambiguous, classed timing-channel: guards #1146, a secret-dependent slicer phase; its verdict is deterministic, with a wall-clock window and a control; blocking in every run
+timing-channel	crates/una-rt/src/sched.rs	a_lone_task_that_gains_a_waiting_task_keeps_a_full_turn	ambiguous, classed timing-channel: as above (#1146); blocking in every run
+timing-channel	crates/una-rt/src/host.rs	an_untraced_operation_costs_the_same_whatever_the_size_of_its_int	ambiguous, classed timing-channel: the cost of an untraced operation must not grow with an Int's size (#2238, #2382); blocking in every run
+timing-channel	crates/una-rt/src/host.rs	the_measure_of_untraced_operations_finds_a_cost_in_the_size	ambiguous, classed timing-channel: the negative control of the test above; blocking in every run
+performance	scripts/security-hunt/hunt/gate.py	*	the hunt gate's whole-run budget (TIME_BUDGETS); warns until 1.0.0 (budget_warning); each run's own time limit is a hard timeout
+hard-timeout	scripts/security-hunt/hunt/gate.py	*	CHECK_TIMEOUT and RUN_TIMEOUT of each compiler run, MAX_TIMEOUTS_DECIDED
+hard-timeout	.github/workflows/linux-x86-64.yml	*	timeout-minutes of each job
+hard-timeout	.github/workflows/validate.yml	*	timeout-minutes of each job
+hard-timeout	.config/nextest.toml	*	slow-timeout and terminate-after
+hard-timeout	scripts/owner-replay-gate.sh	*	the 60-minute watchdog of each test
+hard-timeout	scripts/release-gates-hosted.sh	*	the bound of the wait for the hosted run, and of each call to GitHub
+hard-timeout	scripts/release-gates-quiet.sh	*	the bound of the wait for a quiet machine
+hard-timeout	scripts/gate-tests.sh	*	UNA_GATE_TESTS_BUDGET
+hard-timeout	scripts/fuzz-targets.sh	*	libFuzzer -timeout per input and -max_total_time
+hard-timeout	scripts/parity.sh	*	PARITY_FUZZ_SECONDS and PARITY_FUZZ_BUDGET
+hard-timeout	scripts/deflake.py	*	the time box of its stress run
+performance	crates/una-cli/tests/time_policy.rs	*	the tests of the policy of performance checks, on given measurements

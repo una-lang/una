@@ -609,6 +609,10 @@ unset UNA_SKIP_RELEASED_SECTIONS UNA_LOCAL_CI_RELEASED_SECTIONS_ON_HOST UNA_LOCA
     UNA_LOCAL_CI_DOC_LINKS_ON_HOST
 # Nor does a caller's list of covered steps reach local-ci: only gate_mac sets it (#2688).
 unset UNA_LOCAL_CI_COVERED
+# Nor a caller's noisy-runner mark (Owner decision 61, #2827): this machine is the quiet Mac whose
+# timing oracles confirm, so a timing-channel failure here is always a FAIL. Only
+# scripts/hosted-x86-64.sh, on a GitHub-hosted runner, sets it.
+unset UNA_TIME_CHANNEL_NOISY
 
 digest() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
@@ -846,7 +850,7 @@ reads_hosted() {
 
 # Runs gate $1 as the command that follows, in the clone, once it is checked to be exact.
 run() {
-    local gate=$1 log=$OUT/logs/$1.log start result=FAIL
+    local gate=$1 log=$OUT/logs/$1.log start result=FAIL status
     shift
     start=$(date +%s)
     : > "$log"
@@ -870,7 +874,8 @@ run() {
             echo "== $gate: COULD NOT RUN (the hosted x86-64 run of $SHA had not ended by the run's bound, #2775)"
             return 0
         fi
-    elif (
+    else
+        (
         cd "$CLONE" || exit 1
         # A solver gate's library (#1996, above): a path to a regular, non-empty file, or the
         # gate fails here, before its command.
@@ -891,8 +896,19 @@ run() {
         else
             "$@"
         fi
-    ) >> "$log" 2>&1; then
-        result=PASS
+        ) >> "$log" 2>&1
+        status=$?
+        if [ $status = 0 ]; then
+            result=PASS
+        elif [ $status = 75 ] && [ "$gate" = linux ] && [ -n "${RUN_READS_EVIDENCE:-}" ]; then
+            # Timing-channel warnings of the hosted runner that this run's quiet Mac did not
+            # confirm or clear (Owner decision 61, #2827; timing_confirmed below): could not run,
+            # no row, so never a PASS and never a red the Mac did not confirm.
+            NOT_RUN+=("$gate")
+            [ $ISOLATED = 1 ] && : > "$ROWS/$CURRENT_INDEX"
+            echo "== $gate: COULD NOT RUN (timing-channel warnings of the hosted runner need the quiet Mac's timing-channels gate of this run, #2827)"
+            return 0
+        fi
     fi
     record "$gate" "$result" $(($(date +%s) - start))
 }
@@ -1006,10 +1022,15 @@ gate_limits-linux-arm64() { run limits-linux-arm64 scripts/local-ci.sh --linux-a
 hosted_or_local() { # gate leg local-command...
     local gate=$1 leg=$2
     shift 2
+    local reader
     if (cd "$CLONE" && scripts/hosted-evidence.sh --native-engine); then
         run "$gate" "$@"
     else
-        RUN_READS_EVIDENCE=1 run "$gate" scripts/hosted-evidence.sh "$SHA" "$leg" "$OUT/hosted"
+        # The linux leg's evidence may name timing-channel warnings that this run's quiet Mac
+        # confirms or clears (timing_confirmed, #2827).
+        reader=(scripts/hosted-evidence.sh "$SHA" "$leg" "$OUT/hosted")
+        [ "$leg" = linux ] && reader=(timing_confirmed "$SHA" "$OUT/hosted" "$(result_in_run timing-channels)")
+        RUN_READS_EVIDENCE=1 run "$gate" "${reader[@]}"
     fi
 }
 
@@ -1089,6 +1110,62 @@ gate_mac() {
         case " ${GATES[*]} " in *" ${entry#*=} "*) covered="$covered $entry" ;; esac
     done
     run mac env UNA_LOCAL_CI_COVERED="${covered# }" scripts/local-ci.sh
+}
+
+# The timing-channel tests that failed on the hosted runner (Owner decision 61, #2827,
+# docs/release-gates.md §2 "Time-based checks"): a GitHub-hosted runner is a noisy machine, so
+# its failure of a timing oracle is a warning, and the verdict is this run's quiet Mac's. The
+# evidence of the leg is read as hosted_or_local reads it; when it passes and names such tests
+# (`hosted: timing-channel WARN PATH::TEST ...`), each is looked up in the log of the
+# `timing-channels` gate of this run, which ran every oracle on the quiet Mac: one that failed
+# there too is confirmed, and the gate fails (a security finding, a security card); when every
+# one passed there (`test TEST ... ok`), they are not confirmed, and the gate passes with a
+# warning in its log; otherwise (that gate not named, not run for want of a quiet machine, or a
+# test it did not reach) the gate could not run (exit 75). Arguments: SHA DIR, then the result of
+# the timing-channels gate of this run, or nothing.
+timing_confirmed() {
+    local sha=$1 dir=$2 mac=$3 output status warned test name confirmed="" missing=""
+    local maclog=$OUT/logs/timing-channels.log
+    output=$(scripts/hosted-evidence.sh "$sha" linux "$dir")
+    status=$?
+    printf '%s\n' "$output"
+    [ $status = 0 ] || return $status
+    warned=$(printf '%s\n' "$output" | sed -n 's/^hosted: timing-channel WARN \(.*\) (needs the quiet-Mac confirmation, #2827)$/\1/p')
+    [ -n "$warned" ] || return 0
+    for test in $warned; do
+        name=${test##*::}
+        if [ -z "$mac" ] || [ ! -f "$maclog" ]; then
+            missing="$missing $test"
+        elif grep -Eq "^test $name \.\.\. FAILED\$" "$maclog"; then
+            confirmed="$confirmed $test"
+        elif ! grep -Eq "^test $name \.\.\. ok\$" "$maclog"; then
+            missing="$missing $test"
+        fi
+    done
+    if [ -n "$confirmed" ]; then
+        echo "release gates: FAIL: the hosted runner failed the timing-channel tests $warned, and the quiet Mac's timing-channels gate of this run failed$confirmed too: confirmed, a security finding (Owner decision 61, #2827)"
+        return 1
+    fi
+    if [ -n "$missing" ]; then
+        echo "release gates: could not run: the hosted runner failed the timing-channel tests $warned, and this run has no result of the timing-channels gate for$missing to confirm or clear them; run it on the quiet Mac (Owner decision 61, #2827); not a PASS"
+        return 75
+    fi
+    echo "release gates: WARN, not red: the hosted runner failed the timing-channel tests $warned; the quiet Mac's timing-channels gate of this run passed every one of them, so it does not confirm them (Owner decision 61, #2827)"
+    return 0
+}
+
+# The result of gate $1 in this run so far (PASS or FAIL), or nothing: its row in results.tsv or,
+# while rows wait in order (#2181), in ROWS.
+result_in_run() {
+    local index
+    for index in "${!GATES[@]}"; do
+        [ "${GATES[$index]}" = "$1" ] || continue
+        if [ -s "$ROWS/$index" ]; then
+            cut -f3 "$ROWS/$index"
+            return 0
+        fi
+    done
+    awk -F'\t' -v g="$1" 'NR > 1 && $1 == g { r = $3 } END { if (r != "") print r }' "$RESULTS" 2> /dev/null
 }
 
 gate_linux() { hosted_or_local linux linux scripts/local-ci.sh --linux; }

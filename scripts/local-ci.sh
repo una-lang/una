@@ -182,6 +182,7 @@ if [ "${1:-}" = --linux ] || [ "${1:-}" = --linux-arm64 ]; then
         --env "CARGO_BUILD_JOBS=$jobs" \
         --env "CARGO_PROFILE_DEV_OPT_LEVEL=${CARGO_PROFILE_DEV_OPT_LEVEL:-0}" \
         --env RUST_TEST_THREADS \
+        --env UNA_TIME_CHANNEL_NOISY \
         --env UNA_LOCAL_CI_RELEASED_SECTIONS_ON_HOST=1 \
         --env UNA_LOCAL_CI_ADVISORIES_ON_HOST=1 \
         --env UNA_LOCAL_CI_DOC_LINKS_ON_HOST=1 \
@@ -403,9 +404,17 @@ if [ -n "${UNA_LOCAL_CI_SERIAL:-}" ] || [ "$translated" = 1 ]; then
     echo "== Timing channels (cryptography: timing and scaling)"
     echo "skipped: under emulation the real clock is not the runtime's; run on a native host (macOS, --linux-arm64)"
 else
+    # On a noisy machine, a GitHub-hosted runner (UNA_TIME_CHANNEL_NOISY=1, which only
+    # scripts/hosted-x86-64.sh sets, and scripts/release-gates.sh clears), a failure of these two
+    # steps made only of tests that scripts/time-checks.tsv classes timing-channel is a warning
+    # that needs the quiet Mac's confirmation (Owner decision 61, #2827; scripts/time-policy.py
+    # noisy-run): the step passes, and its log names each test on a `time-policy: WARN` line.
+    # Anywhere else the command runs as is. The tests themselves, and what they prove, do not change.
     step timing-oracles "Timing channels (security oracles)" \
+        scripts/time-policy.py noisy-run --file crates/una-cli/tests/timing_channels.rs -- \
         cargo test --release --locked -p una-cli --test timing_channels -- --ignored --test-threads=1 --nocapture
     step timing-crypto "Timing channels (cryptography: timing)" \
+        scripts/time-policy.py noisy-run --file crates/una-crypto/tests/timing.rs -- \
         cargo test --release --locked -p una-crypto --test timing -- --ignored --test-threads=1 --nocapture
     step timing-scaling "Timing channels (cryptography: scaling)" \
         cargo test --release --locked -p una-crypto --test perf -- --test-threads=1 --nocapture

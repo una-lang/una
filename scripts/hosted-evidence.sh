@@ -177,6 +177,19 @@ if [ "$leg" = archive ]; then
     [ "$(cut -d ' ' -f 1 "$target/$name.sha256")" = "$archive" ] || fail "$name does not match its .sha256 file"
     echo "hosted: archive $name sha256 $archive"
 fi
+# The timing-channel tests that failed on the runner as a warning (Owner decision 61, #2827):
+# each `PATH::TEST` of a test file. The evidence still passes; the `linux` gate of
+# scripts/release-gates.sh asks its quiet Mac's `timing-channels` gate to confirm or clear them.
+if [ "$leg" = linux ]; then
+    warned=$(value timing_channel_warn)
+    for test in $warned; do
+        printf '%s' "$test" | grep -Eqx 'crates/[A-Za-z0-9_./-]+::[A-Za-z0-9_]+' \
+            || fail "the manifest's timing_channel_warn names $test, not PATH::TEST"
+    done
+    if [ -n "$warned" ]; then
+        echo "hosted: timing-channel WARN $warned (needs the quiet-Mac confirmation, #2827)"
+    fi
+fi
 # The runner's log, every line after `| `, so that no line of it can read as one of this
 # checker's own `hosted: ` lines (#2329).
 echo "== the runner's log ($leg.log, sha256 $(value log_sha256))"
