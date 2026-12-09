@@ -1,0 +1,24 @@
+-- test: an `on stop` block must end, so a `start` of a function that says `diverges` in it, whose `tasks` statement waits for the task, is U3027 (spec/26 §5 rule 4, ADR 0116 rule 10)
+-- spec: spec/26 §5
+-- expect: error U3027 at src/main.una:24:13
+module main
+
+spin() -> Unit
+  diverges
+=
+  var n = 0
+  for ever
+    n = n + 1
+
+pub worker() -> Unit
+  diverges
+=
+  var k = 0
+  for ever
+    k = k + 1
+    stop when k == 3
+  on stop
+    -- The loop has ended; this block must end too, but its `tasks` statement waits for
+    -- `spin`, which never returns.
+    tasks
+      start spin()

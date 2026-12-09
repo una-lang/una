@@ -1,0 +1,29 @@
+-- test: the twin of `on_stop_start_diverges`: an `on stop` block may start a task that ends, and the body of the `for ever` may still start one that says `diverges` (spec/26 §5 rule 4, spec/27 §7)
+-- spec: spec/27 §7
+-- expect: ok
+module main
+
+spin() -> Unit
+  diverges
+=
+  var n = 0
+  for ever
+    n = n + 1
+
+flush(k: Int) -> Unit
+=
+  let written = k * 2
+  unit
+
+pub worker() -> Unit
+  diverges
+=
+  var k = 0
+  for ever
+    k = k + 1
+    stop when k == 3
+    tasks
+      start spin()
+  on stop
+    tasks
+      start flush(k)
