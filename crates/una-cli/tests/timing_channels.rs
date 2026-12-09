@@ -324,11 +324,11 @@ fn a_public_block_s_timing_never_depends_on_how_many_tasks_secret_code_started()
     );
     assert!(
         control.p >= 0.001,
-        "the control failed: the machine's noise alone separates one input from itself"
+        "timing-channel verdict: the control failed: the machine's noise alone separates one input from itself"
     );
     assert!(
         secret.p >= 0.001,
-        "key 0 and key 1 differ: p = {:.3e}; deadline {deadline} ms",
+        "timing-channel verdict: key 0 and key 1 differ: p = {:.3e}; deadline {deadline} ms",
         secret.p
     );
     for dir in dirs.iter().chain([&calibration]) {
@@ -474,7 +474,7 @@ fn a_public_within_s_timing_never_depends_on_whether_secret_code_ran_a_within() 
     );
     assert!(
         control.p >= 0.001,
-        "the control failed: the machine's noise alone separates one input from itself"
+        "timing-channel verdict: the control failed: the machine's noise alone separates one input from itself"
     );
     assert!(
         samples.iter().flatten().all(|value| value.is_finite()),
@@ -482,7 +482,7 @@ fn a_public_within_s_timing_never_depends_on_whether_secret_code_ran_a_within() 
     );
     assert!(
         secret.p >= 0.001,
-        "key 0 and key 1 differ: p = {:.3e}",
+        "timing-channel verdict: key 0 and key 1 differ: p = {:.3e}",
         secret.p
     );
     for dir in &dirs {
@@ -934,11 +934,11 @@ fn a_cancelled_task_s_request_never_changes_a_later_deadline_s_outcome() {
     );
     assert!(
         control.p >= 0.001,
-        "the control failed: the machine's noise alone separates one input from itself"
+        "timing-channel verdict: the control failed: the machine's noise alone separates one input from itself"
     );
     assert!(
         secret.p >= 0.001,
-        "key 0 and key 1 differ: p = {:.3e}; a cancelled request still holds its helper",
+        "timing-channel verdict: key 0 and key 1 differ: p = {:.3e}; a cancelled request still holds its helper",
         secret.p
     );
     for dir in &dirs {
@@ -1368,11 +1368,11 @@ fn serve_prefix_oracle(label: &str, early: bool, engine: Engine) {
     );
     assert!(
         control.p >= 0.001,
-        "{engine_name}: the control failed: the machine's noise alone separates one input from itself"
+        "timing-channel verdict: {engine_name}: the control failed: the machine's noise alone separates one input from itself"
     );
     assert!(
         secret.p >= 0.001,
-        "{engine_name}: key 0 and key 1 differ: p = {:.3e}; the serve threads' work depends on the set-up",
+        "timing-channel verdict: {engine_name}: key 0 and key 1 differ: p = {:.3e}; the serve threads' work depends on the set-up",
         secret.p
     );
 }
@@ -1725,11 +1725,11 @@ fn serve_positive_control(
     );
     assert!(
         control.p >= 0.001,
-        "{engine_name}: the control failed: the machine's noise alone separates one input from itself"
+        "timing-channel verdict: {engine_name}: the control failed: the machine's noise alone separates one input from itself"
     );
     assert!(
         channel.p < 0.001,
-        "{engine_name}: key 0 and key 1 do not differ: p = {:.3e}; the channel that `L_srv` labels does not show on this machine, so the control proves nothing",
+        "timing-channel verdict: {engine_name}: key 0 and key 1 do not differ: p = {:.3e}; the channel that `L_srv` labels does not show on this machine, so the control proves nothing",
         channel.p
     );
 }

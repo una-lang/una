@@ -1,0 +1,30 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running tests/oracles.rs (target/debug/deps/oracles-6bb47be3f68fb93a)
+
+running 5 tests
+test functional_oracle ... native run 0 key 0: building
+
+thread 'functional_oracle' (76813719) panicked at tests/oracles.rs:36:5:
+assertion `left == right` failed: `una build` of the oracle program failed
+  left: Some(1)
+ right: Some(0)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test guarded_oracle ... ok
+test printing_oracle ... native run 0 key 0: ready at 630.7 ms, probe 18.65 ms
+native run 1 key 0: ready at 630.7 ms, probe 18.65 ms
+native run 2 key 0: ready at 630.7 ms, probe 18.65 ms
+key 0 against key 1: U = 112, z = 0.412, p = 6.803e-1
+ok
+test quiet_oracle ... ok
+test secret_oracle ... native run 0 key 0: ready at 630.7 ms, probe 0ns
+ok
+
+failures:
+
+failures:
+    functional_oracle
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test oracles`

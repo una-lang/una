@@ -1118,13 +1118,14 @@ gate_mac() {
 # evidence of the leg is read as hosted_or_local reads it; when it passes and names such tests
 # (`hosted: timing-channel WARN PATH::TEST ...`), each is looked up in the log of the
 # `timing-channels` gate of this run, which ran every oracle on the quiet Mac: one that failed
-# there too is confirmed, and the gate fails (a security finding, a security card); when every
-# one passed there (`test TEST ... ok`), they are not confirmed, and the gate passes with a
+# there too (in the `failures:` list of its own file's test binary) is confirmed, and the gate
+# fails (a security finding, a security card); when every one started in its binary, which
+# finished whole, and is not in that list, they are not confirmed, and the gate passes with a
 # warning in its log; otherwise (that gate not named, not run for want of a quiet machine, or a
 # test it did not reach) the gate could not run (exit 75). Arguments: SHA DIR, then the result of
 # the timing-channels gate of this run, or nothing.
 timing_confirmed() {
-    local sha=$1 dir=$2 mac=$3 output status warned test name confirmed="" missing=""
+    local sha=$1 dir=$2 mac=$3 output status warned test state verdicts confirmed="" missing=""
     local maclog=$OUT/logs/timing-channels.log
     output=$(scripts/hosted-evidence.sh "$sha" linux "$dir")
     status=$?
@@ -1132,16 +1133,33 @@ timing_confirmed() {
     [ $status = 0 ] || return $status
     warned=$(printf '%s\n' "$output" | sed -n 's/^hosted: timing-channel WARN \(.*\) (needs the quiet-Mac confirmation, #2827)$/\1/p')
     [ -n "$warned" ] || return 0
-    for test in $warned; do
-        name=${test##*::}
-        if [ -z "$mac" ] || [ ! -f "$maclog" ]; then
-            missing="$missing $test"
-        elif grep -Eq "^test $name \.\.\. FAILED\$" "$maclog"; then
-            confirmed="$confirmed $test"
-        elif ! grep -Eq "^test $name \.\.\. ok\$" "$maclog"; then
-            missing="$missing $test"
-        fi
-    done
+    # scripts/time-policy.py confirm reads the Mac's log per test binary, as libtest prints it
+    # under --nocapture: confirmed when the test is in its own binary's `failures:` list, cleared
+    # only when that binary finished whole and the test started in it and is not in that list,
+    # missing otherwise. Anything else it prints is a failure of this reading.
+    if [ -z "$mac" ] || [ ! -f "$maclog" ]; then
+        missing=" $warned"
+    else
+        # shellcheck disable=SC2086 # the warned tests are words, each checked by hosted-evidence.sh
+        verdicts=$(python3 -I -B scripts/time-policy.py confirm --log "$maclog" $warned) || {
+            echo "release gates: FAIL: scripts/time-policy.py could not read the timing-channels gate's log (#2827)"
+            return 1
+        }
+        while read -r state test; do
+            case $state in
+                confirmed) confirmed="$confirmed $test" ;;
+                cleared) ;;
+                missing) missing="$missing $test" ;;
+                *) echo "release gates: FAIL: scripts/time-policy.py confirm printed '$state $test' (#2827)"; return 1 ;;
+            esac
+        done <<<"$verdicts"
+        for test in $warned; do
+            case $'\n'"$verdicts"$'\n' in
+                *$'\n'"confirmed $test"$'\n'* | *$'\n'"cleared $test"$'\n'* | *$'\n'"missing $test"$'\n'*) ;;
+                *) missing="$missing $test" ;;
+            esac
+        done
+    fi
     if [ -n "$confirmed" ]; then
         echo "release gates: FAIL: the hosted runner failed the timing-channel tests $warned, and the quiet Mac's timing-channels gate of this run failed$confirmed too: confirmed, a security finding (Owner decision 61, #2827)"
         return 1

@@ -92,3 +92,28 @@ fn a_floor_missed_by_three_times_fails() {
 fn a_floor_against_nothing_fails() {
     timing::performance_floor("policy floor", 0.0, 50.0, || "zero throughput".to_owned());
 }
+
+#[test]
+#[should_panic(expected = "a quarter of the low end")]
+fn a_band_missed_below_a_third_of_its_low_end_fails() {
+    // The mirror of the high side (review L3 of #2827): 1 against a low end of 4 is under 4 / 3.
+    timing::performance_band("policy band", 1.0, 4.0, 16.0, || {
+        "a quarter of the low end".to_owned()
+    });
+}
+
+#[test]
+#[should_panic(expected = "nothing measured")]
+fn a_band_at_zero_fails() {
+    timing::performance_band("policy band", 0.0, 4.0, 16.0, || {
+        "nothing measured".to_owned()
+    });
+}
+
+#[test]
+#[should_panic(expected = "a negative ratio")]
+fn a_band_below_zero_fails() {
+    timing::performance_band("policy band", -2.0, 4.0, 16.0, || {
+        "a negative ratio".to_owned()
+    });
+}

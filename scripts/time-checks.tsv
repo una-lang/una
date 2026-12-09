@@ -1,6 +1,8 @@
 # The class of every time-based check (Owner decision 61, #2827; docs/release-gates.md §2
 # "Time-based checks"): class<TAB>path<TAB>scope<TAB>note. Scope `*` is every time-based check of
 # the file; a test function's name gives that test its own class instead of the file's.
+# A file of crates/*/src is product code: its rows name a unit test, or a test helper that reads
+# the clock for the tests that call it, never `*`.
 #   performance     measures speed; warns until 1.0.0 where it goes through the policy helpers
 #                   (crates/una-cli/tests/common/timing.rs, the hunt's budget), red at 3x its limit
 #   timing-channel  security: whether time depends on a secret; blocking; on a noisy hosted runner a
@@ -135,3 +137,48 @@ hard-timeout	scripts/fuzz-targets.sh	*	libFuzzer -timeout per input and -max_tot
 hard-timeout	scripts/parity.sh	*	PARITY_FUZZ_SECONDS and PARITY_FUZZ_BUDGET
 hard-timeout	scripts/deflake.py	*	the time box of its stress run
 performance	crates/una-cli/tests/time_policy.rs	*	the tests of the policy of performance checks, on given measurements
+performance	crates/una-http/src/serve/rights.rs	holding_moving_and_releasing_are_constant_time	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-rt/src/values.rs	the_walk_of_start_is_linear_in_the_values_it_reaches	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-http/src/limit.rs	charging_scales_linearly	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827); its clock is in history_growth
+performance	crates/una-rt/src/reactor.rs	registering_waking_and_removing_scale_linearly	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827); its clock is in register_wake_remove
+performance	crates/una-rt/src/sched.rs	requests_four_times_the_pool_scenario	the scheduler's share of the machine under a load of four times the pool, a bound on lateness; still blocks: not routed through the policy helper (follow-up of #2827)
+hard-timeout	crates/una-diag/src/safe_write.rs	stale_private_directories_of_the_same_user_are_swept_and_nothing_else	reads the clock only to age its fixture directories; no time verdict; blocking
+hard-timeout	crates/una-http/src/limit.rs	a_bucket_lets_its_burst_through_then_waits	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-http/src/limit.rs	an_abandoned_wait_leaves_the_queue_at_once	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-http/src/limit.rs	under_virtual_time_a_refill_moves_the_clock_and_takes_no_wall_time	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-http/src/limit.rs	a_limiter_lets_its_burst_through_then_waits_for_its_refill	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-http/src/limit.rs	a_limiter_with_a_full_queue_fails_at_once	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-http/src/limit.rs	a_limiter_under_virtual_time_moves_the_clock_to_each_refill	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-http/src/limit.rs	soon	a test helper: a wait bounded by a time; blocking
+hard-timeout	crates/una-http/src/resolve.rs	until	a test helper: waits for a condition at most a fixed time, a guard against a hang; blocking
+hard-timeout	crates/una-http/src/serve/live.rs	parked_waiters_without_a_deadline_get_no_slice_and_one_signal_wakes_one	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-interp/src/clock.rs	a_long_virtual_wait_takes_no_real_time	virtual time: a bound that only a real wait reaches; blocking
+hard-timeout	crates/una-interp/src/stopping.rs	a_tick_wait_without_a_stop_ends_at_the_tick	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-interp/src/stopping.rs	the_slices_of_a_wait_never_round_its_rest_up	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-interp/src/stopping.rs	a_local_request_brings_the_hard_stop_after_the_grace_period	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-interp/src/stopping.rs	a_second_request_brings_the_hard_stop_at_once	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-interp/src/stopping.rs	a_grace_period_of_zero_counts_as_one_second	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-interp/src/stopping.rs	assert_ends_at_its_instant	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-itaty/src/http.rs	a_trickling_body_loses_its_slot_after_the_idle_timeout	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-itaty/src/http.rs	a_slow_reader_loses_its_connection_past_the_first_write_timeout	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-itaty/src/http.rs	held	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-itaty/src/http.rs	paced	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-itaty/src/http.rs	taker	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-itaty/src/store.rs	temp_dir	reads the clock only to name a temporary directory; no time verdict; blocking
+hard-timeout	crates/una-project/src/tlog/owner/cases.rs	the_reference_holds_the_contract_on_seeded_walks	reads the clock only to report the time a walk took; no time verdict; blocking
+hard-timeout	crates/una-rt/src/ffi.rs	every_entry_point_takes_any_word_in_a_run	a guard against a hang: a call that runs past its deadline fails; blocking
+hard-timeout	crates/una-rt/src/ffi.rs	run_scenario	a test helper: a scenario that runs past a minute is killed and fails; blocking
+hard-timeout	crates/una-rt/src/host.rs	a_cut_fails_a_queued_operation_timed_out_and_a_failure_interrupts_it	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/reactor.rs	a_parked_task_is_woken_by_readiness_by_its_time_and_by_a_cancellation	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/reactor.rs	a_deadline_s_cut_leaves_a_parked_request_to_its_own_time_out	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/reactor.rs	a_wait_of_a_run_that_stops_is_woken_without_its_descriptor	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/reactor.rs	own_stop_with_the_handlers_installed	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/reactor.rs	a_parked_task_leaves_its_worker_to_the_others	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/reactor.rs	a_wait_without_a_descriptor_ends_when_its_party_wakes_it	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/runtime.rs	report_parked	a test hook: waits at most 10 seconds for parked stops, a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/sched.rs	a_cancelled_task_parked_on_an_interruptible_wait_is_woken_at_once	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/sched.rs	two_jobs_queued_at_once_never_share_one_idle_helper	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/sched.rs	a_turn_end_raised_before_the_task_installs_its_state_still_yields	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/sched.rs	a_lost_turn_end_raise_is_raised_again_while_the_turn_stays_overdue	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/serve.rs	an_idle_parked_next_is_looked_at_only_when_woken_and_fails_no_poller_wait	a deadline of the product that must fire, or a guard against a hang; blocking
+hard-timeout	crates/una-rt/src/started.rs	a_task_cancelled_by_a_deadline_waits_for_its_running_helper_and_no_other_does	a deadline of the product that must fire, or a guard against a hang; blocking

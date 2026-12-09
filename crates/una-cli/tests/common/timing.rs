@@ -88,7 +88,7 @@ pub fn judge(measured: f64, limit: f64, version: &str) -> Judgement {
 pub fn performance(what: &str, measured: f64, limit: f64, message: impl FnOnce() -> String) {
     match judge(measured, limit, VERSION) {
         Judgement::Within => {}
-        Judgement::Warn => warn(what, &message()),
+        Judgement::Warn => warn(what, &message(), "over its limit, under 3x it"),
         Judgement::Red => panic!(
             "{} (a performance check: red at {RED_FACTOR}x its limit before 1.0.0, at its limit \
              from 1.0.0; version {VERSION}, Owner decision 61)",
@@ -110,9 +110,10 @@ pub fn performance_floor(what: &str, measured: f64, floor: f64, message: impl Fn
 }
 
 /// A performance check of a band (a ratio that a linear cost keeps between `low` and `high`):
-/// above `high` it is judged as [`performance`] judges it; below `low`, which no slow path
-/// gives (a fixed cost or noise in the smaller run does), it warns before 1.0.0 and fails from
-/// 1.0.0 on. A value that is not a finite number fails.
+/// above `high` it is judged as [`performance`] judges it. Below `low`, which no slow path gives
+/// (a fixed cost or noise in the smaller run does), it is the mirror: before 1.0.0 it warns down
+/// to a third of `low` and fails below that, and from 1.0.0 it fails below `low`. A value at or
+/// below 0, or not a finite number, fails: work was skipped, or the measure is broken.
 // A missed limit is how a test fails, as the `assert!` it replaces failed.
 #[allow(clippy::panic)]
 #[track_caller]
@@ -124,11 +125,19 @@ pub fn performance_band(
     message: impl FnOnce() -> String,
 ) {
     if measured.is_finite() && measured < low {
-        if performance_warns(VERSION) {
-            warn(what, &message());
+        if measured > 0.0 && measured > low / RED_FACTOR && performance_warns(VERSION) {
+            warn(
+                what,
+                &message(),
+                "below its band, above a third of its low end",
+            );
             return;
         }
-        panic!("{} (below its band; version {VERSION})", message());
+        panic!(
+            "{} (below its band: red under a third of its low end before 1.0.0, under its low end \
+             from 1.0.0, and at 0 or below; version {VERSION}, Owner decision 61)",
+            message()
+        );
     }
     performance(what, measured, high, message);
 }
@@ -136,10 +145,10 @@ pub fn performance_band(
 /// The warning of a performance check over its limit: one line on standard error, unbuffered
 /// and outside the test harness's capture, and one line appended to `UNA_TIME_WARNINGS` when
 /// set. A failure to write either is ignored: the warning never fails the test.
-fn warn(what: &str, message: &str) {
+fn warn(what: &str, message: &str, how: &str) {
     let line = format!(
-        "time-check: WARN performance: {what}: {} (over its limit, under {RED_FACTOR}x it; \
-         performance checks warn until 1.0.0, version {VERSION}, Owner decision 61, #2827)\n",
+        "time-check: WARN performance: {what}: {} ({how}; performance checks warn until 1.0.0, \
+         version {VERSION}, Owner decision 61, #2827)\n",
         message.replace('\n', " ")
     );
     let _ = std::io::stderr().lock().write_all(line.as_bytes());

@@ -1,0 +1,27 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running tests/oracles.rs (target/debug/deps/oracles-6bb47be3f68fb93a)
+
+running 2 tests
+test helper_panic_oracle ... 
+thread '<unnamed>' (76814027) panicked at tests/oracles.rs:42:35:
+timing-channel verdict: a helper thread said so
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+after the helper
+
+thread 'helper_panic_oracle' (76814026) panicked at tests/oracles.rs:44:5:
+the server answered 500
+FAILED
+test printing_oracle ... native run 0 key 0: ready at 630.7 ms, probe 18.65 ms
+native run 1 key 0: ready at 630.7 ms, probe 18.65 ms
+native run 2 key 0: ready at 630.7 ms, probe 18.65 ms
+key 0 against key 1: U = 112, z = 0.412, p = 6.803e-1
+ok
+
+failures:
+
+failures:
+    helper_panic_oracle
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--test oracles`
