@@ -1,0 +1,42 @@
+-- test: a Keys handler may answer from data, from the host's answers and from its own state up to internal, so the fix of #2865 refuses only an answer above internal joined with the label of data (spec/14 §3, ADR 0039 rule 3)
+-- spec: spec/07 §7
+-- expect: ok
+module main
+
+-- The state is `internal`, as the result of `hmac` is: salting with it lowers nothing.
+handler salted(salt: internal Text) for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    @keys.hmac(key_name: "pepper", data: "{salt}:{data}")
+      if error pass
+
+-- The answer depends on `data`, which the call site joins into the result.
+handler chooser(limit: Int) for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    const yes = @keys.hmac(key_name: "pepper", data: "yes")
+      if error pass
+    const no = @keys.hmac(key_name: "pepper", data: "no")
+      if error pass
+    if data.len > limit then yes else no
+
+digest(t: secret Text) -> secret Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "pepper", data: t)
+    if error pass
+
+pub salted_digest(t: secret Text, salt: internal Text) -> secret Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  digest(t) with @keys = salted(salt: salt)
+    if error pass
+
+pub chosen(t: secret Text) -> secret Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  digest(t) with @keys = chooser(limit: 3)
+    if error pass

@@ -1,0 +1,27 @@
+-- test: a Keys handler's own secret state cannot choose whether hmac fails either: a fail under it is U4002 in the handler, so the failure the call site sees stays public, as the key name decides it (spec/14 §3, #2865)
+-- spec: spec/07 §7, §3
+-- expect: error U4002 at src/main.una:10:41
+module main
+
+-- The answer depends on `data` only; whether it fails depends on the secret state.
+handler picky(salt: secret Text) for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    const gate = if salt == "1234" then fail UnknownKey else unit
+    @keys.hmac(key_name: "pepper", data: data)
+      if error pass
+
+-- `data` and the key name are public here, so whether the call fails is `public`.
+digest() -> internal Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "pepper", data: "x")
+    if error pass
+
+-- Whether this call fails would be one bit of a secret, seen as `public`.
+pub probe(t: secret Text) -> Bool
+  uses @keys: Keys[hmac]
+=
+  const r = attempt digest() with @keys = picky(salt: t)
+  r.is_ok()

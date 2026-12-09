@@ -1,0 +1,23 @@
+-- test: a Keys handler installed only by a test's given line leaves the policy call accepted (spec/07 §5 rule 8), and the handler is still checked: an answer its own secret state chooses is U4001 there (spec/14 §3, #2865)
+-- spec: spec/07 §5, §7
+-- expect: error U4001 at src/main.una:18:32
+module main
+
+import release (key_of)
+import std.testing (fake_hash)
+
+pub passes(t: secret Text) -> Unit
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  const k = key_of(t)
+    if error pass
+  unit
+
+handler fake_keys(salt: secret Text) for Keys
+  op hmac(key_name, data) = if salt == "1234" then fake_hash(1) else fake_hash(2)
+
+test "a fake key hashes"
+  given @keys = fake_keys(salt: "1234")
+  do passes("x")
+  expect result == unit

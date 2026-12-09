@@ -1,0 +1,40 @@
+-- test: a Keys handler's answer may carry the label of data only, so an answer that its own secret state chooses is U4001 in the handler, and the call site, which labels the result from data alone, never sees it as internal (spec/14 §3, ADR 0039 rule 3, #2865)
+-- spec: spec/07 §7, §3
+-- expect: error U4001 at src/main.una:14:8
+module main
+
+-- The handler's state is secret. Its answer is chosen by that state, not by `data`.
+handler salted(salt: secret Text) for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    const yes = @keys.hmac(key_name: "pepper", data: "yes")
+      if error pass
+    const no = @keys.hmac(key_name: "pepper", data: "no")
+      if error pass
+    if salt == "1234" then yes else no
+
+-- `data` is public here, so the call's result is `internal` (spec/14 §3).
+digest() -> internal Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "pepper", data: "x")
+    if error pass
+
+reference() -> internal Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "pepper", data: "yes")
+    if error pass
+
+-- One bit of a secret would become `internal` without a policy.
+pub probe(t: secret Text) -> internal Bool
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  const d = digest() with @keys = salted(salt: t)
+    if error pass
+  const r = reference()
+    if error pass
+  d == r
