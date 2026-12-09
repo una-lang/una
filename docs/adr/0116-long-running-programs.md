@@ -1709,3 +1709,47 @@ Existing cases the decision changes: `serve_within_refused` is removed, replaced
 ### Cost
 
 O(V + E) for the whole package, in the pass that already computes the ancestors' term. Each request reads its handler's label in O(1).
+
+## Amendment (2026-12-09, Accepted): the interruptible operations that a deadline cuts, and the bound of IF8
+
+- Status: Accepted by the Owner (decision 72, 2026-12-09).
+- Issue: #2866, re-filed from hidden #2840 (lane S, an information-flow rule). Found by the spec audit of 2026-12-08 (chapters 13 onward, finding 2).
+- Related records: ADR 0117 rule 3 and its amendment of 2026-10-27 (S6) item 3; ADR 0123, Appendix A, "ADR 0116, Amendment (2026-10-19)". Where they and this amendment differ, this amendment governs.
+
+### Why
+
+Rule 12 lists the operations of `Http` and the driver's wait for a tick, and says that ADR 0117 and #897 add others. They did. ADR 0117 made the wait at a limit interruptible, and its S6 amendment lets a covering deadline cut `acquire` of `std.limit` with `RateLimited`. ADR 0123's appendix added `HttpServer.next`, with `ServeError.TimedOut`. Both engines cut all three at the deadline of a `for ever within` iteration and of a `within`. But `spec/26 §7` rule 3 kept "the interruptible operations are those of `Http`", and the checker applied IF8 to `Http` only. A body whose timing depends on `secret` data could therefore turn that timing into the `internal` outcome of `acquire`, or the `public` outcome of `next`, and the checks accepted the package. The list is now in three records. This amendment puts it in one place and settles the points the record left open.
+
+### Decision
+
+1. **The list, closed.** The interruptible operations are:
+   - every operation of the prelude's `Http`, time-out failure `HttpError.TimedOut`;
+   - `acquire` of `std.limit`'s `Limit`, time-out failure `Limited.RateLimited`;
+   - `next` of `std.host`'s `HttpServer`, time-out failure `ServeError.TimedOut`;
+   - the driver's wait for a tick, which only a host stop interrupts.
+
+   A deadline cuts no other operation, and no engine may cut one that this list does not hold. A new waiting operation that an engine cuts needs an amendment that adds it here, with its time-out failure and that failure's label. Membership is by the resolved declaration (module, capability, operation), never by name.
+2. **Whatever handler serves it.** An operation on the list counts as interruptible at every site that can perform it, whatever handler serves it, a handler written in Una included. The static check counts every handler of a capability (IF5 item 3) and cannot know which one runs. A handler's own operation bodies are Una code: a deadline cuts nothing inside them, as before.
+3. **The bound of IF8.** The U4001 of IF8, at a `for ever within` or at `[drive]`, compares `τ` with the failure label the operation declares (`spec/07 §7` rule 4): `internal` for `Http`, `internal` for `acquire` (`Limited`), `public` for `next`. It does not use the operation's `accepts` label. A label that a binding's header gives the operation (S-18) does not raise the bound. The handling code may sit in a function whose signature fixed the declared label, so the declared label is the one the code was checked against. IF8's U4003 timing floor on each argument is unchanged.
+4. **`within` applies the same list** (ADR 0117 IF2, which uses IF8; the Owner's answer to Q2 of the draft). The U4001 at a `within` covers every operation on the list, with the bound of item 3. `first of` is unchanged: a loser's operation ends `interrupted`, with no failure to label.
+5. **The message** names the operation and its own time-out failure (`RateLimited` for `acquire`, not `TimedOut`), the bound, `τ`, and its largest source, as today's message for `Http` does.
+6. **`first of` and `acquire`** (Owner decision 73, 2026-12-09, which refines item 4 for `first of`). A losing branch of `first of` cancels a waiting `acquire` (ADR 0117 rule 4, `spec/27 §6` rule 7), and a branch that installs its own `limiter` holds no effect that the race's timing floor (ADR 0117 IF3) sees. So the U4001 of item 3 also applies at a `first of` whose branches can reach `acquire`: the race's timing label `t` above `internal` is refused. `next` needs no such rule, since U3033 (ADR 0123 rule 5) refuses every branch of `first of` that can reach an operation of `HttpServer`. `Http` is unchanged: IF3's floor checks its sinks, and a loser's request ends `interrupted`, with no failure to label.
+
+### What changes for programs
+
+Stricter, a fix of a soundness error (ADR 0121; `spec/13 §7`), in editions `0.4` and `0.5`, where `for ever within`, `within`, `std.limit` and `HttpServer` exist. Editions `0.1` to `0.3` are unchanged.
+- A `for ever within` (or `within`) whose `τ` is above `internal` and whose code can reach `acquire` is refused with U4001.
+- A `for ever within` whose code can reach `next` is refused whenever `τ` is above `public`. In a package that performs an operation of `HttpServer`, `L_srv` is at least `internal` and joins `τ` of every timing site, so such a loop is always refused. A loop that takes requests is a plain `for ever`. If Q2 is yes, the same holds for a `within` whose expression can reach `next`.
+- No example or accepted conformance case on `main` at `001dc8b4b` puts `acquire` or `next` under `for ever within` or `within`. Four programs of the toolchain's tests do put `next` under a `within`: the refused conformance cases `security/serve_handoff_residue_secret` and `security/serve_delivery_history_secret`, which gain a U4001 at each such `within`; the live run `next_fails_with_timed_out_at_a_real_deadline` of `una-cli`'s `serve_live.rs`, which becomes a test of the refusal; and the `public` positive controls `serve_handoff_residue` and `serve_delivery_history` of `timing_channels.rs`, which measured a channel this amendment closes and need a new form (#2866). The release's changelog lists the change under the preview heading of ADR 0121 rule 6.
+
+### Soundness
+
+IF8's argument holds for every operation on the list. Whether a listed operation completes or fails with its time-out failure is decided by the iteration's timing, which `τ` bounds. Its failure flows into code checked against the declared failure label. Requiring `τ ⊑` that label keeps the outcome at or above every label its timing depends on. An operation off the list either waits on nothing a deadline cuts, or is Una code, where a deadline at a `within` cancels at a check point and a `for ever within` cuts nothing. The closed list and its test (Tests, below) make "an engine cuts it" imply "the checker counts it".
+
+### Cost
+
+None at run time. In the checker, the test per site goes from one name comparison per reachable operation to one lookup in a table of three entries, O(1) each. It stays O(|ops(site)|) per site, which the timing summaries already enumerate, with the existing search run only for a site it reports. The scaling tests (`timing_scaling`, `limit_scaling`, `conc_scaling`) stay linear.
+
+### Tests
+
+Conformance cases in `tests/conformance/security/`, edition `0.5` unless stated, as listed in the draft for #2866. A test pins the table of item 1. A test of the toolchain (`crates/una-check/tests/interruptible.rs`) checks that every operation whose engine code reads the covering deadline (`deadline::left` in `una-rt`, the `for ever within` deadline in `una-interp`) is in the table, so adding a cut without the amendment fails the build.
