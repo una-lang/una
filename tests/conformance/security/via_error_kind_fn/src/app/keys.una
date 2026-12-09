@@ -1,0 +1,19 @@
+-- test: a `via` function whose error kind has a variant with a function field is U4005 at its `fails` clause: the failure of the policy, at the label of `to`, would release the function; the lambda it fails with is checked too, U4001 (rule 9)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:17:3
+-- expect: error U4001 at src/app/keys.una:19:32
+trusted module app.keys
+
+pub kind Leak = Opened(reveal: fn(secret Int) -> Int) | Shut
+
+pub policy probe
+  from secret Int
+  to public Int
+  via probe_it
+  purpose "a test"
+  owner privacy
+
+probe_it(n: secret Int) -> public Int
+  fails Leak
+=
+  fail Opened(reveal: fn(m) -> m)

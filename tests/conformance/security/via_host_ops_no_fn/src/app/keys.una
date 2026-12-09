@@ -1,0 +1,19 @@
+-- test: no host operation takes a function: a `via` that performs `Env.get` and `Console.print` is not U4005 (the other host operations are in accepted `via` cases already: `Keys`, `Files`, `Clock`, `Http`) under rule 9 (twin of via_op_param_fn)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module app.keys
+
+pub policy stamped
+  from secret Int
+  to Int
+  via stamp_it
+  purpose "a test"
+  owner privacy
+
+stamp_it(n: secret Int) -> Int
+  uses @env: Env[get]
+  uses @console: Console[print]
+=
+  const home = @env.get("HOME")
+  @console.print("stamped")
+  if home is Some then 1 else 0

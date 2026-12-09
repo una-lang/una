@@ -1,6 +1,7 @@
--- test: a `via` function that names itself as a value, here in the value it releases, is U4005: a call through that value would enter it without its policy
+-- test: a `via` function that names itself as a value, here in the value it releases, is U4005: a call through that value would enter it without its policy; since #2870 its `to`, a kind with a function field, is U4005 too (spec/07 §5 rule 9), and this rule stays as defense in depth
 -- spec: spec/07 §7
--- expect: error U4005 at src/app/keys.una:17:51
+-- expect: error U4005 at src/app/keys.una:18:51
+-- expect: error U4005 at src/app/keys.una:13:6
 trusted module app.keys
 
 pub kind Gate

@@ -1,0 +1,19 @@
+-- test: a `via` function that may perform an operation whose parameter is a function type is U4005 at the operation in its `uses`: a handler could keep a function written in the `via` and run it outside the policy (rule 9)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:17:24
+trusted module app.keys
+
+pub capability Runner
+  op run(task: fn(Int) -> Int) -> Int
+
+pub policy ran
+  from secret Int
+  to Int
+  via run_it
+  purpose "a test"
+  owner privacy
+
+run_it(n: secret Int) -> Int
+  uses @runner: Runner[run]
+=
+  @runner.run(fn(x) -> x + 1)

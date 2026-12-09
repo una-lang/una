@@ -1,0 +1,11 @@
+module app.main
+
+import app.keys (formatter)
+
+--- One listed release of a public literal, then two applications that the report would not list.
+pub show(password: secret Text, token: secret Text) -> Unit
+  uses @console: Console[print]
+=
+  const reveal = formatter(0)
+  @console.print(reveal(password))
+  @console.print(reveal(token))

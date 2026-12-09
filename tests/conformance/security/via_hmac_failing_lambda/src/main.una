@@ -1,4 +1,4 @@
--- test: a prelude function given a failing lambda keeps the policy failure at the to label (ADR 0098)
+-- test: a prelude function given a failing lambda keeps the policy failure at the to label (ADR 0098); the lambda, checked for labels as any lambda written in a `via` body (spec/07 §5 rule 9), decides on a public value, and its twin via_lambda_fail_on_secret decides on a secret one (U4002)
 -- spec: spec/07 §5
 -- expect: error U4002 at src/main.una:13:5
 module main

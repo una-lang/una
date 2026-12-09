@@ -1,0 +1,17 @@
+-- test: a lambda written in a `via` body is checked for labels, and one whose labels hold is accepted: a `secret` argument stays `secret` in its result (twin of via_lambda_label_flow; rule 9)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module app.keys
+
+--- Releases whether a doubled value passes 100.
+pub policy band
+  from secret Int
+  to Int
+  via banded
+  purpose "a coarse band of the value"
+  owner privacy
+
+banded(s: secret Int) -> Int
+=
+  const scaled: fn(secret Int) -> secret Int = fn(x) -> x * 2
+  if scaled(s) > 100 then 1 else 0

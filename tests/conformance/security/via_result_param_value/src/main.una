@@ -1,6 +1,7 @@
--- test: a `via` whose parameter, the policy's `from` value, holds a function value can call one made outside the code it reaches (#1710): `key_of` takes a `Box` whose field `f` is `spin`, named by the caller, so every lambda and every function named as a value counts as reached, and `spin`'s `within`, beside the tasks of `pair`, one of which calls a function value (so its `κ` is `⊤` and every function named as a value and every lambda can run beside it, `spec/27 §11`), is refused (U4001 at the `within`, spec/07 §5 rule 7); its twin `via_result_param_value_alone` has no task beside it
+-- test: a `via` whose parameter, the policy's `from` value, holds a function value can call one made outside the code it reaches (#1710): `key_of` takes a `Box` whose field `f` is `spin`, named by the caller, so every lambda and every function named as a value counts as reached, and `spin`'s `within`, beside the tasks of `pair`, one of which calls a function value (so its `κ` is `⊤` and every function named as a value and every lambda can run beside it, `spec/27 §11`), is refused (U4001 at the `within`, spec/07 §5 rule 7); its twin `via_result_param_value_alone` has no task beside it; since #2870 a `from` that holds a function is U4005 (spec/07 §5 rule 9), and rule 7 is still checked beside it
 -- spec: spec/07 §5
--- expect: error U4001 at src/main.una:11:27
+-- expect: error U4005 at src/release.una:10:8
+-- expect: error U4001 at src/main.una:12:27
 module main
 
 import release (Box, key_of)

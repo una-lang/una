@@ -1,0 +1,16 @@
+-- test: a policy whose `to` holds a function type through a type argument of a generic kind, `Box[fn(Int) -> Int]`, is U4005 at `to` (rule 9)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:11:6
+trusted module app.keys
+
+pub kind Box[T]
+  item: T
+
+pub policy boxed_step
+  from secret Int
+  to Box[fn(Int) -> Int]
+  via boxed
+  purpose "a test"
+  owner privacy
+
+boxed(n: secret Int) -> Box[fn(Int) -> Int] = Box(item: fn(x: Int) -> x + 1)

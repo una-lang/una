@@ -1,0 +1,16 @@
+-- test: a lambda written in a `via` body and kept there is checked for labels: one typed `fn(secret Int) -> Int` that returns its parameter is U4001, although the `via` body around it is not checked (rule 9)
+-- spec: spec/07 §5
+-- expect: error U4001 at src/app/keys.una:15:49
+trusted module app.keys
+
+pub policy band
+  from secret Int
+  to Int
+  via banded
+  purpose "a coarse band of the value"
+  owner privacy
+
+banded(s: secret Int) -> Int
+=
+  const strip: fn(secret Int) -> Int = fn(m) -> m
+  if strip(s) > 100 then 1 else 0

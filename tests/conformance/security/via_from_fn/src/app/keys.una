@@ -1,0 +1,13 @@
+-- test: a policy whose `from` is a function type is U4005 at `from`: the caller would choose code that the `via` runs unchecked (rule 9)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:7:8
+trusted module app.keys
+
+pub policy applied
+  from fn(secret Int) -> Int
+  to Int
+  via apply_it
+  purpose "a test"
+  owner privacy
+
+apply_it(f: fn(secret Int) -> Int) -> Int = f(1)

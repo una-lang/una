@@ -78,6 +78,11 @@ pub(crate) struct Ctx {
     pub(crate) pc_from: Option<Span>,
     /// Whether labels are checked: not in `via` bodies or `expect` lines.
     pub(crate) labels: bool,
+    /// Inside the body of a `via` function, whose own code is not checked for labels while
+    /// the lambdas written in it are, at any depth (ADR 0038 amendment of 2026-12-09, D5.2;
+    /// `spec/07 §5` rule 9). Only this reason for `labels` being off ends at a lambda: the
+    /// lambdas of `expect` lines and clauses stay as they are.
+    pub(crate) via_body: bool,
     /// In a handler operation body, the operation's `accepts` label: the effect floor that
     /// raises the program counter of every effect in the body (ADR 0038 D4, `spec/07 §7`
     /// rule 4).
@@ -94,7 +99,8 @@ impl Ctx {
     /// This context with no `result`, `it` or `error` in scope, for the body of a lambda: the
     /// body runs wherever the lambda is called, where none of them names a value, even when
     /// the lambda is written where they do (`spec/02 §8`; U2012, U2013). Both lambda paths,
-    /// the plain one and a lambda given for an `of` parameter, start from it.
+    /// the plain one and a lambda given for an `of` parameter, start from it, by
+    /// [`Ctx::for_lambda`].
     pub(crate) fn without_placeholders(&self) -> Self {
         Self {
             result: None,
@@ -124,9 +130,21 @@ impl Ctx {
             pc: Label::public(),
             pc_from: None,
             labels: true,
+            via_body: false,
             floor: None,
             timing: None,
         }
+    }
+
+    /// The context of a lambda's body written here, before its own fields: as this one, with
+    /// no placeholders, and with labels checked again when they are off only because this is
+    /// the body of a `via` function (D5.2, `spec/07 §5` rule 9).
+    pub(crate) fn for_lambda(&self) -> Self {
+        let mut ctx = self.without_placeholders();
+        if ctx.via_body {
+            ctx.labels = true;
+        }
+        ctx
     }
 }
 
@@ -1523,14 +1541,17 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             ensures: def.ensures,
             via_refined,
         });
-        // The body of a `via` function is not checked for labels.
+        // The body of a `via` function is not checked for labels, outside the lambdas written
+        // in it (D5.2).
+        let via = self.env.vias.contains_key(&id);
         let ctx = Ctx {
             fails: def.fails.clone().or_else(|| {
                 // `fails of p`: the body fails with the kind of the argument, a hidden
                 // parameter here (ADR 0062).
                 def.fails_of.map(|_| Ty::Param(def.type_params.len()))
             }),
-            labels: !self.env.vias.contains_key(&id),
+            labels: !via,
+            via_body: via,
             ..Ctx::plain()
         };
         let expected = self.symbolic(&def.result.base);
@@ -1755,6 +1776,121 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                         ),
                     );
                 }
+            }
+        }
+        if self.pass == Pass::Check {
+            self.no_function_released(policy, &def, &target, &from, &to);
+        }
+    }
+
+    /// U4005 when a value written in a `via` body could leave it as a function: when the
+    /// policy's `from` or `to`, the `via` function's error kind, or a parameter of an operation
+    /// that its `uses`, declared or inferred, permit is, or holds at any depth, a function type
+    /// (ADR 0038 amendment of 2026-12-09, D5.1; `spec/07 §5` rule 9). Each application of a
+    /// released function would lower labels outside the policy, with no premise checked and no
+    /// line in the report. "Holds" is the one fail-closed rule of
+    /// [`super::timing::holds_function`]: a type parameter or a kind the table does not know
+    /// holds one. One walk of each type with the per-kind table: O(size of the types) per
+    /// policy.
+    fn no_function_released(
+        &mut self,
+        policy: &'a PolicyDecl,
+        def: &FnDef<'a>,
+        target: &FnDef<'a>,
+        from: &Declared,
+        to: &Declared,
+    ) {
+        let name = def.name;
+        let via = self.env.text(target.module, policy.via.name);
+        for (what, declared, span) in [
+            ("`from`", from, policy.from.span),
+            ("`to`", to, policy.to.span),
+        ] {
+            if super::timing::holds_function(self.env, &declared.base) {
+                let shown = self.show_declared(declared);
+                self.report.error(
+                    Code::U4005,
+                    span,
+                    format!(
+                        "the {what} type of policy `{name}` is `{shown}`, which is or holds a function type; a policy never releases a function value, since each application of it would lower labels outside the policy and its report (`spec/07 §5` rule 9)"
+                    ),
+                );
+            }
+        }
+        let decl = match target.ast {
+            FnAst::Function(decl) => Some(decl),
+            _ => None,
+        };
+        if let Some(kind) = &target.fails
+            && super::timing::holds_function(self.env, kind)
+        {
+            let span = decl
+                .and_then(|decl| {
+                    decl.clauses
+                        .iter()
+                        .find(|clause| matches!(clause.kind, ClauseKind::Fails(_)))
+                })
+                .map_or(policy.via.span, |clause| clause.span);
+            let shown = self.show(kind);
+            self.report.error(
+                Code::U4005,
+                span,
+                format!(
+                    "`via` function `{via}` of policy `{name}` fails with `{shown}`, which is or holds a function type; the policy's failure would release a function value (`spec/07 §5` rule 9)"
+                ),
+            );
+        }
+        for need in &target.uses {
+            let Some(capability) = need
+                .usage
+                .capability
+                .and_then(|id| self.env.capabilities.get(id))
+                .cloned()
+            else {
+                // A name that is not a capability is U3001 or U1001 already.
+                continue;
+            };
+            for op in &need.usage.ops {
+                let Some(op_def) = capability.ops.iter().find(|o| o.name == op.as_str()) else {
+                    continue;
+                };
+                let Some(param) = op_def
+                    .params
+                    .iter()
+                    .find(|p| super::timing::holds_function(self.env, &p.ty.base))
+                else {
+                    continue;
+                };
+                // At the operation where the `uses` clause lists it, else at the clause, or
+                // where an inferred `uses` first arises.
+                let span = decl
+                    .and_then(|decl| {
+                        decl.clauses.iter().find_map(|clause| match &clause.kind {
+                            ClauseKind::Uses(uses)
+                                if self.env.text(target.module, uses.cap.name)
+                                    == need.usage.name =>
+                            {
+                                uses.cap_type
+                                    .ops
+                                    .iter()
+                                    .find(|ident| {
+                                        self.env.text(target.module, ident.name) == op.as_str()
+                                    })
+                                    .map(|ident| ident.span)
+                            }
+                            _ => None,
+                        })
+                    })
+                    .unwrap_or(need.span);
+                let shown = self.show_declared(&param.ty);
+                self.report.error(
+                    Code::U4005,
+                    span,
+                    format!(
+                        "`via` function `{via}` of policy `{name}` may perform `{}.{op}`, whose parameter `{}` is `{shown}`, which is or holds a function type; a handler could keep a function written in the `via` body and run it outside the policy (`spec/07 §5` rule 9)",
+                        need.usage.name, param.name
+                    ),
+                );
             }
         }
     }

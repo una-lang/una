@@ -144,6 +144,8 @@ pub hundreds(text: confidential[Private] Text) -> public Nat = text.len / 100
 
 **The `via` function does not hand itself out.** Its own body may call it directly, as a recursion does. It may not name itself as a value, or call itself inside a lambda, as in a field `run: hundreds` or `run: fn(t) -> hundreds(t)` of the value it releases: code holding that value could call the `via` function on any data, outside the policy and unlisted in the report. Both are U4005.
 
+**A policy never releases a function value.** Its `from`, its `to`, the error kind of its `via` function and the parameters of the operations that function may perform hold no function type, at any depth: not `to fn(secret Text) -> Text`, not a record with a field `reveal: fn(secret Int) -> Int`, not an `Option` or a list of functions. A released function could be applied to any secret, any number of times, and each application would be a release that the policy never checks and the report never lists. Each of these is U4005. Release the data the function would compute instead, one policy call per value. A lambda written inside a `via` body may still be used there, as in `.filter(keep: fn(line) -> line.len > 0)`, and it is checked for labels as a lambda in any other function.
+
 **No `requires` on `via`.** A policy call checks its argument against `from` only, so the `via` body may assume nothing more:
 
 `una.toml`
@@ -285,7 +287,7 @@ pub long_email(email: confidential[Private] Text) -> internal Result[internal Ha
 
 Further rules:
 
-- **Inside `via`, labels are not checked.** The `via` function is part of the trusted code that `una report` lists under `tcb`; its refinements, preconditions and postconditions are still proven.
+- **Inside `via`, labels are not checked,** except inside the lambdas written there. The `via` function is part of the trusted code that `una report` lists under `tcb`; its refinements, preconditions and postconditions are still proven.
 - **Only through its policy.** Any use of a `via` function other than through its policy is U4005.
 - **Labeled failures.** The failure of a policy call is labeled by its `to` label joined with the program counter, so `if error pass` and `if error fail` on it are U4002 when that label is above `public`. One exception: a `via` function whose only failures are `Keys.hmac` calls with a literal key name, at the top level of its body and handled by `if error pass` or `if error fail` without a payload, decides nothing from the released value, so its policy's failure is labeled by the program counter alone.
 - **Keys.** The result of `Keys.hmac` is labeled `internal` joined with every label of its data; lowering it further takes a policy, such as one from `secret[PII] Phone` to `internal Hashed` whose `via` function computes the HMAC of a phone number.
@@ -294,7 +296,7 @@ Further rules:
 
 - [U4002](../../../../crates/una-explain/explain/U4002.md): a policy call under a program counter above its `to` label, or `if error pass` or `if error fail` on a policy failure labeled above `public`.
 - [U4004](../../../../crates/una-explain/explain/U4004.md): a policy outside a trusted module.
-- [U4005](../../../../crates/una-explain/explain/U4005.md): a `via` function that is public, has a `requires` clause, is used other than through its policy, or whose types do not match the policy's.
+- [U4005](../../../../crates/una-explain/explain/U4005.md): a `via` function that is public, has a `requires` clause, is used other than through its policy, or whose types do not match the policy's; or a policy whose `from`, `to`, `via` error kind or permitted operations hold a function type.
 - [U4009](../../../../crates/una-explain/explain/U4009.md): a policy call in a package that names, outside its tests, a handler of a capability the policy's `via` uses.
 
 ## Edition

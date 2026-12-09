@@ -206,7 +206,9 @@ impl Checker<'_, '_, '_> {
         if let Some(floor) = &self.ctx.floor {
             pc = pc.join(floor);
         }
-        !self.ctx.labels || !pc.is_public()
+        // A lambda written in a `via` body (D5.2) runs where the unchecked `via` code calls
+        // it, under a program counter no rule tracks: raised, as that code is.
+        !self.ctx.labels || self.ctx.via_body || !pc.is_public()
     }
 
     /// Records `span`, a construct whose running appends events of its own to the trace, as

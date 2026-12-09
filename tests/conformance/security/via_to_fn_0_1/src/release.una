@@ -1,0 +1,14 @@
+-- test: edition 0.1: a policy whose `to` is a function type is U4005 at `to`, and the lambda the `via` writes is checked, U4001: rule 9 holds in every edition with policies (ADR 0038 amendment of 2026-12-09)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:9:6
+-- expect: error U4001 at src/release.una:14:72
+trusted module release
+
+pub policy formatter
+  from secret Int
+  to fn(secret Text) -> Text
+  via make_formatter
+  purpose "release one formatter"
+  owner privacy
+
+make_formatter(seed: secret Int) -> fn(secret Text) -> Text = fn(t) -> t

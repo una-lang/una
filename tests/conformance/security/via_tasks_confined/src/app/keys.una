@@ -1,0 +1,19 @@
+-- test: tasks give no route out of a `via`: a `via` body that starts tasks is accepted, since every task ends before its `tasks` statement and there are no task values or channels (`spec/19 §1` rule 6, `spec/27 §7`), so only `to`, the failure and operations carry values out, which rule 9 covers
+-- spec: spec/07 §5
+-- expect: ok
+trusted module app.keys
+
+pub policy counted
+  from secret Int
+  to Int
+  via count_it
+  purpose "a test"
+  owner privacy
+
+note(n: secret Int) -> Unit = unit
+
+count_it(n: secret Int) -> Int
+=
+  tasks
+    start note(n)
+  1

@@ -1,0 +1,10 @@
+module app.main
+
+import app.keys (open_once)
+
+pub show(pin: secret Int, salary: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  const o = open_once(0)
+  const reveal = o.reveal
+  @console.print("{reveal(pin)} {reveal(salary)}")
