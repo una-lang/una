@@ -3028,12 +3028,15 @@ pub(crate) fn update_command<'a>(
     out: Output<'_>,
 ) -> io::Result<ExitStatus> {
     let manifest_path = path.join("ita.una");
-    if !names.is_empty() {
-        let file = match read_manifest(&manifest_path) {
-            Ok(file) => file,
-            Err(error) => return unreadable(&manifest_path, &error, out),
-        };
-        let (read, errors) = ita::parse_manifest(&file);
+    // Both forms refuse an `ita.una` that does not parse (spec/30 §10 rule 9). With no names, a
+    // manifest that cannot be read is left to `resolve_and_lock`, which reports it.
+    let file = match read_manifest(&manifest_path) {
+        Ok(file) => Some(file),
+        Err(error) if !names.is_empty() => return unreadable(&manifest_path, &error, out),
+        Err(_) => None,
+    };
+    if let Some(file) = &file {
+        let (read, errors) = ita::parse_manifest(file);
         if !errors.is_empty() {
             writeln!(
                 out.stderr,
