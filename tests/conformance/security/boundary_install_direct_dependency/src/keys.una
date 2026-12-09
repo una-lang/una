@@ -1,0 +1,24 @@
+trusted module keys
+
+import util.say (say)
+
+--- Shows a summary of an internal note through the console the caller holds.
+pub policy reveal
+  from internal Text
+  to Text
+  via shown
+  purpose "a release whose via calls the dependency with the caller's console"
+  owner ops
+
+shown(note: internal Text) -> Text
+  uses @console: Console[print]
+=
+  say("note released") with @console = @console
+  "released"
+
+--- Calls the dependency with the caller's console, as `shown` does, outside any policy.
+pub relayed(note: internal Text) -> Text
+  uses @console: Console[print]
+=
+  say("note relayed") with @console = @console
+  "relayed"

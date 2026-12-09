@@ -993,6 +993,10 @@ impl<'a> Checker<'_, 'a, '_> {
             if let Some(via) = self.env.via_of(id) {
                 self.graph_call(via, span);
                 self.findings.policy_vias.insert((id, via));
+                // ADR 0093 rule 15 (#2818): the `via` runs on the caller's bindings, so what it
+                // grants on by name, from its own header bindings, reaches what they resolve to
+                // here, as for a direct call of it. The policy's `uses` are the via's.
+                self.summary_needs(Owner::Node(Node::Function(via)), &granted, level);
             }
             let result = self.call_policy(id, &def, &callee, receiver, args, span);
             if let Some(boundary) = crossing {
