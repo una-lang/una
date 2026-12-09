@@ -1,0 +1,7 @@
+module mul
+
+-- U5001 in a `systems` package: `n * n` on an unbounded `Int` can leave the tagged range.
+pub square(n: Int) -> Int = n * n
+
+-- Proven: the guard bounds the operand.
+pub bounded_square(n: Int) -> Int = if n in 0..1000 then n * n else 0

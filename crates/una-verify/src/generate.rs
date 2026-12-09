@@ -485,9 +485,12 @@ pub(crate) struct Index<'p> {
     /// The edits of callees' conditions, by site, caller's binding and operation (ADR 0092,
     /// amendment of 2026-10-14).
     condition_edits: BTreeMap<(Span, &'p str, &'p str), &'p una_core::ConditionEdit>,
-    /// The package's profile, as the program records it: in `systems`, `Int` arithmetic has
-    /// `overflow` obligations (ADR 0109 rules 3 and 6).
+    /// The root package's profile, as the program records it: in `systems`, `Int` arithmetic
+    /// has `overflow` obligations (ADR 0109 rules 3 and 6).
     profile: Profile,
+    /// The profile of each module of a dependency, by its path, when its package's differs
+    /// from the root's (ADR 0122 rule 50): its obligations are generated under it.
+    module_profiles: BTreeMap<&'p str, Profile>,
     /// Whether a map's update keeps its other keys, in edition `0.4` (ADR 0069, amendment of
     /// 2026-10-19; ADR 0119 V3).
     map_frames: bool,
@@ -627,6 +630,15 @@ fn prelude_variants(kind: &str) -> Option<&'static [(&'static str, &'static [&'s
 }
 
 impl<'p> Index<'p> {
+    /// The profile the obligations of module `module` are generated under: its package's,
+    /// a dependency's own or the root's (ADR 0122 rule 50). O(log modules).
+    fn profile_of(&self, module: &str) -> Profile {
+        self.module_profiles
+            .get(module)
+            .copied()
+            .unwrap_or(self.profile)
+    }
+
     fn new(program: &'p Program) -> Index<'p> {
         let mut index = Index {
             contracts: BTreeMap::new(),
@@ -648,6 +660,14 @@ impl<'p> Index<'p> {
                 .map(|edit| ((edit.site, edit.binding.as_str(), edit.op.as_str()), edit))
                 .collect(),
             profile: program.profile,
+            module_profiles: program
+                .modules
+                .iter()
+                .filter_map(|module| {
+                    let own = module.profile_in(program.profile);
+                    (own != program.profile).then_some((module.path.as_str(), own))
+                })
+                .collect(),
         };
         for signature in &program.library {
             index
@@ -1516,6 +1536,9 @@ struct Walker<'p, 'i> {
     exact: bool,
     sources: &'i SourceDb,
     module: &'p str,
+    /// The profile of the package `module` is a module of, the root's or a dependency's (ADR
+    /// 0122 rule 50): in `systems`, its `Int` arithmetic has `overflow` obligations.
+    profile: Profile,
     /// How the text of goals and hypotheses is normalized, by the package's edition.
     layout: SourceLayout,
     declaration: String,
@@ -1618,6 +1641,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             exact: false,
             sources,
             module,
+            profile: index.profile_of(module),
             layout,
             declaration: String::new(),
             obligations: Vec::new(),
@@ -5826,7 +5850,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             } => *int,
             Type::Base {
                 base: Base::Int, ..
-            } if self.index.profile == Profile::Systems => {
+            } if self.profile == Profile::Systems => {
                 self.int_sites(prim, args, values, arg_spans, span, ctx);
                 return;
             }
@@ -6019,7 +6043,7 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// own temporary in a `systems` package (ADR 0109 rule 3): its goal is ground, and
     /// refuted at once.
     fn literal_site(&mut self, ty: &Type, atom: &Atom, span: Span, ctx: &Ctx) {
-        if self.index.profile != Profile::Systems {
+        if self.profile != Profile::Systems {
             return;
         }
         let (
@@ -6049,7 +6073,7 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// already, proves it when the operand is bounded; `sum` states no bound on its result, so
     /// a refutation sets it freely and the obligation is unknown.
     fn prelude_site(&mut self, name: &str, x: &Tv, arg_spans: &[Span], span: Span, ctx: &Ctx) {
-        if self.index.profile != Profile::Systems || self.eta.is_some() {
+        if self.profile != Profile::Systems || self.eta.is_some() {
             return;
         }
         // The guard bounds the operand, never the result: in the range and off the least
@@ -6070,7 +6094,7 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// construction, since the operands have no bounds at that use, so no query is sent. Its
     /// one repair is the call inside a lambda, where the operand's bounds apply.
     fn prelude_value_site(&mut self, path: &Path, span: Span, ctx: &Ctx) {
-        if self.exact || self.index.profile != Profile::Systems || !is_prelude(&path.module) {
+        if self.exact || self.profile != Profile::Systems || !is_prelude(&path.module) {
             return;
         }
         let name = path.name.as_str();
@@ -10944,6 +10968,34 @@ mod tests {
             "{:?}",
             obligations.iter().map(|o| &o.goal).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_dependency_module_is_verified_under_its_own_profile() {
+        // ADR 0122 rule 50, ADR 0109 amendment of 2026-10-19: each package is checked under
+        // its own profile. A `systems` dependency's module under an `app` root keeps its
+        // `overflow` obligations, and an `app` dependency's module under a `systems` root has
+        // none; a module without a profile of its own has the root's.
+        let text = "a + b\n4611686018427387904\n-x\n-5\n";
+        let mut sources = SourceDb::new();
+        let file = sources.add("m.una", text.as_bytes());
+        let overflows = |root: Profile, own: Option<Profile>| {
+            let mut program = int_program(text, file, root);
+            for module in &mut program.modules {
+                module.profile = own;
+            }
+            super::obligations(&program, &sources, SourceLayout::Joined)
+                .unwrap()
+                .iter()
+                .filter(|o| o.kind == ObligationKind::Overflow)
+                .count()
+        };
+        // `a + b`, the literal and `-x`, as in the root of a `systems` package.
+        assert_eq!(overflows(Profile::App, Some(Profile::Systems)), 3);
+        assert_eq!(overflows(Profile::Systems, None), 3);
+        assert_eq!(overflows(Profile::Systems, Some(Profile::Systems)), 3);
+        assert_eq!(overflows(Profile::Systems, Some(Profile::App)), 0);
+        assert_eq!(overflows(Profile::App, None), 0);
     }
 
     #[test]

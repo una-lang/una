@@ -1,0 +1,12 @@
+-- test: a dependency of profile `app` under a root of profile `systems` is checked under its own profile: its `Int` operations carry no `overflow` obligation, while the root's own `Int` operations keep theirs (ADR 0122 rule 50, ADR 0109 amendment of 2026-10-19)
+-- spec: spec/30 §12
+-- expect: error U5001 at src/main.una:9:30
+module main
+
+import calc.mul (square)
+
+-- U5001: the root is `systems`, and `side * side` on an unbounded `Int` can leave the range.
+pub area(side: Int) -> Int = side * side
+
+-- No obligation: the call computes no `Int` by arithmetic in the root.
+pub squared(side: Int) -> Int = square(side)

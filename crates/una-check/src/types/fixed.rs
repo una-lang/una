@@ -207,10 +207,11 @@ impl Checker<'_, '_, '_> {
     }
 
     /// Whether `Int` arithmetic stays in a machine word where the expression being checked is:
-    /// in a `systems` package, outside clauses and the bodies of `reflect` predicates, which
-    /// compute exactly (ADR 0109 rule 3, `spec/18 §3`).
+    /// in a module of a `systems` package, outside clauses and the bodies of `reflect`
+    /// predicates, which compute exactly (ADR 0109 rule 3, `spec/18 §3`). The package is the
+    /// module's own, a dependency's under any root (ADR 0122 rule 50).
     pub(crate) fn int_word(&self) -> bool {
-        self.env.profile == Profile::Systems && !self.exact_integers()
+        self.env.profile_of(self.module) == Profile::Systems && !self.exact_integers()
     }
 
     /// Records the `overflow` obligation of an operator or a conversion of type `ty` at `span`:

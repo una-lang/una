@@ -1,7 +1,7 @@
 ---
 construct: "[package] profile"
 editions: ["0.3", "0.4"]
-spec: ["spec/13 §7", "spec/18 §3", "spec/30 §2"]
+spec: ["spec/13 §7", "spec/18 §3", "spec/30 §2", "spec/30 §12"]
 codes: [U5001, U5002, U7002, U7008]
 ---
 
@@ -197,6 +197,7 @@ pub main() -> Unit
 Further rules:
 
 - **A library needs no budget.** A `systems` package without an entry is accepted as it is.
+- **A dependency keeps its own profile.** Each package of a program is checked under the profile its own `ita.una` declares, whatever the root's is (`spec/30 §12`): a `systems` dependency of an `app` package keeps the `overflow` obligations of its `Int` arithmetic, reported at its files, and an `app` dependency of a `systems` package has none.
 - **No profile removes a check.** Every check of an `app` package holds in a `systems` package, and a program that both accept behaves the same in both.
 - **Earlier editions.** In editions `0.1` and `0.2`, `profile` is an unknown key of `una.toml`, U7002, and their packages are `app`. A single file is `app`.
 - **The report and the Core export** name the profile: `una report` prints `profile: systems`, and `una --json core` writes `"profile": "systems"` in its header.
@@ -215,5 +216,5 @@ Further rules:
 
 ## Normative source
 
-- `spec/13 §7`: project files; `spec/18 §3`: the `overflow` obligation; `spec/30 §2`: `ita.una`.
+- `spec/13 §7`: project files; `spec/18 §3`: the `overflow` obligation; `spec/30 §2`: `ita.una`; `spec/30 §12`: dependencies.
 - Decision record: ADR 0109.

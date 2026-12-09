@@ -579,6 +579,13 @@ fn elaborate_module(
         } else {
             una_core::TestKeyword::Example
         },
+        // ADR 0122 rule 50: a dependency's module keeps its package's profile, which the
+        // verifier generates its `overflow` obligations under.
+        profile: env
+            .modules
+            .get(module)
+            .filter(|m| m.mount.is_some())
+            .map(|m| m.profile),
         ..CoreModule::default()
     };
     let Some(m) = env.modules.get(module) else {

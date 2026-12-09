@@ -1,0 +1,1 @@
+- **A dependency is checked under its own profile** (#2845, lane S): a `systems` dependency under an `app` root was checked as `app`, so its `Int` operations had no `overflow` obligations; each package's modules are now checked and verified under the profile its `ita.una` declares (ADR 0122 rule 50), and `spec/30 §12` rule 4 states it.

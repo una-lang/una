@@ -232,6 +232,7 @@ mod tests {
                 reports: true,
                 mount: None,
                 edition: None,
+                profile: None,
                 file: Some(id),
             }],
             standard.source(&standard.prelude),

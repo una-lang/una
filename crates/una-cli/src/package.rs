@@ -1287,6 +1287,8 @@ pub fn project(package: &Package) -> (Manifest, Vec<Diagnostic>) {
                 local: local.value.clone(),
                 src: format!("{}/src/", dependency.dir),
                 edition: settings.edition,
+                // ADR 0122 rule 50: the dependency is checked under its own profile.
+                profile: settings.profile,
             });
             let manifest_text = package.sources.file(manifest_id).text();
             manifest.boundaries.push(una_project::Boundary {

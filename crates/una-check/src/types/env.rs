@@ -40,6 +40,9 @@ pub(crate) struct Module<'a> {
     /// The edition it is checked under: its package's (ADR 0122 rule 49). A standard module's
     /// is the root package's.
     pub(crate) edition: Edition,
+    /// The profile it is checked under: its package's (ADR 0122 rule 50). A standard module's
+    /// is the root package's.
+    pub(crate) profile: Profile,
     /// The file of a package module, the root's or a dependency's; `None` for the standard
     /// modules, whose files are in a source database of their own.
     pub(crate) file: Option<FileId>,
@@ -359,6 +362,10 @@ pub(crate) struct Source<'a> {
     /// 0122 rule 49): a dependency's of an earlier edition. `None` for the root's modules and
     /// the standard ones.
     pub(crate) edition: Option<Edition>,
+    /// The profile of the package it is a module of, when it is a dependency's (ADR 0122 rule
+    /// 50): `systems` under an `app` root adds its `overflow` obligations, `app` under a
+    /// `systems` root has none. `None` for the root's modules and the standard ones.
+    pub(crate) profile: Option<Profile>,
     /// The file of a package module; `None` for the standard modules.
     pub(crate) file: Option<FileId>,
 }
@@ -467,9 +474,11 @@ pub(crate) struct Env<'a> {
     /// own code is checked under [`Env::edition_of`] its module, its package's edition (ADR
     /// 0122 rule 49), never under this one when they differ.
     pub(crate) edition: Edition,
-    /// The package's profile (ADR 0109 rule 1): `app` for a single file and before edition
-    /// 0.3. In `systems`, each `Int` operation outside clauses records an `overflow` site
-    /// (rule 3), and elaboration records it in the program (rule 6).
+    /// The root package's profile (ADR 0109 rule 1): `app` for a single file and before
+    /// edition 0.3. In `systems`, each `Int` operation outside clauses records an `overflow`
+    /// site (rule 3), and elaboration records it in the program (rule 6). A module's own code
+    /// is checked under [`Env::profile_of`] its module, its package's profile (ADR 0122 rule
+    /// 50), never under this one when they differ.
     pub(crate) profile: Profile,
     /// The result summary of each generic function declared outside the prelude, by function
     /// (ADR 0067, `spec/07 §7` rule 8); edition 0.2 only.
@@ -870,6 +879,15 @@ impl<'a> Env<'a> {
             .map_or(self.edition, |module| module.edition)
     }
 
+    /// The profile module `module` is checked under: its package's (ADR 0122 rule 50), so a
+    /// `systems` dependency keeps its `overflow` obligations under an `app` root. The root's
+    /// profile for the standard modules and for an index past them. O(1).
+    pub(crate) fn profile_of(&self, module: usize) -> Profile {
+        self.modules
+            .get(module)
+            .map_or(self.profile, |module| module.profile)
+    }
+
     /// The edition of the package module of the file that `span` is in, as
     /// [`Env::edition_of`]. A package module is found by its file, header or none, so a
     /// dependency's module never falls back to the root's edition; only a span in no package
@@ -916,6 +934,7 @@ impl<'a> Env<'a> {
             path,
             mount: source.mount,
             edition: source.edition.unwrap_or(self.edition),
+            profile: source.profile.unwrap_or(self.profile),
             file: source.file,
             upper: BTreeMap::new(),
             lower: BTreeMap::new(),

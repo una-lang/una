@@ -1,0 +1,4 @@
+module mul
+
+-- No obligation: `calc` is `app`, where `Int` arithmetic promotes.
+pub square(n: Int) -> Int = n * n

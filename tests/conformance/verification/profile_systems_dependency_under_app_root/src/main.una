@@ -1,0 +1,11 @@
+-- test: a dependency of profile `systems` under a root of profile `app` is checked under its own profile: its `Int` operations carry their `overflow` obligations, refuted when unbounded and proven when guarded, while the root's own `Int` operations carry none (ADR 0122 rule 50, ADR 0109 amendment of 2026-10-19)
+-- spec: spec/30 §12
+-- expect: error U5001 at deps/calc/src/mul.una:4:29
+module main
+
+import calc.mul (square, bounded_square)
+
+-- No obligation: the root is `app`, where `Int` arithmetic promotes.
+pub area(side: Int) -> Int = side * side + bounded_square(side)
+
+pub squared(side: Int) -> Int = square(side)
