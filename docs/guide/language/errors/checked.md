@@ -242,6 +242,7 @@ Further rules:
 - **Counting.** The first use beyond the budget is U7003, with the later uses as related locations. The budget counts per module, not per package.
 - **`it`** is valid only in the predicate of `checked` and in `where` clauses (U2013). In edition `0.3`, only the `where` of a kind counts, not the condition on an operation.
 - **Repairs prefer proofs.** When a proof is refuted (the solver finds a case where the fact is false), the repairs list a stronger type, a `requires` clause or a guard before `checked`, which they mark as an escape with a cost.
+- **The predicate's arguments are proven.** The predicate runs, so a value it passes to a predicate whose parameter has a refinement must have that refinement, as at any call: with `share(n: Pos)`, `checked(x, share(it))` on an `x: Int` is refuted (U5001), and `checked(x, it > 0 and share(it))` is proven, since `and` runs its right side only when its left side holds. This holds in every edition with `checked`; releases up to v0.5.5 made no such obligation (#2837).
 - **Reported.** Every use of `checked` is listed in the build report, so reviewers see each run-time test that replaces a proof.
 - **Narrowing integers.** In edition `0.2`, a narrowing conversion of an integer (to a type with fewer values) carries an `overflow` obligation (a fact `una check` must prove), or narrows through `checked` on the same budget.
 
