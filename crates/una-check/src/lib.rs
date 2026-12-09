@@ -18,8 +18,8 @@ pub fn server_names() -> &'static [&'static str] {
 }
 
 pub use types::{
-    Between, DriveUnits, HandlerHeader, Header, HeaderUse, Index, PendingObligation, Rejected,
-    StandardSource, TimingEdge, TimingGraph, TimingNode, TimingPlace, TimingSite, TimingTarget,
-    TypeCheck, between_summaries, builtin_methods, check_types, check_types_with_rejected,
-    standard_source,
+    Between, DriveUnits, HandlerHeader, Header, HeaderUse, INTERRUPTIBLE, Index, Interruptible,
+    InterruptibleHome, PendingObligation, Rejected, StandardSource, TimingEdge, TimingGraph,
+    TimingNode, TimingPlace, TimingSite, TimingTarget, TypeCheck, between_summaries,
+    builtin_methods, check_types, check_types_with_rejected, standard_source,
 };

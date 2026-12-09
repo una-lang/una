@@ -39,6 +39,7 @@ mod generic;
 mod hash;
 mod hover;
 mod index;
+mod interruptible;
 mod label;
 mod locals;
 mod lock;
@@ -66,6 +67,7 @@ mod within;
 pub use between::{Between, between_summaries};
 pub use hover::{Hover, HoverStats, HoverType};
 pub use index::Index;
+pub use interruptible::{Home as InterruptibleHome, INTERRUPTIBLE, Interruptible};
 pub use timing::{TimingEdge, TimingGraph, TimingNode, TimingPlace, TimingTarget};
 use una_diag::{
     Code, Diagnostic, Edit, Escape, Location, ObligationKind, Related, Repair, Severity,
