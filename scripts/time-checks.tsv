@@ -18,6 +18,7 @@ performance	crates/una-check/tests/handler_timing_scaling.rs	*	scaling bounds th
 performance	crates/una-check/tests/install_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-check/tests/limit_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-check/tests/quiet_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-check/tests/start_cancel_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-check/tests/start_reach_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-check/tests/task_switch_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-check/tests/timing_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
