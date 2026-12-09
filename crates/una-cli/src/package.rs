@@ -1381,7 +1381,7 @@ pub fn project(package: &Package) -> (Manifest, Vec<Diagnostic>) {
                     code: Code::U7008,
                     range: module.range.clone(),
                     message: format!(
-                        "the `{section}` module `{}` is a dependency's module; only the root's modules are run with its grants",
+                        "the `{section}` module `{}` is a dependency's module; only the root's modules are run with the run's grants",
                         module.value
                     ),
                 });

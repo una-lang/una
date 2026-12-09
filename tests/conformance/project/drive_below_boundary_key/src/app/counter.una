@@ -1,0 +1,14 @@
+-- test: the module of `drive` below a boundary key, in its extent by whole path segments, is U7008 as the key's own module is (ADR 0093 rule 9, spec/05 §4 rule 5)
+-- spec: spec/13 §7
+-- expect: error U7008 at ita.una:13:10
+module app.counter
+
+import std.drive (Tick)
+
+pub init() -> Int = 0
+
+pub step(edit count: Int, input: Tick) -> Unit
+  uses @console: Console[print]
+=
+  count = count + 1 + input.missed
+  @console.print("step {count}")
