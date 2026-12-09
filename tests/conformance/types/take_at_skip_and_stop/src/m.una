@@ -1,0 +1,127 @@
+-- test: in edition 0.5, `skip` ends an iteration and `stop` ends its loop with the bindings taken where they stand: one taken before a `skip` is taken in the next iteration, U2017 at its `take`, in `for` and `for until`; one taken before a `stop` is taken after the loop and in `on stop`, U2017 at its use; `on stop` also sees the bindings as they were before the loop, which a host stop before the first iteration leaves; one given a new value before the `skip` or the `stop`, or not used after the loop, is accepted (spec/17 §3 rule 3, spec/26 §3 rule 2, §5 rule 4)
+-- spec: spec/17 §3
+-- expect: error U2017 at src/m.una:18:31
+-- expect: error U2017 at src/m.una:47:3
+-- expect: error U2017 at src/m.una:78:31
+-- expect: error U2017 at src/m.una:96:13
+-- expect: error U2017 at src/m.una:110:13
+module m
+
+pub consume(take xs: List[Int]) -> Int = xs.len
+
+--- `skip` carries `buf`, taken, into the next iteration, which takes it again.
+pub skipped(ns: List[Int]) -> Int
+=
+  var buf = [1, 2]
+  var total = 0
+  for n in ns
+    const used = consume(take buf)
+    total = total + used
+    if n > 0
+      skip
+    buf = [n]
+  total
+
+--- `buf` gets a new value before the `skip`, so each iteration starts with it.
+pub skip_revived(ns: List[Int]) -> Int
+=
+  var buf = [1, 2]
+  var total = 0
+  for n in ns
+    const used = consume(take buf)
+    total = total + used
+    if n > 0
+      buf = [n, n]
+      skip
+    buf = [n]
+  total
+
+--- `stop when` leaves the loop with `buf` taken, and the read after the loop uses it.
+pub stopped(ns: List[Int]) -> Int
+=
+  var buf = [1, 2]
+  for n in ns
+    const used = consume(take buf)
+    stop when used > 0
+    buf = [n]
+  buf.len
+
+--- A `stop` with `buf` taken is accepted when nothing after the loop uses it.
+pub stop_unused(ns: List[Int]) -> Int
+=
+  var buf = [1, 2]
+  var total = 0
+  for n in ns
+    const used = consume(take buf)
+    total = total + used
+    stop when used > 2
+    buf = [n]
+  total
+
+--- `buf` gets a new value before the `stop`, so the loop ends with it.
+pub stop_revived(ns: List[Int]) -> Int
+=
+  var buf = [1, 2]
+  for n in ns
+    const used = consume(take buf)
+    buf = [n, used]
+    stop when used > 0
+  buf.len
+
+--- The same `skip` in a `for until` loop.
+pub until_skipped(n: Int) -> Int
+=
+  var buf = [1, 2]
+  var i = 0
+  for until i >= n decreases n - i
+    i = i + 1
+    const used = consume(take buf)
+    if used > 1
+      skip
+    buf = [i]
+  i
+
+--- A `stop` of a `for ever` loop leaves `buf` taken for its `on stop` block.
+pub ever_stopped() -> Int
+  diverges
+=
+  var buf = [1, 2]
+  var count = 0
+  for ever
+    const used = consume(take buf)
+    count = count + used
+    stop when count > 10
+    buf = [count]
+  on stop
+    count = buf.len
+  count
+
+--- A host stop may end a `for ever` loop before its first iteration, so its `on stop`
+--- block sees `buf` as it was before the loop, taken.
+pub ever_host_stop() -> Int
+  diverges
+=
+  var buf = [1, 2]
+  var count = consume(take buf)
+  for ever
+    buf = [count]
+    count = count + 1
+  on stop
+    count = buf.len
+  count
+
+--- `buf` gets a new value before the `stop`, and before the loop, so `on stop` may use it.
+pub ever_revived() -> Int
+  diverges
+=
+  var buf = [1, 2]
+  var count = consume(take buf)
+  buf = [count]
+  for ever
+    const used = consume(take buf)
+    buf = [used]
+    count = count + used
+    stop when count > 10
+  on stop
+    count = buf.len
+  count
