@@ -68,7 +68,7 @@ const pages = together for id in ids
 
 1. **Program counter (C5).** Each branch runs under the program counter of the `together` block. A `together for` over a list runs its body under the top label of the list, and over a range under the labels of its bounds, since the number of tasks depends on them, as for a `for` loop (`spec/17 §6` rule 3). In that body, `fail` and calls that can fail are U4002, and every sink must accept the program counter.
 2. **Which tasks a failure cancels** (§6) depends only on failures, which happen under a public program counter (`spec/07 §3` rule 3), and on branch order.
-3. **The guarantee.** For an observer at label `l`, T6 (`spec/10 §10`) holds for the result of the block, and for the sequence of events of each task taken alone, up to where a canceled task stopped. The relative order of the effects of different tasks, and how far a canceled task got, depend on timing. Both are out of model with timing (`spec/07 §1`), and the report says so (`spec/13 §6`).
+3. **The guarantee.** For an observer at label `l`, T6 (`spec/10 §10`) holds for the result of the block, and for the sequence of events of each task taken alone, up to where a canceled task stopped. The relative order of the effects of different tasks, and how far a canceled task got, depend on timing. Both are out of model with timing (`spec/07 §1`), and the report says so (`spec/13 §6`). One exception (#2809): the host answers the reply rights that a canceled task holds `503`, and those of a task that ended `500` (`spec/31 §1` rule 3 item 5), so whether a task that holds reply rights was canceled before it ended is in the model: IF6 checks the timing labels that decide it as a `reply` (`spec/31 §1` rule 5 item 6).
 
 ## 4. Verification (C8)
 

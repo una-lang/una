@@ -157,6 +157,11 @@ pub(crate) struct GraphEdge {
     pub(crate) span: una_syntax::Span,
     /// The innermost construct whose part holds the call, an index of `Findings::constructs`.
     pub(crate) construct: Option<usize>,
+    /// The timing floor around the call in its own body (`Ctx::timing`): the join of `t` of
+    /// every `within` whose expression holds it and of every `first of` whose branch holds it,
+    /// with the innermost of them, `None` when it is `public`. A deadline or a race that cuts
+    /// the call cancels every task the callee's code runs (`spec/31 §1` rule 5 item 6, #2809).
+    pub(crate) floor: Option<(Label, una_syntax::Span, super::within::Construct)>,
 }
 
 /// The task constructs of ADR 0116 P2.
@@ -200,6 +205,11 @@ pub(crate) struct ConstructNode {
     /// The frame of `κ`, `τ⁰` of the whole construct (P2): its parts, its list and its bound;
     /// `None` until it is recorded, which counts as `⊤` (fail closed).
     pub(crate) frame: Option<TimingFrame>,
+    /// Whether a failure in it can cancel the code of its parts while it runs: a `together`, a
+    /// `together for` or a `tasks` statement in code that can fail (`spec/19 §6` rule 3,
+    /// `spec/27 §7` rule 4). A failed branch cancels the branches after it, and a failed block
+    /// the tasks its statement started, whose reply rights the host then answers `503` (#2809).
+    pub(crate) cancels: bool,
 }
 
 /// What checking records for the open sites, in the innermost one (ADR 0116 amendment of
@@ -592,12 +602,14 @@ impl Checker<'_, '_, '_> {
     fn graph_edge(&mut self, to: Target, span: una_syntax::Span) {
         let construct = self.parts.last().copied();
         let home = self.home();
+        let floor = self.ctx.timing.clone();
         self.findings.graph_edges.push(GraphEdge {
             from: self.caller(),
             home,
             to,
             span,
             construct,
+            floor,
         });
     }
 
@@ -655,6 +667,9 @@ impl Checker<'_, '_, '_> {
             // `⊤` until `construct_seed` records the frame, so a construct whose frame is never
             // recorded fails closed (P4, F item 6).
             frame: None,
+            // A `first of` cancels its losers on its own timing label, the floor of its
+            // branches; the others cancel on a failure, which needs code that can fail.
+            cancels: kind != ConstructKind::FirstOf && self.ctx.fails.is_some(),
         });
         id
     }
@@ -3959,6 +3974,172 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
         top,
         driver,
     }
+}
+
+/// What can cancel the code of a node on timing, with the construct that does, for the
+/// auto-answers of IF6 (`spec/31 §1` rule 5 item 6, #2809).
+#[derive(Clone, Debug)]
+pub(crate) struct CancelBy {
+    /// The join of the timing labels that decide whether the code is canceled.
+    pub(crate) label: Label,
+    /// A construct whose label is above the bound the labels were computed for: its span and
+    /// its words, the least span among them, so the message does not depend on the order of
+    /// the search.
+    pub(crate) culprit: Option<(una_syntax::Span, &'static str)>,
+}
+
+impl CancelBy {
+    /// One construct that cancels on `label`, named when `label` is above `bound`.
+    fn at(label: Label, span: una_syntax::Span, words: &'static str, bound: &Label) -> CancelBy {
+        let culprit = (!label.flows_to(bound)).then_some((span, words));
+        CancelBy { label, culprit }
+    }
+
+    /// `a ⊔ b` over `None` as the least element.
+    fn join(a: &Option<CancelBy>, b: &Option<CancelBy>) -> Option<CancelBy> {
+        match (a, b) {
+            (Some(a), Some(b)) => Some(CancelBy {
+                label: a.label.join(&b.label),
+                culprit: match (a.culprit, b.culprit) {
+                    (Some(x), Some(y)) => Some(x.min(y)),
+                    (x, y) => x.or(y),
+                },
+            }),
+            (Some(one), None) | (None, Some(one)) => Some(one.clone()),
+            (None, None) => None,
+        }
+    }
+}
+
+/// What can cancel the code of every node on timing (`spec/31 §1` rule 5 item 6, #2809): a
+/// started task's auto-answer is `500` when the task ends and `503` when it is canceled, so the
+/// labels that decide whether it is canceled flow to `internal`, as a `reply` of it would.
+pub(crate) struct Cancels {
+    /// `cancel(n)` of each node of the graph of P1: the least label such that `cancel(n) ≥
+    /// cancel(m) ⊔ c(s)` for every edge from `m`, at the site `s`, to `n`, where `c(s)` is the
+    /// timing floor around `s` and, when a construct around `s` can fail and cancel its parts,
+    /// `τ_conc(s)`. `None` when nothing cancels it on timing.
+    by_node: Vec<Option<CancelBy>>,
+    /// For each construct, the innermost construct around it, itself included, whose failure
+    /// can cancel its parts ([`ConstructNode::cancels`]).
+    cancelling: Vec<Option<usize>>,
+    /// The labels of concurrent work, for `τ_conc` at a site.
+    concurrency: Concurrency,
+}
+
+impl Cancels {
+    /// What can cancel, on timing, a site in the code of `node` whose innermost construct is
+    /// `construct`: `cancel` of its node, joined with `τ_conc` at it when a construct around it
+    /// in its own body can fail and cancel its parts. `None` when nothing can.
+    pub(crate) fn at(
+        &self,
+        env: &Env<'_>,
+        findings: &Findings,
+        node: Option<Caller>,
+        construct: Option<usize>,
+        bound: &Label,
+    ) -> Option<CancelBy> {
+        let of_node = node
+            .and_then(|caller| self.node_index(caller))
+            .and_then(|n| self.by_node.get(n).cloned().flatten());
+        let own = self.construct_cancel(env, findings, node, construct, bound);
+        CancelBy::join(&of_node, &own)
+    }
+
+    /// The node of `caller` in the graph, as [`Graph::node_of`] finds it.
+    fn node_index(&self, caller: Caller) -> Option<usize> {
+        let c = &self.concurrency;
+        match caller {
+            Caller::Function(f) => (f < c.functions).then_some(f),
+            Caller::Handler(h) => (h < c.handlers).then_some(c.functions + h),
+            Caller::Lambda => Some(c.lambda),
+        }
+    }
+
+    /// `τ_conc` at a site in the code of `node` whose innermost construct is `construct`, when
+    /// a construct around it can fail and cancel its parts, with that construct as the culprit;
+    /// code outside every node is the root of its run, as for a `limiter` (`spec/27 §11`).
+    fn construct_cancel(
+        &self,
+        env: &Env<'_>,
+        findings: &Findings,
+        node: Option<Caller>,
+        construct: Option<usize>,
+        bound: &Label,
+    ) -> Option<CancelBy> {
+        let id = construct?;
+        let top = || Label::top(&env.categories);
+        // An id that names no construct counts as one that cancels on `⊤`, failing closed.
+        let Some(cancelling) = self.cancelling.get(id) else {
+            return Some(CancelBy {
+                label: top(),
+                culprit: None,
+            });
+        };
+        let by = findings.constructs.get((*cancelling)?)?;
+        let seed = TimingSeed {
+            node,
+            construct,
+            ..TimingSeed::default()
+        };
+        let label = self.concurrency.limiter_conc(&seed).unwrap_or_else(top);
+        Some(CancelBy::at(label, by.span, by.kind.words(), bound))
+    }
+}
+
+/// [`Cancels`] of the package, against `bound`, the label an auto-answer accepts: the graph of
+/// P1 and the labels of concurrent work once, then one pass over the edges to seed each callee
+/// with the timing floor at its call and `τ_conc` there when a construct around the call can
+/// cancel it, and one pass of [`close`] over the reversed graph, as `conc` is computed. O(V + E
+/// + F) joins, each O(k) for `k` categories.
+pub(crate) fn cancels(env: &Env<'_>, findings: &Findings, bound: &Label) -> Cancels {
+    let graph = graph(env, findings);
+    let concurrency = concurrency(env, findings, &graph);
+    // A parent always has a lower id, so one pass in the order of the ids.
+    let mut cancelling: Vec<Option<usize>> = Vec::with_capacity(findings.constructs.len());
+    for (id, c) in findings.constructs.iter().enumerate() {
+        let outer = c.parent.and_then(|p| cancelling.get(p).copied().flatten());
+        cancelling.push(if c.cancels { Some(id) } else { outer });
+    }
+    let mut cancels = Cancels {
+        by_node: Vec::new(),
+        cancelling,
+        concurrency,
+    };
+    let nodes = graph.succ.len();
+    let mut seed: Vec<Option<CancelBy>> = vec![None; nodes];
+    for edge in &findings.graph_edges {
+        una_core::label_counters::pass_step();
+        let to = match &edge.to {
+            Target::Function(f) => (*f < graph.functions).then_some(*f),
+            Target::Lambda => Some(graph.lambda),
+            Target::Op(cap, op) => graph.ops.get(&(*cap, op.clone())).copied(),
+            Target::Install(h) => (*h < graph.handlers).then(|| graph.handler_node(*h)),
+        };
+        let Some(to) = to else {
+            continue;
+        };
+        let floor = edge.floor.as_ref().map(|(label, span, construct)| {
+            CancelBy::at(label.clone(), *span, construct.words(), bound)
+        });
+        let around = cancels.construct_cancel(env, findings, edge.from, edge.construct, bound);
+        let at = CancelBy::join(&floor, &around);
+        if at.is_some()
+            && let Some(slot) = seed.get_mut(to)
+        {
+            *slot = CancelBy::join(slot, &at);
+        }
+    }
+    let mut pred: Vec<Vec<usize>> = vec![Vec::new(); nodes];
+    for (from, tos) in graph.succ.iter().enumerate() {
+        for &to in tos {
+            if let Some(edges) = pred.get_mut(to) {
+                edges.push(from);
+            }
+        }
+    }
+    cancels.by_node = close(&pred, &seed, CancelBy::join);
+    cancels
 }
 
 /// `κ` of the implicit `tasks` statement of a `serve` section's driver (`spec/31 §2` rule 4,

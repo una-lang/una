@@ -1,0 +1,28 @@
+-- test: a `together` in code that cannot fail cancels none of its branches, so a `secret` branch beside one that starts a task holding a reply right is accepted (spec/31 §1 rule 5 item 6, spec/19 §6 rule 3, #2809)
+-- spec: spec/31 §1
+-- expect: ok
+module srv
+
+import std.host (Exchange)
+
+scan(xs: List[Int], n: secret Int) -> Int
+=
+  var found: secret Bool = false
+  for i in 0..<600
+    found = xs.contains(item: n)
+  0
+
+hold(exchange: internal Exchange) -> Unit = unit
+
+guarded(exchange: internal Exchange) -> Int
+=
+  tasks
+    start hold(exchange)
+  1
+
+pub both(exchange: internal Exchange, xs: List[Int], k: secret Int) -> Int
+=
+  together
+    const a = scan(xs, n: k)
+    const b = guarded(exchange)
+  a + b

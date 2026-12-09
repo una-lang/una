@@ -1,0 +1,26 @@
+-- test: the block of a `tasks` statement that fails after work whose time `secret` data decide cancels the task its `start` moved a reply right to, or finds it ended: U4003 at the `start` (spec/31 §1 rule 5 item 6, spec/27 §7 rule 4, #2809)
+-- spec: spec/31 §1
+-- expect: error U4003 at src/srv.una:23:5
+module srv
+
+import std.host (Exchange)
+
+pub kind Stop = | Done
+
+slow(xs: List[Int], n: secret Int) -> secret Bool
+=
+  var found: secret Bool = false
+  for i in 0..<600
+    found = xs.contains(item: n)
+  found
+
+hold(exchange: internal Exchange) -> Unit = unit
+
+pub respond(exchange: internal Exchange, xs: List[Int], k: secret Int) -> Int
+  fails Stop
+=
+  tasks
+    start hold(exchange)
+    const found = slow(xs, n: k)
+    fail Done
+  1

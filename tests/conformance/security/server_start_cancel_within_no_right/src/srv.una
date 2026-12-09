@@ -1,0 +1,30 @@
+-- test: the same `within` over `secret` work, around a `start` that moves no reply right, is accepted: nothing is answered for its task (spec/31 §1 rule 5 item 6, #2809)
+-- spec: spec/31 §1
+-- expect: ok
+module srv
+
+import std.host (Exchange)
+import std.time (millisecond)
+
+slow(n: secret Int) -> secret Bool
+=
+  var xs: List[Int] = []
+  for i in 0..<1000
+    xs = xs.append(item: i)
+  xs.contains(item: n)
+
+hold(n: Int) -> Unit = unit
+
+guarded(exchange: internal Exchange, key: secret Int) -> Int
+=
+  tasks
+    start hold(1)
+    const found = slow(key)
+    unit
+  1
+
+pub respond(exchange: internal Exchange, key: secret Int) -> Int
+=
+  const r = guarded(exchange, key: key) within 50 * millisecond
+    if error use 0
+  1

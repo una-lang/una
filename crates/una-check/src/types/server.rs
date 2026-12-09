@@ -10,6 +10,10 @@
 //!   package that can hold reply rights, a function value, moves them to its task, whose end
 //!   answers them through the host when the task does not. That answer is checked as a `reply`
 //!   at the `start`: under `pc`, joined with `τ(e)` with `within`, against `internal` (U4003).
+//!   A canceled task's rights are answered `503` and an ended one's `500`, so the labels that
+//!   decide whether a construct cancels the task join too: the timing floor around every call
+//!   that reaches the `start`, and `τ_conc` where a failing `together`, `together for` or
+//!   `tasks` statement can cancel it (#2809, [`super::timing::cancels`]).
 //!   And a task that can recurse and can hold data above `internal` is refused, since its
 //!   depth decides whether it ends alone past `--task-depth` and is answered `500` (#1674,
 //!   [`start_rights`]).
@@ -42,6 +46,11 @@ pub(crate) struct StartSite {
     pub(crate) keyword: Span,
     /// The function whose body holds it.
     pub(crate) function: Option<usize>,
+    /// The node of the graph of ADR 0116 P1 whose code holds it, and the innermost construct
+    /// whose part holds it, its `tasks` statement: what can cancel its task (#2809).
+    pub(crate) node: Option<super::timing::Caller>,
+    /// See `node`.
+    pub(crate) construct: Option<usize>,
     /// The program counter at the `start`, joined with the effect floor and the timing floor
     /// around it: what the auto-answer of its task would reveal.
     pub(crate) pc: Label,
@@ -307,6 +316,8 @@ impl Checker<'_, '_, '_> {
         self.findings.server_starts.push(StartSite {
             keyword,
             function: self.current,
+            node: self.caller(),
+            construct: self.parts.last().copied(),
             pc,
             within,
             reply: frame.reply,
@@ -323,8 +334,10 @@ pub(crate) fn moves_rights(env: &Env<'_>, site: &StartSite) -> bool {
 }
 
 /// IF6 after pass 2 (ADR 0123, `spec/31 §1`): each `start` that moves reply rights is checked as
-/// a `reply` of the auto-answer its task's end may send, under its program counter, and under
-/// `τ(e)` when it has `within`, against `internal`: U4003 at the `start` otherwise.
+/// a `reply` of the auto-answer its task's end may send, under its program counter, under
+/// `τ(e)` when it has `within`, and under what can cancel its task, around it or around a call
+/// that reaches it (#2809, [`super::timing::Cancels`]), against `internal`: U4003 at the `start`
+/// otherwise.
 ///
 /// **The depth of its task** (#1674). A started task that runs past `--task-depth` ends alone
 /// and its rights are answered `500`, so the status a peer reads may tell how deep the task
@@ -341,8 +354,8 @@ pub(crate) fn moves_rights(env: &Env<'_>, site: &StartSite) -> bool {
 /// the answer accepts. The prelude's functions are host code in both engines and push no frame
 /// of Una code but through a function argument, which is a call of a function value.
 ///
-/// O(V + E) once for the package ([`super::timing::start_reaches`]), then O(size of the seed) per
-/// `start`.
+/// O(V + E) once for the package ([`super::timing::start_reaches`], [`super::timing::cancels`]),
+/// then O(size of the seed) per `start`.
 pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Report<'_>) {
     let internal = Label {
         level: una_syntax::ast::Level::Internal,
@@ -352,6 +365,9 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
     // Built once, at the first `start` that moves reply rights.
     let mut reach = None;
     let mut decided_here: Option<BTreeSet<usize>> = None;
+    // #2809: what can cancel each node's code on timing, built once, at the first `start` that
+    // moves reply rights.
+    let mut cancels = None;
     for site in &findings.server_starts {
         if !moves_rights(env, site) || !seen.insert(site.keyword) {
             continue;
@@ -383,7 +399,15 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
                     .is_some_and(|f| decided.contains(&f) || findings.unlabeled_checks.contains(&f))
         };
         let deep = found.unbounded.is_some() && by_data;
-        if site.pc.join(&tau).flows_to(&internal) && !deep {
+        // #2809: a `within` or a `first of` around a call that reaches the `start`, or a
+        // construct around it whose failure cancels its parts, decides on its timing whether
+        // the task is canceled, answered `503`, or ends, answered `500`.
+        let cancels =
+            cancels.get_or_insert_with(|| super::timing::cancels(env, findings, &internal));
+        let cancel = cancels
+            .at(env, findings, site.node, site.construct, &internal)
+            .filter(|cancel| !cancel.label.flows_to(&internal));
+        if site.pc.join(&tau).flows_to(&internal) && cancel.is_none() && !deep {
             continue;
         }
         let what = if site.reply {
@@ -396,6 +420,24 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
             format!("it runs under a `{pc}` condition")
         } else if !tau.flows_to(&internal) {
             format!("its deadline depends on `{tau}` timing")
+        } else if let Some(cancel) = &cancel {
+            let by = match cancel.culprit {
+                Some((_, "within")) => "a `within` around a call that reaches it can cut its task",
+                Some((_, "first of")) => {
+                    "a `first of` whose branch reaches it can cancel its task when a sibling wins"
+                }
+                Some((_, "tasks")) => {
+                    "the block of a `tasks` statement around it can fail and cancel its task"
+                }
+                Some((_, words)) if words.starts_with("together") => {
+                    "a branch of `together` that fails cancels the branches after it, and so its task"
+                }
+                _ => "a construct around it, or around a call that reaches it, can cancel its task",
+            };
+            format!(
+                "{by}, on `{}` timing, and the host answers the rights of a canceled task `503` and those of a task that ended `500`",
+                cancel.label
+            )
         } else {
             let how = match found.unbounded {
                 Some(super::timing::Unbounded::Cycle(node)) => {
@@ -432,8 +474,19 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
                 "this `start` may move reply rights to its task, since {what}, and the host answers each one its task leaves unanswered, which accepts `internal` data; {why}, which that answer would reveal"
             ),
         );
+        if let Some((span, words)) = cancel.as_ref().and_then(|cancel| cancel.culprit)
+            && site.pc.join(&tau).flows_to(&internal)
+        {
+            let what = match words {
+                "within" => "the `within` that can cut its task".to_owned(),
+                "tasks" => "the `tasks` statement whose block can fail".to_owned(),
+                "first of" => "the `first of` that can cancel its task".to_owned(),
+                other => format!("the `{other}` whose failing branch can cancel its task"),
+            };
+            diagnostic.related.push(report.related(span, what));
+        }
         diagnostic.repairs.push(Report::advice(
-            "start the task under an `internal` condition at most, without a deadline whose timing is above `internal`, and reply inside it; a task that recurses or calls a function value holds data at most `internal`, in what it captures, reads and calls",
+            "start the task under an `internal` condition at most, without a deadline whose timing is above `internal`, and reply inside it; a task that recurses or calls a function value holds data at most `internal`, in what it captures, reads and calls; keep the work on data above `internal` out of the `within`, `first of`, `together` or failing `tasks` block that can cancel a task holding a reply right",
         ));
         report.push(diagnostic);
     }

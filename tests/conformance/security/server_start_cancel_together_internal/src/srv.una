@@ -1,0 +1,38 @@
+-- test: the same `together` over `internal` data at most is accepted (spec/31 §1 rule 5 item 6, #2809)
+-- spec: spec/31 §1
+-- expect: ok
+module srv
+
+import std.host (Exchange)
+
+pub kind Stop = | Done
+
+first_fails(xs: List[Int], n: Int) -> Int
+  fails Stop
+=
+  var found: Bool = false
+  for i in 0..<600
+    found = xs.contains(item: n)
+  fail Done
+
+hold(exchange: internal Exchange) -> Unit = unit
+
+guarded(exchange: internal Exchange) -> Int
+=
+  tasks
+    start hold(exchange)
+  1
+
+both(exchange: internal Exchange, xs: List[Int], k: Int) -> Int
+  fails Stop
+=
+  together
+    const a = first_fails(xs, n: k)
+      if error pass
+    const b = guarded(exchange)
+  a + b
+
+pub respond(exchange: internal Exchange, xs: List[Int], k: Int) -> Int
+=
+  const r = attempt both(exchange, xs: xs, k: k)
+  1

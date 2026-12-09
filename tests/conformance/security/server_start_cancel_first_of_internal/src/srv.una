@@ -1,0 +1,32 @@
+-- test: the same race over `internal` data at most is accepted (spec/31 §1 rule 5 item 6, #2809)
+-- spec: spec/31 §1
+-- expect: ok
+module srv
+
+import std.host (Exchange)
+
+spin(n: Int) -> Bool
+=
+  var xs: List[Int] = []
+  for i in 0..<1000
+    xs = xs.append(item: i)
+  xs.contains(item: n)
+
+work(key: Int) -> Int
+=
+  const s = spin(key)
+  2
+
+hold(exchange: internal Exchange) -> Unit = unit
+
+guarded(exchange: internal Exchange) -> Int
+=
+  tasks
+    start hold(exchange)
+  1
+
+pub race(exchange: internal Exchange, key: Int) -> internal Int
+=
+  first of
+    guarded(exchange)
+    work(key)
