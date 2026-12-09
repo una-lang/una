@@ -1,0 +1,17 @@
+ita case
+  version 0.1.0
+  edition 0.5
+
+needs
+  util from path "deps/util"
+    may Console[print]
+    accept name
+
+trusted
+  keys
+
+run
+  entry main
+  grants
+    console
+    files "data/" write
