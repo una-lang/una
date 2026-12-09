@@ -587,3 +587,99 @@ fn a_root_switched_out_inside_a_within_is_cut_when_it_resumes_past_the_deadline(
         assert_eq!(outcomes(&document, "timeout"), 1, "{document}");
     }
 }
+
+/// The reproducer of #2866 (`spec/26 §7` rules 3 and 5, ADR 0116 amendment of 2026-12-09): the
+/// deadline of a `for ever within` iteration cuts the wait of `acquire`, so whether the second
+/// `acquire` comes in time follows the time a `secret` key makes the iteration take before it,
+/// and the program writes that `internal` outcome to a file. `KEY` is the key.
+const DEADLINE_LEAK: &str = r#"module gate
+
+import std.limit (Limit, Limited, limiter)
+import std.time (millisecond)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+second_in_time() -> internal Text
+  uses @gate: Limit[acquire]
+=
+  const first = attempt @gate.acquire()
+  const second = attempt @gate.acquire()
+  when second
+    is Ok(took) -> "in time"
+    is Err(failure) -> "cut"
+
+pub main() -> Unit
+  uses @files: Files[write]
+  diverges
+=
+  for ever within 100 * millisecond
+    const key: secret Int = KEY
+    const spent = crunch(key)
+    const bit = second_in_time() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+    @files.write(path: "bit.txt", content: bit)
+      if error use unit
+    stop
+  unit
+"#;
+
+#[test]
+fn a_secret_timed_acquire_under_for_ever_within_never_runs() {
+    // #2866: before the fix both keys ran, and `out/bit.txt` told them apart ("in time" for a
+    // short key, "cut" for a long one). The checks now refuse the program with U4001 at the
+    // loop, naming `Limit.acquire` and `RateLimited`, for every key, so neither engine runs it
+    // and nothing is written.
+    for key in [3, 1000] {
+        let name = format!("deadlineleak{key}");
+        let dir = std::env::temp_dir().join(format!("una-limiter-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(
+            dir.join("ita.una"),
+            format!("ita {name}\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry gate\n"),
+        )
+        .unwrap();
+        std::fs::copy(
+            root().join("tests/conformance/runtime/for_ever_on_stop/ita.lock"),
+            dir.join("ita.lock"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/gate.una"),
+            DEADLINE_LEAK.replace("KEY", &key.to_string()),
+        )
+        .unwrap();
+        for args in [
+            &["check", "."][..],
+            &[
+                "run",
+                "--virtual-time",
+                "--cost-clock",
+                "--grant",
+                "files:out:write",
+                ".",
+            ][..],
+            &["build", "."][..],
+        ] {
+            let out = una_direct(&dir, args);
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(out.status.code(), Some(1), "key {key}, {args:?}: {text}");
+            assert!(
+                text.contains("U4001") && text.contains("`Limit.acquire` fail with `RateLimited`"),
+                "key {key}, {args:?}: {text}"
+            );
+        }
+        assert!(!dir.join("out/bit.txt").exists(), "key {key}");
+        assert!(!dir.join("target/una/gate").exists(), "key {key}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

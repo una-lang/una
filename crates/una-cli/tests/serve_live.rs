@@ -1,7 +1,7 @@
 //! Runs of programs that serve over live sockets on the real clock, in both engines (ADR 0123
 //! rules 1, 4.5, 17 and 18, S4 amendment B.2, `spec/31 §1` and §6): the serve threads start
-//! before `main` and accept from the first server operation, `next` fails with `TimedOut` at a
-//! real deadline, a host stop refuses what was not delivered and drains what was, and the hard
+//! before `main` and accept from the first server operation, a `next` under a deadline is
+//! refused by the checks (#2866), a host stop refuses what was not delivered and drains what was, and the hard
 //! stop answers every reply right still held with `503` and `Retry-After: 1`, appending no
 //! `unanswered` event, in the interpreter as in native code.
 //!
@@ -538,10 +538,12 @@ fn without_root_next_before_stop(events: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// A `next` under a `within` of 200 ms with no peer: it fails with `TimedOut` on the real clock,
-/// and the `within` reports its deadline. Whether the deadline passed is `internal` under
-/// `L_srv` (ADR 0123 IF-S1), so the program prints nothing that depends on it, and the test
-/// reads the trace.
+/// A `next` under a `within` of 200 ms with no peer. A deadline can cut the wait of `next`, whose
+/// failure is `public` (`spec/31 §1` rule 5 item 1), and `L_srv`, at least `internal` in a
+/// package that performs an operation of `HttpServer`, joins the timing label of every `within`,
+/// so the checks refuse it with U4001 at the `within` (`spec/27 §5` rule 8, ADR 0116 amendment of
+/// 2026-12-09, #2866): no program the checks accept puts `next` under a deadline, and the engines'
+/// cut of its wait is tested on the live `Port` of `una-http` (`tests/serve_port.rs`).
 const TIMEOUT: &str = r#"module srv
 
 import std.host (HttpServer)
@@ -557,29 +559,30 @@ pub main() -> Unit
 "#;
 
 #[test]
-fn next_fails_with_timed_out_at_a_real_deadline() {
-    let mut seen: Vec<Value> = Vec::new();
-    for engine in ENGINES {
-        let port = free_port();
-        let dir = package("live_timeout", port, TIMEOUT, engine);
-        let began = Instant::now();
-        let (code, lines, stderr) = start(&dir, "live_timeout", engine, &[]).end();
-        let took = began.elapsed();
-        assert_eq!(code, Some(0), "{engine:?}: {stderr}");
-        assert_eq!(output(&lines), ["done"], "{engine:?}");
-        // The deadline passed on the real clock: the run lasted at least the 200 ms.
-        assert!(took >= Duration::from_millis(200), "{engine:?}: {took:?}");
-        let trace = trace(&dir);
-        let events = trace.as_array().unwrap();
-        assert_eq!(events[0]["op"], "next", "{engine:?}: {trace}");
-        assert_eq!(
-            events[1]["outcome"]["kind"], "timeout",
-            "{engine:?}: {trace}"
+fn next_under_a_within_is_refused_by_the_checks() {
+    let port = free_port();
+    let dir = package("live_timeout", port, TIMEOUT, Engine::Interpreter);
+    for command in ["check", "run"] {
+        let out = Command::new(pinned_una::una_with_runtime())
+            .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+            .env("NO_COLOR", "1")
+            .args([command, "."])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
         );
-        seen.push(trace);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(out.status.code(), Some(1), "{command}: {text}");
+        assert!(
+            text.contains("U4001") && text.contains("HttpServer.next"),
+            "{command}: {text}"
+        );
+        assert!(!text.contains("done"), "{command}: {text}");
     }
-    assert_eq!(seen[0], seen[1], "the engines' traces differ");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A request task that holds its reply right and computes past the grace period: the host stop
