@@ -4,6 +4,8 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/native_build.rs"]
+mod native_build;
 #[path = "common/pinned_una.rs"]
 mod pinned_una;
 
@@ -390,4 +392,65 @@ fn una_run_refuses_a_state_hand_off_in_other_units() {
         String::from_utf8_lossy(&output.stderr).contains("U2028"),
         "{output:?}"
     );
+}
+
+/// Issue #2835, `spec/26 §2` rule 2 and `spec/13 §5`: `una run` of a `drive` package that lists
+/// no grants checks `init`, `step` and `on_stop` against its final grants, as `main`'s, so with
+/// no `--grant` it stops with U3012 at each ungranted `uses` before `init` runs, where it printed
+/// every step before. The executable of `una build` refuses the same run at its start, so the
+/// two engines agree; with the grants, both run it and print the same steps.
+#[test]
+fn una_run_checks_the_driven_functions_against_the_final_grants() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/conformance/authority/drive_run_ungranted")
+        .canonicalize()
+        .unwrap();
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("drive-grants-{}", std::process::id()));
+    std::fs::create_dir_all(&out).unwrap();
+    let executable = out.join("drive_run_ungranted");
+    let built = native_build::una(&dir, &["build", ".", "--out", executable.to_str().unwrap()]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let stop = ["--virtual-time", "--stop-after-iterations", "2"];
+    let granted = ["--grant", "clock", "--grant", "console"];
+    let interpreted = |grants: &[&str]| {
+        let mut args = vec!["run"];
+        args.extend(stop);
+        args.extend(grants);
+        args.push(".");
+        native_build::una(&dir, &args)
+    };
+    let native = |grants: &[&str]| {
+        std::process::Command::new(&executable)
+            .args(stop)
+            .args(grants)
+            .current_dir(&dir)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap()
+    };
+    for (engine, output) in [("una run", interpreted(&[])), ("native", native(&[]))] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{engine}: {output:?}");
+        assert!(output.stdout.is_empty(), "{engine}: {output:?}");
+        assert!(stderr.contains("U3012"), "{engine}: {stderr}");
+        assert!(
+            stderr.contains("`init` uses `now` of `Clock`"),
+            "{engine}: {stderr}"
+        );
+        assert!(
+            stderr.contains("`step` uses `print` of `Console`"),
+            "{engine}: {stderr}"
+        );
+    }
+    let run = interpreted(&granted);
+    let executed = native(&granted);
+    assert_eq!(run.status.code(), Some(0), "una run: {run:?}");
+    assert_eq!(executed.status.code(), Some(0), "native: {executed:?}");
+    assert!(
+        String::from_utf8_lossy(&run.stdout).starts_with("step 1\n"),
+        "{run:?}"
+    );
+    assert_eq!(run.stdout, executed.stdout);
+    let _ = std::fs::remove_dir_all(&out);
 }

@@ -2472,11 +2472,14 @@ pub(crate) fn grants(
             // ADR 0123 rule 16: the functions of the `serve` module are called by the host, and
             // `una run` checks them against its final grants as `main`'s (`spec/31 §7` rule 3).
             (_, None, None, Some(serve)) => (serve.module.value.as_str(), &SERVED),
-            (Some(run), _, _, _) => (run.entry, &["main"]),
-            (None, Some(entry), _, _) => (entry.value.as_str(), &["main"]),
-            (None, None, Some(drive), _) => {
+            // ADR 0116 rule 2: the host calls `init`, `step` and `on_stop` of the driven module
+            // instead of `main`, and `una run` checks them against its final grants as `main`'s
+            // (`spec/26 §2` rule 2, `spec/13 §5`).
+            (_, None, Some(drive), _) => {
                 (drive.module.value.as_str(), &["init", "step", "on_stop"])
             }
+            (Some(run), _, _, _) => (run.entry, &["main"]),
+            (None, Some(entry), _, _) => (entry.value.as_str(), &["main"]),
             (None, None, None, None) => return,
         };
     let Some(module) =

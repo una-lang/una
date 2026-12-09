@@ -90,7 +90,8 @@ impl LockClause {
 /// `[run] grants` and `--grant` together, which are final (`spec/04 §8`).
 #[derive(Clone, Copy, Debug)]
 pub struct RunInput<'a> {
-    /// The path of the entry module.
+    /// The path of the module whose functions the host calls: the entry, or the module of a
+    /// `serve` or `drive` section.
     pub entry: &'a str,
     /// The grant specs.
     pub grants: &'a [String],
