@@ -556,7 +556,7 @@ impl<'a> Checker<'_, 'a, '_> {
                     (f.module, !f.uses.is_empty() || f.fails.is_some())
                 });
                 self.testing_value_site(module, name, ident.span);
-                self.via_site(id, ident.span);
+                self.via_site(id, ident.span, false);
                 // ADR 0093 rule 3: a function of a boundary used as a value outside it is a
                 // call into the boundary here, granted by this statement's `with` bindings.
                 self.reach_value(id);
