@@ -1,0 +1,15 @@
+ita case
+  version 0.1.0
+  edition 0.5
+
+trusted
+  keys
+
+boundaries
+  util.say
+    may Console[print]
+
+run
+  entry main
+  grants
+    console
