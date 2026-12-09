@@ -1,6 +1,6 @@
--- test: a generic function that passes its own `of` parameter on before an argument solves the callee's type variable is refused, since its callers' summary would miss the raise (#2803): reject
+-- test: a generic function that passes its own `of` parameter on before an argument solves the callee's type variable to one of its own type parameters records the decision, so its caller runs its lambda under the final label (#2803): reject
 -- spec: spec/07 §7
--- expect: error U4002 at src/m.una:17:12
+-- expect: error U4003 at src/m.una:22:24
 module m
 
 --- Tells `f` whether `a` is below `g`'s value.

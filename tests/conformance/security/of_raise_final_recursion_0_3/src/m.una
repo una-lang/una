@@ -1,0 +1,23 @@
+-- test: a generic function that passes its own `of` parameter on to itself before the argument that solves its type variable is accepted, and its callers run their lambda under its decision (#2803)
+-- spec: spec/07 §7
+-- expect: error U4003 at src/m.una:23:22
+module m
+
+--- Recurses `n` times, then tells `f` whether `a` is above `g`'s value.
+rec[T: Ord](n: Int, f: fn(Bool) -> Unit, a: T, g: fn() -> T) -> Unit
+  uses of f
+=
+  if n <= 0
+    f(a > g())
+  else
+    rec(n - 1, f: f, a: a, g: g)
+
+pub public_use() -> Unit
+  uses @console: Console[print]
+=
+  rec(2, f: fn(x) -> @console.print("{x}"), a: 1, g: fn() -> 2)
+
+pub secret_use(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  rec(2, f: fn(x) -> @console.print("{x}"), a: s, g: fn() -> 2)

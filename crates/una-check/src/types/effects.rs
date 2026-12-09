@@ -405,6 +405,8 @@ pub(crate) struct OfArgument {
     pub(crate) by_result: bool,
     /// What `raise` was resolved from, resolved again once the declaration ends (#2803).
     pub(crate) source: OfRaise,
+    /// The call the argument is given to.
+    pub(crate) call: Span,
 }
 
 /// What decides the label an argument for an `of` parameter runs under. A type variable in it
@@ -430,10 +432,16 @@ impl OfRaise {
         match self {
             Self::Public => false,
             Self::Decided(label) => label.symbols.iter().any(|s| s.starts_with('?')),
-            Self::Top(ty) | Self::Deep(ty) | Self::Update(ty, None) => ty.flags().var,
-            Self::Update(map, Some(key)) => map.flags().var || key.flags().var,
+            Self::Top(ty) | Self::Deep(ty) | Self::Update(ty, None) => varies(ty),
+            Self::Update(map, Some(key)) => varies(map) || varies(key),
         }
     }
+}
+
+/// Whether `ty` holds a type variable, or a label that names one, which can still rise.
+fn varies(ty: &Ty) -> bool {
+    let flags = ty.flags();
+    flags.var || flags.var_label
 }
 
 /// How an argument for an `of` parameter that ran effects or failures was given.
@@ -443,8 +451,9 @@ pub(crate) enum OfSite {
     Lambda(bool),
     /// A function value: its type, whose own label raises the label it runs under.
     Function(Ty),
-    /// A parameter of the function being checked that an `of` clause names, passed on.
-    Param(String),
+    /// A parameter of the function being checked that an `of` clause names, passed on: its
+    /// name and its index.
+    Param(String, usize),
 }
 
 /// An argument for an `of` parameter that ran effects or failures under a label resolved
@@ -455,6 +464,11 @@ pub(crate) struct UnsettledRaise {
     span: Span,
     source: OfRaise,
     site: OfSite,
+    /// The call the argument is given to.
+    call: Span,
+    /// Whether labels were checked where it was given; otherwise the raise only feeds the
+    /// function's summary.
+    labels: bool,
     /// The program counter it was checked under: the caller's, joined with the raise.
     checked: Label,
     /// For `first_where`: the type of the argument's result, and its top label as checked.
@@ -648,6 +662,7 @@ impl<'a> Checker<'_, 'a, '_> {
         target: usize,
         checked: &[super::call::Checked<'a>],
         params: &[super::env::ParamDef<'a>],
+        call: Span,
     ) -> Option<OfArgument> {
         let uses = of.uses_of.contains(&target);
         let fails = of.fails_of == Some(target);
@@ -686,6 +701,7 @@ impl<'a> Checker<'_, 'a, '_> {
             raise,
             by_result,
             source,
+            call,
         })
     }
 
@@ -720,68 +736,116 @@ impl<'a> Checker<'_, 'a, '_> {
         }
     }
 
-    /// Records that the argument at `span` for an `of` parameter ran effects or failures
-    /// under the program counter `checked`, its raise resolved from `source` while a type
-    /// variable in it could still rise (#2803).
+    /// Records that the argument at `span` for an `of` parameter of the call at `call` ran
+    /// effects or failures under the program counter `checked`, its raise resolved from
+    /// `source` while a type variable in it could still rise (#2803). A parameter passed on
+    /// is recorded in every pass, `via` bodies included, since its final raise feeds the
+    /// function's summary; the other arguments only where labels are checked.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn unsettled_raise(
         &mut self,
         span: Span,
+        call: Span,
         source: &OfRaise,
         site: OfSite,
         checked: Label,
         result: Option<(Ty, Label)>,
     ) {
-        let value = matches!(&site, OfSite::Function(ty) if ty.flags().var);
-        let result_varies = result.as_ref().is_some_and(|(ty, _)| ty.flags().var);
-        if !self.labels() || !(source.varies() || value || result_varies) {
+        let labels = self.labels();
+        let value = matches!(&site, OfSite::Function(ty) if varies(ty));
+        let result_varies = result.as_ref().is_some_and(|(ty, _)| varies(ty));
+        let param = matches!(site, OfSite::Param(..));
+        if !(labels || param) || !(source.varies() || value || result_varies) {
             return;
         }
         self.unsettled_raises.push(UnsettledRaise {
             span,
             source: source.clone(),
             site,
+            call,
+            labels,
             checked,
             result,
         });
     }
 
     /// Resolves again, with the final labels of the declaration's variables, the label each
-    /// argument recorded by [`Checker::unsettled_raise`] runs under. A raise above the program
-    /// counter the argument was checked under is U4003 at a lambda with effects, and U4002
-    /// otherwise, as the effect or failure would have been had the labels been final then
-    /// (`spec/07 §7` rules 2, 8 and 9). O(R × S) for `R` such arguments of types of size `S`.
+    /// argument recorded by [`Checker::unsettled_raise`] runs under (`spec/07 §7` rules 2, 8
+    /// and 9).
+    /// - A parameter passed on: the part of the final raise that is a decision on the
+    ///   function's own type parameters joins its summary, in pass 1, as a call of the
+    ///   parameter does (ADR 0067 amendment), so its callers check their arguments under it;
+    ///   the summaries' fixpoint runs again when it grows. The rest is U4002 when it is not
+    ///   below the rest as checked, which the parameter's own check requires to be `public`.
+    /// - Any other argument: a raise not below the program counter it was checked under is
+    ///   U4003 at a lambda with effects, and U4002 otherwise, as the effect or failure would
+    ///   have been had the labels been final then.
+    ///
+    /// O(R × S + D log D) for `R` such arguments of types of size `S` and `D` diagnostics of
+    /// the declaration, whose U4002 and U4003 places are gathered once.
     pub(crate) fn settle_raises(&mut self) {
+        if self.unsettled_raises.is_empty() {
+            return;
+        }
         let raises = std::mem::take(&mut self.unsettled_raises);
         let top = self.top();
+        let mut refused: std::collections::BTreeSet<una_diag::Location> = self
+            .report
+            .diagnostics
+            .get(self.started..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|d| d.code == Code::U4002 || d.code == Code::U4003)
+            .map(|d| d.primary.clone())
+            .collect();
         for raise in raises {
             let mut now = self.of_raise(&raise.source);
-            if let OfSite::Function(ty) = &raise.site {
-                now = value_raise(&now, &self.vars.resolve_labels(ty).0);
+            let mut checked = raise.checked.clone();
+            match &raise.site {
+                OfSite::Function(ty) => now = value_raise(&now, &self.vars.resolve_labels(ty).0),
+                OfSite::Param(_, index) => {
+                    let (decided, rest) = self.split_decisions(&now);
+                    self.raise_of(*index, &decided);
+                    now = rest;
+                    checked = self.split_decisions(&checked).1;
+                }
+                OfSite::Lambda(_) => {}
+            }
+            if !raise.labels || self.pass != super::authority::Pass::Check {
+                continue;
             }
             let (what, code) = match &raise.site {
                 OfSite::Lambda(true) => ("this lambda".to_owned(), Code::U4003),
                 OfSite::Lambda(false) => ("this lambda".to_owned(), Code::U4002),
                 OfSite::Function(_) => ("this function".to_owned(), Code::U4002),
-                OfSite::Param(name) => (format!("`{name}`"), Code::U4002),
+                OfSite::Param(name, _) => (format!("`{name}`"), Code::U4002),
             };
-            if !super::flow::below(&now, &raise.checked, &top)
-                && !self.report.has(Code::U4002, raise.span)
-                && !self.report.has(Code::U4003, raise.span)
-            {
-                let checked = &raise.checked;
-                self.flow_error(
-                    code,
-                    raise.span,
-                    format!("the callee runs {what} under a `{now}` condition, and its effects and failures were checked under `{checked}`, before a type variable that decides the condition rose, which they would reveal"),
-                    super::flow::Carrier::Condition,
-                    &now,
-                    checked,
-                );
+            let place = self.report.location(raise.span);
+            if !super::flow::below(&now, &checked, &top) {
+                if refused.insert(place) {
+                    let mut diagnostic = self.report.make(
+                        code,
+                        raise.span,
+                        format!("the callee runs {what} under a `{now}` condition, and its effects and failures were checked under `{checked}`, before a type variable that decides the condition rose, which they would reveal"),
+                    );
+                    diagnostic.related.push(self.report.related(
+                        raise.call,
+                        "the call, whose type variable rose after this argument was checked",
+                    ));
+                    self.name_answer(
+                        &mut diagnostic,
+                        super::flow::Carrier::Condition,
+                        &now,
+                        &checked,
+                    );
+                    self.report.push(diagnostic);
+                }
                 continue;
             }
             if let Some((ty, label)) = &raise.result {
                 let result = self.labeled(ty).top_label();
-                if !super::flow::below(&result, label, &top) {
+                if !super::flow::below(&result, label, &top) && !refused.contains(&place) {
+                    refused.insert(place);
                     self.stops_by_result(raise.span, &result, &what);
                 }
             }
@@ -839,6 +903,7 @@ impl<'a> Checker<'_, 'a, '_> {
         raise: &Label,
         by_result: bool,
         source: &OfRaise,
+        call: Span,
     ) -> Ty {
         // The labels stay: those of the value's parameter and result types, symbolic ones of
         // type parameters included, flow into the parameter's type as for any argument (#210).
@@ -855,6 +920,7 @@ impl<'a> Checker<'_, 'a, '_> {
             raise: raise.clone(),
             by_result: false,
             source: OfRaise::Public,
+            call,
         };
         let value = OfFound {
             effects: !function.uses.is_empty(),
@@ -886,6 +952,7 @@ impl<'a> Checker<'_, 'a, '_> {
             let result = result.map(|label| (function.result.clone(), label));
             self.unsettled_raise(
                 span,
+                call,
                 source,
                 OfSite::Function(found.clone()),
                 checked,
@@ -972,6 +1039,7 @@ impl<'a> Checker<'_, 'a, '_> {
             let stops = stops.map(|label| (body_ty.clone(), label));
             self.unsettled_raise(
                 span,
+                argument.call,
                 &argument.source,
                 OfSite::Lambda(effects),
                 checked,

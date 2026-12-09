@@ -2286,7 +2286,7 @@ impl<'a> Checker<'_, 'a, '_> {
             let slot = target.and_then(|target| {
                 of_callee
                     .as_ref()
-                    .and_then(|of| self.of_slot(of, target, &checked, params))
+                    .and_then(|of| self.of_slot(of, target, &checked, params, span))
             });
             let of_kind = slot.as_ref().and_then(|slot| slot.kind.clone());
             let of_uses = slot.as_ref().is_some_and(|slot| slot.uses);
@@ -2319,6 +2319,7 @@ impl<'a> Checker<'_, 'a, '_> {
                         &raise.unwrap_or_else(Label::public),
                         by_result,
                         &source.unwrap_or(super::effects::OfRaise::Public),
+                        span,
                     );
                 }
             }
