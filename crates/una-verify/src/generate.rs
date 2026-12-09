@@ -8,9 +8,9 @@ use sha2::{Digest, Sha256};
 use una_core::flow::Variance;
 use una_core::{
     Atom, Base, BinOp, BitSetOp, Bound, CapOp, Clause, Ctor, DataVariant, DecimalOp, Decl, Expr,
-    FixedOp, FloatOp, Fun, HashMapOp, HashSetOp, IntType, LoopSource, MapOp, Name, Path, Prim,
-    PriorityOp, Profile, Program, Refinement, Rhs, SeqOp, SetOp, ShapeFun, Source, Term, Type, Use,
-    print_term_with,
+    FixedOp, FloatOp, Fun, HashMapOp, HashSetOp, IntType, LoopSource, MapOp, Name, OnStop, Path,
+    Prim, PriorityOp, Profile, Program, Refinement, Rhs, SeqOp, SetOp, ShapeFun, Source, Term,
+    Type, Use, print_term_with,
 };
 use una_diag::ObligationKind;
 use una_syntax::{Interner, KeywordSet, SourceDb, Span, TokenKind, lex_in};
@@ -2404,6 +2404,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                                 state,
                                 init,
                                 body,
+                                on_stop,
                                 span: loop_span,
                                 ..
                             } = inner
@@ -2432,7 +2433,11 @@ impl<'p, 'i> Walker<'p, 'i> {
                                         ctx.assume(holds.f);
                                     }
                                 }
-                                let preserved = self.preserved(*loop_span, state, body);
+                                // The loop's value is the state `on stop` returns, when
+                                // there is the block (`spec/26 §5` rule 6), so the frame
+                                // holds only of what the body and the block both keep.
+                                let preserved =
+                                    self.after(*loop_span, state, body, on_stop.as_deref());
                                 let sources = state.iter().map(|(name, _)| source_name(name));
                                 self.loop_results.insert(name.clone(), sources.collect());
                                 for (name, ty) in state {
@@ -7123,6 +7128,25 @@ impl<'p, 'i> Walker<'p, 'i> {
                 .map(|c| (c.params, c.ensures))
         };
         crate::frame::Frames::new(&contract, &mut self.frames).preserved(span, state, body)
+    }
+
+    /// Whether each state binding of the loop at `span` keeps its length after the loop, `on
+    /// stop` included (ADR 0071 D2, `spec/26 §5` rule 6).
+    fn after(
+        &mut self,
+        span: Span,
+        state: &[(Name, Type)],
+        body: &Expr,
+        on_stop: Option<&OnStop>,
+    ) -> Vec<bool> {
+        let index = self.index;
+        let contract = |path: &Path| {
+            index
+                .contracts
+                .get(&(path.module.as_str(), path.name.as_str()))
+                .map(|c| (c.params, c.ensures))
+        };
+        crate::frame::Frames::new(&contract, &mut self.frames).after(span, state, body, on_stop)
     }
 
     /// The source names of the loop-fresh values that the terms a counterexample shows
