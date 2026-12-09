@@ -1,0 +1,35 @@
+-- test: the `internal` twin of `for_ever_within_next_secret`, still refused: the bound is the failure label `next` declares, `public`, not its `accepts` label, `internal`, and `L_srv` is at least `internal` in a package that performs an operation of `HttpServer`, so a `for ever within` whose body can reach `next` is always refused; a server's accept loop is a plain `for ever` (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, items 3 and Q3, #2866)
+-- spec: spec/26 §7, spec/31 §1
+-- expect: error U4001 at src/srv.una:27:3
+module srv
+
+import std.host (Exchange, HttpServer, Reply)
+import std.time (millisecond)
+
+crunch(key: internal Int) -> internal Int
+=
+  var acc: internal Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+answer(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  @server.reply(to: exchange.right, reply: Reply(status: 204, headers: [], body: ""))
+    if error use unit
+
+pub main() -> Unit
+  uses @server: HttpServer[next, reply]
+  uses @console: Console[print]
+  diverges
+=
+  for ever within 100 * millisecond
+    const key: internal Int = 3000000
+    const spent = crunch(key)
+    const next = attempt @server.next()
+    when next
+      is Ok(exchange) ->
+        @console.print("accepted a request")
+        answer(exchange)
+      is Err(failure) -> @console.print("no request")

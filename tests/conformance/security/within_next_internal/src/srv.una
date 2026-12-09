@@ -1,0 +1,18 @@
+-- test: a `within` cuts the wait of `HttpServer.next` as a `for ever within` does, and the same rule applies (ADR 0117 IF2, ADR 0116 amendment of 2026-12-09, item 4): the failure label `next` declares is `public`, and `L_srv`, at least `internal` in a package that performs an operation of `HttpServer`, joins the expression's timing label, so a `within` whose expression can reach `next` is U4001 at the `within`, whatever data it reads (spec/27 §5 rule 8, #2866)
+-- spec: spec/27 §5
+-- expect: error U4001 at src/srv.una:12:17
+module srv
+
+import std.host (Exchange, HttpServer, Reply)
+import std.time (millisecond)
+
+pub main() -> Unit
+  uses @server: HttpServer[next, reply, close]
+=
+  const first = attempt @server.next() within 100 * millisecond
+  when first
+    is Ok(exchange) ->
+      @server.reply(to: exchange.right, reply: Reply(status: 204, headers: [], body: ""))
+        if error use unit
+    is Err(failure) -> unit
+  @server.close()

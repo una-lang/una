@@ -1,0 +1,54 @@
+-- test: a losing branch of `first of` cancels a waiting `acquire` of `std.limit` (spec/27 §6 rule 7, spec/27 §10 rule 3) as a deadline cuts it, and whether it does depends on the branches' timing; a branch that installs its own `limiter` holds no effect that the race's timing floor sees, so the check of a deadline applies at the race: a race whose timing label is `secret`, above the `internal` that `Limited` declares, is U4001 at the `first of` (Owner decision 73, ADR 0116 amendment of 2026-12-09, #2866)
+-- spec: spec/27 §6, spec/26 §7
+-- expect: error U4001 at src/gate.una:52:3
+module gate
+
+import std.limit (Limit, limiter)
+import std.time (millisecond)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Work on `public` data only, for the timer.
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = acc + 1
+  acc
+
+--- Whether a second token came: the first is taken at once, the second waits for a refill,
+--- which a winning sibling cancels.
+taken() -> internal Bool
+  uses @gate: Limit[acquire]
+=
+  const first = attempt @gate.acquire()
+  const second = attempt @gate.acquire()
+  when second
+    is Ok(v) -> true
+    is Err(e) -> false
+
+--- Work that the key makes long, then a wait at a `limiter` it installs itself: the call holds
+--- no effect that the race's timing floor would see.
+paced(key: secret Int) -> secret Bool
+=
+  const spent = crunch(key)
+  const took = taken() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+  took
+
+--- A timer: work on `public` data that a deadline of 100 ms cuts.
+timer() -> Bool
+=
+  const spent = spin(4000000000) within 100 * millisecond
+    if error use 0
+  spent > 0
+
+pub race(key: secret Int) -> secret Bool
+=
+  first of
+    paced(key)
+    timer()

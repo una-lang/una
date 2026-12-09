@@ -1,0 +1,39 @@
+-- test: edition 0.4 twin of `for_ever_within_acquire_secret`: a `for ever within` whose body can reach `acquire` of `std.limit` with a `secret` timing label is U4001 at the loop (spec/26 §7 rules 3 and 5, ADR 0116 amendment of 2026-12-09, #2866)
+-- spec: spec/26 §7
+-- expect: error U4001 at src/gate.una:32:3
+module gate
+
+import std.limit (Limit, Limited, limiter)
+import std.time (millisecond)
+
+--- Work whose length the key decides: one loop iteration per unit of the key.
+crunch(key: secret Int) -> secret Int
+=
+  let edit acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Whether a second token came in time: the first is taken at once, the second waits for a
+--- refill, which the deadline of the iteration around the call can cut.
+second_in_time() -> internal Text
+  uses @gate: Limit[acquire]
+=
+  let first = attempt @gate.acquire()
+  let second = attempt @gate.acquire()
+  when second
+    is Ok(took) -> "in time"
+    is Err(failure) -> "cut"
+
+pub main() -> Unit
+  uses @files: Files[write]
+  diverges
+=
+  for ever within 100 * millisecond
+    let key: secret Int = 1000
+    let spent = crunch(key)
+    let bit = second_in_time() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+    @files.write(path: "bit.txt", content: bit)
+      if error use unit
+    stop
+  unit

@@ -1,0 +1,36 @@
+-- test: membership in the list of interruptible operations is by declaration, never by name (ADR 0116 amendment of 2026-12-09, item 1): a capability of the package called `Limit`, with an operation `acquire` that a handler written in Una serves, is not cut by a deadline, so a `secret` body that calls it under `for ever within` is accepted (spec/26 §7 rule 3)
+-- spec: spec/26 §7
+-- expect: ok
+module gate
+
+import std.time (millisecond)
+
+--- A capability of the package that takes the name of `std.limit`'s.
+capability Limit
+  op acquire() -> Unit
+
+handler free() for Limit
+  op acquire() = unit
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+poll(key: secret Int) -> Unit
+  uses @gate: Limit[acquire]
+  diverges
+=
+  for ever within 100 * millisecond
+    const spent = crunch(key)
+    @gate.acquire()
+    stop
+  unit
+
+pub main() -> Unit
+  diverges
+=
+  const key: secret Int = 1000
+  poll(key) with @gate = free()

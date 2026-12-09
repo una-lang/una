@@ -1,0 +1,33 @@
+-- test: `acquire` of `std.limit`'s `Limit` is interruptible whatever handler serves it, a handler written in Una included, since the check cannot know which handler runs (ADR 0116 amendment of 2026-12-09, item 2): a `secret` body that reaches it is U4001 at the loop (spec/26 §7 rules 3 and 5, #2866)
+-- spec: spec/26 §7
+-- expect: error U4001 at src/gate.una:23:3
+module gate
+
+import std.limit (Limit, Limited)
+import std.time (millisecond)
+
+handler never() for Limit
+  op acquire() = fail RateLimited
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+poll(key: secret Int) -> Unit
+  uses @gate: Limit[acquire]
+  diverges
+=
+  for ever within 100 * millisecond
+    const spent = crunch(key)
+    const took = attempt @gate.acquire()
+    stop
+  unit
+
+pub main() -> Unit
+  diverges
+=
+  const key: secret Int = 1000
+  poll(key) with @gate = never()
