@@ -1436,6 +1436,27 @@ struct Leaf {
     span: Span,
     /// For the value of an `attempt`, the normal returns of the attempted call.
     returns: Vec<Leaf>,
+    /// For a leaf with no value, how its values reach the type it flows into.
+    cover: Cover,
+}
+
+/// How the values of a [`Leaf`] with no value are checked against the type they flow into
+/// (`spec/12 §3`, #2811). A flow never skips such a leaf: a value that no rule checks cannot
+/// reach a refined position.
+#[derive(Clone, Debug)]
+enum Cover {
+    /// A leaf with a value, which the flows compare.
+    Value,
+    /// The value of an `attempt`: each value in `returns` flows into the `Ok` position.
+    Attempt,
+    /// The final state of a loop, of these types, which the body's rebinds check.
+    Typed(Type),
+    /// A `together for` or `first of` bound by a `let`, whose own rule checked each of its
+    /// values against the binder's type (ADR 0103 rule 3, `spec/27 §6`).
+    Checked,
+    /// Nothing checks its values: a flow into a type with a refinement or a function type at a
+    /// position it reaches is refused.
+    Unchecked,
 }
 
 /// How the terms of a clause are replaced: its binders, `it` and `result`.
@@ -1911,6 +1932,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         value: Some(self.atom(atom, &ctx)),
                         span: *span,
                         returns: Vec::new(),
+                        cover: Cover::Value,
                     });
                     return;
                 }
@@ -2103,6 +2125,11 @@ impl<'p, 'i> Walker<'p, 'i> {
                         value: None,
                         span: *span,
                         returns: Vec::new(),
+                        cover: Cover::Typed(Type::Base {
+                            base: Base::Tuple(state.iter().map(|(_, ty)| ty.clone()).collect()),
+                            refinements: Vec::new(),
+                            label: una_core::Label::public(),
+                        }),
                     });
                     return;
                 }
@@ -2133,17 +2160,27 @@ impl<'p, 'i> Walker<'p, 'i> {
                         }
                     }
                     let element = self.together_element.take();
+                    // The binder's element type checks every value of the list; with none,
+                    // the list's values are unchecked (#2811).
+                    let together_cover = if element.is_some() {
+                        Cover::Checked
+                    } else {
+                        Cover::Unchecked
+                    };
                     let mut task_leaves = Vec::new();
                     self.walk(task, &task_ctx, &mut task_leaves);
-                    // ADR 0103 rule 3: each task's value is an element of the list.
-                    if let Some(element) = element.filter(has_refinements) {
+                    // ADR 0103 rule 3: each task's value is an element of the list, an
+                    // `attempt`'s at its `Ok` position, and a function value is compared by
+                    // its function type (ADR 0037 rule 2, #2811).
+                    if let Some(element) = element {
                         for leaf in &task_leaves {
                             let Some(value) = &leaf.value else {
+                                self.valueless_flows(&task_ctx, leaf, &element, None, true);
                                 continue;
                             };
                             let mut leaf_ctx = task_ctx.clone();
                             leaf_ctx.hyps = leaf.hyps.clone();
-                            self.refined_flow(&element, value, leaf.span, &leaf_ctx);
+                            self.refinement_sites(&element, value, leaf.span, &leaf_ctx);
                         }
                     }
                     leaves.push(Leaf {
@@ -2152,6 +2189,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         value: None,
                         span: *span,
                         returns: Vec::new(),
+                        cover: together_cover,
                     });
                     return;
                 }
@@ -2160,7 +2198,13 @@ impl<'p, 'i> Walker<'p, 'i> {
                 // flows into the type of the result, which carries the facts of that type only:
                 // which branch wins is timing.
                 Expr::FirstOf { tasks, span } => {
-                    let result = self.first_of_type.take().filter(has_refinements);
+                    let result = self.first_of_type.take();
+                    // The binder's type checks every value; with none, they are unchecked.
+                    let first_of_cover = if result.is_some() {
+                        Cover::Checked
+                    } else {
+                        Cover::Unchecked
+                    };
                     for task in tasks {
                         let mut task_leaves = Vec::new();
                         self.walk(task, &ctx, &mut task_leaves);
@@ -2169,11 +2213,13 @@ impl<'p, 'i> Walker<'p, 'i> {
                         };
                         for leaf in &task_leaves {
                             let Some(value) = &leaf.value else {
+                                // An `attempt`'s values at its `Ok` position (#2811).
+                                self.valueless_flows(&ctx, leaf, result, None, true);
                                 continue;
                             };
                             let mut leaf_ctx = ctx.clone();
                             leaf_ctx.hyps = leaf.hyps.clone();
-                            self.refined_flow(result, value, leaf.span, &leaf_ctx);
+                            self.refinement_sites(result, value, leaf.span, &leaf_ctx);
                         }
                     }
                     leaves.push(Leaf {
@@ -2182,6 +2228,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         value: None,
                         span: *span,
                         returns: Vec::new(),
+                        cover: first_of_cover,
                     });
                     return;
                 }
@@ -2218,6 +2265,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         value: None,
                         span: *span,
                         returns: Vec::new(),
+                        cover: Cover::Unchecked,
                     });
                     return;
                 }
@@ -2234,6 +2282,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         value: None,
                         span: *span,
                         returns: Vec::new(),
+                        cover: Cover::Unchecked,
                     });
                     return;
                 }
@@ -2621,6 +2670,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         value: None,
                         span: *span,
                         returns,
+                        cover: Cover::Attempt,
                     });
                     return;
                 }
@@ -4042,8 +4092,10 @@ impl<'p, 'i> Walker<'p, 'i> {
         at: Option<Span>,
     ) {
         // Each path at its own value, as a function's returns are, a bound expression's too.
+        // A path with no value is never skipped (#2811).
         for leaf in leaves {
             let Some(value) = &leaf.value else {
+                self.valueless_flows(entry, leaf, target, at, false);
                 continue;
             };
             let what = self.text(leaf.span);
@@ -4061,6 +4113,179 @@ impl<'p, 'i> Walker<'p, 'i> {
             let who = self.who(value);
             self.fn_flow(&value.ty, target, &who, at.unwrap_or(leaf.span), &ctx);
         }
+    }
+
+    /// The values of `leaf`, a path with no value, flowing into `target` (`spec/12 §3`, #2811):
+    /// an `attempt`'s through the `Ok` position ([`Walker::attempt_flows`]), a loop's at the
+    /// types of its state; a `together for` or `first of` whose own rule checked them gives
+    /// none. Any other is refused when `target` holds a refinement, a function type's
+    /// included. With `top`, the top refinements of `target` are this flow's, which a path
+    /// with no value cannot state; without it they are the caller's, over the path's facts.
+    fn valueless_flows(
+        &mut self,
+        entry: &Ctx,
+        leaf: &Leaf,
+        target: &Type,
+        at: Option<Span>,
+        top: bool,
+    ) {
+        if let Cover::Checked = leaf.cover {
+            return;
+        }
+        let mut ctx = entry.clone();
+        ctx.hyps = leaf.hyps.clone();
+        ctx.divisions = leaf.divisions.clone();
+        let what = self.text(leaf.span);
+        if top && !refinements(target).is_empty() {
+            self.unchecked_flow(&ctx, "", &what, target, leaf.span);
+        }
+        match &leaf.cover {
+            Cover::Attempt => self.attempt_flows(&ctx, leaf, target, at, "", &what),
+            Cover::Typed(ty) => self.nested_flows(ty, target, leaf.span, &what),
+            Cover::Checked => {}
+            Cover::Value | Cover::Unchecked => {
+                if may_differ(target) {
+                    self.unchecked_flow(&ctx, "", &what, target, leaf.span);
+                }
+            }
+        }
+    }
+
+    /// The values of an `attempt` flowing into `target` (`spec/06 §5`, `spec/12 §3`, #2811).
+    /// Each normal return of the attempted call is an `Ok` value, so it flows into the `Ok`
+    /// position of `target`, `arg 1`: its nested positions by [`Walker::nested_flows`], the top
+    /// refinements of the position under the facts of its return path, among them the callee's
+    /// `ensures` and the refinements of its declared result, and a function value by
+    /// [`Walker::fn_flow`] (ADR 0037 rule 2), at `at` or at the `attempt`. A failure carries
+    /// no value of the callee's, so a refinement at the `Err` position is refused, as is a
+    /// target that is not a `Result`. `path` is the position of `target` in the flow's type.
+    fn attempt_flows(
+        &mut self,
+        ctx: &Ctx,
+        leaf: &Leaf,
+        target: &Type,
+        at: Option<Span>,
+        path: &str,
+        what: &str,
+    ) {
+        let (ok, err) = match target {
+            Type::Base {
+                base: Base::Named { module, name, args },
+                ..
+            } if name == "Result" && self.index.prelude_kind(module, name) => {
+                match args.as_slice() {
+                    [ok, err] => (ok, err),
+                    _ => {
+                        self.unchecked_flow(ctx, path, what, target, leaf.span);
+                        return;
+                    }
+                }
+            }
+            _ => {
+                if may_differ(target) {
+                    self.unchecked_flow(ctx, path, what, target, leaf.span);
+                }
+                return;
+            }
+        };
+        // The failure's type is the callee's `fails`, the same as `err` but for refinements,
+        // which tier 1 does not follow: a refinement of `err`, or a position where the
+        // failure's own refinements would count (a function type, a type argument that is not
+        // covariant), is refused.
+        let mut found = Vec::new();
+        self.index
+            .flow_kinds
+            .nested_positions(err, err, Variance::Covariant, "", &mut found);
+        if has_refinements(err)
+            || contains_fn(err)
+            || found
+                .iter()
+                .any(|position| position.variance != Variance::Covariant)
+        {
+            self.unchecked_flow(ctx, &position(path, "arg 2"), what, err, leaf.span);
+        }
+        let ok_path = position(path, "arg 1");
+        for returned in &leaf.returns {
+            let mut path_ctx = ctx.clone();
+            path_ctx.hyps = returned.hyps.clone();
+            path_ctx.divisions = returned.divisions.clone();
+            let Some(value) = &returned.value else {
+                // A returned `attempt`: its values one position deeper, with no value to
+                // state the top refinements of `ok` of. Any other is unchecked.
+                if let Cover::Attempt = returned.cover {
+                    if !refinements(ok).is_empty() {
+                        self.unchecked_flow(&path_ctx, &ok_path, what, ok, leaf.span);
+                    }
+                    self.attempt_flows(&path_ctx, returned, ok, at, &ok_path, what);
+                } else {
+                    self.unchecked_flow(&path_ctx, &ok_path, what, ok, leaf.span);
+                }
+                continue;
+            };
+            // The refinements of either side count: a contravariant or invariant position
+            // proves the value's, as `fn(Pos) -> Int` into `fn(Int) -> Int` does.
+            if !has_refinements(ok) && !has_refinements(&value.ty) {
+                continue;
+            }
+            self.nested_flows_at(&value.ty, ok, &ok_path, leaf.span, what);
+            let shown_binder: String = ok_path
+                .chars()
+                .map(|c| if c == ' ' || c == '.' { '_' } else { c })
+                .collect();
+            for refinement in refinements(ok) {
+                let shown = instantiate(&refinement.clause, &shown_binder);
+                // The value is the callee's: the repair is in its type or its contract.
+                let repair = format!(
+                    "give the function called by `{what}` a result type with the refinement `{}`, or an `ensures` clause that implies it",
+                    refinement.name
+                );
+                self.flow_obligation(
+                    &path_ctx,
+                    refinement,
+                    value,
+                    format!("{ok_path} of {what}: {shown}"),
+                    leaf.span,
+                    repair,
+                );
+            }
+            if contains_fn(ok) || contains_fn(&value.ty) {
+                let who = self.who(value);
+                self.fn_flow(&value.ty, ok, &who, at.unwrap_or(leaf.span), &path_ctx);
+            }
+        }
+    }
+
+    /// A value that no rule of tier 1 checks flowing into `target`, which holds a refinement,
+    /// a function type or a type argument (#2811): outside the encoding, so unknown by
+    /// construction (U5002), never proven and never skipped. No query is sent, and its one
+    /// repair is a binder at a type tier 1 checks.
+    fn unchecked_flow(&mut self, ctx: &Ctx, path: &str, what: &str, target: &Type, span: Span) {
+        let at = if path.is_empty() {
+            what.to_owned()
+        } else {
+            format!("{path} of {what}")
+        };
+        let shown = show_type(target);
+        let text = format!("the values of {at} have the type {shown}");
+        let mut place = self.place(ObligationKind::Refinement, None);
+        place.unknown = Some(format!(
+            "tier 1 cannot follow the values of this expression into `{shown}`"
+        ));
+        place.flow = Some(format!(
+            "bind the value with an annotated `const` first, at its own type, and let that binder flow into `{shown}`"
+        ));
+        self.push(
+            ObligationKind::Refinement,
+            text,
+            span,
+            None,
+            Vec::new(),
+            self.shown_hypotheses(&ctx.hyps),
+            vec![F::Bool(false)],
+            ctx,
+            place,
+            vec![ctx.divisions.to_vec()],
+        );
     }
 
     /// The fields of a constructed value of type `owner` that hold function types, at the
@@ -4134,23 +4359,59 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// and result of a function type are [`Walker::fn_flow`]'s. Linear in the size of the
     /// types.
     fn nested_flows(&mut self, source: &Type, target: &Type, span: Span, what: &str) {
+        self.nested_flows_at(source, target, "", span, &format!("`{what}`"));
+    }
+
+    /// [`Walker::nested_flows`] of a value at the position `path` of the flow's type, as the
+    /// `Ok` value of an `attempt` (#2811). `subject` names the value as the goal shows it.
+    fn nested_flows_at(
+        &mut self,
+        source: &Type,
+        target: &Type,
+        path: &str,
+        span: Span,
+        subject: &str,
+    ) {
         let mut found = Vec::new();
-        self.index
-            .flow_kinds
-            .nested_positions(source, target, Variance::Covariant, "", &mut found);
+        self.index.flow_kinds.nested_positions(
+            source,
+            target,
+            Variance::Covariant,
+            path,
+            &mut found,
+        );
         for position in found {
             if position.variance != Variance::Contravariant {
-                self.nested_obligations(&position.from, &position.to, &position.path, span, what);
+                self.nested_obligations(
+                    &position.from,
+                    &position.to,
+                    &position.path,
+                    span,
+                    subject,
+                );
             }
             if position.variance != Variance::Covariant {
-                self.nested_obligations(&position.to, &position.from, &position.path, span, what);
+                self.nested_obligations(
+                    &position.to,
+                    &position.from,
+                    &position.path,
+                    span,
+                    subject,
+                );
             }
         }
     }
 
     /// The obligations of one nested position: each refinement of `to` that `from` does not
     /// carry, as the same formula, holds of a fresh binder that holds those of `from`.
-    fn nested_obligations(&mut self, from: &Type, to: &Type, path: &str, span: Span, what: &str) {
+    fn nested_obligations(
+        &mut self,
+        from: &Type,
+        to: &Type,
+        path: &str,
+        span: Span,
+        subject: &str,
+    ) {
         let missing: Vec<Refinement> = una_core::flow::missing(from, to)
             .into_iter()
             .cloned()
@@ -4177,7 +4438,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                 &closed,
                 goal,
                 &value,
-                format!("{path} of `{what}`: {shown}"),
+                format!("{path} of {subject}: {shown}"),
                 span,
                 repair,
             );
@@ -8902,6 +9163,36 @@ fn written_type(ty: &Type) -> String {
     }
 }
 
+/// The position `own` inside the position `path` of a type, as `nested_positions` names it.
+fn position(path: &str, own: &str) -> String {
+    if path.is_empty() {
+        own.to_owned()
+    } else {
+        format!("{path}.{own}")
+    }
+}
+
+/// Whether a value of a type no rule follows may differ from `ty` at a position a flow compares:
+/// a refinement, a function type, whose parameters are contravariant, or a type argument,
+/// where the value's own refinements may count (#2811). A path with no value into such a type
+/// is refused.
+fn may_differ(ty: &Type) -> bool {
+    match ty {
+        Type::Base {
+            base: Base::Named { args, .. },
+            refinements,
+            ..
+        } => !refinements.is_empty() || !args.is_empty(),
+        Type::Base {
+            base: Base::Tuple(types),
+            refinements,
+            ..
+        } => !refinements.is_empty() || !types.is_empty(),
+        Type::Base { refinements, .. } => !refinements.is_empty(),
+        Type::Fn { .. } => true,
+    }
+}
+
 fn show_type(ty: &Type) -> String {
     match ty {
         Type::Fn { params, result, .. } => {
@@ -9455,6 +9746,107 @@ mod tests {
             }],
             ..Program::default()
         }
+    }
+
+    /// A program whose function `f` returns `result` from a `together for` that no `let`
+    /// binds, so that no binder's type checks its values (#2811).
+    fn unbound_together_program(result: Type, span: Span) -> Program {
+        let int = || base_type(Base::Int);
+        let task = Expr::Atom {
+            atom: Atom::Int("0".to_owned()),
+            span,
+        };
+        let body = Expr::TogetherFor {
+            source: Box::new(LoopSource::Range {
+                low: Atom::Int("1".to_owned()),
+                high: Atom::Int("3".to_owned()),
+                inclusive: true,
+            }),
+            var: Box::new(("i".to_owned(), int())),
+            task: Box::new(task),
+            span,
+        };
+        Program {
+            modules: vec![una_core::Module {
+                path: "m".to_owned(),
+                decls: vec![Decl::Fun(Box::new(Fun {
+                    name: "f".to_owned(),
+                    type_params: Vec::new(),
+                    constraints: Vec::new(),
+                    params: Vec::new(),
+                    result,
+                    uses: Vec::new(),
+                    uses_of: Vec::new(),
+                    locks: Vec::new(),
+                    fails: None,
+                    error: None,
+                    requires: Vec::new(),
+                    ensures: Vec::new(),
+                    body,
+                    span,
+                    public: true,
+                }))],
+                examples: Vec::new(),
+                constants: Vec::new(),
+                ..una_core::Module::default()
+            }],
+            ..Program::default()
+        }
+    }
+
+    #[test]
+    fn a_path_with_no_value_that_no_rule_checks_is_refused_at_a_refined_position() {
+        // #2811: a leaf with no value whose values nothing checked is never skipped. Into a
+        // refined element it gives an obligation outside the encoding, which is never proven;
+        // into a type with no refinement, function type or type argument it gives none.
+        let mut sources = SourceDb::new();
+        let file = sources.add("m.una", b"module m\n");
+        let span = Span::new(file, 0, 6);
+        let list = |element: Type| {
+            base_type(Base::Named {
+                module: una_core::PRELUDE_MODULE.to_owned(),
+                name: "List".to_owned(),
+                args: vec![element],
+            })
+        };
+        let positive = Type::Base {
+            base: Base::Int,
+            refinements: vec![Refinement {
+                name: "Pos".to_owned(),
+                clause: Clause {
+                    term: Term::Binary {
+                        op: BinOp::Gt,
+                        left: Box::new(Term::It),
+                        right: Box::new(Term::Int("0".to_owned())),
+                    },
+                    text: "it > 0".to_owned(),
+                    span: Some(span),
+                },
+            }],
+            label: una_core::Label::public(),
+        };
+        let refined = unbound_together_program(list(positive), span);
+        let obligations = super::obligations(&refined, &sources, SourceLayout::Joined).unwrap();
+        let unchecked: Vec<&Obligation> = obligations
+            .iter()
+            .filter(|o| o.site.unknown.is_some())
+            .collect();
+        assert_eq!(unchecked.len(), 1, "{obligations:?}");
+        assert_eq!(unchecked[0].kind, ObligationKind::Refinement);
+        assert!(
+            unchecked[0]
+                .site
+                .unknown
+                .as_deref()
+                .is_some_and(|reason| reason.starts_with("tier 1 cannot follow")),
+            "{obligations:?}"
+        );
+        let plain = unbound_together_program(base_type(Base::Int), span);
+        let obligations = super::obligations(&plain, &sources, SourceLayout::Joined).unwrap();
+        assert!(
+            obligations.iter().all(|o| o.site.unknown.is_none()),
+            "{obligations:?}"
+        );
     }
 
     /// The symbols a query declares or defines, in order.

@@ -1,0 +1,34 @@
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: a branch of an `if` block that is `attempt g(n)`, into a `const` annotated `Result[List[Pos], Oops]` is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/if_block.una:23:5
+module if_block
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+pub g(n: Int) -> List[Int]
+  fails Oops
+=
+  if n > 100 then fail Bad else [0]
+
+pub g_pos(n: Int) -> List[Pos]
+  fails Oops
+=
+  if n > 100 then fail Bad else [1]
+
+pub bad(c: Bool, n: Int, ys: List[Pos]) -> Int
+=
+  const y: Result[List[Pos], Oops] = if c
+    attempt g(n)
+  else
+    Ok(ys)
+  0
+
+pub good(c: Bool, n: Int, ys: List[Pos]) -> Int
+=
+  const y: Result[List[Pos], Oops] = if c
+    attempt g_pos(n)
+  else
+    Ok(ys)
+  0
