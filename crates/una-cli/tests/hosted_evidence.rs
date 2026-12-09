@@ -211,46 +211,60 @@ fn a_complete_native_artifact_of_the_gated_commit_passes_and_is_kept() {
 /// prints them for the `linux` gate's confirmation, and a value that is not `PATH::TEST` words
 /// fails the evidence.
 #[test]
-fn the_runner_s_timing_channel_warnings_are_named_for_the_quiet_mac_s_confirmation() {
+fn the_runner_s_timing_channel_warnings_need_two_of_three_on_the_runner() {
+    // Owner decision 67 (#2827): a warning of the runner counts only with its x86-64
+    // confirmation, the test passing both of its runs again alone (2 of 3) in the manifest.
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hosted-evidence-timing");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let served = tmp.join("served");
-    let warned = "crates/una-cli/tests/timing_channels.rs::serve_prefix_secret_interpreter crates/una-cli/tests/timing_channels.rs::serve_prefix_secret_native";
-    artifact(
-        &served,
-        "linux",
-        SHA,
-        &[("timing_channel_warn", warned)],
-        "",
-    );
-    let output = evidence(&tmp, "linux", &one_run(), &hosted_jobs(), &served);
-    let out = stdout(&output);
-    assert_eq!(output.status.code(), Some(0), "{out}");
+    let interpreter = "crates/una-cli/tests/timing_channels.rs::serve_prefix_secret_interpreter";
+    let native = "crates/una-cli/tests/timing_channels.rs::serve_prefix_secret_native";
+    let warned = format!("{interpreter} {native}");
+    let both = format!("{interpreter}=failed,passed,passed {native}=failed,passed,passed");
+    let run = |warn: &str, runs: &str| {
+        artifact(
+            &served,
+            "linux",
+            SHA,
+            &[("timing_channel_warn", warn), ("timing_channel_runs", runs)],
+            "",
+        );
+        let output = evidence(&tmp, "linux", &one_run(), &hosted_jobs(), &served);
+        let out = stdout(&output);
+        (output.status.code(), out)
+    };
+    let (code, out) = run(&warned, &both);
+    assert_eq!(code, Some(0), "{out}");
     assert!(
         out.lines().any(|line| line
             == format!(
-                "hosted: timing-channel WARN {warned} (needs the quiet-Mac confirmation, #2827)"
+                "hosted: timing-channel WARN {warned} (failed, then passed 2 runs alone on the runner: 2 of 3 on x86-64, #2827)"
             )),
         "{out}"
     );
     // None named: no such line.
-    artifact(&served, "linux", SHA, &[("timing_channel_warn", "")], "");
-    let output = evidence(&tmp, "linux", &one_run(), &hosted_jobs(), &served);
-    let out = stdout(&output);
-    assert_eq!(output.status.code(), Some(0), "{out}");
+    let (code, out) = run("", "");
+    assert_eq!(code, Some(0), "{out}");
     assert!(!out.contains("hosted: timing-channel WARN"), "{out}");
+    // A warning without its 2 of 3, or with another record of runs: the evidence fails.
+    for runs in [
+        String::new(),
+        format!("{interpreter}=failed,passed,passed"),
+        format!("{interpreter}=failed,passed,passed {native}=failed,passed,failed"),
+        format!("{interpreter}=failed,passed,passed {native}=failed,failed,passed"),
+        format!("{interpreter}=failed,passed,passed {native}x=failed,passed,passed"),
+    ] {
+        let (code, out) = run(&warned, &runs);
+        assert_eq!(code, Some(1), "{runs}: {out}");
+        assert!(
+            out.contains("its timing_channel_runs has no "),
+            "{runs}: {out}"
+        );
+    }
     // A value that is not PATH::TEST: the evidence fails.
-    artifact(
-        &served,
-        "linux",
-        SHA,
-        &[("timing_channel_warn", "serve_prefix_secret_native;rm")],
-        "",
-    );
-    let output = evidence(&tmp, "linux", &one_run(), &hosted_jobs(), &served);
-    let out = stdout(&output);
-    assert_eq!(output.status.code(), Some(1), "{out}");
+    let (code, out) = run("serve_prefix_secret_native;rm", "");
+    assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("timing_channel_warn names"), "{out}");
     let _ = std::fs::remove_dir_all(&tmp);
 }

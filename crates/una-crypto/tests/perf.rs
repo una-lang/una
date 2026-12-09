@@ -86,7 +86,7 @@ fn time_is_linear_in_the_message_size() {
         let t_large = seconds(|| run(name, &mut large));
         let ratio = t_large / t_small;
         // 8x the data: linear is 8; allow 4 to 16.
-        timing::performance_band("perf linear", ratio, 4.0, 16.0, || {
+        timing::performance_band("perf linear", ratio, 8.0, 4.0, 16.0, || {
             format!("{name}: ratio {ratio:.2}")
         });
         let mib_s = 32.0 / t_large;
@@ -147,7 +147,7 @@ fn ed25519_verification_is_fast_and_linear_in_the_message() {
     let t_small = seconds(|| assert!(verify(&pk, &small, &sig_small).is_ok()));
     let t_large = seconds(|| assert!(verify(&pk, &large, &sig_large).is_ok()));
     let ratio = t_large / t_small;
-    timing::performance_band("perf ed25519 linear", ratio, 3.0, 16.0, || {
+    timing::performance_band("perf ed25519 linear", ratio, 8.0, 3.0, 16.0, || {
         format!("ratio {ratio:.2}")
     });
 }
@@ -202,7 +202,7 @@ fn ecdsa_verification_is_fast_and_linear_in_the_message() {
         let t_large =
             seconds(|| assert!(verify_fixed(curve, hash, &pk, &large, &sig_large).is_ok()));
         let ratio = t_large / t_small;
-        timing::performance_band("perf ecdsa linear", ratio, 3.0, 16.0, || {
+        timing::performance_band("perf ecdsa linear", ratio, 8.0, 3.0, 16.0, || {
             format!("{curve:?}: ratio {ratio:.2}")
         });
     }
@@ -269,7 +269,7 @@ fn rsa_verification_is_quadratic_in_the_modulus_and_linear_in_the_message() {
     // effects widen the band: 2.5 to 7 (a cubic algorithm would give 8).
     for (pair, label) in times.windows(2).zip(["2048 to 4096", "4096 to 8192"]) {
         let ratio = pair[1] / pair[0];
-        timing::performance_band("perf rsa modulus", ratio, 2.5, 7.0, || {
+        timing::performance_band("perf rsa modulus", ratio, 2.0, 2.5, 7.0, || {
             format!("{label}: ratio {ratio:.2}")
         });
     }
@@ -288,7 +288,7 @@ fn rsa_verification_is_quadratic_in_the_modulus_and_linear_in_the_message() {
     let t_small = seconds(|| assert!(key.verify_pkcs1(HashAlg::Sha256, &small, &sig).is_err()));
     let t_large = seconds(|| assert!(key.verify_pkcs1(HashAlg::Sha256, &large, &sig).is_err()));
     let ratio = t_large / t_small;
-    timing::performance_band("perf rsa linear", ratio, 3.0, 16.0, || {
+    timing::performance_band("perf rsa linear", ratio, 8.0, 3.0, 16.0, || {
         format!("message ratio {ratio:.2}")
     });
 }

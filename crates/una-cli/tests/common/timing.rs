@@ -23,19 +23,23 @@
 //! past the bound in every run into a pass.
 
 //!
-//! A missed bound is judged by the policy of time-based checks (Owner decision 61, #2827;
-//! `docs/release-gates.md` §2 "Time-based checks"): a scaling bound or a duration budget is a
-//! performance check, which warns until the workspace reaches 1.0.0 and fails only at
-//! [`RED_FACTOR`] times its limit ([`performance`]). A count bound ([`assert_count_growth`])
-//! reads no clock, so no load moves it, and it always fails.
+//! A missed bound is judged by the policy of time-based checks (Owner decisions 61 and 67,
+//! #2827; `docs/release-gates.md` §2 "Time-based checks"): a scaling bound or a duration budget
+//! is a performance check, which warns until the workspace reaches 1.0.0. A duration budget
+//! fails before that only at [`RED_FACTOR`] times its limit ([`performance`]); a growth ratio
+//! fails before that from the midpoint between its bound and the ratio of the next complexity
+//! class at its scale ([`performance_growth`]), so a jump of complexity class is never only a
+//! warning. A count bound ([`assert_count_growth`]) reads no clock, so no load moves it, and it
+//! always fails.
 
 // Each test file uses its own subset of these helpers.
 #![allow(dead_code)]
 
 use std::io::Write as _;
 
-/// The factor of its limit at which a performance check fails before 1.0.0 (Owner decision 61,
-/// #2827): over its limit and under this many times it, it only warns.
+/// The factor of its limit at which a duration budget or a throughput floor fails before 1.0.0
+/// (Owner decisions 61 and 67, #2827): over its limit and under this many times it, it only
+/// warns. A growth ratio has its own threshold ([`growth_red_at`]).
 pub const RED_FACTOR: f64 = 3.0;
 
 /// The workspace version these tests were built with: every crate takes it from
@@ -109,8 +113,85 @@ pub fn performance_floor(what: &str, measured: f64, floor: f64, message: impl Fn
     performance(what, inverse, 1.0, message);
 }
 
-/// A performance check of a band (a ratio that a linear cost keeps between `low` and `high`):
-/// above `high` it is judged as [`performance`] judges it. Below `low`, which no slow path gives
+/// The growth ratio at and above which a growth check fails before 1.0.0 (Owner decision 67,
+/// #2827): the midpoint between `bound` and the ratio that the next complexity class gives at
+/// `scale` times the size. The bound states the class a check allows: a cost of degree `d` grows
+/// `scale^d` times, so the largest degree within `bound` is the largest `d` with `scale^d` at most
+/// `bound`, and the next class, one degree up, grows `scale^(d + 1)` times, more than `bound`. A
+/// cost that jumps a class past the bound therefore always measures at least that ratio, above the
+/// midpoint: at 4 times the size with a bound of 8, linear is 4 and quadratic 16, red from 12; at
+/// 8 times with a bound of 24, quadratic is 64, red from 44. A scale that is not a finite number above 1, or a
+/// bound that is not a positive finite number, leaves no warning band: red at `bound`.
+pub fn growth_red_at(scale: f64, bound: f64) -> f64 {
+    if !scale.is_finite() || scale <= 1.0 || !bound.is_finite() || bound <= 0.0 {
+        return bound;
+    }
+    // The first power of the scale past the bound, by multiplication (no C library routine,
+    // clippy.toml): a bound that is a power of the scale (16 at 4 times) allows that degree, and
+    // the small tolerance keeps rounding from taking that power for the next one.
+    let mut next = 1.0;
+    for _ in 0..4096 {
+        if next > bound * (1.0 + 1e-9) {
+            break;
+        }
+        next *= scale;
+    }
+    if next.is_finite() && next > bound * (1.0 + 1e-9) {
+        (bound + next) / 2.0
+    } else {
+        bound
+    }
+}
+
+/// The judgement of a growth ratio `growth` at `scale` times the size against `bound`, at
+/// `version`: within strictly below the bound; a warning before 1.0.0 under
+/// [`growth_red_at`]; red otherwise, and for a value that is not a finite number.
+pub fn judge_growth(growth: f64, scale: f64, bound: f64, version: &str) -> Judgement {
+    if !growth.is_finite() || !bound.is_finite() || bound <= 0.0 {
+        return Judgement::Red;
+    }
+    if growth < bound {
+        Judgement::Within
+    } else if performance_warns(version) && growth < growth_red_at(scale, bound) {
+        Judgement::Warn
+    } else {
+        Judgement::Red
+    }
+}
+
+/// A growth check (Owner decision 67, #2827): `growth`, the ratio of the times of two sizes
+/// `scale` times apart, against `bound`, judged by [`judge_growth`]. A warning is written as
+/// [`performance`] writes it; a failure panics with `message`.
+// A missed limit is how a test fails, as the `assert!` it replaces failed.
+#[allow(clippy::panic)]
+#[track_caller]
+pub fn performance_growth(
+    what: &str,
+    growth: f64,
+    scale: f64,
+    bound: f64,
+    message: impl FnOnce() -> String,
+) {
+    match judge_growth(growth, scale, bound, VERSION) {
+        Judgement::Within => {}
+        Judgement::Warn => warn(
+            what,
+            &message(),
+            "over its bound, under the midpoint to the next complexity class",
+        ),
+        Judgement::Red => panic!(
+            "{} (a growth check: red before 1.0.0 from {:.1}x, the midpoint between its bound and \
+             the next complexity class at {scale}x the size, and at its bound from 1.0.0; version \
+             {VERSION}, Owner decision 67)",
+            message(),
+            growth_red_at(scale, bound)
+        ),
+    }
+}
+
+/// A performance check of a band (a growth ratio, at `scale` times the size, that its cost keeps
+/// between `low` and `high`): above `high` it is judged as [`performance_growth`] judges it, so
+/// a jump of complexity class fails. Below `low`, which no slow path gives
 /// (a fixed cost or noise in the smaller run does), it is the mirror: before 1.0.0 it warns down
 /// to a third of `low` and fails below that, and from 1.0.0 it fails below `low`. A value at or
 /// below 0, or not a finite number, fails: work was skipped, or the measure is broken.
@@ -120,6 +201,7 @@ pub fn performance_floor(what: &str, measured: f64, floor: f64, message: impl Fn
 pub fn performance_band(
     what: &str,
     measured: f64,
+    scale: f64,
     low: f64,
     high: f64,
     message: impl FnOnce() -> String,
@@ -139,7 +221,7 @@ pub fn performance_band(
             message()
         );
     }
-    performance(what, measured, high, message);
+    performance_growth(what, measured, scale, high, message);
 }
 
 /// The warning of a performance check over its limit: one line on standard error, unbuffered
@@ -218,11 +300,11 @@ pub fn assert_growth(
         }
         rounds += 1;
     }
-    // Each growth is a performance check (Owner decision 61, #2827): over its bound it warns
-    // before 1.0.0, and fails at RED_FACTOR times the bound.
+    // Each growth is a growth check (Owner decisions 61 and 67, #2827): over its bound it warns
+    // before 1.0.0, and fails from the midpoint to the next complexity class at this step's scale.
     for (step, growth) in growths(&times, fixed, floor).into_iter().enumerate() {
         let ratio = sizes[step + 1] as f64 / sizes[step] as f64;
-        performance(what, growth, bound, || {
+        performance_growth(what, growth, ratio, bound, || {
             format!(
                 "{what}: {ratio}x the size took {growth:.1}x as long, past the fixed cost of \
                  {fixed:.4}s, against a bound of {bound}x (sizes {sizes:?}, best of {rounds} \

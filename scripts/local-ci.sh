@@ -410,10 +410,12 @@ else
     # scripts/hosted-x86-64.sh sets, and scripts/release-gates.sh clears; honoured only with
     # GITHUB_ACTIONS=true and RUNNER_ENVIRONMENT=github-hosted, passed into the container above),
     # a failure of these two steps made only of oracle verdicts (`timing-channel verdict:`) of
-    # tests that scripts/time-checks.tsv classes timing-channel is a warning that needs the quiet
-    # Mac's confirmation (Owner decision 61, #2827; scripts/time-policy.py noisy-run): the step
-    # passes, and its log names each test on a `time-policy: WARN` line. Anywhere else the command
-    # runs as is. The tests themselves, and what they prove, do not change.
+    # tests that scripts/time-checks.tsv classes timing-channel runs each such test twice more
+    # alone, and is a warning only when each passes both, 2 of 3 on x86-64 (Owner decisions 61
+    # and 67, #2827; scripts/time-policy.py noisy-run): the step passes, and its log names each
+    # test on a `time-policy: WARN` line and its three outcomes on a `time-policy: RUNS` line.
+    # Anywhere else the command runs as is. The tests themselves, and what they prove, do not
+    # change.
     step timing-oracles "Timing channels (security oracles)" \
         scripts/time-policy.py noisy-run --file crates/una-cli/tests/timing_channels.rs -- \
         cargo test --release --locked -p una-cli --test timing_channels -- --ignored --test-threads=1 --nocapture

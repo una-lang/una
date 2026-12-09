@@ -140,13 +140,14 @@ jobs:
           LEG: ${{ matrix.leg }}
         run: scripts/hosted-x86-64.sh "$LEG" "$RUNNER_TEMP/evidence"
       - name: Show the timing-channel warnings
-        # Owner decision 61 (#2827): on this noisy runner a timing-channel oracle's verdict is a
-        # warning that only the quiet Mac confirms or clears, and the leg passes. Each one becomes
-        # an annotation of the check, so that a green check is never read as "the oracles passed".
+        # Owner decisions 61 and 67 (#2827): on this noisy runner a timing-channel oracle's verdict
+        # that passes both of its runs again alone (2 of 3) is a warning, and the leg passes. Each
+        # becomes an annotation of the check, so that a green check is never read as "the oracles
+        # passed".
         # The names come from scripts/time-policy.py, a path and a test name of fixed characters.
         if: always() && matrix.leg == 'linux'
         run: |
-          sed -n 's/^time-policy: WARN timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*\) (noisy runner, needs the quiet-Mac confirmation, #2827)$/::warning title=timing-channel warning (not a pass)::\1 failed its oracle on this noisy runner; only the quiet Mac confirms or clears it (Owner decision 61, #2827)/p' \
+          sed -n 's/^time-policy: WARN timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*\) (noisy runner: failed, then passed 2 runs alone, 2 of 3 on x86-64, #2827)$/::warning title=timing-channel warning (not a pass)::\1 failed its oracle on this noisy runner, then passed 2 runs alone (2 of 3; Owner decision 67, #2827)/p' \
             "$RUNNER_TEMP/evidence/linux.log" || true
       - name: Keep the evidence
         if: always()

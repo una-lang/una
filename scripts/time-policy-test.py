@@ -2,7 +2,8 @@
 """The self-test of scripts/time-policy.py (Owner decision 61, #2827), on fixture repositories
 and on outputs that libtest printed: the audit fails closed on an unclassified time-based check;
 the noisy runner's downgrade applies only on a GitHub-hosted runner, only to tests classed
-timing-channel, and only when each failure is an oracle's verdict; the quiet Mac's log confirms,
+timing-channel, only when each failure is an oracle's verdict, and only when each such test
+passes both of its runs again alone (2 of 3); the quiet Mac's log confirms,
 clears or misses a warned test, scoped to its own test binary; and the phase follows the workspace
 version. Prints `time-policy-test: PASS`.
 
@@ -19,6 +20,9 @@ unless the name says captured), each test failing when its variable was set:
                                  functional failure of the test itself
   hosted-captured                as hosted-verdict, without --nocapture
   hosted-build-error             oracles.rs did not compile
+  rerun-{secret,printing}-{pass,fail}
+                                 one test alone (`--exact NAME`), passing or failing: the runs
+                                 again alone of Owner decision 67
   mac-*                          `--no-fail-fast --test oracles --test other`: everything passed
                                  (pass), oracles' secret_oracle failed (secret), other's
                                  secret_oracle failed (other), secret_oracle filtered out of both
@@ -106,30 +110,59 @@ def fixture(tmp, table=TABLE, files=None, version="0.5.5"):
     return root
 
 
-def fake(tmp, output, status):
-    """A stand-in cargo that prints `output` and exits with `status`."""
+RERUN_FIXTURES = {"secret_oracle": "secret", "printing_oracle": "printing"}
+
+
+def fake(tmp, output, status, reruns=None):
+    """A stand-in cargo that prints `output` and exits with `status`; a run with `--exact NAME`
+    (a test run again alone) prints, in turn, the real output of NAME alone passing or failing as
+    `reruns[NAME]` lists (`pass` or `fail`, or another test's `printing-pass`; every run passing
+    when NAME is not there)."""
     path = os.path.join(tmp, "fake-cargo.sh")
     with open(os.path.join(tmp, "out.txt"), "w", encoding="utf-8") as f:
         f.write(output)
+    for name, short in RERUN_FIXTURES.items():
+        for n, outcome in enumerate((reruns or {}).get(name, ["pass", "pass"]), 1):
+            with open(os.path.join(tmp, f"rerun.{name}.{n}"), "w", encoding="utf-8") as f:
+                f.write(fixture_text(f"rerun-{outcome if '-' in outcome else short + '-' + outcome}.log"))
+            with open(os.path.join(tmp, f"rerun.{name}.{n}.status"), "w", encoding="utf-8") as f:
+                f.write("0" if outcome.endswith("pass") else "101")
     with open(path, "w", encoding="utf-8") as f:
-        f.write(f"#!/bin/sh\ncat '{tmp}/out.txt'\nexit {status}\n")
+        f.write(f"""#!/bin/sh
+for a; do last=$a; done
+case " $* " in
+*" --exact "*)
+    n=$(cat '{tmp}'/count."$last" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > '{tmp}'/count."$last"
+    f='{tmp}'/rerun."$last"."$n"
+    [ -f "$f" ] || {{ echo "no run $n of $last"; exit 101; }}
+    cat "$f"; exit "$(cat "$f.status")" ;;
+esac
+cat '{tmp}/out.txt'
+exit {status}
+""")
     os.chmod(path, 0o755)
     return path
 
 
-def noisy_case(name, output, warned, path=ORACLES, env=HOSTED, noisy=True, status=101):
-    """Runs noisy-run over `output`; `warned` is the tests it must warn of, or None when the
-    failure must stay one."""
+def noisy_case(name, output, warned, path=ORACLES, env=HOSTED, noisy=True, status=101, reruns=None,
+               runs=None, arguments=("test", "--", "--ignored")):
+    """Runs noisy-run over `output`, the tests that failed run again as `reruns` says; `warned`
+    is the tests it must warn of, or None when the failure must stay one; `runs` the `RUNS`
+    lines' outcomes it must print, by test."""
     with tempfile.TemporaryDirectory() as tmp:
         root = fixture(tmp)
-        command = fake(tmp, output, status)
-        out = run(root, ["noisy-run", "--file", path, "--", command], env=env, noisy=noisy)
+        command = fake(tmp, output, status, reruns)
+        out = run(root, ["noisy-run", "--file", path, "--", command, *arguments], env=env, noisy=noisy)
         check(name, output in out.stdout, "the command's output is not passed through")
+        got = [line for line in out.stdout.splitlines() if line.startswith("time-policy: RUNS")]
+        want_runs = [f"time-policy: RUNS timing-channel {path}::{test}={outcomes} (#2827)"
+                     for test, outcomes in (runs or {}).items()]
+        check(name, got == want_runs, f"{got} != {want_runs}")
         if warned is not None:
             check(name, out.returncode == 0, f"exit {out.returncode}: {out.stdout[-600:]}{out.stderr}")
             lines = [line for line in out.stdout.splitlines() if line.startswith("time-policy: WARN")]
-            want = [f"time-policy: WARN timing-channel {path}::{test} (noisy runner, needs the "
-                    f"quiet-Mac confirmation, #2827)" for test in warned]
+            want = [f"time-policy: WARN timing-channel {path}::{test} (noisy runner: failed, then passed 2 runs "
+                    f"alone, 2 of 3 on x86-64, #2827)" for test in warned]
             check(name, lines == want, f"{lines} != {want}")
         else:
             check(name, out.returncode == status, f"exit {out.returncode}: {out.stdout[-600:]}{out.stderr}")
@@ -214,10 +247,28 @@ def classes_cases():
 def noisy_cases():
     verdict = fixture_text("hosted-verdict.log")
     # An oracle's verdict, under --nocapture and captured: a warning on a hosted runner.
-    noisy_case("one verdict warns", verdict, ["secret_oracle"])
+    two = "failed,passed,passed"
+    # An oracle's verdict, under --nocapture and captured, that passes both runs alone after it:
+    # 2 of 3 on the runner, a warning (Owner decision 67).
+    noisy_case("one verdict warns", verdict, ["secret_oracle"], runs={"secret_oracle": two})
     noisy_case("a printing test's verdict warns", fixture_text("hosted-two-verdicts.log"),
-               ["printing_oracle", "secret_oracle"])
-    noisy_case("a captured verdict warns", fixture_text("hosted-captured.log"), ["secret_oracle"])
+               ["printing_oracle", "secret_oracle"], runs={"printing_oracle": two, "secret_oracle": two})
+    noisy_case("a captured verdict warns", fixture_text("hosted-captured.log"), ["secret_oracle"],
+               runs={"secret_oracle": two})
+    # A verdict that fails again in either run alone: 1 of 3 at best, it stays a failure, and the
+    # three outcomes are still printed.
+    noisy_case("a second failure alone blocks", verdict, None, reruns={"secret_oracle": ["fail", "pass"]},
+               runs={"secret_oracle": "failed,failed,passed"})
+    noisy_case("a third failure alone blocks", verdict, None, reruns={"secret_oracle": ["pass", "fail"]},
+               runs={"secret_oracle": "failed,passed,failed"})
+    noisy_case("one of two tests failing again blocks", fixture_text("hosted-two-verdicts.log"), None,
+               reruns={"printing_oracle": ["pass", "fail"]},
+               runs={"printing_oracle": "failed,passed,failed", "secret_oracle": two})
+    # A run alone that exits 0 but ran another test is no pass.
+    noisy_case("a run alone of another test blocks", verdict, None,
+               reruns={"secret_oracle": ["printing-pass", "pass"]}, runs={"secret_oracle": "failed,failed,passed"})
+    # A command that takes no test arguments cannot run a test alone: blocking.
+    noisy_case("no test arguments blocks", verdict, None, arguments=())
     # A pass passes, with no warning.
     noisy_case("a pass passes", fixture_text("hosted-pass.log"), [], status=0)
     # Not a hosted runner, or not marked: the command's own status, and a line when the mark is ignored.
@@ -284,6 +335,11 @@ def confirm_cases():
             f.write("test secret_oracle ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured\n")
         code, lines = confirm(root, made_up, [both[0]])
         check("a made-up shape is missing", lines == [f"missing {both[0]}"], f"{lines}")
+        # The failed tests of a log, from its `failures:` lists, whatever --nocapture printed.
+        out = run(root, ["failed", "--log", log("hosted-two-verdicts.log")])
+        check("failed names", out.stdout.split() == ["printing_oracle", "secret_oracle"], out.stdout)
+        out = run(root, ["failed", "--log", log("mac-other.log")])
+        check("failed names of two binaries", out.stdout.split() == ["secret_oracle"], out.stdout)
         # A name that is not PATH::TEST of a test file: a usage error.
         out = run(root, ["confirm", "--log", log("mac-pass.log"), "secret_oracle"])
         check("a bare name is refused", out.returncode == 2, out.stdout + out.stderr)

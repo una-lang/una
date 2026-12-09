@@ -3718,7 +3718,7 @@ fn gate_fixture(dir: &Path, list: &str) -> (PathBuf, String, PathBuf) {
         // the timing-channel tests of `STUB_TIMING_WARN` as warnings when that is set (#2827).
         (
             "scripts/hosted-evidence.sh",
-            "#!/bin/sh\nif [ \"$*\" = --native-engine ]; then [ -z \"${STUB_HOSTED:-}\" ]; exit; fi\necho \"hosted-evidence.sh $1 $2\" >> \"$STUB_LOG\"\nmkdir -p \"$3/$2\" && echo \"leg=$2\" > \"$3/$2/$2.manifest\"\necho \"| the runner's log of $2\"\n[ -z \"${STUB_TIMING_WARN:-}\" ] || [ \"$2\" != linux ] || echo \"hosted: timing-channel WARN $STUB_TIMING_WARN (needs the quiet-Mac confirmation, #2827)\"\na=target/local-release/v9.9.9/una-9.9.9-x86_64-unknown-linux-gnu.tar.gz\n[ \"$2\" != archive ] || [ ! -f \"$a\" ] || echo \"hosted: archive ${a##*/} sha256 $(shasum -a 256 \"$a\" | cut -d ' ' -f 1)\"\n[ -z \"${STUB_LIMITS_FAIL:-}\" ]\n".to_owned(),
+            "#!/bin/sh\nif [ \"$*\" = --native-engine ]; then [ -z \"${STUB_HOSTED:-}\" ]; exit; fi\necho \"hosted-evidence.sh $1 $2\" >> \"$STUB_LOG\"\nmkdir -p \"$3/$2\" && echo \"leg=$2\" > \"$3/$2/$2.manifest\"\necho \"| the runner's log of $2\"\n[ -z \"${STUB_TIMING_WARN:-}\" ] || [ \"$2\" != linux ] || echo \"hosted: timing-channel WARN $STUB_TIMING_WARN (failed, then passed 2 runs alone on the runner: 2 of 3 on x86-64, #2827)\"\na=target/local-release/v9.9.9/una-9.9.9-x86_64-unknown-linux-gnu.tar.gz\n[ \"$2\" != archive ] || [ ! -f \"$a\" ] || echo \"hosted: archive ${a##*/} sha256 $(shasum -a 256 \"$a\" | cut -d ' ' -f 1)\"\n[ -z \"${STUB_LIMITS_FAIL:-}\" ]\n".to_owned(),
         ),
         (
             "scripts/local-ci.sh",
@@ -4288,11 +4288,6 @@ fn every_time_based_check_has_a_class_and_the_policy_passes_its_self_test() {
     }
 }
 
-/// The confirmation of the hosted runner's timing-channel warnings by the quiet Mac (Owner
-/// decision 61, #2827): when the linux leg's evidence names such tests, the `linux` gate passes
-/// only when the `timing-channels` gate of the same run passed, fails when it failed (confirmed),
-/// and could not run (no row, INCOMPLETE, never a PASS and never a red the Mac did not confirm)
-/// when the run has no result of it. Evidence with no warning passes as before.
 /// The oracles' binary's part of the timing-channels gate's log as libtest prints it under
 /// `--nocapture` (lines of the gate's real log of 2026-12-08, and the shape of a failure from a
 /// real run): `serve_prefix_early_peers_native` ends `other` and `serve_prefix_secret_native`
@@ -4338,6 +4333,11 @@ fn nocapture_log(secret: &str, other: &str) -> String {
     log
 }
 
+/// The hosted runner's timing-channel warnings (Owner decisions 61 and 67, #2827): the linux
+/// leg's evidence names only tests that passed both runs again alone on the runner (2 of 3), and
+/// the `linux` gate passes with the warning unless the `timing-channels` gate of the same run
+/// failed one of them on the quiet Mac (confirmed, red). The Mac never clears a warning on its
+/// own: without its result the runner's 2 of 3 decides. Evidence with no warning passes as before.
 #[test]
 fn a_timing_channel_warning_of_the_hosted_runner_is_red_only_when_the_quiet_mac_confirms_it() {
     if head().is_none() {
@@ -4397,7 +4397,10 @@ fn a_timing_channel_warning_of_the_hosted_runner_is_red_only_when_the_quiet_mac_
             ],
         )
     };
-    // The quiet Mac passed every oracle: a warning, not red.
+    let warning = format!(
+        "release gates: WARN, not red: the hosted runner failed the timing-channel tests {warned}, and passed each in both of its runs again alone on the same runner, 2 of 3 on x86-64; the quiet Mac's timing-channels gate of this run does not confirm them (Owner decision 67, #2827)"
+    );
+    // The runner's 2 of 3 and a quiet Mac that passed every oracle: a warning, not red.
     let output = run(&["timing-channels", "linux"], warned, ("ok", "ok"), "0");
     assert_eq!(
         result_of(&out, "timing-channels"),
@@ -4407,10 +4410,7 @@ fn a_timing_channel_warning_of_the_hosted_runner_is_red_only_when_the_quiet_mac_
     );
     assert_eq!(result_of(&out, "linux"), "PASS", "{}", text(&output));
     let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
-    assert!(
-        gate_log.contains(&format!("release gates: WARN, not red: the hosted runner failed the timing-channel tests {warned}; the quiet Mac's timing-channels gate of this run passed every one of them")),
-        "{gate_log}"
-    );
+    assert!(gate_log.contains(&warning), "{gate_log}");
     // The quiet Mac failed the same test: confirmed, red.
     let output = run(
         &["timing-channels", "linux"],
@@ -4430,8 +4430,8 @@ fn a_timing_channel_warning_of_the_hosted_runner_is_red_only_when_the_quiet_mac_
         gate_log.contains("confirmed, a security finding"),
         "{gate_log}"
     );
-    // The quiet Mac failed another test only: its own gate is red, and the runner's warning is
-    // not confirmed by it.
+    // The quiet Mac failed another test only: its own gate is red, and the runner's warning stands
+    // on the runner's 2 of 3.
     let output = run(
         &["timing-channels", "linux"],
         warned,
@@ -4445,27 +4445,26 @@ fn a_timing_channel_warning_of_the_hosted_runner_is_red_only_when_the_quiet_mac_
         text(&output)
     );
     assert_eq!(result_of(&out, "linux"), "PASS", "{}", text(&output));
-    // The quiet Mac's gate did not reach the warned test (a build error): could not run.
+    // The quiet Mac's gate did not reach the warned test (a build error), or this run has no
+    // result of it: the Mac neither confirms nor clears, and the runner's 2 of 3 decides (Owner
+    // decision 67); the Mac's own gate is red when it failed.
     let output = run(
         &["timing-channels", "linux"],
         warned,
         ("not run", "ok"),
         "101",
     );
-    assert!(
-        text(&output).contains("== linux: COULD NOT RUN (timing-channel warnings"),
+    assert_eq!(
+        result_of(&out, "timing-channels"),
+        "FAIL",
         "{}",
         text(&output)
     );
-    // No result of the timing-channels gate in this run: could not run, never PASS.
+    assert_eq!(result_of(&out, "linux"), "PASS", "{}", text(&output));
     let output = run(&["linux"], warned, ("ok", "ok"), "0");
-    let both = text(&output);
-    assert_eq!(output.status.code(), Some(3), "{both}");
-    assert!(
-        both.contains("== linux: COULD NOT RUN (timing-channel warnings of the hosted runner need the quiet Mac's timing-channels gate of this run, #2827)"),
-        "{both}"
-    );
-    assert!(!rows(&out).iter().any(|row| row[0] == "linux"), "{both}");
+    assert_eq!(result_of(&out, "linux"), "PASS", "{}", text(&output));
+    let gate_log = std::fs::read_to_string(out.join("logs/linux.log")).unwrap();
+    assert!(gate_log.contains(&warning), "{gate_log}");
     // No warning: the evidence alone decides, as before, with or without the Mac's gate.
     let output = run(&["linux"], "", ("ok", "ok"), "101");
     assert_eq!(result_of(&out, "linux"), "PASS", "{}", text(&output));

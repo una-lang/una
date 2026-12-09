@@ -26,7 +26,9 @@
 # the verdict of scripts/emulation.sh, the Docker engine's architecture, the run's URL and
 # attempt, log_sha256, and per leg library_sha256, archive and archive_sha256, or (linux)
 # timing_channel_warn, the timing-channel tests that failed on the runner as a warning (#2827),
-# space-separated, empty when none did.
+# space-separated, empty when none did, and timing_channel_runs, each such test's three outcomes
+# on the runner, `PATH::TEST=failed,R2,R3` (R2 and R3 its runs again alone, passed or failed;
+# Owner decision 67): a warning is only a test that passed both.
 # scripts/hosted-evidence.sh reads it on the gate machine.
 #
 # Before any leg, and again after it, the checkout is refused when an entry of it or a
@@ -206,7 +208,9 @@ target_volume() {
 # container image and volumes, for the log only: it tells a test that fails on this machine from
 # one that failed beside the others. The leg stays FAIL whatever these runs give.
 rerun_alone() {
-    failing=$(sed -n 's/^test \([^ ]*\) \.\.\. FAILED$/\1/p' "$log" | LC_ALL=C sort -u | head -n 12)
+    # The names from the `failures:` lists (scripts/time-policy.py failed): under --nocapture a
+    # test's FAILED comes on a later line than its name (review 1 of #2827).
+    failing=$(python3 -I -B scripts/time-policy.py failed --log "$log" | LC_ALL=C sort -u | head -n 12)
     suites=$(sed -n 's/^error: test failed, to rerun pass `\(.*\)`$/\1/p' "$log" | LC_ALL=C sort -u | head -n 4)
     [ -n "$failing" ] && [ -n "$suites" ] || return 0
     echo "== diagnostic only: the failed tests once more, alone (the leg stays FAIL)"
@@ -295,10 +299,19 @@ else
     # What the leg made, read here: the step ran in the pipeline's subshell.
     # The timing-channel tests that failed on this noisy runner (#2827), each `PATH::TEST`, from
     # the exact lines of scripts/time-policy.py, for the gate machine's confirmation.
-    if [ "$result" = PASS ] && [ "$leg" = linux ]; then
-        warned=$(sed -n 's/^time-policy: WARN timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*\) (noisy runner, needs the quiet-Mac confirmation, #2827)$/\1/p' "$log" \
+    # Each such test ran twice more alone on this runner (Owner decision 67): its three outcomes,
+    # `PATH::TEST=failed,R2,R3`, are recorded whatever the leg's result; a warning is only one
+    # that passed both, 2 of 3.
+    if [ "$leg" = linux ]; then
+        runs=$(sed -n 's/^time-policy: RUNS timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*=failed,[a-z]*,[a-z]*\) (#2827)$/\1/p' "$log" \
             | LC_ALL=C sort -u | tr '\n' ' ')
-        extra="timing_channel_warn=${warned% }"
+        warned=""
+        if [ "$result" = PASS ]; then
+            warned=$(sed -n 's/^time-policy: WARN timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*\) (noisy runner: failed, then passed 2 runs alone, 2 of 3 on x86-64, #2827)$/\1/p' "$log" \
+                | LC_ALL=C sort -u | tr '\n' ' ')
+        fi
+        extra="timing_channel_warn=${warned% }
+timing_channel_runs=${runs% }"
     fi
     if [ "$result" = PASS ] && [ "$leg" = z3-library ]; then
         library=$(sed -n 's/^library: x86_64-unknown-linux-gnu \([0-9a-f]\{64\}\)$/\1/p' "$log" | head -n 1)

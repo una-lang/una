@@ -10,10 +10,12 @@ Every check whose verdict reads a clock has one class in scripts/time-checks.tsv
                   scripts/security-hunt/hunt/gate.py); from 1.0.0 it fails at its limit.
   timing-channel  a statistical oracle of whether time depends on a secret: security. It always
                   fails on the quiet Mac. On a GitHub-hosted runner a failure of one of its tests
-                  that is only an oracle's verdict is a warning that needs the quiet Mac's
-                  confirmation: the `linux` gate of scripts/release-gates.sh passes only when the
-                  `timing-channels` gate of the same run passed that test, fails when it failed it
-                  (a confirmed failure is a security card), and could not run otherwise.
+                  that is only an oracle's verdict needs an x86-64 confirmation (Owner decision
+                  67): the test runs twice more alone on the same runner, and the failure is a
+                  warning only when it passes both, 2 of 3. The `linux` gate of
+                  scripts/release-gates.sh then passes with the warning, unless the `timing-channels`
+                  gate of the same run failed that test on the quiet Mac (confirmed, red, a
+                  security card); the Mac never clears a failure on its own.
   hard-timeout    a guard against a hang or a runaway (a watchdog, a deadline that only a hang
                   reaches, a job's time limit): it always fails.
 
@@ -48,19 +50,26 @@ product code with unit tests in it: its rows name a test, never `*`.
                        part of the output (from its start line, and its `---- NAME stdout ----`
                        block when the output was captured) has a message that begins
                        `timing-channel verdict:`, the prefix of the oracles' statistical verdicts
-                       and of nothing else. Then it prints one line `time-policy: WARN
-                       timing-channel PATH::NAME (noisy runner, needs the quiet-Mac confirmation,
-                       #2827)` a test and exits 0; otherwise it exits with COMMAND's status (at
-                       least 1). Without the mark it is COMMAND, exactly.
+                       and of nothing else. Then each failing test runs twice more alone
+                       (COMMAND, which must take test arguments after its `--`, with `--exact
+                       NAME`), and a line `time-policy: RUNS timing-channel PATH::NAME=failed,R2,R3`
+                       gives its three outcomes (`passed` only for an exit 0 whose one binary ran
+                       that test alone, finished whole and failed nothing). When every one is
+                       `failed,passed,passed` it prints one line `time-policy: WARN timing-channel
+                       PATH::NAME (noisy runner: failed, then passed 2 runs alone, 2 of 3 on
+                       x86-64, #2827)` a test and exits 0; otherwise it exits with COMMAND's first
+                       status (at least 1). Without the mark it is COMMAND, exactly.
   confirm --log LOG PATH::TEST...
                        Reads LOG, the log of the quiet Mac's `timing-channels` gate, and prints
                        one line a test: `confirmed PATH::TEST` when TEST is in the `failures:` list
-                       of PATH's binary; `cleared PATH::TEST` when LOG holds PATH's binary exactly
+                       of PATH's binary; `cleared PATH::TEST` (the Mac passed it: it does not
+                       confirm the failure, and never clears it alone, decision 67) when LOG holds PATH's binary exactly
                        once, the binary's output is whole (as for noisy-run: one `test result:`
                        line, its `failures:` list and start lines agreeing with its counts), TEST
                        started in it, and TEST is not in its `failures:` list; otherwise
                        `missing PATH::TEST` (no log, no such binary, a binary that did not finish,
                        a test it did not reach).
+  failed --log LOG      Prints the name of each test in the `failures:` lists of LOG, once.
   phase                Prints `warn` (performance checks warn: the workspace version is below
                        1.0.0) or `block`, from [workspace.package] of Cargo.toml.
 
@@ -446,13 +455,7 @@ def cmd_noisy_run(base, path, command):
         noisy = False
     if not noisy:
         os.execvp(command[0], command)
-    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    lines = []
-    for raw in proc.stdout:
-        sys.stdout.buffer.write(raw)
-        sys.stdout.flush()
-        lines.append(raw.decode("utf-8", "replace").rstrip("\n"))
-    status = proc.wait()
+    status, lines = run_through(command)
     if status == 0:
         return 0
     rows, errors = read_table(base)
@@ -466,8 +469,67 @@ def cmd_noisy_run(base, path, command):
         print(f"time-policy: the failure of {path} is not only timing-channel verdicts on a noisy runner: "
               "it stays a failure")
         return status if status > 0 else 1
+    # Owner decision 67 (#2827): the verdict needs an x86-64 confirmation. Each failed test runs
+    # twice more, alone, on this runner; it is a warning only when it passes both (2 of 3), and
+    # each of its three outcomes is printed for the leg's manifest.
+    if "--" not in command:
+        print(f"time-policy: the command of {path} takes no test arguments, so its tests cannot run again alone: "
+              "the failure stays a failure")
+        return status if status > 0 else 1
+    cleared = True
     for name in names:
-        print(f"time-policy: WARN timing-channel {path}::{name} (noisy runner, needs the quiet-Mac confirmation, #2827)")
+        outcomes = ["failed"]
+        for attempt in (2, 3):
+            print(f"time-policy: run {attempt} of 3 of {path}::{name}, alone (#2827)", flush=True)
+            again, output = run_through(command + ["--exact", name])
+            outcomes.append("passed" if passed_alone(again, "\n".join(output), path, name) else "failed")
+        print(f"time-policy: RUNS timing-channel {path}::{name}={','.join(outcomes)} (#2827)")
+        cleared = cleared and outcomes == ["failed", "passed", "passed"]
+    if not cleared:
+        print(f"time-policy: a timing-channel test of {path} failed again when it ran alone on this runner: "
+              "the failure stays a failure (Owner decision 67, #2827)")
+        return status if status > 0 else 1
+    for name in names:
+        print(f"time-policy: WARN timing-channel {path}::{name} (noisy runner: failed, then passed 2 runs alone, "
+              "2 of 3 on x86-64, #2827)")
+    return 0
+
+
+def run_through(command):
+    """Runs `command`, its output passed through; gives its status and its lines."""
+    proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    lines = []
+    for raw in proc.stdout:
+        sys.stdout.buffer.write(raw)
+        sys.stdout.flush()
+        lines.append(raw.decode("utf-8", "replace").rstrip("\n"))
+    return proc.wait(), lines
+
+
+def passed_alone(status, output, path, name):
+    """Whether a run of `name` alone passed: exit 0, no signal, one binary (the file's) that
+    finished whole, ran that test alone, and has no failure."""
+    if status != 0 or any(SIGNAL.search(line) for line in output.splitlines()):
+        return False
+    found = binaries(output)
+    return (len(found) == 1 and runs(found[0].source, path) and found[0].whole()
+            and found[0].started == [name] and not found[0].failures)
+
+
+def cmd_failed(log):
+    """The names of the tests that failed in a cargo log, each once, as each binary's `failures:`
+    list gives them (whatever --nocapture did to the result lines)."""
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            found = binaries(f.read())
+    except OSError:
+        found = []
+    seen = []
+    for binary in found:
+        for name in binary.failures:
+            if name not in seen:
+                seen.append(name)
+                print(name)
     return 0
 
 
@@ -508,7 +570,7 @@ def phase(base):
 
 
 USAGE = ("usage: scripts/time-policy.py classes PATH [TEST] | audit | noisy-run --file PATH -- COMMAND... | "
-         "confirm --log LOG PATH::TEST... | phase")
+         "confirm --log LOG PATH::TEST... | failed --log LOG | phase")
 
 
 def main(argv):
@@ -531,6 +593,8 @@ def main(argv):
         if i != 2:
             die("usage: noisy-run --file PATH -- COMMAND...")
         return cmd_noisy_run(base, rest[1], rest[3:])
+    if cmd == "failed" and len(rest) == 2 and rest[0] == "--log":
+        return cmd_failed(rest[1])
     if cmd == "confirm" and len(rest) >= 3 and rest[0] == "--log":
         return cmd_confirm(rest[1], rest[2:])
     if cmd == "phase" and not rest:
