@@ -1715,6 +1715,26 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 ),
             );
         }
+        // ADR 0116 rule 8: a `via` function may not run forever (`spec/26 §5` rule 2). A policy
+        // call is not a call of a function that says `diverges`, so nothing at the call would
+        // see it; and `for ever`, or a call of a `diverges` function, is legal only where the
+        // header says it, so refusing the clause keeps every `via` body finite.
+        if let FnAst::Function(decl) = target.ast
+            && self.pass == Pass::Check
+        {
+            for clause in &decl.clauses {
+                if matches!(clause.kind, ClauseKind::Diverges) {
+                    self.report.error(
+                        Code::U3027,
+                        clause.span,
+                        format!(
+                            "`via` function `{via}` of policy `{}` says `diverges`, but a policy call must end: a call of `{}` may sit where nothing says it may run forever; remove `diverges` and bound its loops",
+                            def.name, def.name
+                        ),
+                    );
+                }
+            }
+        }
         let from = def
             .params
             .first()
