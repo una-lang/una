@@ -1,0 +1,6 @@
+ita checked_predicate_obligations
+  version 0.1.0
+  edition 0.5
+
+escapes
+  checked per module 7
