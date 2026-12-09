@@ -1,0 +1,6 @@
+ita via_host_other_capability_handler
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release

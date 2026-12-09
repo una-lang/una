@@ -1831,7 +1831,9 @@ fn a_keys_handler_named_outside_its_declaration_says_why_the_via_fails_closed() 
     // ADR 0098: `hmac_it` has the shape, but `fake_keys` is named in a doc comment outside its
     // declaration and examples, so its policy's failure keeps the `to` label. The U4002 at the
     // `if error pass` names the handler and where it is named. The case is of edition 0.5 (ADR
-    // 0140 rule 20), whose messages name a test declaration `test` (ADR 0105).
+    // 0140 rule 20), whose messages name a test declaration `test` (ADR 0105). The policy call
+    // itself is also U4009, since the package names a handler of a capability the `via` uses
+    // (spec/07 §5 rule 8, #2806).
     let output = una(&[
         "--json",
         "check",
@@ -1840,13 +1842,16 @@ fn a_keys_handler_named_outside_its_declaration_says_why_the_via_fails_closed() 
     assert_eq!(output.status.code(), Some(1));
     let document: Value = serde_json::from_str(stdout(&output)).unwrap();
     let diagnostics = document["diagnostics"].as_array().unwrap();
-    assert_eq!(diagnostics.len(), 1, "{document}");
-    assert_eq!(diagnostics[0]["code"], "U4002");
+    assert_eq!(diagnostics.len(), 2, "{document}");
+    assert_eq!(diagnostics[0]["code"], "U4009");
     assert_eq!(diagnostics[0]["primary"]["start"]["line"], 14);
+    let diagnostics = &diagnostics[1..];
+    assert_eq!(diagnostics[0]["code"], "U4002");
+    assert_eq!(diagnostics[0]["primary"]["start"]["line"], 15);
     let related = diagnostics[0]["related"].as_array().unwrap();
     assert_eq!(related.len(), 2, "{document}");
     assert_eq!(related[1]["file"], "src/main.una");
-    assert_eq!(related[1]["start"]["line"], 20);
+    assert_eq!(related[1]["start"]["line"], 21);
     assert_eq!(related[1]["start"]["col"], 15);
     assert_eq!(
         related[1]["message"],

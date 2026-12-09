@@ -31,83 +31,107 @@ use una_syntax::ast::{
 
 use super::Report;
 use super::env::{Env, FnAst};
+use super::ty::CapId;
 
 /// The `via` functions of the package whose failure reveals nothing (ADR 0098 rule 2), by
 /// function id, and those of the shape that a `Keys` handler named elsewhere keeps from it,
-/// with that handler and where it is named. Linear in the size of the package's text.
+/// with that handler and where it is named; and every handler a run may install (#2806).
+/// One pass over the package's text, with a lookup of each word among the H names of the
+/// handlers, and a sort of each module's C comments and D declarations: O(N log H + C log C +
+/// D log D).
 pub(crate) fn plain_vias(env: &Env<'_>, report: &Report<'_>) -> PlainVias {
+    let installed = installed_handlers(env, report);
     // A handler of `Keys` installed by the program's code could decide a failure on anything
-    // it holds, so no `via` function is lowered then. Handlers are installed only by `with` or
-    // `given`, so a handler whose name appears in no declaration but its own and examples is
-    // never installed in a run of the program: every `Keys` binding a run reaches is the
-    // host's.
-    let installed = env.handlers.iter().find_map(|handler| {
-        // A handler whose capability does not resolve, as one written `for` an alias, may be
-        // one of `Keys`: it counts, so the check fails closed.
-        let keys = handler
+    // it holds, so no `via` function is lowered then. A handler whose capability does not
+    // resolve, as one written `for` an alias, may be one of `Keys`: it counts, so the check
+    // fails closed.
+    let keys = installed.iter().find(|handler| {
+        handler
             .capability
             .and_then(|c| env.capabilities.get(c))
-            .is_none_or(|c| c.name == "Keys" && c.module == env.prelude);
-        if !keys {
-            return None;
-        }
-        let name = env.text(handler.module, handler.ast.name.name);
-        let mut own = None;
-        let mut mentions = Vec::new();
-        for module in env.modules.iter().take(env.prelude) {
-            let decls = &module.tree.decls;
-            for decl in decls {
-                match &decl.kind {
-                    DeclKind::Example(_) => continue,
-                    DeclKind::Handler(ast) if std::ptr::eq(ast, handler.ast) => {
-                        own = Some(decl.span)
-                    }
-                    _ => {}
-                }
-                mentions.extend(named_at(report, decl.span, name));
-            }
-            // A comment outside every declaration, a doc comment included, is not in a
-            // declaration's span: it counts too, so a mention there fails closed.
-            for comment in &module.tree.comments {
-                let inside = decls.iter().any(|decl| {
-                    decl.span.file == comment.span.file
-                        && decl.span.start <= comment.span.start
-                        && comment.span.end <= decl.span.end
-                });
-                if !inside {
-                    mentions.extend(named_at(report, comment.span, name));
-                }
-            }
-        }
-        // Its own declaration names it once.
-        (mentions.len() != 1).then(|| {
-            let within = |span: &Span, outer: Option<Span>| {
-                outer.is_some_and(|o| {
-                    o.file == span.file && o.start <= span.start && span.end <= o.end
-                })
-            };
-            mentions.sort_by_key(|span| (span.file, span.start));
-            let stray = mentions.into_iter().find(|span| !within(span, own)).or(own);
-            (name.to_owned(), stray)
-        })
+            .is_none_or(|c| c.name == "Keys" && c.module == env.prelude)
     });
     let shaped = env
         .vias
         .keys()
         .copied()
         .filter(|&id| plain(env, report, id));
-    match installed {
-        None => PlainVias {
-            plain: shaped.collect(),
-            blocked: BTreeMap::new(),
-        },
-        Some((handler, at)) => PlainVias {
-            plain: BTreeSet::new(),
-            blocked: shaped
-                .filter_map(|id| at.map(|at| (id, (handler.clone(), at))))
+    let (plain, blocked) = match keys {
+        None => (shaped.collect(), BTreeMap::new()),
+        Some(handler) => (
+            BTreeSet::new(),
+            shaped
+                .filter_map(|id| handler.at.map(|at| (id, (handler.name.clone(), at))))
                 .collect(),
-        },
+        ),
+    };
+    PlainVias {
+        plain,
+        blocked,
+        installed,
     }
+}
+
+/// The handlers, of the package or standard, that a run of the program may install. Handlers are installed
+/// only by `with` or `given`, so a handler whose name appears in no declaration but its own
+/// and examples is never installed in a run of the program: every binding of its capability
+/// that a run reaches is the host's, or another handler's. Any other mention counts, a comment
+/// or a second handler of the same name included, so the check fails closed.
+fn installed_handlers(env: &Env<'_>, report: &Report<'_>) -> Vec<Installed> {
+    let names: BTreeSet<&str> = env
+        .handlers
+        .iter()
+        .map(|handler| env.text(handler.module, handler.ast.name.name))
+        .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut mentions: BTreeMap<&str, Vec<Span>> = BTreeMap::new();
+    let mut own = BTreeMap::new();
+    for module in env.modules.iter().take(env.prelude) {
+        let decls = &module.tree.decls;
+        for decl in decls {
+            match &decl.kind {
+                DeclKind::Example(_) => continue,
+                DeclKind::Handler(ast) => {
+                    own.insert(std::ptr::from_ref(ast), decl.span);
+                }
+                _ => {}
+            }
+            named_at(report, decl.span, &names, &mut mentions);
+        }
+        // A comment outside every declaration, a doc comment included, is not in a
+        // declaration's span: it counts too, so a mention there fails closed.
+        let decl_spans: Vec<Span> = decls.iter().map(|decl| decl.span).collect();
+        let comment_spans: Vec<Span> = module.tree.comments.iter().map(|c| c.span).collect();
+        for comment in stray_comments(&decl_spans, &comment_spans, &mut 0) {
+            named_at(report, comment, &names, &mut mentions);
+        }
+    }
+    let within = |span: &Span, outer: Option<Span>| {
+        outer.is_some_and(|o| o.file == span.file && o.start <= span.start && span.end <= o.end)
+    };
+    env.handlers
+        .iter()
+        .filter_map(|handler| {
+            let name = env.text(handler.module, handler.ast.name.name);
+            let own = own.get(&std::ptr::from_ref(handler.ast)).copied();
+            let mut named = mentions.get(name).cloned().unwrap_or_default();
+            // Its own declaration names it once; a standard handler's is not in the package,
+            // so one mention installs it.
+            let once = usize::from(env.in_package(handler.module));
+            (named.len() != once).then(|| {
+                named.sort_by_key(|span| (span.file, span.start));
+                let stray = named.into_iter().find(|span| !within(span, own)).or(own);
+                Installed {
+                    capability: handler.capability,
+                    name: name.to_owned(),
+                    at: stray,
+                    standard: once == 0,
+                }
+            })
+        })
+        .collect()
 }
 
 /// The `via` functions of ADR 0098's shape, as [`plain_vias`] finds them.
@@ -119,20 +143,73 @@ pub(crate) struct PlainVias {
     /// Those of the shape that a `Keys` handler named outside its declaration and examples keeps
     /// from it, by function id: the handler's name and the first place it is named.
     pub(crate) blocked: BTreeMap<usize, (String, Span)>,
+    /// The handlers that a run of the program may install, in declaration order.
+    pub(crate) installed: Vec<Installed>,
 }
 
-/// The spans in `span`'s text where the word `name` occurs.
-fn named_at(report: &Report<'_>, span: Span, name: &str) -> Vec<Span> {
+/// A handler named in the package outside its declaration and examples (#2806).
+#[derive(Clone, Debug)]
+pub(crate) struct Installed {
+    /// The capability it serves; `None` when its name does not resolve, which then counts as
+    /// every capability.
+    pub(crate) capability: Option<CapId>,
+    pub(crate) name: String,
+    /// The first place it is named outside its declaration, or its declaration.
+    pub(crate) at: Option<Span>,
+    /// Whether a standard module declares it, as `limiter`.
+    pub(crate) standard: bool,
+}
+
+/// The comments that lie in no declaration, with both lists sorted by position and walked
+/// together: O(C log C + D log D). Declarations do not overlap, so only the last one that
+/// starts at or before a comment can hold it; were they to overlap, a comment would only count
+/// as outside more often, which fails closed. `steps` counts the walk, for the scaling test.
+fn stray_comments(decls: &[Span], comments: &[Span], steps: &mut usize) -> Vec<Span> {
+    let key = |span: &Span| (span.file, span.start);
+    let mut decls = decls.to_vec();
+    decls.sort_by_key(key);
+    let mut comments = comments.to_vec();
+    comments.sort_by_key(key);
+    let mut stray = Vec::new();
+    let mut next = 0;
+    for comment in comments {
+        while decls
+            .get(next)
+            .is_some_and(|decl| key(decl) <= key(&comment))
+        {
+            next += 1;
+            *steps += 1;
+        }
+        *steps += 1;
+        let inside = next
+            .checked_sub(1)
+            .and_then(|last| decls.get(last))
+            .is_some_and(|decl| {
+                decl.file == comment.file && decl.start <= comment.start && comment.end <= decl.end
+            });
+        if !inside {
+            stray.push(comment);
+        }
+    }
+    stray
+}
+
+/// Records, for each word of `span`'s text that is one of `names`, where it occurs.
+fn named_at<'n>(
+    report: &Report<'_>,
+    span: Span,
+    names: &BTreeSet<&'n str>,
+    mentions: &mut BTreeMap<&'n str, Vec<Span>>,
+) {
     let text = report.text(span);
-    let mut found = Vec::new();
     let mut start = None;
     for (offset, c) in text.char_indices().chain([(text.len(), ' ')]) {
         let word = c.is_alphanumeric() || c == '_';
         match (word, start) {
             (true, None) => start = Some(offset),
             (false, Some(from)) => {
-                if text.get(from..offset) == Some(name) {
-                    found.push(Span {
+                if let Some(name) = text.get(from..offset).and_then(|w| names.get(w)) {
+                    mentions.entry(name).or_default().push(Span {
                         file: span.file,
                         start: span.start + from,
                         end: span.start + offset,
@@ -143,7 +220,6 @@ fn named_at(report: &Report<'_>, span: Span, name: &str) -> Vec<Span> {
             _ => {}
         }
     }
-    found
 }
 
 /// Whether the `via` function `id` has the shape of ADR 0098 rule 2.
@@ -265,7 +341,38 @@ fn exits(text: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::exits;
+    use super::{exits, stray_comments};
+    use una_syntax::{SourceDb, Span};
+
+    /// `n` declarations, each with a comment before it and one inside it, in reverse order.
+    fn module(n: usize) -> (Vec<Span>, Vec<Span>) {
+        let file = SourceDb::new().add("a.una", b"");
+        let span = |start, end| Span { file, start, end };
+        let decls = (0..n).rev().map(|i| span(10 * i + 2, 10 * i + 9)).collect();
+        let comments = (0..n)
+            .rev()
+            .flat_map(|i| [span(10 * i, 10 * i + 1), span(10 * i + 4, 10 * i + 5)])
+            .collect();
+        (decls, comments)
+    }
+
+    #[test]
+    fn stray_comments_are_found_in_linear_steps() {
+        let mut counts = Vec::new();
+        for n in [1_000, 2_000, 4_000, 8_000] {
+            let (decls, comments) = module(n);
+            let mut steps = 0;
+            let stray = stray_comments(&decls, &comments, &mut steps);
+            assert_eq!(stray.len(), n, "one comment of each pair is outside");
+            assert!(stray.iter().all(|c| c.start % 10 == 0));
+            counts.push(steps);
+        }
+        // Each doubling at most doubles the walk, with a margin of 10 %; a scan of every
+        // declaration for each comment would quadruple it.
+        for pair in counts.windows(2) {
+            assert!(pair[1] * 10 <= pair[0] * 22, "{counts:?}");
+        }
+    }
 
     #[test]
     fn exits_count_whole_words_only() {

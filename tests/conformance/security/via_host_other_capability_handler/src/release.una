@@ -1,0 +1,16 @@
+trusted module release
+
+pub capability Digest
+  op digest(data: Text) -> Int
+
+pub policy digest_of
+  from secret Text
+  to internal Int
+  via digested
+  purpose "a digest of the text"
+  owner privacy
+
+digested(t: secret Text) -> internal Int
+  uses @digest: Digest[digest]
+=
+  @digest.digest(t)

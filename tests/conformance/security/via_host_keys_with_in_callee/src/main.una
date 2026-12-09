@@ -1,0 +1,28 @@
+-- test: the hunt's shape: a function installs a Keys handler with a parameter on its own policy call, so each call releases the bit of the secret its caller picks; the policy call is refused (spec/07 §5 rule 8, #2806)
+-- spec: spec/07 §5
+-- expect: error U4009 at src/main.una:21:21
+-- expect: error U4009 at src/main.una:22:21
+module main
+
+import release (key_of)
+
+handler chooser(n: Int) for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    const yes = @keys.hmac(key_name: "pepper", data: "yes")
+      if error pass
+    const no = @keys.hmac(key_name: "pepper", data: "no")
+      if error pass
+    if data.len > n then yes else no
+
+above(t: secret Text, n: Int) -> internal Bool
+  uses @keys: Keys[hmac]
+=
+  const r = attempt key_of(t) with @keys = chooser(n: n)
+  const y = attempt key_of("") with @keys = chooser(n: -1)
+  r == y
+
+pub longer_than_three(t: secret Text) -> internal Bool
+  uses @keys: Keys[hmac]
+=
+  above(t, n: 3)

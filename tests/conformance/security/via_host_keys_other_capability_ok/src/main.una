@@ -1,0 +1,17 @@
+-- test: twin of via_host_keys_with_on_call: a handler the program installs for a capability the via does not use leaves the policy call on the host's Keys, so it is accepted (spec/07 §5 rule 8, #2806)
+-- spec: spec/07 §5
+-- expect: ok
+module main
+
+import release (key_of)
+
+pub capability Audit
+  op note(line: Text) -> Unit
+
+handler quiet() for Audit
+  op note(line) = unit
+
+pub keyed(phone: secret Text) -> internal Result[internal Hashed, internal KeyError]
+  uses @keys: Keys[hmac]
+=
+  attempt key_of(phone) with @audit = quiet()

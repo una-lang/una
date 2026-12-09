@@ -1,6 +1,7 @@
--- test: the negative twin of `via_result_value_call` (#1710): the `via` performs an operation whose handler, installed by the policy's caller, calls a function value made outside the code the `via` reaches, so a call of a function value there may run any lambda, and the `within` that `tally`'s lambda runs, beside the tasks of `pair`, one of which calls a function value (so its `κ` is `⊤` and every function named as a value and every lambda can run beside it, `spec/27 §11`), is refused (U4001 at the `within`, spec/07 §5 rule 7)
+-- test: the negative twin of `via_result_value_call` (#1710): the `via` performs an operation whose handler, installed by the policy's caller, calls a function value made outside the code the `via` reaches, so a call of a function value there may run any lambda, and the `within` that `tally`'s lambda runs, beside the tasks of `pair`, one of which calls a function value (so its `κ` is `⊤` and every function named as a value and every lambda can run beside it, `spec/27 §11`), is refused (U4001 at the `within`, spec/07 §5 rule 7); the policy call is also U4009, since the package names a handler of a capability the via uses (spec/07 §5 rule 8, #2806)
 -- spec: spec/07 §5
--- expect: error U4001 at src/main.una:11:27
+-- expect: error U4001 at src/main.una:12:27
+-- expect: error U4009 at src/main.una:28:3
 module main
 
 import release (Tool, key_of, with_fn)
