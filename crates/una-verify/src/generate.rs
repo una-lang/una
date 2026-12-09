@@ -4246,23 +4246,19 @@ impl<'p, 'i> Walker<'p, 'i> {
                 .map(|c| if c == ' ' || c == '.' { '_' } else { c })
                 .collect();
             for refinement in refinements(ok) {
-                let env = Env {
-                    vars: &|_| None,
-                    it: Some(value.clone()),
-                    result: None,
-                };
-                let goal = self.term(&refinement.clause.term, &env);
                 let shown = instantiate(&refinement.clause, &shown_binder);
-                self.site(
-                    ObligationKind::Refinement,
+                // The value is the callee's: the repair is in its type or its contract.
+                let repair = format!(
+                    "give the function called by `{what}` a result type with the refinement `{}`, or an `ensures` clause that implies it",
+                    refinement.name
+                );
+                self.flow_obligation(
                     &path_ctx,
-                    goal.map(|g| g.f),
-                    format!("{ok_path} of `{what}`: {shown}"),
+                    refinement,
+                    value,
+                    format!("{ok_path} of {what}: {shown}"),
                     leaf.span,
-                    refinement
-                        .clause
-                        .span
-                        .map(|span| (span, clause_role(refinement))),
+                    repair,
                 );
             }
             if contains_fn(ok) || contains_fn(&value.ty) {
@@ -4272,19 +4268,37 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
     }
 
-    /// A value that no rule of tier 1 checks flowing into `target`, which holds a refinement
-    /// (#2811): an obligation outside the encoding, so refuted, never skipped.
+    /// A value that no rule of tier 1 checks flowing into `target`, which holds a refinement,
+    /// a function type or a type argument (#2811): outside the encoding, so unknown by
+    /// construction (U5002), never proven and never skipped. No query is sent, and its one
+    /// repair is a binder at a type tier 1 checks.
     fn unchecked_flow(&mut self, ctx: &Ctx, path: &str, what: &str, target: &Type, span: Span) {
         let at = if path.is_empty() {
-            format!("`{what}`")
+            what.to_owned()
         } else {
-            format!("{path} of `{what}`")
+            format!("{path} of {what}")
         };
-        let text = format!(
-            "{at} is checked against `{}`, which tier 1 does not do for this value",
-            show_type(target)
+        let shown = show_type(target);
+        let text = format!("the values of {at} have the type {shown}");
+        let mut place = self.place(ObligationKind::Refinement, None);
+        place.unknown = Some(format!(
+            "tier 1 cannot follow the values of this expression into `{shown}`"
+        ));
+        place.flow = Some(format!(
+            "bind the value with an annotated `const` first, at its own type, and let that binder flow into `{shown}`"
+        ));
+        self.push(
+            ObligationKind::Refinement,
+            text,
+            span,
+            None,
+            Vec::new(),
+            self.shown_hypotheses(&ctx.hyps),
+            vec![F::Bool(false)],
+            ctx,
+            place,
+            vec![ctx.divisions.to_vec()],
         );
-        self.site(ObligationKind::Refinement, ctx, None, text, span, None);
     }
 
     /// The fields of a constructed value of type `owner` that hold function types, at the
@@ -4358,18 +4372,18 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// and result of a function type are [`Walker::fn_flow`]'s. Linear in the size of the
     /// types.
     fn nested_flows(&mut self, source: &Type, target: &Type, span: Span, what: &str) {
-        self.nested_flows_at(source, target, "", span, what);
+        self.nested_flows_at(source, target, "", span, &format!("`{what}`"));
     }
 
     /// [`Walker::nested_flows`] of a value at the position `path` of the flow's type, as the
-    /// `Ok` value of an `attempt` (#2811).
+    /// `Ok` value of an `attempt` (#2811). `subject` names the value as the goal shows it.
     fn nested_flows_at(
         &mut self,
         source: &Type,
         target: &Type,
         path: &str,
         span: Span,
-        what: &str,
+        subject: &str,
     ) {
         let mut found = Vec::new();
         self.index.flow_kinds.nested_positions(
@@ -4381,17 +4395,36 @@ impl<'p, 'i> Walker<'p, 'i> {
         );
         for position in found {
             if position.variance != Variance::Contravariant {
-                self.nested_obligations(&position.from, &position.to, &position.path, span, what);
+                self.nested_obligations(
+                    &position.from,
+                    &position.to,
+                    &position.path,
+                    span,
+                    subject,
+                );
             }
             if position.variance != Variance::Covariant {
-                self.nested_obligations(&position.to, &position.from, &position.path, span, what);
+                self.nested_obligations(
+                    &position.to,
+                    &position.from,
+                    &position.path,
+                    span,
+                    subject,
+                );
             }
         }
     }
 
     /// The obligations of one nested position: each refinement of `to` that `from` does not
     /// carry, as the same formula, holds of a fresh binder that holds those of `from`.
-    fn nested_obligations(&mut self, from: &Type, to: &Type, path: &str, span: Span, what: &str) {
+    fn nested_obligations(
+        &mut self,
+        from: &Type,
+        to: &Type,
+        path: &str,
+        span: Span,
+        subject: &str,
+    ) {
         let missing: Vec<Refinement> = una_core::flow::missing(from, to)
             .into_iter()
             .cloned()
@@ -4418,7 +4451,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                 &closed,
                 goal,
                 &value,
-                format!("{path} of `{what}`: {shown}"),
+                format!("{path} of {subject}: {shown}"),
                 span,
                 repair,
             );
@@ -9828,16 +9861,22 @@ mod tests {
         let obligations = super::obligations(&refined, &sources, SourceLayout::Joined).unwrap();
         let unchecked: Vec<&Obligation> = obligations
             .iter()
-            .filter(|o| o.goal.contains("which tier 1 does not do for this value"))
+            .filter(|o| o.site.unknown.is_some())
             .collect();
         assert_eq!(unchecked.len(), 1, "{obligations:?}");
         assert_eq!(unchecked[0].kind, ObligationKind::Refinement);
+        assert!(
+            unchecked[0]
+                .site
+                .unknown
+                .as_deref()
+                .is_some_and(|reason| reason.starts_with("tier 1 cannot follow")),
+            "{obligations:?}"
+        );
         let plain = unbound_together_program(base_type(Base::Int), span);
         let obligations = super::obligations(&plain, &sources, SourceLayout::Joined).unwrap();
         assert!(
-            obligations
-                .iter()
-                .all(|o| !o.goal.contains("which tier 1 does not do")),
+            obligations.iter().all(|o| o.site.unknown.is_none()),
             "{obligations:?}"
         );
     }
