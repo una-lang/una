@@ -462,6 +462,100 @@ fn every_refusal_has_its_status() {
 }
 
 #[test]
+fn the_target_is_checked_after_framing_connection_and_host() {
+    // `spec/31 §3` rule 7: the request line is checked when it ends, by its own rule 1 only;
+    // the target of §4 is checked with the whole head, after the framing of rule 4,
+    // `Connection` and `Host`, and before `Content-Encoding` and `Expect`.
+    let head = |target: &str, lines: &str| format!("GET {target} HTTP/1.1\r\n{lines}\r\n");
+    let cases: Vec<(String, Refusal)> = vec![
+        // A framing refusal comes first, whatever the target.
+        (
+            head("/a%zz", "Host: h\r\nContent-Length: 99999999\r\n"),
+            ContentTooLarge,
+        ),
+        (
+            head("/a#f", "Host: h\r\nContent-Length: 1048577\r\n"),
+            ContentTooLarge,
+        ),
+        (
+            head("*", "Host: h\r\nContent-Length: 1048577\r\n"),
+            ContentTooLarge,
+        ),
+        (
+            head("h:80", "Host: h\r\nContent-Length: 1048577\r\n"),
+            ContentTooLarge,
+        ),
+        (
+            head("ftp://h/a", "Host: h\r\nContent-Length: 1048577\r\n"),
+            ContentTooLarge,
+        ),
+        (
+            head("/a%zz", "Host: h\r\nTransfer-Encoding: gzip\r\n"),
+            NotImplemented,
+        ),
+        // The twins with a valid framing: the target's own 400.
+        (
+            head("/a%zz", "Host: h\r\nContent-Length: 0\r\n"),
+            BadRequest,
+        ),
+        (head("/a#f", "Host: h\r\n"), BadRequest),
+        (head("*", "Host: h\r\n"), BadRequest),
+        (head("h:80", "Host: h\r\n"), BadRequest),
+        (head("ftp://h/a", "Host: h\r\n"), BadRequest),
+        // The target still comes before `Content-Encoding` and `Expect`.
+        (
+            head("/a%zz", "Host: h\r\nContent-Encoding: gzip\r\n"),
+            BadRequest,
+        ),
+        (head("/a%zz", "Host: h\r\nExpect: 200-ok\r\n"), BadRequest),
+        // A valid target with the same heads: the later checks answer.
+        (
+            head("/a", "Host: h\r\nContent-Length: 99999999\r\n"),
+            ContentTooLarge,
+        ),
+        (
+            head("/a", "Host: h\r\nContent-Encoding: gzip\r\n"),
+            UnsupportedMediaType,
+        ),
+        (
+            head("/a", "Host: h\r\nExpect: 200-ok\r\n"),
+            ExpectationFailed,
+        ),
+        // The request line's own rule still refuses at its end, before any header is read.
+        (
+            head("/a\x7f", "Host: h\r\nContent-Length: 99999999\r\n"),
+            BadRequest,
+        ),
+    ];
+    for (text, expected) in &cases {
+        let bytes = text.as_bytes();
+        assert_eq!(refusal(bytes), Some(*expected), "{text:?}");
+        for at in 0..=bytes.len() {
+            assert_eq!(
+                read_split(bytes, &[at], RequestLimits::default(), Scheme::Http).err(),
+                Some(*expected),
+                "{text:?} at {at}"
+            );
+        }
+    }
+    // The line's rule answers as soon as the line ends, with no header sent.
+    let mut reader = RequestReader::new(RequestLimits::default(), Scheme::Http);
+    assert_eq!(reader.feed(b"GET /a\x7f HTTP/1.1\r\n"), Err(BadRequest));
+    // A malformed target alone does not end the read at the request line.
+    let mut reader = RequestReader::new(RequestLimits::default(), Scheme::Http);
+    assert_eq!(
+        reader.feed(b"GET /a%zz HTTP/1.1\r\n"),
+        Ok(Progress {
+            used: 20,
+            done: false
+        })
+    );
+    // A valid absolute-form target with a valid head still reads.
+    let (request, _) = read(&head("http://h/a?q", "Host: h\r\n").into_bytes()).unwrap();
+    assert_eq!(request.target, "/a?q");
+}
+
+#[test]
 fn http_10_ignores_expect() {
     let bytes = b"POST / HTTP/1.0\r\nHost: h\r\nExpect: something\r\nContent-Length: 1\r\n\r\nx";
     assert_eq!(read(bytes).unwrap().0.body, "x");

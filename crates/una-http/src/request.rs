@@ -269,7 +269,10 @@ impl RequestReader {
         })
     }
 
-    /// Bytes of the request line.
+    /// Bytes of the request line. Only the line's own rule is checked when it ends (`spec/31
+    /// §3` rules 1 and 7); the target's form and characters (§4) are checked with the whole
+    /// head, after the framing, `Connection` and `Host`, so a malformed target never hides a
+    /// refusal that comes before it.
     fn line_bytes(&mut self, bytes: &[u8]) -> Result<usize, Refusal> {
         let (used, ended) = self
             .lines
@@ -277,12 +280,6 @@ impl RequestReader {
         if ended {
             let line = self.lines.take();
             let read = strict::request_line(&line)?;
-            // An origin-form target is checked at once; an absolute-form one needs `Host`.
-            if read.target.starts_with('/') {
-                strict::origin_form(read.target)?;
-            } else if absolute_form(read.target).is_none() {
-                return Err(Refusal::BadRequest);
-            }
             self.method = read.method;
             self.version = read.version;
             self.target = read.target.to_owned();
