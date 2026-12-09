@@ -162,6 +162,10 @@ pub(crate) struct GraphEdge {
     /// with the innermost of them, `None` when it is `public`. A deadline or a race that cuts
     /// the call cancels every task the callee's code runs (`spec/31 §1` rule 5 item 6, #2809).
     pub(crate) floor: Option<(Label, una_syntax::Span, super::within::Construct)>,
+    /// Whether the call lies in the expression of a `start`, whose task a failing block of its
+    /// `tasks` statement cancels, rather than in the block itself, whose own task it does not;
+    /// only the wording of IF6's message reads it (#2809).
+    pub(crate) in_start: bool,
 }
 
 /// The task constructs of ADR 0116 P2.
@@ -603,6 +607,7 @@ impl Checker<'_, '_, '_> {
         let construct = self.parts.last().copied();
         let home = self.home();
         let floor = self.ctx.timing.clone();
+        let in_start = self.in_start;
         self.findings.graph_edges.push(GraphEdge {
             from: self.caller(),
             home,
@@ -610,6 +615,7 @@ impl Checker<'_, '_, '_> {
             span,
             construct,
             floor,
+            in_start,
         });
     }
 
@@ -4037,12 +4043,13 @@ impl Cancels {
         findings: &Findings,
         node: Option<Caller>,
         construct: Option<usize>,
+        started: bool,
         bound: &Label,
     ) -> Option<CancelBy> {
         let of_node = node
             .and_then(|caller| self.node_index(caller))
             .and_then(|n| self.by_node.get(n).cloned().flatten());
-        let own = self.construct_cancel(env, findings, node, construct, bound);
+        let own = self.construct_cancel(env, findings, node, construct, started, bound);
         CancelBy::join(&of_node, &own)
     }
 
@@ -4065,6 +4072,7 @@ impl Cancels {
         findings: &Findings,
         node: Option<Caller>,
         construct: Option<usize>,
+        started: bool,
         bound: &Label,
     ) -> Option<CancelBy> {
         let id = construct?;
@@ -4083,7 +4091,15 @@ impl Cancels {
             ..TimingSeed::default()
         };
         let label = self.concurrency.limiter_conc(&seed).unwrap_or_else(top);
-        Some(CancelBy::at(label, by.span, by.kind.words(), bound))
+        // A failing block cancels the tasks its statement started, not the task that runs the
+        // block: a site in the block itself is counted by the preview's over-approximation,
+        // and its message says so ("tasks block").
+        let words = if by.kind == ConstructKind::Tasks && !started {
+            "tasks block"
+        } else {
+            by.kind.words()
+        };
+        Some(CancelBy::at(label, by.span, words, bound))
     }
 }
 
@@ -4122,7 +4138,14 @@ pub(crate) fn cancels(env: &Env<'_>, findings: &Findings, bound: &Label) -> Canc
         let floor = edge.floor.as_ref().map(|(label, span, construct)| {
             CancelBy::at(label.clone(), *span, construct.words(), bound)
         });
-        let around = cancels.construct_cancel(env, findings, edge.from, edge.construct, bound);
+        let around = cancels.construct_cancel(
+            env,
+            findings,
+            edge.from,
+            edge.construct,
+            edge.in_start,
+            bound,
+        );
         let at = CancelBy::join(&floor, &around);
         if at.is_some()
             && let Some(slot) = seed.get_mut(to)

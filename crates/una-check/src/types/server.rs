@@ -251,7 +251,9 @@ impl Checker<'_, '_, '_> {
             construct: self.parts.last().copied(),
         };
         if op == "next" {
-            self.findings.server_nexts.push(site.clone());
+            self.findings
+                .server_nexts
+                .push((site.clone(), self.in_start));
         }
         self.findings.server_sites.push(site);
     }
@@ -412,7 +414,7 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
         let cancels =
             cancels.get_or_insert_with(|| super::timing::cancels(env, findings, &internal));
         let cancel = cancels
-            .at(env, findings, site.node, site.construct, &internal)
+            .at(env, findings, site.node, site.construct, true, &internal)
             .filter(|cancel| !cancel.label.flows_to(&internal));
         if site.pc.join(&tau).flows_to(&internal) && cancel.is_none() && !deep {
             continue;
@@ -478,14 +480,21 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
     // #2809: a `next` gives its task a reply right as a `start` moves one, so what can cancel
     // that task is checked at the `next` too, with the same labels; O(1) joins per `next`.
     let mut seen_next: BTreeSet<Span> = BTreeSet::new();
-    for site in &findings.server_nexts {
+    for (site, started) in &findings.server_nexts {
         if !seen_next.insert(site.span) {
             continue;
         }
         let cancels =
             cancels.get_or_insert_with(|| super::timing::cancels(env, findings, &internal));
         let Some(cancel) = cancels
-            .at(env, findings, site.node, site.construct, &internal)
+            .at(
+                env,
+                findings,
+                site.node,
+                site.construct,
+                *started,
+                &internal,
+            )
             .filter(|cancel| !cancel.label.flows_to(&internal))
         else {
             continue;
@@ -500,7 +509,7 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
         );
         cancel_related(report, &mut diagnostic, &cancel);
         diagnostic.repairs.push(Report::advice(
-            "keep the work on data above `internal` out of the `within`, `first of`, `together` or failing `tasks` block that can cancel the task that calls `next`, or take the exchange in a task that nothing cancels on that timing",
+            "keep the work on data above `internal` out of the `within`, `first of`, `together` or failing `tasks` block that can cancel the task that calls `next`, or take the exchange in a task that nothing cancels on that timing, outside the block of a `tasks` statement in code that can fail",
         ));
         report.push(diagnostic);
     }
@@ -516,6 +525,12 @@ fn cancel_reason(cancel: &super::timing::CancelBy) -> String {
         }
         Some((_, "tasks")) => {
             "the block of a `tasks` statement around it, or around a call that reaches it, can fail and cancel its task"
+        }
+        Some((_, "tasks block")) => {
+            return format!(
+                "the block of a `tasks` statement around it, or around a call that reaches it, can fail on `{}` timing; the check counts every call and `next` in that block as one the failure can cancel, a conservative reading, since a failed block cancels only the tasks its statement started, and the host answers the rights of a canceled task `503` and those of a task that ended `500`",
+                cancel.label
+            );
         }
         Some((_, words)) if words.starts_with("together") => {
             "a branch of `together` that fails cancels the branches after it, and so its task"
@@ -540,6 +555,10 @@ fn cancel_related(
     let what = match words {
         "within" => "the `within` that can cut its task".to_owned(),
         "tasks" => "the `tasks` statement whose block can fail".to_owned(),
+        "tasks block" => {
+            "the `tasks` statement whose block can fail; the check counts its whole block"
+                .to_owned()
+        }
         "first of" => "the `first of` that can cancel its task".to_owned(),
         other => format!("the `{other}` whose failing branch can cancel its task"),
     };
