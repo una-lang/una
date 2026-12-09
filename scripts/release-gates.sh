@@ -850,7 +850,7 @@ reads_hosted() {
 
 # Runs gate $1 as the command that follows, in the clone, once it is checked to be exact.
 run() {
-    local gate=$1 log=$OUT/logs/$1.log start result=FAIL
+    local gate=$1 log=$OUT/logs/$1.log start result=FAIL status
     shift
     start=$(date +%s)
     : > "$log"
@@ -874,7 +874,8 @@ run() {
             echo "== $gate: COULD NOT RUN (the hosted x86-64 run of $SHA had not ended by the run's bound, #2775)"
             return 0
         fi
-    elif (
+    else
+        (
         cd "$CLONE" || exit 1
         # A solver gate's library (#1996, above): a path to a regular, non-empty file, or the
         # gate fails here, before its command.
@@ -895,8 +896,19 @@ run() {
         else
             "$@"
         fi
-    ) >> "$log" 2>&1; then
-        result=PASS
+        ) >> "$log" 2>&1
+        status=$?
+        if [ $status = 0 ]; then
+            result=PASS
+        elif [ $status = 75 ] && [ "$gate" = linux ] && [ -n "${RUN_READS_EVIDENCE:-}" ]; then
+            # Timing-channel warnings of the hosted runner (2 of 3 there) that this run's quiet Mac
+            # has no result for (Owner decisions 61 and 67, #2827; timing_confirmed below): could
+            # not run, no row, so never a PASS and never a red the Mac did not confirm.
+            NOT_RUN+=("$gate")
+            [ $ISOLATED = 1 ] && : > "$ROWS/$CURRENT_INDEX"
+            echo "== $gate: COULD NOT RUN (timing-channel warnings of the hosted runner need the quiet Mac's timing-channels gate of this run, #2827)"
+            return 0
+        fi
     fi
     record "$gate" "$result" $(($(date +%s) - start))
 }
@@ -1014,8 +1026,8 @@ hosted_or_local() { # gate leg local-command...
     if (cd "$CLONE" && scripts/hosted-evidence.sh --native-engine); then
         run "$gate" "$@"
     else
-        # The linux leg's evidence may name timing-channel warnings, cleared on the runner (2 of
-        # 3), that this run's quiet Mac may still confirm (timing_confirmed, #2827).
+        # The linux leg's evidence may name timing-channel warnings, 2 of 3 on the runner, that
+        # this run's quiet Mac must also pass, and may confirm (timing_confirmed, #2827).
         reader=(scripts/hosted-evidence.sh "$SHA" "$leg" "$OUT/hosted")
         [ "$leg" = linux ] && reader=(timing_confirmed "$SHA" "$OUT/hosted" "$(result_in_run timing-channels)")
         RUN_READS_EVIDENCE=1 run "$gate" "${reader[@]}"
@@ -1102,16 +1114,18 @@ gate_mac() {
 
 # The timing-channel tests that failed on the hosted runner (Owner decisions 61 and 67, #2827,
 # docs/release-gates.md §2 "Time-based checks"): a GitHub-hosted runner is a noisy machine, so its
-# failure of a timing oracle's verdict is a warning only with its x86-64 confirmation, the test
-# passing both of its runs again alone on the same runner (2 of 3), which the leg's evidence
-# checks (`hosted: timing-channel WARN PATH::TEST ...`; without it the evidence fails). The quiet
-# Mac never clears such a failure on its own; it may still confirm it: each warned test is looked
-# up in the log of the `timing-channels` gate of this run, and one in the `failures:` list of its
-# own file's test binary there is confirmed, and the gate fails (a security finding, a security
-# card). Otherwise the gate passes, with the warning in its log. Arguments: SHA DIR, then the
-# result of the timing-channels gate of this run, or nothing.
+# failure of a timing oracle's verdict is a warning only with two confirmations. One is x86-64:
+# the test passed both of its runs again alone on the same runner (2 of 3), which the leg's
+# evidence checks (`hosted: timing-channel WARN PATH::TEST ...`; without it the evidence fails).
+# The other is the quiet Mac's: each warned test is looked up in the log of the `timing-channels`
+# gate of this run. One in the `failures:` list of its own file's test binary there is confirmed,
+# and the gate fails (a security finding, a security card). When every one is `cleared` there
+# (started in a binary that finished whole, and not in its `failures:` list), the gate passes
+# with the warning in its log. Otherwise (that gate not named or not run in this run, or a test it
+# did not reach) the gate could not run (exit 75): never a PASS on the runner's 2 of 3 alone.
+# Arguments: SHA DIR, then the result of the timing-channels gate of this run, or nothing.
 timing_confirmed() {
-    local sha=$1 dir=$2 mac=$3 output status warned test state verdicts confirmed=""
+    local sha=$1 dir=$2 mac=$3 output status warned test state verdicts confirmed="" missing=""
     local maclog=$OUT/logs/timing-channels.log
     output=$(scripts/hosted-evidence.sh "$sha" linux "$dir")
     status=$?
@@ -1120,9 +1134,12 @@ timing_confirmed() {
     warned=$(printf '%s\n' "$output" | sed -n 's/^hosted: timing-channel WARN \(.*\) (failed, then passed 2 runs alone on the runner: 2 of 3 on x86-64, #2827)$/\1/p')
     [ -n "$warned" ] || return 0
     # scripts/time-policy.py confirm reads the Mac's log per test binary, as libtest prints it
-    # under --nocapture: `confirmed` when the test is in its own binary's `failures:` list.
-    # `cleared` and `missing` confirm nothing, and clear nothing either (decision 67).
-    if [ -n "$mac" ] && [ -f "$maclog" ]; then
+    # under --nocapture: confirmed when the test is in its own binary's `failures:` list, cleared
+    # only when that binary finished whole and the test started in it and is not in that list,
+    # missing otherwise. Anything else it prints is a failure of this reading.
+    if [ -z "$mac" ] || [ ! -f "$maclog" ]; then
+        missing=" $warned"
+    else
         # shellcheck disable=SC2086 # the warned tests are words, each checked by hosted-evidence.sh
         verdicts=$(python3 -I -B scripts/time-policy.py confirm --log "$maclog" $warned) || {
             echo "release gates: FAIL: scripts/time-policy.py could not read the timing-channels gate's log (#2827)"
@@ -1131,16 +1148,27 @@ timing_confirmed() {
         while read -r state test; do
             case $state in
                 confirmed) confirmed="$confirmed $test" ;;
-                cleared | missing) ;;
+                cleared) ;;
+                missing) missing="$missing $test" ;;
                 *) echo "release gates: FAIL: scripts/time-policy.py confirm printed '$state $test' (#2827)"; return 1 ;;
             esac
         done <<<"$verdicts"
+        for test in $warned; do
+            case $'\n'"$verdicts"$'\n' in
+                *$'\n'"confirmed $test"$'\n'* | *$'\n'"cleared $test"$'\n'* | *$'\n'"missing $test"$'\n'*) ;;
+                *) missing="$missing $test" ;;
+            esac
+        done
     fi
     if [ -n "$confirmed" ]; then
         echo "release gates: FAIL: the hosted runner failed the timing-channel tests $warned, and the quiet Mac's timing-channels gate of this run failed$confirmed too: confirmed, a security finding (Owner decision 61, #2827)"
         return 1
     fi
-    echo "release gates: WARN, not red: the hosted runner failed the timing-channel tests $warned, and passed each in both of its runs again alone on the same runner, 2 of 3 on x86-64; the quiet Mac's timing-channels gate of this run does not confirm them (Owner decision 67, #2827)"
+    if [ -n "$missing" ]; then
+        echo "release gates: could not run: the hosted runner failed the timing-channel tests $warned (2 of 3 there), and this run has no result of the quiet Mac's timing-channels gate for$missing; a warning needs both confirmations, so run it on the quiet Mac (Owner decisions 61 and 67, #2827); not a PASS"
+        return 75
+    fi
+    echo "release gates: WARN, not red: the hosted runner failed the timing-channel tests $warned, and passed each in both of its runs again alone on the same runner, 2 of 3 on x86-64; the quiet Mac's timing-channels gate of this run passed every one of them (Owner decisions 61 and 67, #2827)"
     return 0
 }
 

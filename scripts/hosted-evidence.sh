@@ -181,8 +181,9 @@ fi
 # #2827): each `PATH::TEST` of a test file, which must have the x86-64 confirmation of the same
 # runner in timing_channel_runs, `PATH::TEST=failed,passed,passed` (it failed, then passed both
 # of its runs again alone: 2 of 3). The evidence then passes with the warning; the `linux` gate
-# of scripts/release-gates.sh still fails it when its quiet Mac's `timing-channels` gate failed
-# the same test (confirmed). A warning without that record fails the evidence.
+# of scripts/release-gates.sh still needs its quiet Mac's `timing-channels` gate to have passed
+# the same test: it fails when the Mac failed it (confirmed), and could not run without a Mac
+# result. A warning without that record fails the evidence.
 if [ "$leg" = linux ]; then
     warned=$(value timing_channel_warn)
     runs=" $(value timing_channel_runs) "

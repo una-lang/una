@@ -13,9 +13,10 @@ Every check whose verdict reads a clock has one class in scripts/time-checks.tsv
                   that is only an oracle's verdict needs an x86-64 confirmation (Owner decision
                   67): the test runs twice more alone on the same runner, and the failure is a
                   warning only when it passes both, 2 of 3. The `linux` gate of
-                  scripts/release-gates.sh then passes with the warning, unless the `timing-channels`
-                  gate of the same run failed that test on the quiet Mac (confirmed, red, a
-                  security card); the Mac never clears a failure on its own.
+                  scripts/release-gates.sh then also needs the quiet Mac: it passes with the
+                  warning only when the `timing-channels` gate of the same run passed that test,
+                  fails when it failed it (confirmed, red, a security card), and could not run
+                  otherwise. Neither confirmation alone is a PASS.
   hard-timeout    a guard against a hang or a runaway (a watchdog, a deadline that only a hang
                   reaches, a job's time limit): it always fails.
 
@@ -62,8 +63,8 @@ product code with unit tests in it: its rows name a test, never `*`.
   confirm --log LOG PATH::TEST...
                        Reads LOG, the log of the quiet Mac's `timing-channels` gate, and prints
                        one line a test: `confirmed PATH::TEST` when TEST is in the `failures:` list
-                       of PATH's binary; `cleared PATH::TEST` (the Mac passed it: it does not
-                       confirm the failure, and never clears it alone, decision 67) when LOG holds PATH's binary exactly
+                       of PATH's binary; `cleared PATH::TEST` (the Mac passed it; with the
+                       runner's 2 of 3, decision 67, the failure is a warning) when LOG holds PATH's binary exactly
                        once, the binary's output is whole (as for noisy-run: one `test result:`
                        line, its `failures:` list and start lines agreeing with its counts), TEST
                        started in it, and TEST is not in its `failures:` list; otherwise
