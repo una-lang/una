@@ -1386,3 +1386,55 @@ Without the rule the verifier would assume, for every request, a fact the peer c
 ### Tests
 
 The conformance cases `serve_handle_requires`, `serve_on_stop_requires`, `serve_handle_refined_request`, `serve_handle_refined_result` and `serve_handle_refined_alias` (all U7008), and `crates/una-cli/tests/serve_section.rs` (`una check`, `una run` and `una build` refuse a `requires true`, a refined alias of `Request` and a refined `Reply` before anything serves or is written) with the unit test of the run-time shape check in `crates/una-cli/src/runtime.rs`.
+
+## Amendment (2026-12-09, Accepted): what can cancel a task in IF6
+
+- Status: Accepted by the Owner on 2026-12-09 (decision 67), on the draft of the same day. The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs. ADR 0065 carries a dated pointer to it (section B).
+- Issue: #2809, a finding of the information-flow hunt of 2026-12-08. `una check` accepted it in v0.5.5 and on `main` before the fix. Implemented with `spec/31 §1` rule 5 item 6 and `spec/19 §3` rule 3.
+
+### Why
+
+IF6 checks the auto-answer of a `start` that moves reply rights "under `pc ⊔ τ(e)` when it has `within`, and under `pc` otherwise, against `internal`", and the amendment of 2026-11-06 adds the depth of the task. `spec/31 §1` rule 5 item 6 joins the timing floor "around it", and the checker read that floor only in the body that holds the `start`.
+
+A `tasks` statement cannot stand inside a `within` expression or a branch of `first of`. So a deadline or a race that can cancel the task lies in a caller, around a call that reaches the `start`. There the timing floor of ADR 0117 IF2 and IF3 covers only calls with effects, and the function that holds the `start` needs no `uses`. Rule 4 item 5 answers a canceled task's rights `503` and an ended task's rights `500`, so `secret` timing in the caller decided the status the peer reads, once per request. The hunt measured it in both engines: `503` against `500` for two keys, with `within` in the interpreter and with `first of` in native code.
+
+Three more shapes have the same cause:
+- A branch of `together` that fails on a `public` decision, after work whose time a `secret` decides, cancels a later branch that reached the `start`. ADR 0065 C5 item 3 puts "how far a canceled task got" out of model, and the auto-answer turns that fact into a status the peer reads.
+- The block of a `tasks` statement that fails after such work cancels the tasks its statement started (`spec/27 §7` rule 4).
+- A started task can hold a right it took itself with `next` (rule 4 item 1), which no `start` moved and so IF6 never checked.
+
+### A. The rule
+
+At each `start` that moves reply rights, and at each `next` of `HttpServer`, the label of the auto-answer also joins `cancel`, the label of what can cancel the task, against `internal`. `cancel` joins:
+
+1. **Deadlines and races.** For every call that reaches the code holding the `start` or the `next`, along the call graph of ADR 0116 P1, the timing floor around the call: `t` of every `within` whose expression holds it (ADR 0117 IF2), and of every `first of` whose branch holds it (IF3).
+2. **Failures that cancel.** `τ_conc` (ADR 0116 P4) at every such call, and at the `start` or the `next` itself, when a construct around that place in its own body can fail and so cancel it:
+   - a `together` or a `together for`, where a failed task cancels the tasks after it;
+   - a `tasks` statement, where a failed block cancels the tasks it started.
+
+   The construct counts only in a function, lambda or handler operation that can fail. Code that cannot fail cancels nothing on a failure.
+
+The label goes through calls as `conc` does (ADR 0116 P3): `cancel(n) ≥ cancel(m) ⊔ c(s)` for every edge `m → n` at the site `s`, where `c(s)` joins items 1 and 2 at `s`. A `start` or a `next` in the code of `n` takes `cancel(n)`, joined with item 2 at itself. Above `internal` it is U4003 at the word `start` or at the `next`, with the construct as a related location. The text of IF6 reads "around it, or around a call that reaches it".
+
+**Why it is sound.** Only these cancel a task before its end: a deadline's cut, a race's loss, a sibling's failure in `together` or `together for`, and a failed block of the `tasks` statement. A cancellation reaches every task below the canceled one through its `tasks` statements, so the label goes along every edge of the call graph, and labels only rise. A task holds a reply right in two ways only (rule 4 items 1 to 3): its `start` moved it, or its own `next` took it; no other construct moves one, and a branch of `together` or `first of` acts for the task that runs the construct. The rule checks both places, each with the label of every construct that can cancel the code holding it. Aborts and the host stop are outside the rule: the hard stop and U8001 are aborts of the run, and a host stop reaches only `for ever` loops, whose `tasks` statement waits for its tasks.
+
+**Over-approximations of the preview.** Each MAY become more precise and MUST NOT become stricter:
+- Item 2 counts a construct in code that can fail, whether or not a task of it before the one that reaches the `start` or the `next` can fail.
+- All lambdas are one node, `Λ`.
+- A `tasks` statement counts for every site in its block, a call or a `next` written there included, though a failed block cancels only the tasks its statement started, not the task that runs the block. The message of such a refusal names this reading.
+
+### B. The exception to ADR 0065 C5 item 3
+
+"How far a canceled task got" stays out of model, with one exception. Whether a task that holds reply rights was canceled before it ended is in the model, whether its `start` moved the rights or its own `next` took them, because the host's auto-answer makes it a status the peer reads. IF6 checks the labels that decide it, as a `reply`.
+
+### C. Cost
+
+The checker builds the graph and `conc` of ADR 0116 once, at the first `start` that moves reply rights or at the first `next`. It then makes one pass over the edges and one closure over the strongly connected components of the reversed graph: O(V + E + F) joins, each O(k) for `k` categories. Each `start` and each `next` then costs O(1) joins. `crates/una-check/tests/start_cancel_scaling.rs` keeps 2000 `start`s, 2000 chained calls and 2000 `within`s linear.
+
+### D. Compatibility and tests
+
+The rule only refuses programs (the Owner's decision 60): a `within`, a `first of`, or a failing `together`, `together for` or `tasks` block, on timing above `internal`, around a `start` that moves reply rights or a `next`, or around a call that reaches one, is now U4003. No program that was refused is accepted.
+
+The conformance cases are under `tests/conformance/security/`:
+- refused, U4003: `server_start_cancel_within_secret`, `server_start_cancel_within_through_calls`, `server_start_cancel_first_of_secret`, `server_start_cancel_together_secret`, `server_start_cancel_tasks_block_secret`, `server_next_cancel_tasks_block_secret`, `server_next_cancel_worker_secret`, and `server_next_cancel_in_block`, the whole-block reading;
+- accepted: the `internal` twins `server_start_cancel_{within,first_of,together,tasks_block}_internal`, `server_next_cancel_tasks_block_internal` and `server_next_cancel_worker_internal`; the cases with no reply right moved, `server_start_cancel_{within,first_of,together,tasks_block}_no_right`; `server_start_cancel_together_cannot_fail`; and `server_next_in_body`, a `next` in a body that nothing cancels.

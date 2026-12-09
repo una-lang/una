@@ -187,3 +187,9 @@ let pages = together for id in ids
 ## Amendment (2026-10-18, ADR 0117)
 
 C1 rule 5's "no `race` or `select`" and rule 13's deferral of timeouts give way to `first of` and `within` (ADR 0117). Started tasks exist, and C1 C still holds: there are no task handles. C6 A keeps the trace in branch order for `together`, `together for` and `first of`. The events of the root task and of started tasks, in a run that executes a `tasks` statement, are in the order they happen, and such runs compare across engines under `--virtual-time` (ADR 0117 rules 10 and 12). C7 A's threads become coroutines.
+
+## Amendment (2026-12-09, ADR 0123): auto-answers and C5 item 3
+
+- Status: Accepted by the Owner on 2026-12-09 (decision 67), with the amendment it points to.
+
+A pointer. The amendment of ADR 0123 of 2026-12-09, section B, makes one exception to C5 item 3: whether a task that holds reply rights was canceled before it ended is in the model, since the host's auto-answer turns it into a status the peer reads, and IF6 checks the labels that decide it (#2809, `spec/19 §3` rule 3).
