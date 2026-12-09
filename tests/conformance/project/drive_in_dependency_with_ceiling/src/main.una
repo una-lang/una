@@ -1,0 +1,6 @@
+-- test: the module of `drive` in a dependency is U7008 even when the dependency's `may` ceiling allows every operation it uses: the host grants it the run's grants, not its ceiling (spec/30 §12 rule 5)
+-- spec: spec/30 §12
+-- expect: error U7008 at ita.una:15:10
+module main
+
+pub hello() -> Text = "root"

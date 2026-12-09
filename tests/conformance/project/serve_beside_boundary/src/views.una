@@ -1,0 +1,4 @@
+module views
+
+--- The body of the answer to a known path or an unknown one.
+pub body_of(known: internal Bool) -> internal Text = if known then "ok" else "not found"

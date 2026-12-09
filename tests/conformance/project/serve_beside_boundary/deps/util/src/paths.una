@@ -1,0 +1,4 @@
+module paths
+
+--- Whether the path is `/health`.
+pub is_health(segments: internal List[Text]) -> internal Bool = segments == ["health"]

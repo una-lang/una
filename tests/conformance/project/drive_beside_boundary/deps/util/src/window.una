@@ -1,0 +1,4 @@
+module window
+
+--- `value`, held at most `cap`.
+pub clamped(value: Int, cap: Int) -> Int = if value > cap then cap else value

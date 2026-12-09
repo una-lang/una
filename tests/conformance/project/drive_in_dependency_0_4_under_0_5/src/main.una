@@ -1,0 +1,6 @@
+-- test: the module of `drive` in a dependency of edition 0.4 under a root of edition 0.5 is U7008: the refusal does not depend on the dependency's edition (spec/30 §12 rule 5)
+-- spec: spec/30 §12
+-- expect: error U7008 at ita.una:14:10
+module main
+
+pub hello() -> Text = "root"

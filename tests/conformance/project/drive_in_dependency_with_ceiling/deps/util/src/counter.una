@@ -1,0 +1,11 @@
+module counter
+
+import std.drive (Tick)
+
+pub init() -> Int = 0
+
+pub step(edit count: Int, input: Tick) -> Unit
+  uses @console: Console[print]
+=
+  count = count + 1 + input.missed
+  @console.print("step {count}")
