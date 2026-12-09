@@ -271,7 +271,7 @@ pub spin() -> Unit
     stop
 ```
 
-The message is "`for ever` may run forever here: its function does not say `diverges`; add `diverges` to the header of a function that may run forever". `for ever`, and calls of a `diverges` function, are also refused inside a lambda, a `together` task, an `on stop` block and the body of another `for ever`: each iteration must end, so only the code around the loop may run forever. A test may call a `diverges` function only on its `do` line and only when it ends with `stop after N`. The `via` function of a policy may not say `diverges` (U3027 at the clause): a policy's header has no `diverges`, so a policy call must always end.
+The message is "`for ever` may run forever here: its function does not say `diverges`; add `diverges` to the header of a function that may run forever". `for ever`, and calls of a `diverges` function, are also refused inside a lambda, a `together` task, an `on stop` block and the body of another `for ever`: each iteration must end, so only the code around the loop may run forever. A `start` of a `diverges` call is the one exception in the body of a `for ever` or a task, since its `tasks` statement waits for it; in an `on stop` block it is refused too, since the block must end. A test may call a `diverges` function only on its `do` line and only when it ends with `stop after N`. The `via` function of a policy may not say `diverges` (U3027 at the clause): a policy's header has no `diverges`, so a policy call must always end.
 
 **A `diverges` function is not a value.** It can only be called by name, never stored or passed, since a call through a value would hide that it may run forever:
 
