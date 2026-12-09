@@ -1,0 +1,29 @@
+-- test: a handler whose operation releases, granted on by name to a boundary, is U3024 at its installation whether the call into the boundary is a direct call or a policy's `via` (ADR 0093 rules 8 and 15); the policy call is also U4009, since the package names a handler of a capability the via uses (spec/07 §5 rule 8, #2806)
+-- spec: spec/07 §6
+-- expect: error U3024 at src/main.una:27:47
+-- expect: error U3024 at src/main.una:28:43
+-- expect: error U4009 at src/main.una:17:3
+module main
+
+import keys (publish, relayed, reveal)
+
+handler releasing() for Console
+  uses @console: Console[print]
+  op print(line) = @console.print(publish(line))
+
+through_via() -> Text
+  uses @console: Console[print]
+=
+  reveal("abc")
+
+direct() -> Text
+  uses @console: Console[print]
+=
+  relayed("abc")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const first = through_via() with @console = releasing()
+  const second = direct() with @console = releasing()
+  unit

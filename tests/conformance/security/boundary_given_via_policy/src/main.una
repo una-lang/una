@@ -1,0 +1,33 @@
+-- test: a handler that a test's `given` installs, granted on by name to a boundary through a policy's `via`, is charged at the `given` line: its `uses` lie within the ceiling (ADR 0093 rule 15), as on the direct path
+-- spec: spec/05 §4
+-- expect: error U3021 at src/main.una:31:20
+module main
+
+import keys (reveal)
+
+capability Disk
+  op put(line: Text) -> Unit
+
+handler store() for Disk
+  op put(line) = unit
+
+handler to_disk() for Console
+  uses @disk: Disk[put]
+  op print(line) = @disk.put(line)
+
+pub middle() -> Text
+  uses @console: Console[print]
+=
+  reveal("abc")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const shown = middle()
+  unit
+
+test "a disk-writing console granted on through a via"
+  given @disk = store()
+  given @console = to_disk()
+  do middle()
+  expect result == "released"
