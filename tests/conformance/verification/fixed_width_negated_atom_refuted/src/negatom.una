@@ -1,0 +1,33 @@
+-- test: unary `-` on a parenthesized literal or a folded module constant carries its `overflow` obligation, refuted when the negated value leaves the type, so no fact after it is proven from a range the value is not in (spec/18 §3 rule 1)
+-- spec: spec/18 §3
+-- expect: error U5001 at src/negatom.una:17:3
+-- expect: error U5001 at src/negatom.una:23:3
+-- expect: error U5001 at src/negatom.una:28:17
+-- expect: error U5001 at src/negatom.una:33:21
+module negatom
+
+pub const step: U8 = 5
+
+pub const least: I8 = -128
+
+-- U5001: `-step` is -5, outside `U8`.
+pub flip() -> U8
+  ensures result == 7
+=
+  -step
+
+-- U5001: `-least` is 128, outside `I8`.
+pub flip_least() -> I8
+  ensures result == 7
+=
+  -least
+
+-- U5001: `-(5)` is -5, outside `U8`; the division by zero after it is not proven either.
+pub divide(n: Int) -> Int
+=
+  const x: U8 = -(5)
+  const d = x.to_int() - x.to_int()
+  n / d
+
+-- U5001: `-(-128)` is 128, outside `I8`.
+pub twice() -> I8 = -(-128)
