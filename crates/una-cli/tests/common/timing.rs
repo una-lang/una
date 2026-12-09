@@ -22,8 +22,229 @@
 //! burst of load on the larger size, which is what it is for; it cannot turn a cost that grows
 //! past the bound in every run into a pass.
 
+//!
+//! A missed bound is judged by the policy of time-based checks (Owner decisions 61 and 67,
+//! #2827; `docs/release-gates.md` §2 "Time-based checks"): a scaling bound or a duration budget
+//! is a performance check, which warns until the workspace reaches 1.0.0. A duration budget
+//! fails before that only at [`RED_FACTOR`] times its limit ([`performance`]); a growth ratio
+//! fails before that from the midpoint between its bound and the ratio of the next complexity
+//! class at its scale ([`performance_growth`]), so a jump of complexity class is never only a
+//! warning. A count bound ([`assert_count_growth`]) reads no clock, so no load moves it, and it
+//! always fails.
+
 // Each test file uses its own subset of these helpers.
 #![allow(dead_code)]
+
+use std::io::Write as _;
+
+/// The factor of its limit at which a duration budget or a throughput floor fails before 1.0.0
+/// (Owner decisions 61 and 67, #2827): over its limit and under this many times it, it only
+/// warns. A growth ratio has its own threshold ([`growth_red_at`]).
+pub const RED_FACTOR: f64 = 3.0;
+
+/// The workspace version these tests were built with: every crate takes it from
+/// `[workspace.package]`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// How a performance check's measurement is judged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Judgement {
+    /// Within its limit.
+    Within,
+    /// Over its limit, under [`RED_FACTOR`] times it, before 1.0.0: a warning and a performance
+    /// card for the next release, never a failure.
+    Warn,
+    /// A failure: at [`RED_FACTOR`] times its limit or more, any miss from 1.0.0 on, or a
+    /// measurement or a version that cannot be read (fail closed).
+    Red,
+}
+
+/// Whether performance checks only warn at `version`: before 1.0.0, that is a major version of
+/// 0. A version that does not start with a number blocks (fail closed).
+pub fn performance_warns(version: &str) -> bool {
+    version.split('.').next() == Some("0")
+}
+
+/// The judgement of `measured` against `limit`, where lower is better and a pass is strictly
+/// below the limit (the bounds' own comparison), at `version`. A measurement or a limit that is
+/// not a finite number, or a limit that is not positive, is [`Judgement::Red`].
+pub fn judge(measured: f64, limit: f64, version: &str) -> Judgement {
+    if !measured.is_finite() || !limit.is_finite() || limit <= 0.0 {
+        return Judgement::Red;
+    }
+    if measured < limit {
+        Judgement::Within
+    } else if performance_warns(version) && measured < RED_FACTOR * limit {
+        Judgement::Warn
+    } else {
+        Judgement::Red
+    }
+}
+
+/// A performance check (Owner decision 61, #2827): `measured` against `limit`, lower is better.
+/// Within: nothing. Over it and under [`RED_FACTOR`] times it before 1.0.0: a warning line
+/// `time-check: WARN performance: ...` written straight to standard error, which the test
+/// harness does not capture, so the gate's log holds it on a passing test, and appended to the
+/// file `UNA_TIME_WARNINGS` names when that is set. Otherwise it panics with `message`.
+// A missed limit is how a test fails, as the `assert!` it replaces failed.
+#[allow(clippy::panic)]
+#[track_caller]
+pub fn performance(what: &str, measured: f64, limit: f64, message: impl FnOnce() -> String) {
+    match judge(measured, limit, VERSION) {
+        Judgement::Within => {}
+        Judgement::Warn => warn(what, &message(), "over its limit, under 3x it"),
+        Judgement::Red => panic!(
+            "{} (a performance check: red at {RED_FACTOR}x its limit before 1.0.0, at its limit \
+             from 1.0.0; version {VERSION}, Owner decision 61)",
+            message()
+        ),
+    }
+}
+
+/// A performance check of a floor, where higher is better (a throughput): `measured` must be
+/// strictly above `floor`, and is judged as `floor / measured` against 1.
+#[track_caller]
+pub fn performance_floor(what: &str, measured: f64, floor: f64, message: impl FnOnce() -> String) {
+    let inverse = if measured > 0.0 {
+        floor / measured
+    } else {
+        f64::INFINITY
+    };
+    performance(what, inverse, 1.0, message);
+}
+
+/// The growth ratio at and above which a growth check fails before 1.0.0 (Owner decision 67,
+/// #2827): the midpoint between `bound` and the ratio that the next complexity class gives at
+/// `scale` times the size. The bound states the class a check allows: a cost of degree `d` grows
+/// `scale^d` times, so the largest degree within `bound` is the largest `d` with `scale^d` at most
+/// `bound`, and the next class, one degree up, grows `scale^(d + 1)` times, more than `bound`. A
+/// cost that jumps a class past the bound therefore always measures at least that ratio, above the
+/// midpoint: at 4 times the size with a bound of 8, linear is 4 and quadratic 16, red from 12; at
+/// 8 times with a bound of 24, quadratic is 64, red from 44. A scale that is not a finite number above 1, or a
+/// bound that is not a positive finite number, leaves no warning band: red at `bound`.
+pub fn growth_red_at(scale: f64, bound: f64) -> f64 {
+    if !scale.is_finite() || scale <= 1.0 || !bound.is_finite() || bound <= 0.0 {
+        return bound;
+    }
+    // The first power of the scale past the bound, by multiplication (no C library routine,
+    // clippy.toml): a bound that is a power of the scale (16 at 4 times) allows that degree, and
+    // the small tolerance keeps rounding from taking that power for the next one.
+    let mut next = 1.0;
+    for _ in 0..4096 {
+        if next > bound * (1.0 + 1e-9) {
+            break;
+        }
+        next *= scale;
+    }
+    if next.is_finite() && next > bound * (1.0 + 1e-9) {
+        (bound + next) / 2.0
+    } else {
+        bound
+    }
+}
+
+/// The judgement of a growth ratio `growth` at `scale` times the size against `bound`, at
+/// `version`: within strictly below the bound; a warning before 1.0.0 under
+/// [`growth_red_at`]; red otherwise, and for a value that is not a finite number.
+pub fn judge_growth(growth: f64, scale: f64, bound: f64, version: &str) -> Judgement {
+    if !growth.is_finite() || !bound.is_finite() || bound <= 0.0 {
+        return Judgement::Red;
+    }
+    if growth < bound {
+        Judgement::Within
+    } else if performance_warns(version) && growth < growth_red_at(scale, bound) {
+        Judgement::Warn
+    } else {
+        Judgement::Red
+    }
+}
+
+/// A growth check (Owner decision 67, #2827): `growth`, the ratio of the times of two sizes
+/// `scale` times apart, against `bound`, judged by [`judge_growth`]. A warning is written as
+/// [`performance`] writes it; a failure panics with `message`.
+// A missed limit is how a test fails, as the `assert!` it replaces failed.
+#[allow(clippy::panic)]
+#[track_caller]
+pub fn performance_growth(
+    what: &str,
+    growth: f64,
+    scale: f64,
+    bound: f64,
+    message: impl FnOnce() -> String,
+) {
+    match judge_growth(growth, scale, bound, VERSION) {
+        Judgement::Within => {}
+        Judgement::Warn => warn(
+            what,
+            &message(),
+            "over its bound, under the midpoint to the next complexity class",
+        ),
+        Judgement::Red => panic!(
+            "{} (a growth check: red before 1.0.0 from {:.1}x, the midpoint between its bound and \
+             the next complexity class at {scale}x the size, and at its bound from 1.0.0; version \
+             {VERSION}, Owner decision 67)",
+            message(),
+            growth_red_at(scale, bound)
+        ),
+    }
+}
+
+/// A performance check of a band (a growth ratio, at `scale` times the size, that its cost keeps
+/// between `low` and `high`): above `high` it is judged as [`performance_growth`] judges it, so
+/// a jump of complexity class fails. Below `low`, which no slow path gives
+/// (a fixed cost or noise in the smaller run does), it is the mirror: before 1.0.0 it warns down
+/// to a third of `low` and fails below that, and from 1.0.0 it fails below `low`. A value at or
+/// below 0, or not a finite number, fails: work was skipped, or the measure is broken.
+// A missed limit is how a test fails, as the `assert!` it replaces failed.
+#[allow(clippy::panic)]
+#[track_caller]
+pub fn performance_band(
+    what: &str,
+    measured: f64,
+    scale: f64,
+    low: f64,
+    high: f64,
+    message: impl FnOnce() -> String,
+) {
+    if measured.is_finite() && measured < low {
+        if measured > 0.0 && measured > low / RED_FACTOR && performance_warns(VERSION) {
+            warn(
+                what,
+                &message(),
+                "below its band, above a third of its low end",
+            );
+            return;
+        }
+        panic!(
+            "{} (below its band: red under a third of its low end before 1.0.0, under its low end \
+             from 1.0.0, and at 0 or below; version {VERSION}, Owner decision 61)",
+            message()
+        );
+    }
+    performance_growth(what, measured, scale, high, message);
+}
+
+/// The warning of a performance check over its limit: one line on standard error, unbuffered
+/// and outside the test harness's capture, and one line appended to `UNA_TIME_WARNINGS` when
+/// set. A failure to write either is ignored: the warning never fails the test.
+fn warn(what: &str, message: &str, how: &str) {
+    let line = format!(
+        "time-check: WARN performance: {what}: {} ({how}; performance checks warn until 1.0.0, \
+         version {VERSION}, Owner decision 61, #2827)\n",
+        message.replace('\n', " ")
+    );
+    let _ = std::io::stderr().lock().write_all(line.as_bytes());
+    // A test reads the environment here only to find where the warnings go.
+    #[allow(clippy::disallowed_methods)]
+    if let Some(path) = std::env::var_os("UNA_TIME_WARNINGS")
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
 
 /// The least time, in seconds, that a measurement past the fixed cost counts as: below it, a
 /// ratio would measure the clock's noise rather than the work.
@@ -79,14 +300,17 @@ pub fn assert_growth(
         }
         rounds += 1;
     }
+    // Each growth is a growth check (Owner decisions 61 and 67, #2827): over its bound it warns
+    // before 1.0.0, and fails from the midpoint to the next complexity class at this step's scale.
     for (step, growth) in growths(&times, fixed, floor).into_iter().enumerate() {
         let ratio = sizes[step + 1] as f64 / sizes[step] as f64;
-        assert!(
-            growth < bound,
-            "{what}: {ratio}x the size took {growth:.1}x as long, past the fixed cost of \
-             {fixed:.4}s, against a bound of {bound}x (sizes {sizes:?}, best of {rounds} rounds \
-             {times:?}, first times {first:?})"
-        );
+        performance_growth(what, growth, ratio, bound, || {
+            format!(
+                "{what}: {ratio}x the size took {growth:.1}x as long, past the fixed cost of \
+                 {fixed:.4}s, against a bound of {bound}x (sizes {sizes:?}, best of {rounds} \
+                 rounds {times:?}, first times {first:?})"
+            )
+        });
     }
 }
 

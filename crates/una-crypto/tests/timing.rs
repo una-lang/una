@@ -130,7 +130,7 @@ fn comparison_time_does_not_depend_on_the_first_difference() {
             black_box(ct::eq(black_box(&a), black_box(&other[..])));
         },
     );
-    assert!(t.abs() < LIMIT, "ct::eq t = {t}");
+    assert!(t.abs() < LIMIT, "timing-channel verdict: ct::eq t = {t}");
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn aead_rejection_time_does_not_depend_on_the_tag_byte_that_differs() {
             black_box(open_in_place(&key, &nonce, b"", &mut state.buf, tag).is_err());
         },
     );
-    assert!(t.abs() < LIMIT, "aead open t = {t}");
+    assert!(t.abs() < LIMIT, "timing-channel verdict: aead open t = {t}");
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn x25519_time_does_not_depend_on_the_scalar() {
             black_box(x25519::x25519(black_box(scalar), black_box(&point)));
         },
     );
-    assert!(t.abs() < LIMIT, "x25519 t = {t}");
+    assert!(t.abs() < LIMIT, "timing-channel verdict: x25519 t = {t}");
 }
 
 /// The input of a seal test: the key and the data sealed in place.
@@ -232,7 +232,10 @@ fn aes_gcm_time_does_not_depend_on_the_key_or_the_plaintext() {
             );
         },
     );
-    assert!(t.abs() < LIMIT, "aes-128-gcm seal t = {t}");
+    assert!(
+        t.abs() < LIMIT,
+        "timing-channel verdict: aes-128-gcm seal t = {t}"
+    );
 
     // AES-256: the same plaintext for both classes, a fixed key against random keys.
     let fixed_key = [0u8; 32];
@@ -259,7 +262,10 @@ fn aes_gcm_time_does_not_depend_on_the_key_or_the_plaintext() {
             );
         },
     );
-    assert!(t.abs() < LIMIT, "aes-256-gcm seal t = {t}");
+    assert!(
+        t.abs() < LIMIT,
+        "timing-channel verdict: aes-256-gcm seal t = {t}"
+    );
 }
 
 #[test]
@@ -282,5 +288,8 @@ fn aes_gcm_rejection_time_does_not_depend_on_the_tag_byte_that_differs() {
             black_box(g.open_in_place(&nonce, b"", &mut state.buf, tag).is_err());
         },
     );
-    assert!(t.abs() < LIMIT, "aes-gcm open t = {t}");
+    assert!(
+        t.abs() < LIMIT,
+        "timing-channel verdict: aes-gcm open t = {t}"
+    );
 }

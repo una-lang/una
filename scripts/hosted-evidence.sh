@@ -177,6 +177,28 @@ if [ "$leg" = archive ]; then
     [ "$(cut -d ' ' -f 1 "$target/$name.sha256")" = "$archive" ] || fail "$name does not match its .sha256 file"
     echo "hosted: archive $name sha256 $archive"
 fi
+# The timing-channel tests that failed on the runner as a warning (Owner decisions 61 and 67,
+# #2827): each `PATH::TEST` of a test file, which must have the x86-64 confirmation of the same
+# runner in timing_channel_runs, `PATH::TEST=failed,passed,passed` (it failed, then passed both
+# of its runs again alone: 2 of 3). The evidence then passes with the warning; the `linux` gate
+# of scripts/release-gates.sh still needs its quiet Mac's `timing-channels` gate to have passed
+# the same test: it fails when the Mac failed it (confirmed), and could not run without a Mac
+# result. A warning without that record fails the evidence.
+if [ "$leg" = linux ]; then
+    warned=$(value timing_channel_warn)
+    runs=" $(value timing_channel_runs) "
+    for test in $warned; do
+        printf '%s' "$test" | grep -Eqx 'crates/[A-Za-z0-9_./-]+::[A-Za-z0-9_]+' \
+            || fail "the manifest's timing_channel_warn names $test, not PATH::TEST"
+        case $runs in
+            *" $test=failed,passed,passed "*) ;;
+            *) fail "the manifest's timing_channel_warn names $test, and its timing_channel_runs has no $test=failed,passed,passed (Owner decision 67, #2827)" ;;
+        esac
+    done
+    if [ -n "$warned" ]; then
+        echo "hosted: timing-channel WARN $warned (failed, then passed 2 runs alone on the runner: 2 of 3 on x86-64, #2827)"
+    fi
+fi
 # The runner's log, every line after `| `, so that no line of it can read as one of this
 # checker's own `hosted: ` lines (#2329).
 echo "== the runner's log ($leg.log, sha256 $(value log_sha256))"

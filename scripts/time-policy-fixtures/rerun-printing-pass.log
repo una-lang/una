@@ -1,0 +1,12 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+     Running tests/oracles.rs (target/debug/deps/oracles-6bb47be3f68fb93a)
+
+running 1 test
+test printing_oracle ... native run 0 key 0: ready at 630.7 ms, probe 18.65 ms
+native run 1 key 0: ready at 630.7 ms, probe 18.65 ms
+native run 2 key 0: ready at 630.7 ms, probe 18.65 ms
+key 0 against key 1: U = 112, z = 0.412, p = 6.803e-1
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+

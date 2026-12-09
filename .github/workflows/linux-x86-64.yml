@@ -28,6 +28,9 @@ on:
       - .github/workflows/linux-x86-64.yml
       - scripts/hosted-x86-64.sh
       - scripts/hosted-evidence.sh
+      - scripts/time-policy.py
+      - scripts/time-checks.tsv
+      - scripts/time-policy-fixtures/**
       - scripts/local-ci.sh
       - scripts/local-ci/**
       - scripts/limits.sh
@@ -136,6 +139,16 @@ jobs:
         env:
           LEG: ${{ matrix.leg }}
         run: scripts/hosted-x86-64.sh "$LEG" "$RUNNER_TEMP/evidence"
+      - name: Show the timing-channel warnings
+        # Owner decisions 61 and 67 (#2827): on this noisy runner a timing-channel oracle's verdict
+        # that passes both of its runs again alone (2 of 3) is a warning, and the leg passes. Each
+        # becomes an annotation of the check, so that a green check is never read as "the oracles
+        # passed".
+        # The names come from scripts/time-policy.py, a path and a test name of fixed characters.
+        if: always() && matrix.leg == 'linux'
+        run: |
+          sed -n 's/^time-policy: WARN timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*\) (noisy runner: failed, then passed 2 runs alone, 2 of 3 on x86-64, #2827)$/::warning title=timing-channel warning (not a pass)::\1 failed its oracle on this noisy runner, then passed 2 runs alone (2 of 3; Owner decision 67, #2827)/p' \
+            "$RUNNER_TEMP/evidence/linux.log" || true
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,0 +1,21 @@
+   Compiling a v0.1.0 (/work/fixture)
+error[E0308]: mismatched types
+  --> tests/oracles.rs:35:51
+   |
+35 |     let code: u8 = if fails("FUNCTIONAL_FAILS") { Some(1) } else { Some(0) };
+   |                                                   ^^^^^^^ expected `u8`, found `Option<{integer}>`
+   |
+   = note: expected type `u8`
+              found enum `Option<{integer}>`
+
+error[E0308]: mismatched types
+  --> tests/oracles.rs:35:68
+   |
+35 |     let code: u8 = if fails("FUNCTIONAL_FAILS") { Some(1) } else { Some(0) };
+   |                                                                    ^^^^^^^ expected `u8`, found `Option<{integer}>`
+   |
+   = note: expected type `u8`
+              found enum `Option<{integer}>`
+
+For more information about this error, try `rustc --explain E0308`.
+error: could not compile `a` (test "oracles") due to 2 previous errors

@@ -16,6 +16,10 @@
 )]
 
 mod common;
+// The policy of performance checks (Owner decision 61, #2827): each bound here warns before 1.0.0
+// and fails at 3 times its limit (`una-cli/tests/common/timing.rs`).
+#[path = "../../una-cli/tests/common/timing.rs"]
+mod timing;
 
 use std::time::Instant;
 use una_crypto::aes_gcm::AesGcm;
@@ -82,11 +86,15 @@ fn time_is_linear_in_the_message_size() {
         let t_large = seconds(|| run(name, &mut large));
         let ratio = t_large / t_small;
         // 8x the data: linear is 8; allow 4 to 16.
-        assert!((4.0..16.0).contains(&ratio), "{name}: ratio {ratio:.2}");
+        timing::performance_band("perf linear", ratio, 8.0, 4.0, 16.0, || {
+            format!("{name}: ratio {ratio:.2}")
+        });
         let mib_s = 32.0 / t_large;
         // The bitsliced AES-GCM is slower by design (ADR 0133 rule 14).
         let floor = if name.starts_with("aes") { 5.0 } else { 50.0 };
-        assert!(mib_s > floor, "{name}: {mib_s:.0} MiB/s");
+        timing::performance_floor("perf throughput", mib_s, floor, || {
+            format!("{name}: {mib_s:.0} MiB/s")
+        });
     }
 }
 
@@ -105,7 +113,9 @@ fn one_scalar_multiplication_is_fast() {
         }
         std::hint::black_box(x);
     }) / 200.0;
-    assert!(t < 500e-6, "{:.1} us per X25519", t * 1e6);
+    timing::performance("perf x25519", t, 500e-6, || {
+        format!("{:.1} us per X25519", t * 1e6)
+    });
 }
 
 #[test]
@@ -129,13 +139,17 @@ fn ed25519_verification_is_fast_and_linear_in_the_message() {
             assert!(verify(&pk, tiny, &sig_tiny).is_ok());
         }
     }) / 20.0;
-    assert!(t < 5e-3, "{:.2} ms per Ed25519 verification", t * 1e3);
+    timing::performance("perf ed25519", t, 5e-3, || {
+        format!("{:.2} ms per Ed25519 verification", t * 1e3)
+    });
     // Large messages: the cost is the hash, linear in the size (8x data: 4 to 16x time once the
     // fixed group work is a small part of it).
     let t_small = seconds(|| assert!(verify(&pk, &small, &sig_small).is_ok()));
     let t_large = seconds(|| assert!(verify(&pk, &large, &sig_large).is_ok()));
     let ratio = t_large / t_small;
-    assert!((3.0..16.0).contains(&ratio), "ratio {ratio:.2}");
+    timing::performance_band("perf ed25519 linear", ratio, 8.0, 3.0, 16.0, || {
+        format!("ratio {ratio:.2}")
+    });
 }
 
 #[test]
@@ -175,7 +189,9 @@ fn ecdsa_verification_is_fast_and_linear_in_the_message() {
             }
         }) / 10.0;
         eprintln!("{curve:?}: {:.0} us per verification", t * 1e6);
-        assert!(t < budget, "{curve:?}: {:.2} ms per verification", t * 1e3);
+        timing::performance("perf ecdsa", t, budget, || {
+            format!("{curve:?}: {:.2} ms per verification", t * 1e3)
+        });
         // Large messages: the cost is the hash, linear in the size.
         let small = vec![1u8; 1 << 20];
         let large = vec![1u8; 8 << 20];
@@ -186,7 +202,9 @@ fn ecdsa_verification_is_fast_and_linear_in_the_message() {
         let t_large =
             seconds(|| assert!(verify_fixed(curve, hash, &pk, &large, &sig_large).is_ok()));
         let ratio = t_large / t_small;
-        assert!((3.0..16.0).contains(&ratio), "{curve:?}: ratio {ratio:.2}");
+        timing::performance_band("perf ecdsa linear", ratio, 8.0, 3.0, 16.0, || {
+            format!("{curve:?}: ratio {ratio:.2}")
+        });
     }
 }
 
@@ -251,10 +269,16 @@ fn rsa_verification_is_quadratic_in_the_modulus_and_linear_in_the_message() {
     // effects widen the band: 2.5 to 7 (a cubic algorithm would give 8).
     for (pair, label) in times.windows(2).zip(["2048 to 4096", "4096 to 8192"]) {
         let ratio = pair[1] / pair[0];
-        assert!((2.5..7.0).contains(&ratio), "{label}: ratio {ratio:.2}");
+        timing::performance_band("perf rsa modulus", ratio, 2.0, 2.5, 7.0, || {
+            format!("{label}: ratio {ratio:.2}")
+        });
     }
-    assert!(times[0] < 3e-3, "{:.2} ms for 2048 bits", times[0] * 1e3);
-    assert!(times[2] < 40e-3, "{:.2} ms for 8192 bits", times[2] * 1e3);
+    timing::performance("perf rsa 2048", times[0], 3e-3, || {
+        format!("{:.2} ms for 2048 bits", times[0] * 1e3)
+    });
+    timing::performance("perf rsa 8192", times[2], 40e-3, || {
+        format!("{:.2} ms for 8192 bits", times[2] * 1e3)
+    });
     // Large messages: the cost is the hash, linear in the size. The signature does not match the
     // message, so the result is a refusal after the hash and the exponentiation both ran.
     let (der, _, sig) = rsa_known_answer(&doc, "k2048");
@@ -264,5 +288,7 @@ fn rsa_verification_is_quadratic_in_the_modulus_and_linear_in_the_message() {
     let t_small = seconds(|| assert!(key.verify_pkcs1(HashAlg::Sha256, &small, &sig).is_err()));
     let t_large = seconds(|| assert!(key.verify_pkcs1(HashAlg::Sha256, &large, &sig).is_err()));
     let ratio = t_large / t_small;
-    assert!((3.0..16.0).contains(&ratio), "message ratio {ratio:.2}");
+    timing::performance_band("perf rsa linear", ratio, 8.0, 3.0, 16.0, || {
+        format!("message ratio {ratio:.2}")
+    });
 }
