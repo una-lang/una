@@ -1,0 +1,91 @@
+-- test: in edition 0.5, a function type nested in a stored value's type arguments (`List`, a generic kind, `Result`, a parameter of a parameter) is checked at the store, a `with` without `edit` is a store too, and `update` with a plain initial value and a record field update stay refuted (ADR 0037 rule 2, ADR 0103 rule 3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/m.una:38:29
+-- expect: error U5001 at src/m.una:46:21
+-- expect: error U5001 at src/m.una:54:29
+-- expect: error U5001 at src/m.una:63:21
+-- expect: error U5001 at src/m.una:72:36
+-- expect: error U5001 at src/m.una:74:19
+-- expect: error U5001 at src/m.una:81:3
+-- expect: error U5001 at src/m.una:81:8
+-- expect: error U5001 at src/m.una:81:48
+-- expect: error U5001 at src/m.una:90:11
+module m
+
+import std.collections (HashMap, Stack, empty_hash_map, empty_stack)
+
+pub kind Pos = Int where it > 0
+
+zero(x: Int) -> Int = 0
+
+one(x: Int) -> Pos = 1
+
+share(x: Pos) -> Int = 100 / x
+
+--- A record with a refined function field.
+pub kind Handler
+  run: fn(Int) -> Pos
+
+--- A generic box.
+pub kind Box[T]
+  value: T
+
+--- `List[fn(Int) -> Int]` stored as `List[fn(Int) -> Pos]` by `set`.
+pub map_of_lists() -> Int
+=
+  var m: Map[Int, List[fn(Int) -> Pos]] = empty_map()
+  const xs: List[fn(Int) -> Int] = [zero]
+  edit m.set(key: 1, value: xs)
+  0
+
+--- `Box[fn(Int) -> Int]` pushed onto `Stack[Box[fn(Int) -> Pos]]`.
+pub stack_of_boxes() -> Int
+=
+  var s: Stack[Box[fn(Int) -> Pos]] = empty_stack()
+  const b: Box[fn(Int) -> Int] = Box(value: zero)
+  edit s.push(item: b)
+  0
+
+--- `Result[fn(Int) -> Int, Text]` stored in a hash map of `Result[fn(Int) -> Pos, Text]`.
+pub hash_map_of_results() -> Int
+=
+  var m: HashMap[Int, Result[fn(Int) -> Pos, Text]] = empty_hash_map()
+  const r: Result[fn(Int) -> Int, Text] = Ok(zero)
+  edit m.set(key: 1, value: r)
+  0
+
+--- Contravariant nested: `fn(fn(Int) -> Int) -> Int` holds a parameter that must accept any `fn(Int) -> Int`.
+apply_pos(g: fn(Int) -> Pos) -> Int = 100 / g(5)
+
+pub nested_contra() -> Int
+=
+  var s: Stack[fn(fn(Int) -> Int) -> Int] = empty_stack()
+  edit s.push(item: apply_pos)
+  when s.peek()
+    is Some(h) -> h(zero)
+    is None -> 0
+
+--- `with` without `edit` and without an annotation on the result.
+pub map_with_unannotated() -> Int
+=
+  const m: Map[Int, fn(Int) -> Pos] = empty_map()
+  const m2 = m.with(key: 1, value: zero)
+  when m2.get(key: 1)
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- Map `update` with a plain initial value.
+pub map_update_initial() -> Int
+=
+  var m: Map[Int, fn(Int) -> Pos] = empty_map()
+  edit m.update(key: 1, initial: zero, change: fn(g: fn(Int) -> Pos) -> g)
+  when m.get(key: 1)
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- A record field update.
+pub record_update() -> Int
+=
+  var h = Handler(run: one)
+  h.run = zero
+  100 / h.run(5)

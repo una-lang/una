@@ -1,0 +1,77 @@
+-- test: in edition 0.5, a function value stored through a generic helper, by an `edit` parameter or a returned stack, in either argument order and contravariant too, is refuted at the flow of the helper's result or argument, and one stored by a queue's `push_front` at the stored value (ADR 0037 rule 2, ADR 0103 rule 3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/m.una:40:12
+-- expect: error U5001 at src/m.una:48:36
+-- expect: error U5001 at src/m.una:56:36
+-- expect: error U5001 at src/m.una:65:12
+-- expect: error U5001 at src/m.una:74:27
+module m
+
+import std.collections (Queue, Stack, empty_queue, empty_stack)
+
+pub kind Pos = Int where it > 0
+
+zero(x: Int) -> Int = 0
+
+share(x: Pos) -> Int = 100 / x
+
+--- A generic helper that pushes onto its `edit` parameter.
+put[T](edit s: Stack[T], item: T) -> Unit
+=
+  edit s.push(item: item)
+
+--- A generic helper that returns the stack with the item pushed.
+pushed[T](s: Stack[T], item: T) -> Stack[T]
+=
+  var t = s
+  edit t.push(item: item)
+  t
+
+--- The item parameter first, so `T` could be read from it.
+pushed_rev[T](item: T, s: Stack[T]) -> Stack[T]
+=
+  var t = s
+  edit t.push(item: item)
+  t
+
+pub helper_edit() -> Int
+=
+  var s: Stack[fn(Int) -> Pos] = empty_stack()
+  put(edit s, item: zero)
+  when s.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+pub helper_returned() -> Int
+=
+  const s0: Stack[fn(Int) -> Pos] = empty_stack()
+  const s: Stack[fn(Int) -> Pos] = pushed(s0, item: zero)
+  when s.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+pub helper_returned_rev() -> Int
+=
+  const s0: Stack[fn(Int) -> Pos] = empty_stack()
+  const s: Stack[fn(Int) -> Pos] = pushed_rev(zero, s: s0)
+  when s.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- Contravariant, through the helper: `fn(Pos) -> Int` into `Stack[fn(Int) -> Int]`.
+pub helper_contra() -> Int
+=
+  var s: Stack[fn(Int) -> Int] = empty_stack()
+  put(edit s, item: share)
+  when s.peek()
+    is Some(g) -> g(0)
+    is None -> 0
+
+--- Queue `push_front`.
+pub queue_front() -> Int
+=
+  var q: Queue[fn(Int) -> Pos] = empty_queue()
+  edit q.push_front(item: zero)
+  when q.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0

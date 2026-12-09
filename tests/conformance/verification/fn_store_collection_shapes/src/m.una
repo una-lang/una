@@ -1,0 +1,156 @@
+-- test: in edition 0.5, a function value stored into a collection is checked against the stored-at type wherever the function type sits and whatever the store's form: `push_front`, a function type nested in `List`, a generic kind or `Result`, a contravariant parameter nested in a parameter, an `edit` on a field place, a constructor written inline, a kind that stands for a function type and a `with` without `edit` are each refuted at the stored value, and the same stores with a function of the same type, a weaker parameter or a stronger result are proven (ADR 0037 rule 2, ADR 0103 rule 3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/m.una:51:27
+-- expect: error U5001 at src/m.una:58:29
+-- expect: error U5001 at src/m.una:65:21
+-- expect: error U5001 at src/m.una:72:29
+-- expect: error U5001 at src/m.una:78:21
+-- expect: error U5001 at src/m.una:84:38
+-- expect: error U5001 at src/m.una:90:27
+-- expect: error U5001 at src/m.una:96:21
+-- expect: error U5001 at src/m.una:102:29
+-- expect: error U5001 at src/m.una:108:21
+-- expect: error U5001 at src/m.una:114:36
+module m
+
+import std.collections (HashMap, Queue, Stack, empty_hash_map, empty_queue, empty_stack)
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+--- A kind whose representation is a refined function type.
+pub kind PosFn = fn(Int) -> Pos
+
+--- A generic box.
+pub kind Box[T]
+  value: T
+
+--- A record that holds refined function collections.
+pub kind Registry
+  handlers: Map[Int, fn(Int) -> Pos]
+  stack: Stack[fn(Int) -> Pos]
+
+zero(x: Int) -> Int = 0
+
+one(x: Int) -> Pos = 1
+
+share(x: Pos) -> Int = 100 / x
+
+plain(x: Int) -> Int = x
+
+apply_pos(g: fn(Int) -> Pos) -> Int = 100 / g(5)
+
+apply_int(g: fn(Int) -> Int) -> Int = g(5)
+
+-- Refused: one U5001 each, at the stored value.
+
+pub queue_front() -> Int
+=
+  var q: Queue[fn(Int) -> Pos] = empty_queue()
+  edit q.push_front(item: zero)
+  0
+
+pub map_of_lists() -> Int
+=
+  var m: Map[Int, List[fn(Int) -> Pos]] = empty_map()
+  const xs: List[fn(Int) -> Int] = [zero]
+  edit m.set(key: 1, value: xs)
+  0
+
+pub stack_of_boxes() -> Int
+=
+  var s: Stack[Box[fn(Int) -> Pos]] = empty_stack()
+  const b: Box[fn(Int) -> Int] = Box(value: zero)
+  edit s.push(item: b)
+  0
+
+pub hash_map_of_results() -> Int
+=
+  var m: HashMap[Int, Result[fn(Int) -> Pos, Oops]] = empty_hash_map()
+  const r: Result[fn(Int) -> Int, Oops] = Ok(zero)
+  edit m.set(key: 1, value: r)
+  0
+
+pub nested_contra() -> Int
+=
+  var s: Stack[fn(fn(Int) -> Int) -> Int] = empty_stack()
+  edit s.push(item: apply_pos)
+  0
+
+pub field_map_set() -> Int
+=
+  var r = Registry(handlers: empty_map(), stack: empty_stack())
+  edit r.handlers.set(key: 1, value: zero)
+  0
+
+pub field_stack_push() -> Int
+=
+  var r = Registry(handlers: empty_map(), stack: empty_stack())
+  edit r.stack.push(item: zero)
+  0
+
+pub inline_some() -> Int
+=
+  var s: Stack[Option[fn(Int) -> Pos]] = empty_stack()
+  edit s.push(item: Some(zero))
+  0
+
+pub inline_box() -> Int
+=
+  var m: Map[Int, Box[fn(Int) -> Pos]] = empty_map()
+  edit m.set(key: 1, value: Box(value: zero))
+  0
+
+pub alias_push() -> Int
+=
+  var s: Stack[PosFn] = empty_stack()
+  edit s.push(item: zero)
+  0
+
+pub map_with_unannotated() -> Int
+=
+  const m: Map[Int, fn(Int) -> Pos] = empty_map()
+  const m2 = m.with(key: 1, value: zero)
+  m2.len
+
+-- Accepted: no obligation, or each one proven.
+
+pub same_type() -> Int
+=
+  var s: Stack[fn(Int) -> Pos] = empty_stack()
+  edit s.push(item: one)
+  0
+
+pub weaker_param() -> Int
+=
+  var s: Stack[fn(Pos) -> Int] = empty_stack()
+  edit s.push(item: plain)
+  0
+
+pub stronger_result() -> Int
+=
+  var m: Map[Int, fn(Int) -> Int] = empty_map()
+  edit m.set(key: 1, value: one)
+  0
+
+pub nested_contra_valid() -> Int
+=
+  var s: Stack[fn(fn(Int) -> Pos) -> Int] = empty_stack()
+  edit s.push(item: apply_int)
+  0
+
+pub boxes_valid() -> Int
+=
+  var s: Stack[Box[fn(Int) -> Int]] = empty_stack()
+  const b: Box[fn(Int) -> Pos] = Box(value: one)
+  edit s.push(item: b)
+  0
+
+pub alias_valid() -> Int
+=
+  var s: Stack[PosFn] = empty_stack()
+  edit s.push(item: one)
+  when s.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0

@@ -1,0 +1,106 @@
+-- test: in edition 0.5, a function value stored by `set` on a map or a hash map, or by `push` on a stack, a queue or a priority queue, flows into the element's function type, with the obligations of its result and its parameters: a `fn(Int) -> Int` stored as `fn(Int) -> Pos`, nested in an `Option` too, and a `fn(Pos) -> Int` stored as `fn(Int) -> Int`, are refuted, and a function whose result is `Pos` is proven (ADR 0037 rule 2, ADR 0103 rule 3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/stores.una:30:29
+-- expect: error U5001 at src/stores.una:36:29
+-- expect: error U5001 at src/stores.una:42:21
+-- expect: error U5001 at src/stores.una:48:21
+-- expect: error U5001 at src/stores.una:54:21
+-- expect: error U5001 at src/stores.una:61:29
+-- expect: error U5001 at src/stores.una:67:21
+module stores
+
+import std.collections (HashMap, PriorityQueue, Queue, Stack, empty_hash_map, empty_queue,
+  empty_stack, lowest_first
+)
+
+pub kind Pos = Int where it > 0
+
+--- A function whose result is 0, which is no `Pos`.
+zero(x: Int) -> Int = 0
+
+--- A function whose result is a `Pos`.
+one(x: Int) -> Pos = 1
+
+--- A function that divides by its parameter, which must be a `Pos`.
+share(x: Pos) -> Int = 100 / x
+
+pub map_set_refuted() -> Int
+=
+  var m: Map[Int, fn(Int) -> Pos] = empty_map()
+  edit m.set(key: 1, value: zero)
+  0
+
+pub hash_map_set_refuted() -> Int
+=
+  var m: HashMap[Int, fn(Int) -> Pos] = empty_hash_map()
+  edit m.set(key: 1, value: zero)
+  0
+
+pub stack_push_refuted() -> Int
+=
+  var s: Stack[fn(Int) -> Pos] = empty_stack()
+  edit s.push(item: zero)
+  0
+
+pub queue_push_refuted() -> Int
+=
+  var q: Queue[fn(Int) -> Pos] = empty_queue()
+  edit q.push(item: zero)
+  0
+
+pub priority_push_refuted() -> Int
+=
+  var q: PriorityQueue[fn(Int) -> Pos, Int] = lowest_first()
+  edit q.push(item: zero, priority: 1)
+  0
+
+pub nested_refuted() -> Int
+=
+  var m: Map[Int, Option[fn(Int) -> Pos]] = empty_map()
+  const o: Option[fn(Int) -> Int] = Some(zero)
+  edit m.set(key: 1, value: o)
+  0
+
+pub parameter_refuted() -> Int
+=
+  var s: Stack[fn(Int) -> Int] = empty_stack()
+  edit s.push(item: share)
+  0
+
+pub map_set_proven() -> Int
+=
+  var m: Map[Int, fn(Int) -> Pos] = empty_map()
+  edit m.set(key: 1, value: one)
+  0
+
+pub hash_map_set_proven() -> Int
+=
+  var m: HashMap[Int, fn(Int) -> Pos] = empty_hash_map()
+  edit m.set(key: 1, value: one)
+  0
+
+pub stack_push_proven() -> Int
+=
+  var s: Stack[fn(Int) -> Pos] = empty_stack()
+  edit s.push(item: one)
+  when s.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+pub queue_push_proven() -> Int
+=
+  var q: Queue[fn(Int) -> Pos] = empty_queue()
+  edit q.push(item: one)
+  0
+
+pub priority_push_proven() -> Int
+=
+  var q: PriorityQueue[fn(Int) -> Pos, Int] = lowest_first()
+  edit q.push(item: one, priority: 1)
+  0
+
+pub parameter_proven() -> Int
+=
+  var s: Stack[fn(Pos) -> Int] = empty_stack()
+  edit s.push(item: share)
+  0
