@@ -1,7 +1,9 @@
--- test: after a `for ever` with `on stop`, the length frame holds of a binding only when the body and `on stop` both keep its length, since the loop's value is the state `on stop` returns: a block that appends to a list or rebinds an array to a shorter one breaks it, and a block that only sets an element of either keeps it (ADR 0071 D2, ADR 0116 V3)
+-- test: after a `for ever` with `on stop`, the length frame holds of a binding only when the body and `on stop` both keep its length, since the loop's value is the state `on stop` returns: a block that appends to a list, rebinds an array to a shorter one, swaps two arrays or removes a map key breaks it, and a block that only sets an element of either keeps it (ADR 0071 D2, ADR 0116 V3)
 -- spec: spec/17 §5
--- expect: error U5002 at src/stopped.una:17:3
--- expect: error U5002 at src/stopped.una:28:3
+-- expect: error U5002 at src/stopped.una:19:3
+-- expect: error U5002 at src/stopped.una:30:3
+-- expect: error U5002 at src/stopped.una:69:3
+-- expect: error U5002 at src/stopped.una:83:3
 module stopped
 
 --- `on stop` appends: after the loop, the length is not the entry one.
@@ -51,3 +53,31 @@ pub set_kept() -> Int
     if a.len > 0
       edit a.set(index: 0, item: 7)
   a.get(index: 1)
+
+--- `on stop` swaps two arrays of different lengths: neither keeps its length.
+pub swapped() -> Int
+  diverges
+=
+  var a = array([1])
+  var b = array([1, 2])
+  for ever
+    stop
+  on stop
+    const t = a
+    a = b
+    b = t
+  b.get(index: 1)
+
+--- `on stop` removes a key from a map: its length after the loop is not the entry one.
+pub removed() -> Int
+  diverges
+=
+  var m: Map[Text, Int] = empty_map()
+  m = m.with(key: "a", value: 1)
+  const before = m.len
+  for ever
+    stop
+  on stop
+    m = m.without(key: "a")
+  const n = if m.len == before then 1 else 0
+  100 / n
