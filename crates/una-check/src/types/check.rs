@@ -427,6 +427,10 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// The labels of values whose type held a variable, as code read them, checked again once
     /// the declaration ends ([`Checker::settle_flows`], #2793).
     pub(crate) unsettled_reads: Vec<super::flow::UnsettledRead>,
+    /// The arguments for `of` parameters that ran effects or failures under a raise whose type
+    /// variables could still rise, checked again once the declaration ends
+    /// ([`Checker::settle_raises`], #2803).
+    pub(crate) unsettled_raises: Vec<super::effects::UnsettledRaise>,
     /// The statement whose expression is checked, for repairs that add a `with` binding.
     pub(crate) statement: Option<Statement>,
     /// In a `do` line, the operands of `attempt` and the lambdas, whose failures do not reach
@@ -659,6 +663,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             escaped: Vec::new(),
             unsettled_flows: Vec::new(),
             unsettled_reads: Vec::new(),
+            unsettled_raises: Vec::new(),
             statement: None,
             absorbed: Vec::new(),
             started,
@@ -1149,6 +1154,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         // Before the declaration's diagnostics are counted: the variables have their final
         // labels only now.
         self.settle_flows();
+        self.settle_raises();
         let Checker {
             module,
             report,

@@ -10,7 +10,7 @@ use una_syntax::ast::{
 
 use super::check::Checker;
 use super::label::Label;
-use super::ty::{Shared, Ty};
+use super::ty::{Flagged, Shared, Ty};
 
 /// How a body mentions a parameter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -403,6 +403,76 @@ pub(crate) struct OfArgument {
     /// For `first_where`, whose calls stop at the first accepted element: the lambda's result
     /// label raises the program counter of its effects too.
     pub(crate) by_result: bool,
+    /// What `raise` was resolved from, resolved again once the declaration ends (#2803).
+    pub(crate) source: OfRaise,
+    /// The call the argument is given to.
+    pub(crate) call: Span,
+}
+
+/// What decides the label an argument for an `of` parameter runs under. A type variable in it
+/// can rise after the argument is checked, by a later argument or by the argument itself, so
+/// the label is resolved again with the declaration's final labels (#2803).
+#[derive(Clone, Debug)]
+pub(crate) enum OfRaise {
+    /// Nothing raises it.
+    Public,
+    /// A function of the package: its decisions on type parameters, instantiated.
+    Decided(Label),
+    /// `map`, `filter` and `fold`: the top label of the list.
+    Top(Ty),
+    /// `first_where`: the deep label of the list.
+    Deep(Ty),
+    /// The `update` of a map: the map's top label, its key position's labels and the key's.
+    Update(Ty, Option<Ty>),
+}
+
+impl OfRaise {
+    /// Whether a type variable in it can still rise.
+    fn varies(&self) -> bool {
+        match self {
+            Self::Public => false,
+            Self::Decided(label) => label.symbols.iter().any(|s| s.starts_with('?')),
+            Self::Top(ty) | Self::Deep(ty) | Self::Update(ty, None) => varies(ty),
+            Self::Update(map, Some(key)) => varies(map) || varies(key),
+        }
+    }
+}
+
+/// Whether `ty` holds a type variable, or a label that names one, which can still rise.
+fn varies(ty: &Ty) -> bool {
+    let flags = ty.flags();
+    flags.var || flags.var_label
+}
+
+/// How an argument for an `of` parameter that ran effects or failures was given.
+#[derive(Clone, Debug)]
+pub(crate) enum OfSite {
+    /// A lambda; whether its body performs effects.
+    Lambda(bool),
+    /// A function value: its type, whose own label raises the label it runs under.
+    Function(Ty),
+    /// A parameter of the function being checked that an `of` clause names, passed on: its
+    /// name and its index.
+    Param(String, usize),
+}
+
+/// An argument for an `of` parameter that ran effects or failures under a label resolved
+/// while a type variable in it could still rise, checked again once the declaration ends
+/// ([`Checker::settle_raises`], #2803).
+#[derive(Clone, Debug)]
+pub(crate) struct UnsettledRaise {
+    span: Span,
+    source: OfRaise,
+    site: OfSite,
+    /// The call the argument is given to.
+    call: Span,
+    /// Whether labels were checked where it was given; otherwise the raise only feeds the
+    /// function's summary.
+    labels: bool,
+    /// The program counter it was checked under: the caller's, joined with the raise.
+    checked: Label,
+    /// For `first_where`: the type of the argument's result, and its top label as checked.
+    result: Option<(Ty, Label)>,
 }
 
 /// A lambda checked in its caller's context, as the argument of an `of` parameter.
@@ -592,6 +662,7 @@ impl<'a> Checker<'_, 'a, '_> {
         target: usize,
         checked: &[super::call::Checked<'a>],
         params: &[super::env::ParamDef<'a>],
+        call: Span,
     ) -> Option<OfArgument> {
         let uses = of.uses_of.contains(&target);
         let fails = of.fails_of == Some(target);
@@ -604,46 +675,181 @@ impl<'a> Checker<'_, 'a, '_> {
             .first()
             .and_then(|first| checked.iter().find(|(_, _, _, name)| *name == first.name))
             .map(|(_, found, _, _)| found.clone());
-        let (raise, by_result) = match (of.prelude.as_deref(), list) {
-            (Some("map" | "filter" | "fold"), Some(list)) => {
-                (self.labeled(&list).top_label(), false)
-            }
-            (Some("first_where"), Some(list)) => (self.deep(&list), true),
-            // The `update` of a map or a hash map calls `change` once, with the stored value or
-            // `initial` depending on whether the map holds the key: under the map's top label,
-            // its key position's labels and the key's (ADR 0119 IF7).
-            (Some("update"), Some(map)) => {
-                let map = self.labeled(&map);
-                let kinds = self.env.kind_labels.clone();
-                let keys = match map.unlabeled() {
-                    Ty::Map(key, _) => key.every_label(&kinds),
-                    Ty::Coll(una_core::Coll::HashMap, kv) => kv
-                        .first()
-                        .map_or_else(Label::public, |key| key.every_label(&kinds)),
-                    _ => Label::public(),
-                };
-                let key = checked
-                    .iter()
-                    .find(|(_, _, _, name)| *name == "key")
-                    .map_or_else(Label::public, |(_, found, _, _)| self.deep(found));
-                (map.top_label().join(&keys).join(&key), false)
-            }
+        let key = || {
+            checked
+                .iter()
+                .find(|(_, _, _, name)| *name == "key")
+                .map(|(_, found, _, _)| found.clone())
+        };
+        let (source, by_result) = match (of.prelude.as_deref(), list) {
+            (Some("map" | "filter" | "fold"), Some(list)) => (OfRaise::Top(list), false),
+            (Some("first_where"), Some(list)) => (OfRaise::Deep(list), true),
+            (Some("update"), Some(map)) => (OfRaise::Update(map, key()), false),
             (None, _) => (
                 of.raises
                     .get(&target)
-                    .map(|raise| self.labeled(&Ty::Bool.with_label(raise)).top_label())
-                    .unwrap_or_else(Label::public),
+                    .map_or(OfRaise::Public, |raise| OfRaise::Decided(raise.clone())),
                 false,
             ),
-            _ => (Label::public(), false),
+            _ => (OfRaise::Public, false),
         };
+        let raise = self.of_raise(&source);
         Some(OfArgument {
             uses,
             fails,
             kind: if fails { of.own_fails.clone() } else { None },
             raise,
             by_result,
+            source,
+            call,
         })
+    }
+
+    /// The label that raises the program counter of an argument for an `of` parameter,
+    /// resolved from `source` with the labels its variables have now (`spec/07 §7` rule 9).
+    pub(crate) fn of_raise(&self, source: &OfRaise) -> Label {
+        match source {
+            OfRaise::Public => Label::public(),
+            OfRaise::Decided(raise) => self.labeled(&Ty::Bool.with_label(raise)).top_label(),
+            // The prelude's functions call their argument once per element of `xs`, and
+            // `first_where` stops at the first accepted one.
+            OfRaise::Top(list) => self.labeled(list).top_label(),
+            OfRaise::Deep(list) => self.deep(list),
+            // The `update` of a map or a hash map calls `change` once, with the stored value
+            // or `initial` depending on whether the map holds the key: under the map's top
+            // label, its key position's labels and the key's (ADR 0119 IF7).
+            OfRaise::Update(map, key) => {
+                let map = self.labeled(map);
+                let kinds = &self.env.kind_labels;
+                let keys = match map.unlabeled() {
+                    Ty::Map(key, _) => key.every_label(kinds),
+                    Ty::Coll(una_core::Coll::HashMap, kv) => kv
+                        .first()
+                        .map_or_else(Label::public, |key| key.every_label(kinds)),
+                    _ => Label::public(),
+                };
+                let key = key
+                    .as_ref()
+                    .map_or_else(Label::public, |key| self.deep(key));
+                map.top_label().join(&keys).join(&key)
+            }
+        }
+    }
+
+    /// Records that the argument at `span` for an `of` parameter of the call at `call` ran
+    /// effects or failures under the program counter `checked`, its raise resolved from
+    /// `source` while a type variable in it could still rise (#2803). A parameter passed on
+    /// is recorded in every pass, `via` bodies included, since its final raise feeds the
+    /// function's summary; the other arguments only where labels are checked.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn unsettled_raise(
+        &mut self,
+        span: Span,
+        call: Span,
+        source: &OfRaise,
+        site: OfSite,
+        checked: Label,
+        result: Option<(Ty, Label)>,
+    ) {
+        let labels = self.labels();
+        let value = matches!(&site, OfSite::Function(ty) if varies(ty));
+        let result_varies = result.as_ref().is_some_and(|(ty, _)| varies(ty));
+        let param = matches!(site, OfSite::Param(..));
+        if !(labels || param) || !(source.varies() || value || result_varies) {
+            return;
+        }
+        self.unsettled_raises.push(UnsettledRaise {
+            span,
+            source: source.clone(),
+            site,
+            call,
+            labels,
+            checked,
+            result,
+        });
+    }
+
+    /// Resolves again, with the final labels of the declaration's variables, the label each
+    /// argument recorded by [`Checker::unsettled_raise`] runs under (`spec/07 §7` rules 2, 8
+    /// and 9).
+    /// - A parameter passed on: the part of the final raise that is a decision on the
+    ///   function's own type parameters joins its summary, in pass 1, as a call of the
+    ///   parameter does (ADR 0067 amendment), so its callers check their arguments under it;
+    ///   the summaries' fixpoint runs again when it grows. The rest is U4002 when it is not
+    ///   below the rest as checked, which the parameter's own check requires to be `public`.
+    /// - Any other argument: a raise not below the program counter it was checked under is
+    ///   U4003 at a lambda with effects, and U4002 otherwise, as the effect or failure would
+    ///   have been had the labels been final then.
+    ///
+    /// O(R × S + D log D) for `R` such arguments of types of size `S` and `D` diagnostics of
+    /// the declaration, whose U4002 and U4003 places are gathered once.
+    pub(crate) fn settle_raises(&mut self) {
+        if self.unsettled_raises.is_empty() {
+            return;
+        }
+        let raises = std::mem::take(&mut self.unsettled_raises);
+        let top = self.top();
+        let mut refused: std::collections::BTreeSet<una_diag::Location> = self
+            .report
+            .diagnostics
+            .get(self.started..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|d| d.code == Code::U4002 || d.code == Code::U4003)
+            .map(|d| d.primary.clone())
+            .collect();
+        for raise in raises {
+            let mut now = self.of_raise(&raise.source);
+            let mut checked = raise.checked.clone();
+            match &raise.site {
+                OfSite::Function(ty) => now = value_raise(&now, &self.vars.resolve_labels(ty).0),
+                OfSite::Param(_, index) => {
+                    let (decided, rest) = self.split_decisions(&now);
+                    self.raise_of(*index, &decided);
+                    now = rest;
+                    checked = self.split_decisions(&checked).1;
+                }
+                OfSite::Lambda(_) => {}
+            }
+            if !raise.labels || self.pass != super::authority::Pass::Check {
+                continue;
+            }
+            let (what, code) = match &raise.site {
+                OfSite::Lambda(true) => ("this lambda".to_owned(), Code::U4003),
+                OfSite::Lambda(false) => ("this lambda".to_owned(), Code::U4002),
+                OfSite::Function(_) => ("this function".to_owned(), Code::U4002),
+                OfSite::Param(name, _) => (format!("`{name}`"), Code::U4002),
+            };
+            let place = self.report.location(raise.span);
+            if !super::flow::below(&now, &checked, &top) {
+                if refused.insert(place) {
+                    let mut diagnostic = self.report.make(
+                        code,
+                        raise.span,
+                        format!("the callee runs {what} under a `{now}` condition, and its effects and failures were checked under `{checked}`, before a type variable that decides the condition rose, which they would reveal"),
+                    );
+                    diagnostic.related.push(self.report.related(
+                        raise.call,
+                        "the call, whose type variable rose after this argument was checked",
+                    ));
+                    self.name_answer(
+                        &mut diagnostic,
+                        super::flow::Carrier::Condition,
+                        &now,
+                        &checked,
+                    );
+                    self.report.push(diagnostic);
+                }
+                continue;
+            }
+            if let Some((ty, label)) = &raise.result {
+                let result = self.labeled(ty).top_label();
+                if !super::flow::below(&result, label, &top) && !refused.contains(&place) {
+                    refused.insert(place);
+                    self.stops_by_result(raise.span, &result, &what);
+                }
+            }
+        }
     }
 
     /// Records what an argument for an `of` parameter contributes to the call: its effects
@@ -696,6 +902,8 @@ impl<'a> Checker<'_, 'a, '_> {
         kind: Option<&Ty>,
         raise: &Label,
         by_result: bool,
+        source: &OfRaise,
+        call: Span,
     ) -> Ty {
         // The labels stay: those of the value's parameter and result types, symbolic ones of
         // type parameters included, flow into the parameter's type as for any argument (#210).
@@ -711,6 +919,8 @@ impl<'a> Checker<'_, 'a, '_> {
             kind: kind.cloned(),
             raise: raise.clone(),
             by_result: false,
+            source: OfRaise::Public,
+            call,
         };
         let value = OfFound {
             effects: !function.uses.is_empty(),
@@ -730,9 +940,24 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         // As for a lambda: `first_where` stops at the first element the function accepts, so
         // its effects and failures reveal its labeled result (ADR 0067 L4).
-        if by_result && (!function.uses.is_empty() || function.fails.is_some()) {
-            let result = self.labeled(&function.result).top_label();
-            self.stops_by_result(span, &result.join(&label), "this function");
+        let result = (by_result && (!function.uses.is_empty() || function.fails.is_some()))
+            .then(|| self.labeled(&function.result).top_label().join(&label));
+        if let Some(result) = &result {
+            self.stops_by_result(span, result, "this function");
+        }
+        // A variable in the raise, the value's type or its result may rise after this point
+        // (#2803).
+        if !effects.is_empty() || fallible || result.is_some() {
+            let checked = self.ctx.pc.join(raise);
+            let result = result.map(|label| (function.result.clone(), label));
+            self.unsettled_raise(
+                span,
+                call,
+                source,
+                OfSite::Function(found.clone()),
+                checked,
+                result,
+            );
         }
         self.record_of(&slot, value, span, "this function");
         if uses {
@@ -802,9 +1027,24 @@ impl<'a> Checker<'_, 'a, '_> {
         // `first_where` stops at the first element its lambda accepts, so the lambda's
         // effects and failures run under the label of its result too (`spec/07 §7` rule 9,
         // ADR 0067 L4).
-        if argument.by_result && (effects || fails.is_some()) {
-            let label = self.labeled(&body_ty).top_label();
-            self.stops_by_result(span, &label, "this lambda");
+        let stops = (argument.by_result && (effects || fails.is_some()))
+            .then(|| self.labeled(&body_ty).top_label());
+        if let Some(label) = &stops {
+            self.stops_by_result(span, label, "this lambda");
+        }
+        // The body was checked under the raise as it was then: a later argument, or the
+        // lambda's own result, may raise a variable in it (#2803).
+        if effects || fails.is_some() {
+            let checked = self.ctx.pc.join(&argument.raise);
+            let stops = stops.map(|label| (body_ty.clone(), label));
+            self.unsettled_raise(
+                span,
+                argument.call,
+                &argument.source,
+                OfSite::Lambda(effects),
+                checked,
+                stops,
+            );
         }
         if self.pass == super::authority::Pass::Check {
             self.findings

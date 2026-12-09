@@ -1,0 +1,22 @@
+-- test: a generic function that passes its own `of` parameter on before an argument solves the callee's type variable to one of its own type parameters records the decision, so its caller runs its lambda under the final label (#2803): reject
+-- spec: spec/07 §7
+-- expect: error U4003 at src/m.una:22:24
+module m
+
+--- Tells `f` whether `a` is below `g`'s value.
+pick2[T: Ord](f: fn(Bool) -> Unit, a: T, g: fn() -> T) -> Unit
+  uses of f
+=
+  let b = g()
+  f(a < b)
+
+--- Passes its own `f` on before `a: u` solves `pick2`'s `T`.
+outer[U: Ord](u: U, f: fn(Bool) -> Unit, w: U) -> Unit
+  uses of f
+=
+  pick2(f: f, a: u, g: fn() -> w)
+
+pub leak(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  outer(s, f: fn(x) -> @console.print("{x}"), w: 0)

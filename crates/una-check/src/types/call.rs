@@ -2286,13 +2286,14 @@ impl<'a> Checker<'_, 'a, '_> {
             let slot = target.and_then(|target| {
                 of_callee
                     .as_ref()
-                    .and_then(|of| self.of_slot(of, target, &checked, params))
+                    .and_then(|of| self.of_slot(of, target, &checked, params, span))
             });
             let of_kind = slot.as_ref().and_then(|slot| slot.kind.clone());
             let of_uses = slot.as_ref().is_some_and(|slot| slot.uses);
             let of_fails = slot.as_ref().is_some_and(|slot| slot.fails);
             let raise = slot.as_ref().map(|slot| slot.raise.clone());
             let by_result = slot.as_ref().is_some_and(|slot| slot.by_result);
+            let source = slot.as_ref().map(|slot| slot.source.clone());
             let is_slot = slot.is_some();
             self.of_argument = slot;
             // ADR 0093 rules 5 and 8: an argument of a call into a boundary that is a named
@@ -2317,6 +2318,8 @@ impl<'a> Checker<'_, 'a, '_> {
                         of_kind.as_ref(),
                         &raise.unwrap_or_else(Label::public),
                         by_result,
+                        &source.unwrap_or(super::effects::OfRaise::Public),
+                        span,
                     );
                 }
             }

@@ -1,0 +1,28 @@
+-- test: an `of` parameter passed on inside a lambda, with that lambda's parameters as the callee's arguments, records the final decision of their type variable, which a later argument solves, so the caller runs its lambda under it (#2803): reject
+-- spec: spec/07 §7
+-- expect: error U4003 at src/m.una:28:21
+module m
+
+--- Runs `f` on each pair of neighbours; `f` comes before `xs`.
+each2[V](f: fn(V, V) -> Unit, xs: List[V]) -> Unit
+  uses of f
+=
+  for x in xs
+    for y in xs
+      f(x, y)
+
+--- Tells `f` whether `a` is below `b`.
+pick3[T: Ord](f: fn(Bool) -> Unit, a: T, b: T) -> Unit
+  uses of f
+=
+  f(a < b)
+
+pick2[T: Ord](f: fn(Bool) -> Unit, xs: List[T]) -> Unit
+  uses of f
+=
+  each2(fn(x, y) -> pick3(f: f, a: x, b: y), xs: xs)
+
+pub leak(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  pick2(f: fn(x) -> @console.print("{x}"), xs: [s, 0])
