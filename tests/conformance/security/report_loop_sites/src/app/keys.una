@@ -1,0 +1,10 @@
+trusted module app.keys
+
+pub policy reveal
+  from secret Int
+  to public Int
+  via open_value
+  purpose "the size of a batch, which the operator sees"
+  owner operations
+
+open_value(v: secret Int) -> Int = v
