@@ -1,0 +1,23 @@
+-- test: a call of an `of` parameter inside a lambda whose parameters a later lambda argument solves stays refused at the parameters it reads (#2793, #2803): reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:18:12
+-- expect: error U4001 at src/m.una:18:15
+module m
+
+--- Runs `f` on two values that `src` gives; both arguments are lambdas.
+twice[V](f: fn(V, V) -> Unit, src: fn(Int) -> V) -> Unit
+  uses of f
+=
+  f(src(0), src(1))
+
+lt[W: Ord](a: W, b: W) -> Bool = a < b
+
+pick2[T: Ord](f: fn(Bool) -> Unit, a: T, b: T) -> Unit
+  uses of f
+=
+  twice(fn(x, y) -> f(lt(x, b: y)), src: fn(i) -> if i == 0 then a else b)
+
+pub leak(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  pick2(f: fn(x) -> @console.print("{x}"), a: s, b: 0)

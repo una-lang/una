@@ -1,0 +1,16 @@
+-- test: a lambda for a `uses of` parameter that annotates its parameter of the type variable runs under the variable's final label all the same (#2803): reject
+-- spec: spec/07 §7
+-- expect: error U4003 at src/m.una:16:15
+module m
+
+--- `f` gets a decision on `T` and a value of `T`.
+pick2[T: Ord](a: T, f: fn(Bool, T) -> Unit, g: fn() -> T) -> Unit
+  uses of f
+=
+  let b = g()
+  f(a > b, a)
+
+pub leak(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  pick2(0, f: fn(x, y: secret Int) -> @console.print("{x}"), g: fn() -> s)

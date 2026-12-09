@@ -1,0 +1,18 @@
+-- test: a lambda for a `uses of` parameter with an unused parameter of the type variable stays refused, and runs under the variable's final label (#2793, #2803): reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:18:15
+-- expect: error U4001 at src/m.una:18:21
+-- expect: error U4003 at src/m.una:18:15
+module m
+
+--- `f` gets a decision on `T` and a value of `T`.
+pick2[T: Ord](a: T, f: fn(Bool, T) -> Unit, g: fn() -> T) -> Unit
+  uses of f
+=
+  const b = g()
+  f(a > b, a)
+
+pub leak(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  pick2(0, f: fn(x, y) -> @console.print("{x}"), g: fn() -> s)

@@ -1,0 +1,37 @@
+-- test: a lambda or a function given for a `fails of` parameter fails under the final label of the type variable that decides its condition, which a later argument raises (#2803): reject
+-- spec: spec/07 §7
+-- expect: error U4002 at src/m.una:28:25
+-- expect: error U4002 at src/m.una:35:25
+module m
+
+pub kind Oops = Bad | Worse
+
+pickf[T: Ord](a: T, f: fn(Bool) -> Int, g: fn() -> T) -> Int
+  fails Oops
+  fails of f
+=
+  const b = g()
+  const r = f(a > b)
+    if error pass
+  r
+
+bad(x: Bool) -> Int
+  fails Oops
+=
+  if x
+    fail Bad
+  1
+
+pub late_lambda(s: secret Int) -> secret Int
+  fails Oops
+=
+  const r = pickf(0, f: fn(x) -> if x then 1 else fail Bad, g: fn() -> s)
+    if error pass
+  r
+
+pub late_function(s: secret Int) -> secret Int
+  fails Oops
+=
+  const r = pickf(0, f: bad, g: fn() -> s)
+    if error pass
+  r

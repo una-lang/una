@@ -1,0 +1,20 @@
+-- test: a named function given for a `uses of` parameter runs under the final label of the type variable that decides its condition, which a later argument raises (#2803): reject
+-- spec: spec/07 §7
+-- expect: error U4002 at src/m.una:20:14
+module m
+
+pick[T: Ord](a: T, f: fn(Bool) -> Unit, g: fn() -> T) -> Unit
+  uses of f
+=
+  let b = g()
+  f(a > b)
+
+show(x: Bool) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{x}")
+
+pub late(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  pick(0, f: show, g: fn() -> s)

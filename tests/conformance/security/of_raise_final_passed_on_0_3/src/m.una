@@ -1,0 +1,15 @@
+-- test: an `of` parameter passed on runs under the final label of the type variable that decides the callee's condition, which a later argument raises (#2803): reject
+-- spec: spec/07 §7
+-- expect: error U4002 at src/m.una:15:14
+module m
+
+pick[T: Ord](a: T, f: fn(Bool) -> Unit, g: fn() -> T) -> Unit
+  uses of f
+=
+  let b = g()
+  f(a > b)
+
+pub relay(s: secret Int, h: fn(Bool) -> Unit) -> Unit
+  uses of h
+=
+  pick(0, f: h, g: fn() -> s)

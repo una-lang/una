@@ -500,6 +500,12 @@ impl<'a> Checker<'_, 'a, '_> {
                 Some(slot) => {
                     let own = self.labeled(&ty).top_label();
                     let found = self.run_of_param(name, index, ident.span, &slot.raise, &own);
+                    // The raise as resolved now; a variable in it may rise later (#2803).
+                    if found.effects || found.fails.is_some() {
+                        let checked = self.labeled(&Ty::Bool.with_label(&slot.raise)).top_label();
+                        let site = super::effects::OfSite::Param(name.to_owned());
+                        self.unsettled_raise(ident.span, &slot.source, site, checked, None);
+                    }
                     self.record_of(&slot, found, ident.span, &format!("`{name}`"));
                 }
                 None if self.pass == Pass::Check && self.base != Base::Quiet => {

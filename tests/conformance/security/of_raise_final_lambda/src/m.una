@@ -1,0 +1,36 @@
+-- test: a lambda given for a `uses of` parameter runs under the final label of the type variable that decides its condition, which a later argument or its own result raises (#2803): reject
+-- spec: spec/07 §7
+-- expect: error U4003 at src/m.una:31:14
+-- expect: error U4003 at src/m.una:36:19
+module m
+
+pick[T: Ord](a: T, f: fn(Bool) -> Unit, g: fn() -> T) -> Unit
+  uses of f
+=
+  const b = g()
+  f(a > b)
+
+--- Prints `flag`, then gives `s`.
+show_then(flag: Bool, s: secret Int) -> secret Int
+  uses @console: Console[print]
+=
+  @console.print("{flag}")
+  s
+
+--- Asks `f` for a value, then tells `f` whether `a` is above it.
+pick_self[T: Ord](a: T, f: fn(Bool) -> T) -> Unit
+  uses of f
+=
+  const b = f(false)
+  const c = f(a > b)
+  unit
+
+pub late(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  pick(0, f: fn(x) -> @console.print("{x}"), g: fn() -> s)
+
+pub own_result(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  pick_self(0, f: fn(x) -> show_then(x, s))
