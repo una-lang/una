@@ -881,6 +881,57 @@ fn a_host_stop_refuses_a_request_still_being_read() {
 }
 
 #[test]
+fn a_malformed_target_is_refused_after_the_framing_in_both_engines() {
+    // `spec/31 §3` rule 7: the target of §4 is checked after the framing of rule 4, so a
+    // malformed target with a declared length over `body` is `413`, and `400` once the
+    // framing is valid; a valid target is still served. Both engines read through the host's
+    // one request reader, and each refusal answers with `Connection: close`.
+    for engine in ENGINES {
+        let port = free_port();
+        let dir = package("live_target_order", port, ANSWER, engine);
+        let mut run = start(&dir, "live_target_order", engine, &[]);
+        run.expect("serving");
+        for (target, length, status) in [
+            ("/a%zz", "99999999", "HTTP/1.1 413 "),
+            ("/a%zz", "0", "HTTP/1.1 400 "),
+            ("/a#f", "99999999", "HTTP/1.1 413 "),
+            ("/a#f", "0", "HTTP/1.1 400 "),
+            ("/a", "99999999", "HTTP/1.1 413 "),
+        ] {
+            let mut stream = connect(port);
+            stream
+                .write_all(
+                    format!(
+                        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {length}\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            // The host lingers after a refusal, so the reply is read by its length.
+            let answer = read_reply(&mut stream);
+            assert!(
+                answer.starts_with(status) && answer.contains("\r\nConnection: close\r\n"),
+                "{engine:?} {target} {length}: {answer:?}"
+            );
+        }
+        let mut served = connect(port);
+        served
+            .write_all(b"GET /a HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+        let answer = read_reply(&mut served);
+        assert!(
+            answer.starts_with("HTTP/1.1 200 OK\r\n") && answer.ends_with("hello a"),
+            "{engine:?}: {answer:?}"
+        );
+        run.terminate();
+        let (code, lines, stderr) = run.end();
+        assert_eq!(code, Some(0), "{engine:?}: {stderr}");
+        assert_eq!(output(&lines), ["serving", "stopped"], "{engine:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
 fn virtual_time_refuses_a_serve_grant_before_main() {
     for engine in ENGINES {
         let port = free_port();

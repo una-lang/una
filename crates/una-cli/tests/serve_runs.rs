@@ -1292,6 +1292,8 @@ fn a_script_runs_through_the_flags_alike_in_both_engines() {
         "refusals_request_line",
         "refusals_header_lines",
         "refusals_host_and_target",
+        // The target checked after the framing (`spec/31 §3` rule 7).
+        "refusals_target_after_framing",
         "refusals_framing",
         "refusal_drains_at_most_64_kib",
         "waiting_full_answers_503",
