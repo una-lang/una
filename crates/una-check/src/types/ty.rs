@@ -543,10 +543,15 @@ impl Flagged for Ty {
             Ty::Map(key, value) => key.flags().and(value.flags()),
             Ty::Kind(_, args) | Ty::Coll(_, args) => args.flags(),
             Ty::Fn(function) => function.flags(),
-            Ty::Refined(_, inner) => Flags {
-                refined: true,
-                ..inner.flags()
-            },
+            // A label directly inside a refinement is not in normal form ([`Ty::refined`]).
+            Ty::Refined(_, inner) => {
+                let flags = inner.flags();
+                Flags {
+                    refined: true,
+                    normal: flags.normal && !matches!(**inner, Ty::Labeled(..)),
+                    ..flags
+                }
+            }
             Ty::Labeled(label, inner) => {
                 let own = Flags {
                     var: false,
@@ -653,15 +658,32 @@ impl Ty {
     /// inner node and label the operation left as they were.
     pub(crate) fn relabeled(&self, inner: Ty, label: &Label) -> Ty {
         // `inner` was computed from `self.unlabeled()`, below `self`'s refinements (ADR 0103):
-        // they wrap it again, so no operation on labels drops a refinement.
+        // they wrap it again, so no operation on labels drops a refinement. An `inner` that
+        // carries refinements of its own, under its label or not, keeps them.
         let inner = match (self.refinements(), &inner) {
-            (Some(_), Ty::Refined(..) | Ty::Error(_) | Ty::Never) | (None, _) => inner,
-            (Some(refinements), _) => Ty::Refined(refinements.clone(), Shared::new(inner)),
+            (Some(_), _) if inner.refinements().is_some() => inner,
+            (Some(_), Ty::Error(_) | Ty::Never) | (None, _) => inner,
+            (Some(refinements), _) => Ty::refined(refinements.clone(), Shared::new(inner)),
         };
         if self.keeps(&inner, label) {
             self.clone()
         } else {
             inner.with_label(label)
+        }
+    }
+
+    /// The refined nested position `refinements` over `inner`, in the normal form of ADR 0103:
+    /// a label of `inner` goes outside, `Labeled(ℓ, Refined(r, base))`, where
+    /// [`Ty::top_label`] reads it and the flow check compares it (`spec/07 §7` rules 1, 2
+    /// and 8). An `inner` that is labeled comes from instantiating a refined position over a
+    /// type parameter, as `Any[T]` with `T := secret Int`.
+    pub(crate) fn refined(refinements: Shared<[Refinement]>, inner: Shared<Ty>) -> Ty {
+        match &*inner {
+            Ty::Labeled(label, base) => Ty::Labeled(
+                label.clone(),
+                Shared::new(Ty::refined(refinements, base.clone())),
+            ),
+            _ => Ty::Refined(refinements, inner),
         }
     }
 
@@ -691,6 +713,9 @@ impl Ty {
     pub(crate) fn top_label(&self) -> Label {
         match self {
             Ty::Labeled(label, _) => label.clone(),
+            // Not the normal form ([`Ty::refined`]), but its label is the position's all the
+            // same: it is never read as `public`.
+            Ty::Refined(_, inner) => inner.top_label(),
             _ => Label::public(),
         }
     }
@@ -703,7 +728,11 @@ impl Ty {
                 Ty::Refined(_, base) => base,
                 other => other,
             },
-            Ty::Refined(_, base) => base,
+            Ty::Refined(_, base) => match &**base {
+                // Not the normal form ([`Ty::refined`]): the shape is below the label.
+                Ty::Labeled(_, inner) => inner.unlabeled(),
+                other => other,
+            },
             other => other,
         }
     }
@@ -865,7 +894,7 @@ impl Ty {
         };
         let shape = match final_ty.refinements() {
             Some(refinements) if !matches!(shape, Ty::Error(_) | Ty::Never) => {
-                Ty::Refined(refinements.clone(), Shared::new(shape))
+                Ty::refined(refinements.clone(), Shared::new(shape))
             }
             _ => shape,
         };
@@ -1132,7 +1161,8 @@ impl Ty {
         match self {
             Ty::Labeled(label, inner) => self.relabeled(inner.substitute(args), label),
             // A refinement over a type parameter, as `NonEmpty[T]`, is instantiated too.
-            Ty::Refined(refinements, inner) => Ty::Refined(
+            // The argument's label goes outside the refinement ([`Ty::refined`]).
+            Ty::Refined(refinements, inner) => Ty::refined(
                 refinements
                     .iter()
                     .map(|refinement| refinement.substitute(args))
@@ -1174,7 +1204,7 @@ impl Ty {
             Ty::Var(var) => f(*var),
             Ty::Labeled(label, inner) => self.relabeled(inner.replace_vars(f), label),
             Ty::Refined(refinements, inner) => {
-                Ty::Refined(refinements.clone(), reuse(inner, inner.replace_vars(f)))
+                Ty::refined(refinements.clone(), reuse(inner, inner.replace_vars(f)))
             }
             Ty::List(element) => Ty::List(reuse(element, element.replace_vars(f))),
             Ty::Dense(dense, element) => Ty::Dense(*dense, reuse(element, element.replace_vars(f))),
@@ -1206,7 +1236,7 @@ impl Ty {
                 self.relabeled(mapped, &f(label))
             }
             Ty::Refined(refinements, inner) => {
-                Ty::Refined(refinements.clone(), reuse(inner, inner.map_labels(f)))
+                Ty::refined(refinements.clone(), reuse(inner, inner.map_labels(f)))
             }
             Ty::List(element) => Ty::List(reuse(element, element.map_labels(f))),
             Ty::Dense(dense, element) => Ty::Dense(*dense, reuse(element, element.map_labels(f))),
@@ -1232,8 +1262,9 @@ impl Ty {
     pub(crate) fn symbolic(&self, names: &[String]) -> Ty {
         match self {
             Ty::Labeled(label, inner) => self.relabeled(inner.symbolic(names), label),
+            // `ℓ_T` goes outside the refinement ([`Ty::refined`]).
             Ty::Refined(refinements, inner) => {
-                Ty::Refined(refinements.clone(), reuse(inner, inner.symbolic(names)))
+                Ty::refined(refinements.clone(), reuse(inner, inner.symbolic(names)))
             }
             Ty::Param(index) => match names.get(*index) {
                 Some(name) => Ty::Param(*index).with_label(&Label::symbol(name.clone())),
