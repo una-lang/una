@@ -1714,7 +1714,7 @@ impl<'a> Checker<'_, 'a, '_> {
         // ADR 0123: no operation of `HttpServer` in a branch (U3033, rule 5), and each one is a
         // hand-off site of the serve threads (`L_srv`).
         self.branch_server_op(resolved, cap_name, op_name, span);
-        self.server_site(resolved, span);
+        self.server_site(resolved, op_name, span);
         // S-39, S-42: the operation's event, and those of a handler that serves it, would show
         // that it ran.
         self.quiet_op_site(span);

@@ -1424,6 +1424,9 @@ pub(crate) struct Findings {
     /// The operations of the host's `HttpServer` checked, the hand-off sites of `L_srv` (ADR
     /// 0123, S4 amendment IF-S1).
     pub(crate) server_sites: Vec<timing::HttpSite>,
+    /// The `next`s of the host's `HttpServer` checked: each gives its task a reply right, whose
+    /// auto-answer depends on how the task ends (ADR 0123 IF6, #2809).
+    pub(crate) server_nexts: Vec<timing::HttpSite>,
     /// The `start`s whose captures can hold a reply right or a function value (ADR 0123 IF6).
     pub(crate) server_starts: Vec<server::StartSite>,
     /// For each `start`, by its word `start`, the source names of the captures that can hold a

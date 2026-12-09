@@ -1,0 +1,36 @@
+-- test: the same worker on `internal` data at most is accepted (spec/31 §1 rule 5 item 6, #2809)
+-- spec: spec/31 §1
+-- expect: ok
+module srv
+
+import std.host (HttpServer, Reply)
+
+pub kind Stop = | Done
+
+busy() -> Int
+=
+  var s = 0
+  for i in 0..<300
+    s = s + 1
+  s
+
+worker(xs: List[Int], k: Int) -> Unit
+  uses @server: HttpServer[next, reply]
+=
+  const got = attempt @server.next()
+  when got
+    is Ok(exchange) ->
+      const found = xs.contains(item: k)
+      @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "ok"))
+        if error use unit
+    is Err(failure) -> unit
+
+pub respond(xs: List[Int], k: Int) -> Int
+  uses @server: HttpServer[next, reply]
+  fails Stop
+=
+  tasks
+    start worker(xs, k: k)
+    const b = busy()
+    fail Done
+  1

@@ -13,7 +13,8 @@
 //!   A canceled task's rights are answered `503` and an ended one's `500`, so the labels that
 //!   decide whether a construct cancels the task join too: the timing floor around every call
 //!   that reaches the `start`, and `τ_conc` where a failing `together`, `together for` or
-//!   `tasks` statement can cancel it (#2809, [`super::timing::cancels`]).
+//!   `tasks` statement can cancel it (#2809, [`super::timing::cancels`]). A `next` gives its
+//!   task a reply right as a `start` moves one, so the same label is checked at each `next`.
 //!   And a task that can recurse and can hold data above `internal` is refused, since its
 //!   depth decides whether it ends alone past `--task-depth` and is answered `500` (#1674,
 //!   [`start_rights`]).
@@ -237,7 +238,9 @@ impl Checker<'_, '_, '_> {
     }
 
     /// Records an operation of `HttpServer` at `span`, a hand-off site of `L_srv` (IF-S1).
-    pub(crate) fn server_site(&mut self, capability: Option<CapId>, span: Span) {
+    /// A `next` is also recorded for IF6: the reply right it gives its task is answered by the
+    /// host when the task ends without a reply (#2809).
+    pub(crate) fn server_site(&mut self, capability: Option<CapId>, op: &str, span: Span) {
         if self.pass != super::authority::Pass::Check || !is_server(self.env, capability) {
             return;
         }
@@ -247,6 +250,9 @@ impl Checker<'_, '_, '_> {
             node: self.caller(),
             construct: self.parts.last().copied(),
         };
+        if op == "next" {
+            self.findings.server_nexts.push(site.clone());
+        }
         self.findings.server_sites.push(site);
     }
 
@@ -337,7 +343,8 @@ pub(crate) fn moves_rights(env: &Env<'_>, site: &StartSite) -> bool {
 /// a `reply` of the auto-answer its task's end may send, under its program counter, under
 /// `τ(e)` when it has `within`, and under what can cancel its task, around it or around a call
 /// that reaches it (#2809, [`super::timing::Cancels`]), against `internal`: U4003 at the `start`
-/// otherwise.
+/// otherwise. Each `next` of `HttpServer` gives its task a reply right too, so what can cancel
+/// its task is checked there the same way, U4003 at the `next`.
 ///
 /// **The depth of its task** (#1674). A started task that runs past `--task-depth` ends alone
 /// and its rights are answered `500`, so the status a peer reads may tell how deep the task
@@ -421,23 +428,7 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
         } else if !tau.flows_to(&internal) {
             format!("its deadline depends on `{tau}` timing")
         } else if let Some(cancel) = &cancel {
-            let by = match cancel.culprit {
-                Some((_, "within")) => "a `within` around a call that reaches it can cut its task",
-                Some((_, "first of")) => {
-                    "a `first of` whose branch reaches it can cancel its task when a sibling wins"
-                }
-                Some((_, "tasks")) => {
-                    "the block of a `tasks` statement around it can fail and cancel its task"
-                }
-                Some((_, words)) if words.starts_with("together") => {
-                    "a branch of `together` that fails cancels the branches after it, and so its task"
-                }
-                _ => "a construct around it, or around a call that reaches it, can cancel its task",
-            };
-            format!(
-                "{by}, on `{}` timing, and the host answers the rights of a canceled task `503` and those of a task that ended `500`",
-                cancel.label
-            )
+            cancel_reason(cancel)
         } else {
             let how = match found.unbounded {
                 Some(super::timing::Unbounded::Cycle(node)) => {
@@ -474,20 +465,83 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
                 "this `start` may move reply rights to its task, since {what}, and the host answers each one its task leaves unanswered, which accepts `internal` data; {why}, which that answer would reveal"
             ),
         );
-        if let Some((span, words)) = cancel.as_ref().and_then(|cancel| cancel.culprit)
+        if let Some(cancel) = &cancel
             && site.pc.join(&tau).flows_to(&internal)
         {
-            let what = match words {
-                "within" => "the `within` that can cut its task".to_owned(),
-                "tasks" => "the `tasks` statement whose block can fail".to_owned(),
-                "first of" => "the `first of` that can cancel its task".to_owned(),
-                other => format!("the `{other}` whose failing branch can cancel its task"),
-            };
-            diagnostic.related.push(report.related(span, what));
+            cancel_related(report, &mut diagnostic, cancel);
         }
         diagnostic.repairs.push(Report::advice(
             "start the task under an `internal` condition at most, without a deadline whose timing is above `internal`, and reply inside it; a task that recurses or calls a function value holds data at most `internal`, in what it captures, reads and calls; keep the work on data above `internal` out of the `within`, `first of`, `together` or failing `tasks` block that can cancel a task holding a reply right",
         ));
         report.push(diagnostic);
     }
+    // #2809: a `next` gives its task a reply right as a `start` moves one, so what can cancel
+    // that task is checked at the `next` too, with the same labels; O(1) joins per `next`.
+    let mut seen_next: BTreeSet<Span> = BTreeSet::new();
+    for site in &findings.server_nexts {
+        if !seen_next.insert(site.span) {
+            continue;
+        }
+        let cancels =
+            cancels.get_or_insert_with(|| super::timing::cancels(env, findings, &internal));
+        let Some(cancel) = cancels
+            .at(env, findings, site.node, site.construct, &internal)
+            .filter(|cancel| !cancel.label.flows_to(&internal))
+        else {
+            continue;
+        };
+        let why = cancel_reason(&cancel);
+        let mut diagnostic = report.make(
+            Code::U4003,
+            site.span,
+            format!(
+                "this `next` gives its task the reply right of the exchange it takes, and the host answers it when the task ends without replying, which accepts `internal` data; {why}, which that answer, or the task's own reply, would reveal"
+            ),
+        );
+        cancel_related(report, &mut diagnostic, &cancel);
+        diagnostic.repairs.push(Report::advice(
+            "keep the work on data above `internal` out of the `within`, `first of`, `together` or failing `tasks` block that can cancel the task that calls `next`, or take the exchange in a task that nothing cancels on that timing",
+        ));
+        report.push(diagnostic);
+    }
+}
+
+/// Why a construct can cancel a task that holds a reply right on timing above `internal`
+/// (#2809), for the message of U4003.
+fn cancel_reason(cancel: &super::timing::CancelBy) -> String {
+    let by = match cancel.culprit {
+        Some((_, "within")) => "a `within` around a call that reaches it can cut its task",
+        Some((_, "first of")) => {
+            "a `first of` whose branch reaches it can cancel its task when a sibling wins"
+        }
+        Some((_, "tasks")) => {
+            "the block of a `tasks` statement around it, or around a call that reaches it, can fail and cancel its task"
+        }
+        Some((_, words)) if words.starts_with("together") => {
+            "a branch of `together` that fails cancels the branches after it, and so its task"
+        }
+        _ => "a construct around it, or around a call that reaches it, can cancel its task",
+    };
+    format!(
+        "{by}, on `{}` timing, and the host answers the rights of a canceled task `503` and those of a task that ended `500`",
+        cancel.label
+    )
+}
+
+/// The construct that can cancel the task, as a related location of `diagnostic`.
+fn cancel_related(
+    report: &Report<'_>,
+    diagnostic: &mut una_diag::Diagnostic,
+    cancel: &super::timing::CancelBy,
+) {
+    let Some((span, words)) = cancel.culprit else {
+        return;
+    };
+    let what = match words {
+        "within" => "the `within` that can cut its task".to_owned(),
+        "tasks" => "the `tasks` statement whose block can fail".to_owned(),
+        "first of" => "the `first of` that can cancel its task".to_owned(),
+        other => format!("the `{other}` whose failing branch can cancel its task"),
+    };
+    diagnostic.related.push(report.related(span, what));
 }
