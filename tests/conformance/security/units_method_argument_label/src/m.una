@@ -1,0 +1,35 @@
+-- test: a built-in method on a measured integer joins its argument's label into the result, as on an unmeasured one (`spec/07 §7` rule 3): a `secret` argument cannot reach a public result (U4001)
+-- spec: spec/25 §2
+-- expect: error U4001 at src/m.una:15:65
+-- expect: error U4001 at src/m.una:17:65
+-- expect: error U4001 at src/m.una:19:56
+-- expect: error U4001 at src/m.una:21:59
+-- expect: error U4001 at src/m.una:26:3
+-- expect: error U4001 at src/m.una:31:3
+-- expect: error U4001 at src/m.una:33:67
+-- expect: error U4001 at src/m.una:35:66
+module m
+
+pub measure Meter
+
+pub add(a: U8 of Meter, b: secret U8 of Meter) -> U8 of Meter = a.wrapping_add(by: b)
+
+pub sub(a: U8 of Meter, b: secret U8 of Meter) -> U8 of Meter = a.saturating_sub(by: b)
+
+pub mul(a: U8 of Meter, b: secret U8) -> U8 of Meter = a.wrapping_mul(by: b)
+
+pub scaled(a: U8 of Meter, b: secret U8) -> U8 of Meter = a.saturating_mul(by: b)
+
+pub right(a: U32 of Meter, n: secret Int) -> U32 of Meter
+  requires 0 <= n and n < 32
+=
+  a.shift_right(by: n)
+
+pub left(a: U32 of Meter, n: secret Int) -> U32 of Meter
+  requires 0 <= n and n < 32
+=
+  a.wrapping_shift_left(by: n)
+
+pub minus(a: U8 of Meter, b: secret U8 of Meter) -> U8 of Meter = a.wrapping_sub(by: b)
+
+pub plus(a: U8 of Meter, b: secret U8 of Meter) -> U8 of Meter = a.saturating_add(by: b)

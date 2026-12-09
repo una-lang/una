@@ -746,22 +746,54 @@ impl Checker<'_, '_, '_> {
             || format!("the method `{method}`"),
             Some(super::Report::advice(REFINEMENT_LANGUAGE_ADVICE)),
         );
-        match op {
+        // Every method allowed here takes one labeled argument, checked as on an unmeasured
+        // receiver (`spec/18 §5`): its label (U2004, U2005) and its count (U2001).
+        if !matches!(
+            op,
             FixedOp::WrappingAdd
-            | FixedOp::WrappingSub
-            | FixedOp::SaturatingAdd
-            | FixedOp::SaturatingSub => {
-                if let [arg] = args {
-                    let what = format!("argument `{}` of `{method}`", op.label());
-                    self.expr_as(&arg.value, Some(&receiver), Role::Condition(&what));
-                }
-                self.resolved(span, Res::IntMethod(Prim::Fixed(op, fixed_of(&magnitude))));
-                keep(magnitude).with_label(&label)
+                | FixedOp::WrappingSub
+                | FixedOp::SaturatingAdd
+                | FixedOp::SaturatingSub
+                | FixedOp::WrappingMul
+                | FixedOp::SaturatingMul
+                | FixedOp::ShiftRight
+                | FixedOp::WrappingShiftLeft
+        ) {
+            self.report.error(
+                Code::U2028,
+                span,
+                format!("`{method}` takes a unitless value; use `magnitude()` first"),
+            );
+            self.unchecked_args(args);
+            return Ty::error();
+        }
+        let param = op.label();
+        let arg = match args {
+            [arg] => {
+                self.method_label(method, param, arg);
+                Some(arg)
             }
+            _ => {
+                self.report.error(
+                    Code::U2001,
+                    span,
+                    format!("`{method}` takes one argument, as in `a.{method}({param}: b)`"),
+                );
+                self.unchecked_args(args);
+                None
+            }
+        };
+        self.resolved(span, Res::IntMethod(Prim::Fixed(op, fixed_of(&magnitude))));
+        // The result joins the receiver's label and the argument's (`spec/07 §7` rule 3,
+        // `spec/25 §2` rule 7), as on an unmeasured receiver: unification ignores top labels, so
+        // the join is the only place the argument's label reaches the result.
+        let mut label = label;
+        match op {
             FixedOp::WrappingMul | FixedOp::SaturatingMul => {
                 let mut product = Some(unit.clone());
-                if let [arg] = args {
+                if let Some(arg) = arg {
                     let found = self.infer(&arg.value, Some(&magnitude));
+                    label = label.join(&self.deep(&found));
                     let found = self.resolve(&found);
                     self.unify_at(
                         arg.value.span,
@@ -773,28 +805,28 @@ impl Checker<'_, '_, '_> {
                         product = unit.mul(other);
                     }
                 }
-                self.resolved(span, Res::IntMethod(Prim::Fixed(op, fixed_of(&magnitude))));
                 match product {
                     Some(p) if !p.is_one() => Ty::measured(p, magnitude).with_label(&label),
                     _ => magnitude.with_label(&label),
                 }
             }
             FixedOp::ShiftRight | FixedOp::WrappingShiftLeft => {
-                if let [arg] = args {
-                    self.expr_as(&arg.value, Some(&Ty::Int), Role::Plain);
+                if let Some(arg) = arg {
+                    let found = self.expr_as(&arg.value, Some(&Ty::Int), Role::Plain);
+                    label = label.join(&self.deep(&found));
                 }
+                // `requires 0 <= n and n < width` (`spec/18 §5`).
                 self.obligation(ObligationKind::Precondition, span, None);
-                self.resolved(span, Res::IntMethod(Prim::Fixed(op, fixed_of(&magnitude))));
                 keep(magnitude).with_label(&label)
             }
+            // Wrapping and saturating `add` and `sub`: the argument has the receiver's unit.
             _ => {
-                self.report.error(
-                    Code::U2028,
-                    span,
-                    format!("`{method}` takes a unitless value; use `magnitude()` first"),
-                );
-                self.unchecked_args(args);
-                Ty::error()
+                if let Some(arg) = arg {
+                    let what = format!("argument `{param}` of `{method}`");
+                    let found = self.expr_as(&arg.value, Some(&receiver), Role::Condition(&what));
+                    label = label.join(&self.deep(&found));
+                }
+                keep(magnitude).with_label(&label)
             }
         }
     }
