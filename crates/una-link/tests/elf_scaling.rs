@@ -475,12 +475,20 @@ fn the_names_bound_passes_one_cache_step_and_fails_a_quadratic() {
     for (case, times) in [
         ("quadratic", [1e-3, 4e-3, 16e-3, 64e-3]),
         ("one 3.5x step", [1e-3, 2e-3, 7e-3, 14e-3]),
-        (
-            "2.29x at each doubling",
-            [1e-3, 2.29e-3, 5.2441e-3, 12.009e-3],
-        ),
     ] {
         let failed = std::panic::catch_unwind(|| assert_names_linear(case, &sizes, 0.0, at(times)));
+        assert!(failed.is_err(), "{case} passed");
+    }
+    // A cost that grows 2.29x at each doubling is past its range bound (12x over 8x the size)
+    // but far under the midpoint to the next complexity class, so it is a budget overrun, not a
+    // jump of class: before 1.0.0 it warns, and from 1.0.0 it fails (Owner decisions 61 and 67,
+    // #2827).
+    let case = "2.29x at each doubling";
+    let times = [1e-3, 2.29e-3, 5.2441e-3, 12.009e-3];
+    let failed = std::panic::catch_unwind(|| assert_names_linear(case, &sizes, 0.0, at(times)));
+    if timing::performance_warns(timing::VERSION) {
+        assert!(failed.is_ok(), "{case} failed before 1.0.0");
+    } else {
         assert!(failed.is_err(), "{case} passed");
     }
 }
