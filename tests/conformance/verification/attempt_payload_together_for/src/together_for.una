@@ -1,0 +1,36 @@
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: the body of a `together for` that is `attempt h(i)`, into a `const` annotated `List[Result[Pos, Oops]]` is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/together_for.una:29:5
+module together_for
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+pub h(n: Int) -> Int
+  fails Oops
+=
+  if n > 100 then fail Bad else 0
+
+pub h_pos(n: Int) -> Pos
+  fails Oops
+=
+  if n > 100 then fail Bad else 1
+
+pub h_ensures(n: Int) -> Int
+  ensures result > 0
+  fails Oops
+=
+  if n > 100 then fail Bad else 1
+
+pub bad(n: Int) -> Int
+=
+  const ys: List[Result[Pos, Oops]] = together for i in 1..n
+    attempt h(i)
+  ys.len
+
+pub good(n: Int) -> Int
+=
+  const ys: List[Result[Pos, Oops]] = together for i in 1..n
+    attempt h_ensures(i)
+  ys.len
