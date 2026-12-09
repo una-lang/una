@@ -1,0 +1,9 @@
+module desk.payments
+
+--- A domain capability the ceiling never names.
+pub capability Payments
+  op refund(order: Text) -> Unit
+
+--- A payments fake, with no host authority.
+pub handler ledger() for Payments
+  op refund(order) = unit

@@ -445,6 +445,9 @@ pub struct TypeCheck {
     pub headers: Vec<Header>,
     /// The `uses` of the handlers of the modules checked, by module, then declaration.
     pub handler_headers: Vec<HandlerHeader>,
+    /// What each boundary is granted, by provider (ADR 0093 rule 16), sorted and without
+    /// repeats.
+    pub boundary_grants: Vec<BoundaryGrantEntry>,
     /// The Core IR of the declarations without diagnostics (`spec/09`).
     pub program: una_core::Program,
     /// What the checker resolved, by span, for the language server (ADR 0063).
@@ -509,6 +512,7 @@ impl Default for TypeCheck {
             file_state: una_core::Label::public(),
             headers: Vec::new(),
             handler_headers: Vec::new(),
+            boundary_grants: Vec::new(),
             program: una_core::Program::default(),
             index: Index::default(),
             timing: Vec::new(),
@@ -1190,6 +1194,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         index,
         headers,
         handler_headers,
+        boundary_grants: crossing::grant_entries(&env, &findings),
         program,
         obligations: findings
             .obligations
@@ -1228,6 +1233,22 @@ fn header_use(env: &Env<'_>, need: &env::Need) -> HeaderUse {
             .map(|(op, label)| (op.clone(), label.to_string()))
             .collect(),
     }
+}
+
+/// One capability that a call into a boundary grants it, and who provides it (ADR 0093 rule
+/// 16): the report's `boundary_grants`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BoundaryGrantEntry {
+    /// The boundary's key.
+    pub boundary: String,
+    /// The capability, qualified when another of its name exists.
+    pub capability: String,
+    /// The operations granted, in the capability's declaration order.
+    pub ops: Vec<String>,
+    /// `binding`, `narrowed binding` or `handler`.
+    pub provider: &'static str,
+    /// The handler's qualified name, for a handler.
+    pub handler: Option<String>,
 }
 
 /// The `uses` of the handlers of the modules that report, in declaration order.
@@ -1489,6 +1510,9 @@ pub(crate) struct Findings {
     pub(crate) installed: std::collections::BTreeMap<Span, crossing::Installed>,
     /// The calls into boundary modules.
     pub(crate) crossings: Vec<crossing::Crossing>,
+    /// What the requirements of each call into a boundary grant it, by provider (ADR 0093
+    /// rule 16), for the report's `boundary_grants`.
+    pub(crate) boundary_grants: Vec<crossing::BoundaryGrant>,
     /// Edition 0.3 (ADR 0093 rule 15): the summary of what each binding leads to. An edge
     /// `(from, to)` says that a call into a boundary that reaches `from` reaches `to`.
     pub(crate) summary_edges: Vec<(crossing::Source, crossing::Source)>,

@@ -1,0 +1,12 @@
+-- test: handlers a boundary installs for itself, inside its extent, are not grants, whoever declares them (ADR 0093 rule 17)
+-- spec: spec/05 §4
+-- expect: ok
+module desk.app
+
+import agent.triage (tidy)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tidy(7)
+  @console.print("done")

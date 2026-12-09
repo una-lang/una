@@ -1,0 +1,5 @@
+module desk.notes
+
+--- A domain capability: somewhere to keep a note.
+pub capability Notes
+  op save(text: Text) -> Unit

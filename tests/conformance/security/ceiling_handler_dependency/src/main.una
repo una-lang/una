@@ -1,0 +1,17 @@
+-- test: a root that grants a dependency a handler of a capability its `may` lines do not name is refused (ADR 0093 rules 16 and 18)
+-- spec: spec/30 §12
+-- expect: error U3021 at src/main.una:16:3
+module main
+
+import triage.tickets (Tickets, close_one)
+
+--- An in-memory ticket queue of the root, with no host authority.
+handler queue(open: List[Int]) for Tickets
+  op list_open() = open
+  op close(id) = unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  close_one(7) with @tickets = queue([])
+  @console.print("done")

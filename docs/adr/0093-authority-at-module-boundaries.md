@@ -207,3 +207,30 @@ So a handler does keep both the library and the ceiling. `spec/13 §3` reads the
 - **If it is refused.** The handler route leaves U3021's repair, which then only narrows a grant, or says that nothing keeps both. U3020's handler route stays, since rule 6's U3020 bullet states it.
 - **Codes.** No new code.
 - **Formal.** None: repair texts are outside the authority confinement obligation (#562, #629).
+
+## Amendment 2026-12-09: a ceiling bounds every capability the call grants, whoever implements it
+
+- Status: Accepted by the Owner on 2026-12-09 (decision 71). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
+- Origin: a review of a website guide found that a ceiling `may Tickets[list_open, comment]` did not stop a call that granted `Tickets[close]` through a handler with no `uses`. An escape check of 15 variants found no host-authority escape: the host authority a handler carries was always counted.
+
+### Why
+
+Rule 5 counts a handler granted at a boundary with its own `uses` only, never with the capability it implements. So a ceiling on a domain capability bounded the references a call passed, and not the operations a handler provided. A capability that the ceiling never names passed too, when a handler with no `uses` provided it. A reader of `may Tickets[list_open, comment]` concludes that the boundary cannot close a ticket. That is the meaning a person or an agent gives the line, and the ceiling should hold for the interface whoever implements it.
+
+### Decision
+
+16. **A ceiling bounds every capability the call grants, whoever implements it.** At a call into a boundary module (rule 3, function values, functional arguments and handler installations included), the authority granted also includes, for each requirement `@x: C[ops]` of the callee bound to a handler, `C[ops]` itself: the operations that the callee's requirement declares, after any narrowing, every operation of `C` when it writes no brackets. It does not include every operation the handler implements, since the callee can perform only those it declares.
+    - This is added to what rule 5 already counts: the handler's own `uses`, and what its installation's arguments count by rule 14. Nothing that rules 5 and 15 count stops counting.
+    - A handler granted on by name (rule 15) reaches the call through a binding, which already counts at its capability and operations (rule 13).
+    - A `given` handler of a test of a boundary module, declared outside the boundary's extent, grants its capability at every operation, since the test may perform any of them; it is checked at the `given` line. One that the boundary declares is its own (rule 17).
+    - A capability that the ceiling does not name has the empty ceiling. Granting any of its operations through a handler is U3021, as it already is through a binding. The ceiling is a complete list: a boundary is granted no capability and no operation that the consumer did not write.
+
+17. **Handlers the boundary installs for itself are not grants.** A handler that code inside the boundary's extent installs, with `with` inside the extent, for calls that stay inside it, crosses nothing. Rule 16 does not count it. It reaches only the host authority its own `uses` give it, and those came through the ceiling. A boundary can still write its own fakes and in-memory stores.
+
+18. **Package ceilings follow.** The ceiling of a dependency (ADR 0122, the `may` lines under a need) is a ceiling of this ADR. A root that grants a dependency a handler of a capability names that capability and those operations in its `may` lines. The effective ceiling of ADR 0122 rule 51 is computed from those lines, so it includes them.
+
+- **Diagnostics.** No new code: U3021. Its message names the requirement and the handler: "the call of `close_one` grants `@tickets: Tickets[close]` (by the handler `queue`) to `agent.triage`, whose ceiling in `ita.una` allows `Tickets[list_open, comment]`". The repairs never widen first (rule 6 and rule 6a): narrow the callee's requirement, which is advice since it changes the callee; then a grant within the ceiling; last, only the consumer may add the `may` line. `una fix` never adds one. Since a handler now grants the operations the requirement declares, rule 6a's handler route keeps both only when that requirement lies within the ceiling, and U3020's handler skeleton is offered only then.
+- **Report.** `una report` adds the key `boundary_grants`, additive under ADR 0076, so the schema stays `una.report/2`. For each boundary it lists every capability and operation the program's calls grant it by a requirement, with the provider: a binding, a narrowed binding or a handler, with the handler's qualified name.
+- **Editions.** Editions `0.3`, `0.4` and `0.5`, which have boundaries, all preview editions. ADR 0121 rule 13 lets a preview edition become stricter, and this rule only refuses programs. It is breaking for a program that grants a handler to a boundary whose ceiling does not list the requirement's operations; the repair is one `may` line, which the consumer writes.
+- **Complexity.** No new pass. Each requirement bound to a handler at a crossing adds one `C[ops]` comparison against the ceiling: O(R × K) more per call for R requirements of at most K operations. Rule 15's worklist is unchanged, O(E × K).
+- **Formal.** It extends the authority confinement obligation of rule 7 (#562, #629): a boundary performs only operations its ceiling names, whoever implements them.

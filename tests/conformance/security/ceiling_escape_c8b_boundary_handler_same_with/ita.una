@@ -1,0 +1,14 @@
+ita deskpkg
+  version 0.1.0
+  edition 0.5
+
+boundaries
+  agent.triage
+    may Console[print]
+    may Notes[save]
+
+run
+  entry desk.app
+  grants
+    console
+    files "out/" write

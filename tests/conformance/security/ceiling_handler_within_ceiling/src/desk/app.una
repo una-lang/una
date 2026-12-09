@@ -1,0 +1,27 @@
+-- test: a handler, a binding and a narrowed binding granted to a boundary within its ceiling are accepted (ADR 0093 rules 4, 5 and 16)
+-- spec: spec/05 §4
+-- expect: ok
+module desk.app
+
+import agent.triage (note, open_ones)
+import desk.tickets (Tickets, queue)
+
+--- Comments through the caller's own ticket service, narrowed to commenting.
+remark(id: Int) -> Unit
+  uses @desk: Tickets[comment, close]
+=
+  note(id, text: "seen") with @tickets = @desk[comment]
+
+--- Comments through a binding that permits commenting only.
+remark_plain(id: Int) -> Unit
+  uses @desk: Tickets[comment]
+=
+  note(id, text: "seen") with @tickets = @desk
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const open = open_ones() with @tickets = queue([1, 2])
+  remark(1) with @desk = queue(open)
+  remark_plain(2) with @desk = queue(open)
+  @console.print("done")

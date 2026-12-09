@@ -1,0 +1,28 @@
+-- test: escape variant c3-opaque-fn-arg of the 2026-12-09 ceiling check stays refused: a handler cannot carry host authority past a ceiling (ADR 0093 rules 5, 14, 15 and 16)
+-- spec: spec/05 §4
+-- expect: error U3001 at src/desk/app.una:17:19
+-- expect: error U3021 at src/desk/app.una:21:3
+module desk.app
+
+import agent.triage (keep)
+import desk.notes (Notes)
+
+write_note(path: Text, text: Text) -> Unit
+  uses @files: Files[write]
+=
+  @files.write(path, content: text)
+    if error use unit
+
+handler via_fn(g: fn(Text) -> Unit uses @files: Files[write]) for Notes
+  op save(text) = g(text)
+
+install(g: fn(Text) -> Unit uses @files: Files[write]) -> Unit
+=
+  keep("escaped") with @notes = via_fn(g)
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[write]
+=
+  install(fn(t) -> write_note("note.txt", text: t))
+  @console.print("done")

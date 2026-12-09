@@ -1,0 +1,21 @@
+module agent.triage
+
+import desk.tickets (Tickets, queue)
+
+--- Closes one ticket through whatever `@tickets` it is given.
+close_one(id: Int) -> Unit
+  uses @tickets: Tickets[close]
+=
+  @tickets.close(id)
+
+--- An in-memory store of the boundary's own.
+handler scratch() for Tickets
+  op list_open() = []
+  op comment(id, text) = unit
+  op close(id) = unit
+
+--- Closes tickets on stores the boundary installs for itself, which cross nothing.
+pub tidy(id: Int) -> Unit
+=
+  close_one(id) with @tickets = scratch()
+  close_one(id) with @tickets = queue([id])

@@ -1,0 +1,15 @@
+module agent.triage
+
+import desk.notes (Notes)
+
+--- Keeps one note through whatever `@notes` the caller grants.
+pub keep(text: Text) -> Unit
+  uses @notes: Notes[save]
+=
+  @notes.save(text)
+
+--- Prints a line through whatever `@console` the caller grants.
+pub shout(text: Text) -> Unit
+  uses @console: Console[print]
+=
+  @console.print(text)

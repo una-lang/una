@@ -1,0 +1,28 @@
+-- test: a `given` handler declared outside the boundary grants a test of the boundary module its capability, at every operation, against the ceiling (ADR 0093 rules 10 and 16)
+-- spec: spec/05 §4
+-- expect: error U3021 at src/agent/triage.una:26:20
+module agent.triage
+
+import desk.tickets (Tickets, queue)
+
+--- The open tickets, through whatever `@tickets` the caller grants.
+pub open_ones() -> List[Int]
+  uses @tickets: Tickets[list_open]
+=
+  @tickets.list_open()
+
+--- The boundary's own fake, which grants nothing across the boundary (rule 17).
+handler fixed(open: List[Int]) for Tickets
+  op list_open() = open
+  op comment(id, text) = unit
+  op close(id) = unit
+
+test "the open tickets of the boundary's own fake"
+  given @tickets = fixed([3])
+  do open_ones()
+  expect result == [3]
+
+test "the open tickets of a queue from outside"
+  given @tickets = queue([3])
+  do open_ones()
+  expect result == [3]

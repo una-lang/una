@@ -1,0 +1,12 @@
+module tickets
+
+--- A domain capability: the ticket service.
+pub capability Tickets
+  op list_open() -> List[Int]
+  op close(id: Int) -> Unit
+
+--- Closes one ticket through whatever `@tickets` the caller grants.
+pub close_one(id: Int) -> Unit
+  uses @tickets: Tickets[close]
+=
+  @tickets.close(id)
