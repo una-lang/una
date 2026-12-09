@@ -230,6 +230,13 @@ pub(crate) struct LoopFrame {
     pub(crate) skipped: Option<(Label, Option<Span>)>,
     /// The frame is the `on stop` block of its loop, where `stop` and `skip` are U2034.
     pub(crate) on_stop: bool,
+    /// How many locals were in scope before the loop: the outer ones, whose taken state a
+    /// `skip` or a `stop` carries out of the body (`spec/17 §3` rule 3, `spec/26 §3` rule 2).
+    pub(crate) outer: usize,
+    /// The outer locals taken at a `skip`, which the next iteration starts with, and where.
+    pub(crate) taken_at_skip: BTreeMap<usize, Span>,
+    /// The outer locals taken at a `stop`, which the loop ends with, and where.
+    pub(crate) taken_at_stop: BTreeMap<usize, Span>,
 }
 
 /// What a normal return path must satisfy, for pending obligations.

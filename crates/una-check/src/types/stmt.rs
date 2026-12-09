@@ -2,6 +2,8 @@
 //! statement types (U2011), exhaustiveness and arm order (U2007, U2008), pattern bindings, and
 //! selfified `let`s (`spec/03 §7`).
 
+use std::collections::BTreeMap;
+
 use una_diag::{Code, ObligationKind};
 use una_syntax::Span;
 use una_syntax::ast::{
@@ -293,6 +295,9 @@ impl<'a> Checker<'_, 'a, '_> {
             depth: (self.task_depth, self.lambda_depth),
             skipped: None,
             on_stop: false,
+            outer: before_len,
+            taken_at_skip: BTreeMap::new(),
+            taken_at_stop: BTreeMap::new(),
         });
         let in_ever = std::mem::replace(&mut self.in_ever, true);
         // IF8: the timing label of the body, for the failures the deadline causes, and the
@@ -334,16 +339,23 @@ impl<'a> Checker<'_, 'a, '_> {
             }
         }
         self.in_ever = in_ever;
-        self.loops.pop();
+        let frame = self.loops.pop();
         self.locals.truncate(mark);
         self.discarded(value_span(&stmt.block), &ty);
-        self.taken_in_loop(&before, before_len);
+        self.loop_ended(&before, before_len, frame);
+        // `on stop` sees the bindings where the loop ended (`spec/26 §5` rule 4): at a `stop`,
+        // at an iteration start after a host stop, the first one included, or after a failure
+        // of the body, with their values from before the loop.
+        self.join_skipped(&before);
         if let Some(on_stop) = &stmt.on_stop {
             self.loops.push(LoopFrame {
                 pc: self.ctx.pc.clone(),
                 depth: (self.task_depth, self.lambda_depth),
                 skipped: None,
                 on_stop: true,
+                outer: before_len,
+                taken_at_skip: BTreeMap::new(),
+                taken_at_stop: BTreeMap::new(),
             });
             let in_on_stop = std::mem::replace(&mut self.in_on_stop, true);
             let ty = self.block(&on_stop.block, None, Role::Plain, false);
@@ -644,30 +656,16 @@ impl<'a> Checker<'_, 'a, '_> {
             depth: (self.task_depth, self.lambda_depth),
             skipped: None,
             on_stop: false,
+            outer: before_len,
+            taken_at_skip: BTreeMap::new(),
+            taken_at_stop: BTreeMap::new(),
         });
         let ty = self.block(&stmt.block, None, Role::Plain, false);
-        self.loops.pop();
+        let frame = self.loops.pop();
         self.locals.truncate(mark);
         self.restore_pc(saved);
         self.discarded(value_span(&stmt.block), &ty);
-        // The outer bindings taken now and not before the loop, in order.
-        let newly: Vec<(usize, Span)> = self
-            .locals
-            .taken_now()
-            .filter(|&(index, _)| index < before_len && before.get(index).is_none())
-            .collect();
-        for (index, at) in newly {
-            if let Some(local) = self.locals.get(index) {
-                let name = local.name;
-                self.report.error(
-                    Code::U2017,
-                    at,
-                    format!(
-                        "`{name}` is taken in every iteration of this loop; give it a new value before the end of the body, or declare it inside the loop"
-                    ),
-                );
-            }
-        }
+        self.loop_ended(&before, before_len, frame);
         // A loop may run zero times, so the state after it joins the state before it: a
         // binding taken before and revived only in the body stays taken (`spec/17 §3` rule 3).
         self.join_skipped(&before);
@@ -712,7 +710,11 @@ impl<'a> Checker<'_, 'a, '_> {
             Some(condition) => self.condition_label(condition, "the condition of `stop when`"),
             None => Label::public(),
         };
-        if !self.exit_in_loop("stop", stmt.keyword) || !self.labels() {
+        if !self.exit_in_loop("stop", stmt.keyword) {
+            return;
+        }
+        self.exit_taken(true);
+        if !self.labels() {
             return;
         }
         let Some(start) = self.innermost_loop().map(|frame| frame.pc.clone()) else {
@@ -747,12 +749,34 @@ impl<'a> Checker<'_, 'a, '_> {
         self.report.push(diagnostic);
     }
 
+    /// Records in the innermost loop the outer bindings taken at a `stop`, when `stop`, or at
+    /// a `skip`: the loop ends, or its next iteration starts, with them taken (`spec/17 §3`
+    /// rule 3, `spec/26 §3` rule 2). O(t log t) in the bindings taken now.
+    fn exit_taken(&mut self, stop: bool) {
+        let taken: Vec<(usize, Span)> = self.locals.taken_now().collect();
+        let Some(frame) = self.loops.last_mut() else {
+            return;
+        };
+        let outer = frame.outer;
+        let into = if stop {
+            &mut frame.taken_at_stop
+        } else {
+            &mut frame.taken_at_skip
+        };
+        for (index, at) in taken {
+            if index < outer {
+                into.entry(index).or_insert(at);
+            }
+        }
+    }
+
     /// `skip` (`spec/26 §3`, ADR 0116 rule 6, IF3): under a branch, the rest of the body runs
     /// only when the branch was not taken, so it is checked under the branch's condition.
     fn skip_stmt(&mut self, span: Span) {
         if !self.exit_in_loop("skip", span) {
             return;
         }
+        self.exit_taken(false);
         let pc = self.ctx.pc.clone();
         let from = self.ctx.pc_from;
         if let Some(frame) = self.loops.last_mut()
@@ -813,24 +837,42 @@ impl<'a> Checker<'_, 'a, '_> {
             depth: (self.task_depth, self.lambda_depth),
             skipped: None,
             on_stop: false,
+            outer: before_len,
+            taken_at_skip: BTreeMap::new(),
+            taken_at_stop: BTreeMap::new(),
         });
         let ty = self.block(&stmt.block, None, Role::Plain, false);
-        self.loops.pop();
+        let frame = self.loops.pop();
         self.locals.truncate(mark);
         self.restore_pc(saved);
         self.discarded(value_span(&stmt.block), &ty);
-        self.taken_in_loop(&before, before_len);
+        self.loop_ended(&before, before_len, frame);
         self.join_skipped(&before);
     }
 
-    /// U2017: the outer bindings that the body of a loop takes, and that it does not give a
-    /// new value before its end, are taken in every iteration (`spec/17 §3` rule 3).
-    fn taken_in_loop(&mut self, before: &TakenState, before_len: usize) {
-        let newly: Vec<(usize, Span)> = self
+    /// The end of a loop body, checked with `frame`, its loop frame (`spec/17 §3` rule 3,
+    /// `spec/26 §3` rule 2). An iteration ends at the end of the body or at a `skip`, and the
+    /// next one starts with the taken state it finds there: the outer bindings taken at either,
+    /// and not before the loop, are taken in every iteration, which is U2017. The loop then
+    /// ends with the taken state of the end of the body, of each `skip` and of each `stop`
+    /// joined: a binding taken on any of those paths is taken after the loop. O(t log t) in
+    /// the outer bindings taken at those points.
+    fn loop_ended(&mut self, before: &TakenState, before_len: usize, frame: Option<LoopFrame>) {
+        let (at_skip, at_stop) = frame
+            .map(|frame| (frame.taken_at_skip, frame.taken_at_stop))
+            .unwrap_or_default();
+        // The outer bindings taken where an iteration ends and not before the loop, in order,
+        // each once, where the end of the body takes it, else where a `skip` does.
+        let mut newly: BTreeMap<usize, Span> = self
             .locals
             .taken_now()
             .filter(|&(index, _)| index < before_len && before.get(index).is_none())
             .collect();
+        for (&index, &at) in &at_skip {
+            if before.get(index).is_none() {
+                newly.entry(index).or_insert(at);
+            }
+        }
         for (index, at) in newly {
             if let Some(local) = self.locals.get(index) {
                 let name = local.name;
@@ -841,6 +883,15 @@ impl<'a> Checker<'_, 'a, '_> {
                         "`{name}` is taken in every iteration of this loop; give it a new value before the end of the body, or declare it inside the loop"
                     ),
                 );
+            }
+        }
+        for (index, at) in at_skip.into_iter().chain(at_stop) {
+            if self
+                .locals
+                .get(index)
+                .is_some_and(|local| local.taken.is_none())
+            {
+                self.locals.set_taken(index, Some(at));
             }
         }
     }
