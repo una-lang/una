@@ -1,0 +1,33 @@
+-- test: a `within` reaches the `start` through two calls, as `conc` propagates (spec/27 §11 rule 4): U4003 at the `start` (spec/31 §1 rule 5 item 6, #2809)
+-- spec: spec/31 §1
+-- expect: error U4003 at src/srv.una:21:5
+module srv
+
+import std.host (Exchange)
+import std.time (millisecond)
+
+slow(n: secret Int) -> secret Bool
+=
+  var xs: List[Int] = []
+  for i in 0..<1000
+    xs = xs.append(item: i)
+  xs.contains(item: n)
+
+hold(exchange: internal Exchange) -> Unit = unit
+
+guarded(exchange: internal Exchange) -> Int
+=
+  tasks
+    start hold(exchange)
+  1
+
+middle(exchange: internal Exchange, key: secret Int) -> Int
+=
+  const found = slow(key)
+  guarded(exchange)
+
+pub respond(exchange: internal Exchange, key: secret Int) -> Int
+=
+  const r = middle(exchange, key: key) within 50 * millisecond
+    if error use 0
+  1

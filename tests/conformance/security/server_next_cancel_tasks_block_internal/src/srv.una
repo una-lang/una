@@ -1,0 +1,43 @@
+-- test: the same failing block over `internal` data at most is accepted (spec/31 §1 rule 5 item 6, #2809)
+-- spec: spec/31 §1
+-- expect: ok
+module srv
+
+import std.host (HttpServer, Reply)
+
+pub kind Stop = | Done
+
+slow(xs: List[Int], n: Int) -> Bool
+=
+  var found: Bool = false
+  for i in 0..<600
+    found = xs.contains(item: n)
+  found
+
+busy() -> Int
+=
+  var s = 0
+  for i in 0..<300
+    s = s + 1
+  s
+
+worker() -> Unit
+  uses @server: HttpServer[next, reply]
+=
+  const got = attempt @server.next()
+  when got
+    is Ok(exchange) ->
+      const b = busy()
+      @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "ok"))
+        if error use unit
+    is Err(failure) -> unit
+
+pub respond(xs: List[Int], k: Int) -> Int
+  uses @server: HttpServer[next, reply]
+  fails Stop
+=
+  tasks
+    start worker()
+    const found = slow(xs, n: k)
+    fail Done
+  1

@@ -1,0 +1,26 @@
+-- test: a `next` written in the block of a `tasks` statement, in code that can fail, is refused though a failed block cancels only the tasks its statement started: the preview counts every site of the block, and the message names that conservative reading (spec/31 §1 rule 5 item 6, review 2 of #2809, L5)
+-- spec: spec/31 §1
+-- expect: error U4003 at src/srv.una:21:25
+module srv
+
+import std.host (HttpServer, Reply)
+
+pub kind Stop = | Done
+
+crunch(xs: List[Int], k: secret Int) -> Unit
+=
+  const found = xs.contains(item: k)
+  unit
+
+pub serve_one(xs: List[Int], k: secret Int) -> Unit
+  uses @server: HttpServer[next, reply]
+  fails Stop
+=
+  tasks
+    start crunch(xs, k: k)
+    const got = attempt @server.next()
+    when got
+      is Ok(exchange) ->
+        @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "ok"))
+          if error use unit
+      is Err(failure) -> fail Done

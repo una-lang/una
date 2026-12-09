@@ -1,0 +1,30 @@
+-- test: the same `within` over work on `internal` data at most is accepted: the auto-answer accepts `internal` (spec/31 §1 rule 5 item 6, #2809)
+-- spec: spec/31 §1
+-- expect: ok
+module srv
+
+import std.host (Exchange)
+import std.time (millisecond)
+
+slow(n: Int) -> Bool
+=
+  var xs: List[Int] = []
+  for i in 0..<1000
+    xs = xs.append(item: i)
+  xs.contains(item: n)
+
+hold(exchange: internal Exchange) -> Unit = unit
+
+guarded(exchange: internal Exchange, key: Int) -> Int
+=
+  tasks
+    start hold(exchange)
+    const found = slow(key)
+    unit
+  1
+
+pub respond(exchange: internal Exchange, key: Int) -> Int
+=
+  const r = guarded(exchange, key: key) within 50 * millisecond
+    if error use 0
+  1
