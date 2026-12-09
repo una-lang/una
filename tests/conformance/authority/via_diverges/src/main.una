@@ -1,0 +1,20 @@
+-- test: the `via` function of a policy may not say `diverges` (U3027 at the clause), since a policy's header has no `diverges` and its calls are legal where nothing may run forever (spec/26 §5 rule 2, ADR 0116 rule 8)
+-- spec: spec/26 §5
+-- expect: error U3027 at src/release.una:12:3
+module main
+
+import release (reveal)
+
+--- None of these says `diverges`, or may run forever where it is: a policy call must end.
+pub plain(x: Int) -> Int = reveal(x)
+
+pub in_lambda(xs: List[Int]) -> List[Int] = xs.map(each: fn(x) -> reveal(x))
+
+pub in_loop() -> Unit
+  diverges
+=
+  var k = 0
+  for ever
+    k = reveal(k)
+  on stop
+    k = reveal(k)

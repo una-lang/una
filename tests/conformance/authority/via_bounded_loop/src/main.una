@@ -1,0 +1,20 @@
+-- test: the twin of `via_diverges`: a `via` function whose loops are bounded says no `diverges`, and its policy is called anywhere, in a lambda, the body of a `for ever` and an `on stop` block included (spec/26 §5 rule 2, ADR 0116 rule 8)
+-- spec: spec/26 §5
+-- expect: ok
+module main
+
+import release (reveal)
+
+pub plain(x: Int) -> Int = reveal(x)
+
+pub in_lambda(xs: List[Int]) -> List[Int] = xs.map(each: fn(x) -> reveal(x))
+
+pub in_loop() -> Unit
+  diverges
+=
+  var k = 0
+  for ever
+    k = reveal(k)
+    stop when k > 5
+  on stop
+    k = reveal(k)
