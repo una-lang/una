@@ -1,5 +1,5 @@
--- test: the body of a `for ever within` calls a `uses of` parameter, and `run` gives it a function that performs the host's `Http.get` after work that a `secret` key makes long; the function named as that value is counted with the interruptible operations of a call of a function value, so the `internal` failure of `get`, which the loop's deadline can cut, is too low: U4001 at the loop (spec/26 §7 rule 5, spec/05 §9 rule 9, ADR 0116 amendment of 2026-12-09, item 4, finding F1 of the reading of H3 on main, review 4 of #2866)
--- spec: spec/26 §7, spec/05 §9, spec/24 §5
+-- test: the body of a `for ever within` calls a `uses of` parameter, and `run` gives it a function that performs the host's `Http.get` after work that a `secret` key makes long; the function named as that value is counted with the interruptible operations of a call of a function value, so the `internal` failure of `get`, which the loop's deadline can cut, is too low: U4001 at the loop (spec/26 §7 rule 5, spec/05 §9 rule 9, ADR 0116 amendment of 2026-12-09, item 4, finding F1 of the reading of H3 on main, review 4 of #2866) (also spec/05 §9; spec/24 §5)
+-- spec: spec/26 §7
 -- expect: error U4001 at src/poll.una:24:3
 module poll
 

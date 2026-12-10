@@ -1,5 +1,5 @@
--- test: the form of `within_acquire_function_value_named` whose function value is a lambda written in `main` that calls the function performing `acquire`: the lambda's code is counted wherever it is written, so the `within` that calls the value reaches `acquire`: U4001 at the `within` (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3)
--- spec: spec/26 §7, spec/27 §5, spec/27 §10
+-- test: the form of `within_acquire_function_value_named` whose function value is a lambda written in `main` that calls the function performing `acquire`: the lambda's code is counted wherever it is written, so the `within` that calls the value reaches `acquire`: U4001 at the `within` (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3) (also spec/27 §5, §10)
+-- spec: spec/26 §7
 -- expect: error U4001 at src/gate.una:27:15
 module gate
 

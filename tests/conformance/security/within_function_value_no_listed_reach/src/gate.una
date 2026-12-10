@@ -1,5 +1,5 @@
--- test: the control of `within_acquire_function_value_named`: the `within` calls a function value, so its timing label is `⊤` (IF5 item 4), but no lambda and no function named as a value reaches `acquire`, which the package performs only in a function called by name, under no deadline; the interruptible operations of a call of a function value are those of the lambdas and the functions named as values, not every operation of the package, so IF8 has nothing to bound and the program is accepted (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3)
--- spec: spec/26 §7, spec/27 §10
+-- test: the control of `within_acquire_function_value_named`: the `within` calls a function value, so its timing label is `⊤` (IF5 item 4), but no lambda and no function named as a value reaches `acquire`, which the package performs only in a function called by name, under no deadline; the interruptible operations of a call of a function value are those of the lambdas and the functions named as values, not every operation of the package, so IF8 has nothing to bound and the program is accepted (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3) (also spec/27 §10)
+-- spec: spec/26 §7
 -- expect: ok
 module gate
 

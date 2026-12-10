@@ -1,5 +1,5 @@
--- test: the `for ever within` form of `within_acquire_lambda_local_limiter`: a callee performs `acquire` in a lambda under a `limiter` it installs itself, with no `uses` for `Limit`, so the loop's deadline can cut the second wait after `secret` work: U4001 at the loop (spec/26 §7 rule 5, spec/24 §5, ADR 0116 amendment of 2026-12-09, items 1 to 4, review 2 of #2866)
--- spec: spec/26 §7, spec/24 §5, spec/27 §10
+-- test: the `for ever within` form of `within_acquire_lambda_local_limiter`: a callee performs `acquire` in a lambda under a `limiter` it installs itself, with no `uses` for `Limit`, so the loop's deadline can cut the second wait after `secret` work: U4001 at the loop (spec/26 §7 rule 5, spec/24 §5, ADR 0116 amendment of 2026-12-09, items 1 to 4, review 2 of #2866) (also spec/24 §5; spec/27 §10)
+-- spec: spec/26 §7
 -- expect: error U4001 at src/gate.una:25:3
 module gate
 

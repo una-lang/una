@@ -24,9 +24,19 @@ use una_syntax::{Interner, KeywordSet, SourceDb, lex_in, parse};
 
 // ----- the table -----
 
+/// One entry of the interruptible list, as the test compares it.
+type Entry<'a> = (
+    InterruptibleHome,
+    &'a str,
+    Option<&'a str>,
+    &'a str,
+    Level,
+    bool,
+);
+
 #[test]
 fn the_list_is_the_amendments() {
-    let entries: Vec<(InterruptibleHome, &str, Option<&str>, &str, Level, bool)> = INTERRUPTIBLE
+    let entries: Vec<Entry<'_>> = INTERRUPTIBLE
         .iter()
         .map(|e| {
             (

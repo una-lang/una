@@ -1,5 +1,5 @@
--- test: a `first of` over `HttpServer.next` and a timer cannot let a losing branch cancel `next`: no branch of `first of` may reach an operation of `HttpServer` (U3033, spec/31 §1 rule 4), so the check of a deadline over `next` needs no rule at the race (Owner decision 73, ADR 0116 amendment of 2026-12-09, #2866)
--- spec: spec/31 §1, spec/27 §6
+-- test: a `first of` over `HttpServer.next` and a timer cannot let a losing branch cancel `next`: no branch of `first of` may reach an operation of `HttpServer` (U3033, spec/31 §1 rule 4), so the check of a deadline over `next` needs no rule at the race (Owner decision 73, ADR 0116 amendment of 2026-12-09, #2866) (also spec/27 §6)
+-- spec: spec/31 §1
 -- expect: error U3033 at src/srv.una:36:5
 module srv
 

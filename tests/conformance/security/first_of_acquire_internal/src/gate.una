@@ -1,5 +1,5 @@
--- test: the accepted twin of `first_of_acquire_secret`: with an `internal` key the race's timing label is `internal`, the failure label of `acquire`, so a losing branch that can cancel `acquire` is accepted (Owner decision 73, #2866)
--- spec: spec/27 §6, spec/26 §7
+-- test: the accepted twin of `first_of_acquire_secret`: with an `internal` key the race's timing label is `internal`, the failure label of `acquire`, so a losing branch that can cancel `acquire` is accepted (Owner decision 73, #2866) (also spec/26 §7)
+-- spec: spec/27 §6
 -- expect: ok
 module gate
 

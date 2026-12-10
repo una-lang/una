@@ -1,5 +1,5 @@
--- test: a callee of a `within` performs `acquire` in a lambda that `map` runs twice, under a `limiter` it installs itself, so no `uses` names `Limit`; the second `acquire` waits for a refill, which the deadline cuts, so `Limited`, `internal`, is too low for the `secret` work before it: U4001 at the `within` (spec/26 §7 rule 5, spec/27 §5 rule 8, ADR 0116 amendment of 2026-12-09, item 4, review 2 of #2866)
--- spec: spec/26 §7, spec/27 §5, spec/27 §10
+-- test: a callee of a `within` performs `acquire` in a lambda that `map` runs twice, under a `limiter` it installs itself, so no `uses` names `Limit`; the second `acquire` waits for a refill, which the deadline cuts, so `Limited`, `internal`, is too low for the `secret` work before it: U4001 at the `within` (spec/26 §7 rule 5, spec/27 §5 rule 8, ADR 0116 amendment of 2026-12-09, item 4, review 2 of #2866) (also spec/27 §5, §10)
+-- spec: spec/26 §7
 -- expect: error U4001 at src/gate.una:27:15
 module gate
 

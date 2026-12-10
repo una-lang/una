@@ -1,5 +1,5 @@
--- test: a branch of `first of` calls a function value that performs `acquire` under a `limiter` it installs itself; a winning sibling cancels the wait, so the race is checked as a deadline is (Owner decision 73): U4001 at the `first of` (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3). The race's value is labeled `⊤` (`spec/27 §6` rule 8), so `race` binds it and returns `Unit`: the U4001 at the `first of` is then IF8's alone, not one for a `⊤` result returned as `secret Int` (review 4 of #2866, L1)
--- spec: spec/26 §7, spec/27 §5, spec/27 §10
+-- test: a branch of `first of` calls a function value that performs `acquire` under a `limiter` it installs itself; a winning sibling cancels the wait, so the race is checked as a deadline is (Owner decision 73): U4001 at the `first of` (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3). The race's value is labeled `⊤` (`spec/27 §6` rule 8), so `race` binds it and returns `Unit`: the U4001 at the `first of` is then IF8's alone, not one for a `⊤` result returned as `secret Int` (review 4 of #2866, L1) (also spec/27 §5, §10)
+-- spec: spec/26 §7
 -- expect: error U4001 at src/gate.una:39:15
 module gate
 
