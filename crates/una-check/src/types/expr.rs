@@ -2340,6 +2340,27 @@ impl<'a> Checker<'_, 'a, '_> {
                 .and_then(|index| self.locals.get(index))
             {
                 read = read.join(&self.deep(&local.ty));
+                continue;
+            }
+            // A name that is not a local is a value the predicate reads too (`spec/10 §13.5`,
+            // #2846): a module constant with every label of its declared type (ADR 0126 rule
+            // 6), and a predicate's call with the label its declared result carries, which its
+            // body is checked against, so a constant its body reads either raises that result
+            // or is U4002 there. Its arguments are reads of their own.
+            match self.env.lower(self.module, &name) {
+                Some(Entity::Const(id)) => {
+                    if let Some(def) = self.env.constants.get(id) {
+                        read = read.join(&self.deep(&def.declared.base));
+                    }
+                }
+                Some(Entity::Function(id)) => {
+                    if let Some(def) = self.env.functions.get(id)
+                        && matches!(def.kind, FnKind::Predicate { .. })
+                    {
+                        read = read.join(&self.deep(&def.result.base));
+                    }
+                }
+                _ => {}
             }
         }
         let label = self.deep(&ty);
