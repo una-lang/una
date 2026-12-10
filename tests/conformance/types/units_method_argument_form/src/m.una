@@ -1,0 +1,17 @@
+-- test: the argument of a built-in method on a measured integer (`spec/25 §4`) is labeled and single, as on an unmeasured one: a missing label is U2004, another label U2005, and another count U2001
+-- spec: spec/18 §5
+-- expect: error U2004 at src/m.una:11:73
+-- expect: error U2005 at src/m.una:13:75
+-- expect: error U2001 at src/m.una:15:44
+-- expect: error U2001 at src/m.una:17:49
+module m
+
+pub measure Meter
+
+pub add(a: U8 of Meter, b: U8 of Meter) -> U8 of Meter = a.wrapping_add(b)
+
+pub sub(a: U8 of Meter, b: U8 of Meter) -> U8 of Meter = a.saturating_sub(with: b)
+
+pub empty(a: U8 of Meter) -> U8 of Meter = a.wrapping_add()
+
+pub two(a: U8 of Meter, b: U8) -> U8 of Meter = a.wrapping_mul(by: b, by: b)

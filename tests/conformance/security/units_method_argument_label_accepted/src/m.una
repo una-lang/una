@@ -1,0 +1,37 @@
+-- test: a built-in method on a measured integer whose result carries the join of its receiver's and argument's labels is accepted: a `secret` result, or public operands, flow as declared
+-- spec: spec/25 §2
+-- expect: ok
+module m
+
+pub measure Meter
+
+pub add(a: U8 of Meter, b: secret U8 of Meter) -> secret U8 of Meter = a.wrapping_add(by: b)
+
+pub sub(a: U8 of Meter, b: secret U8 of Meter) -> secret U8 of Meter = a.saturating_sub(by: b)
+
+pub mul(a: U8 of Meter, b: secret U8) -> secret U8 of Meter = a.wrapping_mul(by: b)
+
+pub scaled(a: U8 of Meter, b: secret U8) -> secret U8 of Meter = a.saturating_mul(by: b)
+
+pub right(a: U32 of Meter, n: secret Int) -> secret U32 of Meter
+  requires 0 <= n and n < 32
+=
+  a.shift_right(by: n)
+
+pub left(a: U32 of Meter, n: secret Int) -> secret U32 of Meter
+  requires 0 <= n and n < 32
+=
+  a.wrapping_shift_left(by: n)
+
+pub public_add(a: U8 of Meter, b: U8 of Meter) -> U8 of Meter = a.wrapping_add(by: b)
+
+pub public_mul(a: U8 of Meter, b: U8) -> U8 of Meter = a.wrapping_mul(by: b)
+
+pub public_right(a: U32 of Meter, n: Int) -> U32 of Meter
+  requires 0 <= n and n < 32
+=
+  a.shift_right(by: n)
+
+pub minus(a: U8 of Meter, b: secret U8 of Meter) -> secret U8 of Meter = a.wrapping_sub(by: b)
+
+pub plus(a: U8 of Meter, b: secret U8 of Meter) -> secret U8 of Meter = a.saturating_add(by: b)
