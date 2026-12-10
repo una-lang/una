@@ -95,3 +95,132 @@ In addition, there are two kinds of negative test:
 - **Add the fact only when both factors are known non-negative at encoding time**, from their refinements. Not chosen: the encoder would have to decide which facts hold, while the implication form lets the solver decide. It is valid whatever the factors, and it covers facts from guards and `requires` too.
 - **A quantified axiom** `∀ a b. a ≥ 0 ∧ b ≥ 0 → mul(a, b) ≥ 0`. Not chosen: queries are quantifier-free (`spec/12 §2`).
 - **Also add monotonicity** (`b ≥ 1 → mul(a, b) ≥ a`, for `a ≥ 0`). Left to its own proposal. The card asks for it only as a possibility, and each lemma needs its own twins.
+
+## Amendment (2026-12-10, Accepted): bounded products of two variables, edition 0.6
+
+- Status: Accepted by the Owner on 2026-12-10 (decision 84)
+- Decision 84, item 1: every recommended answer. Questions 1 to 4 are answered and written in below as decisions 9 to 12: edition `0.6` only, under the encoding `una-smt-2`; bounds from declared types only; the ranges of fixed-width base types count as bounds; products are admitted in `reflect` bodies, with no facts there, and `known-limits.md` says so.
+- Amends: rule 5 (the uninterpreted `mul!Int`) and the refinement language of `spec/03 §3`, for edition `0.6`; and decision 4 of the amendment of 2026-11-28, for the range facts only (decision 6 below). The accepted text above is unchanged; where the two differ, this amendment governs. Nothing in it is implemented yet.
+- Target: edition `0.6`. Depends on the card that opens edition `0.6` (`Edition` in `crates/una-project/src/manifest.rs` ends at `V0_5`): ADR 0142's first construct (#1596, R0.6.5) or arena card #82 or #906 (R0.6.1), whichever lands first. Every change of this amendment is listed in the edition `0.6` ledger of ADR 0121 rule 10 and under the changelog heading of ADR 0121 rule 6 for edition `0.6`.
+- Source: gap 1 of the language gaps found by the covenant example of 2026-12-10. Read against `una` `origin/main` `e46b5658128d`. An adversarial review of 2026-12-10 (verdict `changes_requested`, findings P-M1, P-M2, P-L1 to P-L4 and X-L1) is folded in: the exact fold of decision 2, the encoding version of decisions 6 and 7, and the twins below.
+- Specification: `spec/03 §3`, `spec/12 §2`, the row of `spec/12 §4`, `spec/12 §9` and `spec/13 §7` change with the implementation card, not with this amendment.
+
+**Context.** The covenant rule is `subordinated * 10000 >= floor_bps * net_assets`, with `floor_bps` an input. Edition 0.5 rejects it twice:
+- in an `ensures`, `floor * net` is U2014, outside the refinement language;
+- in code, `floor * net` checks, but its `overflow` obligation is U5002 (`unknown`).
+
+What the sources say:
+- **The refinement language.** `docs/spec/03-types.md` §3 admits "`*` where at least one operand is a literal". Any other product in a `where`, `requires` or `ensures` is U2014. The body of a `reflect` predicate must be in the refinement language too (§4, U2015).
+- **The fragment.** `docs/spec/12-verification.md` §2: every query is in QF_UFLIA. A product of two values that are not literals is the uninterpreted `i!mul!Int` (rule 5).
+- **The one fact a product has.** The amendment of 2026-11-28 adds a ground fact for each application outside a definition: `a >= 0 and b >= 0 implies a * b >= 0`. Its decision 2 says: "no monotonicity or bound. Each would be its own proposal, with its own argument and twins." This amendment is that proposal for bounds.
+- **Refutations.** `spec/12 §6` (ADR 0053, ADR 0054): a model that disagrees with real arithmetic at an application of `i!mul!Int` is not a run. The second query in QF_UFNIA can confirm a refutation, and never proves anything. So the overflow of `floor * net` stays `unknown`: nothing bounds the product from above.
+- **Fixed-width integers.** `docs/spec/18-fixed-width-integers.md` §3 rule 1: each `*` on a fixed-width type has an `overflow` obligation. Clauses and `reflect` bodies compute exactly and have none.
+- **Charter.** P8, "Unknown is not proven" (`docs/00-charter.md`). Verification stays in a decidable fragment.
+- **The solver's nonlinear mode stays off** (Owner, 2026-12-03, decision 27). A library of nonlinear lemmas, proven once, is step 3 of the proof-steps plan (#2585, R0.8.0).
+- **Editions 0.3 to 0.5 are being stabilized** (ADR 0144, the stabilizing record, rule 16): a release must not change what those editions accept, "nor ... the status of each obligation", except for a soundness or security fix.
+
+The checker is stricter than the encoder. Code may multiply two variables, and the encoder handles that product soundly as `i!mul!Int`. A clause may not.
+
+**Options.** Each is measured on the covenant, with `floor: Bps = I64 in 0..10000` and `net: Cents = I64 in 0..900000000000000`.
+
+| Option | Soundness | Decidability | Cost | Covenant |
+| --- | --- | --- | --- | --- |
+| **A. Range facts from literal type bounds** (McCormick envelope), plus `*` of two non-literals in the refinement language (chosen) | Each fact is true for all integers. The argument of the sign fact carries over. | QF_UFLIA: the bound products are literals. | 4 ground facts per distinct application. | Expected to prove. Not run. |
+| **B. Nonlinear arithmetic under a resource limit** (QF_NIA, accept `unsat`) | Adds Z3's nonlinear engine to what proofs trust. | Undecidable in general. Verdicts depend on the limit and the Z3 version. | Unbounded. It varies by orders of magnitude between queries. | Probably, but not predictably. Excluded by decision 27 and by the alternatives of the amendment of 2026-11-28. |
+| **C. A library of lemmas, proven once** (#2585) | Sound if each lemma is proven. | Ground instances stay decidable. | O(1) per use, and the user names the lemma. | Yes, with explicit calls. The general answer, planned for R0.8.0; it needs ghost code first. |
+| **D. Status quo:** `checked`, or a literal or module-constant floor | `checked` is sound but conditional, and it spends the escape budget. | Decidable. | None in the solver. | Not as a proof. A new `checked` fails the honest-completion rule. |
+
+**Decision: option A, in edition 0.6.**
+1. **The refinement language (edition 0.6).** `*` of two operands that are not literals is in the refinement language. It is encoded as the same `i!mul!Int` that code uses. This covers `where`, `requires` and `ensures` clauses and the bodies of `reflect` predicates. Editions 0.1 to 0.5 keep U2014, byte for byte except for the message (see Diagnostics).
+2. **The range facts (edition 0.6).** Take each application `m = i!mul!Int(a, b)` in a query's assertions, outside the body of a definition (the same scope as the sign fact). Let `[la, ua]` be the literal bounds of `a`'s declared type, and `[lb, ub]` those of `b`'s. When both are present, the query holds these four ground facts. Each is guarded by the bounds it uses.
+   - `(la <= a and lb <= b) implies m >= lb*a + la*b - la*lb`, from `(a - la)(b - lb) >= 0`
+   - `(a <= ua and b <= ub) implies m >= ub*a + ua*b - ua*ub`, from `(ua - a)(ub - b) >= 0`
+   - `(a <= ua and lb <= b) implies m <= lb*a + ua*b - ua*lb`, from `(ua - a)(b - lb) >= 0`
+   - `(la <= a and b <= ub) implies m <= ub*a + la*b - la*ub`, from `(a - la)(ub - b) >= 0`
+
+   Each `la*b`, `ua*lb` and so on is a literal times a term, or the product of two literals, folded to one literal. So the facts are linear.
+
+   **The fold is exact.** Every product and sum of bounds is computed with exact integer arithmetic (`una-core`'s `BigInt`, `crates/una-core/src/bigint.rs`), never in a machine type, and emitted as an SMT-LIB integer literal of any size. A bound of `U64` gives `ua*ub = (2^64-1)^2 = 2^128 - 2^65 + 1`, above `i128::MAX`; a fold that wrapped or saturated would write a false fact, and a false fact can make a query `proven` that is not. The soundness argument assumes that each folded literal is the true value, and this rule is what makes it so. A fold that cannot be computed exactly (it never happens with finite literals, but an implementation limit could) emits no fact for that application, never an approximate one.
+3. **Where bounds come from.** A factor gets bounds only when it is an atom whose declared type has literal bounds. An atom is a binder, a field term or a `.len` term, and `.len` has only the lower bound `0`. Literal bounds come from:
+   - a range (`in a..b`, `in a..<b` as `b - 1`);
+   - a range whose bound names a module constant (edition 0.5 already folds it to a literal);
+   - the range of a fixed-width base type (decision 11).
+
+   A factor without a lower and an upper bound gets no facts, so only the sign fact applies to it. Bounds are never read from `requires` clauses, guards or other hypotheses (decision 10).
+4. **Order.** The facts follow the sign fact of each application, in the order the applications first occur, so the query stays deterministic (`spec/12 §10`).
+5. **Inside a definition**, such as a `reflect` predicate's `define-fun`, an application gets no fact, as with the sign fact: its arguments are bound variables.
+6. **A new encoding version.** The range facts and the admission of `*` in clauses define a new encoding, `una-smt-2`. A package of edition `0.6` pins `encoding_version = "una-smt-2"` in its lock (`spec/12 §9` rule 1, `spec/13 §7`); packages of editions `0.3` to `0.5` stay on `una-smt-1`, byte for byte, and their queries never carry a range fact. So a lock names exactly one encoding, and an auditor or the G6 differential can tell from the lock which facts a proof used. For the range facts, this amendment **supersedes decision 4 of the amendment of 2026-11-28** ("the fact is part of the encoding, which is not per edition"): from this amendment, the encoding is chosen per edition, through the version the lock pins. The sign fact is part of both versions, unchanged. A lock of an edition `0.6` package that pins `una-smt-1`, or an edition `0.5` lock that pins `una-smt-2`, is U5003 with the repair `una ita lock`.
+7. **Which edition decides.** The edition that selects the encoding of a query is the edition of the package that owns the obligation, the package whose code or clause the obligation is checked in. A callee's contract inlined into a caller's query is encoded under the caller's version: a `requires a * b <= 1000` of an edition `0.6` function, checked at a call in an edition `0.5` package, gets no range facts (see Edition).
+8. **Unchanged:** the sign fact, ADR 0053 and ADR 0054's second query, and the meaning of `wrapping_mul` and `saturating_mul`. The facts speak of the inner product only.
+9. **Edition 0.6 only** (question 1). The facts change `unknown` obligations into `proven` ones, which ADR 0144 rule 16 forbids in editions `0.3` to `0.5` outside a soundness or security fix. Decision 82, question 9, admits an encoding change in those editions only when every obligation keeps its status, which the range facts do not do; so "every edition" was not available.
+10. **Bounds from declared types only** (question 2), not from `requires` clauses or guards. That is O(1) and deterministic. Bounds from hypotheses need the encoder to choose among many facts, and they belong to a later amendment with their own twins.
+11. **Fixed-width ranges count as bounds** (question 3). They are type facts that the query already assumes. They do not close the covenant alone, but they keep `I32 * I32` overflow refutations honest.
+12. **Products in `reflect` bodies are admitted, with no facts there** (question 4), and `known-limits.md` says so. Refusing them would make the refinement language differ between clauses and predicates.
+
+Option C stays the general answer: products of three or more variables, comparisons between two variable products, and bounds that come from hypotheses.
+
+**Edition.** Edition 0.6, both parts. Part 1 is new syntax in clauses. Part 2 changes `unknown` obligations into `proven` ones, which changes what an edition accepts. This departs from the sign fact, which applies to every edition (decision 9). The section that ADR 0121 rule 10 requires:
+- **Words:** none.
+- **Clashes:** none that rejects. No program accepted in edition `0.5` is rejected in edition `0.6`, and no `proven` or `refuted` status changes. Results do change towards acceptance: a clause with a product was U2014 and is accepted, and an obligation can move from `unknown` to `proven`, or to `refuted` with a real counterexample (Soundness). The lock changes from `una-smt-1` to `una-smt-2` (decision 6), which `una ita lock` rewrites when a package moves to `0.6`.
+- **Older callers of newer contracts:** an edition `0.6` function whose `requires` contains a product, called from a package of edition `0.5` or earlier, is checked at that call under `una-smt-1` (decision 7), with no range facts. The caller may then get U5002 for a precondition that a `0.6` caller proves. That is sound, and it is a surprise, so `known-limits.md` states it. Admitting the clause in the callee does not change what the `0.5` caller accepts: a `requires` it cannot prove was already U5002.
+- **Migration:** none needed. A covenant written with a literal floor may change it to a parameter.
+- **Unsettled points:** none.
+- **Trust:** no change. No new `checked`, `trusted` or declassification.
+- **Security:** no information-flow rule changes. Clauses are exempt from label checks (`spec/07 §7` rule 6). Nothing new in `tcb` or `out_of_model`.
+
+**Soundness.** The standard model reads `i!mul!Int` as integer `*`, as ADR 0054's second query defines it. Each fact is an implication whose consequent follows from a product of two non-negative differences, which is non-negative for all integers. So each fact is true in the standard model, whatever terms `a` and `b` are and whatever bounds the encoder reads. A wrong bound makes the antecedent false, and the fact says nothing. The three points of the amendment of 2026-11-28 then hold unchanged:
+- **Proven stays sound.** An unsatisfiable query with true facts added is unsatisfiable in the standard model.
+- **Refuted stays sound.** Every model that ADR 0053 accepts as agreeing has each application equal to the real product, so it satisfies the facts. Counterexamples never contradict a fact.
+- **Only `unknown` can change**, to `proven` or to `refuted`.
+
+Admitting `*` in clauses is sound for the same reason that code's products are sound today: a clause proven for every interpretation of `i!mul!Int` holds for the standard one, and a `requires` that contains a product must be proven at each call under the same encoding. A `requires` that is false in every run makes the callee vacuously correct, as any false `requires` does today. No caller can prove it, so no run reaches the callee.
+
+On the covenant, by hand, not run: with `a = floor`, `ua = 10000`, `b = net` and `lb = 0`, the third fact gives `m <= 10000 * net <= 9 * 10^18`; `2^63 - 1` is about `9.223 * 10^18`, so the `overflow` obligation closes.
+
+**Complexity.**
+- **Encoder:** O(1) per distinct application to read two type bounds, through the binder's type that the walker already holds. It emits 4 facts, each linear in the size of the argument terms.
+- **Facts:** 4 facts of O(1) size per distinct application whose factors are both atoms (decision 3). An atom is a binder, a field path or a `.len` term, so a fact's size is bounded by the length of a field path. The quadratic growth in the nesting depth of products noted in the update of 2026-12-01 belongs to the sign fact, not to these facts: a nested product is not an atom and gets none.
+- **Distinct applications:** O(k · s) for `k` applications of size `s` with hash-consed terms; O(k^2 · s) with pairwise term comparison, as the sign fact does today. The implementation should hash terms.
+- **The fold:** exact arithmetic on literals of at most a few hundred bits (`U64` squared is 128 bits), O(1) for the bounds the language can write.
+- **Solver:** the logic stays QF_UFLIA. Its worst case is unchanged in kind: linear integer arithmetic is NP-complete, as today.
+- **Average:** 4 assertions per product. Queries without a product of two non-literals are byte-identical, so their cache entries stay valid.
+- The options not chosen: B is unbounded (QF_NIA is undecidable); C is O(1) per lemma use; D is O(1) at run time per `checked`.
+
+**Diagnostics.** No new code.
+- **U2014, editions 0.1 to 0.5.** Same code and span. The message gains one clause: "edition 0.6 admits a product of two variables". Messages are outside the frozen surface (ADR 0144 rule 16). `una fix` makes no edit: moving a package to a new edition is the user's choice.
+- **U5002 for an `overflow` of `a * b`, edition 0.6.** When a factor's type has no literal upper or lower bound, the reason names that factor: "`floor` has no bound in its type, so the product is not bounded". Rule 10's repair "a stronger parameter type" (cost 0) comes first, and it names a range type.
+- **U5002 for a comparison of two variable products.** The reason says that the range facts bound one product at a time, and points at `known-limits.md`.
+
+**Conformance cases, for the implementation.** Edition 0.6, **must accept** (status `proven`):
+1. `pub scaled(net: Cents, floor: Bps) -> I64 = floor * net`, with the `overflow` obligation proven.
+2. The covenant with `floor_bps: Bps` as a parameter: every `ensures` and every `overflow`.
+3. `pub at_least(x: I64 in 0..10, y: I64 in 1..10) -> Bool` with `ensures x * y >= x`, from the first fact with `lb = 1`.
+4. `ensures result == a * b` for `pub mul(a: Small, b: Small) -> Int = a * b`: the same symbol in code and clause.
+5. A `requires a * b <= 1000` that a caller of edition `0.6` proves from its own bounds.
+6. A `kind Area = Int where it >= 0` with `w * h` and range-typed `w` and `h`.
+7. Byte-identity: a query with no product of two non-literals has the same text as on v0.5.x.
+8. `a, b: U64 in 0..4294967295`: the `overflow` of `a * b` at `U64` is `proven` (`(2^32-1)^2 < 2^64`), with the fold of `ua*ub` exact.
+9. A `predicate reflect over(x, y, k) = x * y > k`, called in code at the extremes of `U64` and of `I64` (`0`, `1`, the maximum, and for `I64` the minimum and `-1`): the interpreter and a built executable give the same value as the definition, for every pair (`spec/18 §2.4`: `reflect` bodies compute exactly in every engine).
+10. The lock of an edition `0.6` package pins `encoding_version = "una-smt-2"`; the lock of an edition `0.5` package in the same workspace pins `una-smt-1`, and its queries are byte-identical to v0.5.x.
+
+**Must reject.** Each must never be `proven`.
+1. Edition 0.5: a clause with `floor * net` is U2014, and the `overflow` of `scaled` is U5002, as on v0.5.5 except the message.
+2. Edition 0.6: `floor: Nat` has no upper bound, so the `overflow` of `floor * net` is U5001 with a real counterexample, or U5002.
+3. Edition 0.6: `net: I64 in 0..4611686018427387904` (`2^62`) with `floor: Bps`: the bounds' product exceeds `I64`, so the result is U5001 with a counterexample that agrees with arithmetic.
+4. Edition 0.6: case 3's twin with `y: I64 in 0..10` is U5001 (`x = 1, y = 0`).
+5. Edition 0.6: `a.wrapping_mul(b) >= 0` for `a: I32 in 0..2147483647`, `b: I32 in 0..2147483647` stays U5001 (`a = b = 46341`).
+6. Edition 0.6: `a * b <= c * d` with equal ranges and no other fact is U5002, which is documented as the remaining limit.
+7. Edition 0.6: a refuted product query never shows a product outside the bounds its facts give.
+8. Edition 0.6: `a, b: U64` with no `in`: the `overflow` obligation of `a * b` at `U64` is U5001 (`a = b = 2^32`) or U5002, never `proven`. This is the twin of the exact fold: a fold that wrapped `ua*ub` would make it `proven`.
+9. Edition 0.6: the same with `a, b: I64`, at the extremes `-2^63` and `2^63-1`: U5001 or U5002, never `proven`.
+10. An edition `0.5` package whose lock pins `una-smt-2`, and an edition `0.6` package whose lock pins `una-smt-1`: each is U5003.
+11. Edition 0.5 caller, edition 0.6 callee: the callee's `requires a * b <= 1000`, with the caller's `a` and `b` range-typed, is U5002 at the call in the `0.5` package (decision 7), never `proven` through facts the `0.5` encoding does not have.
+
+**Cards.** Card numbers are given when the cards are filed.
+1. **Verification: bounded products of two variables, edition 0.6.** The checker admits the product in the refinement language in edition 0.6, and the encoder adds the range facts under `una-smt-2`; the conformance cases above; the specification changes listed in the header. Depends on the card that opens edition `0.6`. Lane S: it changes the verifier's encoding.
+2. **Docs, no edition: a `known-limits.md` entry for products in editions up to 0.5.** It names U2014 and U5002, the module-constant workaround (#2581), and the U5002 repair that guards in code.
+3. **Docs, with card 1: a `known-limits.md` entry for edition 0.6**, on comparisons between two variable products, bounds that come from hypotheses, and products in a `reflect` body, which get no facts there. It points to #2585. A second line says that a caller of edition `0.5` or earlier gets no range facts for a `0.6` callee's `requires` (decision 7).
+
+**Not verified at acceptance.**
+- Nothing was run: no `una`, `cargo` or Z3. The covenant's closure and every conformance outcome are hand arguments.
+- That the walker holds each factor's declared type at the point it encodes `i!mul!Int` (decision 3) is not checked. The implementation card checks it first.
