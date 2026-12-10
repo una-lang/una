@@ -2278,6 +2278,19 @@ impl ViaReach {
 /// with each lambda's edges taken from its home: O(V log F + E + A log A), for `A` opaque
 /// applications, since each node looks up the sets of value callers and opaque appliers.
 pub(crate) fn via_reach(env: &Env<'_>, findings: &Findings) -> ViaReach {
+    let roots: BTreeSet<usize> = env.vias.keys().copied().collect();
+    reach_from_roots(env, findings, &roots)
+}
+
+/// [`via_reach`] from the functions `roots` instead of the `via` functions: the same graph,
+/// lambdas and function values from outside, each node taking the first root that reaches it.
+/// A root with a parameter whose type can hold a function value brings function values from
+/// outside, as a `via` function does (#2864: the predicates, for `spec/03 §4`). Same cost.
+pub(crate) fn reach_from_roots(
+    env: &Env<'_>,
+    findings: &Findings,
+    roots: &BTreeSet<usize>,
+) -> ViaReach {
     let graph = graph(env, findings);
     let nodes = graph.succ.len();
     let lambda = graph.lambda;
@@ -2322,28 +2335,28 @@ pub(crate) fn via_reach(env: &Env<'_>, findings: &Findings) -> ViaReach {
     // call are then made in that code, a lambda written in a node it reaches or a function it
     // names as a value, which it follows already, unless one can come from outside it
     // ([`foreign_values`]): only then is `Λ`, every lambda and every value, opened.
-    let closed = search(&graph, &written, &opens_lambda, false, env);
-    if !foreign_values(env, &graph, &opens_lambda, &closed.by_node) {
+    let closed = search(&graph, &written, &opens_lambda, false, roots);
+    if !foreign_values(env, &graph, &opens_lambda, &closed.by_node, roots) {
         return closed;
     }
-    search(&graph, &written, &opens_lambda, true, env)
+    search(&graph, &written, &opens_lambda, true, roots)
 }
 
-/// The search of [`via_reach`] from every `via` function at once, with `Λ` opened from code
-/// that runs code it does not show when `open_lambda`, else never. O(V log F + E).
+/// The search of [`reach_from_roots`] from every root at once, with `Λ` opened from code that
+/// runs code it does not show when `open_lambda`, else never. O(V log F + E).
 fn search(
     graph: &Graph,
     written: &[Vec<usize>],
     opens_lambda: &dyn Fn(usize) -> bool,
     open_lambda: bool,
-    env: &Env<'_>,
+    roots: &BTreeSet<usize>,
 ) -> ViaReach {
     let nodes = graph.succ.len();
     let lambda = graph.lambda;
     let mut by_node: Vec<Option<usize>> = vec![None; nodes];
     let mut through_lambda = vec![false; nodes];
     let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
-    for &via in env.vias.keys() {
+    for &via in roots {
         if via < graph.functions
             && let Some(slot) = by_node.get_mut(via)
             && slot.is_none()
@@ -2386,8 +2399,8 @@ fn search(
 /// Whether a function value made outside the code that the `via` functions reach (`reached`,
 /// by [`search`] without `Λ`) can reach it (#1710), so that a call of a function value there may
 /// run any lambda or function named as a value:
-/// - a `via` function with a parameter whose type can hold a function value, the policy's
-///   `from` value;
+/// - a root (a `via` function, or a predicate for [`reach_from_roots`]) with a parameter whose
+///   type can hold a function value, the policy's `from` value or the predicate's argument;
 /// - an operation whose answer can hold one;
 /// - a handler reached, whose parameters can hold one or whose operations call a function
 ///   value, since its state and parameters come from code outside;
@@ -2402,6 +2415,7 @@ fn foreign_values(
     graph: &Graph,
     opens_lambda: &dyn Fn(usize) -> bool,
     reached: &[Option<usize>],
+    roots: &BTreeSet<usize>,
 ) -> bool {
     // The prelude's functions are host code, which calls only the function values it is given.
     // Only the module named exactly `prelude`: `prelude.map` and `std.collections` are
@@ -2440,7 +2454,7 @@ fn foreign_values(
                 return true;
             };
             let params = def.params.iter().any(|p| holds_function(env, &p.ty.base));
-            if env.vias.contains_key(&node) && params {
+            if roots.contains(&node) && params {
                 return true;
             }
             if apart(def.module) && (params || holds_function(env, &def.result.base)) {

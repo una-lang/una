@@ -995,6 +995,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     // Edition 0.3: no release is reachable from a call into a boundary (ADR 0093 rule 8).
     crossing::releases(&env, &findings, &mut report);
     facts::predicate_recursion(&env, &findings, &mut report);
+    facts::predicate_timing(&env, &findings, &mut report);
     if package.settings.edition >= Edition::V0_2 {
         facts::generic_constraints(&mut env, &facts, &findings, &mut report);
     } else {
