@@ -1072,7 +1072,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     let flows = elab::refined_flows(&env, &findings, package.sources, &standard.sources);
     let before = findings.obligations.len();
     for (span, target, source) in flows {
-        if kinds.pending(&source, &target) {
+        if kinds.pending(&source, &target) || nested_fn_pending(&source, &target) {
             findings
                 .obligations
                 .push((ObligationKind::Refinement, span, None));
@@ -1631,6 +1631,63 @@ impl Standard {
             edition: None,
             file: None,
         }
+    }
+}
+
+/// Whether a value of type `source` flowing into `target` has a function-type obligation at a
+/// function type nested in the same kind's type arguments, as tier 1 decides a function value
+/// stored at a collection's element type (ADR 0037 rule 2, ADR 0103 rule 3, #2814): the two
+/// kinds' arguments pairwise, each a function flow of [`una_core::flow::fn_flow_pending`] or,
+/// through a function type's parameters and result, a nested one again.
+fn nested_fn_pending(source: &una_core::Type, target: &una_core::Type) -> bool {
+    use una_core::flow::refinements;
+    use una_core::{Base, Type};
+    match (source, target) {
+        (
+            Type::Fn {
+                params: from,
+                result: from_result,
+                ..
+            },
+            Type::Fn {
+                params: to,
+                result: to_result,
+                ..
+            },
+        ) if from.len() == to.len() => {
+            from.iter().zip(to).any(|(a, b)| {
+                refinements(a)
+                    .iter()
+                    .any(|goal| !refinements(b).contains(goal))
+                    || nested_fn_pending(b, a)
+            }) || refinements(to_result)
+                .iter()
+                .any(|goal| !refinements(from_result).contains(goal))
+                || nested_fn_pending(from_result, to_result)
+        }
+        (
+            Type::Base {
+                base:
+                    Base::Named {
+                        module,
+                        name,
+                        args: from,
+                    },
+                ..
+            },
+            Type::Base {
+                base:
+                    Base::Named {
+                        module: to_module,
+                        name: to_name,
+                        args: to,
+                    },
+                ..
+            },
+        ) if module == to_module && name == to_name && from.len() == to.len() => {
+            from.iter().zip(to).any(|(a, b)| nested_fn_pending(a, b))
+        }
+        _ => false,
     }
 }
 
