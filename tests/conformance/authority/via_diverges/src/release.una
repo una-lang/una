@@ -1,0 +1,17 @@
+trusted module release
+
+pub policy reveal
+  from secret Int
+  to Int
+  via spin
+  purpose "a test"
+  owner privacy
+
+--- The `via` function says `diverges`, which a policy call would hide from its callers.
+spin(t: secret Int) -> Int
+  diverges
+=
+  var n = 0
+  for ever
+    n = n + 1
+  t

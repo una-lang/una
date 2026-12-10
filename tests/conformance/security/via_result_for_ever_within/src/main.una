@@ -1,5 +1,6 @@
--- test: a deadline outcome reaches the result of a `via` function (#1673): how far a `for ever within` in the `via` body counts before its deadline decides its result, and the policy is called in a branch of `together` beside work on a `secret` key, so the concurrent label of the loop is above `public` (U4001 at the loop)
+-- test: a deadline outcome reaches the result of a `via` function (#1673): how far a `for ever within` in the `via` body counts before its deadline decides its result, and the policy is called in a branch of `together` beside work on a `secret` key, so the concurrent label of the loop is above `public` (U4001 at the loop); the `via` function says `diverges`, which no `via` function may (U3027 at the clause, spec/26 §5 rule 2), and the timing rule still checks its body
 -- spec: spec/07 §5
+-- expect: error U3027 at src/release.una:14:3
 -- expect: error U4001 at src/release.una:17:3
 module main
 

@@ -1,0 +1,16 @@
+trusted module release
+
+pub policy reveal
+  from secret Int
+  to Int
+  via settle
+  purpose "a test"
+  owner privacy
+
+--- The `via` function bounds its loop, so every policy call ends.
+settle(t: secret Int) -> Int
+=
+  var n = 0
+  for i in 0..10
+    n = n + 1
+  t
