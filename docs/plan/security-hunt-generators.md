@@ -221,6 +221,16 @@ Editions 0.5 and 0.4 (edition 0.4 writes `let` and `let edit` where 0.5 writes `
 
 The run takes, per edition, the first two seeds of each form of L1, L2, L3 and L5 and 20 seeds of L4 (208 programs). The findings of open cards (#2844, #2847, #2848, #2852) are pinned by form in `KNOWN`: reported apart, and an error once they no longer reproduce. Each judge has a canary and a floor.
 
+### M. Numerics, dense values and the binding words of edition 0.5 (#2910)
+
+`spec/29` §16 to §19 (ADR 0120), `spec/18 §5`, `spec/25 §2` rule 7, `spec/07 §7` rule 3: every operation joins the labels of its operands, wherever an operand is written. Edition 0.5, with edition 0.4 as the edition gate's probe (every program rejected). Kept apart from the fixed run (`NUMERIC_OPERATORS`); `hunt numerics` runs its slice (`hunt/numerics.py`).
+
+- M1. Must-reject per method. `METHODS` is the family's table: one row per method of `Decimal[s]`, `F64`, `F32`, `Finite64`, `Finite32`, `Complex[F64]`, `Complex[F32]`, the fixed-width integers, `Array`, `Matrix`, `Lu` and `Tensor` (243 rows). A row's program has one `secret` operand, the receiver or one argument, written after its label, after `with:` or `and:`, or punned, with the unit `Meter` where the row allows one, and a public sink: a result bound with `const` or `var` and returned, a print, or the `var` receiver of an `edit` method returned. Its twin, every operand public, is open. `tests/test_numerics.py` reads the checker's own tables (`decimal.rs`, `complex.rs`, `dense.rs`, `FloatOp::method`, `builtins.json`) and the prelude's `dense_*` functions, and fails on a method with no row.
+- M2. The two-run oracle: a varied `secret` `Int` literal goes through one method of 14 forms (decimal, float, measured float, `F32`, complex, fixed-width, array, matrix, tensor, a secret index) into an operation that accepts `secret`, while `main` prints a public line. The first program of each form is in the native sample.
+- M3. Module constants (ADR 0126 rule 6): a `secret` constant read by a `checked` predicate (an `Int`, a `Decimal[2]` and a method call), by a branch of `first of`, and passed to a policy's `via` above its `from`. The twin's constant is public.
+
+Known open findings are pinned by card, not reported again: a secret argument of a method on a measured fixed-width integer (#2867), and a `checked` predicate reading a secret constant (#2892, re-filed from #2846). A pinned program the checker rejects is an error of the slice, so the pin goes when the fix lands.
+
 ### R. Refactors that keep every label (must-keep)
 
 Each is applied to accepted and to rejected programs, and must not change the verdict. They rewrite the root package's own modules, under `src/`, only: a dependency's files are pinned by a consent's digest, a vendored copy's digest and a registry's statements, so a rewrite of them would change a verdict by design (#1001).
