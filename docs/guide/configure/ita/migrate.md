@@ -9,9 +9,9 @@ codes: [U7002]
 
 ## What it does
 
-`una migrate` moves a package from `una.toml` and `verification.lock`, of any edition from `0.1`, to `ita.una` and `ita.lock` of edition `0.4`. Every table becomes its section, grants become their lines, and comments are carried above the line they precede. It then checks the package in edition `0.4`, and prints every diagnostic the change of edition causes, with its repairs. It applies none of them: `una fix` does that.
+`una migrate` moves a package from `una.toml` and `verification.lock`, of any edition from `0.1` to `0.5`, to `ita.una` and `ita.lock` of edition `0.4`, or of edition `0.5` when `una.toml` names it, since no migration lowers an edition. Every table becomes its section, grants become their lines, and comments are carried above the line they precede. It then checks the package in the edition it wrote, and prints every diagnostic the change of edition causes, with its repairs. It applies none of them: `una fix` does that.
 
-Edition `0.4` is written only in `ita.una`. A `una.toml` that names it is U7002, with `una migrate` as its repair:
+Editions `0.4` and `0.5` are written only in `ita.una`. A `una.toml` that names either is U7002, with `una migrate` as its repair:
 
 `una.toml`
 
@@ -90,11 +90,11 @@ edition 0.2 -> 0.4: 1 diagnostic
 
 ## Diagnostics
 
-- [U7002](../../../../crates/una-explain/explain/U7002.md): a `una.toml` naming edition `0.4`.
+- [U7002](../../../../crates/una-explain/explain/U7002.md): a `una.toml` naming edition `0.4` or `0.5`.
 
 ## Edition
 
-From editions `0.1` to `0.3`, and a `una.toml` that names `0.4`, to edition `0.4`.
+From editions `0.1` to `0.3`, and a `una.toml` that names `0.4`, to edition `0.4`; from a `una.toml` that names `0.5`, to edition `0.5`.
 
 ## Normative source
 
