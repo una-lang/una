@@ -1,0 +1,53 @@
+-- test: a Keys handler's timing analyses drop the symbol of `data`, because the operation's caller counts the concrete label of `data` (ADR 0039 amendment of 2026-12-10, item 3): a started task computes a `secret` `data` and calls `hmac` through the handler, so `κ` of the `tasks` statement is `secret`, the `within` in the sibling task has a `secret` `τ_conc`, and its outcome reaches a sink that accepts `internal` (U4003 at the argument); the public twin is `keys_handler_data_timing_public` (spec/27 §11, spec/14 §3, #2865, #3019)
+-- spec: spec/27 §11
+-- expect: error U4003 at src/report.una:44:17
+module report
+
+import std.time (millisecond)
+
+capability Archive
+  op keep(note: Text) -> Unit
+    accepts internal
+
+handler shelf() for Archive
+  op keep(note) = unit
+
+-- The time of the answer depends on `data`, whose label inside the handler is `data*`.
+handler doubled() for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    @keys.hmac(key_name: "pepper", data: "{data}{data}")
+      if error pass
+
+digest(t: secret Text) -> secret Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "pepper", data: t)
+    if error pass
+
+-- The caller computes `data`, a `secret`, in the started task that runs the handler.
+churn() -> Unit
+  uses @keys: Keys[hmac]
+=
+  const key: secret Text = "1234"
+  const h = attempt digest(key) with @keys = doubled()
+  unit
+
+step(n: Int) -> Int = n + 1
+
+-- Keeps whether `step(n)` met its deadline: the value carries the deadline's timing label.
+report(n: Int) -> Unit
+=
+  const v = step(n) within 10 * millisecond
+    if error use 0
+  @archive.keep("{v}") with @archive = shelf()
+
+-- Starts `churn()`, and starts `report(n)` beside it.
+pub serve(n: Int) -> Unit
+  uses @keys: Keys[hmac]
+=
+  tasks
+    start churn()
+    start report(n)
+  unit
