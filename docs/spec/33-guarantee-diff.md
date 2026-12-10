@@ -1,6 +1,6 @@
 # 33. Guarantee diff
 
-Status: Draft (ADR 0128, accepted on 2026-11-02 with its decisions of acceptance, and its amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568; where the two differ, the amendment governs). Each section becomes normative with the slice that implements it (ADR 0128 section J and amendment section N), with its fixtures; until then nothing in this chapter is normative. Each rule names the rule of ADR 0128 it comes from, except the rules marked "(default, pending the Owner's review)": those are recommended defaults for points the records leave open, listed in §15.2.
+Status: Draft (ADR 0128, accepted on 2026-11-02 with its decisions of acceptance, its amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568, and its amendment of 2026-12-10, accepted by the Owner on 2026-12-10; where they differ, the later amendment governs). Each section becomes normative with the slice that implements it (ADR 0128 section J and amendment section N), with its fixtures; until then nothing in this chapter is normative. Each rule names the rule of ADR 0128 it comes from, except the rules marked "(default, pending the Owner's review)": those are recommended defaults for points the records leave open, listed in §15.2.
 
 Not implemented in release 0.5.5: `una` has no `diff` command, and none of the documents, comparisons, approvals or gates of this chapter. Until `una diff` ships, a change to a contract is protected only by human review.
 
@@ -30,7 +30,7 @@ Slice: #1316.
 
 1. `una diff [path] --baseline <snapshot>` MUST check the package at `path` at tier 1, with the proof cache (`spec/12 §9`), build its guarantee snapshot in memory, and compare it with the baseline.
 2. `una diff --from <snapshot> --to <snapshot>` MUST compare two snapshot files and check no package. The report MUST say that both sides came from files.
-3. `una diff snapshot [path] --out <file>` MUST check the package at tier 1 and write its `una.guarantee-snapshot/1`.
+3. `una diff snapshot [path] --out <file>` MUST check the package at tier 1 and write its `una.guarantee-snapshot/1`. With `--initial`, it MUST write the initial baseline of §9 rule 5 instead (amendment rule 40).
 4. The flags are:
    - `--json`: one `una.guarantee-diff/1` document (§10.2);
    - `--sarif`: one SARIF 2.1.0 log (§10.3); `--sarif` with `--json` is a usage error;
@@ -40,6 +40,7 @@ Slice: #1316.
 5. A baseline MUST be a file. `una diff` MUST NOT accept a version-control reference as a baseline, and MUST NOT run or emulate a version-control system (ADR 0127 rule 25).
 6. Under `--gate`, a `--baseline` path inside the root of the package being compared MUST be a usage error (exit code 2): such a file is part of the change under review (amendment rule 34).
 7. **Editions** (default, pending the Owner's review). `una diff` MUST read every edition that `una check` of the same binary accepts. How contracts compare across editions is §5 rule 7; the edition change itself is `toolchain.edition.changed` (§7 rule 2).
+8. **`--gate` needs a package** (amendment rule 41). `--gate` with `--from` and `--to` MUST be a usage error (exit code 2). The gate blocks when the current package does not pass `una check` (§9 rule 1), `--from`/`--to` checks no package, and a `--to` snapshot is a file the change under review could have written; the gate therefore always checks the head's package itself.
 
 ### 2.2. `una.guarantee-snapshot/1`
 
@@ -172,7 +173,7 @@ Slice: #1316.
    - A resolved finding is a `change`, never an improvement that offsets anything.
    - The match follows the symbol (§4) and the clause: a finding of a renamed function that the baseline already had is not new.
    - The findings are compared as facts once ADR 0129's slice 1 (#1320) writes them into the build report (amendment section N).
-6. **A package with no baseline** (amendment rule 37). Under `--gate`, at the first gated run of a package, or at the run of a package that the base revision does not hold, every existing exact finding of rule 5 on a public function or handler operation MUST count as new: each blocks unless an approval that the baseline already holds covers it (§8 rule 6). The baseline is still recomputed from the base revision (§9 rule 3), so it supplies the approvals; its findings are not subtracted. A run without a baseline MUST NOT be compared with an empty set in the package's favor. A package adopting the gate fixes its findings, or approves them once in a reviewed change of its own before its first gated run. A package new in the change under review has no earlier approvals file, so it lands without exact findings on its public functions. The form of `--baseline` that marks the first gated run is not yet named (§15.1, open point 1).
+6. **A package with no baseline** (amendment rule 37). Under `--gate`, at the first gated run of a package, or at the run of a package that the base revision does not hold, every existing exact finding of rule 5 on a public function or handler operation MUST count as new: each blocks unless an approval that the baseline already holds covers it (§8 rule 6). The baseline is still recomputed from the base revision (§9 rule 3), so it supplies the approvals; its findings are not subtracted. A run without a baseline MUST NOT be compared with an empty set in the package's favor. A package adopting the gate fixes its findings, or approves them once in a reviewed change of its own before its first gated run. A package new in the change under review has no earlier approvals file, so it lands without exact findings on its public functions. The first gated run, and the run of a package that the base revision does not hold, use the initial baseline of §9 rule 5, against which every category, not only these findings, is compared with an empty package (amendment rule 40).
 7. **Policy files** (ADR 0128 rule 21). A changed `quality.toml` MUST be reported with its digests and the rules it lowered against the baseline's: `policy.quality.weakened`, a regression; otherwise a `change` (ADR 0127 rule 21). A changed `guarantees.toml` is a `change`, and its approvals are listed by §8 rule 5. Until Una Quality lands, `una diff` reads no `quality.toml`: the snapshot still records its digest in `project` (§2.2 rule 2), and the report states that the file changed (amendment rule 30).
    - **Before Una Quality** (default, pending the Owner's review). Until `una diff` reads the quality configuration, a quality configuration file whose digest differs from the baseline's MUST be `review_required`, category `policy.quality.changed`, and blocks under `--gate` unless an approval that the baseline holds covers it (§8 rule 6). The diff cannot decide whether the change lowered a rule, and an undecided comparison is never `unchanged` and never a mere `change` (§3 rule 2). Once Una Quality lands, the first sentence of this rule applies as written. Every edit of the quality configuration of a gated package therefore takes the two changes of §8 rule 7 until then.
 
@@ -186,7 +187,7 @@ Slice: #1319.
    schema = "una.guarantee-approvals/1"
 
    [[approval]]
-   change = "gd-3f2a9c01b7de"
+   change = "gd-9d80a2053aa821fc019f936e1d07e2293aa51160857eae6c9cdb0d09228a825f"
    category = "contract.requires.relaxed"
    symbol = "billing.refunds.issue"
    reason = "refunds of any amount are now allowed for support staff, see the policy change"
@@ -196,7 +197,7 @@ Slice: #1319.
 
    **Both files** (ADR 0131 rule 9, applying its rules 10 to 13). After the slice of ADR 0131 that brings `guarantees.una` lands, a package root that holds `guarantees.toml` is UQ0001, and a root that holds both files is UQ0001 at `guarantees.toml`, so a package never has two approvals files that could disagree. For `una diff`, UQ0001 on the approvals file makes it an invalid approvals file: exit code 1 without `--gate`, `block` with it (§9). Before that slice, a package root that holds `guarantees.una` MUST also make the approvals file invalid, so no approvals file is ever silently ignored (default, pending the Owner's review).
 
-2. **The change id.** `change` is the change's id: `gd-` and the first 12 hexadecimal digits of SHA-256 over the category, the baseline and current names of the change's subject (rule 3), and the SHA-256 of the before and after values (for a contract, the Core terms of both sides and their context fingerprints). An approval therefore covers exactly one change; any further edit of either side gives another id, and the approval no longer applies. The encoding of these inputs is not yet fixed (§15.1, open point 3).
+2. **The change id** (ADR 0128 rule 22, amendment rule 39). `change` is the change's id: `gd-` and the 64 lowercase hexadecimal digits of SHA-256 over the RFC 8785 (JSON Canonicalization Scheme) serialization, in UTF-8, of the array `["una.guarantee-change/1", <category>, <subject at the baseline>, <subject at the head>, <before digest>, <after digest>]`. A subject is the string of rule 3, `null` when that side has none. Each digest is the 64-digit lowercase hexadecimal SHA-256 of the RFC 8785 serialization of the change record's `before` or `after` value (for a contract, the Core terms of the side and their context fingerprints), `null` when that side has no value. An approval therefore covers exactly one change; any further edit of either side gives another id, and the approval no longer applies. The human report MAY abbreviate the id for display; the approvals file and every document MUST carry it whole. The id in the example above is illustrative.
 3. **Validity.** Every key is required. An unknown key, a wrong type, or an entry whose `category` or `symbol` disagrees with its `change` MUST make the entry invalid. The file is data: nothing in it is executed.
    - **The subject of a change with no symbol** (default, pending the Owner's review). `symbol` holds the change's subject. For a change on a symbol it is the symbol's qualified name; for a package-level change it is one of the forms below, which begin with `@` and which no qualified name of a Una symbol can take, so a package-level subject never collides with a symbol:
 
@@ -235,7 +236,7 @@ Slice: #1319.
    Otherwise the outcome is `pass`.
 2. **No severities.** The diff has no configuration of severities: under `--gate`, every guarantee regression blocks. Una Quality cannot lower them either: UQ9101 to UQ9109 take no severity below `block` in `quality.toml`, and a configuration that sets one lower, or waives one of them, is UQ0001 (`spec/32 §15` rule 5, ADR 0127 rules 21 and 28). So `una quality --gate` never passes a change that `una diff --gate` blocks (ADR 0128, Decisions of acceptance 5).
 3. **The baseline of a gate is recomputed from the base revision** (amendment rule 34). Under `--gate`, the baseline MUST be computed from the base revision, never read from the change under review: a baseline file taken from the change could carry its own approval in. The tool cannot see where a file came from, so this requirement binds the pipeline (§13), and the tool enforces what it can see:
-   - a `--baseline` path inside the package root is a usage error (§2.1 rule 6); with `--from` and `--to` no package is read, and the requirement binds the pipeline that wrote the `--from` file;
+   - a `--baseline` path inside the package root is a usage error (§2.1 rule 6), and so is `--gate` with `--from` and `--to` (§2.1 rule 8);
    - a baseline whose `approvals` disagree with the `guarantees.toml` digest that its own `project` records is not comparable, so that part of the analysis is not `complete` and the gate blocks (rule 1);
    - the report prints the baseline's path, digest and `source_digest`, so a reviewer can match it with the base revision.
 4. **Exit codes** (ADR 0128 rule 24). Without `--gate`, the run reports and exits 0, or 1 for an invalid `guarantees.toml`, 2 for a usage error, 3 for an internal error. With `--gate`:
@@ -248,6 +249,21 @@ Slice: #1319.
    | `3` | Internal error (U8001) |
 
    Code `4` of `spec/32 §15` rule 6 is not used: an incomplete analysis always blocks the guarantee gate.
+5. **The initial baseline** (amendment rule 40). `una diff snapshot --initial [path] --out <file>` MUST write a snapshot of kind `initial`:
+   - it is computed from the base revision like every gate baseline (rule 3), and holds the header of §2.2 rule 1 with no symbols, no contracts, no facts and no obligations, and the `approvals` and the digest of the approvals file at `path` in the base revision; when `path` or its approvals file does not exist there, `approvals` MUST be empty and the digest `null`, and that is not an error;
+   - under `--gate` against an initial baseline, every category MUST be compared against an empty package: each fact, finding and grant of the current package that §4 to §7 call a regression when new is a regression, and blocks unless an approval that the initial baseline holds covers it. Rule 6 of §7, on exact findings, is one case of this rule;
+   - the report's `baseline.kind` MUST be `initial`, so a reviewer sees that nothing was subtracted;
+   - a pipeline MUST use an initial baseline when the base revision holds no package at `path`, and for the change that first makes the package's gate a merge condition. An initial baseline is never more lenient than a full one, so a pipeline that is unsure uses it.
+
+   A package therefore adopts the gate by one reviewed change (rule 6) whose approvals file approves, once, each regression the initial comparison lists; the ids come from a run without `--gate` against an initial baseline. The approvals then lapse within the bound of §8 rule 4 and stay `unused`, which blocks nothing. A new package with authority, `trusted` modules, `checked` sites or declassifications lands in two changes, as every other regression does (§8 rule 7).
+6. **The protection of the approvals file binds the pipeline** (amendment rule 38). A pipeline that runs `una diff --gate` as a merge condition MUST also hold these properties. The tool runs no version-control system and uses no network (§11), so it cannot see them; like rule 3, this requirement binds the pipeline, and the recipe of §13 writes it:
+   1. **Independent review of every approvals file.** A change that adds, edits or removes a file at the fixed path of §8 rule 1 in any package (`guarantees.toml`, and `guarantees.una` once ADR 0131's slice lands) MUST NOT merge without an approving review by an account that is neither the change's author nor an account that pushed a commit to it. The approving review MUST be of the exact head that merges: a new push voids it.
+   2. **The same protection on what controls the gate.** The file that names the reviewers of rule 6.1, and the pipeline definitions that run the gate, take the same independent review, so a change cannot remove its own reviewer or its own gate.
+   3. **The gate is a required condition.** The merge of a change into the protected branch MUST require the gate's exit code `0` on the exact head that merges.
+   4. **The base revision is the protected branch.** The baseline of rule 3 MUST be computed from the revision of the protected branch that the change merges onto, never from another change that has not merged (for example the branch of a stacked change): an unmerged change's approvals have had no review of their own.
+   5. **The same tool on both sides.** The baseline and the head MUST be computed by the same `una` binary, which the pipeline takes from outside the change under review, so the change cannot replace the tool that judges it. A difference shows as `toolchain.verifier.changed` (§7 rule 2).
+
+   A forge that cannot express rule 6.1 cannot run the guarantee gate as a merge condition. The report of every gated run MUST list, once, among the limits of §3 rule 5: "this gate assumes that the approvals file and the pipeline are protected by an independent review (ADR 0128 rule 38); the tool cannot verify it". An authenticated approval (#1449) can replace rule 6.1 by a record of its own.
 
 ## 10. Codes and output
 
@@ -339,15 +355,18 @@ Slice: #1319.
 
 ## 13. The pipeline (informative)
 
-This section is informative. It writes the requirement of §9 rule 3 as a recipe (amendment rule 34: "the requirement binds the pipeline, the recipe of `spec/33` writes it"). It names no version-control command, since the tool runs none; the pipeline supplies the two checkouts.
+This section is informative. It writes the requirements of §9 rules 3, 5 and 6 as a recipe (amendment rule 34: "the requirement binds the pipeline, the recipe of `spec/33` writes it"; amendment rules 38 and 40). It names no version-control command, since the tool runs none; the pipeline supplies the two checkouts. It is forge-neutral; the GitHub example is marked as one.
 
-1. Check out the base revision of the change under review in a directory apart from the head's checkout.
-2. Snapshot the base revision: `una diff snapshot <base-checkout> --out <file>`, with `<file>` outside the head's package root (§2.1 rule 6).
-3. Gate the head: `una diff <head-checkout> --baseline <file> --gate`, with no `--date` (§8 rule 5). The recommended pipeline runs `una diff --gate` (ADR 0128 rule 24). Exit code 0 passes; any other code fails the pipeline.
-4. Keep the printed baseline path, digest and `source_digest` with the run, so a reviewer can match the baseline with the base revision (§9 rule 3).
-5. A regression that the project accepts takes two changes (§8 rule 7): the first adds the approval to `guarantees.toml` and is reviewed on its own; the second, gated against a baseline that holds the approval, makes the regression.
+1. **Protect the approvals file and the gate** (§9 rule 6). Require an approving review by an account other than the change's author and other than anyone who pushed to it, on the exact head, for every change to `guarantees.toml` or `guarantees.una` in any package, to the file that names those reviewers, and to the pipeline definitions that run the gate. Make the gate a required condition of every merge into the protected branch. *GitHub example:* `CODEOWNERS` with `**/guarantees.toml`, `**/guarantees.una`, `/.github/CODEOWNERS` and `/.github/workflows/` owned by the approvers; a branch rule on the protected branch requiring a code-owner review, the approval of the most recent push and the gate's status check, with no bypass.
+2. **Take one `una` binary from outside the change.** Install the pinned version in the pipeline; never build or take it from the change under review.
+3. **Check out the base revision**: the commit of the protected branch that the change merges onto, in a directory apart from the head's checkout. Never a stacked change's branch.
+4. **Snapshot it**, to a file outside the head's package root (§2.1 rule 6):
+   - the package exists at the base revision and its gate was already a merge condition there: `una diff snapshot <base-checkout>/<package> --out <file>`;
+   - otherwise (a new package, or the change that adopts the gate): `una diff snapshot --initial <base-checkout>/<package> --out <file>` (§9 rule 5).
+5. **Gate the head**: `una diff <head-checkout>/<package> --baseline <file> --gate`, with no `--date` (§8 rule 5). Exit code 0 passes; any other code fails the pipeline.
+6. **Keep the evidence**: the report's baseline path, digest, `source_digest` and kind, with the run, so a reviewer can match the baseline with the base revision (§9 rule 3).
+7. **To accept a regression, use two changes** (§8 rule 7): the first adds the approval, with the reason, and gets the independent review of step 1; the second makes the regression and is gated against a baseline that holds the approval. Attach the ungated report of the intended change to the first one, so the reviewer sees what the id stands for.
 
-Who must review a change to `guarantees.toml` is a repository setting that ADR 0128 does not decide (§15.1, open point 2).
 ## 14. Conformance (informative)
 
 (ADR 0128, "Conformance", and amendment section N.) The slices land these fixtures:
@@ -365,20 +384,24 @@ Who must review a change to `guarantees.toml` is a repository setting that ADR 0
 6. **Approvals:** an approval of a different change id is `unused` and covers nothing; an expired one is `lapsed`; one added in the change is marked `added_in_this_change` and leaves its regression blocking under `--gate`, and the same approval in the baseline covers it.
 7. **Baseline path:** a baseline path inside the package root under `--gate` is a usage error.
 8. **Exact findings:** each exact check gives its `spec.trivial.<check>` regression on a public function and a `change` on a private one; an `inconclusive` check gives `review_required` and blocks; a heuristic finding and a lower `spec.sensitivity` never block.
-9. **First gated run:** it blocks on an existing exact finding, and passes once an approval in the baseline covers it.
+9. **First gated run:** it blocks on an existing exact finding, and passes once an approval in the baseline covers it. An initial baseline of a base revision with no package gives a `null` digest and empty approvals; a gated run against it blocks on a new `trusted` module, a new grant and an exact finding, and passes once an approval held by the initial baseline covers each (amendment rule 40).
 10. **Counts:** a change that splits one obligation into two reports the counts and no improvement.
 11. **Determinism and isolation:** two runs give identical bytes; the tests use no network and run no `git`.
+12. **Change ids** (amendment rule 39): two changes of one category on one symbol give ids that differ in the full 64 digits, and a test pins the id of one fixed change byte for byte.
+13. **Usage and limits** (amendment rules 38 and 41): `--gate` with `--from` and `--to` exits 2; the limit line of §9 rule 6 appears once in every gated report.
 
 ## 15. Open points and defaults
 
-### 15.1. Open points
+### 15.1. Points settled by the amendment of 2026-12-10
 
-ADR 0128 and its amendment leave these points undecided. This chapter does not resolve them; each is settled by an accepted amendment of ADR 0128 or by the card named. A pending amendment of ADR 0128 proposes a rule for each; until the Owner accepts it, none of these proposals is a rule of this chapter.
+Four points that ADR 0128 and its amendment of 2026-12-03 left open are settled by the ADR 0128 amendment of 2026-12-10, accepted by the Owner on 2026-12-10, and stated above. Card: #1319 implements them.
 
-1. **The first gated run.** Amendment rule 37 says that "how a pipeline marks the first gated run is a form of `--baseline` that `spec/33` names (slice #1319)", but no form is decided: neither a flag value, nor a snapshot of an empty package, nor how the pipeline produces a baseline for a package that the base revision does not hold, which still has to supply the base revision's approvals (§7 rule 6). Proposed in a pending ADR 0128 amendment (rule 40): an initial baseline, `una diff snapshot --initial`, of kind `initial`, against which every category is compared with an empty package. Card: #1319.
-2. **An independent review of the approvals file (CODEOWNERS).** Owner decision 69 item 4 asks #1319 to ship a CI recipe with CODEOWNERS on `guarantees.toml`. ADR 0128 does not mention CODEOWNERS or any repository review rule; it relies on the separate review of the change that adds an approval (amendment rule 35). The recipe of §13 therefore leaves it out. Proposed in a pending ADR 0128 amendment (rule 38): a forge-neutral requirement on the pipeline that every change to an approvals file, to the file that names its reviewers and to the pipeline definitions that run the gate takes an approving review by an account other than the change's author, on the exact head; that the gate is a required merge condition; that the baseline comes from the protected branch; and that one `una` binary from outside the change computes both sides, with CODEOWNERS as the example of one hosting service. Card: #1319.
-3. **The bytes and the length of the change id.** §8 rule 2 names the inputs of the hash but not their encoding: separators, the order and form of the category and names, and what "the before and after values" are for a change that is not a contract (a grant, a lock field, a requirement's text, a `checked` site). Two implementations could compute different ids for one change. The 12 hexadecimal digits of §8 rule 2 are 48 bits. Proposed in a pending ADR 0128 amendment (rule 39): the full SHA-256, 64 digits, over the RFC 8785 serialization of a versioned array of the category, the two subjects and the digests of the two values. Card: #1319.
-4. **`--from` and `--to` under `--gate`.** §9 rule 1 blocks when "the current package does not pass `una check`", but `--from`/`--to` checks no package. Whether `--gate` is allowed with `--from`/`--to`, and how that condition applies, is not decided. Proposed in a pending ADR 0128 amendment (rule 41): a usage error, exit code 2. Card: #1319.
+1. **The first gated run:** the initial baseline (§9 rule 5, amendment rule 40).
+2. **An independent review of the approvals file:** a forge-neutral requirement on the pipeline, with CODEOWNERS as the GitHub example (§9 rule 6, §13 step 1, amendment rule 38).
+3. **The bytes and the length of the change id:** the full SHA-256 over RFC 8785 bytes (§8 rule 2, amendment rule 39).
+4. **`--from` and `--to` under `--gate`:** a usage error, exit code 2 (§2.1 rule 8, amendment rule 41).
+
+The `una` repository adopts the gate and rule 38 for its own packages after the agent identity (#2710) lands, with the Owner as the second reviewer and never an agent (amendment section U). Until then the gate runs on its packages as a reported check, not a merge condition.
 
 ### 15.2. Defaults
 

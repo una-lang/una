@@ -375,3 +375,86 @@ Each part tightens the gate or moves work earlier. None of them relaxes a rule.
   - an `inconclusive` check gives `review_required` and blocks;
   - a heuristic finding and a lower `spec.sensitivity` never block;
   - a first gated run blocks on an existing exact finding, and passes once an approval in the baseline covers it.
+
+## Amendment (2026-12-10): the protection of the approvals file, the full change id, the first gated run, and `spec/32`
+
+- Status: Accepted by the Owner on 2026-12-10 (decision 83), with yes to questions Q1 (rule 38), Q2 (rule 39), Q3 (rule 40) and Q4 (section U). The accepted text of this record above this amendment, and its amendment of 2026-12-03, are unchanged; this amendment governs where they differ.
+- Issues: #1319 (approvals and the gate), #1400 (`spec/33`). Owner decision 69 item 4.
+- Why: rule 32 makes an approval cover a change only when the baseline already holds it, so a legitimate regression takes two changes (rule 35). The first change, the one that adds the approval, passes the gate by construction: its new approval covers nothing in that run, and an approval alone is not a regression. The only thing that stands between an author and a self-approved weakening is therefore the review of that first change. Rule 35 names that review as "the only evidence that someone other than the change's author approved it", but no rule requires that review to exist. Decision 69 asks the recipe to require it. Two further gaps found while writing the recipe are closed here: a 48-bit change id that an author can collide, and a first gated run whose comparison the accepted text leaves partly open.
+
+Each part tightens the gate. None of them relaxes a rule.
+
+### O. The approvals file needs an independent reviewer (rules 22, 32, 34, 35)
+
+38. **The protection of the approvals file binds the pipeline.** A pipeline that runs `una diff --gate` as a merge condition MUST also hold these properties. The tool never runs a version-control system or uses the network (rules 1 and 28), so it cannot see them; like rule 34, the requirement binds the pipeline, and the recipe of `spec/33` writes it:
+    1. **Independent review of every approvals file.** A change that adds, edits or removes a file at the fixed path of rule 22 in any package (`guarantees.toml`, and `guarantees.una` once ADR 0131's slice lands) MUST NOT merge without an approving review by an account that is neither the change's author nor an account that pushed a commit to it. The approving review MUST be of the exact head that merges: a new push voids it.
+    2. **The same protection on what controls the gate.** The file that names the reviewers of rule 38.1, and the pipeline definitions that run the gate, take the same independent review, so a change cannot remove its own reviewer or its own gate.
+    3. **The gate is a required condition.** The merge of a change into the protected branch MUST require the gate's exit code `0` on the exact head that merges.
+    4. **The base revision is the protected branch.** The baseline of rule 34 MUST be computed from the revision of the protected branch that the change merges onto, never from another change that has not merged (for example the branch of a stacked change): an unmerged change's approvals have had no review of their own.
+    5. **The same tool on both sides.** The baseline and the head MUST be computed by the same `una` binary, which the pipeline takes from outside the change under review, so the change cannot replace the tool that judges it. A difference shows as `toolchain.verifier.changed` (rule 18).
+
+    On GitHub, rule 38.1 and 38.2 are met by a `CODEOWNERS` entry for `**/guarantees.toml`, `**/guarantees.una`, the `CODEOWNERS` file itself and the workflow files, together with a branch rule that requires a review from code owners, requires the approval of the most recent push, and lets no one bypass it; rule 38.3 by a required status check. These are examples of one forge, not the requirement; any forge that can express rule 38 serves. A forge that cannot express rule 38.1 cannot run the guarantee gate as a merge condition, and the recipe says so.
+
+    The report of every gated run lists, once, under the limits of rule 6: "this gate assumes that the approvals file and the pipeline are protected by an independent review (ADR 0128 rule 38); the tool cannot verify it".
+
+    - Why a forge-neutral requirement and not CODEOWNERS: CODEOWNERS is a file of one hosting service. A normative rule that names it would make the language's specification depend on that service. Rule 38 states the property; CODEOWNERS is how one service meets it.
+    - Why the pipeline files too: on GitHub a `pull_request` workflow runs from the head's own definition (unverified for every trigger and setting), so a change that edits the workflow can drop `--gate` from its own run. Without rule 38.2, rule 38.1 protects a file that the change can stop reading.
+    - Authenticated approval (#1449) can replace rule 38.1 by a record of its own, when an approval carries a signature that only an approver can make.
+
+### P. The change id is the full digest (rule 22)
+
+39. **The change id is the full SHA-256.** Rule 22 is amended: `change` is `gd-` followed by the 64 lowercase hexadecimal digits of SHA-256, not the first 12, over these bytes: the RFC 8785 (JSON Canonicalization Scheme) serialization, in UTF-8, of the array
+    `["una.guarantee-change/1", <category>, <subject at the baseline>, <subject at the head>, <before digest>, <after digest>]`,
+    where a subject is the string of `spec/33 §8` (the qualified name of a symbol, or the package-level subject of open point 5), `null` when that side has none; and each digest is the 64-digit lowercase hexadecimal SHA-256 of the RFC 8785 serialization of the change record's `before` or `after` value (for a contract, the Core terms of the side and their context fingerprints, as rule 22 states), or `null` when that side has no value. The human report MAY abbreviate the id for display; the approvals file and every document carry it whole.
+    - Why: 12 hexadecimal digits are 48 bits. An author who proposes a harmless change A and keeps a harmful change B in reserve, both of one category on one symbol, needs about 2^24 trials (about 17 million) to find a pair with the same 48-bit id by the birthday bound, and the id is computed with no secret. A is approved in a separate change (rule 35); B then lands, covered by A's approval. With 256 bits the same attack is out of reach. (Arithmetic, unverified by experiment.)
+    - Why canonical bytes: rule 22 names the inputs of the hash, not their encoding, so two implementations could give one change two ids. RFC 8785 fixes the bytes, and the leading version string lets a later scheme change without a collision between schemes.
+
+### Q. The first gated run (rule 37)
+
+40. **The initial baseline.** The form of `--baseline` that rule 37 leaves to `spec/33` is a snapshot of kind `initial`, written by `una diff snapshot --initial [path] --out <file>`:
+    - it is computed from the base revision like every gate baseline (rule 34), and holds the header of rule 2 with no symbols, no contracts, no facts and no obligations, and the `approvals` and the digest of the approvals file at `path` in the base revision; when `path` or its approvals file does not exist there, `approvals` is empty and the digest is `null`, and that is not an error;
+    - under `--gate` against an initial baseline, every category is compared against an empty package: each fact, finding and grant of the current package that rules 13 to 20 and 36 call a regression when new is a regression, and blocks unless an approval that the initial baseline holds covers it. Rule 37's exact findings are one case of this rule;
+    - the report's `baseline.kind` is `initial`, so a reviewer sees that nothing was subtracted;
+    - a pipeline MUST use an initial baseline when the base revision holds no package at `path`, and for the change that first makes the package's gate a merge condition. An initial baseline is never more lenient than a full one, so a pipeline that is unsure uses it.
+    - The cost: a package adopts the gate by one reviewed change (rule 38.1) whose approvals file approves, once, each regression the initial comparison lists; the ids come from a run without `--gate` against an initial baseline. The approvals then lapse within the bound of rule 22 and stay `unused`, which blocks nothing. A new package with authority, `trusted` modules, `checked` sites or declassifications lands in two changes, as every other regression does (rule 35).
+
+### R. `--gate` needs a package (rule 1)
+
+41. **`--gate` with `--from` and `--to` is a usage error** (exit code 2). Rule 24 blocks when the current package does not pass `una check`, and `--from`/`--to` checks no package; a `--to` snapshot is a file the change under review could have written. The gate therefore always checks the head's package itself.
+
+### S. `spec/32`, aligned with rule 32
+
+`spec/32` amends nothing here: rule 32 is accepted (2026-12-04) and governs where `spec/32` differs. The text below states it in `spec/32`, lands with #1400 (in the same change as this amendment), and adds no rule. In `spec/32 §14.4`, rule 4, from:
+
+> 4. **Approvals.** The approvals that §15 rule 1 names are entries of the guarantee diff's approvals file, `guarantees.toml` at the package root (interim; `guarantees.una` in its final form, ADR 0131), read from that fixed path only, never from a path a flag or the configuration names, and each bound to one change by its change id (ADR 0128 rules 22 and 23). An approval new against the baseline expires within the preset's `max_days`, and never more than 90 days after the run's date (ADR 0128 rule 22). The same file holds the reviewed equivalent mutants of §8 rule 4 (ADR 0129 rule 12), which approve nothing.
+
+to:
+
+> 4. **Approvals.** The approvals that §15 rule 1 names are entries of the guarantee diff's approvals file, `guarantees.toml` at the package root (interim; `guarantees.una` in its final form, ADR 0131), read from that fixed path only, never from a path a flag or the configuration names, and each bound to one change by its change id (ADR 0128 rules 22 and 23). An approval covers a change only when the baseline already holds it: an approval new against the baseline, marked `added_in_this_change`, covers nothing under `--gate`, and the report still lists it (ADR 0128 rules 32 and 33). An approval new against the baseline expires within the preset's `max_days`, and never more than 90 days after the run's date (ADR 0128 rule 22). The same file holds the reviewed equivalent mutants of §8 rule 4 (ADR 0129 rule 12), which approve nothing.
+
+In `spec/32 §15`, rule 1, from:
+
+> each unless an active approval covers that exact change (§14.4 rule 4), never by a waiver (ADR 0127 rule 28).
+
+to:
+
+> each unless an approval that the baseline already holds covers that exact change (§14.4 rule 4, ADR 0128 rule 32), never by a waiver (ADR 0127 rule 28) and never by an approval added in the change under review.
+
+The rest of both rules is unchanged. If rule 39 is accepted, nothing in `spec/32` changes for it: `spec/32` names the change id only by reference.
+
+### U. The `una` repository adopts the gate after the agent identity
+
+The `una` repository adopts the guarantee gate, and rule 38, for its own packages (the examples and the standard library) once the agent identity (#2710) lands:
+- the pull requests that touch an approvals file are opened by the agent identity, and the Owner is the second reviewer of rule 38.1;
+- an agent is never the second reviewer: the threat the gate addresses is an agent weakening a contract;
+- until #2710 lands, a pull request is opened under the Owner's account, and a forge does not count an author's own approval, so rule 38.1 cannot be met. Until then the gate runs on `una`'s packages as a reported check, not a merge condition, and no approvals file is added to them.
+
+### T. Slices, as amended
+
+- #1400 (`spec/33`, Draft) carries rules 38 to 41 and section S; its §13 writes the recipe of rule 38.
+- #1319 carries rules 38 (the report's limit line), 39, 40 and 41, with these fixtures:
+  - two changes of one category on one symbol give ids that differ in the full 64 digits, and a test pins the id of one fixed change byte for byte;
+  - an initial baseline of a base revision with no package gives a `null` digest and empty approvals; a gated run against it blocks on a new `trusted` module, a new grant and an exact finding, and passes once an approval held by the initial baseline covers each;
+  - `--gate` with `--from` and `--to` exits 2;
+  - the limit line of rule 38 appears once in every gated report.
+- Section U follows #2710: the gate on `una`'s own packages stays a reported check until it lands.
