@@ -1611,6 +1611,24 @@ impl<'p, 'i> Walker<'p, 'i> {
             .to_owned()
     }
 
+    /// Whether the operand of unary `-` at `span` is written as an integer literal, as the
+    /// checker reads one (`fixed::plain_literal` in `una-check`): its text is a literal token,
+    /// inside parentheses when `parenthesized` allows them. A folded constant is a name, and a
+    /// constant expression holds an operator, so neither is one; an unknown span is not one
+    /// either, so the site is kept. Linear in the operand's text.
+    fn written_literal(&self, span: Option<&Span>, parenthesized: bool) -> bool {
+        let Some(span) = span else {
+            return false;
+        };
+        let text = self.text(*span);
+        let mut written = text.trim();
+        while parenthesized && written.starts_with('(') && written.ends_with(')') {
+            written = written[1..written.len() - 1].trim();
+        }
+        written.starts_with(|c: char| c.is_ascii_digit())
+            && written.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }
+
     // ----- declarations -----
 
     fn function(&mut self, fun: &'p Fun) {
@@ -5737,12 +5755,17 @@ impl<'p, 'i> Walker<'p, 'i> {
         };
         let exact = match prim {
             Prim::Add | Prim::Sub | Prim::Mul | Prim::Div | Prim::Mod => self.prim(prim, values),
-            // Unary `-` on an integer atom: its value is known, so a site only when it does not
-            // fit, whose ground goal is refuted at once.
+            // Unary `-` on an integer atom: its value is known, so its goal is ground, refuted
+            // at once when the value does not fit. A literal written right after the `-`, as in
+            // `-5`, is one literal, which the checker bounds (U2022) and records no site for:
+            // in range, it has none. `-(5)` and `-step` are negations, whose site the checker
+            // records: they keep it in range too, proven at once (#2881).
             Prim::Neg => match args.first() {
                 Some(Atom::Int(digits)) => {
                     let value = negated(digits);
-                    if fits(&value, int.least(), int.greatest()) {
+                    if fits(&value, int.least(), int.greatest())
+                        && self.written_literal(arg_spans.first(), false)
+                    {
                         return;
                     }
                     self.overflow_site(
@@ -5871,10 +5894,12 @@ impl<'p, 'i> Walker<'p, 'i> {
                 (self.prim(prim, values), int_guard(prim, &operand, &literal))
             }
             Prim::Neg => match args.first() {
-                // A negated literal is one literal: a site only outside the range.
+                // A negated literal, in parentheses or not, is one literal: a site only outside
+                // the range. A negated folded constant, as `-low`, is a negation, whose site the
+                // checker records: it keeps it in range too, proven at once (#2881).
                 Some(Atom::Int(digits)) => {
                     let value = negated(digits);
-                    if fits_word(&value) {
+                    if fits_word(&value) && self.written_literal(arg_spans.first(), true) {
                         return;
                     }
                     (Some(F::Int(value)), None)
