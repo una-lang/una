@@ -163,7 +163,7 @@ The `una` in the macOS archive is ad hoc signed and is not notarized. A browser 
 
 ## A taste
 
-From [`examples/wordfreq`](examples/wordfreq), the program of the [first-program tutorial](https://github.com/una-lang/una/blob/main/docs/guide/first-program.md). It uses maps and text operations, in edition `0.5`, the newest edition (a preview), from v0.5.2:
+From [`examples/wordfreq`](examples/wordfreq), the program of the [first-program tutorial](docs/guide/first-program.md). It uses maps and text operations, in edition `0.5`, the newest edition (a preview), from v0.5.2:
 
 ```una
 --- The first letter of a word.
@@ -310,7 +310,7 @@ Every command but `una lsp` takes `--json` and prints exactly one JSON document,
 | Document | What it is |
 | --- | --- |
 | [Getting started](docs/guide/getting-started.md) | Five minutes: install, a contract that fails, its repair and the proof |
-| [Your first program](https://github.com/una-lang/una/blob/main/docs/guide/first-program.md) | A tutorial, from the quickstart's package to a verified, natively built program |
+| [Your first program](docs/guide/first-program.md) | A tutorial, from the quickstart's package to a verified, natively built program |
 | [Language guide](docs/guide/syntax-reference.md) | Every construct, with its diagnostics |
 | [Una for agents](docs/guide/una-for-agents.md) | A compact reference for agents writing Una; every code block is checked by the tests |
 | [Known limits](docs/guide/known-limits.md) | What this release does not do, or does only with limits, in edition 0.4, each item with its rule |

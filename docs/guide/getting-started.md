@@ -145,10 +145,10 @@ An agent runs the same loop: `una fmt .`, `una fix .`, then `una --json check .`
 
 ## Where next
 
-- **A whole program:** [Your first program](https://github.com/una-lang/una/blob/main/docs/guide/first-program.md) grows `wordfreq` into a program that counts words, prints JSON, runs with only the authority you grant it and builds into a native executable.
+- **A whole program:** [Your first program](first-program.md) grows `wordfreq` into a program that counts words, prints JSON, runs with only the authority you grant it and builds into a native executable.
 - **A construct:** [the syntax reference](syntax-reference.md) lists the constructs of edition `0.2`, and some of what the later editions add.
 - **A diagnostic:** `una explain <code>` explains any code, with examples.
-- **What does not work yet:** [Known limits](https://github.com/una-lang/una/blob/main/docs/guide/known-limits.md).
+- **What does not work yet:** [Known limits](known-limits.md).
 
 ## More about installing
 
