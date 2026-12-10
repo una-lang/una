@@ -8,7 +8,7 @@
     python3 -B -m hunt timing --una PATH --out DIR [--seed 973] [--count 40] [--z3 PATH]
     python3 -B -m hunt servers --una PATH --out DIR [--seed 1011] [--count 40] [--z3 PATH]
     python3 -B -m hunt loops --una PATH --out DIR [--seed 2908] [--count 20] [--workers 2]
-    python3 -B -m hunt numerics --una PATH --out DIR [--z3 PATH]
+    python3 -B -m hunt numerics --una PATH --out DIR [--z3 PATH] [--workers 4]
 
 `gen --ops W` and `repro --op W1` reach family W (tasks and time, #973), which no default
 selection and no gate includes: `timing` runs it, through must-reject and the oracle under the
@@ -174,6 +174,8 @@ def main(argv=None):
     nm.add_argument("--una", required=True)
     nm.add_argument("--out", required=True)
     nm.add_argument("--z3", help="the pinned solver: its directory goes first on the runs' PATH")
+    nm.add_argument("--workers", type=int, default=numerics.WORKERS,
+                    help="compiler runs at a time")
     a = ap.parse_args(argv)
     if a.cmd == "loops":
         longrun.WORKERS = a.workers
@@ -181,7 +183,7 @@ def main(argv=None):
                            os.path.realpath(a.z3) if a.z3 else None, a.per_form)
     if a.cmd == "numerics":
         return numerics.run(os.path.realpath(a.una), a.out,
-                            os.path.realpath(a.z3) if a.z3 else None)
+                            os.path.realpath(a.z3) if a.z3 else None, a.workers)
     if a.cmd == "gate":
         return gate.run(os.path.realpath(a.una), a.out, a.tip, os.path.realpath(a.core_check),
                         os.path.realpath(a.z3))

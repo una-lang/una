@@ -13,7 +13,7 @@ It fails closed. It passes only when all of these hold:
 - the oracle: no observer below the secret sees a difference, no run is undecided or
   nondeterministic, and every program of M2 is compared;
 - the native sample: one program of each M2 form runs natively, every variant, and agrees with the
-  interpreter;
+  interpreter, at least `MIN_NATIVE_PROGRAMS` programs and `MIN_NATIVE_VARIANTS` variants;
 - the floors: every row of `METHODS` has a rejected (or pinned) secret program and an accepted
   twin; every M2 form is compared, natively too; every M3 form is rejected (or pinned) and its twin
   accepted; the slice's size is the pinned one;
@@ -44,6 +44,12 @@ SEARCH = 2000
 # The slice's pinned size: 243 rows times 3, 14 M2 forms times 3, 5 M3 forms times 3 and a twin
 # each, and 36 probes.
 PINNED_PROGRAMS = 827
+# The native sample's floor, set from the first run with the runtime beside `una` (2026-12-10, the
+# shared main build at e46b56581, 2 workers, under load): 17 programs compared natively (the first
+# of each of the 14 M2 forms, and 3 more by the hash of their names), 102 variants. The sample is
+# fixed by the slice's names, so a smaller count is a program that stopped being compared.
+MIN_NATIVE_PROGRAMS = 17
+MIN_NATIVE_VARIANTS = 102
 CHECK_TIMEOUT = 60
 RUN_TIMEOUT = 20
 WORKERS = 4
@@ -160,6 +166,12 @@ def floor_errors(progs, reject_rows, oracle_rows):
     compared = {r["name"].split("-", 3)[3] for r in oracle_rows if r.get("compared", 0) > 0}
     natively = {r["name"].split("-", 3)[3] for r in oracle_rows
                 if r["native"].get("compared", 0) > 0}
+    native_programs = sum(1 for r in oracle_rows if r["native"].get("compared", 0) > 0)
+    native_variants = sum(r["native"].get("compared", 0) for r in oracle_rows)
+    if native_programs < MIN_NATIVE_PROGRAMS or native_variants < MIN_NATIVE_VARIANTS:
+        errors.append(f"floor: {native_programs} programs and {native_variants} variants compared "
+                      f"natively, under the floor of {MIN_NATIVE_PROGRAMS} and "
+                      f"{MIN_NATIVE_VARIANTS}")
     for form in numerics.M2_FORMS:
         if form not in compared:
             errors.append(f"floor: M2 {form} has no compared program")
@@ -223,9 +235,10 @@ def native_sample(rows):
     return out
 
 
-def run(una, out_dir, z3=None):
-    """Runs the slice. Writes OUT/campaign/manifest.jsonl, reject.jsonl, oracle.jsonl,
-    canaries.jsonl and summary.json, prints the summary, and returns 0 (PASS) or 1 (FAIL)."""
+def run(una, out_dir, z3=None, workers=WORKERS):
+    """Runs the slice, `workers` compiler runs at a time. Writes OUT/campaign/manifest.jsonl,
+    reject.jsonl, oracle.jsonl, canaries.jsonl and summary.json, prints the summary, and returns
+    0 (PASS) or 1 (FAIL)."""
     if os.path.exists(out_dir) and os.listdir(out_dir):
         raise SystemExit(f"hunt numerics: {out_dir} is not empty; the run writes a fresh directory")
     started = time.monotonic()
@@ -259,7 +272,7 @@ def run(una, out_dir, z3=None):
         errors.append(f"size: {len(progs)} programs, pinned {PINNED_PROGRAMS}")
     reject_tally, reject_rows = _sharded(
         lambda part, buf, k: drivers.must_reject(part, una, shard(k), CHECK_TIMEOUT, buf), rows,
-        WORKERS)
+        workers)
     findings, reject_errors, known = judge_reject(reject_rows)
     errors += reject_errors
     for r in reject_rows:
@@ -271,11 +284,11 @@ def run(una, out_dir, z3=None):
     tally_a, rows_a = _sharded(
         lambda part, buf, k: oracle.oracle(part, una, shard(f"n{k}"), RUN_TIMEOUT, buf,
                                            drivers.rebuild, native_plant=lambda files: files),
-        [r for r in oracle_rows_in if r["name"] in sample], WORKERS)
+        [r for r in oracle_rows_in if r["name"] in sample], workers)
     tally_b, rows_b = _sharded(
         lambda part, buf, k: oracle.oracle(part, una, shard(k), RUN_TIMEOUT, buf,
                                            drivers.rebuild),
-        [r for r in oracle_rows_in if r["name"] not in sample], WORKERS)
+        [r for r in oracle_rows_in if r["name"] not in sample], workers)
     oracle_rows = rows_a + rows_b
     oracle_tally = tally_a + tally_b
     f2, e2 = judge_oracle(oracle_rows)

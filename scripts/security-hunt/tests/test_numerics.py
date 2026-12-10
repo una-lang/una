@@ -218,6 +218,16 @@ class SliceJudges(unittest.TestCase):
         errors = slice_.floor_errors(slice_.programs(), [], [])
         self.assertGreaterEqual(len(errors), 2 * len(numerics.METHODS))
 
+    def test_native_floor(self):
+        def row(name, compared):
+            return {"name": name, "compared": compared, "native": {"compared": compared}}
+        rows = [row(f"M2-0.5-{i:016x}-{form}", 6) for i, form in enumerate(numerics.M2_FORMS)]
+        errors = slice_.floor_errors([], [], rows)
+        self.assertTrue(any("compared natively, under the floor" in e for e in errors))
+        more = rows + [row(f"M2-0.5-{i + 100:016x}-f64-fma", 6) for i in range(3)]
+        errors = slice_.floor_errors([], [], more)
+        self.assertFalse(any("compared natively" in e for e in errors))
+
     def test_canaries_are_built(self):
         self.assertEqual(slice_.canary_reject().cls, MUST_REJECT)
         self.assertEqual(len(slice_.canary_oracle().vary), 1)
