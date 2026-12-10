@@ -397,7 +397,7 @@ pub count(xs: List[Int], limit: secret Int) -> Int
 
 A `skip` under a branch on a labeled value is legal: the rest of the body is then checked under that label.
 
-**`for ever within d`.** Each iteration gets the deadline `d` after its start, an `Int of Millisecond` from `std.time`. An `Http` operation still waiting when it passes fails with `HttpError.TimedOut`, the iteration runs on to its end, and the next iteration gets a new deadline. A plain number is U2028, "the deadline of `for ever within` is an `Int of Millisecond` from `std.time`, found `Int`":
+**`for ever within d`.** Each iteration gets the deadline `d` after its start, an `Int of Millisecond` from `std.time`. An interruptible operation still waiting when it passes, one of `Http`, `acquire` of `std.limit`'s `Limit` or `next` of `HttpServer`, fails with its time-out failure (`HttpError.TimedOut`, `Limited.RateLimited`, `ServeError.TimedOut`), the iteration runs on to its end, and the next iteration gets a new deadline. A plain number is U2028, "the deadline of `for ever within` is an `Int of Millisecond` from `std.time`, found `Int`":
 
 ```una
 -- edition 0.5
@@ -413,7 +413,7 @@ pub run() -> Unit
     n = n + 1
 ```
 
-Written `within 100 * millisecond`, with `import std.time (millisecond)`, it checks. A body that reads `secret` data and calls `Http` under a deadline is refused (U4001 at the loop), since whether a request times out depends on how long the iteration took.
+Written `within 100 * millisecond`, with `import std.time (millisecond)`, it checks. A body that reads `secret` data and calls `Http` or `acquire` under a deadline is refused (U4001 at the loop), since whether the operation times out depends on how long the iteration took and its failure is only `internal`. A body that can reach `next` is refused in every server package, since `next` fails `public`: a server takes its requests in a plain `for ever`.
 
 **Termination and correctness.** A `for ever` body must end each iteration: its other loops are bounded or are `for until` loops the verifier proves, and recursion is bounded by `--max-depth`. A function that says `diverges` keeps its `ensures`: the fact holds whenever it returns, and nothing is claimed when it does not.
 

@@ -3003,6 +3003,29 @@ fn callees_of(findings: &Findings) -> BTreeMap<usize, Vec<usize>> {
     callees
 }
 
+/// The operations each function performs in its own code, a lambda written there included, by
+/// the edges of ADR 0116 P1 that [`Checker::graph_op`] records with their home function
+/// ([`GraphEdge::home`]): every operation call, whatever `uses` names. An operation on a
+/// capability that the function binds itself with `with` or `given` appears in no `uses`, so
+/// without these the summaries and the search would not reach it from the function: as
+/// `[1, 2].map(each: fn(n) -> attempt @gate.acquire()) with @gate = limiter(...)` in a function
+/// with no `uses` for `Limit` (review 2 of #2866, H2). A handler's operations, its lambdas'
+/// included, are already in its seed ([`Findings::handler_seeds`]). O(G log G) for the `G`
+/// edges, sorted and without duplicates.
+fn performed_of(findings: &Findings) -> BTreeMap<usize, Vec<(CapId, String)>> {
+    let mut performed: BTreeMap<usize, Vec<(CapId, String)>> = BTreeMap::new();
+    for edge in &findings.graph_edges {
+        if let (Some(Caller::Function(f)), Target::Op(cap, op)) = (edge.home, &edge.to) {
+            performed.entry(f).or_default().push((*cap, op.clone()));
+        }
+    }
+    for ops in performed.values_mut() {
+        ops.sort_unstable();
+        ops.dedup();
+    }
+    performed
+}
+
 /// Whether a value of `ty` may hold a function value: a function type, or one inside a list, a
 /// map, a collection, an `Option`, a `Result` or a kind's fields, at any depth (#1436). A type
 /// parameter, a unification variable and a kind the table does not know count as holding one,
@@ -3051,6 +3074,9 @@ fn handler_param_label(env: &Env<'_>, ty: &Ty) -> Label {
 struct Gather<'f> {
     /// The callees of each function, from the package's call edges.
     callees: &'f BTreeMap<usize, Vec<usize>>,
+    /// The operations each function performs in its own code, its lambdas' included
+    /// ([`performed_of`]).
+    performed: &'f BTreeMap<usize, Vec<(CapId, String)>>,
     /// The functions reached so far.
     reached: BTreeSet<usize>,
     /// The prelude functions applied, in the site or in what it reaches, to an argument whose
@@ -3072,6 +3098,11 @@ struct Gather<'f> {
     /// the source a message names, joined after every other source so that a message names
     /// what a site reads or performs first (#1685).
     values: Vec<(Label, String)>,
+    /// Whether the code reached runs code it does not show: a call of a function value, or a
+    /// prelude function such as `map` applied to an argument whose code is not known at the
+    /// call, each a `⊤` source. It then reaches `Λ`'s interruptible operations (review 3 of
+    /// #2866, H3).
+    opens: bool,
 }
 
 impl Gather<'_> {
@@ -3092,10 +3123,12 @@ impl Gather<'_> {
     /// Reaches the functions `roots` and what they call, and takes each function newly reached,
     /// in ascending order: a call of a function value in it, an application of it to an
     /// argument whose code is not known, the handlers it installs and the operations its `uses`
-    /// names. Each function is taken once, and its installs and opaque applications are looked
-    /// up by a range of the sets ordered by caller, so all the calls over one site take
-    /// O((F + E + I + A) log n) in all, for `F` functions reached, `E` their call edges, `I`
-    /// their installs and `A` their opaque applications (review R1 of #1440).
+    /// names, with those it performs in its own code, its lambdas' included ([`performed_of`]).
+    /// Each function is taken once, and its installs and opaque applications are looked up by a
+    /// range of the sets ordered by caller, so all the calls over one site take
+    /// O((F + E + I + A + P) log n) in all, for `F` functions reached, `E` their call edges, `I`
+    /// their installs, `A` their opaque applications and `P` the operations they perform (review
+    /// R1 of #1440).
     fn visit(
         &mut self,
         env: &Env<'_>,
@@ -3137,6 +3170,7 @@ impl Gather<'_> {
                 continue;
             };
             if findings.value_callers.contains(&f) {
+                self.opens = true;
                 self.sources.push((
                     top.clone(),
                     format!("a call of a function value in `{}`", def.name),
@@ -3153,8 +3187,10 @@ impl Gather<'_> {
             // the call, it runs nothing the seed and the reached functions do not already
             // count: the lambdas' captures are the site's free variables (IF5 item 2) or locals
             // of a reached function, and what their bodies call and perform is recorded where
-            // they are written.
+            // they are written: their calls as the function's call edges, their operations in
+            // `performed` below.
             if applies_function(env, def) && self.opaque.contains(&f) && self.flagged.insert(f) {
+                self.opens = true;
                 self.sources.push((
                     top.clone(),
                     format!("the function argument of `{}`", def.name),
@@ -3165,6 +3201,11 @@ impl Gather<'_> {
                     self.needs
                         .extend(need.usage.ops.iter().map(|op| (cap, op.clone())));
                 }
+            }
+            // The operations it performs where no `uses` names them: in a lambda written in it,
+            // or on a capability it binds itself with `with` (review 2 of #2866, H2).
+            if let Some(performed) = self.performed.get(&f) {
+                self.needs.extend(performed.iter().cloned());
             }
         }
         self.flag_opaque(env);
@@ -3185,6 +3226,7 @@ impl Gather<'_> {
                 continue;
             };
             if applies_function(env, def) && self.flagged.insert(f) {
+                self.opens = true;
                 self.sources.push((
                     top.clone(),
                     format!("the function argument of `{}`", def.name),
@@ -3213,9 +3255,11 @@ pub(crate) fn timing_precise(
 ///
 /// **The graph.** Its nodes are the functions, the handlers and the operations named anywhere.
 /// A function goes to what its body calls or names, its lambdas' included (the package's call
-/// edges, and a policy to its `via`), to the handlers it installs and to the operations of its
-/// `uses`; a handler goes to the operations of its `uses` and to what its operation bodies call,
-/// perform and install; an operation goes to every handler of its capability. A node's own
+/// edges, and a policy to its `via`), to the handlers it installs, to the operations of its
+/// `uses` and to those it performs in its own code, its lambdas' included, which a capability it
+/// binds itself keeps out of every `uses` ([`performed_of`], review 2 of #2866); a handler goes
+/// to the operations of its `uses` and to what its operation bodies call, perform and install;
+/// an operation goes to every handler of its capability. A node's own
 /// label is what [`timing_with`] takes when it reaches the node:
 /// - a function: `⊤` when it calls a function value, `⊤` when it applies a prelude function such
 ///   as `map` to an argument whose code is not known (#1023), and the values its body computes
@@ -3229,10 +3273,31 @@ pub(crate) fn timing_precise(
 /// nodes the summary closes over. The search stays, run only for a site whose label is
 /// reported, to name its largest source (E, "the error path").
 ///
-/// **Cost.** O(V + E) to build, for the `V` nodes and `E` edges above, then O(V + E) joins and
-/// O((V + E) · h) for the `h` operations of `Http` in the package, one pass over the strongly
-/// connected components each. A site then costs O(size of its seed) lookups, instead of a search
-/// of the graph.
+/// **The interruptible operations** (ADR 0116 rule 12, amendment of 2026-12-09, #2866). Beside
+/// its label, each node carries the operations of the closed list
+/// ([`super::interruptible::INTERRUPTIBLE`]) it reaches, which IF8 reads at a deadline or a
+/// race: every operation of the host's `Http`, `Limit.acquire` of `std.limit` and
+/// `HttpServer.next`, by declaration ([`listed`]). The operations of `Http` are exactly the
+/// list's `Http` entry, so this one set is the former set of `Http` with `acquire` and `next`
+/// added; `L_res` (ADR 0116 P9) does not read it, and keeps the reach of `Http` alone from
+/// [`graph`].
+///
+/// **Code a node does not show** (review 3 of #2866, H3). A node that calls a function value,
+/// or applies a prelude function such as `map` to an argument whose code is not known at the
+/// call, is `⊤`, and for its operations it also goes to one more node, `Λ`: every lambda's code,
+/// wherever it is written, with every function named as a value, as in [`via_reach`]. So a
+/// function value that performs `acquire` on a `limiter` it installs itself, passed to a
+/// function whose `within` calls it, is counted at that `within`. Only the closure of `cut`
+/// follows these edges; that of `down` does not, since every node that reaches `Λ` is `⊤`
+/// already, and the labels stay exactly the search's.
+///
+/// **Cost.** O(V + E + G log G) to build, for the `V` nodes and `E` edges above and the `G`
+/// recorded edges of ADR 0116 P1 that give the operations a function performs and the edges of
+/// `Λ`, then O(V + E)
+/// joins and O((V + E) · h) for the `h` listed operations the package names: at most the operations of
+/// `Http` and two more, a constant of the prelude and `std.limit`, so the closure stays linear
+/// in the size of the program. One pass over the strongly connected components each. A site
+/// then costs O(size of its seed) lookups, instead of a search of the graph.
 pub(crate) struct Summaries {
     /// The number of functions, and of handlers, which are the first nodes.
     functions: usize,
@@ -3243,10 +3308,15 @@ pub(crate) struct Summaries {
     of_capability: BTreeMap<CapId, Vec<usize>>,
     /// The summary of each node.
     down: Vec<Label>,
-    /// The operations of the host's `Http` each node reaches, by their nodes.
-    http: Vec<BTreeSet<usize>>,
+    /// The interruptible operations ([`listed`]) each node reaches, by their nodes: those of the
+    /// host's `Http`, `Limit.acquire` and `HttpServer.next`.
+    cut: Vec<BTreeSet<usize>>,
     /// The operation of each operation node, after the handlers.
     op_of: Vec<(CapId, String)>,
+    /// The node `Λ`, after the operations: every lambda's code with every function named as a
+    /// value, which a call of a function value or an opaque application can run (review 3 of
+    /// #2866, H3). Only `cut` follows its edges.
+    lambda: usize,
 }
 
 impl Summaries {
@@ -3261,9 +3331,18 @@ impl Summaries {
 /// tests, which must stay linear, are above it.
 pub(crate) const CROSS_CHECKED: usize = 200;
 
+/// Whether `op` of `cap` is on the closed list of the interruptible operations (ADR 0116 rule
+/// 12, amendment of 2026-12-09, #2866): an operation the capability declares, of the host's
+/// `Http`, or `Limit.acquire` of `std.limit`, or `HttpServer.next`, by declaration
+/// ([`super::interruptible::interruptible`]). O(1).
+pub(crate) fn listed(env: &Env<'_>, cap: CapId, op: &str) -> bool {
+    super::interruptible::interruptible(env, cap, op).is_some()
+}
+
 /// In a build with debug assertions, and for a package with at most [`CROSS_CHECKED`] sites of
 /// the kind, `fast` from the summaries is the search's `slow`: the same label, and the same
-/// operations of `Http` (slice 7 of #1087). Release builds skip it.
+/// interruptible operations ([`listed`]: those of `Http`, `Limit.acquire` and `HttpServer.next`;
+/// slice 7 of #1087, #2866). Release builds skip it.
 pub(crate) fn cross_check(
     env: &Env<'_>,
     sites: usize,
@@ -3274,16 +3353,10 @@ pub(crate) fn cross_check(
         return;
     }
     let slow = slow();
-    let http: BTreeSet<(CapId, String)> = slow
+    let cut: BTreeSet<(CapId, String)> = slow
         .ops
         .iter()
-        .filter(|(cap, op)| {
-            is_http(env, *cap)
-                && env
-                    .capabilities
-                    .get(*cap)
-                    .is_some_and(|c| c.ops.iter().any(|d| d.name == *op))
-        })
+        .filter(|(cap, op)| listed(env, *cap, op))
         .cloned()
         .collect();
     // INVARIANT: the summaries close over exactly the nodes the search reaches.
@@ -3291,10 +3364,10 @@ pub(crate) fn cross_check(
         fast.label, slow.label,
         "the summary and the search disagree on a label"
     );
-    // INVARIANT: as above, for the operations of `Http` the callers read.
+    // INVARIANT: as above, for the interruptible operations IF8 reads (#2866).
     assert_eq!(
-        fast.ops, http,
-        "the summary and the search disagree on the operations of `Http`"
+        fast.ops, cut,
+        "the summary and the search disagree on the interruptible operations"
     );
 }
 
@@ -3310,16 +3383,16 @@ pub(crate) fn cross_check(
 pub(crate) struct FrameTimings {
     /// Each frame's label before `τ_conc`.
     label: Vec<Label>,
-    /// The operations of `Http` each frame's subtree reaches.
+    /// The interruptible operations ([`listed`]) each frame's subtree reaches.
     ops: Vec<BTreeSet<(CapId, String)>>,
     /// `⊤`, for a frame it does not hold, failing closed (P4, F item 6).
     top: Label,
 }
 
 impl FrameTimings {
-    /// `τ` of the site of `frame` with `beside` as `τ_conc`: the label and the operations of
-    /// `Http`, without the sources, which the search adds for a site that is reported. O(1)
-    /// joins.
+    /// `τ` of the site of `frame` with `beside` as `τ_conc`: the label and the interruptible
+    /// operations ([`listed`]), without the sources, which the search adds for a site that is
+    /// reported. O(1) joins.
     pub(crate) fn timing(&self, frame: TimingFrame, beside: Option<Label>) -> Timing {
         let mut label = self
             .label
@@ -3344,11 +3417,20 @@ impl Summaries {
     pub(crate) fn frames(&self, env: &Env<'_>, frames: &TimingFrames) -> FrameTimings {
         let top = Label::top(&env.categories);
         let start = self.functions + self.handlers;
+        // What a call of a function value, or an opaque application, can run: `Λ`'s
+        // interruptible operations (review 3 of #2866, H3).
+        let opened: BTreeSet<(CapId, String)> = self
+            .cut
+            .get(self.lambda)
+            .into_iter()
+            .flatten()
+            .filter_map(|&op| self.op_of.get(op.checked_sub(start)?).cloned())
+            .collect();
         let item = |event: &Event| -> Option<(Label, BTreeSet<(CapId, String)>)> {
             let reached = |node: usize| {
                 let label = self.down.get(node).cloned().unwrap_or_else(Label::public);
                 let ops = self
-                    .http
+                    .cut
                     .get(node)
                     .into_iter()
                     .flatten()
@@ -3362,10 +3444,10 @@ impl Summaries {
                 Event::Op(cap, op) => match self.ops.get(&(*cap, op.clone())) {
                     Some(&node) => reached(node),
                     None => {
-                        let capability = env.capabilities.get(*cap)?;
+                        env.capabilities.get(*cap)?;
                         let mut label = rho(env, *cap, op).unwrap_or_else(Label::public);
                         let mut ops = BTreeSet::new();
-                        if is_http(env, *cap) && capability.ops.iter().any(|d| d.name == *op) {
+                        if listed(env, *cap, op) {
                             ops.insert((*cap, op.clone()));
                         }
                         for &h in self.of_capability.get(cap).map_or(&[][..], Vec::as_slice) {
@@ -3377,12 +3459,12 @@ impl Summaries {
                         Some((label, ops))
                     }
                 },
-                Event::ValueCall => Some((top.clone(), BTreeSet::new())),
+                Event::ValueCall => Some((top.clone(), opened.clone())),
                 Event::Opaque(f) => env
                     .functions
                     .get(*f)
                     .is_some_and(|def| applies_function(env, def))
-                    .then(|| (top.clone(), BTreeSet::new())),
+                    .then(|| (top.clone(), opened.clone())),
                 Event::Value(label) => Some((label.clone(), BTreeSet::new())),
                 _ => None,
             }
@@ -3406,8 +3488,8 @@ impl Summaries {
     }
 }
 
-/// [`Summaries`] of the package: O(V + E) to build, and two passes over the strongly connected
-/// components of its graph.
+/// [`Summaries`] of the package: O(V + E + G log G) to build, and two passes over the strongly
+/// connected components of its graph.
 pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
     fn add(succ: &mut [Vec<usize>], from: usize, to: usize) {
         if let Some(edges) = succ.get_mut(from) {
@@ -3465,7 +3547,44 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
             uses.push((functions + h, name(*cap, op, &mut ops)));
         }
     }
-    let nodes = functions + handlers + op_of.len();
+    // The operations a function performs where no `uses` names them, in a lambda written in it
+    // or on a capability it binds itself, as the search takes them (review 2 of #2866, H2).
+    for (f, performed) in performed_of(findings) {
+        if f >= functions {
+            continue;
+        }
+        for (cap, op) in &performed {
+            uses.push((f, name(*cap, op, &mut ops)));
+        }
+    }
+    // What `Λ` goes to (review 3 of #2866, H3): what every lambda's body calls, performs and
+    // installs, wherever it is written, and every function named as a value, as in
+    // [`via_reach`]'s graph.
+    let mut opened: Vec<usize> = Vec::new();
+    for edge in &findings.graph_edges {
+        if edge.from != Some(Caller::Lambda) {
+            continue;
+        }
+        match &edge.to {
+            Target::Function(f) if *f < functions => opened.push(*f),
+            Target::Op(cap, op) => opened.push(name(*cap, op, &mut ops)),
+            Target::Install(h) if *h < handlers => opened.push(functions + *h),
+            _ => {}
+        }
+    }
+    opened.extend(
+        findings
+            .function_values
+            .iter()
+            .copied()
+            .filter(|&f| f < functions),
+    );
+    let lambda = functions + handlers + op_of.len();
+    let nodes = lambda + 1;
+    // The nodes whose code runs code it does not show, and so reaches `Λ` for `cut`: a call of
+    // a function value, or a prelude function such as `map` applied to an argument whose code
+    // is not known at the call, the nodes `local` makes `⊤` for it below.
+    let mut openers: Vec<usize> = Vec::new();
     let mut succ: Vec<Vec<usize>> = vec![Vec::new(); nodes];
     let mut local: Vec<Label> = vec![Label::public(); nodes];
     for (from, to) in uses {
@@ -3491,6 +3610,7 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
     for (f, slot) in local.iter_mut().enumerate().take(functions) {
         if findings.value_callers.contains(&f) {
             *slot = top.clone();
+            openers.push(f);
         }
         if let Some(Some(body)) = findings.body_labels.get(&f) {
             *slot = slot.join(body);
@@ -3501,6 +3621,7 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
             && let Some(slot) = local.get_mut(f)
         {
             *slot = top.clone();
+            openers.push(f);
         }
     }
     for (h, handler) in env.handlers.iter().enumerate() {
@@ -3515,6 +3636,7 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
             }
             if seed.value_call || seed.opaque_applies.iter().any(|&f| applies(f)) {
                 own = own.join(&top);
+                openers.push(node);
             }
             for &h2 in &seed.handlers {
                 if h2 < handlers {
@@ -3531,20 +3653,22 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
             *slot = own;
         }
     }
-    let mut http_local: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); nodes];
+    // Each operation node of the closed list of interruptible operations seeds its own reach
+    // (#2866): those of `Http`, `Limit.acquire` and `HttpServer.next`, whatever handler serves
+    // them, since the edges below go to every handler of the capability.
+    let mut cut_local: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); nodes];
     for (i, (cap, op)) in op_of.iter().enumerate() {
         let node = functions + handlers + i;
-        let Some(capability) = env.capabilities.get(*cap) else {
+        if env.capabilities.get(*cap).is_none() {
             continue;
-        };
+        }
         if let Some(rho) = rho(env, *cap, op)
             && let Some(slot) = local.get_mut(node)
         {
             *slot = rho;
         }
-        if is_http(env, *cap)
-            && capability.ops.iter().any(|d| d.name == *op)
-            && let Some(slot) = http_local.get_mut(node)
+        if listed(env, *cap, op)
+            && let Some(slot) = cut_local.get_mut(node)
         {
             slot.insert(node);
         }
@@ -3557,9 +3681,24 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
         edges.dedup();
     }
     let down = close(&succ, &local, |a: &Label, b: &Label| a.join(b));
-    let http = close(
-        &succ,
-        &http_local,
+    // `cut` also follows the edges of `Λ`: a node that runs code it does not show reaches the
+    // interruptible operations of every lambda and every function named as a value, failing
+    // closed as its label does (review 3 of #2866, H3). `down` does not: those nodes are `⊤`
+    // already, and the labels stay exactly the search's.
+    let mut reach = succ;
+    for to in opened {
+        add(&mut reach, lambda, to);
+    }
+    for from in openers {
+        add(&mut reach, from, lambda);
+    }
+    for edges in &mut reach {
+        edges.sort_unstable();
+        edges.dedup();
+    }
+    let cut = close(
+        &reach,
+        &cut_local,
         |a: &BTreeSet<usize>, b: &BTreeSet<usize>| a.union(b).copied().collect(),
     );
     Summaries {
@@ -3568,8 +3707,9 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
         ops,
         of_capability,
         down,
-        http,
+        cut,
         op_of,
+        lambda,
     }
 }
 
@@ -3601,10 +3741,21 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
 ///
 /// **Complexity** (review R1 of #1440): each function, handler and operation is taken once per
 /// site, and each lookup is in an ordered map or set, so a site costs
-/// O((F + E + H + O + S) log n), for `F` functions, `E` call edges, `H` handlers, `O`
-/// operations and `S` the size of the seeds of the handlers it reaches; the call edges are
-/// indexed once per site. `tests/handler_timing_scaling.rs` keeps it linear in a chain of
-/// handlers.
+/// O((F + E + H + O + S + G) log n), for `F` functions, `E` call edges, `H` handlers, `O`
+/// operations, `S` the size of the seeds of the handlers it reaches and `G` the recorded edges
+/// of ADR 0116 P1, which give the operations each function performs ([`performed_of`]); the
+/// call edges and the operations performed are indexed once per site.
+/// `tests/handler_timing_scaling.rs` keeps it linear in a chain of handlers.
+///
+/// **Code it does not show** (review 3 of #2866, H3). A call of a function value, or an opaque
+/// application, anywhere the site reaches makes `τ` `⊤`, and its interruptible operations
+/// ([`listed`]) are then every one that `Λ` reaches: what every lambda's body calls, performs and
+/// installs, wherever it is written, and every function named as a value, with what those
+/// reach, as in [`via_reach`]. That is one more search of the same graph, from the seed of `Λ`
+/// ([`lambda_seed`]), run only when the site opens `Λ`, so the cost above at most doubles.
+/// Inside it, opening `Λ` again adds nothing: what `Λ` reaches is already counted. Only the
+/// operations are added, not the sources: the label is `⊤` already, and stays the one
+/// [`Summaries`] gives, which [`cross_check`] holds it to, as it holds the operations.
 pub(crate) fn timing_with(
     env: &Env<'_>,
     findings: &Findings,
@@ -3612,9 +3763,60 @@ pub(crate) fn timing_with(
     host: HostHandlers,
     beside: Option<Label>,
 ) -> Timing {
+    let (mut timing, opens) = reach_of(env, findings, seed, host, beside);
+    if opens {
+        let (opened, _) = reach_of(env, findings, &lambda_seed(findings), host, None);
+        timing.ops.extend(
+            opened
+                .ops
+                .into_iter()
+                .filter(|(cap, op)| listed(env, *cap, op)),
+        );
+    }
+    timing
+}
+
+/// The seed of `Λ` (review 3 of #2866, H3): what every lambda's body calls, performs and
+/// installs, wherever it is written, by the edges of ADR 0116 P1 recorded from `Λ`, and every
+/// function named as a value. The same targets as the edges of `Λ` in [`summaries`]. O(G + F)
+/// for the `G` recorded edges and the `F` functions named as values.
+fn lambda_seed(findings: &Findings) -> TimingSeed {
+    let mut seed = TimingSeed::default();
+    for edge in &findings.graph_edges {
+        if edge.from != Some(Caller::Lambda) {
+            continue;
+        }
+        match &edge.to {
+            Target::Function(f) => {
+                seed.callees.insert(*f);
+            }
+            Target::Op(cap, op) => {
+                seed.ops.insert((*cap, op.clone()));
+            }
+            Target::Install(h) => {
+                seed.handlers.insert(*h);
+            }
+            Target::Lambda => {}
+        }
+    }
+    seed.callees
+        .extend(findings.function_values.iter().copied());
+    seed
+}
+
+/// The search of [`timing_with`] without `Λ`'s operations, and whether the code it reaches runs
+/// code it does not show, a call of a function value or an opaque application ([`Gather`]).
+fn reach_of(
+    env: &Env<'_>,
+    findings: &Findings,
+    seed: &TimingSeed,
+    host: HostHandlers,
+    beside: Option<Label>,
+) -> (Timing, bool) {
     let kinds = env.kind_labels.as_ref();
     let top = Label::top(&env.categories);
     let callees = callees_of(findings);
+    let performed = performed_of(findings);
     // The handlers of each capability, so that an operation finds its handlers without a scan
     // of every handler of the package.
     let mut of_capability: BTreeMap<CapId, Vec<usize>> = BTreeMap::new();
@@ -3626,6 +3828,7 @@ pub(crate) fn timing_with(
     }
     let mut gather = Gather {
         callees: &callees,
+        performed: &performed,
         reached: BTreeSet::new(),
         opaque: seed.opaque_applies.clone(),
         flagged: BTreeSet::new(),
@@ -3635,6 +3838,7 @@ pub(crate) fn timing_with(
         needs: seed.ops.iter().cloned().collect(),
         sources: seed.sources.clone(),
         values: Vec::new(),
+        opens: seed.value_call,
     };
     // What the site's own code computes, its own bindings included (#1685).
     if let Some(values) = &seed.values {
@@ -3717,6 +3921,7 @@ pub(crate) fn timing_with(
                     ));
                 }
                 if body.value_call {
+                    gather.opens = true;
                     gather.sources.push((
                         top.clone(),
                         format!(
@@ -3751,11 +3956,12 @@ pub(crate) fn timing_with(
     let label = sources
         .iter()
         .fold(Label::public(), |tau, (label, _)| tau.join(label));
-    Timing {
+    let timing = Timing {
         label,
         sources,
         ops: seen,
-    }
+    };
+    (timing, gather.opens)
 }
 
 /// `a ⊔ b` over `None` as the least element: `None` when no construct counts.

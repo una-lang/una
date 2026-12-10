@@ -1,0 +1,55 @@
+-- test: the accepted twin of `first_of_acquire_secret`: with an `internal` key the race's timing label is `internal`, the failure label of `acquire`, so a losing branch that can cancel `acquire` is accepted (Owner decision 73, #2866) (also spec/26 §7)
+-- spec: spec/27 §6
+-- expect: ok
+module gate
+
+import std.limit (Limit, limiter)
+import std.time (millisecond)
+
+crunch(key: internal Int) -> internal Int
+=
+  var acc: internal Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Work on `public` data only, for the timer.
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = acc + 1
+  acc
+
+--- Whether a second token came: the first is taken at once, the second waits for a refill,
+--- which a winning sibling cancels.
+taken() -> internal Bool
+  uses @gate: Limit[acquire]
+=
+  const first = attempt @gate.acquire()
+  const second = attempt @gate.acquire()
+  when second
+    is Ok(v) -> true
+    is Err(e) -> false
+
+--- Work that the key makes long, then a wait at a `limiter` it installs itself: the call holds
+--- no effect that the race's timing floor would see.
+paced(key: internal Int) -> internal Bool
+=
+  const spent = crunch(key)
+  const took = taken() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+  took
+
+--- A timer: work on `public` data that a deadline of 100 ms cuts. Its result carries the
+--- deadline's timing label, which the race's `internal` sibling raises (spec/27 §11 rule 3).
+timer() -> internal Bool
+=
+  const spent = spin(4000000000) within 100 * millisecond
+    if error use 0
+  spent > 0
+
+pub race(key: internal Int) -> internal Bool
+=
+  first of
+    paced(key)
+    timer()

@@ -1,0 +1,39 @@
+-- test: the accepted twin of `for_ever_within_acquire_secret`, the boundary at equality: with an `internal` key the body's timing label is `internal`, the failure label `Limited` declares, so the deadline's cut of `acquire` is accepted (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, #2866)
+-- spec: spec/26 §7
+-- expect: ok
+module gate
+
+import std.limit (Limit, Limited, limiter)
+import std.time (millisecond)
+
+--- Work whose length the key decides: one loop iteration per unit of the key.
+crunch(key: internal Int) -> internal Int
+=
+  var acc: internal Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Whether a second token came in time: the first is taken at once, the second waits for a
+--- refill, which the deadline of the iteration around the call can cut.
+second_in_time() -> internal Text
+  uses @gate: Limit[acquire]
+=
+  const first = attempt @gate.acquire()
+  const second = attempt @gate.acquire()
+  when second
+    is Ok(took) -> "in time"
+    is Err(failure) -> "cut"
+
+pub main() -> Unit
+  uses @files: Files[write]
+  diverges
+=
+  for ever within 100 * millisecond
+    const key: internal Int = 1000
+    const spent = crunch(key)
+    const bit = second_in_time() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+    @files.write(path: "bit.txt", content: bit)
+      if error use unit
+    stop
+  unit

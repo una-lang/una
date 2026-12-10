@@ -1,0 +1,41 @@
+-- test: the operations a `for ever within` body can reach include those of the functions it calls: `acquire` reached two calls deep, through functions that hold `Limit[acquire]`, makes a `secret` body U4001 at the loop (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, #2866)
+-- spec: spec/26 §7
+-- expect: error U4001 at src/gate.una:31:3
+module gate
+
+import std.limit (Limit, limiter)
+import std.time (millisecond)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+wait_token() -> Unit
+  uses @gate: Limit[acquire]
+=
+  const took = attempt @gate.acquire()
+  unit
+
+step() -> Unit
+  uses @gate: Limit[acquire]
+=
+  wait_token()
+
+--- The loop reaches `acquire` through `step` and `wait_token`.
+poll(key: secret Int) -> Unit
+  diverges
+=
+  for ever within 100 * millisecond
+    const spent = crunch(key)
+    step() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+    stop
+  unit
+
+pub main() -> Unit
+  diverges
+=
+  const key: secret Int = 1000
+  poll(key)

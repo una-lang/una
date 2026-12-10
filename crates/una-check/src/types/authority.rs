@@ -3532,10 +3532,15 @@ pub(crate) fn limit_timing(
 }
 
 /// IF8 (ADR 0116): the operations that the deadline of a `for ever within d` can interrupt run
-/// as if under the timing label `τ` of its body (IF5, IF6), and their failures carry it. An
-/// interruptible operation, one of `Http` (rule 12), declares its failure at most what it
-/// accepts, `internal` (`spec/24 §5`): U4001 at the loop when `τ` is above it, naming the
-/// largest source of `τ`. `τ` joins the residue label `L_res` (ADR 0116 P9), computed once.
+/// as if under the timing label `τ` of its body (IF5, IF6), and their failures carry it. The
+/// interruptible operations are the closed list of rule 12 (amendment of 2026-12-09, #2866,
+/// [`super::interruptible::INTERRUPTIBLE`]), by declaration and whatever handler serves them:
+/// U4001 at the loop when `τ` is above the failure label one the body can reach declares
+/// (`internal` for `Http` and `Limit.acquire`, `public` for `HttpServer.next`), naming the
+/// operation, its time-out failure and the largest source of `τ`. `τ` joins the residue label
+/// `L_res` (ADR 0116 P9), computed once, with `L_srv`, at least `internal` in a package that
+/// performs an operation of `HttpServer`: a loop whose body can reach `next` is always refused
+/// (`spec/26 §7` rule 5).
 /// Returns each loop, in source order, with its function and `τ`, for the report's `timing`
 /// list (rule 21). O(V + E) and O((V + E) · h) once for the summaries
 /// ([`super::timing::Summaries`]), then every frame's label bottom up ([`super::timing::FrameTimings`]),
@@ -3584,18 +3589,20 @@ pub(crate) fn deadline_timing(
                 format!("{module}.{}", def.name)
             })
             .unwrap_or_default();
-        // The interruptible operations the body can reach (rule 12): those of the host's
-        // `Http`.
-        let interrupted = timing.ops.iter().find_map(|(cap, op)| {
-            let capability = env.capabilities.get(*cap)?;
-            if capability.module != env.prelude || capability.name != "Http" {
-                return None;
-            }
-            let def = capability.ops.iter().find(|d| d.name == *op)?;
-            let bound = def.accepts.clone().unwrap_or_else(Label::public);
-            (!timing.label.flows_to(&bound)).then(|| (format!("Http.{op}"), bound))
-        });
-        if let Some((op, bound)) = interrupted {
+        // The interruptible operations the body can reach (rule 12, amendment of 2026-12-09):
+        // the closed list, by declaration, with the failure label each declares as the bound.
+        let interrupted = timing
+            .ops
+            .iter()
+            .filter_map(|(cap, op)| super::interruptible::interruptible(env, *cap, op))
+            .find(|cut| !timing.label.flows_to(&cut.bound));
+        if let Some(cut) = interrupted {
+            let super::interruptible::Cut {
+                name: op,
+                failure,
+                bound,
+                ..
+            } = cut;
             let tau = &timing.label;
             // The search, for the sources the message names (E, the error path).
             let explained = residue.join_into(super::timing::timing_precise(
@@ -3612,7 +3619,7 @@ pub(crate) fn deadline_timing(
                 Code::U4001,
                 site.span,
                 format!(
-                    "the deadline of this `for ever within` can make `{op}` fail with `TimedOut`, and whether it does depends on {culprit}, labeled above the `{bound}` that the failure of `{op}` carries; the body's timing label is `{tau}`"
+                    "the deadline of this `for ever within` can make `{op}` fail with `{failure}`, and whether it does depends on {culprit}, labeled above the `{bound}` that the failure of `{op}` carries; the body's timing label is `{tau}`"
                 ),
             );
             diagnostic.repairs.push(Report::advice(format!(
@@ -3710,8 +3717,9 @@ pub(crate) fn limiter_timing(
 /// with `τ_conc(F)` at the race's own site, is `t`. The coarser `κ` of [`Concurrency`], `⊤` for a
 /// branch that calls `map`, is the one the sites inside the branches take through `ctx`.
 ///
-/// **From the summaries** (slice 7 of #1087): the label and the operations of `Http`, without
-/// the sources, which [`within_site_explained`] adds for a site that is reported.
+/// **From the summaries** (slice 7 of #1087): the label and the interruptible operations
+/// (`Http`, `Limit.acquire`, `HttpServer.next`, #2866), without the sources, which
+/// [`within_site_explained`] adds for a site that is reported.
 fn within_site_timing(
     findings: &Findings,
     site: &super::within::WithinSite,
@@ -3911,8 +3919,10 @@ pub(crate) fn within_labels(
 /// After pass 2, for each `e within d` (ADR 0117 IF2, rule 13):
 /// - `τ(e)` from what pass 2 recorded is never above the label its checks read, the probe's:
 ///   an internal error (U8001) otherwise, never a check that a lower label let pass;
-/// - IF8 (ADR 0116): an interruptible operation that `e` can reach, one of `Http`, declares its
-///   failure at most `internal`, so `τ(e)` above it is U4001 at the `within`;
+/// - IF8 (ADR 0116): an interruptible operation that `e` can reach, one of the closed list of
+///   rule 12 (amendment of 2026-12-09, [`super::interruptible::INTERRUPTIBLE`]), makes `τ(e)`
+///   above the failure label it declares U4001 at the `within`: `internal` for `Http` and
+///   `Limit.acquire`, `public` for `HttpServer.next`;
 /// - each `within` whose `τ` is above `public` joins the report's `timing` list.
 ///
 /// Returns the report's entries, in source order. O(V + E) and O((V + E) · h) once for the
@@ -3969,19 +3979,25 @@ pub(crate) fn within_timing(
             .unwrap_or_default();
         // IF8 is IF2's: a deadline makes a waiting request fail. A loser of `first of` is
         // cancelled instead, and its request ends `interrupted`, with no failure to label.
-        let interrupted = timing.ops.iter().find_map(|(cap, op)| {
-            if site.construct == super::within::Construct::FirstOf {
-                return None;
-            }
-            let capability = env.capabilities.get(*cap)?;
-            if capability.module != env.prelude || capability.name != "Http" {
-                return None;
-            }
-            let def = capability.ops.iter().find(|d| d.name == *op)?;
-            let bound = def.accepts.clone().unwrap_or_else(Label::public);
-            (!timing.label.flows_to(&bound)).then(|| (format!("Http.{op}"), bound))
-        });
-        if let Some((op, bound)) = interrupted {
+        // The operations are the closed list of ADR 0116 rule 12 (amendment of 2026-12-09),
+        // by declaration, each bounded by the failure label it declares. At a `first of`, a
+        // losing branch cancels a waiting operation instead: `Http` keeps ADR 0117 IF3, and
+        // `acquire` is checked as at a deadline (Owner decision 73, #2866; `next` cannot be in a
+        // branch, U3033).
+        let race = site.construct == super::within::Construct::FirstOf;
+        let interrupted = timing
+            .ops
+            .iter()
+            .filter_map(|(cap, op)| super::interruptible::interruptible(env, *cap, op))
+            .filter(|cut| !race || cut.race)
+            .find(|cut| !timing.label.flows_to(&cut.bound));
+        if let Some(cut) = interrupted {
+            let super::interruptible::Cut {
+                name: op,
+                failure,
+                bound,
+                ..
+            } = cut;
             let tau = &timing.label;
             // The search, for the sources the message names (E, the error path).
             let explained =
@@ -3989,16 +4005,24 @@ pub(crate) fn within_timing(
             // INVARIANT: the labels bottom up give the label of the search (`timing::FrameTimings`).
             debug_assert_eq!(&explained.label, tau, "summary and search disagree");
             let culprit = explained.culprit(&bound);
-            let mut diagnostic = report.make(
-                Code::U4001,
-                site.span,
+            let message = if race {
                 format!(
-                    "the deadline of this `within` can make `{op}` fail with `TimedOut`, and whether it does depends on {culprit}, labeled above the `{bound}` that the failure of `{op}` carries; the expression's timing label is `{tau}`"
-                ),
-            );
-            diagnostic.repairs.push(Report::advice(format!(
-                "move the work on data above `{bound}` out of the expression the `within` bounds"
-            )));
+                    "a losing branch of this `first of` can cancel `{op}` while it waits, as a deadline would make it fail with `{failure}`, and whether it does depends on {culprit}, labeled above the `{bound}` that the failure of `{op}` carries; the race's timing label is `{tau}`"
+                )
+            } else {
+                format!(
+                    "the deadline of this `{words}` can make `{op}` fail with `{failure}`, and whether it does depends on {culprit}, labeled above the `{bound}` that the failure of `{op}` carries; the expression's timing label is `{tau}`"
+                )
+            };
+            let mut diagnostic = report.make(Code::U4001, site.span, message);
+            let advice = if race {
+                format!("move the work on data above `{bound}` out of the branches of the race")
+            } else {
+                format!(
+                    "move the work on data above `{bound}` out of the expression the `within` bounds"
+                )
+            };
+            diagnostic.repairs.push(Report::advice(advice));
             report.push(diagnostic);
         }
         if !timing.label.is_public() {

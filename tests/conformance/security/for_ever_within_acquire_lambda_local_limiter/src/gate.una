@@ -1,0 +1,37 @@
+-- test: the `for ever within` form of `within_acquire_lambda_local_limiter`: a callee performs `acquire` in a lambda under a `limiter` it installs itself, with no `uses` for `Limit`, so the loop's deadline can cut the second wait after `secret` work: U4001 at the loop (spec/26 §7 rule 5, spec/24 §5, ADR 0116 amendment of 2026-12-09, items 1 to 4, review 2 of #2866) (also spec/24 §5; spec/27 §10)
+-- spec: spec/26 §7
+-- expect: error U4001 at src/gate.una:27:3
+module gate
+
+import std.limit (Limit, limiter)
+import std.time (millisecond)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Two waits at one limit installed here, in a lambda: no `uses` names `Limit`.
+paced() -> Int
+=
+  const tries = [1, 2].map(each: fn(n) -> attempt @gate.acquire()) with @gate = limiter(at_most: 1,
+    per: 50 * millisecond, waiting: 4
+  )
+  2
+
+poll(key: secret Int) -> Unit
+  diverges
+=
+  for ever within 100 * millisecond
+    const spent = crunch(key)
+    const n = paced()
+    stop
+  unit
+
+pub main() -> Unit
+  diverges
+=
+  const key: secret Int = 1000
+  poll(key)

@@ -1,0 +1,39 @@
+-- test: the bound of IF8 is the failure label the operation declares, `internal` for `acquire`, and a label that a binding's header gives the operation (spec/05 §3 rule 6, S-18) does not raise it: a `secret` body that reaches `acquire` through `Limit[acquire gives secret]` is still U4001 at the loop (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 3, #2866); the header also raises the result of `acquire` to `secret`, which the statement that the `limiter` scopes over computes with, so that binding is U4001 by the check of spec/27 §10 rule 4, whose `τ` counts the result type's deep label (spec/26 §7 rule 5 item 3)
+-- spec: spec/26 §7
+-- expect: error U4001 at src/gate.una:29:3
+-- expect: error U4001 at src/gate.una:31:29
+module gate
+
+import std.limit (Limit, limiter)
+import std.time (millisecond)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- `acquire` through a binding whose header gives it `secret`.
+took() -> secret Bool
+  uses @gate: Limit[acquire gives secret]
+=
+  const outcome = attempt @gate.acquire()
+  when outcome
+    is Ok(v) -> true
+    is Err(e) -> false
+
+poll(key: secret Int) -> Unit
+  diverges
+=
+  for ever within 100 * millisecond
+    const spent = crunch(key)
+    const got = took() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+    stop
+  unit
+
+pub main() -> Unit
+  diverges
+=
+  const key: secret Int = 1000
+  poll(key)

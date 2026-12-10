@@ -1,0 +1,37 @@
+-- test: the control of `within_acquire_function_value_named`: the `within` calls a function value, so its timing label is `⊤` (IF5 item 4), but no lambda and no function named as a value reaches `acquire`, which the package performs only in a function called by name, under no deadline; the interruptible operations of a call of a function value are those of the lambdas and the functions named as values, not every operation of the package, so IF8 has nothing to bound and the program is accepted (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3) (also spec/27 §10); `timed` is `pub` so that `step` is not an inferred `uses of` parameter (ADR 0062 E3), whose call under the `⊤` timing label would be U4002 (spec/07 §7 rule 9), a rule this control does not test
+-- spec: spec/26 §7
+-- expect: ok
+module gate
+
+import std.limit (Limit, limiter)
+import std.time (millisecond)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- One wait at a limit installed here, called by name and under no deadline.
+paced() -> Int
+=
+  const tries = attempt @gate.acquire() with @gate = limiter(at_most: 1, per: 50 * millisecond,
+    waiting: 4
+  )
+  1
+
+--- Runs `step` under a deadline: the `within` sees only a call of a function value. It is
+--- public, so `step` is a plain function value, not an inferred `uses of` parameter.
+pub timed(key: secret Int, step: fn(secret Int) -> secret Int) -> Unit
+=
+  const got = step(key) within 100 * millisecond
+    if error use 0
+  unit
+
+pub main() -> Unit
+=
+  const key: secret Int = 1000
+  const n = paced()
+  timed(key, step: crunch)
+  unit

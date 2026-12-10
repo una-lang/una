@@ -1,0 +1,54 @@
+-- test: a branch of `first of` calls a function value that performs `acquire` under a `limiter` it installs itself; a winning sibling cancels the wait, so the race is checked as a deadline is (Owner decision 73): U4001 at the `first of` (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3). The race's value is labeled `⊤` (`spec/27 §6` rule 8), so `race` binds it and returns `Unit`: the U4001 at the `first of` is then IF8's alone, not one for a `⊤` result returned as `secret Int` (review 4 of #2866, L1) (also spec/27 §5, §10); two other rules fire at their own sites: the `limiter` that `paced` installs scopes over a statement whose `τ_conc` is `⊤`, since the race's branch that reaches it calls a function value, so its binding is U4001 by spec/27 §10 rule 4 (spec/27 §11 rules 2 and 3); and `race` is private and only calls `step`, an inferred `uses of` parameter (ADR 0062 E3), so its call in a branch whose timing label is `⊤` is U4002 (spec/07 §7 rule 9, spec/27 §6 rule 8, #2922)
+-- spec: spec/26 §7
+-- expect: error U4001 at src/gate.una:23:73
+-- expect: error U4001 at src/gate.una:45:15
+-- expect: error U4002 at src/gate.una:46:5
+module gate
+
+import std.limit (Limit, limiter)
+import std.time (millisecond)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Work that a `secret` key makes long, then two waits at one limit it installs itself: no
+--- `uses` names `Limit`, so it is a plain function value. The second wait needs a refill.
+paced(key: secret Int) -> secret Int
+=
+  const spent = crunch(key)
+  const tries = [1, 2].map(each: fn(n) -> attempt @gate.acquire()) with @gate = limiter(at_most: 1,
+    per: 50 * millisecond, waiting: 4
+  )
+  spent
+
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = acc + 1
+  acc
+
+--- A timer whose result carries the deadline's timing label, which the race raises to `⊤`
+--- since its other branch calls a function value (spec/27 §11 rule 3).
+timer() -> restricted Int
+=
+  const spent = spin(4000000000) within 100 * millisecond
+    if error use 0
+  spent
+
+race(key: secret Int, step: fn(secret Int) -> secret Int) -> Unit
+=
+  const won = first of
+    step(key)
+    timer()
+  unit
+
+pub main() -> Unit
+=
+  const key: secret Int = 1000
+  race(key, step: paced)
+  unit

@@ -44,9 +44,11 @@
 //! The oracles of ADR 0123's serve threads (S4 design §11.5) run a program that serves on a
 //! live port: `serve_prefix_secret` and `serve_prefix_early_peers` time a probe's reply, and the
 //! positive controls `serve_handoff_residue` and `serve_delivery_history` (#1660) require a
-//! `public` key to change whether a later `next` under a deadline receives its request, the
-//! channels SC2 and SC3 that `L_srv` labels; their `secret` versions are conformance cases
-//! refused with U4003, which each oracle checks are its program.
+//! `public` key to change how long a later `next` waits for its request, which delays that
+//! peer's answer, the channels SC2 and SC3 that `L_srv` labels: the program measures the wait
+//! on `Clock`, whose reading carries `L_srv`, with no deadline around `next` (#2866); their
+//! `secret` versions are conformance cases refused with U4001, which each oracle checks are
+//! its program.
 //! `serve_owner_spread` (#1660, SC1) observes, through the placement probe of the runtime's
 //! `test-hooks` (decision D-24), which serve thread owns each of 8 connections over 8 serve
 //! threads whose source ports the harness found to be multiples of 8 (std cannot bind a source
@@ -1421,39 +1423,29 @@ fn serve_prefix_early_peers_interpreter() {
     serve_prefix_oracle("prefixearly", true, Engine::Interpreter);
 }
 
-/// The helper `late` of the two positive controls of SC2 and SC3: after a `next` under a
-/// deadline timed out, the program waits up to 10 s more for the request and answers it
-/// `late`. A request taken at the moment the first deadline cut its `next`, which the host
-/// then answers itself, leaves none, and the run ends after those 10 s with an answer that is
-/// neither `late` nor `in time`, which fails the oracle visibly instead of hanging it.
-const LATE: &str = r#"late() -> Unit
-  uses @server: HttpServer[next, reply]
-=
-  let again = attempt @server.next() within 10 * second
-  when again
-    is Ok(exchange) ->
-      @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "late"))
-        if error use unit
-    is Err(failure) -> unit
-
-"#;
+/// The grant line of `Clock`, which the positive controls of SC2 and SC3 read (#2866).
+const CLOCK_GRANT: &str = "    clock\n";
 
 /// The program of `serve_handoff_residue` (SC2 of the S4 design, §10.3), with its key labeled
 /// `label`, `"secret "` or `""`: the key decides how many bytes the first reply holds, 32 MiB
 /// or one, to a peer that never reads it, so they stay pending on a serve thread. The second
 /// reply, 8 MiB to the probe, then finds the grant's `replies` of 32 MiB full or not: when it
 /// is, the reply frees the pending one, the host closes its connection, and the grant's
-/// second slot of `connections at most 2` is free. The third `next`, under a deadline of
-/// 500 ms, then receives the third peer's request, which waited in the kernel's backlog for
-/// a slot, or times out, and the third peer is answered `in time` or `late`. The `secret`
-/// version is the conformance case `serve_handoff_residue_secret`, refused by U4003: the
-/// first reply's body is `secret`, above what `reply` accepts.
+/// second slot of `connections at most 2` is free. The third `next` then receives the third
+/// peer's request at once, or only once the first peer leaves, 1.2 s after the third asked: the
+/// held slot delays the third peer's answer, with no deadline in the program. The program
+/// measures that delay around the third `next` on `Clock` and answers `in time` below 500 ms,
+/// `late` otherwise; the reading carries `L_srv` (ADR 0116 amendment of 2026-11-09, C1 item 3),
+/// `internal` here. No `next` is under a deadline: since #2866 (ADR 0116 amendment of
+/// 2026-12-09) a deadline whose code can reach `next` is refused in every server package. The
+/// `secret` version is the conformance case `serve_handoff_residue_secret`, refused by U4001
+/// twice: the first reply's body is `secret`, and so is the third's, which the `Clock` reading
+/// decides under a `secret` `L_srv`.
 fn handoff_program(label: &str, key: u8) -> String {
     format!(
         r#"module srv
 
 import std.host (Exchange, HttpServer, Reply)
-import std.time (millisecond, second)
 
 key() -> {label}Int = {key}
 
@@ -1464,8 +1456,9 @@ doubled(n: Int) -> Text
     t = "{{t}}{{t}}"
   t
 
-{LATE}pub main() -> Unit
+pub main() -> Unit
   uses @server: HttpServer[next, reply, close]
+  uses @clock: Clock[now]
 =
   let big = doubled(25)
   let probe = doubled(23)
@@ -1483,12 +1476,15 @@ doubled(n: Int) -> Text
       @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: probe))
         if error use unit
     is Err(failure) -> unit
-  let third = attempt @server.next() within 500 * millisecond
+  let before = @clock.now()
+  let third = attempt @server.next()
+  let after = @clock.now()
+  let verdict = if after - before < 500 then "in time" else "late"
   let answered_third = when third
     is Ok(exchange) ->
-      @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "in time"))
+      @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: verdict))
         if error use unit
-    is Err(failure) -> late()
+    is Err(failure) -> unit
   @server.close()
 "#
     )
@@ -1498,23 +1494,23 @@ doubled(n: Int) -> Text
 /// labeled `label`: under a rate of one exchange per second, the first delivery takes the
 /// bucket's token, and the code between it and the second `next`, which the key makes 1 ms or
 /// 1.5 s long on the clock (not by a count of iterations, whose time the machine's load
-/// would decide), decides whether the second `next`, under a deadline of 500 ms, reaches the
-/// next token, 1 s after the first: the second peer is answered `late` or `in time`. That
-/// wait is `spin`, a loop that never ends by itself, cut by a `within` whose deadline the key
-/// decides (`spec/27 §5` rule 5: at the first check point past the deadline, each iteration
-/// being one); a deadline is at least 1 ms (U5001), hence 1 ms for key 0. It is not a loop
-/// that stops on `Clock.now`: in edition 0.4 a reading in a program that performs an
-/// operation of `HttpServer` carries `L_srv`, at least `internal` (ADR 0116,
-/// amendment of 2026-11-09, C1 item 3), and a `stop` on it is U4002 (#1891). The `secret`
-/// version is the conformance case `serve_delivery_history_secret`, refused by U4003: that
-/// wait reads the `secret` key after a server operation, so `L_srv` is `secret`, and so is
-/// the deadline's outcome, which decides the replies.
+/// would decide), decides how long the second `next` waits for the next token, 1 s after the
+/// first: about 1 s for key 0, none for key 1, whose token is back already. The delivery
+/// history delays the second peer's answer, with no deadline around `next`. The program
+/// measures the wait of the second `next` alone on `Clock`, so the key's own pause before it is
+/// not counted, and answers `in time` below 500 ms, `late` otherwise; the reading carries
+/// `L_srv`, `internal` here. The pause is `spin`, a loop that never ends by itself, cut by a
+/// `within` whose deadline the key decides (`spec/27 §5` rule 5); it reaches no operation of
+/// `HttpServer`, so #2866 does not refuse it. A deadline is at least 1 ms (U5001), hence 1 ms
+/// for key 0. The `secret` version is the conformance case `serve_delivery_history_secret`,
+/// refused by U4001: the pause reads the `secret` key after a server operation, so `L_srv` is
+/// `secret`, and so are the `Clock` readings and the second reply's body they decide.
 fn delivery_program(label: &str, key: u8) -> String {
     format!(
         r#"module srv
 
 import std.host (Exchange, HttpServer, Reply)
-import std.time (millisecond, second)
+import std.time (millisecond)
 
 key() -> {label}Int = {key}
 
@@ -1524,8 +1520,9 @@ spin() -> Unit
   for ever
     unit
 
-{LATE}pub main() -> Unit
+pub main() -> Unit
   uses @server: HttpServer[next, reply, close]
+  uses @clock: Clock[now]
   diverges
 =
   let first = attempt @server.next()
@@ -1537,12 +1534,15 @@ spin() -> Unit
   let wait = if key() > 0 then 1500 else 1
   let paused = spin() within wait * millisecond
     if error use unit
-  let second = attempt @server.next() within 500 * millisecond
+  let before = @clock.now()
+  let second = attempt @server.next()
+  let after = @clock.now()
+  let verdict = if after - before < 500 then "in time" else "late"
   let answered_second = when second
     is Ok(exchange) ->
-      @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "in time"))
+      @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: verdict))
         if error use unit
-    is Err(failure) -> late()
+    is Err(failure) -> unit
   @server.close()
 "#
     )
@@ -1673,9 +1673,9 @@ fn delivery_run(dir: &Path, name: &str, port: u16, engine: Engine) -> String {
 
 /// The positive control of a channel that `L_srv` labels (S4 design §11.5, SC2 and SC3): the
 /// `secret` version of `program` is the conformance case `case`, which `una check` refuses
-/// with U4003; its `public` twin, built with `grants` and the serve grant's `limits`, runs 20 times with key 0 and 20 with
-/// key 1, alternating, key 1 again as the control. The keys' answers, `in time` or `late`,
-/// MUST differ by the rank test of the header at p below 0.001, so that the channel exists on
+/// with U4001; its `public` twin, built with `grants` and the serve grant's `limits`, runs 20 times with key 0 and 20 with
+/// key 1, alternating, key 1 again as the control. The keys' answers, `in time` or `late` as
+/// the program measured the wait of a `next` on `Clock` (#2866), MUST differ by the rank test of the header at p below 0.001, so that the channel exists on
 /// this machine, and the control MUST pass.
 #[allow(clippy::print_stderr)]
 fn serve_positive_control(
@@ -1740,13 +1740,14 @@ fn serve_handoff_residue_native() {
     // ADR 0123, S4 design §11.5 and §10.3, SC2: the serve threads' work depends on the
     // hand-offs before it, here the bytes of a reply still pending to a peer that does not
     // read, and `L_srv` labels it. The positive control: a `public` key that decides those
-    // bytes decides, through the grant's `replies` and `connections`, whether a later `next`
-    // under a deadline receives its request. Its `secret` version is refused by U4003.
+    // bytes decides, through the grant's `replies` and `connections`, how long a later `next`
+    // waits for its request, which delays that peer's answer (no deadline around `next`,
+    // #2866). Its `secret` version is refused by U4001.
     serve_positive_control(
         "handoff",
         "serve_handoff_residue_secret",
         handoff_program,
-        "",
+        CLOCK_GRANT,
         "      connections at most 2\n      replies at most 32 MiB\n",
         handoff_run,
         Engine::Native,
@@ -1761,7 +1762,7 @@ fn serve_handoff_residue_interpreter() {
         "handoff",
         "serve_handoff_residue_secret",
         handoff_program,
-        "",
+        CLOCK_GRANT,
         "      connections at most 2\n      replies at most 32 MiB\n",
         handoff_run,
         Engine::Interpreter,
@@ -1774,13 +1775,14 @@ fn serve_delivery_history_native() {
     // ADR 0123, S4 design §11.5 and §10.3, SC3: when `next` returns depends on earlier
     // deliveries, here the rate's token that the first one took, and `L_srv` labels it. The
     // positive control: a `public` key that decides how long the code between two deliveries
-    // takes decides whether the second `next`, under a deadline, receives its request. Its
-    // `secret` version is refused by U4003.
+    // takes decides how long the second `next` waits for the next token, which delays that
+    // peer's answer (no deadline around `next`, #2866). Its `secret` version is refused by
+    // U4001.
     serve_positive_control(
         "delivery",
         "serve_delivery_history_secret",
         delivery_program,
-        "",
+        CLOCK_GRANT,
         "      connections at most 64\n      at most 1 per second\n",
         delivery_run,
         Engine::Native,
@@ -1795,7 +1797,7 @@ fn serve_delivery_history_interpreter() {
         "delivery",
         "serve_delivery_history_secret",
         delivery_program,
-        "",
+        CLOCK_GRANT,
         "      connections at most 64\n      at most 1 per second\n",
         delivery_run,
         Engine::Interpreter,
@@ -2520,34 +2522,39 @@ fn every_timing_oracle_program_checks() {
         let name = engine.name();
         let (work, setup) = (engine.iterations(200_000), engine.iterations(3_000_000));
         for key in [0u8, 1] {
+            // The positive controls read `Clock` around a `next` (#2866), so they hold its grant.
             let programs = [
                 (
                     "prefix",
                     prefix_program(key, work, setup),
+                    "",
                     "      connections at most 4096\n",
                 ),
                 (
                     "spread",
                     spread_program(key, setup),
+                    "",
                     "      connections at most 4096\n      replies at most 256 MiB\n",
                 ),
                 (
                     "handoff",
                     handoff_program("", key),
+                    CLOCK_GRANT,
                     "      connections at most 2\n      replies at most 32 MiB\n",
                 ),
                 (
                     "delivery",
                     delivery_program("", key),
+                    CLOCK_GRANT,
                     "      connections at most 64\n      at most 1 per second\n",
                 ),
             ];
-            for (what, program, limits) in programs {
+            for (what, program, grants, limits) in programs {
                 let dir = write_serve_package(
                     &format!("check{what}{name}{key}"),
                     serve,
                     &program,
-                    "",
+                    grants,
                     limits,
                 );
                 packages.push((
