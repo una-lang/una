@@ -1,0 +1,27 @@
+-- test: a `checked` predicate that reads a `public` module constant, directly or through a predicate, stays allowed (S-17 twin, #2846)
+-- spec: spec/10 §13.2, spec/10 §13.5, ADR 0126 rule 6
+-- expect: ok
+module main
+
+pub const limit: Int = 42
+
+pub kind ProbeError = | Above
+
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, it < limit) else fail Above
+
+predicate reflect under_limit(n: Int) -> Bool = n < limit
+
+predicate opaque under_limit_opaque(n: Int) -> Bool = n < limit
+
+pub through_reflect(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, under_limit(it)) else fail Above
+
+pub through_opaque(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, under_limit_opaque(it)) else fail Above
