@@ -3651,7 +3651,10 @@ pub(crate) fn fetch_command(
                 continue;
             }
         };
-        match vendor::stored(itaoca, &expected) {
+        // Files held, verified, with no provenance at the lock's resolution point are not held
+        // with their provenance (spec/30 §14 rule 9): after a lock that moved the point, the
+        // provenance at the new point is fetched. Files that do not verify stay refused.
+        match vendor::stored_to_fetch(itaoca, &expected) {
             Ok(Some(_)) => {
                 lines.push(format!(
                     "{} {} is in Itaoca",
@@ -3789,6 +3792,13 @@ fn fetch_one(
         .archive(&expected.digest)
         .map_err(|message| (crate::registry::code_of(registry), message))?;
     let tree = VerifiedTree::from_archive(&bytes).map_err(refused)?;
+    if tree.digest() != expected.digest {
+        return Err(refused(format!(
+            "the archive of {what} has the digest {}, not the lock's {}",
+            tree.digest(),
+            expected.digest
+        )));
+    }
     // Rule 37: the archive's `ita.una`, needs and trust, and what its code uses, agree with the
     // statement. The code is checked at tier 0 from the verified bytes.
     check_archive(&release.statement, &tree, None).map_err(refused)?;
