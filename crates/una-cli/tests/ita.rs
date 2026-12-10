@@ -2627,6 +2627,38 @@ fn accept_use_names_a_need() {
     assert!(err.contains("`--accept-use` names the package"), "{err}");
 }
 
+/// The lock's `uses` line keeps every `uses of` clause, wherever the report puts them: the
+/// written line holds the clause, loads clean and passes `--check`; a line with the clause
+/// dropped is refused by loading and by `--check`, so a callback never widens unrecorded.
+#[test]
+fn the_lock_keeps_every_of_clause_of_a_use() {
+    let dir = store_with("keeps-of", PARCELS_OF, ROOT_OF);
+    accept_parcels(&dir);
+    let good = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    assert!(
+        good.contains("\n  uses \"of label.repeat.action\"\n"),
+        "{good}"
+    );
+    assert!(
+        !checked(&dir).iter().any(|d| d.starts_with("U7009")),
+        "{:?}",
+        checked(&dir)
+    );
+    let (code, _, err) = una(&["una", "ita", "lock", "--check", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    let dropped = good.replace("uses \"of label.repeat.action\"", "uses \"nothing\"");
+    std::fs::write(dir.join("ita.lock"), &dropped).unwrap();
+    assert!(
+        checked(&dir).iter().any(|d| d.starts_with(
+            "U7009: ita.lock records that `parcels` uses nothing, but its code uses of label.repeat.action"
+        )),
+        "{:?}",
+        checked(&dir)
+    );
+    let (code, _, err) = una(&["una", "ita", "lock", "--check", path(&dir)]);
+    assert_eq!(code, 1, "{err}");
+}
+
 /// F3: a `uses` line edited by hand is refused by loading and by `--check`; F7: a lock of
 /// format 2 must record every path package's use, and one of format 1 records none.
 #[test]

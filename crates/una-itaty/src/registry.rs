@@ -553,24 +553,31 @@ impl Registry {
         }
     }
 
-    /// `earlier`, with the `uses of` clauses its archive computes when it states none (#2952,
-    /// F6). An archive the store does not hold, or that does not read, leaves it as it is, so
-    /// any clause of a later release counts as new: the safe direction. O(B) for B bytes of the
-    /// archive.
-    fn with_archive_clauses(&self, earlier: &Statement) -> Statement {
+    /// `earlier`, with the `uses of` clauses its archive computes when its statement has no `of`
+    /// key, as a statement logged before the clauses were stated has none (#2952): the set it
+    /// computes, empty included, so a first clause of a later release in the same major counts
+    /// as new. An archive the store does not hold, or that does not read or compute, is a
+    /// refusal: rule 26 is never skipped. O(B) for B bytes of the archive.
+    fn with_archive_clauses(&self, earlier: &Statement) -> Result<Statement, Refusal> {
         let mut out = earlier.clone();
         if out.authority.contains_key(crate::authority::OF_CLAUSE) {
-            return out;
+            return Ok(out);
         }
-        let Some(hex) = earlier.digest.strip_prefix("sha256:") else {
-            return out;
+        let unread = |why: &str| {
+            invalid(format!(
+                "{} {} states no `uses of` clause and its archive {why}, so rule 26 cannot be checked against it",
+                earlier.name, earlier.version
+            ))
         };
-        let Ok(Some(archive)) = self.store.get(&blob_path(hex), MAX_ARCHIVE) else {
-            return out;
+        let hex = earlier
+            .digest
+            .strip_prefix("sha256:")
+            .ok_or_else(|| unread("has no digest"))?;
+        let archive = match self.store.get(&blob_path(hex), MAX_ARCHIVE) {
+            Ok(Some(archive)) => archive,
+            _ => return Err(unread("is not in the store")),
         };
-        let Ok(read) = read_archive(&archive) else {
-            return out;
-        };
+        let read = read_archive(&archive).map_err(|_| unread("does not read"))?;
         let files: Vec<(String, Vec<u8>)> = read
             .files
             .iter()
@@ -581,13 +588,15 @@ impl Registry {
                 )
             })
             .collect();
-        if let Ok(computed) = interface(&[], &files)
-            && let Some(clauses) = computed.authority.get(crate::authority::OF_CLAUSE)
-        {
-            out.authority
-                .insert(crate::authority::OF_CLAUSE.to_owned(), clauses.clone());
-        }
-        out
+        let computed = interface(&[], &files).map_err(|_| unread("does not compute"))?;
+        let clauses = computed
+            .authority
+            .get(crate::authority::OF_CLAUSE)
+            .cloned()
+            .unwrap_or_default();
+        out.authority
+            .insert(crate::authority::OF_CLAUSE.to_owned(), clauses);
+        Ok(out)
     }
 
     /// Checks a release against its archive (rules 27 to 29, 37 and 43), with no state of the
@@ -769,11 +778,11 @@ impl Registry {
                 .map(|(_, s)| s)
                 .find(|s| s.version.line() == line)
             {
-                // #2952, F6: a statement logged before `uses of` clauses were stated has no
-                // `of` key; its clauses are those its archive computes, which the registry holds,
-                // so its next release in the same major is compared with its code, not refused
-                // for stating what it always had.
-                let earlier = self.with_archive_clauses(earlier);
+                // #2952: a statement logged before `uses of` clauses were stated has no `of`
+                // key; its clauses are those its archive computes, which the registry holds, so
+                // its next release in the same major is compared with its code: neither refused
+                // for stating what it always had, nor let through with a first new clause.
+                let earlier = self.with_archive_clauses(earlier)?;
                 within(&statement, &earlier)
                     .map_err(|e| invalid(format!("{e}: publish it as the next major version")))?;
             }

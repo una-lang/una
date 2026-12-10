@@ -209,6 +209,9 @@ fn compute(trusted: &[String], modules: &[(String, Vec<u8>)]) -> Result<Interfac
             }
         }
     }
+    // The `of` key is always there, empty when no public function takes a `uses of` clause, as
+    // a statement of this format always states it (#2952).
+    out.authority.entry(OF_CLAUSE.to_owned()).or_default();
     Ok(out)
 }
 
@@ -267,6 +270,13 @@ mod tests {
             .collect();
         assert_eq!(clauses, vec!["label.repeat.action"]);
         assert_eq!(found.authority.len(), 1);
+        // #2952: code with no clause states the key, empty, so it is never read as legacy.
+        let none = interface(
+            &[],
+            &[file("src/one.una", "module one\n\npub one() -> Int = 1\n")],
+        )
+        .unwrap();
+        assert_eq!(none.authority.get(OF_CLAUSE), Some(&BTreeSet::new()));
     }
 
     #[test]

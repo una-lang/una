@@ -17,9 +17,11 @@
 //! ```
 //!
 //! The lines come in this order, each once, but `needs`, which repeats, sorted by name. The
-//! first statement of a name writes `previous none`; a release that needs no authority writes
-//! `authority none`, and one with no trusted module `trust none`. The `uses of p` clauses of its
-//! public functions are listed under the reserved key `of`, each as `module.function.p` (#2947).
+//! first statement of a name writes `previous none`, and one with no trusted module
+//! `trust none`. The `uses of p` clauses of its public functions are listed under the reserved
+//! key `of`, each as `module.function.p` (#2947), and the key is always written, `of[]` when
+//! there is none (#2952). `authority none` and a statement with no `of` key are read as written
+//! before the clauses were stated.
 //! Costs: one pass, O(n), and O(c log c) to compare authorities of c capabilities.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -176,7 +178,10 @@ pub fn parse_statement(text: &str) -> Result<Statement, String> {
     })
 }
 
-/// `none`, or capabilities with operations: `Http[get], ledger.store.Store[put, find]`.
+/// `none`, or capabilities with operations: `Http[get], ledger.store.Store[put, find]`. The
+/// reserved key `of` lists the `uses of` clauses of the public functions, and is the one key
+/// whose list may be empty: `of[]` states that there is none, where a statement with no `of`
+/// key predates the clauses (#2952).
 fn parse_authority(text: &str) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     if text == "none" {
@@ -196,7 +201,8 @@ fn parse_authority(text: &str) -> Result<BTreeMap<String, BTreeSet<String>>, Str
             return Err(format!("`{text}` is not an authority"));
         }
         let entry = out.entry(capability.to_owned()).or_default();
-        for op in ops.split(", ") {
+        let stated_none = capability == "of" && ops.is_empty();
+        for op in ops.split(", ").filter(|_| !stated_none) {
             if op.is_empty() || !entry.insert(op.to_owned()) {
                 return Err(format!("`{capability}` lists an operation twice or none"));
             }
@@ -224,19 +230,17 @@ fn decimal(text: &str) -> Option<u64> {
 /// which the registry and every client refuse (U7013 to a publisher, U7010 for a logged one).
 pub fn within(new: &Statement, earlier: &Statement) -> Result<(), String> {
     for (capability, ops) in &new.authority {
-        // A `uses of p` clause of a public function, under the reserved key `of` (#2952). An
-        // earlier statement with no `of` key may predate the clauses, so a client, which holds
-        // no earlier archive, does not compare them; the registry compares them with the
-        // earlier archive's code before it logs (F6).
+        // A `uses of p` clause of a public function, under the reserved key `of` (#2952). A
+        // statement of this format always has the key, `of[]` for none, so a first clause is
+        // growth. An earlier statement with no `of` key predates the clauses: the caller that
+        // holds its archive gives it the clauses the archive computes before it calls this (the
+        // registry before it logs, and a client against the release its lock holds); one that
+        // does not, as the replay of a log, cannot compare them.
         if capability == "of" {
             let Some(had) = earlier.authority.get(capability) else {
                 continue;
             };
-            let had = Some(had);
-            if let Some(clause) = ops
-                .iter()
-                .find(|op| !had.is_some_and(|had| had.contains(*op)))
-            {
+            if let Some(clause) = ops.iter().find(|op| !had.contains(*op)) {
                 return Err(format!(
                     "{} {} runs what its callers pass through `of {clause}`, which {} did not",
                     new.name, new.version, earlier.version
@@ -366,7 +370,7 @@ pub fn check_archive(
     }
     if let Some(computed) = computed {
         for (capability, ops) in computed {
-            // #2952, F6: a statement that states no `uses of` clause was logged before they were
+            // #2952: a statement with no `of` key was logged before `uses of` clauses were
             // stated; its capabilities are still compared, and its clauses are the code's.
             if capability == "of" && !statement.authority.contains_key(capability) {
                 continue;

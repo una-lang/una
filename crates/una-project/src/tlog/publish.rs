@@ -123,11 +123,12 @@ pub fn statement(manifest: &ita::Manifest, release: &Release<'_>) -> Result<Stri
     for (need, version) in needs {
         text.push_str(&format!("needs {source} {need} {version}\n"));
     }
-    if release.authority.is_empty() {
-        text.push_str("authority none\n");
-    } else {
-        let caps: Vec<String> = release
-            .authority
+    // The `of` key is always written, `of[]` when no public function takes a `uses of` clause,
+    // so a statement of this format is never read as one that predates the clauses (#2952).
+    let mut authority = release.authority.clone();
+    authority.entry("of".to_owned()).or_default();
+    {
+        let caps: Vec<String> = authority
             .iter()
             .map(|(cap, ops)| {
                 format!(

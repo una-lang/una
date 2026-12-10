@@ -948,30 +948,28 @@ fn unbundle_refuses_a_link_to_a_large_file() {
 const LEDGER_OF: &[u8] =
     b"module ledger\n\npub each(action: fn(Int) -> Unit) -> Unit\n  uses of action\n=\n  action(1)\n  action(2)\n";
 
-/// F6: a statement that states no `uses of` clause predates them, and is fetched as it was:
-/// its capabilities are compared, its clauses are the code's. A statement that states clauses
-/// must state the code's: one that leaves out a clause of its code is refused (rule 37).
+/// A statement this version writes always has the `of` key, so one whose code has a clause
+/// it does not state, `of[]` or another clause, is refused at fetch (rule 37). A statement
+/// with no `of` key predates the clauses and is fetched as it was (`tests/registry.rs`).
 #[test]
-fn a_statement_that_predates_of_clauses_is_fetched_and_a_wrong_one_is_refused() {
-    let (registry, _, _) =
-        published_registry_with("of-legacy", LEDGER_OF, &std::collections::BTreeMap::new());
-    let (dir, _, itaoca) = project("of-legacy", &registry);
-    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
-    assert_eq!(status, 0, "{out}{err}");
-    let (status, out, err) = una_in(&["una", "ita", "fetch", path(&dir)], &itaoca);
-    assert_eq!(status, 0, "{out}{err}");
+fn a_statement_that_leaves_out_a_clause_of_its_code_is_refused() {
     let wrong = std::collections::BTreeMap::from([(
         "of".to_owned(),
         std::collections::BTreeSet::from(["ledger.walk.step".to_owned()]),
     )]);
-    let (registry, _, _) = published_registry_with("of-wrong", LEDGER_OF, &wrong);
-    let (dir, _, itaoca) = project("of-wrong", &registry);
-    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
-    assert_eq!(status, 0, "{out}{err}");
-    let (status, out, err) = una_in(&["una", "--json", "ita", "fetch", path(&dir)], &itaoca);
-    assert_eq!(status, 1, "{out}{err}");
-    assert_eq!(codes_of(&out), ["U7010"], "{out}");
-    assert!(out.contains("of[ledger.each.action]"), "{out}");
+    for (name, authority) in [
+        ("of-empty", std::collections::BTreeMap::new()),
+        ("of-wrong", wrong),
+    ] {
+        let (registry, _, _) = published_registry_with(name, LEDGER_OF, &authority);
+        let (dir, _, itaoca) = project(name, &registry);
+        let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+        assert_eq!(status, 0, "{name}: {out}{err}");
+        let (status, out, err) = una_in(&["una", "--json", "ita", "fetch", path(&dir)], &itaoca);
+        assert_eq!(status, 1, "{name}: {out}{err}");
+        assert_eq!(codes_of(&out), ["U7010"], "{name}: {out}");
+        assert!(out.contains("of[ledger.each.action]"), "{name}: {out}");
+    }
 }
 
 /// A statement that states it is fetched, and the review lists the clause in the spec's form.

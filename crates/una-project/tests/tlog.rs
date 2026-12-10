@@ -712,9 +712,8 @@ fn root_metadata_is_pinned_and_walked_by_thresholds() {
 }
 
 /// #2952: a release that starts running its callers' callbacks through a new `uses of` clause
-/// needs authority its earlier release did not, as a new capability would (rule 26). An earlier
-/// statement with no `of` key may predate the clauses (F6), so a client does not compare them;
-/// the registry compares them with the earlier archive's code.
+/// needs authority its earlier release did not, as a new capability would (rule 26), the first
+/// clause of an identity included.
 #[test]
 fn a_new_of_clause_is_wider_authority() {
     use una_project::tlog::release::{parse_statement, within};
@@ -733,7 +732,21 @@ fn a_new_of_clause_is_wider_authority() {
         within(&two, &one).unwrap_err(),
         "acme/ledger 0.3.1 runs what its callers pass through `of ledger.book.each.action`, which 0.3.1 did not"
     );
-    // The accepted twin: an earlier statement that predates the clauses.
+    // The first clause of an identity is growth too: `of[]` states that there is none, so a
+    // minor release that adds one is refused, where `of[x]` on both sides is not.
+    let empty = with("");
+    assert_eq!(empty.authority.get("of"), Some(&Default::default()));
+    assert!(
+        within(&one, &empty)
+            .unwrap_err()
+            .contains("`of ledger.book.walk.step`")
+    );
+    assert!(within(&one, &one).is_ok());
+    assert!(within(&empty, &one).is_ok());
+    // A statement with no `of` key predates the clauses: it parses with no key, which a caller
+    // fills from its archive before it compares (`spec/30 §14` rule 9, §16 rule 3).
     let legacy = parse_statement(STATEMENT).unwrap();
-    assert!(within(&two, &legacy).is_ok());
+    assert!(!legacy.authority.contains_key("of"));
+    // Only `of` may be empty.
+    assert!(parse_statement(&STATEMENT.replacen("Http[get]", "Http[]", 1)).is_err());
 }

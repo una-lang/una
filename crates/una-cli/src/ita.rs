@@ -1377,10 +1377,19 @@ fn resolve_and_lock(
             {
                 match registry.release(&identity.name, &old_version) {
                     Ok(old_release) => {
-                        if let Err(why) = una_project::tlog::release::within(
-                            &release.statement,
-                            &old_release.statement,
-                        ) {
+                        // A statement with no `of` key predates the clauses: they are the ones
+                        // its archive computes, or rule 26 is not checked and nothing is locked.
+                        let earlier =
+                            match with_archive_clauses(&mut registry, &old_release.statement) {
+                                Ok(earlier) => earlier,
+                                Err((code, message)) => {
+                                    found.push(problem(code, message));
+                                    continue;
+                                }
+                            };
+                        if let Err(why) =
+                            una_project::tlog::release::within(&release.statement, &earlier)
+                        {
                             found.push(problem(
                                 Code::U7010,
                                 format!("{why}: the registry logged a release that breaks rule 26"),
@@ -1980,8 +1989,7 @@ fn ceiling_consent(
     problems
 }
 
-/// What loading checks of each mounted path package against the lock (#2952, F2 and F3 of the
-/// design review): its content is the content the lock records by digest, so code changed
+/// What loading checks of each mounted path package against the lock (#2952): its content is the content the lock records by digest, so code changed
 /// since the lock was written needs `una ita lock`, and its consent with it; and, in a lock of
 /// format 2, its use as computed now is the `uses` line the lock records, so a line edited by
 /// hand, or computed otherwise by an earlier release, is refused. U7009 at the need. A lock
@@ -2007,12 +2015,12 @@ pub(crate) fn load_problems(
         .as_ref()
         .is_some_and(|f| f.value == ita::LOCK_FORMAT_USES);
     let mut problems = Vec::new();
-    // F5: a stored or vendored release's code is within its statement's `authority` at every
+    // A stored or vendored release's code is within its statement's `authority` at every
     // load, as `una ita fetch` checks it, so a release fetched before a rule changed, or copied
     // into `vendor/ita`, is held to it too. A statement that states no `uses of` clause predates
-    // them (#2952, F6): its clauses are not compared, and the review shows them from the code.
+    // them (#2952): its clauses are not compared, and the review shows them from the code.
     for dependency in &package.dependencies {
-        let Some(stated) = dependency.registry.as_ref().and_then(|o| o.stated.as_ref()) else {
+        let Some(origin) = dependency.registry.as_ref() else {
             continue;
         };
         let (Some(mount), Some(need)) = (
@@ -2022,6 +2030,18 @@ pub(crate) fn load_problems(
                 .find(|mount| mount.src == format!("{}/src/", dependency.dir)),
             read.needs.get(dependency.need),
         ) else {
+            continue;
+        };
+        // A statement that does not read is never a skip: its authority bounds the code.
+        let Some(stated) = origin.stated.as_ref() else {
+            problems.push(ProjectError {
+                code: Code::U7010,
+                range: need.range.clone(),
+                message: format!(
+                    "the release statement of `{}` in its provenance does not read, so what its code needs cannot be checked against it",
+                    need.name.value
+                ),
+            });
             continue;
         };
         let used = crate::report::authority_under(analysis, &format!("{}.", mount.local));
@@ -2060,10 +2080,25 @@ pub(crate) fn load_problems(
             continue;
         };
         let name = need.name.value.to_string();
-        if let (Some(recorded), Ok(now)) = (
-            locked.digest.as_ref(),
-            crate::package::dependency_digest(dependency),
-        ) && recorded.value != now
+        // A package that did not load has its own diagnostic; one that did is always compared.
+        if dependency.manifest.is_none() || dependency.files.is_empty() {
+            continue;
+        }
+        let now = match crate::package::dependency_digest(dependency) {
+            Ok(now) => now,
+            Err(why) => {
+                problems.push(ProjectError {
+                    code: Code::U7009,
+                    range: need.range.clone(),
+                    message: format!(
+                        "the content of `{name}` cannot be read to compare with ita.lock: {why}"
+                    ),
+                });
+                continue;
+            }
+        };
+        if let Some(recorded) = locked.digest.as_ref()
+            && recorded.value != now
         {
             problems.push(ProjectError {
                 code: Code::U7009,
@@ -2159,7 +2194,7 @@ pub(crate) fn use_atoms(text: &str) -> BTreeSet<String> {
     atoms
 }
 
-/// Consent to use (#2952, F1 and F4 of the design review): for each path package the lock it
+/// Consent to use (#2952): for each path package the lock it
 /// replaces records, by name and origin, a use wider than its recorded `uses` line needs
 /// `--accept-use <package>` (U7009 at its need). A package the lock records with no `uses`
 /// line, in a lock of format 1, is the baseline state: when its content digest is the one
@@ -3752,6 +3787,50 @@ fn fetch_one(
         Err(una_project::vendor::Problem::Unavailable(message)) => Err((Code::U7013, message)),
         Err(una_project::vendor::Problem::Absent(message)) => Err(local(message)),
     }
+}
+
+/// `earlier`, with the `uses of` clauses the code of its archive computes when its statement
+/// has no `of` key, as one logged before the clauses were stated has none (#2952): the set,
+/// empty included, so a first clause of the release that replaces it in the same major is
+/// growth under rule 26. An archive that is not served, does not read, or whose code cannot be
+/// counted is a refusal, never a skip. O(B) for B bytes of the archive, and one check at tier 0.
+fn with_archive_clauses(
+    registry: &mut una_project::client::Registry<'_>,
+    earlier: &una_project::tlog::release::Statement,
+) -> Result<una_project::tlog::release::Statement, (Code, String)> {
+    let mut out = earlier.clone();
+    if out.authority.contains_key(crate::report::OF_CLAUSE) {
+        return Ok(out);
+    }
+    let refused = |why: String| {
+        (
+            Code::U7010,
+            format!(
+                "{} {} states no `uses of` clause and its archive {why}, so rule 26 cannot be checked against it",
+                earlier.name, earlier.version
+            ),
+        )
+    };
+    let bytes = registry
+        .archive(&earlier.digest)
+        .map_err(|message| (crate::registry::code_of(registry), message))?;
+    let tree = una_project::tree::VerifiedTree::from_archive(&bytes)
+        .map_err(|why| refused(format!("does not read: {why}")))?;
+    if tree.digest() != earlier.digest {
+        return Err(refused(format!(
+            "has the digest {}, not the statement's",
+            tree.digest()
+        )));
+    }
+    let used = archive_authority(&tree).map_err(|why| refused(format!("is not counted: {why}")))?;
+    let clauses = used
+        .into_iter()
+        .filter(|(capability, _)| capability == crate::report::OF_CLAUSE)
+        .map(|(_, clause)| clause)
+        .collect();
+    out.authority
+        .insert(crate::report::OF_CLAUSE.to_owned(), clauses);
+    Ok(out)
 }
 
 /// What the code of a verified archive uses, checked at tier 0 from the archive's own bytes

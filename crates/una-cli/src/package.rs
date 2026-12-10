@@ -115,7 +115,7 @@ pub struct RegistryOrigin {
     /// Its index among the lock's packages.
     pub lock: usize,
     /// The `authority` its stored release statement gives, read from the provenance verified
-    /// when it was loaded; `None` when the statement could not be read (#2952, F5).
+    /// when it was loaded; `None` when the statement could not be read (#2952).
     pub stated: Option<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
 }
 
@@ -331,7 +331,7 @@ fn mount_registry(
 }
 
 /// The `authority` of the release statement held in the provenance document `bytes`, which
-/// loading verified (#2952, F5). O(n) for n bytes.
+/// loading verified (#2952). O(n) for n bytes.
 fn stated_authority(
     bytes: &[u8],
 ) -> Option<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>> {

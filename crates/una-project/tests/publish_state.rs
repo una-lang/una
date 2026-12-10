@@ -66,7 +66,10 @@ fn the_statement_written_reads_back() {
         },
     )
     .unwrap();
+    // #2952: the `of` key is always written, empty here.
+    assert!(text.contains("\nauthority Http[get], of[]\n"), "{text}");
     let read = parse_statement(&text).unwrap();
+    assert_eq!(read.authority.get("of"), Some(&BTreeSet::new()));
     assert_eq!(read.name, "acme/ledger");
     assert_eq!(read.needs[0].1, "json");
     assert_eq!(read.needs[0].2.to_string(), "2.1.0");
