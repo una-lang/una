@@ -1,4 +1,4 @@
-"""Writes formal/UnaFormal/F1/EditionImportTests.lean (N12) from `una --json core --with-rejected`.
+"""Writes formal/UnaFormal/F1/EditionImportTests.lean (#2914) from `una --json core --with-rejected`.
 
 The package is `formal/gen/edition_import_tests/`, an edition-0.5 package with the module `m`, one
 function for each construct of the edition ledger of editions 0.4 and 0.5
@@ -30,7 +30,7 @@ def main(src, out):
     assert '"#' not in text
     with open(out, "w", encoding="utf-8") as f:
         f.write(f'''/-
-Tests of the re-check's verdicts on the constructs of editions 0.4 and 0.5 (N12), checked when the
+Tests of the re-check's verdicts on the constructs of editions 0.4 and 0.5 (#2914), checked when the
 library builds. The document is written by `formal/gen/edition_import_tests.py` from `una`'s own
 export of `formal/gen/edition_import_tests/`. Each verdict is one row of the formal coverage
 statement of `docs/security/tcb.md` §7: a construct the model reads is accepted, as `una check`
