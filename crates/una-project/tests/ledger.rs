@@ -206,18 +206,7 @@ const PENDING_GUIDE_PAGES: &[(Construct, &str)] = &[
     (Construct::HttpServer, "#2917"),
     // `docs/guide/language/types/collections.md` is on `dev/guide-collections-0-5` (#2930; N13c,
     // #2918).
-    (Construct::Collections, "#2930, #2918"),
-    (Construct::MapUpdate, "#2930, #2918"),
-    (Construct::Dense, "#2930, #2918"),
-    (Construct::ArgumentLabels, "#2930, #2918"),
     // `docs/guide/language/types/numbers.md` is on `dev/guide-numeric-0-5` (#2931; N13c, #2918).
-    (Construct::Decimal, "#2931, #2918"),
-    (Construct::Sum, "#2931, #2918"),
-    (Construct::Dot, "#2931, #2918"),
-    (Construct::MatrixKernels, "#2931, #2918"),
-    (Construct::SimdName, "#2931, #2918"),
-    (Construct::F32, "#2931, #2918"),
-    (Construct::Complex, "#2931, #2918"),
 ];
 
 /// The pending list when the check landed (2026-12-10, #2916). `PENDING_GUIDE_PAGES` stays a
