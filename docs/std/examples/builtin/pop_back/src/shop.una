@@ -5,6 +5,6 @@ import std.collections (Queue, to_queue)
 pub main() -> Unit
   uses @console: Console[print]
 =
-  var line: Queue[Text] = to_queue(["Ana", "Bo", "Cy"])
+  var line: Queue[Text] = to_queue(["c1", "c2", "c3"])
   const left = edit line.pop_back()
   @console.print("{left} left the line; {line.items()} wait")

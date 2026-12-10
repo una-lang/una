@@ -5,5 +5,5 @@ import std.collections (Queue, to_queue)
 pub main() -> Unit
   uses @console: Console[print]
 =
-  const line: Queue[Text] = to_queue(["Ana", "Bo", "Cy"])
+  const line: Queue[Text] = to_queue(["c1", "c2", "c3"])
   @console.print("last in line: {line.peek_back()}")

@@ -15,8 +15,8 @@ pub main() -> Unit
 =
   let pin = @env.get("PIN")
     if none use ""
-  let mine = Login(user: "ada", pin: pin)
-  let guess = Login(user: "ada", pin: "1234")
+  let mine = Login(user: "user-1", pin: pin)
+  let guess = Login(user: "user-1", pin: "1234")
   let direct = mine == guess
   let generic = same(mine, b: guess)
   let listed = [mine].contains(item: guess)

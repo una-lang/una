@@ -3,7 +3,7 @@
 -- grant: console
 -- expect: run-output "areas: 12 12 0"
 -- expect: run-output "bands: low mid high high"
--- expect: run-output "greetings: hi Ana, hello"
+-- expect: run-output "greetings: hi admin, hello"
 module conformance.runtime.when_arms
 
 pub kind Shape = Circle(radius: Int) | Rect(width: Int, height: Int) | Dot
@@ -25,7 +25,7 @@ pub band(n: Int) -> Text
 pub greet(name: Text) -> Text
 =
   when name
-    is "Ana" -> "hi Ana"
+    is "admin" -> "hi admin"
     else -> "hello"
 
 pub main() -> Unit
@@ -40,6 +40,6 @@ pub main() -> Unit
   let c = band(500)
   let d = band(-1)
   @console.print("bands: {a} {b} {c} {d}")
-  let ana = greet("Ana")
-  let other = greet("Bo")
-  @console.print("greetings: {ana}, {other}")
+  let admin = greet("admin")
+  let other = greet("guest")
+  @console.print("greetings: {admin}, {other}")

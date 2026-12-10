@@ -1542,7 +1542,7 @@ fn the_review_traces_run_left_to_right_and_redact_every_labeled_position() {
         traces,
         [json!([{
             "tag": "\"t\"",
-            "card": "Card(owner: \"Ana\", number: <redacted:secret>)",
+            "card": "Card(owner: \"acct-1\", number: <redacted:secret>)",
             "extra": "<redacted:secret>",
             "maybe": "<redacted:secret>",
             "raw": "<redacted:secret>"

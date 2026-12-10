@@ -141,7 +141,7 @@ There is no ambient authority. A host capability that is not granted is not ther
 
 ## Extend it
 
-1. **Greet by name.** Move the text into a pure function, `pub greeting(name: Text) -> Text = "Hello, {name}"`, call it from `main`, and add a `test` block below it: `do greeting("Ada")` and `expect result == "Hello, Ada"`. `una test .` now reports `1 test: 1 passed, 0 failed`. A pure function needs no `uses`, and its tests need no fakes.
+1. **Greet by name.** Move the text into a pure function, `pub greeting(name: Text) -> Text = "Hello, {name}"`, call it from `main`, and add a `test` block below it: `do greeting("world")` and `expect result == "Hello, world"`. `una test .` now reports `1 test: 1 passed, 0 failed`. A pure function needs no `uses`, and its tests need no fakes.
 2. **Print the time.** Declare `uses @clock: Clock[now]` on `main`, print the value of `@clock.now()` (milliseconds since the Unix epoch), and grant `clock` in `ita.una`. Then remove the grant again and read the U3012 above.
 3. **Read the report.** Run `una report .` and find the `authority` part and the host capabilities in the trusted base. Each new `uses` that you add shows up there.
 

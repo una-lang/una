@@ -1,1 +1,1 @@
-Some("Cy") left the line; ["Ana", "Bo"] wait
+Some("c3") left the line; ["c1", "c2"] wait

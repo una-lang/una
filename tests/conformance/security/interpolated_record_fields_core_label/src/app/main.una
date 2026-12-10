@@ -13,7 +13,7 @@ pub main() -> Unit
   fails KeyError
 =
   const s: secret[PII] Text = "0612345678"
-  const c = Card(holder: "Ana", number: s)
+  const c = Card(holder: "holder-1", number: s)
   const h = @keys.hmac(key_name: "pepper", data: "{c}")
     if error pass
   @console.print("tagged")

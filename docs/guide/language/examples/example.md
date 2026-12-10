@@ -103,7 +103,7 @@ pub greet(name: Text) -> Unit
   @console.print("hi {name}")
 
 example "greets"
-  do greet("ann")
+  do greet("world")
   expect result == unit
 ```
 

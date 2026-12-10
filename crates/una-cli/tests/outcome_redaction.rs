@@ -468,7 +468,7 @@ fn s45_a_gives_labeled_answer_is_redacted_and_a_public_one_stays_in_clear() {
         ],
         "{trace}"
     );
-    assert_eq!(trace[3]["outcome"]["value"], "\"ana\"", "{trace}");
+    assert_eq!(trace[3]["outcome"]["value"], "\"owner-1\"", "{trace}");
 }
 
 /// Writes at a `public` program counter of `public` paths only: the file-state label is
