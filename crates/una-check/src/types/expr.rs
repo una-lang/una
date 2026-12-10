@@ -2363,14 +2363,6 @@ impl<'a> Checker<'_, 'a, '_> {
                 _ => {}
             }
         }
-        let label = self.deep(&ty);
-        let both = label.join(&read);
-        if both == label {
-            // The predicate reads nothing the operand's labels do not already cover.
-            self.fail_under_pc(span, "`checked`", Some((&label, value.span)));
-        } else {
-            self.fail_under_pc(span, "`checked`", Some((&both, predicate.span)));
-        }
         let ctx = Ctx {
             it: Some(ty.clone()),
             rl: Rl::Clause,
@@ -2380,9 +2372,21 @@ impl<'a> Checker<'_, 'a, '_> {
             opaque_calls: true,
             ..self.ctx.clone()
         };
-        self.within(ctx, |checker| {
-            checker.condition(predicate, "the predicate of `checked`");
+        // No flow is checked inside the predicate, but its type still carries the labels of what
+        // it computes from: a predicate called in method syntax, `it.under_limit()`, which
+        // `reads` does not name, is counted by the label of its result here (#2846).
+        let computed = self.within(ctx, |checker| {
+            checker.condition_label(predicate, "the predicate of `checked`")
         });
+        let read = read.join(&computed);
+        let label = self.deep(&ty);
+        let both = label.join(&read);
+        if both == label {
+            // The predicate reads nothing the operand's labels do not already cover.
+            self.fail_under_pc(span, "`checked`", Some((&label, value.span)));
+        } else {
+            self.fail_under_pc(span, "`checked`", Some((&both, predicate.span)));
+        }
         self.raise(failure);
         ty
     }
