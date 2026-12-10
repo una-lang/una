@@ -3799,7 +3799,8 @@ fn lambda_seed(findings: &Findings) -> TimingSeed {
             Target::Lambda => {}
         }
     }
-    seed.callees.extend(findings.function_values.iter().copied());
+    seed.callees
+        .extend(findings.function_values.iter().copied());
     seed
 }
 
