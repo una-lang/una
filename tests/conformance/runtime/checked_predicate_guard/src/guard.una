@@ -1,0 +1,33 @@
+-- test: an opaque predicate whose parameter is refined runs inside `checked` only where its argument has the refinement, as the `refinement` obligation at the argument requires, so a zero and a negative value fail the check before the predicate divides, and both engines give the same results (spec/12 §3, spec/03 §4, spec/06 §7, #2863)
+-- spec: spec/12 §3
+-- grant: console
+-- expect: run-output "zero: 0, negative: 0, small: 1, large: 0"
+module guard
+
+pub kind Pos = Int where it > 0
+
+pub kind Rejected = | Refused
+
+--- Whether `n` takes more than 1 of 100: the division assumes `n > 0`.
+predicate opaque big_share(n: Pos) -> Bool = 100 / n > 1
+
+pub share(x: Int) -> Int
+  fails Rejected
+=
+  checked(x, it > 0 and big_share(it)) else fail Refused
+
+--- 1 for a value, 0 for a failure.
+pub counted(r: Result[Int, Rejected]) -> Int
+=
+  when r
+    is Ok(v) -> 1
+    is Err(e) -> 0
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const zero = attempt share(0)
+  const negative = attempt share(-5)
+  const small = attempt share(10)
+  const large = attempt share(60)
+  @console.print("zero: {counted(zero)}, negative: {counted(negative)}, small: {counted(small)}, large: {counted(large)}")

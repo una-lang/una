@@ -1,0 +1,11 @@
+ita checked_predicate_guard
+  version 0.1.0
+  edition 0.5
+
+escapes
+  checked per module 1
+
+run
+  entry guard
+  grants
+    console

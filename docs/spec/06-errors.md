@@ -80,6 +80,7 @@ The operand of `attempt` MUST be one call (U2001 otherwise). `attempt` counts as
 - Otherwise the function fails with `V`.
 - `p` MUST be in RL or a call to an opaque predicate, so it is executable (U2014).
 - `checked` is the only place in code where an opaque predicate is called: a call outside the predicate of `checked` and outside opaque bodies is U2016 (`spec/03 §4`, ADR 0042).
+- `p` runs, so it carries the obligations of code at the point of `checked`, with `it` equal to `v` and the context of the call kept (`spec/12 §3`): each argument passed to a refined parameter of a predicate is a `refinement` obligation, since the predicate's body is verified under that refinement. `and`, `or` and `implies` short-circuit, so a guard on their left holds where their right runs: `checked(x, it > 0 and share(it))` passes a positive value to `share(n: Pos)`. `p` computes exactly (`spec/18 §2` rule 4), so it carries no `overflow` obligation. Its value gives no fact but the refinement of the result. (Clarified on 2026-12-09, #2863.)
 
 `checked` is an escape hatch: it replaces a static proof with a runtime test. A module uses `checked` at most `[escape_budget] checked_per_module` times (0 by default, and for a single file); the first use beyond the budget is U7003, with the later uses as related spans (ADR 0028). Every use is listed in the build report.
 

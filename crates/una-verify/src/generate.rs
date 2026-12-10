@@ -1481,6 +1481,10 @@ struct Walker<'p, 'i> {
     /// position inside a constant's value is the check's, generated there once.
     constant_values: std::rc::Rc<[Span]>,
     in_constant: bool,
+    /// Whether the code walked is the predicate of a `checked`, which runs and computes
+    /// exactly (`spec/18 §2` rule 4): its operations carry the obligations of code but no
+    /// `overflow` obligation, as no result of it is tested against a type's range.
+    exact: bool,
     sources: &'i SourceDb,
     module: &'p str,
     /// How the text of goals and hypotheses is normalized, by the package's edition.
@@ -1570,6 +1574,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             index,
             constant_values: std::rc::Rc::from(Vec::new()),
             in_constant: false,
+            exact: false,
             sources,
             module,
             layout,
@@ -3447,6 +3452,8 @@ impl<'p, 'i> Walker<'p, 'i> {
             }
             Rhs::Checked {
                 value,
+                it,
+                predicate,
                 formula,
                 ctor,
                 args,
@@ -3455,6 +3462,22 @@ impl<'p, 'i> Walker<'p, 'i> {
             } => {
                 self.declared_fields(ctor, args, arg_spans, ctx);
                 let checked = self.atom(value, ctx);
+                // The predicate runs (`spec/03 §4`, `spec/06 §6`): it is walked as code, with
+                // `it` the checked value, so each argument it passes to a predicate's refined
+                // parameter is a `refinement` obligation (`spec/12 §3`), whose fact the
+                // predicate's body assumes (#2863). It computes exactly (`spec/18 §2` rule 4),
+                // so no `overflow` obligation. Its value gives no fact here: `formula` gives it
+                // below.
+                let mut predicate_ctx = ctx.clone();
+                self.bind(&mut predicate_ctx, it, &checked.ty);
+                let bound = own(&predicate_ctx, it);
+                if bound.f.sort() == checked.f.sort() {
+                    predicate_ctx.define(F::eq(bound.f, checked.f.clone()));
+                }
+                let exact = std::mem::replace(&mut self.exact, true);
+                let mut predicate_leaves = Vec::new();
+                self.walk(predicate, &predicate_ctx, &mut predicate_leaves);
+                self.exact = exact;
                 let env = Env {
                     vars: &|name| Some(own(ctx, name)),
                     it: Some(checked.clone()),
@@ -5993,7 +6016,7 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// construction, since the operands have no bounds at that use, so no query is sent. Its
     /// one repair is the call inside a lambda, where the operand's bounds apply.
     fn prelude_value_site(&mut self, path: &Path, span: Span, ctx: &Ctx) {
-        if self.index.profile != Profile::Systems || !is_prelude(&path.module) {
+        if self.exact || self.index.profile != Profile::Systems || !is_prelude(&path.module) {
             return;
         }
         let name = path.name.as_str();
@@ -6037,6 +6060,10 @@ impl<'p, 'i> Walker<'p, 'i> {
         span: Span,
         ctx: &Ctx,
     ) {
+        // The predicate of `checked` computes exactly and tests no range (`spec/18 §2` rule 4).
+        if self.exact {
+            return;
+        }
         let goal = within(exact, least, greatest);
         let text = format!("{} in {least}..{greatest}", self.text(span));
         let mut assertions: Vec<F> = ctx.hyps.iter().map(|h| h.f.clone()).collect();

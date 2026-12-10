@@ -1,0 +1,51 @@
+-- test: the predicate of `checked` runs, so an argument it passes to a refined parameter of a predicate, which the predicate's body assumes, is a `refinement` obligation, directly or through another opaque predicate, refused without a guard and proven with one, through `and` or the checked value's type; the predicate computes exactly, so a fixed-width product past its type carries no `overflow` obligation (spec/12 §3, spec/06 §6, spec/03 §4, spec/18 §2 rule 4, #2863)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/arguments.una:21:24
+-- expect: error U5001 at src/arguments.una:36:24
+-- expect: error U5001 at src/arguments.una:46:21
+module arguments
+
+pub kind Pos = Int where it > 0
+
+pub kind Rejected = | Refused
+
+--- Whether `n` takes more than 1 of 100: the division assumes `n > 0`.
+predicate opaque big_share(n: Pos) -> Bool = 100 / n > 1
+
+--- `big_share` through another opaque predicate, whose parameter is refined as its callee's.
+predicate opaque relays(n: Pos) -> Bool = big_share(n)
+
+pub direct(x: Int) -> Int
+  fails Rejected
+=
+  checked(x, big_share(it)) else fail Refused
+
+pub guarded(x: Int) -> Int
+  fails Rejected
+=
+  checked(x, it > 0 and big_share(it)) else fail Refused
+
+pub typed(x: Pos) -> Pos
+  fails Rejected
+=
+  checked(x, big_share(it)) else fail Refused
+
+pub shifted(x: Int) -> Int
+  fails Rejected
+=
+  checked(x, big_share(it + 1)) else fail Refused
+
+pub shifted_natural(x: Nat) -> Nat
+  fails Rejected
+=
+  checked(x, big_share(it + 1)) else fail Refused
+
+pub relayed(x: Int) -> Int
+  fails Rejected
+=
+  checked(x, relays(it)) else fail Refused
+
+pub product(x: U32) -> U32
+  fails Rejected
+=
+  checked(x, it * 4294967295 > 4294967295) else fail Refused
