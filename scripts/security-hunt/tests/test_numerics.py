@@ -194,13 +194,13 @@ class SliceJudges(unittest.TestCase):
         self.assertEqual(errors, [])
 
     def test_known_accepted_is_not_a_finding(self):
-        row = self._row(verdict="accepted", note="known open finding #2867")
+        row = self._row(verdict="accepted", note="known open finding #2892")
         findings, errors, known = slice_.judge_reject([row])
         self.assertEqual((findings, errors), ([], []))
         self.assertEqual(len(known), 1)
 
     def test_known_rejected_is_an_error(self):
-        row = self._row(note="known open finding #2867")
+        row = self._row(note="known open finding #2892")
         findings, errors, known = slice_.judge_reject([row])
         self.assertEqual(len(errors), 1)
         self.assertIn("remove the pin", errors[0])

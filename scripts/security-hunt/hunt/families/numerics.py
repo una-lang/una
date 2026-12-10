@@ -248,8 +248,9 @@ KEYWORD_LABELS = ("with", "and", "from", "of")
 
 # Rows a known, open finding makes accepted: (receiver, measured) to the card. The slice records
 # such a program as known, not as a finding, and a rejection of it as an error, so the pin goes
-# when the fix lands.
-KNOWN = {("Fixed", True, "arg"): 2867, ("FixedU", True, "arg"): 2867}
+# when the fix lands. Empty: the secret argument of a method on a measured fixed-width integer
+# (#2867) is fixed on main (e408ed85c), so those rows are must-reject like every other row.
+KNOWN = {}
 
 
 def _types(recv, measured):

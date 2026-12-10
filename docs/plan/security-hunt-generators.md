@@ -229,7 +229,7 @@ The run takes, per edition, the first two seeds of each form of L1, L2, L3 and L
 - M2. The two-run oracle: a varied `secret` `Int` literal goes through one method of 14 forms (decimal, float, measured float, `F32`, complex, fixed-width, array, matrix, tensor, a secret index) into an operation that accepts `secret`, while `main` prints a public line. The first program of each form is in the native sample.
 - M3. Module constants (ADR 0126 rule 6): a `secret` constant read by a `checked` predicate (an `Int`, a `Decimal[2]` and a method call), by a branch of `first of`, and passed to a policy's `via` above its `from`. The twin's constant is public.
 
-Known open findings are pinned by card, not reported again: a secret argument of a method on a measured fixed-width integer (#2867), and a `checked` predicate reading a secret constant (#2892, re-filed from #2846). A pinned program the checker rejects is an error of the slice, so the pin goes when the fix lands.
+Known open findings are pinned by card, not reported again: a `checked` predicate reading a secret constant (#2892, re-filed from #2846). A secret argument of a method on a measured fixed-width integer (#2867) is fixed, so its rows are must-reject with no pin. A pinned program the checker rejects is an error of the slice, so the pin goes when the fix lands.
 
 ### R. Refactors that keep every label (must-keep)
 
