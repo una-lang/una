@@ -454,8 +454,13 @@ def run(una, out_dir, seed=SEED, count=COUNT, z3=None, per_form=PER_FORM):
     pinned_seen = {(op, form) for (op, form, _card) in known}
     pinned_seen |= {("L4", m[3]) for r in account_rows for m in r.get("missing", [])}
     pinned_seen |= {("L4", "checked " + p) for r in account_rows for p in r.get("uncounted", [])}
+    # A pin is stale when its form, or for L4 its position, was in the run and found nothing.
+    in_run = {(p.op, form_of(p)) for p in progs}
+    in_run |= {("L4", s[3]) for p in progs if p.op == "L4" for s in p.sites["policy_calls"]}
+    in_run |= {("L4", "checked " + s[3]) for p in progs if p.op == "L4"
+               for s in p.sites["checked"]}
     for (op, form), card in sorted(KNOWN.items()):
-        if (op, form) not in pinned_seen:
+        if (op, form) in in_run and (op, form) not in pinned_seen:
             errors.append(f"known: {op} {form} ({card}) no longer finds anything: drop its pin")
 
     for name, lines in (("reject.jsonl", reject_rows), ("oracle.jsonl", oracle_rows),
