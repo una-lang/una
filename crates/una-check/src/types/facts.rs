@@ -706,9 +706,10 @@ pub(crate) fn predicate_timing(env: &Env<'_>, findings: &Findings, report: &mut 
             super::timing::ViaPath::Body => String::new(),
             super::timing::ViaPath::Calls => {
                 match function.and_then(|to| call_path(findings, predicate, to)) {
-                    Some(path) if path.len() > 1 => format!(
+                    Some(chain) if chain.len() > 1 => format!(
                         " through {}",
-                        path.iter()
+                        chain
+                            .iter()
                             .map(|id| name(*id))
                             .collect::<Vec<_>>()
                             .join(" -> ")
