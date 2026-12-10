@@ -1,4 +1,4 @@
--- test: a policy call or a `checked` in the `on stop` block of a `for ever`, or in the condition of a `for until`, is a site of the build report like one in a plain body (spec/07 §5 rule 5, spec/06 §6, #2852)
+-- test: a policy call or a `checked` in the `on stop` block of a `for ever`, or in the condition of a `for until`, is a site of the build report like one in a plain body (spec/07 §5 rule 5, spec/06 §6, #2906)
 -- spec: spec/07 §5
 -- expect: ok
 module app.main

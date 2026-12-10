@@ -1318,7 +1318,7 @@ impl Sites {
             }
             Expr::LetTuple { body, .. } => self.expr(body),
             // The `until` condition and the `on stop` block are evaluated code too (`spec/26
-            // §4-§5`): their policy calls and `checked` are sites like the body's (#2852).
+            // §4-§5`): their policy calls and `checked` are sites like the body's (#2906).
             Expr::Loop {
                 source,
                 body,

@@ -1,4 +1,4 @@
-//! The build report's sites inside loops (`spec/07 §5` rule 5, `spec/06 §6`, #2852): a policy
+//! The build report's sites inside loops (`spec/07 §5` rule 5, `spec/06 §6`, #2906): a policy
 //! call in the `on stop` block of a `for ever`, or in the condition of a `for until`, is listed
 //! in the Information section like one in a plain body, and a `checked` in a `for until`
 //! condition is counted in the Escapes section. Each site is listed once. No native build; the
@@ -60,7 +60,7 @@ fn policy_calls_in_on_stop_and_until_are_listed_once_each() {
     assert_eq!(
         calls,
         [
-            // `in_body`, listed before #2852 as well.
+            // `in_body`, listed before #2906 as well.
             "app.keys.reveal src/app/main.una:10:37",
             // The `on stop` block of `in_on_stop`.
             "app.keys.reveal src/app/main.una:19:13",
