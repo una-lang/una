@@ -442,7 +442,12 @@ pub(crate) fn start_rights(
         } else if let Some(cancel) = &cancel {
             cancel_reason(cancel)
         } else {
-            depth_reason(env, reach, &found, found.imprecise || site.function.is_none())
+            depth_reason(
+                env,
+                reach,
+                &found,
+                found.imprecise || site.function.is_none(),
+            )
         };
         let mut diagnostic = report.make(
             Code::U4003,
