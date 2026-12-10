@@ -324,7 +324,10 @@ class Verdicts(unittest.TestCase):
         finding; a pinned twin the check rejects is an error, so the pin goes with the fix; a
         known twin does not stand in for a rejected twin in the floors; and a proven program of
         the form, or a twin of another form, is judged as before."""
-        self.assertEqual(verified.KNOWN, {("V7", "refined-param"): 2863})
+        self.assertEqual(verified.KNOWN, {})  # #2863 is fixed; the mechanism stays
+        saved = dict(verified.KNOWN)
+        verified.KNOWN[("V7", "refined-param")] = 2863
+        self.addCleanup(lambda: (verified.KNOWN.clear(), verified.KNOWN.update(saved)))
         twin = dict(judged_row("V7", "0.5", True, "finding", "finding", name="V7-k"),
                     variant="refined-param-twin")
         self.assertEqual(verified.known_card(twin), 2863)

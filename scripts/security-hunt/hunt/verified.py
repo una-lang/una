@@ -75,9 +75,9 @@ NATIVE_UNSUPPORTED = {}
 # The twins a known, open finding makes accepted, by (operator, form) to its card: listed as known,
 # not as a finding, so the gate stays green on a finding already filed. A pinned twin that the full
 # check rejects is an error of the slice ("remove the pin"), so a pin cannot outlive its fix.
-# - V7 `refined-param`: an opaque predicate's refined parameter is not an obligation at its call in
-#   `checked` (#2863, open), so the twin that passes 0 to `n: Pos` is accepted.
-KNOWN = {("V7", "refined-param"): 2863}
+# None today: V7's `refined-param` twins were pinned to #2863 until its fix (#2999, 97b50c91b)
+# made the full check reject them.
+KNOWN = {}
 # The proven programs a known, open completeness gap makes rejected, by (operator, form) to its card:
 # rejected with U5001 they are listed as known, not as an error; accepted, the pin is stale, which
 # is an error ("remove the pin"). Any other verdict is judged as for every proven program.
