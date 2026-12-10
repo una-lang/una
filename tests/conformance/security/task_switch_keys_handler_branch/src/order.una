@@ -1,0 +1,37 @@
+-- test: the direct twin of `task_switch_keys_handler_generic`: a Keys handler calls a function under a branch on `data`, in a program that starts tasks, and that check point is U4002 (spec/27 §8 rule 5, spec/14 §3, #1684, #2865)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:12:7
+module order
+
+noop() -> Unit = unit
+
+handler counting() for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    if data == "1234"
+      noop()
+    @keys.hmac(key_name: "pepper", data: data)
+      if error pass
+
+digest(t: secret Text) -> secret Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "pepper", data: t)
+    if error pass
+
+worker(k: Int, key: secret Text) -> Unit
+  uses @console: Console[print]
+  uses @keys: Keys[hmac]
+=
+  let h = attempt digest(key) with @keys = counting()
+  @console.print("{k}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @keys: Keys[hmac]
+=
+  let key: secret Text = "1234"
+  tasks
+    for k in 0..<8
+      start worker(k, key: key)
