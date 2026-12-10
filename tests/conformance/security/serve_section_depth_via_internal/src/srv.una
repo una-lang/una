@@ -1,0 +1,12 @@
+-- test: the twin of `serve_section_depth_via_secret` whose `via` recurses on the `internal` body length only, and whose task holds nothing above `internal`: the depth of each request's task depends on `internal` data at most, which the host's answer accepts, so the section is accepted (spec/31 §7 rule 3 item 8, ADR 0123 IF6, #1674)
+-- spec: spec/31 §7
+-- expect: ok
+module srv
+
+import release (shown)
+import std.host (Reply, Request)
+
+pub handle(request: internal Request) -> internal Reply
+=
+  const t = shown(request.body.len)
+  Reply(status: 200, headers: [], body: "ok")

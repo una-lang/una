@@ -1,0 +1,21 @@
+-- test: `handle` calls a function of a standard module other than the prelude, `std.collections`'s `to_set`, whose code the checker does not see, so the depth of each request's task keeps the coarse test: it can recurse and holds a `secret` key, so U4003 at the `serve` section's `module` line, though the key decides none of its calls, as `server_start_depth_unseen_secret` is at its `start` (spec/31 §7 rule 3 item 8, ADR 0123 IF6, #1682)
+-- spec: spec/31 §7
+-- expect: error U4003 at ita.una:10:10
+module srv
+
+import std.collections (to_set)
+import std.host (Reply, Request)
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+pub handle(request: internal Request) -> internal Reply
+=
+  const d = deep(request.body.len)
+  const s = to_set([1, 2, 3])
+  const masked: secret Int = 3000000 * 2 + 1
+  Reply(status: 200, headers: [], body: "ok")

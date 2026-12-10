@@ -1,0 +1,19 @@
+-- test: `handle` recurses on the `internal` body length and also holds a `secret` key that decides none of its calls; every call the task can make is code whose decisions the checker records, so the precise test applies and the section is accepted: the depth of each request's task follows the body's length, whatever the key (spec/31 §7 rule 3 item 8, ADR 0123 IF6, #1682), as `server_start_depth_holds_secret` is at its `start`
+-- spec: spec/31 §7
+-- expect: ok
+module srv
+
+import std.host (Reply, Request)
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+pub handle(request: internal Request) -> internal Reply
+=
+  const d = deep(request.body.len)
+  const masked: secret Int = 3000000 * 2 + 1
+  Reply(status: 200, headers: [], body: "ok")
