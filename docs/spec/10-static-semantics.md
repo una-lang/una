@@ -174,7 +174,7 @@ Handler operations are checked like functions whose parameters, `requires`, `ens
 
 1. Capability names $c$ occur only as the receiver of `c.o(...)` and in `with` (U3005). They are never atoms.
 2. A lambda whose type has non-empty `uses` or `fails` occurs only directly as a call argument (U3006), and such a type is never a type argument (U3016, §5).
-3. Inside the `via` function of a policy, label premises ($\ell \sqsubseteq \ell'$, $pc$ conditions) are not checked (`spec/07 §5`).
+3. Inside the `via` function of a policy, label premises ($\ell \sqsubseteq \ell'$, $pc$ conditions) are not checked (`spec/07 §5`), except inside the lambdas written in it (`spec/07 §5` rule 9).
 
 ## 10. Metatheory targets
 
@@ -227,7 +227,7 @@ The rules of §3 to §8 act on Core IR; these rules fix what the surface syntax 
 9. **Equality on type parameters.** A generic function that compares values of a type parameter, directly or through the generic functions it calls, cannot be instantiated with a type whose values hold functions (U2001 at the instantiation). (v0.2, ADR 0066.) In edition `0.2` the bound is the written or inferred constraint `Eq`, and a type that does not satisfy a constraint is U2025 (`spec/20 §3`).
 10. **Labels, in detail.** A bare name equal to a parameter's name is labeled with it, even as the first argument. A constructor with several fields reports an unlabeled argument as U2004; extra arguments of a constructor with one field, and parentheses after a variant without fields, are U2009.
 11. **Predicates.** A cycle of calls that contains a predicate, through predicates or functions, reflect or opaque, is U2015 once per cycle; a predicate whose result type is not `Bool` is U2001.
-12. **Policies.** The `via` function takes the type of `from` and returns the type of `to`, except for labels and with the same refinements, and has no `requires` clause (U4005, `spec/07 §5` rule 4, ADR 0047). A policy call takes one argument without a label.
+12. **Policies.** The `via` function takes the type of `from` and returns the type of `to`, except for labels and with the same refinements, and has no `requires` clause (U4005, `spec/07 §5` rule 4, ADR 0047), and none of `from`, `to`, the `via` error kind and its permitted operations holds a function type (U4005, `spec/07 §5` rule 9). A policy call takes one argument without a label.
 13. **Argument counts.** Too many arguments, and a parameter that receives none, are U2001.
 14. **Interpolation.** In edition `0.1`, an interpolated expression is an `Int`, a fixed-width integer, a `Bool` or a `Text`; any other type is U2001. (v0.2, ADR 0068.) In edition `0.2`, an interpolated expression MAY have any type that satisfies `Eq` (`spec/20 §1`), except `Hashed`:
     - A type that holds a function, at any position, is U2001 at the interpolation, and the message names the position. `Hashed`, at any position, is U2001 too (`spec/14 §1`).

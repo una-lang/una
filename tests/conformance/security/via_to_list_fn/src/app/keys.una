@@ -1,0 +1,13 @@
+-- test: a policy whose `to` is a list of function values is U4005 at `to` (rule 9)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:8:6
+trusted module app.keys
+
+pub policy steps_of
+  from secret Int
+  to List[fn(Int) -> Int]
+  via stepped
+  purpose "a test"
+  owner privacy
+
+stepped(n: secret Int) -> List[fn(Int) -> Int] = [fn(x) -> x + 1]

@@ -1,0 +1,13 @@
+-- test: a policy whose `to` is an `Option` of a function type is U4005 at `to`, even when the function has a public parameter (rule 9)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:8:6
+trusted module app.keys
+
+pub policy step_of
+  from secret Int
+  to Option[fn(Int) -> Int]
+  via stepped
+  purpose "a test"
+  owner privacy
+
+stepped(n: secret Int) -> Option[fn(Int) -> Int] = Some(fn(x: Int) -> x + 1)

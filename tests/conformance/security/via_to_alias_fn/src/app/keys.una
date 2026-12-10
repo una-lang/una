@@ -1,0 +1,15 @@
+-- test: a policy whose `to` is a kind alias of a function type is U4005 at `to`: the rule reads the lowered type, so an alias does not hide the function (rule 9)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:10:6
+trusted module app.keys
+
+pub kind Step = fn(Int) -> Int
+
+pub policy step_of
+  from secret Int
+  to Step
+  via stepped
+  purpose "a test"
+  owner privacy
+
+stepped(n: secret Int) -> Step = fn(x) -> x + 1

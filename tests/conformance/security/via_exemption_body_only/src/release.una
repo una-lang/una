@@ -38,7 +38,7 @@ pub tally(s: secret[Pin] Int) -> Int
   edit m.set(key: s, value: 1)
   n + m.len
 
---- A `via` may return a pure function: its body is the policy's code, part of the TCB.
+--- Refused: a policy never releases a function value (`spec/07 §5` rule 9), and the lambda is checked.
 pub policy offset
   from secret[Pin] Int
   to public fn(Int) -> Int

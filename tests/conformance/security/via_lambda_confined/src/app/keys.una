@@ -1,0 +1,14 @@
+-- test: a `via` function may give a lambda to a prelude function inside its body: the lambda is checked for labels and decides only inside the `via`, which releases a public `Int` (twin of via_to_fn; ADR 0038 amendment of 2026-12-09, rule 9)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module app.keys
+
+--- Releases how many lines a list has, and nothing of what they say.
+pub policy line_count
+  from internal Text
+  to Int
+  via count_lines
+  purpose "report the size of a list"
+  owner purchasing
+
+count_lines(list: internal Text) -> Int = list.split(on: "\n").filter(keep: fn(line) -> line.len > 0).len

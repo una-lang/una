@@ -2229,13 +2229,14 @@ impl<'a> Checker<'_, 'a, '_> {
         // #837: what holds the lambda decides nothing inside its body.
         let conditional = self.conditional.take();
         // A lambda's body starts at a `public` program counter (ADR 0031 rule 4), with no
-        // `result`, `it` or `error` in scope.
+        // `result`, `it` or `error` in scope; written in a `via` body, it is checked for labels
+        // (D5.2, `spec/07 §5` rule 9).
         let ctx = Ctx {
             fails: fails.clone(),
             top: true,
             pc: Label::public(),
             pc_from: None,
-            ..self.ctx.without_placeholders()
+            ..self.ctx.for_lambda()
         };
         let body_ty = self.within(ctx, |checker| {
             let found = checker.expr(body, result.as_ref());
@@ -2353,6 +2354,8 @@ impl<'a> Checker<'_, 'a, '_> {
             it: Some(ty.clone()),
             rl: Rl::Clause,
             labels: false,
+            // A clause, not the `via` body: a lambda here stays unchecked (D5.2).
+            via_body: false,
             opaque_calls: true,
             ..self.ctx.clone()
         };

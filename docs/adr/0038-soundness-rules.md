@@ -4,7 +4,7 @@
 - Date: 2026-09-30
 - Deciders: Owner
 - Resolves: review findings R-001 to R-011 (Critical); escalation D-093
-- Amended by: 0045 (D1: the consistency check runs in every build, not only in debug builds); 0046 (D3.1: labels through user generic kinds follow the variance of each parameter); 0047 (D5: a `via` function requires nothing beyond `from`); 0048 (D9: hard links are out of model); 0051 (D3.4: the structural prelude functions label each position of their result with what it holds)
+- Amended by: 0045 (D1: the consistency check runs in every build, not only in debug builds); 0046 (D3.1: labels through user generic kinds follow the variance of each parameter); 0047 (D5: a `via` function requires nothing beyond `from`); 0048 (D9: hard links are out of model); 0051 (D3.4: the structural prelude functions label each position of their result with what it holds); amendment of 2026-12-09 (D5: a policy never releases a function value)
 
 ## Context
 
@@ -133,3 +133,17 @@ Sorts and predicates follow the same scheme. The two namespaces cannot collide b
 - **Treat type-parameter values as `restricted` inside generic bodies.** Sound and simpler, but every generic call would return restricted data, which is unusable.
 - **Check handler bodies with pc = accepts for everything.** Also sound, but it rejects legitimate handlers that fail or return fixed values. D4 keeps the conservative part only for effects.
 - **Allow second-class type arguments with an escape analysis.** More expressive, but ADR 0005 chose to avoid escape analysis in v0.1.
+
+## Amendment (2026-12-09): a policy never releases a function value (D5)
+
+- Status: Accepted by the Owner on 2026-12-09 (decision 75, una#2870).
+
+**Context.** A function written in a `via` body was exempt from label checks with the body, and could leave it in the value the policy releases, in its failure, or through an operation. Each later application lowered labels outside the policy: no check of the policy's premises and no line in the build report (#2870 and #2880). The 2026-10 design note that allowed a `via` to return a pure function (review v0.3.3) held only for functions whose parameters are no more labeled than their result; it is withdrawn. The formal track's model of releases (B1) already excludes this shape.
+
+**Rule D5.1 (types).** None of these may be, or hold at any depth, a function type: a policy's `from`; its `to`; the error kind of its `via` function; the parameter types of the operations that the `via` function's `uses`, declared or inferred, permit. A type holds a function type through labels, refinements, units, lists, maps, collections, `Option`, `Result`, type arguments and the fields and variant fields of kinds, recursively. A type parameter, or a kind whose fields are not known to the package, counts as holding one. The violation is U4005, at the type that holds the function in the policy, or at the `via` function's `fails` clause, or at the operation in its `uses`.
+
+**Rule D5.2 (lambdas).** The label exemption of a `via` body covers its own code only. A lambda written in a `via` body, at any depth, is checked for labels as a lambda written in any other function: its body starts at a `public` program counter, and every flow, sink and program-counter premise applies (U4001, U4002, U4003). Rule 7 of `spec/07 §5` (the timing sites a `via` reaches) still applies to it.
+
+**Consequences.** Every release is a policy call, listed in the report, with its premises checked. Programs that a `via` wrote with a function-typed `to`, or with a lambda that decides on labeled data, are refused, in every edition. The cost is one pass over the types of each policy, linear in their size with the per-kind table, and no new pass for D5.2.
+
+**Alternatives considered.** Label-monotone function types in `to` (keeps more programs, needs a new definition, leaves lambda bodies trusted); a function-typed `to` refused alone (leaves the failure and operation routes); no lambdas in `via` bodies (refuses ordinary trusted code and adds no security over D5.2).

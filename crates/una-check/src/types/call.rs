@@ -2040,7 +2040,9 @@ impl<'a> Checker<'_, 'a, '_> {
                 ..Label::public()
             });
         }
-        if !self.ctx.labels {
+        // A lambda written in a `via` body is checked for labels (D5.2), but it runs where the
+        // unchecked `via` code calls it, so its trace stays at `⊤` as that code's does.
+        if !self.ctx.labels || self.ctx.via_body {
             seed = Label::top(&self.env.categories);
         }
         let mut parts = vec![Ty::Unit.with_label(&seed), result.clone()];

@@ -1,0 +1,16 @@
+-- test: a lambda inside a lambda written in a `via` body is checked for labels too: the inner one, typed `fn(secret Int) -> Int`, that returns its parameter is U4001 (rule 9, at any depth)
+-- spec: spec/07 §5
+-- expect: error U4001 at src/app/keys.una:15:68
+trusted module app.keys
+
+pub policy band
+  from secret Int
+  to Int
+  via banded
+  purpose "a test"
+  owner privacy
+
+banded(s: secret Int) -> Int
+=
+  const make: fn(Int) -> fn(secret Int) -> Int = fn(k) -> fn(m) -> m + k
+  make(1)(s)

@@ -759,6 +759,8 @@ impl<'a> Checker<'_, 'a, '_> {
         let ctx = Ctx {
             rl: Rl::Clause,
             labels: false,
+            // A measure, not the `via` body: a lambda here stays unchecked (D5.2).
+            via_body: false,
             ..self.ctx.clone()
         };
         let measure = self.within(ctx, |checker| checker.expr(&stmt.measure, None));

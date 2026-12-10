@@ -1,0 +1,18 @@
+-- test: a policy whose `to` is a kind with only `Unit` and scalar fields holds no function type and is accepted (twin of via_to_recursive_kind_fn; rule 9)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module app.keys
+
+pub kind Receipt
+  done: Unit
+  count: Int
+  passed: Bool
+
+pub policy receipt_of
+  from secret Int
+  to Receipt
+  via receipted
+  purpose "a test"
+  owner privacy
+
+receipted(n: secret Int) -> Receipt = Receipt(done: unit, count: 1, passed: n > 0)

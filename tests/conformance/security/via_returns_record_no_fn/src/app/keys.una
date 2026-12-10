@@ -1,0 +1,20 @@
+-- test: a policy whose `to` is a record of scalars and lists holds no function type and is accepted (twin of via_to_record_with_fn; rule 9)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module app.keys
+
+--- A summary of a list: no field holds a function.
+pub kind Summary
+  count: Int
+  sizes: List[Int]
+  label: Text
+
+--- Releases how many entries a list has.
+pub policy summary_of
+  from secret List[Text]
+  to Summary
+  via summed
+  purpose "release the size of a list"
+  owner privacy
+
+summed(xs: secret List[Text]) -> Summary = Summary(count: xs.len, sizes: [xs.len], label: "list")

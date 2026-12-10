@@ -1,0 +1,21 @@
+-- test: a lambda in an `expect` line stays unchecked for labels, in a trusted module with a policy too: rule 9 turns on label checks only for the lambdas of a `via` body, not for the other places where labels are off (`spec/07 §7` rule 6)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module app.keys
+
+pub policy band
+  from secret Int
+  to Int
+  via banded
+  purpose "a test"
+  owner privacy
+
+banded(s: secret Int) -> Int = if s > 100 then 1 else 0
+
+pub apply(f: fn(Int) -> Int, x: Int) -> Int = f(x)
+
+pub secret_one(x: Int) -> secret Int = x + 1
+
+test "a small value is in the low band"
+  do band(5)
+  expect apply(f: fn(x) -> secret_one(x), x: result) == 1

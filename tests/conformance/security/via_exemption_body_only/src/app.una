@@ -1,8 +1,10 @@
--- test: a `via` body is not checked for labels, edition 0.2 constructs included (editable bindings under a labeled condition, a map keyed by the value, a loop bounded by it), and a `via` may return a pure function; a function of the trusted module that is not a `via`, even one a `via` calls, is checked as any other (spec/07 §6 rule 6, #384)
+-- test: a `via` body is not checked for labels, edition 0.2 constructs included (editable bindings under a labeled condition, a map keyed by the value, a loop bounded by it); a function of the trusted module that is not a `via`, even one a `via` calls, is checked as any other (spec/07 §6 rule 6, #384); a `via` may not return a function, U4005 at the `to` of `offset`, and the lambda it writes is checked, U4001 (spec/07 §5 rule 9, which withdraws the 2026-10 design note, #2870)
 -- spec: spec/07 §6
 -- expect: error U4001 at src/release.una:28:9
 -- expect: error U4001 at src/release.una:36:9
 -- expect: error U4001 at src/release.una:38:19
+-- expect: error U4005 at src/release.una:44:6
+-- expect: error U4001 at src/release.una:49:67
 module app
 
 import release (band, offset)

@@ -67,6 +67,8 @@ No leak was found, so there is no S-number.
 
 ### Design note: a `via` may return a pure function (no finding)
 
+**Withdrawn** by Owner decision 75 (2026-12-09): the ADR 0038 amendment of 2026-12-09 (D5, `spec/07 §5` rule 9) supersedes this note. Its argument holds only for a function whose parameters are no more labeled than its result; a released `fn(secret Text) -> Text` lowers a new secret at each application. A policy never releases a function value, and the `offset` policy of `security/via_exemption_body_only` is now refused (U4005). The text below is kept as the historical record.
+
 A policy's `to` may be a function type. In `to public fn(Int) -> Int via offset_by` with `offset_by(s) = fn(x) -> x + s`, the lambda's body is part of the `via` body, so it is exempt from label checks, and it runs later, each time the caller calls the function. This declassifies no more than `to public Int` returning `s`. The policy is listed in the build report, its code is the TCB, and a function with `uses` or `fails` cannot be returned (U3006), so only pure computation of the captured value escapes. The coordinator ruled it a design note, with no ADR. It is pinned by the conformance case `security/via_exemption_body_only` (#384), which also shows that the exemption reaches only `via` bodies.
 
 ### Observations: redaction differs between outputs (outside the model, reported as asked)

@@ -1,0 +1,15 @@
+-- test: a policy whose `to` is a function type is U4005 at `to`: each application of the released function would lower labels outside the policy and its report; the lambda that the `via` writes is also checked, U4001 (ADR 0038 amendment of 2026-12-09, rule 9, #2870)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:10:6
+-- expect: error U4001 at src/app/keys.una:15:72
+trusted module app.keys
+
+--- Releases one formatter, whose parameter is `secret` and whose result is `public`.
+pub policy formatter
+  from secret Int
+  to fn(secret Text) -> Text
+  via make_formatter
+  purpose "release one formatter"
+  owner privacy
+
+make_formatter(seed: secret Int) -> fn(secret Text) -> Text = fn(t) -> t

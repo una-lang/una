@@ -1,0 +1,13 @@
+-- test: a policy whose `to` is a function type with a `public` parameter, the shape of the withdrawn 2026-10 design note, is U4005 too: the rule is by type, not by label (rule 9)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:8:6
+trusted module app.keys
+
+pub policy offset
+  from secret Int
+  to fn(Int) -> Int
+  via offset_by
+  purpose "a test"
+  owner privacy
+
+offset_by(s: secret Int) -> fn(Int) -> Int = fn(x) -> x + 1

@@ -1,0 +1,19 @@
+-- test: a policy whose `to` is a record with a function field is U4005 at `to`, without any name of the `via` in the released value (the route #2880 does not cover); the lambda the `via` writes is checked too, U4001 (rule 9, #2870)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:14:6
+-- expect: error U4001 at src/app/keys.una:19:67
+trusted module app.keys
+
+pub kind Opener
+  shown: Int
+  reveal: fn(secret Int) -> Int
+
+--- Releases one number, and with it an opener of any secret.
+pub policy open_once
+  from secret Int
+  to Opener
+  via open
+  purpose "release one number"
+  owner privacy
+
+open(n: secret Int) -> Opener = Opener(shown: 0, reveal: fn(m) -> m)

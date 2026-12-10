@@ -1,0 +1,18 @@
+-- test: a policy whose `to` is a recursive kind with a function field two kinds down is U4005 at `to`: the per-kind table follows fields at any depth (rule 9)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:13:6
+trusted module app.keys
+
+pub kind Inner
+  run: fn(Int) -> Int
+
+pub kind Tree = Leaf(at: Inner) | Node(left: Tree, right: Tree)
+
+pub policy tree_of
+  from secret Int
+  to Tree
+  via grown
+  purpose "a test"
+  owner privacy
+
+grown(n: secret Int) -> Tree = Leaf(at: Inner(run: fn(x) -> x + 1))
