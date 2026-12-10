@@ -84,7 +84,7 @@ Only public functions are locked. A handler is not locked: its operations are ch
 
 ## Edition
 
-`[contracts]` is available in edition `0.3`, a preview. In editions `0.1` and `0.2` it is an unknown table (U7002). Edition `0.4` keeps the rule, but a package of that edition describes itself in `ita.una`, where the lock is the `contracts` section, with one locked `uses` clause per line; its errors are U7008 at the line. `una migrate` converts `[contracts]` to that section.
+`[contracts]` is available in edition `0.3`, a preview. In editions `0.1` and `0.2` it is an unknown table (U7002). Editions `0.4` and `0.5` keep the rule, but a package of those editions describes itself in `ita.una`, where the lock is the `contracts` section, with one locked `uses` clause per line; its errors are U7008 at the line. `una migrate` converts `[contracts]` to that section.
 
 ## Normative source
 

@@ -453,7 +453,7 @@ pub count(xs: List[Int]) -> Int
   n
 ```
 
-In edition `0.4`, `diverges` and `within` are reserved words and cannot be names. `stop`, `skip`, `ever`, `until` and `decreases` stay names where they do not start these forms, so `for ever in xs` is a loop over `xs` whose variable is `ever`.
+From edition `0.4`, `diverges` and `within` are reserved words and cannot be names. `stop`, `skip`, `ever`, `until` and `decreases` stay names where they do not start these forms, so `for ever in xs` is a loop over `xs` whose variable is `ever`.
 
 ## Normative source
 
