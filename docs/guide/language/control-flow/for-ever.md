@@ -415,6 +415,8 @@ pub run() -> Unit
 
 Written `within 100 * millisecond`, with `import std.time (millisecond)`, it checks. A body that reads `secret` data and calls `Http` or `acquire` under a deadline is refused (U4001 at the loop), since whether the operation times out depends on how long the iteration took and its failure is only `internal`. A body that can reach `next` is refused in every server package, since `next` fails `public`: a server takes its requests in a plain `for ever`.
 
+Each request written in such a body, in a lambda written there or in a task the iteration starts, also runs under the body's timing floor, as inside `e within d`: it accepts `internal` data, and whether the deadline cuts it depends on `secret` timing, so it is U4003 at the request as well.
+
 **Termination and correctness.** A `for ever` body must end each iteration: its other loops are bounded or are `for until` loops the verifier proves, and recursion is bounded by `--max-depth`. A function that says `diverges` keeps its `ensures`: the fact holds whenever it returns, and nothing is claimed when it does not.
 
 **When to use which.** Use a `for` over a list or a range when the number of iterations is known, with `stop` and `skip` to leave early. Use `for until` when the loop ends on a condition you can measure. Use `for ever` with `diverges` only for a program, or a part of one, that should run until it is stopped: a server, a worker, a poller. Use the [`drive` section](../../driven-programs.md) instead when the loop runs on a fixed tick, such as a game.
