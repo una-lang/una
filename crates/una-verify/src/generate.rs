@@ -1626,7 +1626,9 @@ impl<'p, 'i> Walker<'p, 'i> {
             written = written[1..written.len() - 1].trim();
         }
         written.starts_with(|c: char| c.is_ascii_digit())
-            && written.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && written
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
     }
 
     // ----- declarations -----
