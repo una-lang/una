@@ -1,0 +1,36 @@
+-- test: the same failing block, around a started task whose own work is on `internal` data at most, is accepted (spec/31 §1 rule 5 item 6, #2809)
+-- spec: spec/31 §1
+-- expect: ok
+module srv
+
+import std.host (Exchange)
+
+pub kind Stop = | Done
+
+slow(xs: List[Int], n: Int) -> Bool
+=
+  var found: Bool = false
+  for i in 0..<600
+    found = xs.contains(item: n)
+  found
+
+hold(exchange: internal Exchange, xs: List[Int], k: Int) -> Unit
+=
+  const found = slow(xs, n: k)
+  unit
+
+steps(xs: List[Int]) -> Int
+=
+  var s = 0
+  for i in 0..<300
+    s = s + xs.len
+  s
+
+pub respond(exchange: internal Exchange, xs: List[Int], k: Int) -> Int
+  fails Stop
+=
+  tasks
+    start hold(exchange, xs, k)
+    const n = steps(xs)
+    fail Done
+  1

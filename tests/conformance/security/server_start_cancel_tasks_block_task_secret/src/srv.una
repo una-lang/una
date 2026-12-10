@@ -1,0 +1,36 @@
+-- test: the block of a `tasks` statement that fails after work on `public` data only cancels the task its `start` moved a reply right to, or finds it ended, and that task's own work takes a time `secret` data decide, so the peer reads `503` or `500` on `secret` timing: U4003 at the `start`, since `τ_conc` of the statement counts its started tasks as well as its block (spec/31 §1 rule 5 item 6, spec/27 §7 rules 3 and 4, #2809)
+-- spec: spec/31 §1
+-- expect: error U4003 at src/srv.una:33:5
+module srv
+
+import std.host (Exchange)
+
+pub kind Stop = | Done
+
+slow(xs: List[Int], n: secret Int) -> secret Bool
+=
+  var found: secret Bool = false
+  for i in 0..<600
+    found = xs.contains(item: n)
+  found
+
+hold(exchange: internal Exchange, xs: List[Int], k: secret Int) -> Unit
+=
+  const found = slow(xs, n: k)
+  unit
+
+steps(xs: List[Int]) -> Int
+=
+  var s = 0
+  for i in 0..<300
+    s = s + xs.len
+  s
+
+pub respond(exchange: internal Exchange, xs: List[Int], k: secret Int) -> Int
+  fails Stop
+=
+  tasks
+    start hold(exchange, xs, k)
+    const n = steps(xs)
+    fail Done
+  1
