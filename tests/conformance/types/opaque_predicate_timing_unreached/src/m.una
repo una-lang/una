@@ -1,0 +1,26 @@
+-- test: an opaque predicate whose body reaches no timing construct is accepted in a package that holds a `within` and a `first of` elsewhere, and a predicate may apply a lambda written in its body (U2015 twin, spec/03 §4, #2864)
+-- spec: spec/03 §4
+-- expect: ok
+module m
+
+import std.time (millisecond)
+
+step(n: Int) -> Int = n + 1
+
+pub finishes(n: Int) -> Bool
+=
+  const r = attempt step(n) within 5 * millisecond
+  r is Ok
+
+pub race(n: Int) -> Int
+=
+  const v = first of
+    step(n)
+    step(n + 1)
+  v
+
+below(n: Int) -> Bool = step(n) < 100
+
+apply(decide: fn(Int) -> Bool, n: Int) -> Bool = decide(n)
+
+pub predicate opaque small(n: Int) -> Bool = below(n) and apply(fn(k: Int) -> k > 0, n)

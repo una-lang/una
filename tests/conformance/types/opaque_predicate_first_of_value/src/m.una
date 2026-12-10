@@ -1,0 +1,17 @@
+-- test: an opaque predicate that names a function holding a `first of` as a value, and passes it to a function that calls it, is U2015 at the `first of`: which branch wins depends on the machine's timing (spec/03 §4, #2864)
+-- spec: spec/03 §4
+-- expect: error U2015 at src/m.una:10:13
+module m
+
+step(n: Int) -> Int = n + 1
+
+race(n: Int) -> Bool
+=
+  const v = first of
+    step(n)
+    step(n + 1)
+  v == n + 1
+
+apply(decide: fn(Int) -> Bool, n: Int) -> Bool = decide(n)
+
+pub predicate opaque wins(n: Int) -> Bool = apply(race, n)
