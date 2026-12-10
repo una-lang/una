@@ -63,11 +63,23 @@ def _main(body, diverges=False):
     return head + "=\n" + body + '\n  @console.print("{r}")'
 
 
-def _files(edition, text):
-    """The package of one module `main`, entry `main`, granted `Console`."""
+def _files(edition, text, checked=0):
+    """The package of one module `main`, entry `main`, granted `Console`. `checked` is the
+    module's budget of `checked` (`spec/06 §6`): 0 by default, so a form that writes `checked`
+    raises it, in `[escape_budget]` of `una.toml` (edition 0.3) or `escapes` of `ita.una`."""
     if edition == "0.3":
-        return package("hunt", edition, {MOD: text}, entry=MOD, grants=["console"])
+        files = package("hunt", edition, {MOD: text}, entry=MOD, grants=["console"])
+        if checked:
+            files["una.toml"] += f"\n[escape_budget]\nchecked_per_module = {checked}\n"
+        return files
     files = package_files("hunt", edition, {MOD: text}, entry=MOD, grants=["console"])
+    if checked:
+        # `escapes` comes before `run` (`spec/30 §2` rule 2), so it is written in place, not
+        # after the sections as `raw` would.
+        head, sep, tail = files["ita.una"].partition("\nrun\n")
+        if not sep:
+            raise ValueError("the manifest has no `run` section")
+        files["ita.una"] = f"{head}\nescapes\n  checked per module {checked}\n\nrun\n{tail}"
     files["ita.lock"] = lock_text()
     return files
 
@@ -79,10 +91,10 @@ def _edition(op, edition):
 
 
 def _make(op, rule, seed, edition, twin, form, decls, main, imports=(), twin_expect=REFUTED,
-          note=""):
+          note="", checked=0):
     _edition(op, edition)
     text = join_decls(header(MOD, imports=list(imports)), *decls, main)
-    files = _files(edition, text)
+    files = _files(edition, text, checked)
     if twin:
         return Program(op=op, rule=rule, edition=edition, seed=seed, cls=MUST_REJECT, files=files,
                        expect=list(twin_expect), variant=f"{form}-{TWIN}",
@@ -261,8 +273,12 @@ def v4(seed, edition, twin=False):
                  "  for i in 0..<a.len\n    edit a.set(index: i, item: i + 1)\n"
                  f"  a.get(index: {index})")
         call = "probe()"
+    # The loop-last twin reads past the end after a loop of `set`s: the checker keeps the shape
+    # frame (the proven program reads `a.len - 1`), but reports the read on the path it does not
+    # follow as unknown by construction, as for V5's frames.
     return _make("V4", "spec/29 §17", seed, edition, twin, form, [probe],
-                 _main(f"  const r = {call}"))
+                 _main(f"  const r = {call}"),
+                 twin_expect=FRAME_BROKEN if form == "loop-last" else REFUTED)
 
 
 # V5. Frames after loop exits (editions 0.4 and 0.5): after a `for ever` whose `on stop` or body
@@ -369,7 +385,7 @@ def v7(seed, edition, twin=False):
                      f"  {c} y = checked(x, positive(it)) else fail Rejected\n  100 / y")
         arg = 0
     return _make("V7", "spec/06 §7, spec/12 §3, #2863", seed, edition, twin, form, decls,
-                 _main(f"  {c} r = probe({arg})\n    if error use -1"))
+                 _main(f"  {c} r = probe({arg})\n    if error use -1"), checked=1)
 
 
 # V8. `Decimal` division and remainder carry a `division` obligation (`spec/29 §16`), and
@@ -386,10 +402,13 @@ def v8(seed, edition, twin=False):
     bound = rng.choice([10, 50, 63])
     decls = []
     if form in ("decimal-divide", "decimal-rest"):
-        op = ("x.divide(by: y, scale: 2, rounding: HalfEven)" if form == "decimal-divide" else
-              "x.remainder(by: y, scale: 0)")
-        body = op if twin else f"if y > 0.00 then {op} else x"
-        decls.append(f"pub probe(x: Decimal[2], y: Decimal[2]) -> Decimal[2] = {body}")
+        op = ("x.divide(by: d, scale: 2, rounding: HalfEven)" if form == "decimal-divide" else
+              "x.remainder(by: d, scale: 0)")
+        body = op if twin else f"if d > 0.00 then {op} else x"
+        # The divisor is bound first, so the body is a block and every line fits the canonical
+        # width of 100 (`una fmt` would otherwise split the call's arguments).
+        decls.append("pub probe(x: Decimal[2], y: Decimal[2]) -> Decimal[2]\n=\n"
+                     f"  const d = y\n  {body}")
         call = "probe(1.50, y: 0.00)"
     else:
         decls.append("pub measure Meter")

@@ -1418,6 +1418,8 @@ def run(una, out_dir, tip, core_check, z3):
     print(f"  verified: {v['programs']} of {v['expected']} programs, {v['proven_clean']} proven "
           f"and run clean, {v['twins_rejected']} twins rejected, {v['native_compared']} of "
           f"{v['native_sampled']} compared natively")
+    for item in v["known"]:
+        print(f"    known: {item}")
     print(f"  canaries: " + ", ".join(f"{k} {'caught' if v else 'MISSED'}"
                                       for k, v in sorted(canaries.items())))
     print(f"  termination pairs (outside T6, recorded): {len(termination)}")

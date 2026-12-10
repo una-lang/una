@@ -9,7 +9,7 @@
     python3 -B -m hunt servers --una PATH --out DIR [--seed 1011] [--count 40] [--z3 PATH]
     python3 -B -m hunt loops --una PATH --out DIR [--seed 2908] [--count 20] [--workers 2]
     python3 -B -m hunt numerics --una PATH --out DIR [--z3 PATH] [--workers 4]
-    python3 -B -m hunt verified --una PATH --out DIR --z3 PATH [--seed 2811] [--count N]
+    python3 -B -m hunt verified --una PATH --out DIR --z3 PATH [--seed 2811] [--count N] [--workers 4]
 
 `gen --ops W` and `repro --op W1` reach family W (tasks and time, #973), which no default
 selection and no gate includes: `timing` runs it, through must-reject and the oracle under the
@@ -202,6 +202,8 @@ def main(argv=None):
     vf.add_argument("--count", type=int, default=None,
                     help="seeds per operator and edition of family V (default: the fixed "
                     "slice's, `verified.COUNTS`)")
+    vf.add_argument("--workers", type=int, default=verified.WORKERS,
+                    help="compiler runs at a time; a shared or loaded machine uses 2")
     a = ap.parse_args(argv)
     if a.cmd == "loops":
         longrun.WORKERS = a.workers
@@ -211,7 +213,8 @@ def main(argv=None):
         return numerics.run(os.path.realpath(a.una), a.out,
                             os.path.realpath(a.z3) if a.z3 else None, a.workers)
     if a.cmd == "verified":
-        return verified.run(os.path.realpath(a.una), a.out, a.seed, a.count, os.path.realpath(a.z3))
+        return verified.run(os.path.realpath(a.una), a.out, a.seed, a.count,
+                            os.path.realpath(a.z3), a.workers)
     if a.cmd == "gate":
         return gate.run(os.path.realpath(a.una), a.out, a.tip, os.path.realpath(a.core_check),
                         os.path.realpath(a.z3))

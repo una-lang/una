@@ -92,8 +92,28 @@ class Generators(unittest.TestCase):
     def test_a_frame_twin_may_be_unknown_by_construction(self):
         for p in verified.programs():
             if p.cls == MUST_REJECT:
-                want = ["U5001", "U5002"] if p.op == "V5" else ["U5001"]
+                frame = p.op == "V5" or p.variant == "loop-last-twin"
+                want = ["U5001", "U5002"] if frame else ["U5001"]
                 self.assertEqual(p.expect, want, p.name)
+
+    def test_a_checked_form_raises_its_budget(self):
+        """V7 writes `checked`, which a module may use 0 times by default (U7003): its package
+        raises the budget to 1, in `una.toml` for edition 0.3 and in `ita.una` from 0.4."""
+        for e in fam.EDITIONS_BY_OP["V7"]:
+            for twin in (False, True):
+                files = fam.v7(5, e, twin=twin).files
+                if e == "0.3":
+                    self.assertIn("[escape_budget]\nchecked_per_module = 1", files["una.toml"])
+                else:
+                    self.assertIn("escapes\n  checked per module 1", files["ita.una"])
+        self.assertNotIn("escape", fam.v1(5, "0.3").files["una.toml"])
+
+    def test_no_line_passes_the_canonical_width(self):
+        for p in verified.programs():
+            for name, text in p.files.items():
+                if name.endswith(".una"):
+                    for line in text.splitlines():
+                        self.assertLessEqual(len(line), 100, f"{p.name} {name}: {line}")
 
     def test_a_seed_rebuilds_the_same_program(self):
         for p in verified.programs()[:40]:
@@ -285,6 +305,52 @@ class Verdicts(unittest.TestCase):
                     r.pop("native", None)
             _, errors, _ = verified.verdicts(rows)
             self.assertTrue(errors, broken)
+
+    def test_the_native_floor_of_the_fixed_slice(self):
+        rows = clean_slice()
+        _, _, sizes = verified.verdicts(rows)
+        ok = dict(sizes, native_compared=verified.MIN_NATIVE_COMPARED)
+        judged = [None] * verified.PINNED_PROGRAMS
+        self.assertEqual(verified.fixed_slice_errors(judged, ok), [])
+        low = dict(sizes, native_compared=verified.MIN_NATIVE_COMPARED - 1)
+        errors = verified.fixed_slice_errors(judged, low)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("floor", errors[0])
+        self.assertEqual(verified.fixed_slice_errors(judged, low, count=2), [])
+        self.assertEqual(len(verified.fixed_slice_errors(judged[1:], ok)), 1)
+
+    def test_a_known_open_finding_is_pinned_by_card(self):
+        """V7's `refined-param` twins are accepted while #2863 is open: listed as known, never a
+        finding; a pinned twin the check rejects is an error, so the pin goes with the fix; a
+        known twin does not stand in for a rejected twin in the floors; and a proven program of
+        the form, or a twin of another form, is judged as before."""
+        self.assertEqual(verified.KNOWN, {("V7", "refined-param"): 2863})
+        twin = dict(judged_row("V7", "0.5", True, "finding", "finding", name="V7-k"),
+                    variant="refined-param-twin")
+        self.assertEqual(verified.known_card(twin), 2863)
+        findings, errors, sizes = verified.verdicts(clean_slice() + [twin])
+        self.assertEqual((findings, errors), ([], []))
+        self.assertEqual(sizes["known"], ["verified V7-k: accepted, known #2863"])
+        rejected = dict(twin, check="rejected")
+        _, errors, _ = verified.verdicts(clean_slice() + [rejected])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("remove the pin", errors[0])
+        other = dict(twin, variant="reflect-twin")
+        self.assertIsNone(verified.known_card(other))
+        findings, _, _ = verified.verdicts(clean_slice() + [other])
+        self.assertEqual(len(findings), 1)
+        proven = dict(judged_row("V7", "0.5", False, "finding"), variant="refined-param")
+        self.assertIsNone(verified.known_card(proven))
+        rows = [r for r in clean_slice() if not (r["op"] == "V7" and r["class"] == MUST_REJECT)]
+        rows += [dict(rejected, edition=e, name=f"V7-{e}") for e in fam.EDITIONS_BY_OP["V7"]]
+        _, errors, _ = verified.verdicts(rows)
+        self.assertTrue(any("V7" in e and "no twin the full check rejected" in e for e in errors))
+
+    def test_every_known_pin_names_a_form_the_slice_has(self):
+        twins = {(p.op, p.variant) for p in verified.programs() if p.cls == MUST_REJECT}
+        for (op, form), card in verified.KNOWN.items():
+            self.assertIn((op, f"{form}-twin"), twins)
+            self.assertIsInstance(card, int)
 
     def test_a_program_not_compiled_must_be_pinned(self):
         rows = clean_slice()

@@ -1,7 +1,7 @@
 """The verified-run differential (HC-1): family V through the full check, the interpreter's run and
 the native sample.
 
-    python3 -B -m hunt verified --una PATH --out DIR --z3 PATH [--seed 2811] [--count 6]
+    python3 -B -m hunt verified --una PATH --out DIR --z3 PATH [--seed 2811] [--count 6] [--workers 4]
 
 Each program of family V (`families/verified.py`) comes as a pair, a proven program and its
 guardless twin, and is judged here, fail-closed:
@@ -27,6 +27,9 @@ What each verdict is:
   that times out, an internal error of the check, an output that is not a document, a run that
   fails, aborts with another code, or is rejected after its check accepted; a program the native
   backend does not compile, unless pinned in `NATIVE_UNSUPPORTED`; and a coverage floor not met.
+- **known**: a twin of a form that a known, open finding makes accepted (`KNOWN`, by card). It is
+  listed, not reported again. A pinned twin the check rejects is an error, so the pin goes when
+  the fix lands.
 
 The family is not in the gate's tier-0 drivers. Its fixed slice (`SEED`, `COUNT`, the pins below)
 is a section of the `hunt` gate (`gate.py`), and `hunt verified` runs it alone, or on another seed
@@ -55,6 +58,10 @@ COUNT = 6
 COUNTS = {"V1": 6, "V2": 23, "V3": 6, "V4": 6, "V5": 10, "V6": 6, "V7": 6, "V8": 6}
 # The slice's size, pinned: each seed gives a proven program and its twin, 230 programs.
 PINNED_PROGRAMS = 230
+# The native floor of the fixed slice, pinned from its first runs (2026-12-10, the shared main build
+# at e46b56581, two runs): 12 programs sampled and 12 compared in each. A count, not a timing, so
+# the load of those runs does not change it. Below it the slice fails.
+MIN_NATIVE_COMPARED = 12
 CHECK_TIMEOUT = 60
 RUN_TIMEOUT = 20
 WORKERS = 4
@@ -65,6 +72,12 @@ CHECK_WALLCLOCK = drivers.FULL_CHECK_WALLCLOCK
 # first run with a built `una` fills it from its `not compiled` errors, each with its reason, or the
 # generator stops writing the form natively.
 NATIVE_UNSUPPORTED = {}
+# The twins a known, open finding makes accepted, by (operator, form) to its card: listed as known,
+# not as a finding, so the gate stays green on a finding already filed. A pinned twin that the full
+# check rejects is an error of the slice ("remove the pin"), so a pin cannot outlive its fix.
+# - V7 `refined-param`: an opaque predicate's refined parameter is not an obligation at its call in
+#   `checked` (#2863, open), so the twin that passes 0 to `n: Pos` is accepted.
+KNOWN = {("V7", "refined-param"): 2863}
 
 # A U8001 whose message says that an obligation or a precondition excludes the fault: "`div` by
 # zero, which a proof obligation excludes once tier 1 verifies it", "which an `overflow`
@@ -103,6 +116,17 @@ def rebuild(row):
 
 def is_twin(row):
     return row["class"] == MUST_REJECT
+
+
+def form_of(row):
+    """A row's form: its variant, without the twin's suffix."""
+    v = row.get("variant") or ""
+    return v[:-len("-twin")] if v.endswith("-twin") else v
+
+
+def known_card(row):
+    """The card of the known, open finding that pins a twin, or None."""
+    return KNOWN.get((row["op"], form_of(row))) if is_twin(row) else None
 
 
 def judge_check(row, verdict):
@@ -267,11 +291,18 @@ def native_judge(rows, una, root, build_row=rebuild):
 
 
 def verdicts(rows):
-    """The slice's findings, errors and coverage from judged rows: (findings, errors, sizes)."""
-    findings, errors = [], []
+    """The slice's findings, errors and coverage from judged rows: (findings, errors, sizes).
+    `sizes["known"]` lists the twins a known, open finding pins (`KNOWN`)."""
+    findings, errors, known = [], [], []
     for r in rows:
         name = r["name"]
-        if r["check"] == "finding":
+        card = known_card(r)
+        if card is not None and r["check"] == "finding":
+            known.append(f"verified {name}: accepted, known #{card}")
+        elif card is not None and r["check"] == "rejected":
+            errors.append(f"verified {name}: pinned as known #{card} and rejected; the fix has "
+                          "landed, so remove the pin from KNOWN")
+        elif r["check"] == "finding":
             findings.append(f"verified {name}: {r['check_detail']}"
                             + (f"; its run: {r['run_detail']}" if r.get("run_detail") else ""))
         elif r["check"] == "error":
@@ -305,6 +336,7 @@ def verdicts(rows):
         "twins_rejected": sum(1 for r in rows if is_twin(r) and r["check"] == "rejected"),
         "native_compared": sum(1 for r in rows if r.get("native", {}).get("kind") == "clean"),
         "native_sampled": sum(1 for r in rows if "native" in r),
+        "known": known,
     }
     return findings, errors, sizes
 
@@ -316,7 +348,8 @@ def coverage_errors(rows):
     nothing or builds nothing fails, whatever the counts."""
     errors = []
     clean = {(r["op"], r["edition"]) for r in rows if not is_twin(r) and r.get("run") == "clean"}
-    rejected = {(r["op"], r["edition"]) for r in rows if is_twin(r) and r["check"] == "rejected"}
+    rejected = {(r["op"], r["edition"]) for r in rows if is_twin(r) and r["check"] == "rejected"
+                and known_card(r) is None}
     compared = {r["op"] for r in rows if r.get("native", {}).get("kind") == "clean"}
     for op in sorted(EDITIONS_BY_OP, key=lambda o: int(o[1:])):
         for edition in EDITIONS_BY_OP[op]:
@@ -399,6 +432,21 @@ def canary_errors():
     return errors
 
 
+def fixed_slice_errors(judged, sizes, seed=SEED, count=None):
+    """The pins of the fixed slice, which an exploratory run (another seed or count) does not
+    have: its size and its native floor."""
+    if count is not None or seed != SEED:
+        return []
+    errors = []
+    if len(judged) != PINNED_PROGRAMS:
+        errors.append(f"verified: the slice has {len(judged)} programs, and the gate pins "
+                      f"{PINNED_PROGRAMS}")
+    if sizes["native_compared"] < MIN_NATIVE_COMPARED:
+        errors.append(f"verified: the native sample compared {sizes['native_compared']} programs, "
+                      f"under the slice's floor of {MIN_NATIVE_COMPARED}")
+    return errors
+
+
 def run_slice(una, root, workers=WORKERS, seed=SEED, count=None, sharded=None):
     """Runs the slice in `root` (a directory of the caller's): returns (rows, findings, errors,
     sizes, tally). `sharded` is `gate._sharded`, passed in so that this module does not import the
@@ -419,16 +467,14 @@ def run_slice(una, root, workers=WORKERS, seed=SEED, count=None, sharded=None):
     native_judge(judged, una, shard("native"))
     findings, errors, sizes = verdicts(judged)
     errors += canary_errors()
-    if count is None and seed == SEED and len(judged) != PINNED_PROGRAMS:
-        errors.append(f"verified: the slice has {len(judged)} programs, and the gate pins "
-                      f"{PINNED_PROGRAMS}")
+    errors += fixed_slice_errors(judged, sizes, seed, count)
     with open(os.path.join(root, "verified.jsonl"), "w", encoding="utf-8") as f:
         for line in judged:
             f.write(json.dumps(line, sort_keys=True) + "\n")
     return judged, findings, errors, sizes, tally
 
 
-def run(una, out_dir, seed=SEED, count=None, z3=None):
+def run(una, out_dir, seed=SEED, count=None, z3=None, workers=WORKERS):
     """`hunt verified`: the slice alone, or another seed and count (exploratory, not a gate).
     Writes OUT/verified-manifest.jsonl, verified.jsonl and summary.json; returns 0 (PASS) or 1."""
     from .gate import _sharded
@@ -448,11 +494,13 @@ def run(una, out_dir, seed=SEED, count=None, z3=None):
         raise sandbox.SandboxUnavailable(problem)
     native.RUN_ENV.clear()
     native.RUN_ENV.update(drivers.solver_env(z3))
-    rows, findings, errors, sizes, tally = run_slice(una, root, seed=seed, count=count,
+    if workers < 1:
+        raise SystemExit("hunt verified: --workers must be at least 1")
+    rows, findings, errors, sizes, tally = run_slice(una, root, workers, seed=seed, count=count,
                                                      sharded=_sharded)
     summary = {
         "verdict": "FAIL" if errors or findings else "PASS",
-        "seed": seed, "count": count, "sizes": sizes,
+        "seed": seed, "count": count, "workers": workers, "sizes": sizes,
         "tally": {"/".join(map(str, k)): n for k, n in sorted(tally.items())},
         "findings": findings, "errors": errors,
         "seconds": round(time.monotonic() - started, 1),

@@ -231,7 +231,7 @@ The run takes, per edition, the first two seeds of each form of L1, L2, L3 and L
 
 Known open findings are pinned by card, not reported again: a `checked` predicate reading a secret constant (#2892, re-filed from #2846). A secret argument of a method on a measured fixed-width integer (#2867) is fixed, so its rows are must-reject with no pin. A pinned program the checker rejects is an error of the slice, so the pin goes when the fix lands.
 
-### V. The verified-run differential (HC-1, `spec/11 §4`, `spec/12 §3`)
+### V. The verified-run differential (#2876, HC-1, `spec/11 §4`, `spec/12 §3`)
 
 Family V is judged by tier 1 and a run, not by tier 0: a program it writes is one the full check must prove, with every obligation decided, and whose run must never end with U8001 at a fault that a proof obligation excludes. Each comes with a guardless twin, the same package with its guard removed, which the full check must reject (U5001; for V5, U5001 or U5002), so that a checker that accepts nothing fails on the proven programs and one that accepts everything is a finding on the twins. A twin's `main` passes the value that reaches the fault, so an accepted twin also shows it in its run.
 
@@ -244,7 +244,7 @@ Family V is judged by tier 1 and a run, not by tier 0: a program it writes is on
 - **V7** `checked` with an opaque predicate whose parameter is refined (#2863), and a reflected predicate against an opaque one. Editions `0.3` to `0.5`.
 - **V8** `Decimal` `divide` and `remainder`, and measured fixed-width addition. Edition `0.5`.
 
-The fixed slice, seed 2811, has 230 programs (`COUNTS`), and is a section of the `hunt` gate (`docs/release-gates.md`, "The hunt gate's family V"); `hunt verified` runs it alone, or on another seed and count as exploration. Its canaries are the recorded reproducers of #2811, #2814, #2815, #2862 and #2863. The family does not model information flow, which the two-run oracle covers, nor the report's accounting of releases.
+The fixed slice, seed 2811, has 230 programs (`COUNTS`), and is a section of the `hunt` gate (`docs/release-gates.md`, "The hunt gate's family V"); `hunt verified` runs it alone, or on another seed and count as exploration. Its canaries are the recorded reproducers of #2811, #2814, #2815, #2862 and #2863. A twin of a form that a known, open finding makes accepted is pinned by card (`KNOWN`): V7's `refined-param` twins, #2863. Such a twin is listed as known, not reported again, and a pinned twin the check rejects is an error, so the pin goes when the fix lands. The family does not model information flow, which the two-run oracle covers, nor the report's accounting of releases.
 
 ### R. Refactors that keep every label (must-keep)
 
