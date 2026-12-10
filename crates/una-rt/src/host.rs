@@ -420,15 +420,17 @@ fn files_write_in(mut world: impl World + Send + 'static, path: i64, content: i6
 /// material, unwiped: the run's table for the whole run, the key file's text and its decoding
 /// at start-up, and the bearer key of an `Http` request, which the operations of `Http` clone
 /// out of the table, since the request crosses to a helper thread, and write into the request
-/// they send. Time O(length of the key + length of the data).
+/// they send. A key longer than the block of SHA-256 is hashed once, when the run loads it,
+/// and the table holds that digest with the key ([`una_interp::Key`], #3022): time
+/// O(q log K + b), q the bytes of the key's name, K the keys of the table and b the bytes of
+/// the data, whatever the key's length (`spec/14 §5`, ADR 0132).
 pub fn keys_hmac(key_name: i64, data: i64) -> i64 {
     let Some(keys) = with_state(|state| Arc::clone(&state.keys)) else {
         return failed(UNKNOWN_KEY);
     };
     // The HMAC runs under the heap's borrow and does not call back into the heap.
     let mac = values::with_texts(key_name, data, |name, data| {
-        keys.get(name)
-            .map(|key| una_interp::hmac_sha256(key, data.as_bytes()))
+        keys.get(name).map(|key| key.hmac(data.as_bytes()))
     });
     match mac {
         Some(mac) => values::hashed_word(mac),
@@ -943,10 +945,14 @@ fn http(
     let key_name =
         (values::tag(key_name) == 0).then(|| values::text_value(values::field(key_name, 0)));
     let bearer = match key_name {
-        Some(name) => match with_state(|state| state.keys.get(&name).cloned()).flatten() {
-            Some(key) => Some(key),
-            None => return failed(variant(Error::Denied)),
-        },
+        Some(name) => {
+            match with_state(|state| state.keys.get(&name).map(|key| key.bytes().to_vec()))
+                .flatten()
+            {
+                Some(key) => Some(key),
+                None => return failed(variant(Error::Denied)),
+            }
+        }
         None => None,
     };
     // The run's `Http` grants with the state of their limits, which every task shares (ADR 0117
@@ -1230,7 +1236,8 @@ mod tests {
         use std::sync::Arc;
         std::thread::spawn(|| {
             crate::runtime::install_test_state_as("0".to_owned(), false, String::new());
-            let keys = BTreeMap::from([("phone".to_owned(), b"Jefe".to_vec())]);
+            let keys =
+                BTreeMap::from([("phone".to_owned(), una_interp::Key::new(b"Jefe".to_vec()))]);
             with_state(|state| state.keys = Arc::new(keys));
             let held = || with_state(|state| Arc::strong_count(&state.keys));
             assert_eq!(held(), Some(1));
@@ -1253,12 +1260,13 @@ mod tests {
             // The operation holds no reference to the table once it returns, and the key is the
             // one the run loaded.
             assert_eq!(held(), Some(1));
-            let key = with_state(|state| state.keys.get("phone").cloned()).flatten();
-            assert_eq!(key.as_deref(), Some(&b"Jefe"[..]));
+            let key = with_state(|state| state.keys.get("phone").map(|key| key.bytes().to_vec()));
+            assert_eq!(key.flatten().as_deref(), Some(&b"Jefe"[..]));
             // The other test cases of RFC 4231 whose data is a text (#2120; cases 3 and 4 have
             // data that is not UTF-8, and are tested on the routine in `una-interp`): 1, 5,
             // whose expected value is the first 128 bits, 6 and 7, with a key longer than the
-            // block of the hash.
+            // block of the hash, which the table holds hashed once, when the key is made
+            // (#3022).
             let cases: [(&str, Vec<u8>, &str, &str); 4] = [
                 (
                     "one",
@@ -1287,9 +1295,9 @@ mod tests {
                     "9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2",
                 ),
             ];
-            let keys: BTreeMap<String, Vec<u8>> = cases
+            let keys: BTreeMap<String, una_interp::Key> = cases
                 .iter()
-                .map(|(name, key, _, _)| ((*name).to_owned(), key.clone()))
+                .map(|(name, key, _, _)| ((*name).to_owned(), una_interp::Key::new(key.clone())))
                 .collect();
             with_state(|state| state.keys = Arc::new(keys.clone()));
             for (name, _, data, expected) in &cases {

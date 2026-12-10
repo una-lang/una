@@ -28,7 +28,7 @@ pub struct Host {
     /// The grants.
     pub grants: Vec<Grant>,
     /// The keys of `keys:` grants, by name.
-    pub keys: BTreeMap<String, Vec<u8>>,
+    pub keys: BTreeMap<String, crate::host::Key>,
     /// `--virtual-time`: the run's clock is virtual, from 0 at its start, and only the run's
     /// own waits move it (ADR 0116 rule 19, `spec/26 §8`).
     pub virtual_time: bool,
