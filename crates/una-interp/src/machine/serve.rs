@@ -468,6 +468,15 @@ impl<'p> Machine<'p, '_> {
                 (Some(ever), _) => (Some(ever), true),
                 (None, within) => (within, false),
             };
+            // Past its deadline, `next` fails with no request taken, even one already queued
+            // (`spec/26 §7` rule 3, #3005). Under virtual time a wait for the network takes no
+            // virtual time (ADR 0116 rule 19), so only a deadline that has passed cuts it.
+            if left.is_some_and(|left| left.is_zero()) {
+                if by_ever {
+                    self.timeout_event();
+                }
+                return Err(timed_out());
+            }
             let epoch = serving.port.epoch();
             let retry = match serving.port.next() {
                 Next::Exchange(exchange) => return self.deliver(serving, exchange),
@@ -481,15 +490,6 @@ impl<'p> Machine<'p, '_> {
                 Next::Blocked(retry) => retry,
                 Next::Empty => None,
             };
-            // Past its deadline, the wait ends with no request taken. Under virtual time a wait
-            // for the network takes no virtual time (ADR 0116 rule 19), so only a deadline
-            // that has passed cuts it.
-            if left.is_some_and(|left| left.is_zero()) {
-                if by_ever {
-                    self.timeout_event();
-                }
-                return Err(timed_out());
-            }
             let now = self.run.clock.now();
             let until = left.map(|left| {
                 now.saturating_add(u64::try_from(left.as_millis()).unwrap_or(u64::MAX))

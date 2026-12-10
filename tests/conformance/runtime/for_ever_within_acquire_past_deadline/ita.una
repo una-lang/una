@@ -1,0 +1,11 @@
+ita for_ever_within_acquire_past_deadline
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release
+
+run
+  entry gate
+  grants
+    console
