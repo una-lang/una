@@ -1,0 +1,20 @@
+module agent.triage
+
+import desk.notes (Notes)
+
+--- Keeps one note through whatever `@notes` the caller grants.
+pub keep(text: Text) -> Unit
+  uses @notes: Notes[save]
+=
+  @notes.save(text)
+
+--- A handler of the boundary that writes notes to a file.
+pub handler boundary_disk() for Notes
+  uses @files: Files[write]
+  op save(text) = put_note(text)
+
+put_note(text: Text) -> Unit
+  uses @files: Files[write]
+=
+  @files.write("note.txt", content: text)
+    if error use unit

@@ -1,0 +1,13 @@
+-- test: a handler granted to a boundary grants the operations the callee's requirement declares, which lie outside the ceiling (ADR 0093 rule 16)
+-- spec: spec/05 §4
+-- expect: error U3021 at src/desk/app.una:12:3
+module desk.app
+
+import agent.triage (close_one)
+import desk.tickets (queue)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  close_one(7) with @tickets = queue([])
+  @console.print("done")

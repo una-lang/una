@@ -1,0 +1,23 @@
+-- test: escape variant c7-console-handler of the 2026-12-09 ceiling check stays refused: a handler cannot carry host authority past a ceiling (ADR 0093 rules 5, 14, 15 and 16)
+-- spec: spec/05 §4
+-- expect: error U3021 at src/desk/app.una:22:3
+module desk.app
+
+import agent.triage (shout)
+
+write_note(path: Text, text: Text) -> Unit
+  uses @files: Files[write]
+=
+  @files.write(path, content: text)
+    if error use unit
+
+handler console_to_disk() for Console
+  uses @files: Files[write]
+  op print(text) = write_note("note.txt", text: text)
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[write]
+=
+  shout("escaped") with @console = console_to_disk()
+  @console.print("done")

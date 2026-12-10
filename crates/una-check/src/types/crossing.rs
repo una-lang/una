@@ -564,6 +564,21 @@ impl Checker<'_, '_, '_> {
             })
     }
 
+    /// Whether the first binding of `@name` below `level` is a narrowed rebinding,
+    /// `with @x = @y[ops]`, for the report's `boundary_grants`.
+    fn narrowed_by_with(&self, level: usize, name: &str) -> bool {
+        let level = level.min(self.frames.len());
+        self.frames
+            .get(..level)
+            .into_iter()
+            .flatten()
+            .rev()
+            .find_map(|frame| frame.bindings.iter().rev().find(|(n, _)| n == name))
+            .is_some_and(|(_, bound)| {
+                matches!(bound, super::authority::Bound::Rebound { ops: Some(_), .. })
+            })
+    }
+
     /// At a call into `boundary` of `callee`, whose requirements are `needs` (declared at
     /// `declared`, in order, related when `in_package`): U3020 at `span` for each that the
     /// statement does not grant with `with`. Returns the granted ones, which the call's
@@ -662,8 +677,13 @@ impl Checker<'_, '_, '_> {
             .get(&capability)
             .cloned()
             .unwrap_or_default();
-        let withheld: Vec<String> = need
-            .ops
+        // Every operation when the requirement writes no brackets.
+        let declared = if need.ops.is_empty() {
+            self.all_ops(capability)
+        } else {
+            need.ops.clone()
+        };
+        let withheld: Vec<String> = declared
             .iter()
             .filter(|op| !allowed.contains(op))
             .cloned()
@@ -677,20 +697,21 @@ impl Checker<'_, '_, '_> {
             )
         };
         let x = &need.name;
-        // The ceiling withholds an operation of `need`, or `need` names none: a grant of it is
-        // U3021, so only a handler within the ceiling is offered, wherever the call is.
-        let handler_only = !withheld.is_empty() || need.ops.is_empty();
-        let withholds = if withheld.is_empty() {
-            String::new()
-        } else {
+        // Rule 16 (amendment of 2026-12-09): the ceiling withholds an operation of `need`, so
+        // any grant of it, a handler's included, is U3021: no grant keeps both, and the repair
+        // never widens the ceiling, which only the consumer decides.
+        if !withheld.is_empty() {
             let listed: Vec<String> = withheld.iter().map(|op| format!("`{op}`")).collect();
-            format!(
-                "; the ceiling in `{manifest}` withholds {}, so no binding that permits it can be granted",
-                listed.join(", ")
-            )
-        };
+            return Some(Report::advice(format!(
+                "the ceiling of `{key}` allows {within} and withholds {} of `@{x}`, which the callee declares; a grant of them, by a binding or by a handler, is U3021, so no grant keeps both: narrow the callee's requirement to operations the ceiling allows, which changes the callee, or the consumer decides between this module and its ceiling in `{manifest}`, which `una fix` never changes",
+                and_list(&listed)
+            )));
+        }
+        // `need` names no operation: no narrowed grant can be written, so a handler within the
+        // ceiling is offered, wherever the call is.
+        let handler_only = need.ops.is_empty();
         let handler = format!(
-            "a handler for `{name}` whose own `uses` lie within the ceiling of `{key}`, which allows {within}: `with @{x} = <handler>(...)`, where `handler <handler>(...) for {name}` is written outside the boundary{withholds}"
+            "a handler for `{name}` whose own `uses` lie within the ceiling of `{key}`, which allows {within}: `with @{x} = <handler>(...)`, where `handler <handler>(...) for {name}` is written outside the boundary"
         );
         // A lambda's body is one line (`line_expr`), so no `with` can be written for a call in
         // it, and the frames here are the lambda's own: a binding of them is no binding of the
@@ -808,6 +829,7 @@ impl Checker<'_, '_, '_> {
         // #2213: what each requirement's own binding grants, for the repair of a U3021 whose
         // excess comes from somewhere else, such as a granted handler's own `uses`.
         let mut granted = Granted::default();
+        let mut by_handler: Vec<HandlerGrant> = Vec::new();
         for need in needs {
             let resolved = resolve_in(&self.frames, level, &need.name);
             sources.extend(self.source(&resolved));
@@ -818,6 +840,19 @@ impl Checker<'_, '_, '_> {
                     ..
                 } => {
                     let ops = ops.clone().unwrap_or_else(|| self.all_ops(*capability));
+                    if self.reports_authority() {
+                        let narrowed = self.narrowed_by_with(level, &need.name);
+                        self.findings.boundary_grants.push(BoundaryGrant {
+                            boundary,
+                            capability: *capability,
+                            ops: ops.clone(),
+                            provider: if narrowed {
+                                Provider::Narrowed
+                            } else {
+                                Provider::Binding
+                            },
+                        });
+                    }
                     granted
                         .direct
                         .push((need.name.clone(), *capability, ops.clone()));
@@ -832,6 +867,22 @@ impl Checker<'_, '_, '_> {
                     // Rule 5: a handler counts with its own `uses`, and the boundary may run it.
                     // What its installation's arguments granted it, it may run too.
                     Some(handler) => {
+                        // Rule 16 (amendment of 2026-12-09): the call grants the capability the
+                        // requirement names, at the operations it declares, whoever implements
+                        // them; every operation when it writes no brackets.
+                        if let Some(of) = need.capability.or(*capability) {
+                            let ops = if need.ops.is_empty() {
+                                self.all_ops(of)
+                            } else {
+                                need.ops.clone()
+                            };
+                            by_handler.push(HandlerGrant {
+                                binding: need.name.clone(),
+                                capability: of,
+                                ops,
+                                handler: *handler,
+                            });
+                        }
                         let own = self.handler_uses(*handler);
                         for (capability, ops) in &own {
                             granted
@@ -880,6 +931,7 @@ impl Checker<'_, '_, '_> {
                 .map_or(level, |statement| statement.outer.min(level))
         };
         self.ceiling_needs_site(boundary, what, &grants, needs, &granted, holder_level, span);
+        self.handler_grants_site(boundary, what, &by_handler, span);
         for source in sources {
             self.findings.summary_seeds.push((source, boundary, span));
         }
@@ -920,6 +972,39 @@ impl Checker<'_, '_, '_> {
             release: granting.release,
             opaque: granting.opaque,
         });
+    }
+
+    /// Rule 16 (amendment of 2026-12-09): U3021 at `span` for each requirement bound to a
+    /// handler whose capability and declared operations lie outside the ceiling of `boundary`,
+    /// naming the handler. Recorded for the report's `boundary_grants` either way. Linear in
+    /// the requirements times the operations of their capability.
+    fn handler_grants_site(
+        &mut self,
+        boundary: usize,
+        what: &str,
+        grants: &[HandlerGrant],
+        span: Span,
+    ) {
+        if !self.reports_authority() {
+            return;
+        }
+        for grant in grants {
+            let name = handler_name(&*self.env, grant.handler);
+            self.findings.boundary_grants.push(BoundaryGrant {
+                boundary,
+                capability: grant.capability,
+                ops: grant.ops.clone(),
+                provider: Provider::Handler(grant.handler),
+            });
+            let Some((message, repair)) = handler_excess(&*self.env, boundary, grant, &name) else {
+                continue;
+            };
+            let mut diagnostic = self
+                .report
+                .make(Code::U3021, span, format!("{what} {message}"));
+            diagnostic.repairs.push(repair);
+            self.report.push(diagnostic);
+        }
     }
 
     /// U3021 at `span` for each capability of `grants` with an operation outside the ceiling
@@ -1094,7 +1179,25 @@ impl Checker<'_, '_, '_> {
         {
             return;
         }
-        let grants = self.handler_uses(handler);
+        let mut grants = self.handler_uses(handler);
+        // Rule 16 (amendment of 2026-12-09): a `given` handler declared outside the boundary's
+        // extent grants the capability it implements, at every operation, since the test may
+        // perform any of them. One the boundary declares is its own fake (rule 17).
+        if let Some(def) = self.env.handlers.get(handler)
+            && let Some(capability) = def.capability
+            && self.env.boundaries.extent(def.module) != Some(boundary)
+        {
+            let ops = self.all_ops(capability);
+            if self.reports_authority() {
+                self.findings.boundary_grants.push(BoundaryGrant {
+                    boundary,
+                    capability,
+                    ops: ops.clone(),
+                    provider: Provider::Handler(handler),
+                });
+            }
+            grants.push((capability, ops));
+        }
         self.ceiling_site(
             boundary,
             &format!(
@@ -1497,6 +1600,122 @@ fn excess(env: &Env<'_>, boundary: usize, grants: &[(CapId, Vec<String>)]) -> Ve
     messages
 }
 
+/// A requirement of a call into a boundary bound to a handler (rule 16): the call grants
+/// `capability` at `ops`, the operations the requirement declares.
+#[derive(Clone, Debug)]
+pub(crate) struct HandlerGrant {
+    binding: String,
+    capability: CapId,
+    ops: Vec<String>,
+    handler: usize,
+}
+
+/// Who provides a capability granted to a boundary, for the report's `boundary_grants`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Provider {
+    Binding,
+    Narrowed,
+    Handler(usize),
+}
+
+/// One capability a call into boundary `boundary` grants it, at `ops`, by `provider`.
+#[derive(Clone, Debug)]
+pub(crate) struct BoundaryGrant {
+    pub(crate) boundary: usize,
+    pub(crate) capability: CapId,
+    pub(crate) ops: Vec<String>,
+    pub(crate) provider: Provider,
+}
+
+/// The name of handler `handler` as its module writes it.
+fn handler_name(env: &Env<'_>, handler: usize) -> String {
+    env.handlers.get(handler).map_or_else(String::new, |h| {
+        env.text(h.module, h.ast.name.name).to_owned()
+    })
+}
+
+/// The name of handler `handler` with its module's path.
+fn handler_path(env: &Env<'_>, handler: usize) -> String {
+    env.handlers.get(handler).map_or_else(String::new, |h| {
+        let name = env.text(h.module, h.ast.name.name);
+        env.modules
+            .get(h.module)
+            .map_or_else(|| name.to_owned(), |m| format!("{}.{name}", m.path))
+    })
+}
+
+/// Rule 16: when `grant`, a requirement bound to handler `name`, names an operation outside
+/// the ceiling of `boundary`, the end of U3021's message and its repair. The repairs never
+/// widen first (rule 6): narrow the callee's requirement, which changes the callee; then grant
+/// a handler or a binding the ceiling allows; last, only the consumer may add the `may` line,
+/// which `una fix` never writes (ADR 0084). Linear in the operations of the capability.
+fn handler_excess(
+    env: &Env<'_>,
+    boundary: usize,
+    grant: &HandlerGrant,
+    name: &str,
+) -> Option<(String, Repair)> {
+    let resolved = env.boundaries.list.get(boundary)?;
+    let allowed = resolved.ceiling.get(&grant.capability);
+    let withheld: Vec<String> = grant
+        .ops
+        .iter()
+        .filter(|op| !allowed.is_some_and(|allowed| allowed.contains(op)))
+        .cloned()
+        .collect();
+    if withheld.is_empty() {
+        return None;
+    }
+    let cap = env.cap_display(grant.capability);
+    let key = &resolved.key;
+    let manifest = env.manifest_file;
+    let allows = match allowed {
+        Some(allowed) if !allowed.is_empty() => format!(
+            "`{cap}[{}]`",
+            in_order(env, grant.capability, allowed).join(", ")
+        ),
+        _ => format!("no operation of `{cap}`"),
+    };
+    let ops = in_order(env, grant.capability, &grant.ops).join(", ");
+    let x = &grant.binding;
+    let message = format!(
+        "grants `@{x}: {cap}[{ops}]` (by the handler `{name}`) to `{key}`, whose ceiling in `{manifest}` allows {allows}"
+    );
+    let listed: Vec<String> = withheld.iter().map(|op| format!("`{op}`")).collect();
+    let repair = Report::advice(format!(
+        "a handler grants the operations the callee declares, whoever implements them, so no grant keeps both: narrow the callee's requirement `@{x}` to operations the ceiling allows, {allows}, which changes the callee, then grant it within the ceiling; only the consumer may add {} of `{cap}` to the ceiling in `{manifest}`, and `una fix` never does",
+        and_list(&listed)
+    ));
+    Some((message, repair))
+}
+
+/// The report's `boundary_grants`: every capability the program's calls grant each boundary,
+/// by provider, sorted and without repeats. O(G log G) for G grants.
+pub(crate) fn grant_entries(env: &Env<'_>, findings: &Findings) -> Vec<super::BoundaryGrantEntry> {
+    let mut out: Vec<super::BoundaryGrantEntry> = findings
+        .boundary_grants
+        .iter()
+        .filter_map(|grant| {
+            let boundary = env.boundaries.list.get(grant.boundary)?;
+            let (provider, handler) = match grant.provider {
+                Provider::Binding => ("binding", None),
+                Provider::Narrowed => ("narrowed binding", None),
+                Provider::Handler(handler) => ("handler", Some(handler_path(env, handler))),
+            };
+            Some(super::BoundaryGrantEntry {
+                boundary: boundary.key.clone(),
+                capability: env.cap_display(grant.capability),
+                ops: in_order(env, grant.capability, &grant.ops),
+                provider,
+                handler,
+            })
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// What the requirements of a call into a boundary grant by themselves, for the repair of its
 /// U3021 (#2213): the repair says which grant brings in the excess.
 #[derive(Clone, Debug, Default)]
@@ -1673,13 +1892,6 @@ fn ceiling_repair(
         .iter()
         .map(|(need, _)| format!("`@{}`", need.name))
         .collect();
-    let for_them = if named.len() == 1 {
-        String::new()
-    } else if over.len() == 1 {
-        format!(" for {}", and_list(&handled))
-    } else {
-        format!(" for each of {}", and_list(&handled))
-    };
     // The requirements within the ceiling keep a narrowed grant each, in the same `with`.
     let narrowed: Vec<String> = named
         .iter()
@@ -1697,14 +1909,15 @@ fn ceiling_repair(
             and_list(&narrowed)
         ),
     };
-    let (grants, notes) = grant_list(&name, &named, &fits, &holder);
-    let notes = if notes.is_empty() {
-        notes
+    // Rule 16 (amendment of 2026-12-09): a handler grants the operations the requirement
+    // declares too, so it keeps both no more than a binding does.
+    let requirements = if handled.len() == 1 {
+        format!("requirement {}", and_list(&handled))
     } else {
-        format!(", and where {notes}")
+        format!("requirements {}", and_list(&handled))
     };
     Some(Report::advice(format!(
-        "no grant of a binding keeps both: the callee declares {declares}, and the ceiling of `{key}` allows {within}; install a handler for `{name}` whose own `uses` lie within the ceiling{for_them}{and_narrow}: `with {grants}`, where `handler <handler>(...) for {name}` is written outside the boundary{notes}, or the consumer decides between this module and its ceiling"
+        "no grant keeps both, a handler's included: the callee declares {declares}, and the ceiling of `{key}` allows {within}; narrow the callee's {requirements} to operations the ceiling allows, which changes the callee{and_narrow}, or the consumer decides between this module and its ceiling, which `una fix` never changes"
     )))
 }
 

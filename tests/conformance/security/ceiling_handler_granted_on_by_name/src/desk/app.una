@@ -1,0 +1,29 @@
+-- test: a handler granted on to a boundary by name, through a header binding, a rebinding and a lambda, grants what the requirement declares (ADR 0093 rules 13, 14, 15 and 16)
+-- spec: spec/05 §4
+-- expect: error U3021 at src/desk/app.una:15:3
+-- expect: error U3021 at src/desk/app.una:21:3
+-- expect: error U3021 at src/desk/app.una:28:3
+module desk.app
+
+import agent.triage (apply, close_one)
+import desk.tickets (Tickets, queue)
+
+--- Passes its own binding on to the boundary.
+forward(id: Int) -> Unit
+  uses @desk: Tickets[close]
+=
+  close_one(id) with @tickets = @desk
+
+--- Grants its own binding on, narrowed and under another name.
+renamed(id: Int) -> Unit
+  uses @store: Tickets[comment, close]
+=
+  close_one(id) with @tickets = @store[close]
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  forward(7) with @desk = queue([])
+  renamed(8) with @store = queue([])
+  apply(9, f: fn(t) -> @tickets.close(t)) with @tickets = queue([])
+  @console.print("done")

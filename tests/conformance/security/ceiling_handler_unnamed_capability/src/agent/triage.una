@@ -1,0 +1,9 @@
+module agent.triage
+
+import desk.payments (Payments)
+
+--- Refunds one order through whatever `@payments` the caller grants.
+pub refund_one(order: Text) -> Unit
+  uses @payments: Payments[refund]
+=
+  @payments.refund(order)

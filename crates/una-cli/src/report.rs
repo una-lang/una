@@ -126,6 +126,11 @@ struct Report {
     obligations: Counts,
     authority: Vec<AuthorityDoc>,
     handler_authority: Vec<HandlerAuthorityDoc>,
+    /// What the program's calls grant each boundary, by provider (ADR 0093 rule 16, amendment
+    /// of 2026-12-09): additive under ADR 0076; absent when no call grants a boundary
+    /// anything.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    boundary_grants: Vec<BoundaryGrantsDoc>,
     /// Every package of the program but the root, in name order (ADR 0122 rule 58).
     dependencies: Vec<DependencyDoc>,
     information: InformationDoc,
@@ -344,6 +349,45 @@ struct GrantedByDoc {
 #[derive(Serialize)]
 struct DependencyTrustDoc {
     modules: Vec<String>,
+}
+
+/// What the program grants one boundary (ADR 0093 rule 16).
+#[derive(Serialize)]
+struct BoundaryGrantsDoc {
+    boundary: String,
+    grants: Vec<BoundaryGrantDoc>,
+}
+
+#[derive(Serialize)]
+struct BoundaryGrantDoc {
+    capability: String,
+    ops: Vec<String>,
+    /// `binding`, `narrowed binding` or `handler`.
+    provider: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handler: Option<String>,
+}
+
+/// The report's `boundary_grants` (ADR 0093 rule 16): the checker's entries, sorted by
+/// boundary, grouped by it. Linear in the entries.
+fn boundary_grants(entries: &[una_check::types::BoundaryGrantEntry]) -> Vec<BoundaryGrantsDoc> {
+    let mut out: Vec<BoundaryGrantsDoc> = Vec::new();
+    for entry in entries {
+        let grant = BoundaryGrantDoc {
+            capability: entry.capability.clone(),
+            ops: entry.ops.clone(),
+            provider: entry.provider,
+            handler: entry.handler.clone(),
+        };
+        match out.last_mut() {
+            Some(last) if last.boundary == entry.boundary => last.grants.push(grant),
+            _ => out.push(BoundaryGrantsDoc {
+                boundary: entry.boundary.clone(),
+                grants: vec![grant],
+            }),
+        }
+    }
+    out
 }
 
 /// A handler with `uses` clauses (ADR 0081, #14): additive under ADR 0076.
@@ -1014,6 +1058,7 @@ fn build(
         dependencies: dependencies(package, &manifest, analysis),
         authority,
         handler_authority,
+        boundary_grants: boundary_grants(&analysis.boundary_grants),
         information: InformationDoc {
             policy_calls,
             timing: analysis
@@ -1517,6 +1562,23 @@ fn human(report: &Report) -> String {
             entry.capability,
             entry.uses.join(", ")
         ));
+    }
+    if !report.boundary_grants.is_empty() {
+        line("boundary grants:".to_owned());
+        for boundary in &report.boundary_grants {
+            for grant in &boundary.grants {
+                let by = grant
+                    .handler
+                    .as_ref()
+                    .map_or_else(|| grant.provider.to_owned(), |h| format!("handler {h}"));
+                line(format!(
+                    "  {}: {}[{}] by {by}",
+                    boundary.boundary,
+                    grant.capability,
+                    grant.ops.join(", ")
+                ));
+            }
+        }
     }
     if !report.dependencies.is_empty() {
         line("dependencies:".to_owned());

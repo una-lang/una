@@ -1,6 +1,6 @@
--- test: following U3021's repair for a withheld requirement keeps the call within the ceiling: a handler with no uses for it, and a narrowed grant for the other (ADR 0093 rules 5 and 6, #2213)
+-- test: a narrowed grant keeps one requirement within the ceiling, but since the amendment of 2026-12-09 a handler with no uses for the withheld requirement grants what it declares, so the call is refused at the requirement's operation (ADR 0093 rules 5, 6 and 16, #2213)
 -- spec: spec/05 §4
--- expect: ok
+-- expect: error U3021 at src/shop/app.una:17:3
 module shop.app
 
 import shop.quote (quote)

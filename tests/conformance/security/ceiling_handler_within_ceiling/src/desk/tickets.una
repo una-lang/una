@@ -1,0 +1,13 @@
+module desk.tickets
+
+--- A domain capability: the ticket service.
+pub capability Tickets
+  op list_open() -> List[Int]
+  op comment(id: Int, text: Text) -> Unit
+  op close(id: Int) -> Unit
+
+--- An in-memory ticket queue, with no host authority.
+pub handler queue(open: List[Int]) for Tickets
+  op list_open() = open
+  op comment(id, text) = unit
+  op close(id) = unit

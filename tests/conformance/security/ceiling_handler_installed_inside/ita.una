@@ -1,0 +1,12 @@
+ita case
+  version 0.1.0
+  edition 0.5
+
+boundaries
+  agent.triage
+    may Tickets[list_open, comment]
+
+run
+  entry desk.app
+  grants
+    console

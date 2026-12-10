@@ -1,0 +1,26 @@
+-- test: escape variant a-notes-ceiling of the 2026-12-09 ceiling check stays refused: a handler cannot carry host authority past a ceiling (ADR 0093 rules 5, 14, 15 and 16)
+-- spec: spec/05 §4
+-- expect: error U3021 at src/desk/app.una:25:3
+module desk.app
+
+import agent.triage (keep)
+import desk.notes (Notes)
+
+--- Writes a note to a file, ignoring a failure.
+write_note(path: Text, text: Text) -> Unit
+  uses @files: Files[write]
+=
+  @files.write(path, content: text)
+    if error use unit
+
+--- A handler for Notes that writes each note to a file, with its own host authority.
+handler to_disk(path: Text) for Notes
+  uses @files: Files[write]
+  op save(text) = write_note(path, text)
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[write]
+=
+  keep("escaped") with @notes = to_disk("note.txt")
+  @console.print("done")

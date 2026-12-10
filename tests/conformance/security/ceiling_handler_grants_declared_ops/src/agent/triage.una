@@ -1,0 +1,21 @@
+module agent.triage
+
+import desk.tickets (Tickets)
+
+--- Closes one ticket through whatever `@tickets` the caller grants.
+pub close_one(id: Int) -> Unit
+  uses @tickets: Tickets[close]
+=
+  @tickets.close(id)
+
+--- The open tickets, through whatever `@tickets` the caller grants.
+pub open_ones() -> List[Int]
+  uses @tickets: Tickets[list_open]
+=
+  @tickets.list_open()
+
+--- Comments on one ticket.
+pub note(id: Int, text: Text) -> Unit
+  uses @tickets: Tickets[comment]
+=
+  @tickets.comment(id, text)

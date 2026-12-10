@@ -1,0 +1,13 @@
+-- test: a capability the ceiling never names has the empty ceiling, so a handler that implements it is not granted to the boundary (ADR 0093 rule 16)
+-- spec: spec/05 §4
+-- expect: error U3021 at src/desk/app.una:12:3
+module desk.app
+
+import agent.triage (refund_one)
+import desk.payments (ledger)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  refund_one("A-1") with @payments = ledger()
+  @console.print("done")

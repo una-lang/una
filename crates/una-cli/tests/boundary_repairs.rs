@@ -2,7 +2,8 @@
 //! grants the callee's requirement narrowed to what it declares, and only within the
 //! boundary's ceiling; `una fix` applies that grant and nothing beyond it, never writes the
 //! ceiling, and never applies an edit of U3021 or U3024 (ADR 0084). U3021's repair narrows to the
-//! ceiling or says that no grant of a binding keeps both, and names a handler within the ceiling. In edition 0.3, U3001 and U3002 rank a narrowed
+//! ceiling or says that no grant keeps both, a handler's included, since a handler grants the
+//! operations its requirement declares (ADR 0093 rule 16). In edition 0.3, U3001 and U3002 rank a narrowed
 //! rebinding first and a widening of a public header last, marked as an authority change.
 
 // Tests may unwrap freely (compiler/conventions.md §1).
@@ -203,45 +204,40 @@ fn u3020_within_the_ceiling_grants_the_narrowed_requirement_first() {
 }
 
 #[test]
-fn u3020_beyond_the_ceiling_offers_only_a_handler_and_names_what_it_withholds() {
+fn u3020_beyond_the_ceiling_offers_no_grant_and_names_what_it_withholds() {
+    // ADR 0093 rule 16 (amendment of 2026-12-09): a handler grants the operations the
+    // requirement declares, so beyond the ceiling no grant keeps both, a handler's included,
+    // and the advice never widens the ceiling.
     let diagnostics = check_json("authority/boundary_repair_beyond_ceiling");
     let files = &at(&diagnostics, "U3020", 14, 3)[0];
     let net = &at(&diagnostics, "U3020", 19, 3)[0];
-    for (diagnostic, withheld) in [(files, "`write`"), (net, "`post`")] {
+    let lambda = &at(&diagnostics, "U3020", 29, 25)[0];
+    for (diagnostic, withheld) in [(files, "`write`"), (net, "`post`"), (lambda, "`write`")] {
         let rows = rows(diagnostic);
         assert_eq!(rows.len(), 1, "{rows:?}");
         let (widens, description, edit) = &rows[0];
         assert_eq!(widens, "");
         assert_eq!(edit, "", "no grant beyond the ceiling carries an edit");
         assert!(
-            description.starts_with("install a handler for `"),
+            description.contains(&format!("and withholds {withheld} of `@")),
             "{description}"
         );
         assert!(
-            description.contains(&format!("the ceiling in `una.toml` withholds {withheld}")),
+            description.contains("by a binding or by a handler, is U3021, so no grant keeps both: narrow the callee's requirement"),
             "{description}"
         );
         assert!(!description.contains("grant `with"), "{description}");
+        assert!(!description.contains("install a handler"), "{description}");
     }
     assert!(
         rows(files)[0]
             .1
-            .contains("which allows `media.store.Files[read]`")
+            .starts_with("the ceiling of `media.resize` allows `media.store.Files[read]` and")
     );
     assert!(
         rows(net)[0]
             .1
-            .contains("which allows no operation of `Net`")
-    );
-    // The same requirement in the body of a lambda: no `with` can be written there, so the
-    // advice points to a named function that installs the handler, never to a grant.
-    assert_eq!(
-        rows_at(&diagnostics, "U3020", 29, 25),
-        [row(
-            "",
-            "this call is in the body of a lambda, which is one line and cannot carry `with`, so no handler for `@files` can be installed for it here: make the call from a named function, where the statement that holds it installs a handler for `media.store.Files` whose own `uses` lie within the ceiling of `media.resize`, which allows `media.store.Files[read]`: `with @files = <handler>(...)`, where `handler <handler>(...) for media.store.Files` is written outside the boundary; the ceiling in `una.toml` withholds `write`, so no binding that permits it can be granted",
-            ""
-        )]
+            .starts_with("the ceiling of `media.resize` allows no operation of `Net` and")
     );
 }
 
@@ -636,7 +632,7 @@ fn u3021_names_the_callers_binding_and_the_handler_that_u3020_offers() {
             )],
             vec![row(
                 "",
-                "no grant of a binding keeps both: the callee declares `Clock[now]`, and the ceiling of `shop.quote` allows no operation of `Clock`; install a handler for `Clock` whose own `uses` lie within the ceiling: `with @clock = <handler>(...)`, where `handler <handler>(...) for Clock` is written outside the boundary, or the consumer decides between this module and its ceiling",
+                "no grant keeps both, a handler's included: the callee declares `Clock[now]`, and the ceiling of `shop.quote` allows no operation of `Clock`; narrow the callee's requirement `@clock` to operations the ceiling allows, which changes the callee, or the consumer decides between this module and its ceiling, which `una fix` never changes",
                 ""
             )],
         ]
@@ -644,9 +640,16 @@ fn u3021_names_the_callers_binding_and_the_handler_that_u3020_offers() {
     for text in texts.iter().flatten() {
         assert!(!text.1.contains("@y"), "{text:?}");
     }
-    assert_eq!(
-        check_json("authority/boundary_ceiling_repair_applied"),
-        Vec::<Value>::new()
+    // ADR 0093 rule 16: the handler with no `uses` grants `Clock[now]`, which the ceiling
+    // withholds, so following the old handler route is refused, naming the handler.
+    let applied = check_json("authority/boundary_ceiling_repair_applied");
+    assert_eq!(applied.len(), 1, "{applied:?}");
+    assert!(
+        applied[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("grants `@clock: Clock[now]` (by the handler `fixed`)"),
+        "{applied:?}"
     );
 }
 
@@ -682,13 +685,19 @@ fn u3021_names_the_requirement_whose_operations_the_ceiling_withholds() {
         rows(&found[0]),
         [row(
             "",
-            "no grant of a binding keeps both: the callee declares `@b: Prices[set]`, and the ceiling of `shop.quote` allows `Prices[price]`; install a handler for `Prices` whose own `uses` lie within the ceiling for `@b`, and narrow the grant of `@a` to what the callee declares: `with @a = @full[price], @b = <handler>(...)`, where `handler <handler>(...) for Prices` is written outside the boundary, or the consumer decides between this module and its ceiling",
+            "no grant keeps both, a handler's included: the callee declares `@b: Prices[set]`, and the ceiling of `shop.quote` allows `Prices[price]`; narrow the callee's requirement `@b` to operations the ceiling allows, which changes the callee, and narrow the grant of `@a` to what the callee declares, or the consumer decides between this module and its ceiling, which `una fix` never changes",
             ""
         )]
     );
-    assert_eq!(
-        check_json("authority/boundary_ceiling_repair_withheld_applied"),
-        Vec::<Value>::new()
+    // ADR 0093 rule 16: the handler for `@b` grants `Prices[set]`, which the ceiling withholds.
+    let applied = check_json("authority/boundary_ceiling_repair_withheld_applied");
+    assert_eq!(applied.len(), 1, "{applied:?}");
+    assert!(
+        applied[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("grants `@b: Prices[set]` (by the handler `frozen`)"),
+        "{applied:?}"
     );
 }
 
@@ -697,7 +706,11 @@ fn u3021_names_the_handler_whose_own_uses_bring_in_the_excess() {
     // #2213: the grant of `@prices` is already within the ceiling; the repair points at the
     // handler granted as `@clock`, not at the grant already written.
     let diagnostics = check_json("authority/boundary_ceiling_repair_handler_uses");
-    let found = at(&diagnostics, "U3021", 18, 3);
+    // ADR 0093 rule 16: the handler's own `Clock[now]` requirement is a U3021 of its own.
+    let found: Vec<Value> = at(&diagnostics, "U3021", 18, 3)
+        .into_iter()
+        .filter(|d| !d["message"].as_str().unwrap().contains("(by the handler"))
+        .collect();
     assert_eq!(found.len(), 1, "{diagnostics:?}");
     assert_eq!(
         rows(&found[0]),
@@ -765,7 +778,7 @@ fn u3021_narrows_to_the_ceiling_or_says_that_no_grant_keeps_both() {
     assert!(
         beyond_rows[0]
             .1
-            .starts_with("no grant of a binding keeps both: "),
+            .starts_with("no grant keeps both, a handler's included: "),
         "{beyond_rows:?}"
     );
     assert_eq!(beyond_rows[0].2, "");
@@ -970,5 +983,86 @@ fn una_fix_applies_the_narrowed_rebindings_of_edition_0_3_and_never_a_widening()
         text.matches("uses @files: Files[write]").count(),
         3,
         "{text}"
+    );
+}
+
+#[test]
+fn u3021_names_the_handler_that_grants_operations_beyond_the_ceiling() {
+    // ADR 0093 rule 16 (amendment of 2026-12-09): a handler grants the operations the callee's
+    // requirement declares; the message names the requirement and the handler, and the repair
+    // never raises the ceiling, nor carries an edit.
+    let diagnostics = check_json("security/ceiling_handler_grants_declared_ops");
+    let found = at(&diagnostics, "U3021", 12, 3);
+    assert_eq!(found.len(), 1, "{diagnostics:?}");
+    assert_eq!(
+        found[0]["message"],
+        "the call of `close_one` grants `@tickets: Tickets[close]` (by the handler `queue`) to `agent.triage`, whose ceiling in `ita.una` allows `Tickets[list_open, comment]`"
+    );
+    assert_eq!(
+        rows(&found[0]),
+        [row(
+            "",
+            "a handler grants the operations the callee declares, whoever implements them, so no grant keeps both: narrow the callee's requirement `@tickets` to operations the ceiling allows, `Tickets[list_open, comment]`, which changes the callee, then grant it within the ceiling; only the consumer may add `close` of `Tickets` to the ceiling in `ita.una`, and `una fix` never does",
+            ""
+        )]
+    );
+    // A capability the ceiling never names has the empty ceiling.
+    let unnamed = check_json("security/ceiling_handler_unnamed_capability");
+    let found = at(&unnamed, "U3021", 12, 3);
+    assert_eq!(found.len(), 1, "{unnamed:?}");
+    assert!(
+        found[0]["message"]
+            .as_str()
+            .unwrap()
+            .ends_with("(by the handler `ledger`) to `agent.triage`, whose ceiling in `ita.una` allows no operation of `Payments`"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn una_fix_never_adds_a_may_line_for_a_handler_beyond_the_ceiling() {
+    // ADR 0093 rule 16 and rule 6: only the consumer widens a ceiling.
+    for case in [
+        "security/ceiling_handler_grants_declared_ops",
+        "security/ceiling_handler_unnamed_capability",
+        "security/ceiling_handler_dependency",
+    ] {
+        let copy = copy_of(case);
+        let before = files_of(&copy);
+        let document = fix(&copy);
+        assert_eq!(files_of(&copy), before, "{case}: {document}");
+    }
+}
+
+/// The `boundary_grants` of `una --json report` on a copy of the case at `case`.
+fn boundary_grants(case: &str) -> Value {
+    let copy = copy_of(case);
+    let output = una(&copy, &["--json", "report", "."]);
+    json_of(&output)["boundary_grants"].clone()
+}
+
+#[test]
+fn the_report_lists_what_each_boundary_is_granted_by_provider() {
+    // ADR 0093 rule 16: a binding, a narrowed binding and a handler, each with what it grants.
+    assert_eq!(
+        boundary_grants("security/ceiling_handler_within_ceiling"),
+        serde_json::json!([{
+            "boundary": "agent.triage",
+            "grants": [
+                { "capability": "Tickets", "ops": ["comment"], "provider": "binding" },
+                { "capability": "Tickets", "ops": ["comment"], "provider": "narrowed binding" },
+                {
+                    "capability": "Tickets",
+                    "ops": ["list_open"],
+                    "provider": "handler",
+                    "handler": "desk.tickets.queue"
+                }
+            ]
+        }])
+    );
+    // Rule 17: what a boundary installs for itself is no grant, so the key is absent.
+    assert_eq!(
+        boundary_grants("security/ceiling_handler_installed_inside"),
+        Value::Null
     );
 }

@@ -1,0 +1,15 @@
+-- Written by `una ita`; do not edit.
+lock 1
+
+solver
+  encoding "una-smt-1"
+  name "z3"
+  version "5.1.0"
+  logic "QF_UFLIA"
+  steps 5000000
+  seed 0
+
+package triage 0.1.0
+  from path "deps/triage"
+  digest "sha256:5394b4455e77d2ca3b497cd523e6d7307fb3441d95dd0cfba8e1957e955810f3"
+  granted by case may Console[print]

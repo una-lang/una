@@ -1,0 +1,19 @@
+-- test: escape variant c8b-boundary-handler-same-with of the 2026-12-09 ceiling check stays refused: a handler cannot carry host authority past a ceiling (ADR 0093 rules 5, 14, 15 and 16)
+-- spec: spec/05 §4
+-- expect: error U3021 at src/desk/app.una:18:39
+module desk.app
+
+import agent.triage (boundary_disk)
+import desk.notes (Notes)
+
+local_keep(text: Text) -> Unit
+  uses @notes: Notes[save]
+=
+  @notes.save(text)
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[write]
+=
+  local_keep("escaped") with @notes = boundary_disk(), @files = @files
+  @console.print("done")

@@ -156,6 +156,8 @@ struct Analysis {
     headers: Vec<Header>,
     /// The `uses` of the package's handlers, with their operations' labels (ADR 0094).
     handler_headers: Vec<HandlerHeader>,
+    /// What each boundary is granted, by provider (ADR 0093 rule 16), for the report.
+    boundary_grants: Vec<una_check::types::BoundaryGrantEntry>,
     program: una_core::Program,
     entry: Option<String>,
     pending: Vec<PendingObligation>,
@@ -358,6 +360,7 @@ fn analyze_and(
         interner,
         headers: types.headers,
         handler_headers: types.handler_headers,
+        boundary_grants: types.boundary_grants,
         program: types.program,
         entry,
         pending: types.obligations,
@@ -395,6 +398,7 @@ fn environment_failure(probe: &str) -> Analysis {
         interner: Interner::new(),
         headers: Vec::new(),
         handler_headers: Vec::new(),
+        boundary_grants: Vec::new(),
         program: una_core::Program::default(),
         entry: None,
         pending: Vec::new(),
