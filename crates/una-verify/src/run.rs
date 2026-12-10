@@ -147,7 +147,9 @@ fn requested(obligation: &Obligation) -> Vec<F> {
         }
     }
     for number in 1..=obligation.paths.len() {
-        terms.push(path_selector(number));
+        let selector = path_selector(number);
+        seen.insert(selector.clone());
+        terms.push(selector);
     }
     for term in obligation.query.applications() {
         if let F::Const(Const {
@@ -155,14 +157,16 @@ fn requested(obligation: &Obligation) -> Vec<F> {
             ..
         }) = term
         {
+            seen.insert(term.clone());
             terms.push(term);
         }
     }
     // ADR 0053: every application of uninterpreted arithmetic and its operands, so that the
-    // model can be checked against real arithmetic.
+    // model can be checked against real arithmetic. `seen` holds every term pushed so far, so
+    // the test is the scan of `terms` it replaces, in O(log n) comparisons (#2608).
     for (application, left, right) in uninterpreted(obligation) {
         for term in [application, left, right] {
-            if !terms.contains(&term) {
+            if seen.insert(term.clone()) {
                 terms.push(term);
             }
         }
@@ -899,16 +903,23 @@ fn verify_once(obligations: &[Obligation], settings: &Settings) -> Result<Vec<Ou
     Ok(outcomes)
 }
 
+/// The value of each requested term in a refuted answer, as the solver prints it, indexed
+/// once (#2608): building the index is O(n log n) and a lookup O(log n) comparisons of terms,
+/// where a scan of the requested terms per lookup made a counterexample O(shown × requested).
+/// A term requested twice keeps the value of its first position, as the scan found it; a term
+/// past the values the solver gave has none.
+fn model<'r>(requested: &'r [F], answer: &'r Answer) -> BTreeMap<&'r F, &'r str> {
+    let mut index = BTreeMap::new();
+    for (term, value) in requested.iter().zip(&answer.values) {
+        index.entry(term).or_insert(value.as_str());
+    }
+    index
+}
+
 /// The values of the requested terms in a refuted answer, as the solver prints them.
 fn values<'r>(requested: &'r [F], answer: &'r Answer) -> impl Fn(&F) -> String + 'r {
-    move |term: &F| {
-        requested
-            .iter()
-            .position(|r| r == term)
-            .and_then(|i| answer.values.get(i))
-            .cloned()
-            .unwrap_or_default()
-    }
+    let index = model(requested, answer);
+    move |term: &F| index.get(term).map(|v| (*v).to_owned()).unwrap_or_default()
 }
 
 /// The script of an obligation's query with the uninterpreted arithmetic of `spec/12 §2`
@@ -994,14 +1005,7 @@ fn outcome(
     // uninterpreted arithmetic is no execution, so the obligation is unknown, with no
     // counterexample.
     if answer.status == Status::Refuted {
-        let value = |term: &F| {
-            requested
-                .iter()
-                .position(|r| r == term)
-                .and_then(|i| answer.values.get(i))
-                .cloned()
-                .unwrap_or_default()
-        };
+        let value = values(requested, answer);
         if !agrees(obligation, &value) {
             // The diagnostic still points at the returned expression of the model's path.
             let path = (1..=obligation.paths.len())
@@ -1041,8 +1045,9 @@ fn outcome(
     }
     let mut bindings = Vec::new();
     let mut path = None;
-    if answer.status == Status::Refuted {
-        let value = values(requested, answer);
+    // One index of a refuted answer serves its path and its division (#2608).
+    let value = (answer.status == Status::Refuted).then(|| values(requested, answer));
+    if let Some(value) = &value {
         bindings = shown_bindings(&obligation.shown, requested, answer);
         for number in 1..=obligation.paths.len() {
             let selector = path_selector(number);
@@ -1053,23 +1058,20 @@ fn outcome(
         }
     }
     // ADR 0054, amendment of 2026-10-08: a model whose path divides by zero is no run.
-    let division = (answer.status == Status::Refuted)
-        .then(|| {
-            let value = values(requested, answer);
-            // An obligation at one site has one entry; a return obligation one per path.
-            let taken = if obligation.paths.is_empty() {
-                Some(0)
-            } else {
-                path
-            };
-            obligation
-                .divisions
-                .get(taken?)?
-                .iter()
-                .find(|(divisor, _)| integer(&value(divisor)) == Some(0))
-                .map(|(_, span)| *span)
-        })
-        .flatten();
+    let division = value.as_ref().and_then(|value| {
+        // An obligation at one site has one entry; a return obligation one per path.
+        let taken = if obligation.paths.is_empty() {
+            Some(0)
+        } else {
+            path
+        };
+        obligation
+            .divisions
+            .get(taken?)?
+            .iter()
+            .find(|(divisor, _)| integer(&value(divisor)) == Some(0))
+            .map(|(_, span)| *span)
+    });
     if division.is_some() {
         bindings.clear();
     }
@@ -1087,24 +1089,26 @@ fn outcome(
 /// The counterexample of a refuted `answer`: each shown term with its value. A term the
 /// solver gave no value, or an empty one, is left out, never shown empty (#668).
 fn shown_bindings(shown: &[Shown], requested: &[F], answer: &Answer) -> Vec<Binding> {
+    let index = model(requested, answer);
     let value = |term: &F| {
-        requested
-            .iter()
-            .position(|r| r == term)
-            .and_then(|i| answer.values.get(i))
+        index
+            .get(term)
             .filter(|value| !value.is_empty())
-            .cloned()
+            .map(|value| (*value).to_owned())
     };
-    let texts: Vec<(String, String)> = requested
-        .iter()
-        .filter_map(|term| match term {
-            F::Const(Const {
-                role: ConstRole::Text(text),
-                ..
-            }) => Some((value(term)?, text.clone())),
-            _ => None,
-        })
-        .collect();
+    // The text of each value of a text literal; of two literals with one value, the first
+    // requested names it, as the scan of the requested terms found it (#2608).
+    let mut texts: BTreeMap<String, &str> = BTreeMap::new();
+    for term in requested {
+        if let F::Const(Const {
+            role: ConstRole::Text(text),
+            ..
+        }) = term
+            && let Some(raw) = value(term)
+        {
+            texts.entry(raw).or_insert(text.as_str());
+        }
+    }
     let mut bindings: Vec<Binding> = Vec::new();
     let mut names: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
     for shown in shown {
@@ -1154,8 +1158,8 @@ fn shown_bindings(shown: &[Shown], requested: &[F], answer: &Answer) -> Vec<Bind
                 let Some(raw) = value(&shown.term) else {
                     continue;
                 };
-                match texts.iter().find(|(v, _)| *v == raw) {
-                    Some((_, text)) => serde_json::Value::String(una_core::quote(text)),
+                match texts.get(&raw) {
+                    Some(text) => serde_json::Value::String(una_core::quote(text)),
                     // An `F64` shows its rendering, as a JSON string (ADR 0114 rule 8.6).
                     None => match float_rendering(&raw) {
                         Some(text) => serde_json::Value::String(text),
@@ -1552,6 +1556,152 @@ mod missing_values_tests {
         assert_eq!(
             names(&refuted(&["true", "", ""], None)),
             [("flag".to_owned(), serde_json::json!(true))]
+        );
+    }
+
+    #[test]
+    fn a_large_counterexample_renders_in_the_order_and_with_the_ties_of_the_scan() {
+        // #2608: the values are looked up through an index of the requested terms, built once,
+        // where each lookup scanned them. The counterexample stays the same: the shown order,
+        // the first value of a term requested twice, the first text of a shared value, a
+        // missing, empty or unrequested value left out, a guard that hides, and a name that
+        // shows once.
+        const N: usize = 400;
+        let text = |k: usize| {
+            F::Const(Const {
+                name: format!("text{k}"),
+                sort: "u!Str".to_owned(),
+                role: ConstRole::Text(format!("t{k}")),
+            })
+        };
+        let x = |i: usize| constant(&format!("x{i}"), "Int");
+        let (tag_one, tag_zero, tag_empty) = (
+            constant("tag_one", "Int"),
+            constant("tag_zero", "Int"),
+            constant("tag_empty", "Int"),
+        );
+        let mut terms = vec![tag_one.clone(), tag_zero.clone(), tag_empty.clone()];
+        let mut values: Vec<String> = vec!["1".to_owned(), "0".to_owned(), String::new()];
+        let mut shown_terms = Vec::new();
+        let mut expected = Vec::new();
+        for i in 0..N {
+            let term = x(i);
+            let name = format!("v{i}");
+            let mut entry = shown(&name, &term, Show::Value);
+            let (raw, value) = match i % 16 {
+                0 | 8 => (format!("(- {i})"), Some(serde_json::json!(-(i as i64)))),
+                1 => (String::new(), None),
+                9 => {
+                    // A shown term the script never requested has no value.
+                    entry.term = constant(&format!("missing{i}"), "Int");
+                    (i.to_string(), None)
+                }
+                2 | 10 => {
+                    entry.guards = vec![(tag_one.clone(), 1)];
+                    (i.to_string(), Some(serde_json::json!(i)))
+                }
+                3 | 11 => {
+                    entry.guards = vec![(tag_zero.clone(), 1)];
+                    (i.to_string(), None)
+                }
+                4 | 12 => {
+                    entry.guards = vec![(tag_zero.clone(), 0), (tag_empty.clone(), 0)];
+                    (i.to_string(), None)
+                }
+                5 | 13 => {
+                    entry.show = Show::Opaque("S".to_owned());
+                    let shared = i % 5;
+                    (
+                        format!("u!Str!val!{shared}"),
+                        Some(serde_json::json!(una_core::quote(&format!("t{shared}")))),
+                    )
+                }
+                6 | 14 => {
+                    entry.show = Show::Opaque("S".to_owned());
+                    (
+                        format!("u!S!val!{i}"),
+                        Some(serde_json::json!(format!("S#{i}"))),
+                    )
+                }
+                _ => {
+                    // Two variants share a name: the first that shows wins.
+                    entry.name = format!("pair{}", i / 16);
+                    entry.show = Show::Variant {
+                        tag: term.clone(),
+                        names: vec!["A".to_owned(), "B".to_owned()],
+                    };
+                    let shows = i % 16 == 7;
+                    ("1".to_owned(), shows.then(|| serde_json::json!("B")))
+                }
+            };
+            terms.push(term);
+            values.push(raw);
+            if let Some(value) = value {
+                expected.push(una_diag::Binding {
+                    name: entry.name.clone(),
+                    value,
+                    label: None,
+                });
+            }
+            shown_terms.push(entry);
+        }
+        // Ten texts whose values pair up: the first of each pair names the value.
+        for k in 0..10 {
+            terms.push(text(k));
+            values.push(format!("u!Str!val!{}", k % 5));
+        }
+        // A term requested twice keeps its first value.
+        terms.push(x(0));
+        values.push("999".to_owned());
+        // A requested term past the values the solver gave has none.
+        let late = constant("late", "Int");
+        terms.push(late.clone());
+        shown_terms.push(shown("late", &late, Show::Value));
+        let values: Vec<&str> = values.iter().map(String::as_str).collect();
+        let bindings = shown_bindings(&shown_terms, &terms, &refuted(&values, None));
+        assert_eq!(expected.len(), N / 16 * 9);
+        assert_eq!(bindings, expected);
+    }
+
+    #[test]
+    fn a_counterexample_scales_with_its_terms_not_shown_times_requested() {
+        // #2608 (CLAUDE.md, Performance): the time per shown term of a counterexample of `n`
+        // shown terms, each requested once, in reverse order so that a scan finds none early.
+        // Through the index a lookup costs O(log n), so sixteen times the terms cost about
+        // 1.4 times as much per term; a scan of the requested terms per lookup costs O(n),
+        // sixteen times as much. The bound of 4 sits between the two, and the shortest of
+        // three runs at each size keeps a loaded machine from inflating it.
+        use std::time::Instant;
+
+        let per_term = |n: usize| {
+            let terms: Vec<F> = (0..n).map(|i| constant(&format!("x{i}"), "Int")).collect();
+            let shown_terms: Vec<Shown> = terms
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(i, term)| shown(&format!("v{i}"), term, Show::Value))
+                .collect();
+            let values: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+            let values: Vec<&str> = values.iter().map(String::as_str).collect();
+            let answer = refuted(&values, None);
+            let started = Instant::now();
+            let bindings = shown_bindings(
+                std::hint::black_box(&shown_terms),
+                std::hint::black_box(&terms),
+                std::hint::black_box(&answer),
+            );
+            let elapsed = started.elapsed().as_secs_f64();
+            assert_eq!(bindings.len(), n);
+            assert_eq!(bindings[0].value, serde_json::json!(n - 1));
+            elapsed / n as f64
+        };
+        let shortest = |n: usize| (0..3).map(|_| per_term(n)).fold(f64::INFINITY, f64::min);
+        per_term(512);
+        let small = shortest(512);
+        let large = shortest(8192);
+        assert!(
+            large <= small * 4.0,
+            "the time per shown term grew from {small:e} s at 512 terms to {large:e} s at 8192"
         );
     }
 
