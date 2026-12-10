@@ -70,7 +70,7 @@ edition 0.2 -> 0.4: 1 diagnostic
 
 | `una.toml` | `ita.una` |
 | --- | --- |
-| `[package] name`, `version`, `edition` | `ita <name>`, `version`, `edition 0.4` |
+| `[package] name`, `version`, `edition` | `ita <name>`, `version`, `edition 0.4`, or `edition 0.5` when `una.toml` names it |
 | `[labels] categories` | `labels`, one per line |
 | `[trusted] modules` | `trusted` |
 | `[escape_budget] checked_per_module` | `escapes`, `checked per module <n>`, `0` included |
