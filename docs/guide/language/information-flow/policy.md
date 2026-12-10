@@ -305,7 +305,7 @@ Policies are the same in editions `0.1` and `0.2`.
 
 ## Normative source
 
-- `spec/07 §5`: declassification policies, rules 1 to 6; `spec/07 §6`: trusted modules.
+- `spec/07 §5`: declassification policies, rules 1 to 6 and 8; `spec/07 §6`: trusted modules.
 - `spec/02 §4`: the grammar.
 - `spec/13 §6`: the build report.
 - `spec/14 §3`: `Keys.hmac` and its labels.
