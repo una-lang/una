@@ -10,7 +10,7 @@ pub main() -> Unit
   uses @server: HttpServer[next, reply, close]
 =
   const first = attempt @server.next() within 100 * millisecond
-  when first
+  const answered = when first
     is Ok(exchange) ->
       @server.reply(to: exchange.right, reply: Reply(status: 204, headers: [], body: ""))
         if error use unit

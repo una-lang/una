@@ -1,6 +1,6 @@
 -- test: a `first of` over `HttpServer.next` and a timer cannot let a losing branch cancel `next`: no branch of `first of` may reach an operation of `HttpServer` (U3033, spec/31 §1 rule 4), so the check of a deadline over `next` needs no rule at the race (Owner decision 73, ADR 0116 amendment of 2026-12-09, #2866) (also spec/27 §6)
 -- spec: spec/31 §1
--- expect: error U3033 at src/srv.una:36:5
+-- expect: error U3033 at src/srv.una:37:5
 module srv
 
 import std.host (HttpServer)
@@ -22,8 +22,9 @@ took() -> Int
     is Ok(exchange) -> 0
     is Err(failure) -> 1
 
---- A timer: work that a deadline of 100 ms cuts.
-timer() -> Int
+--- A timer: work that a deadline of 100 ms cuts. Its result carries the deadline's timing
+--- label, at least `internal` in a package that serves (`L_srv`, spec/31 §1 rule 5 item 7).
+timer() -> internal Int
 =
   const spent = spin(4000000000) within 100 * millisecond
     if error use 2

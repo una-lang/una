@@ -13,7 +13,7 @@ crunch(key: secret Int) -> secret Int
     acc = acc + 1
   acc
 
-take() -> Unit
+wait_token() -> Unit
   uses @gate: Limit[acquire]
 =
   const took = attempt @gate.acquire()
@@ -22,9 +22,9 @@ take() -> Unit
 step() -> Unit
   uses @gate: Limit[acquire]
 =
-  take()
+  wait_token()
 
---- The loop reaches `acquire` through `step` and `take`.
+--- The loop reaches `acquire` through `step` and `wait_token`.
 poll(key: secret Int) -> Unit
   diverges
 =
