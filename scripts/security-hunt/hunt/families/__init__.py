@@ -2,7 +2,7 @@
 function `(seed, edition) -> Program`, registered in `OPERATORS` by its id."""
 
 from . import (boundaries, composed, composed2, concurrency, conditions, dependencies, fragment,
-               generics, handlers, keys, ordering, payloads, registry, servers, sums, timing,
+               generics, handlers, keys, loops, ordering, payloads, registry, servers, sums, timing,
                trusted)
 
 OPERATORS = {}
@@ -29,6 +29,10 @@ TIMING_OPERATORS = dict(timing.OPERATORS)
 # Family N, servers (#1011), runs through a script of connections in `hunt servers` alone, never in
 # the release gate's fixed run: so it is kept apart too.
 SERVER_OPERATORS = dict(servers.OPERATORS)
+
+# Family L, long-running loop forms (#2908), runs in `hunt loops` alone, in editions 0.5 and 0.4,
+# never in the release gate's fixed run: so it is kept apart too.
+LOOP_OPERATORS = dict(loops.OPERATORS)
 
 # The editions of the fixed run, by operator: 0.1 and 0.2 unless the operator's family says
 # otherwise. An operator of an edition 0.3 rule runs 0.2, as the edition gate's probe, and 0.3;

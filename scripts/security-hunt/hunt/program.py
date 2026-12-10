@@ -85,6 +85,10 @@ class Program:
     # `hunt/serving.py` reads it; empty for every other family. The manifest writes it only when
     # it is not empty, so the rows of every other family are unchanged.
     serve: dict = field(default_factory=dict)
+    # The sites the build report must list (family L's accounting oracle, `hunt loops`, #2908):
+    # `policy_calls`, a list of `[file, line, col]`, and `checked`, a count. Empty for every other
+    # family, and the manifest writes it only when it is not empty.
+    sites: dict = field(default_factory=dict)
 
     def __post_init__(self):
         if self.cls not in CLASSES:
@@ -136,6 +140,7 @@ class Program:
             **({"command": self.command} if self.command != "check" else {}),
             **({"floors": self.floors} if self.floors else {}),
             **({"serve": self.serve} if self.serve else {}),
+            **({"sites": self.sites} if self.sites else {}),
         }
 
     def digest(self):
