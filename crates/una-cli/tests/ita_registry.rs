@@ -948,16 +948,24 @@ fn unbundle_refuses_a_link_to_a_large_file() {
 const LEDGER_OF: &[u8] =
     b"module ledger\n\npub each(action: fn(Int) -> Unit) -> Unit\n  uses of action\n=\n  action(1)\n  action(2)\n";
 
-/// A statement that leaves out a `uses of` clause understates the code: the archive is refused
-/// when it is fetched (rule 37), as for a capability it leaves out.
+/// F6: a statement that states no `uses of` clause predates them, and is fetched as it was:
+/// its capabilities are compared, its clauses are the code's. A statement that states clauses
+/// must state the code's: one that leaves out a clause of its code is refused (rule 37).
 #[test]
-fn a_statement_without_the_of_clause_of_its_code_is_refused_at_fetch() {
-    let (registry, _, _) = published_registry_with(
-        "of-understated",
-        LEDGER_OF,
-        &std::collections::BTreeMap::new(),
-    );
-    let (dir, _, itaoca) = project("of-understated", &registry);
+fn a_statement_that_predates_of_clauses_is_fetched_and_a_wrong_one_is_refused() {
+    let (registry, _, _) =
+        published_registry_with("of-legacy", LEDGER_OF, &std::collections::BTreeMap::new());
+    let (dir, _, itaoca) = project("of-legacy", &registry);
+    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    let (status, out, err) = una_in(&["una", "ita", "fetch", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    let wrong = std::collections::BTreeMap::from([(
+        "of".to_owned(),
+        std::collections::BTreeSet::from(["ledger.walk.step".to_owned()]),
+    )]);
+    let (registry, _, _) = published_registry_with("of-wrong", LEDGER_OF, &wrong);
+    let (dir, _, itaoca) = project("of-wrong", &registry);
     let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
     assert_eq!(status, 0, "{out}{err}");
     let (status, out, err) = una_in(&["una", "--json", "ita", "fetch", path(&dir)], &itaoca);

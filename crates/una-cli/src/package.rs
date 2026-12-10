@@ -114,6 +114,9 @@ pub struct RegistryOrigin {
     pub source: String,
     /// Its index among the lock's packages.
     pub lock: usize,
+    /// The `authority` its stored release statement gives, read from the provenance verified
+    /// when it was loaded; `None` when the statement could not be read (#2952, F5).
+    pub stated: Option<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
 }
 
 /// Loads the package at `path` (ADR 0021 rule 1). Its registry packages are looked for in its
@@ -310,6 +313,7 @@ fn mount_registry(
         registry: Some(RegistryOrigin {
             source: source.to_owned(),
             lock: index,
+            stated: stated_authority(&loaded.provenance),
         }),
     };
     for file in loaded.tree.files() {
@@ -324,6 +328,18 @@ fn mount_registry(
         }
     }
     package.dependencies.push(dependency);
+}
+
+/// The `authority` of the release statement held in the provenance document `bytes`, which
+/// loading verified (#2952, F5). O(n) for n bytes.
+fn stated_authority(
+    bytes: &[u8],
+) -> Option<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>> {
+    let document = una_project::provenance::parse(bytes).ok()?;
+    let note = una_project::tlog::note::parse_note(&document.statement).ok()?;
+    una_project::tlog::release::parse_statement(&note.text)
+        .ok()
+        .map(|statement| statement.authority)
 }
 
 /// A package of edition 0.4 from its files in memory, by their paths in the package: its

@@ -1823,6 +1823,13 @@ mod registry {
     }
 
     pub fn release() -> Release {
+        release_with(b"module ledger\n\npub total() -> Int = 3\n", "none")
+    }
+
+    /// A release whose module `ledger` is `module` and whose statement's `authority` is
+    /// `authority`, signed and logged as a registry would, stored by the caller with no check of
+    /// the authority against the code: as a release stored before a rule was checked (#2952).
+    pub fn release_with(module: &[u8], authority: &str) -> Release {
         let mut files = vec![
             File {
                 path: "ita.una".to_owned(),
@@ -1830,7 +1837,7 @@ mod registry {
             },
             File {
                 path: "src/ledger.una".to_owned(),
-                bytes: b"module ledger\n\npub total() -> Int = 3\n".to_vec(),
+                bytes: module.to_vec(),
             },
         ];
         let archive = archive(&mut files).unwrap();
@@ -1857,7 +1864,7 @@ mod registry {
         let root_document = format!("{text}\n{}", sign_line(&r1, &k1, &text));
         let manifest = sha256_digest(&files.iter().find(|f| f.path == "ita.una").unwrap().bytes);
         let statement_text = format!(
-            "ita-release/1\nsource acme\nname acme/ledger\nversion 0.3.1\nprevious none\ndigest {digest}\nmanifest {manifest}\nedition 0.4\nauthority none\ntrust none\n"
+            "ita-release/1\nsource acme\nname acme/ledger\nversion 0.3.1\nprevious none\ndigest {digest}\nmanifest {manifest}\nedition 0.4\nauthority {authority}\ntrust none\n"
         );
         let (publisher_pair, publisher) = keypair(50, "acme.publisher");
         let statement = format!(
@@ -2472,31 +2479,25 @@ fn a_dependency_granted_a_binding_lists_the_capability() {
     assert_eq!(entry["authority"], serde_json::json!(["Console[print]"]));
 }
 
-/// The consent review of a package that takes a callback says so, and the lock records it.
+// --- #2952: the lock records the use; a wider use needs `--accept-use` -----------------------
+
+/// The lock of f3 records the use, in format 2, and is the lock `una ita lock` writes.
 #[test]
-fn the_lock_review_lists_an_of_clause_and_the_lock_records_it() {
-    let dir = store_with("review-f3", PARCELS_OF, ROOT_OF);
-    let (code, out, _) = una(&["una", "--json", "ita", "lock", "--dry-run", path(&dir)]);
-    assert_eq!(code, 1, "{out}");
-    let document: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(
-        document["changes"][0]["authority"],
-        serde_json::json!(["of label.repeat.action"])
-    );
+fn the_lock_records_the_use_in_format_2() {
+    let dir = store_with("lock-f3", PARCELS_OF, ROOT_OF);
     let out = accept_parcels(&dir);
     assert!(
-        out.starts_with("add parcels 1.2.0 (path deps/parcels): digest sha256:")
-            && out.ends_with("; may Console[print]; uses of label.repeat.action\nwrote ita.lock\n"),
+        out.ends_with("; may Console[print]; uses of label.repeat.action\nwrote ita.lock\n"),
         "{out}"
     );
     let lock = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    assert!(lock.contains("\nlock 2\n"), "{lock}");
     assert!(
         lock.ends_with(
             "  granted by store may Console[print]\n  uses \"of label.repeat.action\"\n"
         ),
         "{lock}"
     );
-    // The lock is what `una ita lock` writes, and the package checks with it.
     let (code, out, err) = una(&["una", "ita", "lock", "--check", path(&dir)]);
     assert_eq!(code, 0, "{out}{err}");
     let (code, out, _) = una(&["una", "ita", "lock", path(&dir)]);
@@ -2505,12 +2506,21 @@ fn the_lock_review_lists_an_of_clause_and_the_lock_records_it() {
     assert_eq!(checked.diagnostics, []);
 }
 
-/// The upgrade probe of #2947: a root locked against `parcels` 1.0.0, which uses nothing, then
-/// moved to 2.0.0, which starts running the root's console through a `uses of` callback. The
-/// review shows the authority change, `nothing -> of label.repeat.action`, and `--json` gives
-/// both sides. On v0.5.5 it read `uses nothing` before and after.
+/// The diagnostics of `una check` as `code: message`.
+fn checked(dir: &Path) -> Vec<String> {
+    una_cli::check(dir, una_cli::Tier::Zero)
+        .unwrap()
+        .diagnostics
+        .iter()
+        .map(|d| format!("{}: {}", d.code, d.message))
+        .collect()
+}
+
+/// F1 and F2, the upgrade probe: `parcels` 1.0.0 uses nothing; 2.0.0 runs the root's console
+/// through a `uses of` callback. Loading refuses the changed code until it is locked again, and
+/// locking refuses the wider use until `--accept-use parcels` consents to it.
 #[test]
-fn an_upgrade_that_starts_taking_a_callback_shows_in_the_review() {
+fn an_upgrade_that_starts_taking_a_callback_needs_accept_use() {
     let dir = store_with("upgrade", PARCELS_NOTHING, ROOT_NOTHING);
     set_parcels(&dir, "1.0.0", PARCELS_NOTHING, ROOT_NOTHING);
     let out = accept_parcels(&dir);
@@ -2518,19 +2528,41 @@ fn an_upgrade_that_starts_taking_a_callback_shows_in_the_review() {
         out.ends_with("; may Console[print]; uses nothing\nwrote ita.lock\n"),
         "{out}"
     );
-    let lock = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
-    assert!(!lock.contains("  uses "), "{lock}");
+    let before = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    assert!(before.ends_with("  uses \"nothing\"\n"), "{before}");
     set_parcels(&dir, "2.0.0", PARCELS_OF, ROOT_OF);
-    let (code, out, err) = una(&["una", "ita", "lock", "--dry-run", path(&dir)]);
-    assert_eq!(code, 0, "{err}");
+    // F2: the changed code is not the content the lock records.
     assert!(
-        out.starts_with("change parcels 1.0.0 -> 2.0.0 (path deps/parcels): digest sha256:")
+        checked(&dir)
+            .iter()
+            .any(|d| d
+                .starts_with("U7009: the code of `parcels` is not the content ita.lock records")),
+        "{:?}",
+        checked(&dir)
+    );
+    // F1: refused, with the review and the flag to copy; nothing written.
+    let (code, out, err) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(
+        out.contains("; may Console[print]; uses nothing -> of label.repeat.action\n")
             && out.ends_with(
-                "; may Console[print]; uses nothing -> of label.repeat.action\n--dry-run: nothing written\n"
+                "to accept, after reviewing: una ita lock --accept-use parcels\nnothing written\n"
             ),
         "{out}"
     );
-    let (_, out, _) = una(&["una", "--json", "ita", "lock", "--dry-run", path(&dir)]);
+    assert!(
+        err.contains("U7009")
+            && err.contains(
+                "`parcels` now uses of label.repeat.action, beyond `nothing` in ita.lock"
+            ),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("ita.lock")).unwrap(),
+        before
+    );
+    let (code, out, _) = una(&["una", "--json", "ita", "lock", "--dry-run", path(&dir)]);
+    assert_eq!(code, 1);
     let document: serde_json::Value = serde_json::from_str(&out).unwrap();
     let change = &document["changes"][0];
     assert_eq!(change["authority_from"], serde_json::json!([]));
@@ -2538,16 +2570,213 @@ fn an_upgrade_that_starts_taking_a_callback_shows_in_the_review() {
         change["authority"],
         serde_json::json!(["of label.repeat.action"])
     );
-    // Written, the lock records it, so the next change is compared against it.
-    let (code, _, _) = una(&["una", "ita", "lock", path(&dir)]);
-    assert_eq!(code, 0);
-    set_parcels(&dir, "3.0.0", PARCELS_USES, ROOT_USES);
-    let (code, out, _) = una(&["una", "ita", "lock", "--dry-run", path(&dir)]);
-    assert_eq!(code, 0);
+    // The accepted twin: consent recorded, and the package loads.
+    let (code, out, err) = una(&["una", "ita", "lock", "--accept-use", "parcels", path(&dir)]);
+    assert_eq!(code, 0, "{out}{err}");
     assert!(
-        out.ends_with(
-            "; may Console[print]; uses of label.repeat.action -> Console[print]\n--dry-run: nothing written\n"
+        std::fs::read_to_string(dir.join("ita.lock"))
+            .unwrap()
+            .ends_with("  uses \"of label.repeat.action\"\n")
+    );
+    assert_eq!(checked(&dir), Vec::<String>::new());
+}
+
+/// F1 by an explicit `uses`: the same consent. A narrower use needs none.
+#[test]
+fn a_wider_explicit_use_needs_accept_use_and_a_narrower_one_does_not() {
+    let dir = store_with("explicit", PARCELS_NOTHING, ROOT_NOTHING);
+    accept_parcels(&dir);
+    set_parcels(&dir, "1.3.0", PARCELS_USES, ROOT_USES);
+    let (code, out, err) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        err.contains("`parcels` now uses Console[print], beyond `nothing` in ita.lock"),
+        "{err}"
+    );
+    let (code, _, err) = una(&["una", "ita", "lock", "--accept-use", "parcels", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    // Back to a package that uses nothing: narrower, written with no flag.
+    set_parcels(&dir, "1.4.0", PARCELS_NOTHING, ROOT_NOTHING);
+    let (code, out, err) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.contains("; uses Console[print] -> nothing\nwrote ita.lock\n"),
+        "{out}"
+    );
+}
+
+/// `--accept-use` follows the usage rules of `--accept-authority`.
+#[test]
+fn accept_use_names_a_need() {
+    let dir = store_with("accept-use-usage", PARCELS_OF, ROOT_OF);
+    let (code, _, err) = una(&[
+        "una",
+        "ita",
+        "lock",
+        "--accept-use",
+        "elsewhere",
+        path(&dir),
+    ]);
+    assert_eq!(code, 2);
+    assert!(
+        err.contains("`--accept-use elsewhere` names no need of ita.una"),
+        "{err}"
+    );
+    let (code, _, err) = una(&["una", "ita", "lock", "--accept-use=", path(&dir)]);
+    assert_eq!(code, 2);
+    assert!(err.contains("`--accept-use` names the package"), "{err}");
+}
+
+/// F3: a `uses` line edited by hand is refused by loading and by `--check`; F7: a lock of
+/// format 2 must record every path package's use, and one of format 1 records none.
+#[test]
+fn a_recorded_use_that_is_not_the_code_s_is_refused() {
+    let dir = store_with("tampered", PARCELS_OF, ROOT_OF);
+    accept_parcels(&dir);
+    let good = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    let wider = good.replace(
+        "uses \"of label.repeat.action\"",
+        "uses \"Console[print], of label.repeat.action\"",
+    );
+    std::fs::write(dir.join("ita.lock"), &wider).unwrap();
+    assert!(
+        checked(&dir).iter().any(|d| d.starts_with(
+            "U7009: ita.lock records that `parcels` uses Console[print], of label.repeat.action, but its code uses of label.repeat.action"
+        )),
+        "{:?}",
+        checked(&dir)
+    );
+    let (code, _, err) = una(&["una", "ita", "lock", "--check", path(&dir)]);
+    assert_eq!(code, 1, "{err}");
+    // The line taken out of a lock of format 2.
+    let without = good.replace("  uses \"of label.repeat.action\"\n", "");
+    std::fs::write(dir.join("ita.lock"), &without).unwrap();
+    assert!(
+        checked(&dir)
+            .iter()
+            .any(|d| d.contains("has no `uses` line")),
+        "{:?}",
+        checked(&dir)
+    );
+    // A `uses` line in a lock of format 1.
+    std::fs::write(
+        dir.join("ita.lock"),
+        good.replace("\nlock 2\n", "\nlock 1\n"),
+    )
+    .unwrap();
+    assert!(
+        checked(&dir)
+            .iter()
+            .any(|d| d.contains("a `uses` line belongs to a path package of lock format 2")),
+        "{:?}",
+        checked(&dir)
+    );
+    // The accepted twin.
+    std::fs::write(dir.join("ita.lock"), &good).unwrap();
+    assert_eq!(checked(&dir), Vec::<String>::new());
+}
+
+/// F4: a lock of format 1, written before the use was recorded, is the baseline state. With the
+/// code its digest pins, the first lock records the use with no flag and says so; with changed
+/// code, the use before is not known, so it needs `--accept-use`.
+#[test]
+fn a_lock_of_format_1_records_its_baseline_once() {
+    let dir = store_with("baseline", PARCELS_OF, ROOT_OF);
+    accept_parcels(&dir);
+    let current = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    let old = current
+        .replace("\nlock 2\n", "\nlock 1\n")
+        .replace("  uses \"of label.repeat.action\"\n", "");
+    std::fs::write(dir.join("ita.lock"), &old).unwrap();
+    assert_eq!(checked(&dir), Vec::<String>::new());
+    let (code, out, err) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.starts_with(
+            "the lock recorded no use of `parcels`; recorded it as of label.repeat.action, from its code, which the lock's digest still pins\n"
         ),
         "{out}"
     );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("ita.lock")).unwrap(),
+        current
+    );
+    // The refused twin: a lock of format 1 and code changed since.
+    let dir = store_with("baseline-changed", PARCELS_NOTHING, ROOT_NOTHING);
+    accept_parcels(&dir);
+    let old = std::fs::read_to_string(dir.join("ita.lock"))
+        .unwrap()
+        .replace("\nlock 2\n", "\nlock 1\n")
+        .replace("  uses \"nothing\"\n", "");
+    std::fs::write(dir.join("ita.lock"), &old).unwrap();
+    set_parcels(&dir, "1.2.1", PARCELS_OF, ROOT_OF);
+    let (code, _, err) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!(code, 1);
+    assert!(
+        err.contains(
+            "`parcels` now uses of label.repeat.action, beyond no recorded use in ita.lock"
+        ),
+        "{err}"
+    );
+}
+
+/// A package that needs the stored release `release`, which Itaoca holds as an earlier client
+/// stored it, with no check of its authority.
+fn needing_stored(name: &str, release: &registry::Release) -> (PathBuf, PathBuf) {
+    let manifest = format!(
+        "{MANIFEST}\nsources\n  acme \"https://ita.acme.example\"\n    root \"{}\"\n    owners acme\n\nneeds\n  acme/ledger 0.3 from acme\n",
+        release.root
+    );
+    let dir = package(name, &manifest);
+    std::fs::write(
+        dir.join("ita.lock"),
+        format!("lock 1\n\n{SOLVER}\n{}", release.lock),
+    )
+    .unwrap();
+    let itaoca = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("ita-store")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&itaoca);
+    std::fs::create_dir_all(&itaoca).unwrap();
+    let store = una_project::itaoca::Itaoca {
+        root: itaoca.clone(),
+    };
+    store.store(&release.archive).unwrap();
+    store
+        .store_provenance("acme", "acme/ledger", "0.3.1", 2, &release.provenance)
+        .unwrap();
+    (dir, itaoca)
+}
+
+const LEDGER_PRINTS: &[u8] =
+    b"module ledger\n\npub say(line: Text) -> Unit\n  uses @c: Console[print]\n=\n  @c.print(line)\n";
+const LEDGER_CALLS: &[u8] =
+    b"module ledger\n\npub each(action: fn(Int) -> Unit) -> Unit\n  uses of action\n=\n  action(1)\n  action(2)\n";
+
+/// F5: a stored release is held to its statement's `authority` at every load, not only at
+/// fetch: a capability its statement leaves out is U7010; stated, it loads.
+#[test]
+fn a_stored_release_is_checked_against_its_statement_at_load() {
+    let release = registry::release_with(LEDGER_PRINTS, "none");
+    let (dir, itaoca) = needing_stored("stored-understated", &release);
+    let codes = codes_in(&dir, &itaoca);
+    assert!(codes.iter().any(|c| c == "U7010"), "{codes:?}");
+    let release = registry::release_with(LEDGER_PRINTS, "Console[print]");
+    let (dir, itaoca) = needing_stored("stored-stated", &release);
+    let codes = codes_in(&dir, &itaoca);
+    assert!(!codes.iter().any(|c| c == "U7010"), "{codes:?}");
+}
+
+/// F6: a statement logged before `uses of` clauses were stated has no `of` key, and loads; one
+/// that states clauses must state the code's.
+#[test]
+fn a_statement_that_predates_of_clauses_loads_and_a_wrong_one_does_not() {
+    let release = registry::release_with(LEDGER_CALLS, "none");
+    let (dir, itaoca) = needing_stored("stored-legacy", &release);
+    let codes = codes_in(&dir, &itaoca);
+    assert!(!codes.iter().any(|c| c == "U7010"), "{codes:?}");
+    let release = registry::release_with(LEDGER_CALLS, "of[ledger.walk.step]");
+    let (dir, itaoca) = needing_stored("stored-wrong-of", &release);
+    let codes = codes_in(&dir, &itaoca);
+    assert!(codes.iter().any(|c| c == "U7010"), "{codes:?}");
 }

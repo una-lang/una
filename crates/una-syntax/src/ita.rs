@@ -2343,6 +2343,11 @@ pub struct Lock {
 /// The format version of `ita.lock` this release writes and reads (ADR 0122 rule 16).
 pub const LOCK_FORMAT: u64 = 1;
 
+/// The format version of a lock that records what its path packages use (#2952): every path
+/// package of a lock of this format has a `uses` line, and a lock of format 1 has none. A
+/// release that reads only format 1 refuses it, and never rewrites it.
+pub const LOCK_FORMAT_USES: u64 = 2;
+
 /// Reads `ita.lock` by the grammar of ADR 0122 rule 16. O(n).
 pub fn parse_lock<'a>(text: impl Into<Text<'a>>) -> (Lock, Vec<Error>) {
     let text = text.into();
@@ -2362,11 +2367,13 @@ pub fn parse_lock<'a>(text: impl Into<Text<'a>>) -> (Lock, Vec<Error>) {
                 .int("the lock's format version")
                 .and_then(|format| cursor.end().map(|()| format))
             {
-                Ok(format) if format.value == LOCK_FORMAT => lock.format = Some(format),
+                Ok(format) if format.value == LOCK_FORMAT || format.value == LOCK_FORMAT_USES => {
+                    lock.format = Some(format)
+                }
                 Ok(format) => errors.push(Error::new(
                     format.range,
                     format!(
-                        "lock format {} is not one this release reads; it reads format {LOCK_FORMAT}",
+                        "lock format {} is not one this release reads; it reads formats {LOCK_FORMAT} and {LOCK_FORMAT_USES}",
                         format.value
                     ),
                 )),
@@ -2415,6 +2422,34 @@ pub fn parse_lock<'a>(text: impl Into<Text<'a>>) -> (Lock, Vec<Error>) {
                 line.range.clone(),
                 "expected a `registry` or `package` section",
             )),
+        }
+    }
+    // #2952: a lock of format 2 records the use of every path package, and one of format 1 of
+    // none, so a line taken out, or one added to a lock an older release wrote, is refused.
+    let records_uses = lock
+        .format
+        .as_ref()
+        .is_some_and(|f| f.value == LOCK_FORMAT_USES);
+    for package in &lock.packages {
+        let path = matches!(
+            package.from.as_ref().map(|f| &f.value),
+            Some(LockOrigin::Path(_))
+        );
+        match (&package.uses, records_uses && path) {
+            (None, true) => errors.push(Error::new(
+                package.range.clone(),
+                format!(
+                    "`{}` has no `uses` line, which every path package of lock format {LOCK_FORMAT_USES} has",
+                    package.name.value
+                ),
+            )),
+            (Some(uses), false) => errors.push(Error::new(
+                uses.range.clone(),
+                format!(
+                    "a `uses` line belongs to a path package of lock format {LOCK_FORMAT_USES}"
+                ),
+            )),
+            _ => {}
         }
     }
     (lock, errors)

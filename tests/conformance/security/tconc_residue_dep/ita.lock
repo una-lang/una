@@ -1,4 +1,4 @@
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -10,5 +10,6 @@ solver
 
 package util 0.1.0
   from path "deps/util"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:f1d9ca3cf6d598c4e44324817f55c9d4d1ca5a49e529a144b1a810951a2703e5"
   granted by case may Http[get]
+  uses "Http[get]"

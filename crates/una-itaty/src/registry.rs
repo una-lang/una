@@ -553,6 +553,43 @@ impl Registry {
         }
     }
 
+    /// `earlier`, with the `uses of` clauses its archive computes when it states none (#2952,
+    /// F6). An archive the store does not hold, or that does not read, leaves it as it is, so
+    /// any clause of a later release counts as new: the safe direction. O(B) for B bytes of the
+    /// archive.
+    fn with_archive_clauses(&self, earlier: &Statement) -> Statement {
+        let mut out = earlier.clone();
+        if out.authority.contains_key(crate::authority::OF_CLAUSE) {
+            return out;
+        }
+        let Some(hex) = earlier.digest.strip_prefix("sha256:") else {
+            return out;
+        };
+        let Ok(Some(archive)) = self.store.get(&blob_path(hex), MAX_ARCHIVE) else {
+            return out;
+        };
+        let Ok(read) = read_archive(&archive) else {
+            return out;
+        };
+        let files: Vec<(String, Vec<u8>)> = read
+            .files
+            .iter()
+            .map(|(path, range)| {
+                (
+                    path.clone(),
+                    archive.get(range.clone()).unwrap_or_default().to_vec(),
+                )
+            })
+            .collect();
+        if let Ok(computed) = interface(&[], &files)
+            && let Some(clauses) = computed.authority.get(crate::authority::OF_CLAUSE)
+        {
+            out.authority
+                .insert(crate::authority::OF_CLAUSE.to_owned(), clauses.clone());
+        }
+        out
+    }
+
     /// Checks a release against its archive (rules 27 to 29, 37 and 43), with no state of the
     /// registry, so it may run outside the registry's lock.
     pub fn prepare(note_bytes: &[u8], archive: Vec<u8>) -> Result<Prepared, Refusal> {
@@ -732,7 +769,12 @@ impl Registry {
                 .map(|(_, s)| s)
                 .find(|s| s.version.line() == line)
             {
-                within(&statement, earlier)
+                // #2952, F6: a statement logged before `uses of` clauses were stated has no
+                // `of` key; its clauses are those its archive computes, which the registry holds,
+                // so its next release in the same major is compared with its code, not refused
+                // for stating what it always had.
+                let earlier = self.with_archive_clauses(earlier);
+                within(&statement, &earlier)
                     .map_err(|e| invalid(format!("{e}: publish it as the next major version")))?;
             }
         }

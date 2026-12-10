@@ -711,21 +711,29 @@ fn root_metadata_is_pinned_and_walked_by_thresholds() {
     );
 }
 
-/// #2947: a release that starts running its callers' callbacks through a `uses of` clause needs
-/// authority its earlier release did not, as a new capability would (rule 26).
+/// #2952: a release that starts running its callers' callbacks through a new `uses of` clause
+/// needs authority its earlier release did not, as a new capability would (rule 26). An earlier
+/// statement with no `of` key may predate the clauses (F6), so a client does not compare them;
+/// the registry compares them with the earlier archive's code.
 #[test]
 fn a_new_of_clause_is_wider_authority() {
     use una_project::tlog::release::{parse_statement, within};
-    let statement = parse_statement(STATEMENT).unwrap();
-    let calling = parse_statement(&STATEMENT.replacen(
-        "authority Http[get], ledger.store.Store[find, put]",
-        "authority Http[get], ledger.store.Store[find, put], of[ledger.book.each.action]",
-        1,
-    ))
-    .unwrap();
-    assert!(within(&statement, &calling).is_ok());
+    let with = |clauses: &str| {
+        parse_statement(&STATEMENT.replacen(
+            "authority Http[get], ledger.store.Store[find, put]",
+            &format!("authority Http[get], ledger.store.Store[find, put], of[{clauses}]"),
+            1,
+        ))
+        .unwrap()
+    };
+    let one = with("ledger.book.walk.step");
+    let two = with("ledger.book.each.action, ledger.book.walk.step");
+    assert!(within(&one, &two).is_ok());
     assert_eq!(
-        within(&calling, &statement).unwrap_err(),
+        within(&two, &one).unwrap_err(),
         "acme/ledger 0.3.1 runs what its callers pass through `of ledger.book.each.action`, which 0.3.1 did not"
     );
+    // The accepted twin: an earlier statement that predates the clauses.
+    let legacy = parse_statement(STATEMENT).unwrap();
+    assert!(within(&two, &legacy).is_ok());
 }

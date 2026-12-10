@@ -224,9 +224,15 @@ fn decimal(text: &str) -> Option<u64> {
 /// which the registry and every client refuse (U7013 to a publisher, U7010 for a logged one).
 pub fn within(new: &Statement, earlier: &Statement) -> Result<(), String> {
     for (capability, ops) in &new.authority {
-        // A `uses of p` clause of a public function, under the reserved key `of` (#2947).
+        // A `uses of p` clause of a public function, under the reserved key `of` (#2952). An
+        // earlier statement with no `of` key may predate the clauses, so a client, which holds
+        // no earlier archive, does not compare them; the registry compares them with the
+        // earlier archive's code before it logs (F6).
         if capability == "of" {
-            let had = earlier.authority.get(capability);
+            let Some(had) = earlier.authority.get(capability) else {
+                continue;
+            };
+            let had = Some(had);
             if let Some(clause) = ops
                 .iter()
                 .find(|op| !had.is_some_and(|had| had.contains(*op)))
@@ -360,6 +366,11 @@ pub fn check_archive(
     }
     if let Some(computed) = computed {
         for (capability, ops) in computed {
+            // #2952, F6: a statement that states no `uses of` clause was logged before they were
+            // stated; its capabilities are still compared, and its clauses are the code's.
+            if capability == "of" && !statement.authority.contains_key(capability) {
+                continue;
+            }
             let stated = statement.authority.get(capability);
             if let Some(op) = ops
                 .iter()

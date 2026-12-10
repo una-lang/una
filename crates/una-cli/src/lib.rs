@@ -353,7 +353,7 @@ fn analyze_and(
             });
         }
     }
-    let analysis = Analysis {
+    let mut analysis = Analysis {
         mounts: manifest.mounts.clone(),
         diagnostics,
         trees: trees.into_iter().map(|(id, tree, _)| (id, tree)).collect(),
@@ -374,6 +374,9 @@ fn analyze_and(
         drive_units: types.drive_units,
         timing_graph: types.timing_graph,
     };
+    // #2952: each path package is the content the lock records, with the use it records.
+    let problems = ita::load_problems(package, &manifest, &analysis);
+    analysis.diagnostics.extend(problems);
     (analysis, rejected)
 }
 
@@ -1310,6 +1313,7 @@ fn run_command(
                         check,
                         fresh,
                         accept_authority,
+                        accept_use,
                         accept_trust,
                         accept_key,
                         dry_run,
@@ -1318,6 +1322,7 @@ fn run_command(
                         ita::LockOptions {
                             fresh,
                             accept_key: &accept_key,
+                            accept_use: &accept_use,
                             itaoca: store.as_ref(),
                             now: clock,
                             ..ita::LockOptions::lock(
@@ -1334,6 +1339,7 @@ fn run_command(
                         cooldown,
                         now,
                         accept_authority,
+                        accept_use,
                         accept_trust,
                         accept_key,
                         dry_run,
@@ -1348,6 +1354,7 @@ fn run_command(
                                 })
                             },
                             accept_key: &accept_key,
+                            accept_use: &accept_use,
                             itaoca: store.as_ref(),
                             now: clock,
                             ..ita::LockOptions::lock(
