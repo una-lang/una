@@ -21,7 +21,9 @@
 //! `task switch`. A site above the bound only through a type parameter's label `ℓ_T` is
 //! reported at the calls that instantiate its function with data above the bound instead,
 //! through the generic calls that pass `ℓ_T` on, and at the site itself when its function is
-//! used as a value, whose instances the checker does not follow.
+//! used as a value, whose instances the checker does not follow. A generic call outside every
+//! function, in a handler's operation body, has no caller that instantiates a symbol it
+//! carries: that symbol, the `data*` of `Keys.hmac`, counts as `⊤` there (#2865).
 //!
 //! O(1) per check point and per call while checking, then O((sites + calls) log n) after the
 //! package for each of the two bounds, one pass over a worklist with ordered sets and maps:
@@ -360,7 +362,16 @@ fn above(env: &Env<'_>, findings: &Findings, bound: &Label) -> Found {
         if !runs(call.caller) {
             continue;
         }
-        let concrete = call.label.concrete();
+        // A symbolic label stands for what each caller of the function that holds the call
+        // passes, and those callers count it (`decided_by_type`). A call outside every function
+        // has no caller to count it: there the symbol is that of a parameter a handler's
+        // operation carries, `data*` of `Keys.hmac`, which stands for every label a caller of
+        // the operation may pass (ADR 0039 rule 3, #2865), so it counts as `⊤`.
+        let concrete = if call.caller.is_none() && super::flow::symbolic(&call.label) {
+            Label::top(&env.categories)
+        } else {
+            call.label.concrete()
+        };
         if !decided.contains(&call.callee) || concrete.flows_to(bound) {
             continue;
         }

@@ -1877,15 +1877,32 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             let accepts = op_def
                 .and_then(|o| o.accepts.clone())
                 .unwrap_or_else(|| self.top());
-            // ADR 0039: a carried parameter (`data` of `Keys.hmac`) may be of every label,
-            // and the result may carry it.
-            let top = self.top();
-            let carried = |index: usize| op_def.is_some_and(|o| o.carried.contains(&index));
+            // ADR 0039 rule 3: a carried parameter (`data` of `Keys.hmac`) may be of every
+            // label, and the result may carry it: the label of `data`, not the handler's own.
+            // So the parameter has a symbolic label of its own, named after it, which stands
+            // for every label a caller may pass: it is below a declared label only where `⊤`
+            // is, as a type parameter's (`spec/07 §7` rule 8). It is written starred, `data*`,
+            // as the symbol of a scalar type parameter is, since `data` is a `Text` whose every
+            // label is its top label: a deep label of it, or of a value computed from it, is
+            // the same symbol (`starred` of `ty.rs`). The answer must lie within the declared
+            // result's label joined with it (#2865): a value of the handler's parameters, or an
+            // answer it receives, above that is U4001 at the answer, since the call site labels
+            // the result from `data` alone and a handler cannot lower a label (`spec/05 §3`
+            // rule 6). The failure needs nothing more: `fail`, and a failure passed on, are
+            // U4002 under any program counter above `public` (`spec/07 §7` rule 4).
+            let mut carried_label = Label::public();
             for (index, param) in op.params.iter().enumerate() {
-                let raise = if carried(index) { &top } else { &accepts };
+                let is_carried = op_def.is_some_and(|o| o.carried.contains(&index));
+                let raise = if is_carried {
+                    let symbol = Label::symbol(format!("{}*", self.name(param)));
+                    carried_label = carried_label.join(&symbol);
+                    symbol
+                } else {
+                    accepts.clone()
+                };
                 let ty = op_def
                     .and_then(|o| o.params.get(index))
-                    .map_or(Ty::error(), |p| p.ty.base.raise_deep(raise));
+                    .map_or(Ty::error(), |p| p.ty.base.raise_deep(&raise));
                 self.bind(self.name(param), ty);
             }
             let module = capability.as_ref().map_or(0, |c| c.module);
@@ -1901,13 +1918,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 floor: Some(accepts.clone()),
                 ..Ctx::plain()
             };
-            let expected = op_def.map(|o| {
-                if o.carried.is_empty() {
-                    o.result.base.clone()
-                } else {
-                    o.result.base.clone().with_label(&top)
-                }
-            });
+            let expected = op_def.map(|o| o.result.base.clone().with_label(&carried_label));
             self.within(ctx, |checker| {
                 checker.body(&op.body, expected.as_ref(), Role::Return(name), true);
             });

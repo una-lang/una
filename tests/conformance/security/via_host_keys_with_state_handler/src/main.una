@@ -1,0 +1,21 @@
+-- test: a Keys handler whose answer its own secret state chooses, installed by a with on a policy call, is refused twice: in the handler, whose answer may carry only the label of data (#2865), and at the policy call, whose via would run on it (spec/07 §5 rule 8, #2806)
+-- spec: spec/07 §5, §7
+-- expect: error U4001 at src/main.una:16:8
+-- expect: error U4009 at src/main.una:21:11
+module main
+
+import release (key_of)
+
+handler salted(salt: secret Text) for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    const yes = @keys.hmac(key_name: "pepper", data: "yes")
+      if error pass
+    const no = @keys.hmac(key_name: "pepper", data: "no")
+      if error pass
+    if salt == "1234" then yes else no
+
+pub keyed(phone: secret Text) -> internal Result[internal Hashed, internal KeyError]
+  uses @keys: Keys[hmac]
+=
+  attempt key_of(phone) with @keys = salted(salt: phone)
