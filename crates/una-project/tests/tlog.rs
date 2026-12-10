@@ -747,6 +747,14 @@ fn a_new_of_clause_is_wider_authority() {
     // fills from its archive before it compares (`spec/30 §14` rule 9, §16 rule 3).
     let legacy = parse_statement(STATEMENT).unwrap();
     assert!(!legacy.authority.contains_key("of"));
+    // A statement with no `of` key after one with it hides its clauses: refused. The twin: two
+    // statements with no key are compared as before.
+    assert!(
+        within(&legacy, &empty)
+            .unwrap_err()
+            .contains("states no `uses of` clause")
+    );
+    assert!(within(&legacy, &legacy).is_ok());
     // Only `of` may be empty.
     assert!(parse_statement(&STATEMENT.replacen("Http[get]", "Http[]", 1)).is_err());
 }

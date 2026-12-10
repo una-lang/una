@@ -1379,17 +1379,33 @@ fn resolve_and_lock(
                     Ok(old_release) => {
                         // A statement with no `of` key predates the clauses: they are the ones
                         // its archive computes, or rule 26 is not checked and nothing is locked.
-                        let earlier =
-                            match with_archive_clauses(&mut registry, &old_release.statement) {
-                                Ok(earlier) => earlier,
-                                Err((code, message)) => {
-                                    found.push(problem(code, message));
-                                    continue;
-                                }
-                            };
-                        if let Err(why) =
-                            una_project::tlog::release::within(&release.statement, &earlier)
-                        {
+                        // The new statement's are filled the same way when both have no key; a
+                        // new one with no key after an earlier one with it is refused by `within`.
+                        let both_legacy = !release
+                            .statement
+                            .authority
+                            .contains_key(crate::report::OF_CLAUSE)
+                            && !old_release
+                                .statement
+                                .authority
+                                .contains_key(crate::report::OF_CLAUSE);
+                        let filled = with_archive_clauses(&mut registry, &old_release.statement)
+                            .and_then(|earlier| {
+                                let new = if both_legacy {
+                                    with_archive_clauses(&mut registry, &release.statement)?
+                                } else {
+                                    release.statement.clone()
+                                };
+                                Ok((new, earlier))
+                            });
+                        let (new, earlier) = match filled {
+                            Ok(pair) => pair,
+                            Err((code, message)) => {
+                                found.push(problem(code, message));
+                                continue;
+                            }
+                        };
+                        if let Err(why) = una_project::tlog::release::within(&new, &earlier) {
                             found.push(problem(
                                 Code::U7010,
                                 format!("{why}: the registry logged a release that breaks rule 26"),

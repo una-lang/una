@@ -229,6 +229,15 @@ fn decimal(text: &str) -> Option<u64> {
 /// not, no new capability or operation and no new trusted module. `Err` names the first growth,
 /// which the registry and every client refuse (U7013 to a publisher, U7010 for a logged one).
 pub fn within(new: &Statement, earlier: &Statement) -> Result<(), String> {
+    // A statement with no `of` key is one logged before the clauses were stated; after one of
+    // its identity that states them it cannot be, so it hides its clauses and is refused
+    // (#2952). Two statements with no key are compared as before.
+    if earlier.authority.contains_key("of") && !new.authority.contains_key("of") {
+        return Err(format!(
+            "{} {} states no `uses of` clause, `of[]` included, after {} stated them",
+            new.name, new.version, earlier.version
+        ));
+    }
     for (capability, ops) in &new.authority {
         // A `uses of p` clause of a public function, under the reserved key `of` (#2952). A
         // statement of this format always has the key, `of[]` for none, so a first clause is
