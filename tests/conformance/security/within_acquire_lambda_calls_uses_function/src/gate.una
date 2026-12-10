@@ -1,6 +1,6 @@
 -- test: the control of `within_acquire_lambda_local_limiter`: the lambda calls `taken`, whose header names `Limit[acquire]`, so the `within` reaches `acquire` through a call edge of its callee: U4001 at the `within` (spec/27 §5 rule 8, ADR 0116 amendment of 2026-12-09, item 4, review 2 of #2866) (also )
 -- spec: spec/27 §5, §10
--- expect: error U4001 at src/gate.una:31:15
+-- expect: error U4001 at src/gate.una:33:15
 module gate
 
 import std.limit (Limit, limiter)
@@ -22,7 +22,9 @@ taken() -> Unit
 paced(key: secret Int) -> secret Int
 =
   const spent = crunch(key)
-  const tries = [1, 2].map(each: fn(n) -> taken()) with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+  const tries = [1, 2].map(each: fn(n) -> taken()) with @gate = limiter(at_most: 1,
+    per: 50 * millisecond, waiting: 4
+  )
   spent
 
 pub main() -> Unit
