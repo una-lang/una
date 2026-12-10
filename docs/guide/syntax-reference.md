@@ -185,6 +185,8 @@ active generated human owner proposed purpose regulation source status text to v
 | `macro` | not supported (charter §6) |
 | `async`, `await` | not supported; use `together` |
 
+The message of `simd` and `profile` is older than the feature it names. The systems profile shipped in edition `0.3` as a property of the package, not as a keyword: the `profile` line of `ita.una` (`[package] profile` in `una.toml`), `app` or `systems` ([`profile`](configure/package/profile.md), ADR 0109). So `profile` stays reserved in source code in every edition, with this message (ADR 0109: "`profile` stays a reserved word of the language"); the manifest line is not source code and is not affected. `simd` keeps the message in editions `0.2` to `0.4`, where edition `0.4` adds the advice to write `edition 0.5` in `ita.una`, and is an ordinary name from edition `0.5`, as in `pub twice(simd: Int) -> Int = simd + simd` (ADR 0120, moved to edition `0.5` by ADR 0139).
+
 A package of edition `0.1` keeps the table of v0.1 in every version of the compiler: there, `edit`, `take`, `region`, `shared` and `iso` are "reserved for v0.2 (memory model)", `together`, `parallel` and `actor` "reserved for v0.2 (concurrency)", `trait` and `impl` "reserved for v0.2 (constraints on generics)", `var` says "values are immutable, use `let`", `while` and `loop` say "use recursion or `fold`", and `async` and `await` "see structured concurrency in v0.2".
 
 ### 1.6 Literals
