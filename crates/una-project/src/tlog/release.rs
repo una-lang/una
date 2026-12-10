@@ -12,14 +12,15 @@
 //! manifest sha256:77aa10f3…
 //! edition 0.4
 //! needs itaty json 2.1.0
-//! authority Http[get], Store[put]
+//! authority Http[get], Store[put], of[ledger.fetch.each.action]
 //! trust modules ledger.keys
 //! ```
 //!
 //! The lines come in this order, each once, but `needs`, which repeats, sorted by name. The
 //! first statement of a name writes `previous none`; a release that needs no authority writes
-//! `authority none`, and one with no trusted module `trust none`. Costs: one pass, O(n), and
-//! O(c log c) to compare authorities of c capabilities.
+//! `authority none`, and one with no trusted module `trust none`. The `uses of p` clauses of its
+//! public functions are listed under the reserved key `of`, each as `module.function.p` (#2947).
+//! Costs: one pass, O(n), and O(c log c) to compare authorities of c capabilities.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -223,6 +224,20 @@ fn decimal(text: &str) -> Option<u64> {
 /// which the registry and every client refuse (U7013 to a publisher, U7010 for a logged one).
 pub fn within(new: &Statement, earlier: &Statement) -> Result<(), String> {
     for (capability, ops) in &new.authority {
+        // A `uses of p` clause of a public function, under the reserved key `of` (#2947).
+        if capability == "of" {
+            let had = earlier.authority.get(capability);
+            if let Some(clause) = ops
+                .iter()
+                .find(|op| !had.is_some_and(|had| had.contains(*op)))
+            {
+                return Err(format!(
+                    "{} {} runs what its callers pass through `of {clause}`, which {} did not",
+                    new.name, new.version, earlier.version
+                ));
+            }
+            continue;
+        }
         let Some(had) = earlier.authority.get(capability) else {
             return Err(format!(
                 "{} {} needs `{capability}`, which {} did not need",

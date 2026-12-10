@@ -2316,6 +2316,9 @@ pub struct LockPackage {
     pub needs: Vec<LockNeed>,
     /// The ceilings its dependents wrote for it.
     pub granted: Vec<LockGrant>,
+    /// What a path package's code uses, as the review showed it when the lock was written:
+    /// `Console[print], of label.repeat.action` (#2947). `None` when the lock records nothing.
+    pub uses: Option<At<String>>,
     /// The content digest under which its trust was consented.
     pub consented: Option<At<String>>,
     /// The trusted modules consented.
@@ -2711,13 +2714,14 @@ fn package(line: &Line, errors: &mut Vec<Error>) -> Option<LockPackage> {
         replaced: false,
         needs: Vec::new(),
         granted: Vec::new(),
+        uses: None,
         consented: None,
         trusted: Vec::new(),
         range: line.range.clone(),
     };
     // The order of rule 16: from, digest, [signed, logged], [replaced], needs*, granted*,
-    // [consented], trusted*.
-    const ORDER: [&str; 9] = [
+    // [uses] (#2947), [consented], trusted*.
+    const ORDER: [&str; 10] = [
         "from",
         "digest",
         "signed",
@@ -2725,6 +2729,7 @@ fn package(line: &Line, errors: &mut Vec<Error>) -> Option<LockPackage> {
         "replaced",
         "needs",
         "granted",
+        "uses",
         "consented",
         "trusted",
     ];
@@ -2805,6 +2810,7 @@ fn package(line: &Line, errors: &mut Vec<Error>) -> Option<LockPackage> {
                     let may = cursor.cap_types()?;
                     package.granted.push(LockGrant { by, identity, may });
                 }
+                "uses" => package.uses = Some(cursor.text("what the package uses")?),
                 "consented" => package.consented = Some(cursor.text("the digest consented")?),
                 _ => {
                     if !cursor.eat_word("modules") {
@@ -2848,6 +2854,7 @@ fn child_seen(package: &LockPackage, key: &str) -> bool {
         "signed" => package.signed.is_some(),
         "logged" => package.logged.is_some(),
         "replaced" => package.replaced,
+        "uses" => package.uses.is_some(),
         "consented" => package.consented.is_some(),
         _ => false,
     }

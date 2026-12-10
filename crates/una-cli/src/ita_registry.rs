@@ -245,7 +245,8 @@ fn package_files(root: &Path, package: &crate::package::Package) -> Result<Vec<F
 }
 
 /// The union of the `uses` of the package's public functions and of its handlers: capability
-/// and operations (rule 37).
+/// and operations, and each `uses of p` clause of a public function under `of` (rule 37,
+/// #2947).
 fn authority(analysis: &crate::Analysis) -> BTreeMap<String, std::collections::BTreeSet<String>> {
     let mut public = std::collections::BTreeSet::new();
     for module in &analysis.program.modules {
@@ -267,6 +268,14 @@ fn authority(analysis: &crate::Analysis) -> BTreeMap<String, std::collections::B
             out.entry(used.capability.clone())
                 .or_default()
                 .extend(used.ops.iter().cloned());
+        }
+        // A `uses of p` clause runs what the caller passes, so it is authority too, written
+        // `of[module.function.p]` in the statement (#2947), as `crate::report::authority_under`
+        // counts it for the archive.
+        for param in &header.uses_of {
+            out.entry(crate::report::OF_CLAUSE.to_owned())
+                .or_default()
+                .insert(format!("{}.{}.{param}", header.module, header.name));
         }
     }
     for module in &analysis.program.modules {

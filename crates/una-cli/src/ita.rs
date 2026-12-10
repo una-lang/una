@@ -194,6 +194,9 @@ struct ChangeDoc {
     /// The content digest that consent is pinned to, before and after.
     consented_from: Option<String>,
     consented_to: Option<String>,
+    /// What the lock it replaces records that a path package's code uses (#2947): `None` for a
+    /// registry release, whose statement gives it, and for an add or a drop.
+    authority_from: Option<Vec<String>>,
     /// What its code uses in the new graph, checked at tier 0: the union of the `uses` of its
     /// functions and handlers, each `uses of p` clause of a public function as
     /// `of module.function.p` (#2947).
@@ -235,10 +238,18 @@ impl ChangeDoc {
         } else {
             none(&self.ceiling_to)
         };
-        let uses = if self.authority.is_empty() {
-            "nothing".to_owned()
-        } else {
-            self.authority.join(", ")
+        let list = |authority: &[String]| {
+            if authority.is_empty() {
+                "nothing".to_owned()
+            } else {
+                authority.join(", ")
+            }
+        };
+        let uses = match &self.authority_from {
+            Some(from) if self.change == "change" && *from != self.authority => {
+                format!("{} -> {}", list(from), list(&self.authority))
+            }
+            _ => list(&self.authority),
         };
         line.push_str(&format!(": digest {digest}; may {ceiling}; uses {uses}"));
         if !self.trusted_from.is_empty() || !self.trusted_to.is_empty() {
@@ -300,6 +311,10 @@ struct Locked {
     /// What a registry release's statement says its code needs; a path package's comes from
     /// checking the new graph.
     authority: Option<Vec<String>>,
+    /// What a path package's code uses, as its `uses` line records it (#2947): kept from the
+    /// lock it replaces while its content digest is the same, otherwise from checking the new
+    /// graph. `None` when it uses nothing.
+    uses: Option<String>,
 }
 
 impl Locked {
@@ -314,6 +329,9 @@ impl Locked {
         );
         if !self.ceiling.is_empty() {
             block.push_str(&format!("  granted by {root} may {}\n", self.ceiling));
+        }
+        if let Some(uses) = &self.uses {
+            block.push_str(&format!("  uses {}\n", text(uses)));
         }
         if let Some(consented) = &self.consented {
             block.push_str(&format!(
@@ -371,6 +389,7 @@ fn kept_entry(
         consented: package.consented.as_ref().map(|c| c.value.clone()),
         block: String::new(),
         authority: None,
+        uses: package.uses.as_ref().map(|u| u.value.clone()),
     };
     entry.block = entry.path_block(dir, root);
     Some(entry)
@@ -885,6 +904,7 @@ fn resolve_and_lock(
                 consented,
                 block: String::new(),
                 authority: None,
+                uses: None,
             };
             entry.block = entry.path_block(&dependency.dir, &root);
             entry
@@ -1521,6 +1541,7 @@ fn resolve_and_lock(
             consented,
             block,
             authority: Some(crate::registry::authority_of(&release)),
+            uses: None,
         });
     }
     diagnostics.extend(located(sources, manifest_id, found));
@@ -1560,6 +1581,7 @@ fn resolve_and_lock(
             source, pin, &registry, recorded, &accepted, &effects,
         ));
     }
+    record_uses(&package, existing_lock, &mut entries, &root, options.check);
     for entry in &entries {
         text.push_str(&entry.block);
     }
@@ -1918,6 +1940,89 @@ fn ceiling_consent(
     problems
 }
 
+/// The `uses` line of each path package of `entries` (#2947): what its code uses, the union of
+/// the `uses` of its functions and handlers and each `uses of p` clause of a public function, so
+/// that the review of the next change shows what it adds. A package whose content digest is the
+/// one the lock it replaces records keeps that lock's line, since the same bytes use the same;
+/// the others are taken from the new graph, checked at tier 0 once, as the review checks it,
+/// except under `check`. O(p) for p packages, plus the check when one changed.
+fn record_uses(
+    package: &crate::package::Package,
+    existing: Option<&una_project::ita::ItaLock>,
+    entries: &mut [Locked],
+    root: &str,
+    check: bool,
+) {
+    let mut fresh = false;
+    for entry in entries.iter_mut() {
+        let Some(dir) = entry.origin.strip_prefix("path ") else {
+            continue;
+        };
+        let kept = existing.and_then(|lock| {
+            lock.read.packages.iter().find(|p| {
+                p.name.value.to_string() == entry.name
+                    && p.digest.as_ref().is_some_and(|d| d.value == entry.digest)
+                    && matches!(
+                        p.from.as_ref().map(|f| &f.value),
+                        Some(ita::LockOrigin::Path(locked)) if locked.trim_end_matches('/') == dir
+                    )
+            })
+        });
+        match kept {
+            Some(locked) => {
+                entry.uses = locked.uses.as_ref().map(|u| u.value.clone());
+                let dir = dir.to_owned();
+                entry.block = entry.path_block(&dir, root);
+            }
+            None => fresh = true,
+        }
+    }
+    // `--check` compares what is recorded and checks nothing: a package that changed makes the
+    // lock stale by its digest already.
+    if !fresh || check {
+        return;
+    }
+    let analysis = crate::on_large_stack(|| crate::analyze(package, None));
+    let (manifest, _) = crate::package::project(package);
+    let dependencies = crate::report::dependencies(package, &manifest, &analysis);
+    for entry in entries.iter_mut() {
+        let Some(dir) = entry.origin.strip_prefix("path ").map(str::to_owned) else {
+            continue;
+        };
+        let used = dependencies.iter().find_map(|d| {
+            let (name, path, authority) = d.uses();
+            (name == entry.name && path == Some(dir.as_str())).then(|| authority.to_vec())
+        });
+        if let Some(used) = used {
+            entry.uses = (!used.is_empty()).then(|| used.join(", "));
+            entry.authority = Some(used);
+            entry.block = entry.path_block(&dir, root);
+        }
+    }
+}
+
+/// A `uses` line of the lock as its entries: split at each `, ` outside brackets.
+fn split_authority(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0usize, 0usize);
+    for (at, c) in line.char_indices() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(line[start..at].trim().to_owned());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = line[start..].trim();
+    if !last.is_empty() {
+        out.push(last.to_owned());
+    }
+    out
+}
+
 /// The review of rule 25: each package the new lock adds, changes or drops against the lock it
 /// replaces, compared by name and origin, a change of its version, digest, ceiling, trusted
 /// modules or consented digest included. What a path package's code uses comes from the new
@@ -1936,6 +2041,7 @@ fn review(
         ceiling: String,
         trusted: Vec<String>,
         consented: Option<String>,
+        uses: Option<String>,
     }
     // The packages of the lock it replaces, by name and origin.
     let mut old: BTreeMap<(String, String), Old> = BTreeMap::new();
@@ -1963,6 +2069,7 @@ fn review(
                 ceiling,
                 trusted,
                 consented: locked.consented.as_ref().map(|c| c.value.clone()),
+                uses: locked.uses.as_ref().map(|u| u.value.clone()),
             },
         );
     }
@@ -1986,6 +2093,7 @@ fn review(
                 trusted_to: entry.trusted.clone(),
                 consented_from: None,
                 consented_to: entry.consented.clone(),
+                authority_from: None,
                 authority: entry.authority.clone().unwrap_or_default(),
             },
             Some(before) => {
@@ -1993,7 +2101,8 @@ fn review(
                     && before.digest.as_deref() == Some(entry.digest.as_str())
                     && before.ceiling == entry.ceiling
                     && before.trusted == entry.trusted
-                    && before.consented == entry.consented;
+                    && before.consented == entry.consented
+                    && before.uses == entry.uses;
                 if same {
                     continue;
                 }
@@ -2011,6 +2120,10 @@ fn review(
                     trusted_to: entry.trusted.clone(),
                     consented_from: before.consented,
                     consented_to: entry.consented.clone(),
+                    authority_from: entry
+                        .origin
+                        .starts_with("path ")
+                        .then(|| split_authority(before.uses.as_deref().unwrap_or_default())),
                     authority: entry.authority.clone().unwrap_or_default(),
                 }
             }
@@ -2032,10 +2145,20 @@ fn review(
             trusted_to: Vec::new(),
             consented_from: before.consented,
             consented_to: None,
+            authority_from: None,
             authority: Vec::new(),
         });
     }
-    if changes.iter().any(|c| c.change != "drop") {
+    // A path package whose `uses` line was taken from the new graph has its authority already.
+    let computed = |change: &ChangeDoc| {
+        entries
+            .iter()
+            .any(|e| e.name == change.package && e.origin == change.origin && e.authority.is_some())
+    };
+    if changes
+        .iter()
+        .any(|c| c.change != "drop" && c.origin.starts_with("path ") && !computed(c))
+    {
         let analysis = crate::on_large_stack(|| crate::analyze(package, None));
         let (manifest, _) = crate::package::project(package);
         let dependencies = crate::report::dependencies(package, &manifest, &analysis);
@@ -3476,11 +3599,7 @@ fn archive_authority(
             una_project::client::shown(&diagnostic.message)
         ));
     }
-    // A release statement's `authority` states capabilities only (ADR 0122 rule 37), so the
-    // `uses of` clauses the report lists (#2947) are not compared here; stating them is #2952.
-    let mut used = crate::report::authority_under(&analysis, "");
-    used.retain(|(capability, _)| capability != crate::report::OF_CLAUSE);
-    Ok(used)
+    Ok(crate::report::authority_under(&analysis, ""))
 }
 
 /// A pending key change of an owner's chain as U7014 names it: what it is, where it was

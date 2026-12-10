@@ -710,3 +710,22 @@ fn root_metadata_is_pinned_and_walked_by_thresholds() {
         "a version skipped"
     );
 }
+
+/// #2947: a release that starts running its callers' callbacks through a `uses of` clause needs
+/// authority its earlier release did not, as a new capability would (rule 26).
+#[test]
+fn a_new_of_clause_is_wider_authority() {
+    use una_project::tlog::release::{parse_statement, within};
+    let statement = parse_statement(STATEMENT).unwrap();
+    let calling = parse_statement(&STATEMENT.replacen(
+        "authority Http[get], ledger.store.Store[find, put]",
+        "authority Http[get], ledger.store.Store[find, put], of[ledger.book.each.action]",
+        1,
+    ))
+    .unwrap();
+    assert!(within(&statement, &calling).is_ok());
+    assert_eq!(
+        within(&calling, &statement).unwrap_err(),
+        "acme/ledger 0.3.1 runs what its callers pass through `of ledger.book.each.action`, which 0.3.1 did not"
+    );
+}

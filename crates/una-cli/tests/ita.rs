@@ -696,8 +696,9 @@ fn lock_records_a_path_dependency_and_its_consented_ceiling() {
         lock.contains("\npackage util 0.2.0\n  from path \"deps/util\"\n  digest \"sha256:"),
         "{lock}"
     );
+    // #2947: and what its code uses, for the review of the next change.
     assert!(
-        lock.ends_with("  granted by demo may Console[print]\n"),
+        lock.ends_with("  granted by demo may Console[print]\n  uses \"Console[print]\"\n"),
         "{lock}"
     );
     // The package checks, and the lock is what `una ita lock` writes.
@@ -2471,10 +2472,9 @@ fn a_dependency_granted_a_binding_lists_the_capability() {
     assert_eq!(entry["authority"], serde_json::json!(["Console[print]"]));
 }
 
-/// The consent review of a package that takes a callback says so, in the human line and in
-/// `--json` (q/r1 read `uses nothing`).
+/// The consent review of a package that takes a callback says so, and the lock records it.
 #[test]
-fn the_lock_review_lists_an_of_clause() {
+fn the_lock_review_lists_an_of_clause_and_the_lock_records_it() {
     let dir = store_with("review-f3", PARCELS_OF, ROOT_OF);
     let (code, out, _) = una(&["una", "--json", "ita", "lock", "--dry-run", path(&dir)]);
     assert_eq!(code, 1, "{out}");
@@ -2489,19 +2489,28 @@ fn the_lock_review_lists_an_of_clause() {
             && out.ends_with("; may Console[print]; uses of label.repeat.action\nwrote ita.lock\n"),
         "{out}"
     );
+    let lock = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    assert!(
+        lock.ends_with(
+            "  granted by store may Console[print]\n  uses \"of label.repeat.action\"\n"
+        ),
+        "{lock}"
+    );
+    // The lock is what `una ita lock` writes, and the package checks with it.
     let (code, out, err) = una(&["una", "ita", "lock", "--check", path(&dir)]);
     assert_eq!(code, 0, "{out}{err}");
+    let (code, out, _) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!((code, out.as_str()), (0, "ita.lock is up to date\n"));
     let checked = una_cli::check(&dir, una_cli::Tier::Zero).unwrap();
     assert_eq!(checked.diagnostics, []);
 }
 
 /// The upgrade probe of #2947: a root locked against `parcels` 1.0.0, which uses nothing, then
 /// moved to 2.0.0, which starts running the root's console through a `uses of` callback. The
-/// review line of the change shows the use; on v0.5.5 it read `uses nothing`. Consent is
-/// unchanged: the ceiling the root wrote already covers it (recording the use in the lock is
-/// #2952).
+/// review shows the authority change, `nothing -> of label.repeat.action`, and `--json` gives
+/// both sides. On v0.5.5 it read `uses nothing` before and after.
 #[test]
-fn an_upgrade_that_starts_taking_a_callback_shows_the_use_in_the_review() {
+fn an_upgrade_that_starts_taking_a_callback_shows_in_the_review() {
     let dir = store_with("upgrade", PARCELS_NOTHING, ROOT_NOTHING);
     set_parcels(&dir, "1.0.0", PARCELS_NOTHING, ROOT_NOTHING);
     let out = accept_parcels(&dir);
@@ -2509,20 +2518,36 @@ fn an_upgrade_that_starts_taking_a_callback_shows_the_use_in_the_review() {
         out.ends_with("; may Console[print]; uses nothing\nwrote ita.lock\n"),
         "{out}"
     );
+    let lock = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    assert!(!lock.contains("  uses "), "{lock}");
     set_parcels(&dir, "2.0.0", PARCELS_OF, ROOT_OF);
     let (code, out, err) = una(&["una", "ita", "lock", "--dry-run", path(&dir)]);
     assert_eq!(code, 0, "{err}");
     assert!(
         out.starts_with("change parcels 1.0.0 -> 2.0.0 (path deps/parcels): digest sha256:")
             && out.ends_with(
-                "; may Console[print]; uses of label.repeat.action\n--dry-run: nothing written\n"
+                "; may Console[print]; uses nothing -> of label.repeat.action\n--dry-run: nothing written\n"
             ),
         "{out}"
     );
     let (_, out, _) = una(&["una", "--json", "ita", "lock", "--dry-run", path(&dir)]);
     let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let change = &document["changes"][0];
+    assert_eq!(change["authority_from"], serde_json::json!([]));
     assert_eq!(
-        document["changes"][0]["authority"],
+        change["authority"],
         serde_json::json!(["of label.repeat.action"])
+    );
+    // Written, the lock records it, so the next change is compared against it.
+    let (code, _, _) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!(code, 0);
+    set_parcels(&dir, "3.0.0", PARCELS_USES, ROOT_USES);
+    let (code, out, _) = una(&["una", "ita", "lock", "--dry-run", path(&dir)]);
+    assert_eq!(code, 0);
+    assert!(
+        out.ends_with(
+            "; may Console[print]; uses of label.repeat.action -> Console[print]\n--dry-run: nothing written\n"
+        ),
+        "{out}"
     );
 }

@@ -9,6 +9,10 @@
 //! counts whether or not it is public, which can only make the authority larger. Trusted
 //! modules are those `ita.una` lists under `trusted` and those whose header says `trusted`.
 //!
+//! A `uses of p` clause of a public function counts too, as the operation `module.function.p`
+//! of the reserved key `of`: the function runs whatever its caller passes for `p`, so a release
+//! that starts taking a callback states it, and rule 26 sees it (#2947).
+//!
 //! A `uses` clause with no operations needs every operation of its capability (`spec/05 §3`),
 //! so it counts as all of them: those the package's own declaration of the capability lists,
 //! or, for a capability of the prelude, those the prelude lists. A clause with no operations
@@ -25,6 +29,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use una_syntax::ast::{ClauseKind, DeclKind, UsesClause};
 use una_syntax::{FileId, Interner, KeywordSet, SourceDb, lex_in, parse};
+
+/// The key under which an authority holds the `uses of p` clauses of public functions, each as
+/// `module.function.p` (#2947); `of` is a keyword, so no capability has this name.
+pub const OF_CLAUSE: &str = "of";
 
 /// The stack the parser needs on unoptimized builds, with room to spare
 /// (`una_syntax::parse`).
@@ -151,28 +159,44 @@ fn compute(trusted: &[String], modules: &[(String, Vec<u8>)]) -> Result<Interfac
             .module
             .as_ref()
             .ok_or_else(|| format!("`{path}` has no module header"))?;
+        let module: Vec<&str> = header
+            .path
+            .segments
+            .iter()
+            .map(|segment| interner.resolve(segment.name))
+            .collect();
+        let module = module.join(".");
         if header.trusted {
-            let module: Vec<&str> = header
-                .path
-                .segments
-                .iter()
-                .map(|segment| interner.resolve(segment.name))
-                .collect();
-            out.trust.insert(module.join("."));
+            out.trust.insert(module.clone());
         }
-        trees.push(parsed.file);
+        trees.push((module, parsed.file));
     }
     let mut own = Declared::new();
-    for tree in &trees {
+    for (_, tree) in &trees {
         declared(&interner, &tree.decls, &mut own);
     }
-    for tree in &trees {
+    for (module, tree) in &trees {
         for decl in &tree.decls {
             match &decl.kind {
                 DeclKind::Function(function) if function.public => {
                     for clause in &function.clauses {
-                        if let ClauseKind::Uses(uses) = &clause.kind {
-                            add(&mut out.authority, &interner, uses, &own, &prelude)?;
+                        match &clause.kind {
+                            ClauseKind::Uses(uses) => {
+                                add(&mut out.authority, &interner, uses, &own, &prelude)?;
+                            }
+                            // `uses of p` runs what the caller passes for `p`: authority under
+                            // `of`, as `module.function.p` (#2947).
+                            ClauseKind::UsesOf(param) => {
+                                out.authority
+                                    .entry(OF_CLAUSE.to_owned())
+                                    .or_default()
+                                    .insert(format!(
+                                        "{module}.{}.{}",
+                                        interner.resolve(function.name.name),
+                                        interner.resolve(param.name)
+                                    ));
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -226,6 +250,23 @@ mod tests {
             found.trust.iter().map(String::as_str).collect::<Vec<_>>(),
             vec!["ledger.audit", "ledger.keys"]
         );
+    }
+
+    #[test]
+    fn a_public_uses_of_clause_is_authority() {
+        // #2947: a public function that runs its caller's callback states it under `of`; a
+        // private one adds nothing.
+        let files = vec![file(
+            "src/label.una",
+            "module label\n\npub repeat(action: fn(Text) -> Unit) -> Unit\n  uses of action\n=\n  twice(action)\n\ntwice(step: fn(Text) -> Unit) -> Unit\n  uses of step\n=\n  step(\"one\")\n  step(\"two\")\n",
+        )];
+        let found = interface(&[], &files).unwrap();
+        let clauses: Vec<&str> = found.authority[OF_CLAUSE]
+            .iter()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(clauses, vec!["label.repeat.action"]);
+        assert_eq!(found.authority.len(), 1);
     }
 
     #[test]
