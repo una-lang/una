@@ -991,7 +991,7 @@ impl<'a> Checker<'_, 'a, '_> {
             );
         }
         self.call_fact(id, span);
-        self.via_site(id, span);
+        self.via_site(id, span, true);
         self.call_under_pc(
             span,
             &callee,

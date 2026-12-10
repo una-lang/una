@@ -977,10 +977,17 @@ impl Checker<'_, '_, '_> {
     }
 
     /// U4005: the `via` function `id` of a policy is used at `span` other than through its
-    /// policy, which is its only entry point (`spec/07 §5` rule 3).
-    pub(crate) fn via_site(&mut self, id: usize, span: Span) {
-        // A `via` function may call itself.
-        if self.pass != Pass::Check || self.base == Base::Quiet || self.current == Some(id) {
+    /// policy, which is its only entry point (`spec/07 §5` rule 3); `call` says the use is a
+    /// direct call, not the function named as a value.
+    pub(crate) fn via_site(&mut self, id: usize, span: Span, call: bool) {
+        if self.pass != Pass::Check || self.base == Base::Quiet {
+            return;
+        }
+        // A `via` function may call itself directly: that call runs only once its policy has
+        // entered it. Named as a value, or called inside a lambda, it is a value that may
+        // leave its body in the result it releases, and a later call through that value would
+        // enter it without its policy (`spec/07 §7` rule 5).
+        if call && self.lambda_depth == 0 && self.current == Some(id) {
             return;
         }
         let Some(policy) = self.env.vias.get(&id).copied() else {

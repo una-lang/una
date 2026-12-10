@@ -1,0 +1,17 @@
+-- test: a `via` function that calls itself inside a lambda, here one in the value it releases, is U4005: a call of that lambda would enter it without its policy
+-- spec: spec/07 §7
+-- expect: error U4005 at src/app/keys.una:17:60
+trusted module app.keys
+
+pub kind Gate
+  shown: Int
+  run: fn(secret Int) -> Gate
+
+pub policy open_gate
+  from secret Int
+  to Gate
+  via gate
+  purpose "release one number"
+  owner privacy
+
+gate(n: secret Int) -> Gate = Gate(shown: n, run: fn(m) -> gate(m))

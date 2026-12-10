@@ -1,0 +1,14 @@
+-- test: a `via` function may call itself directly in its own body, outside a lambda: that call runs only once its policy has entered it (twin of via_itself_as_value and via_itself_in_lambda)
+-- spec: spec/07 §7
+-- expect: ok
+trusted module app.keys
+
+--- Releases a balance rounded down to a multiple of 100, by a recursion on the secret amount.
+pub policy rounded
+  from secret Int
+  to Int
+  via round_down
+  purpose "show a balance to the nearest hundred below"
+  owner privacy
+
+round_down(cents: secret Int) -> Int = if cents < 100 then 0 else 100 + round_down(cents - 100)

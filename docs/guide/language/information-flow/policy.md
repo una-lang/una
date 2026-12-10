@@ -142,6 +142,8 @@ pub policy length_band
 pub hundreds(text: confidential[Private] Text) -> public Nat = text.len / 100
 ```
 
+**The `via` function does not hand itself out.** Its own body may call it directly, as a recursion does. It may not name itself as a value, or call itself inside a lambda, as in a field `run: hundreds` or `run: fn(t) -> hundreds(t)` of the value it releases: code holding that value could call the `via` function on any data, outside the policy and unlisted in the report. Both are U4005.
+
 **No `requires` on `via`.** A policy call checks its argument against `from` only, so the `via` body may assume nothing more:
 
 `una.toml`

@@ -1,0 +1,17 @@
+-- test: a `via` function that names itself as a value, here in the value it releases, is U4005: a call through that value would enter it without its policy
+-- spec: spec/07 §7
+-- expect: error U4005 at src/app/keys.una:17:51
+trusted module app.keys
+
+pub kind Gate
+  shown: Int
+  run: fn(secret Int) -> Gate
+
+pub policy open_gate
+  from secret Int
+  to Gate
+  via gate
+  purpose "release one number"
+  owner privacy
+
+gate(n: secret Int) -> Gate = Gate(shown: n, run: gate)
