@@ -6,3 +6,4 @@ run
   entry order
   grants
     console
+    keys "keys.toml"
