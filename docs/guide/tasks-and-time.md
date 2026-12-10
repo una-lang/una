@@ -1,8 +1,8 @@
 # Tasks and time
 
-This page shows how a Una program does several pieces of work at once and how it puts a time limit on work: `together`, the `tasks` statement and `start`, `within`, and `first of`. It covers what each construct does, why it exists, its forms, what cancellation does to a task, how the two engines schedule tasks, and the programs the checker refuses, with the reason for each. The specification is normative: [`spec/19`](../spec/19-structured-concurrency.md) for `together` and [`spec/27`](../spec/27-tasks-and-time.md) for the rest; this page only points to it. Each code block on this page is checked by the tests, and each block that shows an output is that command's output.
+This page shows how a Una program does several pieces of work at once and how it puts a time limit on work: `together`, the `tasks` statement and `start`, `within`, `first of`, and the `limiter` of `std.limit`, which paces work to a rate. It covers what each construct does, why it exists, its forms, what cancellation does to a task, how the two engines schedule tasks, and the programs the checker refuses, with the reason for each. The specification is normative: [`spec/19`](../spec/19-structured-concurrency.md) for `together` and [`spec/27`](../spec/27-tasks-and-time.md) for the rest, with [`spec/26 §7`](../spec/26-long-running-programs.md) for `for ever within`; this page only points to it. Each code block on this page is checked by the tests, and each block that shows an output is that command's output.
 
-`together` exists from edition `0.2`. `tasks`, `start`, `within` and `first of` exist from edition `0.4`, which a package names in `ita.una` and which is a preview ([`spec/13 §7`](../spec/13-diagnostics-and-abi.md), [Known limits](known-limits.md)). The packages and blocks below are of edition `0.5`, which has every construct of edition `0.4` and writes its bindings `const` and `var` where edition `0.4` writes `let` and `let edit`.
+`together` exists from edition `0.2`. `tasks`, `start`, `within`, `first of` and `std.limit` exist from edition `0.4`, which a package names in `ita.una` and which is a preview ([`spec/13 §7`](../spec/13-diagnostics-and-abi.md), [Known limits](known-limits.md)). The packages and blocks below are of edition `0.5`, which has every construct of edition `0.4` and writes its bindings `const` and `var` where edition `0.4` writes `let` and `let edit`.
 
 ## Words used on this page
 
@@ -224,7 +224,7 @@ pub plan(stops: Int) -> Int
   route
 ```
 
-**What happens at the deadline.** When the deadline passes, `e` is canceled at its next check point. An operation in progress completes first; nothing after it runs. The result is the time-out even when `e` returns at its deadline or after it, and its value is dropped (`spec/27 §5` rule 5). Effects already performed stay. In this edition, only the operations of `Http` are cut while they wait: a request fails with `HttpError.TimedOut` at the deadline, and what it sent before stays sent (`spec/27 §5` rule 6).
+**What happens at the deadline.** When the deadline passes, `e` is canceled at its next check point. An operation in progress completes first; nothing after it runs. The result is the time-out even when `e` returns at its deadline or after it, and its value is dropped (`spec/27 §5` rule 5). Effects already performed stay. In this edition a deadline cuts the wait of three operations only, the interruptible ones (`spec/26 §7` rule 3): every operation of `Http`, which fails with `HttpError.TimedOut` at the deadline, and what it sent before stays sent; `acquire` of `std.limit`, which fails with `RateLimited` (see [Taking turns](#taking-turns-limiter)); and `next` of `HttpServer` ([Serving HTTP](serving-http.md)) (`spec/27 §5` rule 6).
 
 A test shows a time-out without waiting: tests run on a virtual clock, which only the program's own waits move, and `elapse` of `std.testing` moves it forward at once (`spec/26 §8`). This handler takes `delay` to answer:
 
@@ -554,9 +554,230 @@ pub attempts(key: secret Int) -> Int
 
 Two more sources raise a timing label. Tasks that run beside `e` count, since they share the machine with it (`spec/27 §11`). And in a program whose started tasks or races make `Http` requests, every `within` is at least `internal`, since a canceled request can keep running on a helper thread for a moment (`spec/26 §7` rule 5, [Known limits](known-limits.md#tasks-and-timing)).
 
+## Taking turns: `limiter`
+
+A service outside the program often sets a rate: a bank that takes at most 3 payouts a second, an API that answers 20 requests a second. A program that sends faster is refused, or blocked. A **limiter** keeps the program under such a rate. It is a handler of the capability `Limit` of the module `std.limit`. `Limit` has one operation, `acquire() -> Unit`, which asks for a turn; it can fail with the kind `Limited`, whose one variant is `RateLimited`, and it accepts `internal` data (`spec/27 §10` rule 1). A package of edition `0.4` or later reads the module with `import std.limit (Limit, Limited, limiter)`.
+
+**How it counts.** `limiter(at_most: n, per: p, waiting: w)` keeps a bucket of `n` tokens that refills evenly over `p` milliseconds: one token every `p / n` milliseconds, and never more than `n` at once (`spec/27 §10` rule 3). A call of `acquire` takes a token:
+
+- **at once,** when a token is left and no other call is waiting for one;
+- **after a wait,** in a queue served first come, first served, when no token is left and fewer than `w` calls are already waiting;
+- **never,** when `w` calls are already waiting: it fails at once with `RateLimited`, the one failure of `Limited`. With `waiting: 0`, a call that finds no token fails at once.
+
+So `n` is the burst the service tolerates, `p / n` the steady pace after it, and `w` how much work may queue up before the program sheds it. Each argument is a proof obligation: `at_most >= 1`, `per >= 1` and `waiting >= 0`, or U5001 (`spec/27 §10` rule 2).
+
+**Installing one.** `with @x = limiter(...)` installs a limiter for one statement, and a `given` line installs one for an example. Each installation is one bucket, shared by everything that uses `@x` during that statement, the tasks that a `tasks` statement inside it starts included (`spec/27 §10` rule 2). A function that needs a turn says so with `uses @x: Limit[acquire]`, and the code that calls it chooses the rate.
+
+`ita.una`
+```text
+ita payouts
+  version 0.1.0
+  edition 0.5
+```
+
+`src/payouts.una`
+```una
+module payouts
+
+import std.limit (Limit, Limited, limiter)
+import std.time (Millisecond, millisecond, second)
+
+--- How long one payout may wait for its token: a deadline is at least 1 ms.
+pub kind Patience = Int of Millisecond where it >= 1 * millisecond
+
+--- One for a call that took a token, zero for one the limiter refused.
+served(outcome: internal Result[Unit, internal Limited]) -> internal Int
+=
+  when outcome
+    is Ok(took) -> 1
+    is Err(failure) -> 0
+
+--- How many of `count` payouts went out: each takes a token, or is dropped when none comes.
+pub send_all(count: Int) -> internal Int
+  uses @bank: Limit[acquire]
+=
+  var sent: internal Int = 0
+  for payout in 1..count
+    const outcome = attempt @bank.acquire()
+    sent = sent + served(outcome)
+  sent
+
+--- How many of `count` payouts went out when each waits at most `patience` for its token.
+pub send_patiently(count: Int, patience: Patience) -> internal Int
+  uses @bank: Limit[acquire]
+=
+  var sent: internal Int = 0
+  for payout in 1..count
+    const outcome = attempt @bank.acquire() within patience
+    const one = when outcome
+      is Ok(took) -> 1
+      is Err(failure) -> 0
+    sent = sent + one
+  sent
+
+test "a burst of three goes out at once, and nothing waits"
+  given @bank = limiter(at_most: 3, per: second, waiting: 0)
+  do send_all(5)
+  expect result == 3
+
+test "with room to wait, every payout goes out"
+  given @bank = limiter(at_most: 3, per: second, waiting: 8)
+  do send_all(5)
+  expect result == 5
+
+test "a payout that would wait past its deadline is dropped"
+  given @bank = limiter(at_most: 3, per: second, waiting: 8)
+  do send_patiently(5, patience: 200 * millisecond)
+  expect result == 4
+
+test "a deadline longer than the wait for a refill drops nothing"
+  given @bank = limiter(at_most: 3, per: second, waiting: 8)
+  do send_patiently(5, patience: 400 * millisecond)
+  expect result == 5
+```
+
+```text una="test ."
+test payouts "a burst of three goes out at once, and nothing waits" ... ok
+test payouts "with room to wait, every payout goes out" ... ok
+test payouts "a payout that would wait past its deadline is dropped" ... ok
+test payouts "a deadline longer than the wait for a refill drops nothing" ... ok
+
+4 tests: 4 passed, 0 failed
+```
+
+The first test leaves no room to wait: three payouts take the burst, and the fourth and fifth find no token and fail. In the second, the fourth payout waits 333 ms for the next token and the fifth another 333 ms. The tests take no real time: a test runs on a virtual clock, and a wait for a refill moves that clock to the refill (`spec/27 §10` rule 3, `spec/26 §8`). `una run` and an executable wait on the real clock.
+
+**Why `served` takes an `internal` value.** Whether a token was left depends on how fast the code that shares the bucket ran, which is timing. So `Limited` is labeled `internal`: `attempt @bank.acquire()` gives an `internal` `Result`, and a value computed from it, such as the count `sent`, is `internal` too (`spec/27 §10` rule 4). For the same reason `if error pass` and `if error fail` on `acquire` are U4002, since they would pass an `internal` failure to a caller that may treat it as `public`, and `@console.print` of a value computed from it is refused unless a `trusted` policy releases it. `acquire` accepts `internal`, so it may be called in a branch on `internal` data, and a call under a `secret` branch is U4003.
+
+### `acquire` under a deadline
+
+A wait for a token is an **interruptible** wait: a deadline cuts it, as it cuts an `Http` request (`spec/26 §7` rule 3, `spec/27 §5` rule 6). When the earliest deadline that covers the call passes, the call takes no token, leaves the queue and fails with `RateLimited`. Three constructs set such a deadline:
+
+- **`within`.** In `send_patiently` above, each payout waits at most `patience`. With a token every 333 ms, the fourth payout's token comes at 333 ms, after its deadline of 200 ms: the call fails at 200 ms and the payout is dropped. The fifth payout starts at 200 ms and gets that token 133 ms later, so 4 payouts go out. With a patience of 400 ms every wait ends in time. The `within` reports its time-out as usual: the cut `acquire` is never the failure of a `within` that finished in time (`spec/27 §5` rule 6).
+- **`for ever within`.** Each iteration of the loop has its own deadline, and an `acquire` still waiting when it passes fails with `RateLimited`. The iteration then runs on to its end, and the next one gets a new deadline (`spec/26 §7` rule 3). The loop below forwards readings at most 20 a second, and marks a reading skipped when no token comes within its iteration's 100 ms:
+
+`ita.una`
+```text
+ita relay
+  version 0.1.0
+  edition 0.5
+
+run
+  entry relay
+  grants
+    files "." write
+```
+
+`src/relay.una`
+```una
+module relay
+
+import std.limit (Limit, limiter)
+import std.time (millisecond, second)
+
+--- Whether the next reading may go: `false` when the iteration's deadline came first.
+turn() -> internal Bool
+  uses @gate: Limit[acquire]
+=
+  const outcome = attempt @gate.acquire()
+  when outcome
+    is Ok(took) -> true
+    is Err(failure) -> false
+
+--- Forwards `count` readings at the limiter's rate. A reading that gets no token within its
+--- iteration's 100 ms is marked skipped, and the next iteration goes on; `status.txt` holds
+--- the fate of the last reading.
+forward(count: Int) -> Unit
+  uses @gate: Limit[acquire]
+  uses @files: Files[write]
+  diverges
+=
+  var done = 0
+  for ever within 100 * millisecond
+    stop when done == count
+    const go = turn()
+    const line = if go then "reading {done} forwarded" else "reading {done} skipped"
+    @files.write(path: "status.txt", content: line)
+      if error use unit
+    done = done + 1
+
+pub main() -> Unit
+  uses @files: Files[write]
+  diverges
+=
+  forward(50) with @gate = limiter(at_most: 20, per: second, waiting: 1)
+```
+
+- **`first of`.** When another branch wins the race, a branch still waiting in `acquire` is canceled, and its call ends with the outcome `interrupted` in the trace, with no token taken (`spec/27 §6` rule 7, `§10` rule 3). Which branch wins is timing, so the race is checked as a deadline is, below.
+
+### The timing label of a cut `acquire`
+
+Whether a deadline cuts the wait depends on how long the code before it took. If that time depends on `secret` data, the outcome of `acquire` would tell an observer something about the `secret` data, and `Limited` is only `internal`. So the timing label of the code a deadline bounds must not be above `internal` when that code can reach `acquire`, whatever handler serves it. Otherwise the checker refuses the construct with U4001: at the `within` (`spec/27 §5` rule 8), at the `for ever within` loop (`spec/26 §7` rule 5), or at the `first of` whose branch can reach `acquire` (`spec/27 §6` rule 8). The rule counts `acquire` of `std.limit` only: a capability of your package that happens to be called `Limit` is not cut by a deadline, and is checked as any other.
+
+Here `screen` computes a risk score whose cost grows with the `secret` account history, then waits for a token, all inside a `within` of 250 ms. Whether the wait is cut at 250 ms would show how long the score took:
+
+`ita.una`
+```text
+ita screening
+  version 0.1.0
+  edition 0.5
+```
+
+`src/screening.una`
+```una
+-- fails with U4001
+module screening
+
+import std.limit (Limit, limiter)
+import std.time (millisecond, second)
+
+--- A risk score whose cost grows with the `secret` account history.
+score(history: secret Int) -> secret Int
+=
+  var risk: secret Int = 0
+  for step in 0..<history
+    risk = (risk * 31 + step) mod 1009
+  risk
+
+--- Whether a token came: the payout goes out only with one.
+cleared() -> internal Bool
+  uses @bank: Limit[acquire]
+=
+  const outcome = attempt @bank.acquire()
+  when outcome
+    is Ok(took) -> true
+    is Err(failure) -> false
+
+--- Screens a payout, then waits for a token at the bank's limiter.
+screen(history: secret Int) -> internal Bool
+=
+  const risk = score(history)
+  const sent = cleared() with @bank = limiter(at_most: 3, per: second, waiting: 8)
+  sent
+
+pub pay(history: secret Int) -> secret Bool
+=
+  const sent = screen(history) within 250 * millisecond
+    if error use false
+  sent
+```
+
+```text una="check ."
+[U4001] Error: the deadline of this `within` can make `Limit.acquire` fail with `RateLimited`, and whether it does depends on the binding `history`, labeled above the `internal` that the failure of `Limit.acquire` carries; the expression's timing label is `secret`
+...
+    │ Help: repair 1: move the work on data above `internal` out of the expression the `within` bounds
+...
+```
+
+The repair is the one the message names: compute the score in `pay`, before the `within`, and let `screen` only wait for the token, so that the deadline times no work on `secret` data. The same package with an `internal` history is accepted as well, since the timing label is then `internal`, the failure label of `Limited`. The conformance suite holds both sides of the rule for each construct, such as `tests/conformance/security/within_acquire_secret`, `tests/conformance/security/for_ever_within_acquire_secret` and `tests/conformance/security/first_of_acquire_secret`, each refused, and `tests/conformance/security/for_ever_within_acquire_internal` and `tests/conformance/security/first_of_acquire_internal`, accepted.
+
+The limiter adds one more check at the place it is installed: the timing of the statement a `with` scopes over, the tasks that run beside it included, must not be above `internal` either, since it decides whether a token is left. Otherwise the `with` binding is U4001, naming what raised the label (`spec/27 §10` rule 4). This also covers `waiting: 0`, where a task's own timing decides whether its call fails.
+
+**When to use it.** Use a limiter when a service you call sets a rate, or when the program must not spend a resource faster than a known pace. Choose `waiting` from how much delay the work can bear: `0` to shed load at once, a small number to absorb a burst. Put a deadline around `acquire` when a late turn is worth less than none. A grant's own limits, such as `--grant 'http:https://example.com;10/second'` ([grants](configure/run/grants.md)), bound the host's requests for the whole run; a limiter bounds what a part of the program does, with a rate the code chooses (`spec/27 §9`).
+
 ## Before edition 0.4
 
-In a package of an earlier edition, a `tasks`, `start` or `first of` line does not parse (U0101), and `within` is a name. From edition `0.4`, `within` is reserved wherever it is not a deadline, so a function named `within` is U0103 (`spec/27 §5` rule 1, `§6` rule 1, `§7` rule 1):
+In a package of an earlier edition, a `tasks`, `start` or `first of` line does not parse (U0101), `within` is a name, and `import std.limit` is U1001, since the module does not exist there (`spec/27 §10` rule 1). From edition `0.4`, `within` is reserved wherever it is not a deadline, so a function named `within` is U0103 (`spec/27 §5` rule 1, `§6` rule 1, `§7` rule 1):
 
 ```una
 -- edition 0.3
@@ -578,18 +799,20 @@ pub send_all(orders: List[Int]) -> Unit
 - **`tasks` and `start`**: work that only has effects, one task per item, with a bound on how many run at once.
 - **`within`**: work that must not take longer than a known time, with a fallback when it does.
 - **`first of`**: several ways to get the same value, where the first answer is enough.
+- **`limiter`**: work that must not go faster than a rate that a service sets, with a queue of a chosen length for the calls that wait.
 
 ## Diagnostics
 
 - U0101: `tasks`, `start` or `first of` before edition `0.4`.
 - U0103: `within` as a name from edition `0.4`.
+- U1001: `import std.limit` before edition `0.4`.
 - U2011: a started expression whose type is not `Unit`.
 - U2023: a task that assigns, edits or takes a binding declared outside it.
 - U2028: a deadline that is not an `Int of Millisecond`.
 - U2035: a `start` outside the block of a `tasks` statement, or with a `with` clause; a `first of` with fewer than two branches.
 - U3007: a `within` without an `if error` clause or `attempt`.
 - U3029: a started task that can fail.
-- U4001, U4002, U4003: a time-out that would reveal data above the label of the place, the failure or the operation it reaches.
-- U5001: a deadline or a bound below 1.
+- U4001, U4002, U4003: a time-out that would reveal data above the label of the place, the failure or the operation it reaches; a deadline that can cut `acquire` in code whose timing label is above `internal`; a `limiter` installed over a statement whose timing label is above `internal`; `if error pass` or `if error fail` on `acquire`; a call of `acquire` under a `secret` branch.
+- U5001: a deadline or a bound below 1, or a `limiter` with `at_most` or `per` below 1 or `waiting` below 0.
 
 `una explain <code>` prints the explanation of each.
