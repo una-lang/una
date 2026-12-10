@@ -12,7 +12,7 @@ codes: [U0103, U2001, U2033, U2037, U5001]
 Edition `0.3` gave Una one floating-point type, `F64`. Edition `0.5` adds the numbers that real programs need beyond it:
 
 - **`Decimal[s]`**, an exact base-10 number with `s` digits after the point. It is for money and for any quantity whose rules are written in decimal places: a decimal never rounds unless the program says where and how.
-- **`F32`**, the 32-bit binary float of IEEE 754 (binary32). It holds about 7 significant decimal digits where `F64` holds about 16, in half the space. It is for data that is stored or exchanged in that format, such as sensor readings, audio samples and graphics.
+- **`F32`**, the 32-bit binary float of IEEE 754 (binary32). It holds about 7 significant decimal digits where `F64` holds about 16, in a format of 32 bits instead of 64. It is for data that is stored or exchanged in that format, such as sensor readings, audio samples and graphics.
 - **`Complex[F64]` and `Complex[F32]`**, complex numbers whose two parts, `re` and `im`, are floats of one format. They are for signal processing, electrical engineering and iterated maps.
 - **Dense values**, `Array[T]`, `Matrix[T]` and `Tensor[T]`: fixed-shape blocks of numbers stored side by side. With them come the **kernels**, the methods that compute over a whole block at once: `sum`, `dot`, the matrix product `multiply`, `add_product`, and the factorizations and solves `lu`, `cholesky`, `solve` and `solve_array`.
 - **`simd` as an ordinary name**, and **`with` and `and` as argument labels**, as in `a.dot(with: b)` and `c.add_product(of: a, and: b)`.
