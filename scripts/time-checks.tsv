@@ -107,6 +107,7 @@ performance	crates/una-http/tests/serve_scaling.rs	timers_are_constant_work_each
 performance	crates/una-http/tests/serve_scaling.rs	requests_are_delivered_and_answered_in_constant_work_each	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
 performance	crates/una-http/tests/serve_scaling.rs	reply_charges_under_pressure_are_log_work_each	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
 performance	crates/una-verify/src/generate.rs	goal_normalization_scales_linearly_with_wrapped_delimiters	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
+performance	crates/una-verify/src/run.rs	a_counterexample_scales_with_its_terms_not_shown_times_requested	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
 performance	crates/una-interp/src/host.rs	fake_hash_is_linear_in_its_seeds_limbs	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
 performance	crates/una-core/src/decimal/tests.rs	the_digit_cap_is_shared_and_linear	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
 performance	crates/una-core/src/decimal/tests.rs	refusing_a_text_past_the_cap_is_linear_in_its_digits	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827)
