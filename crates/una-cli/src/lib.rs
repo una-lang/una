@@ -275,12 +275,17 @@ fn analyze_and(
         manifest.entry.as_ref().map(|entry| entry.value.clone())
     };
     // The final grants of `una run` check the functions the host calls: `main` of the entry,
-    // or `handle` and `on_stop` of a `serve` module (`spec/31 §7` rule 3), which has no entry.
+    // `handle` and `on_stop` of a `serve` module (`spec/31 §7` rule 3), or `init`, `step` and
+    // `on_stop` of a `drive` module (`spec/26 §2` rule 2); the last two have no entry.
     let served = manifest
         .serve
         .as_ref()
         .map(|serve| serve.module.value.as_str());
-    let run = match (run_grants, entry.as_deref().or(served)) {
+    let driven = manifest
+        .drive
+        .as_ref()
+        .map(|drive| drive.module.value.as_str());
+    let run = match (run_grants, entry.as_deref().or(served).or(driven)) {
         (Some(grants), Some(entry)) => Some(RunInput { entry, grants }),
         _ => None,
     };
