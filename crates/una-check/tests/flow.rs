@@ -816,17 +816,25 @@ const USES_OF_FLOOR: &str = "module t\n\nimport std.time (millisecond)\n\nrelay(
 #[test]
 fn a_uses_of_parameter_runs_under_the_timing_floor() {
     let manifest = "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"0.4\"\n";
-    let (_, types) = run(&[("una.toml", manifest), ("src/t.una", USES_OF_FLOOR)], false);
+    let (_, types) = run(
+        &[("una.toml", manifest), ("src/t.una", USES_OF_FLOOR)],
+        false,
+    );
     let mut floor: Vec<(u32, u32, bool, String)> = types
         .diagnostics
         .iter()
         .filter(|d| d.code.as_str() == "U4002")
         .map(|d| {
-            let related = d.related.first().map(|r| r.message.clone()).unwrap_or_default();
+            let related = d
+                .related
+                .first()
+                .map(|r| r.message.clone())
+                .unwrap_or_default();
             (
                 d.primary.start.line,
                 d.primary.start.col,
-                d.message.contains("runs effects that this function cannot see"),
+                d.message
+                    .contains("runs effects that this function cannot see"),
                 related,
             )
         })

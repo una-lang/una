@@ -625,11 +625,8 @@ impl Checker<'_, '_, '_> {
                 self.report.push(diagnostic);
             } else if effects
                 && self.labels()
-                && let Some((t, within, construct)) = self
-                    .ctx
-                    .timing
-                    .clone()
-                    .filter(|(t, _, _)| !t.is_public())
+                && let Some((t, within, construct)) =
+                    self.ctx.timing.clone().filter(|(t, _, _)| !t.is_public())
             {
                 // The timing floor of `e within d` and of a branch of `first of` (`spec/27 §5`
                 // rule 8, `§6` rule 8; ADR 0117 IF2, IF3): a call with effects inside it runs
