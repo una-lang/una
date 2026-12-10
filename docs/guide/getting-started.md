@@ -9,25 +9,38 @@ Every code block here is tested against this release, except that the outputs sh
 
 ## 1. Install
 
+Una runs on macOS on Apple silicon (arm64), on Linux on arm64 and x86-64 with glibc 2.28 or later, and on Windows through WSL 2. Install it as the user who will run it, not as root, and with no `sudo`.
+
 Run the installer:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/una-lang/una/main/install.sh | sh
 ```
 
-It puts the release in `~/.una` and changes nothing else. Put `~/.una/bin` on your `PATH`, and add the same line to `~/.zshrc` or `~/.bashrc` to keep it for new shells:
+The installer downloads the current release, checks it against the digest that the release's validation record lists, and puts it in `~/.una`. It changes nothing outside `~/.una` and does not edit your shell's profile.
+
+When it is done, it prints the version it installed and, if `~/.una/bin` is not on your `PATH` yet, the line to add. Add this line to your shell's profile, `~/.zshrc` for zsh (the default on macOS) or `~/.bashrc` for bash, and run it once in the current terminal:
 
 ```sh
 export PATH="$HOME/.una/bin:$PATH"
 ```
 
-Check that it works:
+Check that the install worked:
 
 ```sh
 una --version
 ```
 
-It prints the release, the editions it serves and the version of the prover built into it. That is everything you need to check, test and run programs.
+It prints the release, the editions it serves, the editions among them that are previews, and the version of Z3, the prover built into `una`. Release 0.5.5, for example, prints:
+
+```text
+una 0.5.5
+editions: 0.1, 0.2, 0.3, 0.4, 0.5
+preview: 0.3, 0.4, 0.5
+z3: 5.1.0
+```
+
+If you see those lines, you have everything you need to check, test and run programs. If the shell answers `una: command not found`, the `PATH` line is not active in this terminal: run it, or open a new terminal. To update or remove Una later, see [Update and uninstall](#update-and-uninstall).
 
 ## 2. A contract, and a proof that fails
 
@@ -141,68 +154,104 @@ An agent runs the same loop: `una fmt .`, `una fix .`, then `una --json check .`
 
 ### Supported systems
 
-| System | Supported | What `una build` needs |
+| System | Supported | What `una build` needs in addition |
 | --- | --- | --- |
-| macOS on arm64 | Yes | Nothing: it links with the linker built into `una` |
-| Linux on arm64, glibc 2.28 or later, from 0.5.2 (tested on Ubuntu 22.04, Debian 12 and AlmaLinux 8; Ubuntu 20.04, Debian 10 and 11 and RHEL 8 and later by the glibc symbol versions `una` needs) | Yes | A C compiler available as `cc`, such as gcc or clang with the C library's development files |
-| Linux on arm64 with 0.4.0 to 0.5.1 | Yes, with glibc 2.39 or later (Ubuntu 24.04, for example) | The same |
-| Linux with an older glibc (before 2.28) | No | |
-| Linux with musl, such as Alpine | No | |
-| Linux on x86-64, glibc 2.28 or later, from 0.5.3 (#2106) | Yes | The same as on arm64 |
-| Linux on x86-64 with 0.4.0 to 0.5.2 | No | |
-| Windows, natively | No (ADR 0143 plans a target) | |
-| Windows through WSL 2 with Ubuntu 24.04 | Yes, with the Linux archive of the machine's architecture ([below](#windows-through-wsl-2)) | The same as on Linux |
+| macOS on arm64 (Apple silicon) | Yes | Nothing: `una` has its own linker |
+| Linux on arm64 or x86-64, with glibc 2.28 or later and a 64-bit userland | Yes | A C compiler available as `cc`, such as gcc or clang, with the C library's development files (`sudo apt install build-essential` on Ubuntu and Debian) |
+| Windows 10 (version 2004 or later) or Windows 11, through WSL 2 with Ubuntu 24.04 | Yes, with the Linux release ([below](#windows-through-wsl-2)) | The same as on Linux |
 
-`una check`, `una test` and `una run` need no other program. On Linux, `una` is a dynamic executable against the system's glibc, with the C++ runtime of the solver linked into it. The installer refuses an unsupported Linux before any download, a 32-bit userland on a 64-bit kernel included.
+`una check`, `una test` and `una run` need no other program on any of them.
+
+The Linux release is tested on Ubuntu 22.04, Debian 12 and AlmaLinux 8. Ubuntu 20.04, Debian 10 and 11, and RHEL 8 and later also have glibc 2.28 or later, but are not tested. `getconf GNU_LIBC_VERSION` prints the glibc version of a Linux system.
+
+Not supported: macOS on Intel processors, Linux with musl (Alpine, for example), Linux with a glibc older than 2.28, a 32-bit userland on a 64-bit kernel, and Windows outside WSL 2 ([ADR 0143](../adr/0143-a-windows-target.md) plans a native Windows target). On these systems the installer stops with a message before it downloads anything.
+
+**Earlier releases.** The installer installs release 0.4.0 or later. Linux on x86-64 has releases from 0.5.3 on. On Linux on arm64, the releases 0.4.0 to 0.5.1 need glibc 2.39 or later (Ubuntu 24.04, for example). The installer refuses a release that has no archive for your system, or that would not start on it.
+
+### What the installer does
+
+1. It checks your system: the operating system, the processor and, on Linux, the C library and a 64-bit userland.
+2. It reads the release's validation record, `docs/validation/<version>.md` in the [repository](https://github.com/una-lang/una/tree/main/docs/validation), and stops unless the record's verdict says the release passed its gates or was accepted.
+3. It downloads the archive for your system from the [releases page](https://github.com/una-lang/una/releases) and compares its SHA-256 digest with the one the record lists. On a mismatch it stops and installs nothing. A macOS archive packed again after its release is accepted only when [`docs/validation/repacked.md`](../validation/repacked.md) pairs it with the listed digest.
+4. It unpacks the archive in a temporary directory, which it deletes when it ends, and refuses an archive that holds a link or a file other than those a release ships.
+5. It writes `~/.una/bin/una`, `~/.una/README.md`, `~/.una/LICENSE` and the guides under `~/.una/docs/guide/`, and records each file and directory it made in `~/.una/.una-install`.
+6. It runs `una --version`, prints the `PATH` line when `~/.una/bin` is not on your `PATH`, and on Linux reminds you that `una build` needs `cc`.
+
+It needs `curl` or `wget`, `tar`, `shasum` or `sha256sum`, and `id`, and on Linux `getconf`. It installs no separate Z3: the prover is built into `una`, which never looks for a `z3` on `PATH`. The [README](https://github.com/una-lang/una#install) says more about the installer and the release archives.
+
+### Update and uninstall
+
+**To update,** run the installer again:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/una-lang/una/main/install.sh | sh
+```
+
+It replaces the release in `~/.una` with the current one and prints the new version. It removes the files of the earlier release that the new one does not hold, and names them. `una --version` then shows the new release.
+
+**To install a given release,** set `UNA_VERSION` to it, 0.4.0 or later:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/una-lang/una/main/install.sh | UNA_VERSION=0.5.4 sh
+```
+
+**To install somewhere other than `~/.una`,** set `UNA_HOME`, then put `$UNA_HOME/bin` on your `PATH`. Set the same `UNA_HOME` to update or uninstall that installation.
+
+**To uninstall,** run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/una-lang/una/main/install.sh | sh -s -- --uninstall
+```
+
+- It removes the files that `~/.una/.una-install` lists, and the directories it created once they are empty. Without that record it removes nothing.
+- It also removes `~/.una/proof-cache.key`, the key of the proof cache that `una` makes on first use, and then `~/.una` when nothing else is in it.
+- It removes no other file, and names what it kept. A key file that `UNA_PROOF_KEY` names is yours, and is kept.
+- Remove the `PATH` line from your shell's profile yourself: the installer never edited it.
+
+### Which edition to write
+
+`una` serves every edition its `--version` lists. Write new code in edition `0.5`, the newest: the rest of this guide uses it. Editions `0.1` and `0.2` are stable. Editions `0.3`, `0.4` and `0.5` are previews: a later release may change what they accept, and its changelog lists each such change. Una plans to retire editions `0.3` and `0.4`, so do not start a package in them.
 
 ### Windows: through WSL 2
 
-Una has no native Windows release yet; ADR 0143 plans one. On Windows, run Una in WSL 2, the Windows Subsystem for Linux, with Ubuntu 24.04. WSL 2 runs a real Linux kernel, so the Linux archive runs there unchanged, with the solver confined as on any Linux machine.
+Una has no native Windows release yet. On Windows, run it in WSL 2, the Windows Subsystem for Linux, with Ubuntu 24.04. WSL 2 runs a real Linux kernel, so the Linux release runs there unchanged.
 
-1. In PowerShell, install WSL with Ubuntu 24.04 (Windows 10 version 2004 or later, or Windows 11), then restart if asked:
+1. In PowerShell, install WSL with Ubuntu 24.04, then restart if asked:
 
    ```powershell
    wsl --install -d Ubuntu-24.04
    ```
 
-2. Check that the distribution runs under WSL 2, not WSL 1: `wsl -l -v` lists it with `VERSION` 2. If it says 1, run `wsl --set-version Ubuntu-24.04 2`. WSL 1 runs no Linux kernel and does not provide the system call filter that confines the solver, so `una check` fails there with U5003 rather than run the solver unconfined.
-3. Open the Ubuntu shell and follow [Install](#1-install) from the start: the installer picks the archive for the machine's architecture, x86-64 or arm64.
-4. For `una build`, install a C compiler as on any Linux: `sudo apt install build-essential`.
-5. Keep your packages in the Linux file system, under your home directory (`~/`), not under `/mnt/c`. The Windows drives are mounted with emulated permissions, where files and directories usually show as writable by every user; Una treats such a directory as one another user could change, so the search for a loose file's edition stops there ([spec/30 §1](../spec/30-packages.md)). Files there are also much slower to read from Linux.
+2. Check that Ubuntu runs under WSL 2, not WSL 1: `wsl -l -v` lists it with `VERSION` 2. If it shows 1, run `wsl --set-version Ubuntu-24.04 2`. Under WSL 1, `una check` stops with U5003, because WSL 1 has no Linux kernel to confine the prover.
+3. Open the Ubuntu shell and follow [Install](#1-install) from the start. The installer picks the archive for the machine's processor, x86-64 or arm64.
+4. For `una build`, install a C compiler: `sudo apt install build-essential`.
+5. Keep your packages under your Linux home directory (`~/`), not under `/mnt/c`. Files on the Windows drives are slow to read from Linux, and their permissions are emulated so that every user appears able to write them, which Una treats as a directory it cannot trust ([spec/30 §1](../spec/30-packages.md)).
 
-What is tested: the Linux archives, on Linux machines (natively on arm64 and on a hosted x86-64 runner, [release gates](../release-gates.md)). The release gates do not yet run a WSL 2 leg; WSL 2 runs the same Linux kernel interfaces, and ADR 0143 plans a smoke test of this path.
-
-### What the installer does
-
-- It installs only an archive whose digest the release's validation record lists, or that `docs/validation/repacked.md` pairs with that listed digest (an archive packed again after its release).
-- It changes nothing outside `~/.una`.
-- To update, run it again: it replaces the release in `~/.una` with the current one, and prints the new version when it is done. It removes the files of the earlier installation that the new one does not hold, such as the `z3` and `lib/libuna_rt.a` of a release before 0.4.0, and names them.
-- To uninstall, run `curl -fsSL https://raw.githubusercontent.com/una-lang/una/main/install.sh | sh -s -- --uninstall`. It removes the files the installer recorded and the key of the proof cache that `una` makes at run time, `~/.una/proof-cache.key`, and then `~/.una` when nothing else is in it. It removes no other file: what is left is named in its message, and a key file that `UNA_PROOF_KEY` names is kept.
-- The README says more about the installer and the release archives.
+What is tested: the Linux archives, on Linux machines ([release gates](../release-gates.md)). The release gates do not run a WSL 2 test yet; ADR 0143 plans one.
 
 ### An archive downloaded by hand on macOS
 
-The installer is the supported way to install. The `una` in the macOS archive of the releases page is ad hoc signed and is not notarized. A browser marks what it downloads with the `com.apple.quarantine` attribute, and the files unpacked from the archive carry it. macOS does not run that `una`: started from a terminal, the process is killed (exit code 137) and `una` prints nothing. Either use the installer, whose download carries no such attribute, or remove the attribute from the unpacked file with `xattr -d com.apple.quarantine <file>`, where `<file>` is the unpacked `una`. Compare the archive's SHA-256 digest with the one in the release's validation record first, as the installer does.
+The installer is the supported way to install. The `una` in the macOS archive of the releases page is signed ad hoc and is not notarized. A browser marks what it downloads with the `com.apple.quarantine` attribute, and the files unpacked from the archive carry it. macOS does not run that `una`: started from a terminal, it is killed (exit code 137) and prints nothing. Either use the installer, whose download carries no such attribute, or first compare the archive's SHA-256 digest with the one in the release's validation record, as the installer does, and then remove the attribute from the unpacked `una` with `xattr -d com.apple.quarantine una`.
 
 ### Run `una` as an ordinary user
 
-The solver refuses to run as root, so `una check` as root fails with U5003. Run `una` as an ordinary user, in a container too (`docker run --user 1000:1000 ...`).
+The prover refuses to run as root, so `una check` as root stops with U5003. Run `una` as an ordinary user, in a container too (`docker run --user 1000:1000 ...`).
 
 ### Installing as root
 
-As root, the installer installs only into a `UNA_HOME` that only root can change:
+For a shared installation, root may install Una, but only into a `UNA_HOME` that no other user can change, so that no other user can redirect root's writes. Otherwise the installer refuses before it downloads anything. As root it never runs the installed `una`; run `una --version` as an ordinary user to check the install.
 
-- `UNA_HOME`, the directories it writes in and the files there are not symbolic links, and they are owned by root and writable by no one else.
+The rules, in full:
+
+- `UNA_HOME`, the directories the installer writes in and the files there are not symbolic links, and they are owned by root and writable by no one else.
 - So is every directory above them, except that a directory above an existing, root-owned one may be writable by others when it is sticky, as `/tmp` is. So `UNA_HOME=/tmp/una` is refused unless `/tmp/una` already exists and is root's.
-- The same holds for `TMPDIR` (default `/tmp`), where the archive is checked and unpacked, which may itself be sticky. Uninstall makes no work directory and does not check it.
-- Each file is written as a new one: an existing name is removed first, so the installer never writes into a file that is a hard link to another one.
-- For every user, not only root, what is at a name the installer writes must be something it may replace: where a file goes, a regular file, or for an ordinary user a symbolic link that names no directory; where a directory goes, a directory, which as an ordinary user you must be able to write in. A regular file or a link there is replaced, whoever made it. A directory or a special file is never removed to make room: it is refused, and so is a directory you cannot write in, before anything is written, so the installation does not stop halfway on either.
-- Otherwise it refuses before any download, and as root it never runs the installed `una`.
+- The same holds for `TMPDIR` (default `/tmp`), where the archive is checked and unpacked, which may itself be sticky. Uninstall makes no temporary directory and does not check it.
 - Only owners and mode bits are read: write access granted by an ACL (on macOS, a `+` after the mode in `ls -l`) is not seen.
 
-### What `una --version` prints
+For every user, root or not:
 
-It prints `una` and the release, the editions it serves, such as `editions: 0.1, 0.2, 0.3, 0.4, 0.5`, the editions among them that are previews, such as `preview: 0.3, 0.4, 0.5`, and the version of Z3, the solver built into it. A release with no preview edition prints no `preview:` line.
+- Each file is written as a new one: an existing name is removed first, so the installer never writes into a file that is a hard link to another one.
+- What is at a name the installer writes must be something it may replace. Where a file goes, that is a regular file or a symbolic link that names no directory; where a directory goes, a directory, which an ordinary user must be able to write in. A regular file or a link there is replaced, whoever made it. A directory or a special file is never removed to make room: the installer refuses before it writes anything, so it never stops halfway.
 
 ### If `--version` is an unexpected argument
 
