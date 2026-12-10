@@ -1,6 +1,6 @@
--- test: a branch of `first of` calls a function value that performs `acquire` under a `limiter` it installs itself; a winning sibling cancels the wait, so the race is checked as a deadline is (Owner decision 73): U4001 at the `first of` (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3)
+-- test: a branch of `first of` calls a function value that performs `acquire` under a `limiter` it installs itself; a winning sibling cancels the wait, so the race is checked as a deadline is (Owner decision 73): U4001 at the `first of` (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3). The race's value is labeled `⊤` (`spec/27 §6` rule 8), so `race` binds it and returns `Unit`: the U4001 at the `first of` is then IF8's alone, not one for a `⊤` result returned as `secret Int` (review 4 of #2866, L1)
 -- spec: spec/26 §7, spec/27 §5, spec/27 §10
--- expect: error U4001 at src/gate.una:39:3
+-- expect: error U4001 at src/gate.una:39:15
 module gate
 
 import std.limit (Limit, limiter)
@@ -34,14 +34,15 @@ timer() -> secret Int
     if error use 0
   spent
 
-race(key: secret Int, step: fn(secret Int) -> secret Int) -> secret Int
+race(key: secret Int, step: fn(secret Int) -> secret Int) -> Unit
 =
-  first of
+  const won = first of
     step(key)
     timer()
+  unit
 
 pub main() -> Unit
 =
   const key: secret Int = 1000
-  const won = race(key, step: paced)
+  race(key, step: paced)
   unit
