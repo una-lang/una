@@ -3928,10 +3928,12 @@ pub(crate) fn within_labels(
         let own = concurrency.tau_conc(&findings.frames.own(site.frame));
         (site.key, timings.timing(site.frame, own))
     });
-    let sites = findings
-        .withins
-        .iter()
-        .map(|site| (site.key, within_site_timing(findings, site, &concurrency, &timings)));
+    let sites = findings.withins.iter().map(|site| {
+        (
+            site.key,
+            within_site_timing(findings, site, &concurrency, &timings),
+        )
+    });
     for (key, timing) in sites.chain(loops) {
         let timing = residue.join_into(timing);
         // A site checked twice, as an `attempt` inside a probe, keeps the join.
