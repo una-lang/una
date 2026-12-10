@@ -227,7 +227,7 @@ The pages on what edition `0.4` added are [Tasks and time](tasks-and-time.md), [
 
 ## Where next
 
-- **With an agent:** [Una, compact](una-compact.md) is the language in one page, and [the guide for agents](una-for-agents.md) is the full reference to edition `0.2`, with notes where the later editions differ.
-- **A construct:** [the syntax reference](syntax-reference.md) lists the constructs of edition `0.2`, and some of what the later editions add.
+- **With an agent:** [Una, compact](una-compact.md) is the language in one page, and [the guide for agents](una-for-agents.md) is the full reference to edition `0.5`, with a map of the words of the earlier editions.
+- **A construct:** [the syntax reference](syntax-reference.md) summarizes the syntax of edition `0.5`, and maps the words of the earlier editions to it.
 - **A diagnostic:** `una explain <code>` explains any code, with examples.
 - **The definition:** [the specification](../spec/) is normative.
