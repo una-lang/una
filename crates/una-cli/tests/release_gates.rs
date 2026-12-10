@@ -2228,6 +2228,27 @@ fn the_deflake_script_passes_its_self_test() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("deflake-test: PASS"));
 }
 
+/// The Summary of the hosted validation (#3015, .github/workflows/validate.yml): the self-test of
+/// `scripts/validate-summary.py` holds, on fixture runs, that a job GitHub never acquired a runner
+/// for is an environment failure and never a pass, that the Linux evidence is still counted, that a
+/// failed test stays a code failure, and that a lost runner is re-queued once only.
+#[test]
+fn the_hosted_validation_summary_passes_its_self_test() {
+    let output = Command::new("python3")
+        .arg("-B")
+        .arg("-I")
+        .arg(root().join("scripts/validate-summary-test.py"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("validate-summary-test: PASS"));
+}
+
 /// Runs `scripts/release-summary.py` for `version` on `record`, with `pattern` as
 /// UNA_PRIVACY_PATTERN when given, and returns its exit code and the summary it wrote.
 fn summary(

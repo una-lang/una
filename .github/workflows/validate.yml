@@ -20,6 +20,14 @@
 # action is pinned by its full commit hash. Artifacts are named by the tested commit, each with a
 # manifest and SHA256SUMS.
 #
+# The Summary (scripts/validate-summary.py, #3015) checks and counts the evidence, and reads the
+# run's jobs and their annotations through the API to tell two kinds of red apart: a job that
+# GitHub cancelled or never started ("The job was not acquired by Runner of type hosted even after
+# multiple attempts") is an environment failure, `ENV: macos-arm64 runner not acquired`, and any
+# other problem, a failed test above all, is a code failure. Neither is ever a PASS. The Linux test
+# jobs need only the Linux builds, so a lost macOS runner leaves the Linux evidence checked and
+# counted. validate-requeue.yml re-runs a run whose only red is a lost runner once.
+#
 # The Z3 library built into una (ADR 0124): on Linux it is built in the release image
 # (scripts/local-ci/Dockerfile.release), whose toolchain supply-chain/z3.lock records, and it is
 # used only when its SHA-256 is the lock's [library] digest of the target, whether it comes from
@@ -113,7 +121,11 @@ jobs:
           [ -n "$branches" ] || { echo "error: $SHA is on no branch of this repository" >&2; exit 1; }
           printf 'on: %s\n' $branches
 
-  build:
+  # The Linux and the macOS jobs are separate (#3015): a test job needs only its own platform's
+  # build, so a macOS runner that GitHub never acquires does not skip the Linux tests, whose
+  # evidence the Summary still checks and counts. The two build jobs, and the two test jobs, share
+  # their steps through the anchors below.
+  build-linux:
     name: Build ${{ matrix.platform }}
     needs: target
     runs-on: ${{ matrix.runner }}
@@ -130,15 +142,11 @@ jobs:
             runner: ubuntu-24.04-arm
             triple: aarch64-unknown-linux-gnu
             docker: linux/arm64
-          - platform: macos-arm64
-            runner: macos-26
-            triple: aarch64-apple-darwin
-            docker: ''
-    env:
+    env: &build-env
       SHA: ${{ needs.target.outputs.sha }}
       PLATFORM: ${{ matrix.platform }}
       TRIPLE: ${{ matrix.triple }}
-    steps:
+    steps: &build-steps
       - name: Check out the commit under test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -329,9 +337,25 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  test:
+  build-macos:
+    name: Build ${{ matrix.platform }}
+    needs: target
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-26
+            triple: aarch64-apple-darwin
+            docker: ''
+    env: *build-env
+    steps: *build-steps
+
+  test-linux:
     name: Test ${{ matrix.platform }} ${{ matrix.shard }}
-    needs: [target, build]
+    needs: [target, build-linux]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     # The class Q job (shard q) runs the wall-clock tests for information only.
@@ -339,20 +363,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux-x86-64, linux-arm64, macos-arm64]
+        platform: [linux-x86-64, linux-arm64]
         shard: ['1', '2', '3', '4', '5', '6', q]
         include:
           - platform: linux-x86-64
             runner: ubuntu-24.04
           - platform: linux-arm64
             runner: ubuntu-24.04-arm
-          - platform: macos-arm64
-            runner: macos-26
-    env:
+    env: &test-env
       SHA: ${{ needs.target.outputs.sha }}
       PLATFORM: ${{ matrix.platform }}
       SHARD: ${{ matrix.shard }}
-    steps:
+    steps: &test-steps
       - name: Check out the commit under test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -463,12 +485,34 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  test-macos:
+    name: Test ${{ matrix.platform }} ${{ matrix.shard }}
+    needs: [target, build-macos]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    continue-on-error: ${{ matrix.shard == 'q' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macos-arm64]
+        shard: ['1', '2', '3', '4', '5', '6', q]
+        include:
+          - platform: macos-arm64
+            runner: macos-26
+    env: *test-env
+    steps: *test-steps
+
   summary:
     name: Summary
-    needs: [target, build, test]
+    needs: [target, build-linux, build-macos, test-linux, test-macos]
     if: always() && needs.target.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Reading the run's jobs and their annotations (#3015) needs actions: read and checks: read.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     env:
       SHA: ${{ needs.target.outputs.sha }}
     steps:
@@ -477,6 +521,20 @@ jobs:
         with:
           pattern: validate-{build,test}-*-${{ needs.target.outputs.sha }}
           path: ${{ runner.temp }}/in
+      - name: Check out the Summary's script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/validate-summary.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+          path: summary-script
+      - name: The jobs of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: python3 -I summary-script/scripts/validate-summary.py jobs "$REPO" "$RUN_ID" "$RUNNER_TEMP/jobs.json"
       - name: Check and count
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -484,83 +542,12 @@ jobs:
         run: |
           out=$RUNNER_TEMP/summary
           mkdir -p "$out"
-          python3 - "$RUNNER_TEMP/in" "$out" <<'EOF'
-          import collections, hashlib, os, sys, xml.etree.ElementTree as ET
-          src, out = sys.argv[1], sys.argv[2]
-          sha, partitions = os.environ["SHA"], int(os.environ["PARTITIONS"])
-          platforms = ["linux-x86-64", "linux-arm64", "macos-arm64"]
-          problems, rows, per_binary = [], [], collections.Counter()
-          totals = collections.defaultdict(collections.Counter)
-          failures = []
-          def manifest(path):
-              return dict(l.rstrip("\n").split("=", 1) for l in open(path) if "=" in l)
-          def checked(d):
-              sums = os.path.join(d, "SHA256SUMS")
-              if not os.path.exists(sums):
-                  problems.append(f"{d}: no SHA256SUMS"); return False
-              for line in open(sums):
-                  digest, name = line.split(None, 1)
-                  name = name.strip().lstrip("*")
-                  with open(os.path.join(d, name), "rb") as f:
-                      if hashlib.sha256(f.read()).hexdigest() != digest:
-                          problems.append(f"{d}/{name}: digest differs"); return False
-              return True
-          for p in platforms:
-              d = os.path.join(src, f"validate-build-{p}-{sha}")
-              if not os.path.isdir(d) or not checked(d):
-                  problems.append(f"{p}: no checked build evidence"); continue
-              m = manifest(os.path.join(d, "build.manifest"))
-              rows.append(("build", p, "", m.get("result"), m.get("job_seconds"), m.get("z3_library_sha256"), m.get("z3_library_is_lock")))
-              if m.get("result") != "PASS" or m.get("commit") != sha:
-                  problems.append(f"{p}: build {m.get('result')} on {m.get('commit')}")
-              for shard in [str(i) for i in range(1, partitions + 1)] + ["q"]:
-                  d = os.path.join(src, f"validate-test-{p}-{shard}-{sha}")
-                  if not os.path.isdir(d) or not checked(d):
-                      if shard != "q": problems.append(f"{p} {shard}: no checked evidence")
-                      continue
-                  m = manifest(os.path.join(d, "partition.manifest"))
-                  rows.append(("test", p, shard, m.get("result"), m.get("job_seconds"), m.get("tests"), m.get("failed")))
-                  if m.get("commit") != sha:
-                      problems.append(f"{p} {shard}: commit {m.get('commit')}")
-                  junit = os.path.join(d, "junit.xml")
-                  if not os.path.exists(junit):
-                      if shard != "q": problems.append(f"{p} {shard}: no junit.xml")
-                      continue
-                  group = "class-q" if shard == "q" else "class-f"
-                  for case in ET.parse(junit).getroot().iter("testcase"):
-                      binary = case.get("classname", "")
-                      if binary.startswith("@setup-script:"):
-                          # The setup script of .config/nextest.toml, not a test.
-                          if case.find("failure") is not None or case.find("error") is not None:
-                              problems.append(f"{p} shard {shard}: setup script {binary} failed")
-                          continue
-                      state = ("failed" if case.find("failure") is not None or case.find("error") is not None
-                               else "skipped" if case.find("skipped") is not None else "passed")
-                      totals[(p, group)][state] += 1
-                      per_binary[(p, group, binary, state)] += 1
-                      if state == "failed":
-                          failures.append(f"{p}\t{shard}\t{binary}\t{case.get('name')}")
-                          if shard != "q": problems.append(f"{p} shard {shard}: {binary} {case.get('name')} failed")
-                  if m.get("result") != "PASS" and shard != "q":
-                      problems.append(f"{p} shard {shard}: {m.get('result')}")
-          with open(os.path.join(out, "per-binary.tsv"), "w") as f:
-              f.write("platform\tclass\tbinary\tstate\tcount\n")
-              for (p, g, b, s), n in sorted(per_binary.items()):
-                  f.write(f"{p}\t{g}\t{b}\t{s}\t{n}\n")
-          with open(os.path.join(out, "failures.tsv"), "w") as f:
-              f.write("platform\tshard\tbinary\ttest\n")
-              f.writelines(l + "\n" for l in failures)
-          with open(os.path.join(out, "summary.md"), "w") as f:
-              f.write(f"# Hosted validation of {sha}\n\n| platform | class | passed | failed | skipped |\n|---|---|---|---|---|\n")
-              for (p, g), c in sorted(totals.items()):
-                  f.write(f"| {p} | {g} | {c['passed']} | {c['failed']} | {c['skipped']} |\n")
-              f.write("\n| job | platform | shard | result | seconds | tests or Z3 digest | failed or lock |\n|---|---|---|---|---|---|---|\n")
-              for r in rows:
-                  f.write("| " + " | ".join(str(x or "") for x in r) + " |\n")
-              f.write("\n" + ("Problems:\n" + "".join(f"- {x}\n" for x in problems) if problems else "No problem: every class F partition passed.\n"))
-          with open(os.path.join(out, "result"), "w") as f:
-              f.write("FAIL\n" if problems else "PASS\n")
-          EOF
+          # PASS, ENV (GitHub's runners lost a job: an environment failure, never a pass) or FAIL
+          # (a code failure), scripts/validate-summary.py (#3015).
+          status=0
+          python3 -I summary-script/scripts/validate-summary.py check "$RUNNER_TEMP/in" "$out" --jobs "$RUNNER_TEMP/jobs.json" || status=$?
+          [ -f "$out/result" ] || { echo "error: the Summary wrote no result (exit $status)" >&2; exit 1; }
+          [ -f "$RUNNER_TEMP/jobs.json" ] && cp "$RUNNER_TEMP/jobs.json" "$out/jobs.json"
           {
             echo "kind=summary"
             echo "commit=$SHA"
@@ -571,7 +558,7 @@ jobs:
           cat "$out/summary.md" | tee -a "$GITHUB_STEP_SUMMARY"
           (cd "$RUNNER_TEMP/in" && find . -type f | sort | xargs shasum -a 256) > "$out/INPUTS.SHA256SUMS"
           (cd "$out" && shasum -a 256 $(ls | grep -v '^SHA256SUMS$') > SHA256SUMS)
-          [ "$(cat "$out/result")" = PASS ]
+          [ "$status" = 0 ] && [ "$(cat "$out/result")" = PASS ]
       - name: Keep the summary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

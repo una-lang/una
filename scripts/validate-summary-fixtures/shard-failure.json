@@ -1,0 +1,11 @@
+{
+ "description": "run 48443695690: a real test failure on linux-arm64 partition 2, every runner acquired",
+ "evidence": {"linux-x86-64": {}, "linux-arm64": {"shards": {"1": "pass", "2": "fail", "q": "pass"}}, "macos-arm64": {}},
+ "jobs": {"Test linux-arm64 2": {"conclusion": "failure", "runner_id": 1000006168, "steps": 10}},
+ "expect": {
+  "result": "FAIL",
+  "contains": ["- CODE: linux-arm64 shard 2: una-cli::cli a_failing_test failed", "- CODE: linux-arm64 shard 2: FAIL", "| linux-arm64 | class-f | 3 | 1 | 0 |"],
+  "lacks": ["ENV:"],
+  "requeue": false
+ }
+}

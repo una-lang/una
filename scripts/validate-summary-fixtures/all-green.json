@@ -1,0 +1,11 @@
+{
+ "description": "every build and partition passed on every platform",
+ "evidence": {"linux-x86-64": {}, "linux-arm64": {}, "macos-arm64": {}},
+ "jobs": {},
+ "expect": {
+  "result": "PASS",
+  "contains": ["No problem: every class F partition passed.", "| macos-arm64 | class-f | 4 | 0 | 0 |", "| macos-arm64 | class-q | 2 | 0 | 0 |"],
+  "lacks": ["CODE:", "ENV:"],
+  "requeue": false
+ }
+}
