@@ -1,0 +1,3 @@
+module cfg
+
+pub const limit: secret Int = 42

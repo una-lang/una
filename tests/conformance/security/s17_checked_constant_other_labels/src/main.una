@@ -1,0 +1,23 @@
+-- test: a module constant labeled `internal`, or `secret` with a category the package declares, read in a `checked` predicate labels its failure, so a public failure is U4002 whatever the label above `public` (S-17, #2892)
+-- spec: spec/10 §13
+-- expect: error U4002 at src/main.una:18:3
+-- expect: error U4002 at src/main.una:23:3
+module main
+
+-- Rule: ADR 0089, amendment of 2026-12-10, item 1, stated in `spec/10 §13.5`.
+
+pub const quota: internal Int = 1000
+
+pub const age_floor: secret[PII] Int = 18
+
+pub kind ProbeError = Over | Under
+
+pub within_quota(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, it < quota) else fail Over
+
+pub old_enough(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, it >= age_floor) else fail Under

@@ -1,0 +1,30 @@
+-- test: a `checked` predicate that reads a `secret` module constant, directly or through a predicate whose result carries its label, fails under that label, so a public failure is U4002 (S-17, #2892; rule: ADR 0089, amendment of 2026-12-10; background: ADR 0126 Question 3)
+-- spec: spec/10 §13
+-- expect: error U4002 at src/main.una:16:3
+-- expect: error U4002 at src/main.una:25:3
+-- expect: error U4002 at src/main.una:30:3
+module main
+
+pub const limit: secret Int = 42
+
+pub kind ProbeError = | Above
+
+-- The predicate reads the constant itself.
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, it < limit) else fail Above
+
+predicate reflect under_limit(n: Int) -> secret Bool = n < limit
+
+predicate opaque under_limit_opaque(n: Int) -> secret Bool = n < limit
+
+pub through_reflect(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, under_limit(it)) else fail Above
+
+pub through_opaque(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, under_limit_opaque(it)) else fail Above

@@ -1,0 +1,15 @@
+-- test: an `in` range of an expression cannot name a module constant as a bound, so a `checked` predicate cannot read a `secret` constant through one (S-17, #2892)
+-- spec: spec/02 §2, §7
+-- expect: error U0101 at src/main.una:15:23
+module main
+
+-- Rule: ADR 0126 rule 9 lets a bound name a constant in a type's range only.
+
+pub const most: secret Int = 42
+
+pub kind ProbeError = | Outside
+
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, it in 0..most) else fail Outside

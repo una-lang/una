@@ -1,0 +1,24 @@
+-- test: a predicate with a `public` result, called in method syntax in a `checked` predicate, stays allowed (S-17 twin, #2892)
+-- spec: spec/10 §13
+-- expect: ok
+module main
+
+-- Rule: ADR 0089, amendment of 2026-12-10, item 3, stated in `spec/10 §13.5`.
+
+pub const limit: Int = 42
+
+pub kind ProbeError = | Above
+
+predicate reflect under_limit(n: Int) -> Bool = n < limit
+
+predicate opaque under_limit_opaque(n: Int) -> Bool = n < limit
+
+pub through_method(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, it.under_limit()) else fail Above
+
+pub through_opaque_method(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, it.under_limit_opaque()) else fail Above
