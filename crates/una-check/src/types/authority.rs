@@ -3717,8 +3717,9 @@ pub(crate) fn limiter_timing(
 /// with `τ_conc(F)` at the race's own site, is `t`. The coarser `κ` of [`Concurrency`], `⊤` for a
 /// branch that calls `map`, is the one the sites inside the branches take through `ctx`.
 ///
-/// **From the summaries** (slice 7 of #1087): the label and the operations of `Http`, without
-/// the sources, which [`within_site_explained`] adds for a site that is reported.
+/// **From the summaries** (slice 7 of #1087): the label and the interruptible operations
+/// (`Http`, `Limit.acquire`, `HttpServer.next`, #2866), without the sources, which
+/// [`within_site_explained`] adds for a site that is reported.
 fn within_site_timing(
     findings: &Findings,
     site: &super::within::WithinSite,

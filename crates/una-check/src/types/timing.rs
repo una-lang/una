@@ -3229,10 +3229,20 @@ pub(crate) fn timing_precise(
 /// nodes the summary closes over. The search stays, run only for a site whose label is
 /// reported, to name its largest source (E, "the error path").
 ///
+/// **The interruptible operations** (ADR 0116 rule 12, amendment of 2026-12-09, #2866). Beside
+/// its label, each node carries the operations of the closed list
+/// ([`super::interruptible::INTERRUPTIBLE`]) it reaches, which IF8 reads at a deadline or a
+/// race: every operation of the host's `Http`, `Limit.acquire` of `std.limit` and
+/// `HttpServer.next`, by declaration ([`listed`]). The operations of `Http` are exactly the
+/// list's `Http` entry, so this one set is the former set of `Http` with `acquire` and `next`
+/// added; `L_res` (ADR 0116 P9) does not read it, and keeps the reach of `Http` alone from
+/// [`graph`].
+///
 /// **Cost.** O(V + E) to build, for the `V` nodes and `E` edges above, then O(V + E) joins and
-/// O((V + E) · h) for the `h` operations of `Http` in the package, one pass over the strongly
-/// connected components each. A site then costs O(size of its seed) lookups, instead of a search
-/// of the graph.
+/// O((V + E) · h) for the `h` listed operations the package names: at most the operations of
+/// `Http` and two more, a constant of the prelude and `std.limit`, so the closure stays linear
+/// in the size of the program. One pass over the strongly connected components each. A site
+/// then costs O(size of its seed) lookups, instead of a search of the graph.
 pub(crate) struct Summaries {
     /// The number of functions, and of handlers, which are the first nodes.
     functions: usize,
@@ -3243,8 +3253,9 @@ pub(crate) struct Summaries {
     of_capability: BTreeMap<CapId, Vec<usize>>,
     /// The summary of each node.
     down: Vec<Label>,
-    /// The operations of the host's `Http` each node reaches, by their nodes.
-    http: Vec<BTreeSet<usize>>,
+    /// The interruptible operations ([`listed`]) each node reaches, by their nodes: those of the
+    /// host's `Http`, `Limit.acquire` and `HttpServer.next`.
+    cut: Vec<BTreeSet<usize>>,
     /// The operation of each operation node, after the handlers.
     op_of: Vec<(CapId, String)>,
 }
@@ -3261,9 +3272,18 @@ impl Summaries {
 /// tests, which must stay linear, are above it.
 pub(crate) const CROSS_CHECKED: usize = 200;
 
+/// Whether `op` of `cap` is on the closed list of the interruptible operations (ADR 0116 rule
+/// 12, amendment of 2026-12-09, #2866): an operation the capability declares, of the host's
+/// `Http`, or `Limit.acquire` of `std.limit`, or `HttpServer.next`, by declaration
+/// ([`super::interruptible::interruptible`]). O(1).
+pub(crate) fn listed(env: &Env<'_>, cap: CapId, op: &str) -> bool {
+    super::interruptible::interruptible(env, cap, op).is_some()
+}
+
 /// In a build with debug assertions, and for a package with at most [`CROSS_CHECKED`] sites of
 /// the kind, `fast` from the summaries is the search's `slow`: the same label, and the same
-/// operations of `Http` (slice 7 of #1087). Release builds skip it.
+/// interruptible operations ([`listed`]: those of `Http`, `Limit.acquire` and `HttpServer.next`;
+/// slice 7 of #1087, #2866). Release builds skip it.
 pub(crate) fn cross_check(
     env: &Env<'_>,
     sites: usize,
@@ -3274,16 +3294,10 @@ pub(crate) fn cross_check(
         return;
     }
     let slow = slow();
-    let http: BTreeSet<(CapId, String)> = slow
+    let cut: BTreeSet<(CapId, String)> = slow
         .ops
         .iter()
-        .filter(|(cap, op)| {
-            is_http(env, *cap)
-                && env
-                    .capabilities
-                    .get(*cap)
-                    .is_some_and(|c| c.ops.iter().any(|d| d.name == *op))
-        })
+        .filter(|(cap, op)| listed(env, *cap, op))
         .cloned()
         .collect();
     // INVARIANT: the summaries close over exactly the nodes the search reaches.
@@ -3291,10 +3305,10 @@ pub(crate) fn cross_check(
         fast.label, slow.label,
         "the summary and the search disagree on a label"
     );
-    // INVARIANT: as above, for the operations of `Http` the callers read.
+    // INVARIANT: as above, for the interruptible operations IF8 reads (#2866).
     assert_eq!(
-        fast.ops, http,
-        "the summary and the search disagree on the operations of `Http`"
+        fast.ops, cut,
+        "the summary and the search disagree on the interruptible operations"
     );
 }
 
@@ -3310,16 +3324,16 @@ pub(crate) fn cross_check(
 pub(crate) struct FrameTimings {
     /// Each frame's label before `τ_conc`.
     label: Vec<Label>,
-    /// The operations of `Http` each frame's subtree reaches.
+    /// The interruptible operations ([`listed`]) each frame's subtree reaches.
     ops: Vec<BTreeSet<(CapId, String)>>,
     /// `⊤`, for a frame it does not hold, failing closed (P4, F item 6).
     top: Label,
 }
 
 impl FrameTimings {
-    /// `τ` of the site of `frame` with `beside` as `τ_conc`: the label and the operations of
-    /// `Http`, without the sources, which the search adds for a site that is reported. O(1)
-    /// joins.
+    /// `τ` of the site of `frame` with `beside` as `τ_conc`: the label and the interruptible
+    /// operations ([`listed`]), without the sources, which the search adds for a site that is
+    /// reported. O(1) joins.
     pub(crate) fn timing(&self, frame: TimingFrame, beside: Option<Label>) -> Timing {
         let mut label = self
             .label
@@ -3348,7 +3362,7 @@ impl Summaries {
             let reached = |node: usize| {
                 let label = self.down.get(node).cloned().unwrap_or_else(Label::public);
                 let ops = self
-                    .http
+                    .cut
                     .get(node)
                     .into_iter()
                     .flatten()
@@ -3362,10 +3376,10 @@ impl Summaries {
                 Event::Op(cap, op) => match self.ops.get(&(*cap, op.clone())) {
                     Some(&node) => reached(node),
                     None => {
-                        let capability = env.capabilities.get(*cap)?;
+                        env.capabilities.get(*cap)?;
                         let mut label = rho(env, *cap, op).unwrap_or_else(Label::public);
                         let mut ops = BTreeSet::new();
-                        if is_http(env, *cap) && capability.ops.iter().any(|d| d.name == *op) {
+                        if listed(env, *cap, op) {
                             ops.insert((*cap, op.clone()));
                         }
                         for &h in self.of_capability.get(cap).map_or(&[][..], Vec::as_slice) {
@@ -3531,20 +3545,22 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
             *slot = own;
         }
     }
-    let mut http_local: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); nodes];
+    // Each operation node of the closed list of interruptible operations seeds its own reach
+    // (#2866): those of `Http`, `Limit.acquire` and `HttpServer.next`, whatever handler serves
+    // them, since the edges below go to every handler of the capability.
+    let mut cut_local: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); nodes];
     for (i, (cap, op)) in op_of.iter().enumerate() {
         let node = functions + handlers + i;
-        let Some(capability) = env.capabilities.get(*cap) else {
+        if env.capabilities.get(*cap).is_none() {
             continue;
-        };
+        }
         if let Some(rho) = rho(env, *cap, op)
             && let Some(slot) = local.get_mut(node)
         {
             *slot = rho;
         }
-        if is_http(env, *cap)
-            && capability.ops.iter().any(|d| d.name == *op)
-            && let Some(slot) = http_local.get_mut(node)
+        if listed(env, *cap, op)
+            && let Some(slot) = cut_local.get_mut(node)
         {
             slot.insert(node);
         }
@@ -3557,9 +3573,9 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
         edges.dedup();
     }
     let down = close(&succ, &local, |a: &Label, b: &Label| a.join(b));
-    let http = close(
+    let cut = close(
         &succ,
-        &http_local,
+        &cut_local,
         |a: &BTreeSet<usize>, b: &BTreeSet<usize>| a.union(b).copied().collect(),
     );
     Summaries {
@@ -3568,7 +3584,7 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
         ops,
         of_capability,
         down,
-        http,
+        cut,
         op_of,
     }
 }

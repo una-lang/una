@@ -348,3 +348,33 @@ fn a_race_that_can_cancel_acquire_is_bounded_by_its_failure_label() {
         "{accepted:?}"
     );
 }
+
+/// Review 1 of #2866, H1: the timing summaries (`types/timing.rs`, `Summaries`) carry the listed
+/// operations each function reaches, not only those of `Http`, so a `within` whose expression
+/// reaches `acquire` two calls down, through a `limiter` installed there, reports it. Before the
+/// fix the summaries dropped every operation but those of `Http`, and IF8 never saw `acquire`.
+/// The `internal` twin is accepted: the bound is the `internal` that `Limited` declares.
+#[test]
+fn a_within_whose_callee_performs_acquire_reports_it() {
+    let program = |label: &str| {
+        format!(
+            "module m\n\nimport std.limit (Limit, limiter)\nimport std.time (millisecond)\n\ncrunch(key: {label} Int) -> {label} Int\n=\n  let edit acc: {label} Int = 0\n  for i in 0..<key\n    acc = acc + 1\n  acc\n\ntaken() -> internal Bool\n  uses @gate: Limit[acquire]\n=\n  let outcome = attempt @gate.acquire()\n  when outcome\n    is Ok(v) -> true\n    is Err(e) -> false\n\npaced() -> internal Bool\n=\n  let took = taken() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)\n  took\n\nouter(key: {label} Int) -> {label} Int\n=\n  let spent = crunch(key)\n  let took = paced()\n  spent\n\npub main() -> Unit\n=\n  let key: {label} Int = 1000\n  let got = outer(key) within 100 * millisecond\n    if error use 0\n  unit\n"
+        )
+    };
+    let refused = check("0.4", &program("secret"));
+    let errors = deadline_errors(&refused, "`within`");
+    assert_eq!(errors.len(), 1, "{refused:?}");
+    assert!(
+        errors[0].contains("`Limit.acquire` fail with `RateLimited`"),
+        "{errors:?}"
+    );
+    assert!(
+        errors[0].contains("the `internal` that the failure"),
+        "{errors:?}"
+    );
+    let accepted = check("0.4", &program("internal"));
+    assert!(
+        deadline_errors(&accepted, "`within`").is_empty(),
+        "{accepted:?}"
+    );
+}
