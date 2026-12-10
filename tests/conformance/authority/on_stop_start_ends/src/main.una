@@ -12,7 +12,7 @@ spin() -> Unit
 
 flush(k: Int) -> Unit
 =
-  let written = k * 2
+  const written = k * 2
   unit
 
 pub worker() -> Unit
