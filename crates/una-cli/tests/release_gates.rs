@@ -651,6 +651,69 @@ fn the_timing_and_scaling_tests_of_the_cryptography_run_in_the_gate_and_the_step
     );
 }
 
+#[test]
+fn the_timed_scaling_tests_of_the_standard_library_run_in_the_nightly_gate() {
+    // ADR 0132 rules 18 and 22: a timed scaling test of the standard library, in
+    // `crates/una-cli/tests/std_<family>_scaling.rs`, is ignored in the ordinary run with the
+    // reason of rule 18, and the gate `timing-channels` runs every one of them with
+    // `--ignored`. A test ignored as a finding of rule 15 is named `finding_...`, which the
+    // gate skips until its fix lands, so it never turns a night red for a known miss. Read as
+    // text.
+    const COMMAND: &str = "cargo test --release --locked -p una-cli --test \"std_*_scaling\" -- --ignored --skip finding_ --test-threads=1 --nocapture || status=1";
+    const NIGHTLY: &str = "#[ignore = \"std timing scaling: run by the nightly release gates\"]";
+    let gates = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
+    let gate: Vec<&str> = gates
+        .lines()
+        .skip_while(|line| *line != "gate_timing-channels() {")
+        .take_while(|line| *line != "}")
+        .map(str::trim)
+        .collect();
+    assert!(
+        gate.contains(&COMMAND),
+        "the gate timing-channels must run `{COMMAND}`"
+    );
+    let mut files = 0;
+    for entry in std::fs::read_dir(root().join("crates/una-cli/tests")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !(name.starts_with("std_") && name.ends_with("_scaling.rs")) {
+            continue;
+        }
+        files += 1;
+        let source = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = source.lines().map(str::trim).collect();
+        for (at, line) in lines.iter().enumerate() {
+            let finding = line.starts_with("fn finding_");
+            if line.starts_with("#[ignore") {
+                let function = lines[at + 1..]
+                    .iter()
+                    .find(|line| line.starts_with("fn "))
+                    .unwrap();
+                if line.starts_with("#[ignore = \"finding: ") {
+                    assert!(
+                        function.starts_with("fn finding_"),
+                        "{name}:{}: a test ignored as a finding is named finding_...",
+                        at + 1
+                    );
+                } else {
+                    assert_eq!(*line, NIGHTLY, "{name}:{}", at + 1);
+                }
+            } else if finding {
+                assert!(
+                    lines[..at]
+                        .iter()
+                        .rev()
+                        .take_while(|line| line.starts_with("#["))
+                        .any(|line| line.starts_with("#[ignore = \"finding: ")),
+                    "{name}:{}: a finding_ test is ignored as a finding",
+                    at + 1
+                );
+            }
+        }
+    }
+    assert!(files > 0, "no std_<family>_scaling.rs file");
+}
+
 /// The step ids of `scripts/local-ci.sh` (#2688): the one declared list `LOCAL_CI_STEPS="..."`.
 fn local_ci_steps(text: &str) -> Vec<String> {
     let start = text
