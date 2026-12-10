@@ -1,0 +1,39 @@
+-- test: the accepted twin of refined_param_label: a type argument's label at a refined position over a type parameter reaches a reader at least as high, and a public argument reaches a public reader
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+pub kind Any[T] = T where true
+
+wrap_option[T](x: T) -> Option[Any[T]] = Some(x)
+
+wrap_list[T](x: T) -> List[Any[T]] = [x]
+
+wrap_const[T](x: T) -> List[Any[T]]
+=
+  const y: Any[T] = x
+  [y]
+
+pub keep_option(s: secret Int) -> Option[secret Int] = wrap_option(s)
+
+pub keep_list(s: secret Int) -> List[secret Int] = wrap_list(s)
+
+pub keep_const(s: secret Int) -> List[secret Int] = wrap_const(s)
+
+pub keep_annotated(s: secret Int) -> List[secret Int]
+=
+  const xs: List[secret Int] = wrap_list(s)
+  xs
+
+pub public_list(n: Int) -> List[Int] = wrap_list(n)
+
+pub public_when(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  const o = wrap_option(n)
+  when o
+    is Some(v) ->
+      when v
+        is 0 -> @console.print("zero")
+        else -> @console.print("{v}")
+    is None -> unit
