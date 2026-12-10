@@ -17,7 +17,7 @@ crunch(key: secret Int) -> secret Int
 paced() -> Int
 =
   const tries = [1, 2].map(each: fn(n) -> attempt @gate.acquire()) with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
-  tries.len
+  2
 
 poll(key: secret Int) -> Unit
   diverges
