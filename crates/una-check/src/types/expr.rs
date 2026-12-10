@@ -2330,7 +2330,15 @@ impl<'a> Checker<'_, 'a, '_> {
         let ty = self.expr(value, None);
         // The failure of `checked` reveals whether the predicate holds: it depends on the value
         // and on every other value the predicate reads, each with every label of its type
-        // (S-17, ADR 0089).
+        // (S-17, ADR 0089, `spec/10 §13.2`). The label is the join of three paths
+        // (`spec/10 §13.5`, ADR 0089 amendment of 2026-12-10, Proposed):
+        //   1. each name the predicate reads: a local, a module constant, or a predicate called
+        //      by name (items 1 and 2), collected below;
+        //   2. the label of the predicate's own type, the backstop (item 3), taken where the
+        //      predicate is typed;
+        //   3. the operand's labels, `deep(ty)`.
+        // Path 2 is not redundant with path 1: it is the only one that counts a read the walk
+        // does not name, such as a predicate called in method syntax, `it.under_limit()`.
         let mut names = Vec::new();
         super::memory::reads(predicate, &|ident| self.name(ident).to_owned(), &mut names);
         let mut read = una_core::Label::public();
@@ -2343,10 +2351,12 @@ impl<'a> Checker<'_, 'a, '_> {
                 continue;
             }
             // A name that is not a local is a value the predicate reads too (`spec/10 §13.5`,
-            // #2846): a module constant with every label of its declared type (ADR 0126 rule
-            // 6), and a predicate's call with the label its declared result carries, which its
-            // body is checked against, so a constant its body reads either raises that result
-            // or is U4002 there. Its arguments are reads of their own.
+            // ADR 0089 amendment of 2026-12-10, items 1 and 2; #2846): a module constant with
+            // every label of its declared type (the declared label applies to each use, ADR
+            // 0126 Question 3 and its "Information flow" section), and a predicate's call with
+            // the label its declared result carries. The predicate's body is checked against
+            // that result (`spec/07 §7`), so a constant its body reads either raises the result
+            // or is U4001 there (item 6). Its arguments are reads of their own.
             match self.env.lower(self.module, &name) {
                 Some(Entity::Const(id)) => {
                     if let Some(def) = self.env.constants.get(id) {
@@ -2372,13 +2382,16 @@ impl<'a> Checker<'_, 'a, '_> {
             opaque_calls: true,
             ..self.ctx.clone()
         };
-        // No flow is checked inside the predicate, but its type still carries the labels of what
-        // it computes from: a predicate called in method syntax, `it.under_limit()`, which
-        // `reads` does not name, is counted by the label of its result here (#2846).
-        let computed = self.within(ctx, |checker| {
+        // Path 2, the backstop (`spec/10 §13.5`, ADR 0089 amendment of 2026-12-10, item 3;
+        // #2846). No flow is checked inside the predicate (labels off), but its type still
+        // carries the labels of what it computes from, so the label of the predicate's own type
+        // counts any read that path 1 does not name. A predicate called in method syntax,
+        // `it.under_limit()`, is one: `reads` names its target `it`, not the predicate. Do not
+        // drop this join as redundant: `security/s17_checked_computed_label` fails without it.
+        let whole = self.within(ctx, |checker| {
             checker.condition_label(predicate, "the predicate of `checked`")
         });
-        let read = read.join(&computed);
+        let read = read.join(&whole);
         let label = self.deep(&ty);
         let both = label.join(&read);
         if both == label {
