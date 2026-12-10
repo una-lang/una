@@ -242,11 +242,11 @@ WORKERS = 4
 # measurement of the whole gate: the first gate run of the release measures it, and the budget is
 # pinned again from that run. Y3 (100 programs, the rotated controls and forgeries of the review of
 # #1001) scales those 80 seconds for 500 programs to 96 for 600: 270 plus 96, rounded up to 5, 370.
-# Family V's fixed slice (HC-1) adds 230 programs, each through the full check with the solver,
-# the 115 proven ones through a run too, and about 15 native builds: from the gate's measured cost
-# of a run with its full check, about 150 seconds on four workers. An estimate, not a measurement:
-# the first gate run with the slice measures it, and the budget is pinned again from that run.
-TIME_BUDGET_MACOS = 520
+# Family V's fixed slice (#2876, HC-1) adds 230 programs, each through the full check with the
+# solver, the 115 proven ones through a run too, and 12 native builds: run alone (`hunt verified
+# --workers 2`, where the gate shards on four), it took 24.5 and 27.1 seconds on 2026-12-10, under
+# load (1-minute load 46 to 52), so 27.1 rounded up to 5, 30: 400.
+TIME_BUDGET_MACOS = 400
 # The budget of the gate on Linux (#793), in the hardened container of `scripts/hunt-linux.sh`,
 # where every run also starts the Landlock launcher: set from measured quiet runs on that
 # container, not from the macOS number. On Docker Desktop's VM on the same Apple M1 Max, the gate
@@ -255,8 +255,8 @@ TIME_BUDGET_MACOS = 520
 # With families D and Y (#1001), the macOS increase of 96 seconds scaled by the measured ratio
 # of the two platforms' budgets (390 / 270), 139 seconds, rounded up to 5: 530. An estimate, to be
 # measured on the release's first Linux run of the gate and pinned again.
-# Family V's 150 seconds, scaled by the same ratio, 217, rounded up to 5: 750. An estimate too.
-TIME_BUDGET_LINUX = 750
+# Family V's 30 seconds, scaled by the same ratio, 43.3, rounded up to 5: 575.
+TIME_BUDGET_LINUX = 575
 # The budget by sandbox backend. A backend with no budget here has none pinned, which is an error
 # of the gate: no platform runs unbudgeted.
 TIME_BUDGETS = {"sandbox-exec": TIME_BUDGET_MACOS, "landlock": TIME_BUDGET_LINUX}

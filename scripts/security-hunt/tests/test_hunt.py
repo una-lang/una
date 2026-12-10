@@ -1597,9 +1597,9 @@ class Edition03Guards(unittest.TestCase):
             self.assertIn("not a document", why or "", stdout)
 
     def test_the_gate_has_a_time_budget_per_platform(self):
-        self.assertEqual(gate.TIME_BUDGETS["sandbox-exec"], 520)
+        self.assertEqual(gate.TIME_BUDGETS["sandbox-exec"], 400)
         self.assertIsNone(gate.budget_error(215, "sandbox-exec", "1.0.0"))
-        self.assertIn("over its budget of 520", gate.budget_error(521, "sandbox-exec", "1.0.0"))
+        self.assertIn("over its budget of 400", gate.budget_error(401, "sandbox-exec", "1.0.0"))
         linux = gate.TIME_BUDGETS["landlock"]
         if linux is not None:
             self.assertIsNone(gate.budget_error(linux, "landlock", "1.0.0"))
@@ -1615,10 +1615,10 @@ class Edition03Guards(unittest.TestCase):
         self.assertIsNone(gate.budget_error(521, "sandbox-exec", "0.5.5"))
         self.assertIn("time-check: WARN performance: hunt gate budget",
                       gate.budget_warning(521, "sandbox-exec", "0.5.5"))
-        self.assertIsNone(gate.budget_warning(520, "sandbox-exec", "0.5.5"))
-        self.assertIsNone(gate.budget_error(3 * 520 - 1, "sandbox-exec", "0.9.9"))
-        self.assertIn("over its budget", gate.budget_error(3 * 520, "sandbox-exec", "0.5.5"))
-        self.assertIsNone(gate.budget_warning(3 * 520, "sandbox-exec", "0.5.5"))
+        self.assertIsNone(gate.budget_warning(400, "sandbox-exec", "0.5.5"))
+        self.assertIsNone(gate.budget_error(3 * 400 - 1, "sandbox-exec", "0.9.9"))
+        self.assertIn("over its budget", gate.budget_error(3 * 400, "sandbox-exec", "0.5.5"))
+        self.assertIsNone(gate.budget_warning(3 * 400, "sandbox-exec", "0.5.5"))
         self.assertIn("over its budget", gate.budget_error(521, "sandbox-exec", "1.0.0"))
         self.assertIsNone(gate.budget_warning(521, "sandbox-exec", "1.0.0"))
         self.assertIn("over its budget", gate.budget_error(521, "sandbox-exec", "x"))
