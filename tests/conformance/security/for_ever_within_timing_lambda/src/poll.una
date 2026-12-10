@@ -1,7 +1,9 @@
 -- test: the body of a `for ever within` that calls `map` with a lambda written at the call has the timing label of what the lambda captures (ADR 0116 IF5 items 2 and 4, IF8): on `public` captures `Http`'s `internal` failure is accepted; a `secret` capture, or a function value whose code is not known at the call, makes it too low (U4001 at the loop)
 -- spec: spec/26 §7
--- expect: error U4001 at src/poll.una:23:3
--- expect: error U4001 at src/poll.una:33:3
+-- expect: error U4001 at src/poll.una:25:3
+-- expect: error U4003 at src/poll.una:27:27
+-- expect: error U4001 at src/poll.una:35:3
+-- expect: error U4003 at src/poll.una:37:27
 module poll
 
 import std.time (millisecond)

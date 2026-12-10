@@ -1,0 +1,34 @@
+-- test: the accepted twin of `for_ever_within_next_floor`: the same body, work that a `secret` key makes long and then `HttpServer.next`, under a plain `for ever`, a server's accept loop, has no deadline to cut the wait, so neither the loop (U4001) nor the `next` (U4003) is refused (spec/26 §7 rules 3 and 5, ADR 0116 IF8) (also spec/31 §1)
+-- spec: spec/26 §7
+-- expect: ok
+module srv
+
+import std.host (Exchange, HttpServer, Reply)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+answer(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  @server.reply(to: exchange.right, reply: Reply(status: 204, headers: [], body: ""))
+    if error use unit
+
+pub main() -> Unit
+  uses @server: HttpServer[next, reply]
+  uses @console: Console[print]
+  diverges
+=
+  for ever
+    const key: secret Int = 3000000
+    const spent = crunch(key)
+    const next = attempt @server.next()
+    when next
+      is Ok(exchange) ->
+        @console.print("accepted a request")
+        answer(exchange)
+      is Err(failure) -> @console.print("no request")

@@ -295,17 +295,39 @@ impl<'a> Checker<'_, 'a, '_> {
             on_stop: false,
         });
         let in_ever = std::mem::replace(&mut self.in_ever, true);
-        // IF8: the timing label of the body, for the failures the deadline causes.
-        if let Some(label) = &deadline {
+        // IF8: the timing label of the body, for the failures the deadline causes, and the
+        // timing floor of the interruptible operations in the body, at `τ` as the probe found
+        // it (`types::check_package`), which `authority::deadline_timing` confirms after pass 2.
+        let mut saved_floor = None;
+        if let (Some(label), Some(within)) = (&deadline, &stmt.within) {
+            self.findings.ever_within = true;
             self.timing_start();
             self.timing_source(label.clone(), "the deadline".to_owned());
+            let tau = self
+                .env
+                .within_timing
+                .get(&within.span)
+                .cloned()
+                .unwrap_or_else(Label::public);
+            // The words `for ever within d`, where the diagnostics point to the loop.
+            let words = Span::new(stmt.span.file, stmt.span.start, within.span.end);
+            let floor = match self.deadline_floor.clone() {
+                _ if tau.is_public() => self.deadline_floor.clone(),
+                Some((outer, _)) => Some((outer.join(&tau), words)),
+                None => Some((tau, words)),
+            };
+            saved_floor = Some(std::mem::replace(&mut self.deadline_floor, floor));
         }
         let ty = self.block(&stmt.block, None, Role::Plain, false);
-        if deadline.is_some() {
+        if let Some(saved) = saved_floor {
+            self.deadline_floor = saved;
+        }
+        if let Some(within) = &stmt.within {
             let seed = self.timing_end();
             if self.pass == super::authority::Pass::Check {
                 self.findings.deadline_loops.push(super::DeadlineLoop {
                     span: stmt.span,
+                    key: within.span,
                     function: self.current,
                     frame: seed,
                 });

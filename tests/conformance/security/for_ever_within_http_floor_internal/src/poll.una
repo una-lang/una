@@ -1,0 +1,41 @@
+-- test: the accepted twin of `for_ever_within_http_floor`: a body whose work an `internal` key makes long has the timing label `internal`, which the failure and the sinks of `Http` accept, so neither the loop (U4001) nor its requests, in the body or in a task that the iteration starts (U4003), are refused (ADR 0116 IF8)
+-- spec: spec/26 §7
+-- expect: ok
+module poll
+
+import std.time (millisecond)
+
+crunch(key: internal Int) -> internal Int
+=
+  var acc: internal Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Requests a URL after work that an `internal` key makes long, in the body and in a task that
+--- the iteration starts; the deadline of the iteration may cut either request.
+pub poll(url: Text) -> Unit
+  uses @http: Http[get]
+  diverges
+=
+  const key: internal Int = 1000
+  for ever within 100 * millisecond
+    const spent = crunch(key)
+    const reading = attempt @http.get(url, headers: [], key_name: None)
+    together
+      const first = attempt @http.get(url, headers: [], key_name: None)
+      const second = spent + 1
+    stop
+  unit
+
+--- The same work under a plain `for ever`: no deadline cuts the request.
+pub plainly(url: Text) -> Unit
+  uses @http: Http[get]
+  diverges
+=
+  const key: internal Int = 1000
+  for ever
+    const spent = crunch(key)
+    const reading = attempt @http.get(url, headers: [], key_name: None)
+    stop
+  unit

@@ -1,0 +1,40 @@
+-- test: the accepted twin of `for_ever_within_acquire_floor`, the boundary at equality: a body whose work an `internal` key makes long has the timing label `internal`, which the failure `Limited` and the `accepts` label of `acquire` both admit, so neither the loop (U4001) nor its `acquire`, in the body or in a task that the iteration starts (U4003), is refused (spec/26 §7 rule 5, ADR 0116 IF8)
+-- spec: spec/26 §7
+-- expect: ok
+module gate
+
+import std.limit (Limit, Limited)
+import std.time (millisecond)
+
+--- A handler of the package for `Limit`: `acquire` is interruptible whatever handler serves it.
+handler never() for Limit
+  op acquire() = fail RateLimited
+
+--- Work whose length the key decides: one loop iteration per unit of the key.
+crunch(key: internal Int) -> internal Int
+=
+  var acc: internal Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Takes a token after work that an `internal` key makes long, in the body and in a task that
+--- the iteration starts; the deadline of the iteration may cut either wait.
+poll() -> Unit
+  uses @gate: Limit[acquire]
+  diverges
+=
+  const key: internal Int = 1000
+  for ever within 100 * millisecond
+    const spent = crunch(key)
+    const took = attempt @gate.acquire()
+    together
+      const first = attempt @gate.acquire()
+      const second = spent + 1
+    stop
+  unit
+
+pub main() -> Unit
+  diverges
+=
+  poll() with @gate = never()

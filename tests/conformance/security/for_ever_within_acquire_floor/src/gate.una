@@ -1,0 +1,55 @@
+-- test: `acquire` of `std.limit`'s `Limit` is on the closed list of the interruptible operations (spec/26 §7 rule 3), so in the body of a `for ever within` it runs under the timing floor `pc ⊔ τ` of the body (ADR 0116 IF8): a body whose work a `secret` key makes long makes the `internal` failure `Limited` too low (U4001 at the loop), and each `acquire` in it, written in the body or in a task that the iteration starts, accepts `internal` data and runs under the floor (U4003 at the operation); the same body under a plain `for ever` has no deadline and needs no floor
+-- spec: spec/26 §7
+-- expect: error U4001 at src/gate.una:30:3
+-- expect: error U4003 at src/gate.una:32:26
+-- expect: error U4003 at src/gate.una:34:29
+module gate
+
+import std.limit (Limit, Limited)
+import std.time (millisecond)
+
+--- A handler of the package for `Limit`: `acquire` is interruptible whatever handler serves it.
+handler never() for Limit
+  op acquire() = fail RateLimited
+
+--- Work whose length the key decides: one loop iteration per unit of the key.
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Takes a token after work that a `secret` key makes long, in the body and in a task that the
+--- iteration starts; the deadline of the iteration may cut either wait.
+poll() -> Unit
+  uses @gate: Limit[acquire]
+  diverges
+=
+  const key: secret Int = 1000
+  for ever within 100 * millisecond
+    const spent = crunch(key)
+    const took = attempt @gate.acquire()
+    together
+      const first = attempt @gate.acquire()
+      const second = spent + 1
+    stop
+  unit
+
+--- The same work under a plain `for ever`: no deadline cuts the wait.
+plainly() -> Unit
+  uses @gate: Limit[acquire]
+  diverges
+=
+  const key: secret Int = 1000
+  for ever
+    const spent = crunch(key)
+    const took = attempt @gate.acquire()
+    stop
+  unit
+
+pub main() -> Unit
+  diverges
+=
+  poll() with @gate = never()
+  plainly() with @gate = never()

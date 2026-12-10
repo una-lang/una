@@ -1,0 +1,56 @@
+-- test: the interruptible operations that the deadline of a `for ever within` can cut are checked under the timing floor `pc ⊔ τ` of its body (ADR 0116 IF8): a body whose work a `secret` key makes long makes `Http`'s `internal` failure too low (U4001 at the loop), and each request in it, written in the body or in a task that the iteration starts, accepts `internal` data and runs under the floor (U4003 at the request); the same body under a plain `for ever` has no deadline and needs no floor, and a print under the deadline, which the deadline cannot cut, is not raised by it
+-- spec: spec/26 §7
+-- expect: error U4001 at src/poll.una:24:3
+-- expect: error U4003 at src/poll.una:26:29
+-- expect: error U4003 at src/poll.una:28:29
+module poll
+
+import std.time (millisecond)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Requests a URL after work that a `secret` key makes long, in the body and in a task that
+--- the iteration starts; the deadline of the iteration may cut either request.
+pub poll(url: Text) -> Unit
+  uses @http: Http[get]
+  diverges
+=
+  const key: secret Int = 1000
+  for ever within 100 * millisecond
+    const spent = crunch(key)
+    const reading = attempt @http.get(url, headers: [], key_name: None)
+    together
+      const first = attempt @http.get(url, headers: [], key_name: None)
+      const second = spent + 1
+    stop
+  unit
+
+--- The same work under a plain `for ever`: no deadline cuts the request.
+pub plainly(url: Text) -> Unit
+  uses @http: Http[get]
+  diverges
+=
+  const key: secret Int = 1000
+  for ever
+    const spent = crunch(key)
+    const reading = attempt @http.get(url, headers: [], key_name: None)
+    stop
+  unit
+
+--- The same work under the deadline, with no request: the deadline cuts no operation, so the
+--- print, which accepts only `public` data, is not raised by the floor.
+pub printed() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const key: secret Int = 1000
+  for ever within 100 * millisecond
+    const spent = crunch(key)
+    @console.print("tick")
+    stop
+  unit
