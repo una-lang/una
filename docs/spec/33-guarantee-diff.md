@@ -1,6 +1,6 @@
 # 33. Guarantee diff
 
-Status: Draft (ADR 0128, accepted on 2026-11-02 with its decisions of acceptance, and its amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568; where the two differ, the amendment governs). Each section becomes normative with the slice that implements it (ADR 0128 section J and amendment section N), with its fixtures; until then nothing in this chapter is normative. Each rule names the rule of ADR 0128 it comes from.
+Status: Draft (ADR 0128, accepted on 2026-11-02 with its decisions of acceptance, and its amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568; where the two differ, the amendment governs). Each section becomes normative with the slice that implements it (ADR 0128 section J and amendment section N), with its fixtures; until then nothing in this chapter is normative. Each rule names the rule of ADR 0128 it comes from, except the rules marked "(default, pending the Owner's review)": those are recommended defaults for points the records leave open, listed in §15.2.
 
 Not implemented in release 0.5.5: `una` has no `diff` command, and none of the documents, comparisons, approvals or gates of this chapter. Until `una diff` ships, a change to a contract is protected only by human review.
 
@@ -39,6 +39,7 @@ Slice: #1316.
    - the solver flags of `una check`.
 5. A baseline MUST be a file. `una diff` MUST NOT accept a version-control reference as a baseline, and MUST NOT run or emulate a version-control system (ADR 0127 rule 25).
 6. Under `--gate`, a `--baseline` path inside the root of the package being compared MUST be a usage error (exit code 2): such a file is part of the change under review (amendment rule 34).
+7. **Editions** (default, pending the Owner's review). `una diff` MUST read every edition that `una check` of the same binary accepts. How contracts compare across editions is §5 rule 7; the edition change itself is `toolchain.edition.changed` (§7 rule 2).
 
 ### 2.2. `una.guarantee-snapshot/1`
 
@@ -46,7 +47,7 @@ Slice: #1316.
 
 1. **Header.** A snapshot MUST carry the header it shares with `una.quality-snapshot/1` (`spec/32 §17.2`): `schema`, `tool` (the version and the digest of the built-in solver), `package` (name, version, edition), `source_digest`, `date`, and `symbols`, each with its kind, qualified name and body fingerprint (`spec/32 §3` rule 4). A test pins the shared header, so the two snapshot families cannot diverge.
 2. **Project.** `project` MUST hold the SHA-256 of each project file (`una.toml` or `ita.una`, `verification.lock` or `ita.lock`, `quality.toml`, `guarantees.toml`, or `quality.una` and `guarantees.una` once ADR 0131's slices land), and the parsed values the diff compares: grants, `[boundaries]`, `[contracts]`, `[trusted]`, `[escape_budget]`, `[labels]`, the lock's fields, and the dependencies with their sources, digests and ceilings.
-3. **Signatures and contracts.** Per function and handler operation, a snapshot MUST hold `public`, the parameters with their types, the result type, `fails`, `uses` with operations, conditions and labels, and the contract: every `requires` and `ensures` clause and every refinement the parameters and result carry, as `una.core/1` terms (`spec/13 §8`).
+3. **Signatures and contracts.** Per function and handler operation, a snapshot MUST hold `public`, the parameters with their types, the result type, `fails`, `uses` with operations, conditions and labels, and the contract: every `requires` and `ensures` clause and every refinement the parameters and result carry, as `una.core/1` terms (`spec/13 §8`). The snapshot MUST record the `una.core` schema version and the version of the encoding of `spec/12 §4` that produced the terms (default, pending the Owner's review; used by §5 rule 7).
 4. **Context.** `context` MUST hold every kind, predicate and capability the contracts name, with its definition as `una.core/1` and its fingerprint, so a comparison can be made from two snapshots without sources.
 5. **Obligations.** Per symbol, a snapshot MUST hold its obligations, each with id, kind, normalized goal, status, reason and the digest of its query.
 6. **Facts.** A snapshot MUST hold the build report's facts `authority`, `handler_authority`, `dependencies`, `information`, `escapes`, `assumptions`, `tcb`, `requirements` and `coverage` (`spec/13 §6`), and the `checked` sites with their spans.
@@ -121,6 +122,7 @@ Slice: #1317.
 4. **Mapping signatures** (ADR 0128 rule 10). Parameters are mapped by name and type; a parameter renamed at the same position with the same type is mapped by position, with basis `match`. A parameter added, removed or retyped, or a changed result type, is `signature.changed`, a regression for a public function, and its contract comparison is `review_required`, since the two formulas range over different inputs.
 5. **Assumptions** (ADR 0128 rule 11). The operations of a capability declaration are assumptions about the environment (`spec/13 §6` `assumptions`): their `ensures` are hypotheses for every caller. The direction is reversed: an operation's `ensures` that became stronger assumes more and MUST be a regression, `assumption.strengthened`; a weaker one is a `change`. A new operation of a capability is a `change`; its use counts in §6 rule 1.
 6. **Locks** (ADR 0128 rule 12). A `[contracts]` entry (ADR 0092 rule 8) removed, an operation added to it, or a lock condition `C_lock` that became weaker, decided by implication as in rule 2, MUST be a regression, `contract.lock.weakened`. A new or stronger lock is a `change`.
+7. **Across editions** (default, pending the Owner's review). Contracts of two sides of different editions MUST be compared in Core (`una.core/1`) as rules 1 to 6 state only when both snapshots record the same `una.core` schema version and the same encoding version of `spec/12 §4` (§2.2 rule 3); otherwise every contract comparison MUST be `review_required`. The edition change itself is a regression (§7 rule 2), so a package moved by `una migrate` never passes the gate unapproved.
 
 ## 6. Authority, trust, escapes and information
 
@@ -170,8 +172,9 @@ Slice: #1316.
    - A resolved finding is a `change`, never an improvement that offsets anything.
    - The match follows the symbol (§4) and the clause: a finding of a renamed function that the baseline already had is not new.
    - The findings are compared as facts once ADR 0129's slice 1 (#1320) writes them into the build report (amendment section N).
-6. **A package with no baseline** (amendment rule 37). Under `--gate`, at the first gated run of a package, or at the run of a package that the base revision does not hold, every existing exact finding of rule 5 on a public function or handler operation MUST count as new: each blocks unless an approval that the baseline already holds covers it (§8 rule 6). The baseline is still recomputed from the base revision (§9 rule 3), so it supplies the approvals; its findings are not subtracted. A run without a baseline MUST NOT be compared with an empty set in the package's favor. A package adopting the gate fixes its findings, or approves them once in a reviewed change of its own before its first gated run. A package new in the change under review has no earlier approvals file, so it lands without exact findings on its public functions. The form of `--baseline` that marks the first gated run is not yet named (§15, open point 1).
-7. **Policy files** (ADR 0128 rule 21). A changed `quality.toml` MUST be reported with its digests and the rules it lowered against the baseline's: `policy.quality.weakened`, a regression; otherwise a `change` (ADR 0127 rule 21). A changed `guarantees.toml` is a `change`, and its approvals are listed by §8 rule 5. Until Una Quality lands, `una diff` reads no `quality.toml`: the snapshot still records its digest in `project` (§2.2 rule 2), and the report states that the file changed (amendment rule 30; §15, open point 6).
+6. **A package with no baseline** (amendment rule 37). Under `--gate`, at the first gated run of a package, or at the run of a package that the base revision does not hold, every existing exact finding of rule 5 on a public function or handler operation MUST count as new: each blocks unless an approval that the baseline already holds covers it (§8 rule 6). The baseline is still recomputed from the base revision (§9 rule 3), so it supplies the approvals; its findings are not subtracted. A run without a baseline MUST NOT be compared with an empty set in the package's favor. A package adopting the gate fixes its findings, or approves them once in a reviewed change of its own before its first gated run. A package new in the change under review has no earlier approvals file, so it lands without exact findings on its public functions. The form of `--baseline` that marks the first gated run is not yet named (§15.1, open point 1).
+7. **Policy files** (ADR 0128 rule 21). A changed `quality.toml` MUST be reported with its digests and the rules it lowered against the baseline's: `policy.quality.weakened`, a regression; otherwise a `change` (ADR 0127 rule 21). A changed `guarantees.toml` is a `change`, and its approvals are listed by §8 rule 5. Until Una Quality lands, `una diff` reads no `quality.toml`: the snapshot still records its digest in `project` (§2.2 rule 2), and the report states that the file changed (amendment rule 30).
+   - **Before Una Quality** (default, pending the Owner's review). Until `una diff` reads the quality configuration, a quality configuration file whose digest differs from the baseline's MUST be `review_required`, category `policy.quality.changed`, and blocks under `--gate` unless an approval that the baseline holds covers it (§8 rule 6). The diff cannot decide whether the change lowered a rule, and an undecided comparison is never `unchanged` and never a mere `change` (§3 rule 2). Once Una Quality lands, the first sentence of this rule applies as written. Every edit of the quality configuration of a gated package therefore takes the two changes of §8 rule 7 until then.
 
 ## 8. Approvals
 
@@ -191,11 +194,28 @@ Slice: #1319.
    expires = 2026-12-15
    ```
 
-2. **The change id.** `change` is the change's id: `gd-` and the first 12 hexadecimal digits of SHA-256 over the category, the symbol's baseline and current names, and the SHA-256 of the before and after values (for a contract, the Core terms of both sides and their context fingerprints). An approval therefore covers exactly one change; any further edit of either side gives another id, and the approval no longer applies.
+   **Both files** (ADR 0131 rule 9, applying its rules 10 to 13). After the slice of ADR 0131 that brings `guarantees.una` lands, a package root that holds `guarantees.toml` is UQ0001, and a root that holds both files is UQ0001 at `guarantees.toml`, so a package never has two approvals files that could disagree. For `una diff`, UQ0001 on the approvals file makes it an invalid approvals file: exit code 1 without `--gate`, `block` with it (§9). Before that slice, a package root that holds `guarantees.una` MUST also make the approvals file invalid, so no approvals file is ever silently ignored (default, pending the Owner's review).
+
+2. **The change id.** `change` is the change's id: `gd-` and the first 12 hexadecimal digits of SHA-256 over the category, the baseline and current names of the change's subject (rule 3), and the SHA-256 of the before and after values (for a contract, the Core terms of both sides and their context fingerprints). An approval therefore covers exactly one change; any further edit of either side gives another id, and the approval no longer applies. The encoding of these inputs is not yet fixed (§15.1, open point 3).
 3. **Validity.** Every key is required. An unknown key, a wrong type, or an entry whose `category` or `symbol` disagrees with its `change` MUST make the entry invalid. The file is data: nothing in it is executed.
+   - **The subject of a change with no symbol** (default, pending the Owner's review). `symbol` holds the change's subject. For a change on a symbol it is the symbol's qualified name; for a package-level change it is one of the forms below, which begin with `@` and which no qualified name of a Una symbol can take, so a package-level subject never collides with a symbol:
+
+     | Category | Subject |
+     | --- | --- |
+     | `toolchain.edition.changed`, `toolchain.verifier.changed`, `policy.quality.weakened`, `policy.quality.changed`, `escape.budget.raised` | `@package` |
+     | `toolchain.lock.changed` | `@lock.<field>` |
+     | `authority.grant.widened` | `@grant.<capability>` |
+     | `authority.ceiling.widened` | `@boundary.<module>` for a `[boundaries]` ceiling, `@dependency.<name>` for a dependency's ceiling |
+     | `trusted.dependency.added` | `@dependency.<name>` |
+     | `information.category.removed` | `@label.<category>` |
+     | `requirement.*` | `@requirement.<id>` |
+
+     An entry whose `symbol` is not of the form its category takes MUST be invalid.
 4. **Expiry** (ADR 0128 rule 22, Decisions of acceptance 6, amendment rule 30). For an approval new against the baseline, `expires` MUST be at most the preset's `max_days` after the run's date, and never more than 90 days. Until Una Quality lands, the preset is the default, `standard`, and the bound is 90 days.
+   - **The preset after Una Quality lands** (default, pending the Owner's review). `una diff` MUST read the preset from the quality configuration at its fixed path (`quality.toml`, `quality.una` once ADR 0131's slice lands) on both sides, the baseline's and the current package's, and the bound is the smaller of the two presets' `max_days`, and never more than 90 days. A change therefore cannot loosen the bound for its own new approvals by changing the preset in the same change. No flag, environment variable or configuration names the file.
 5. **States** (ADR 0128 rule 23, amendment rule 33). Every report, with or without `--gate`, MUST list every approval with its state: `active` (it covered a change in this run), `unused` (no change has its id), `lapsed` (expired by the run's date) or `invalid`. An approval new against the baseline's `approvals` MUST be marked `added_in_this_change`, so a reviewer sees an approval that a change brings for itself.
-6. **Self-approval covers nothing under `--gate`** (amendment rule 32). An approval marked `added_in_this_change` MUST NOT cover its change under `--gate`: the change still blocks, with the approval listed beside it. An approval covers a change only when the baseline already holds it, so that it came in through a separate change that its own review accepted. An approval whose text differs from the baseline's entry of the same `change` id is a new approval.
+   - **The lapse day** (default, pending the Owner's review), as for waivers (`spec/32 §14.4` rule 2, ADR 0127 rule 30). An approval is `active` through the date in `expires` and `lapsed` from the next day, by the run's date. The run's date is `--date`, else the system date in UTC, and the report MUST record the date it used, so a rerun with `--date` reproduces the bytes (§11 rule 1). The recipe of §13 passes no `--date`, so an author cannot keep an approval alive by choosing a date.
+6. **Self-approval covers nothing under `--gate`** (amendment rule 32). An approval marked `added_in_this_change` MUST NOT cover its change under `--gate`: the change still blocks, with the approval listed beside it. An approval covers a change only when the baseline already holds it, so that it came in through a separate change that its own review accepted. An approval whose text differs from the baseline's entry of the same `change` id is a new approval. `spec/32 §14.4` rule 4 and `§15` rule 1 state the same rule for the assurance gate of `una quality`.
 7. **Two steps for a legitimate regression** (amendment rule 35). A regression that a project accepts therefore lands in two changes: first a change that adds the approval, reviewed on its own; then the change that makes the regression, which the approval, now in the baseline, covers. The approval expires within the bound of rule 4, so the second step follows soon or the approval lapses. Until an authenticated approval (#1449) replaces the two steps by a record of its own, the separate review is the only evidence that someone other than the change's author approved it.
 8. **The approver** (ADR 0128, Decisions of acceptance 3). The tool records the approver's text and cannot verify it. Signed approvals are deferred (§12).
 9. **No tool writes an approval** (ADR 0128 rule 23). `una fix`, Una Quality's recommendations and every repair MUST NOT add, edit or suggest an approval.
@@ -248,6 +268,17 @@ Slice: #1319.
    | UQ9107 | toolchain (§7 rule 2) |
    | UQ9108 | requirements (§7 rule 3) |
    | UQ9109 | assumptions (§5 rule 5) |
+
+   **Categories the families leave open** (default, pending the Owner's review). Each of these categories takes exactly one code:
+
+   | Category | Code |
+   | --- | --- |
+   | `symbol.public.removed`, `contract.fails.widened`, `contract.lock.weakened`, `signature.changed` | UQ9104 (contracts and public signatures) |
+   | `policy.quality.weakened`, `policy.quality.changed` (§7 rule 7) | UQ9201 (`spec/32 §18`, a quality policy weaker than the baseline's). It has no severity and always blocks; under `una diff --gate` only an approval that the baseline holds covers it, as for every diff regression (§9 rule 1) |
+   | `obligation.reproved` | UQ9106 |
+   | `toolchain.verifier.changed` | UQ9107 |
+
+   `obligation.reproved` and `toolchain.verifier.changed` are `change` entries, so they never appear in SARIF (§10.3), but `--json` carries their code. A category with no code in these tables MUST be an internal error (U8001), so a new category cannot ship without its code.
 
 2. A `review_required` or `inconclusive` change takes the code of its category, with its verdict in the record.
 3. An incomplete analysis is UQ0101; a package that `una check` rejects is UQ0102.
@@ -312,12 +343,11 @@ This section is informative. It writes the requirement of §9 rule 3 as a recipe
 
 1. Check out the base revision of the change under review in a directory apart from the head's checkout.
 2. Snapshot the base revision: `una diff snapshot <base-checkout> --out <file>`, with `<file>` outside the head's package root (§2.1 rule 6).
-3. Gate the head: `una diff <head-checkout> --baseline <file> --gate`. The recommended pipeline runs `una diff --gate` (ADR 0128 rule 24). Exit code 0 passes; any other code fails the pipeline.
+3. Gate the head: `una diff <head-checkout> --baseline <file> --gate`, with no `--date` (§8 rule 5). The recommended pipeline runs `una diff --gate` (ADR 0128 rule 24). Exit code 0 passes; any other code fails the pipeline.
 4. Keep the printed baseline path, digest and `source_digest` with the run, so a reviewer can match the baseline with the base revision (§9 rule 3).
 5. A regression that the project accepts takes two changes (§8 rule 7): the first adds the approval to `guarantees.toml` and is reviewed on its own; the second, gated against a baseline that holds the approval, makes the regression.
 
-Who must review a change to `guarantees.toml` is a repository setting that ADR 0128 does not decide (§15, open point 2).
-
+Who must review a change to `guarantees.toml` is a repository setting that ADR 0128 does not decide (§15.1, open point 2).
 ## 14. Conformance (informative)
 
 (ADR 0128, "Conformance", and amendment section N.) The slices land these fixtures:
@@ -339,19 +369,27 @@ Who must review a change to `guarantees.toml` is a repository setting that ADR 0
 10. **Counts:** a change that splits one obligation into two reports the counts and no improvement.
 11. **Determinism and isolation:** two runs give identical bytes; the tests use no network and run no `git`.
 
-## 15. Open points
+## 15. Open points and defaults
 
-ADR 0128 and its amendment leave these points undecided. This chapter does not resolve them; each is settled by the card named, or by a record of its own.
+### 15.1. Open points
 
-1. **The first gated run.** Amendment rule 37 says that "how a pipeline marks the first gated run is a form of `--baseline` that `spec/33` names (slice #1319)", but no form is decided: neither a flag value, nor a snapshot of an empty package, nor how the pipeline produces a baseline for a package that the base revision does not hold, which still has to supply the base revision's approvals (§7 rule 6). Card: #1319.
-2. **CODEOWNERS on `guarantees.toml`.** Owner decision 69 item 4 asks #1319 to ship a CI recipe with CODEOWNERS on `guarantees.toml`. ADR 0128 does not mention CODEOWNERS or any repository review rule; it relies on the separate review of the change that adds an approval (amendment rule 35). The recipe of §13 therefore leaves it out. Whether the chapter recommends it, and in what words, since CODEOWNERS is a setting of one hosting service, is for #1319.
-3. **The preset of an approval's expiry, after Una Quality lands.** How `una diff`, which takes no configuration by flag, learns the preset in effect for the bound of §8 rule 4, from a fixed path only, is an open item of ADR 0128's decisions of acceptance, owned by #1319. Amendment rule 30 fixes the bound at 90 days (`standard`) only until Una Quality lands.
-4. **The bytes of the change id.** §8 rule 2 names the inputs of the hash but not their encoding: separators, the order and form of the category and names, and what "the before and after values" are for a change that is not a contract (a grant, a lock field, a requirement's text, a `checked` site). Two implementations could compute different ids for one change. Card: #1319.
-5. **Changes with no symbol.** The approvals file requires `symbol` (§8 rule 3), and the change id hashes "the symbol's baseline and current names". Package-level changes have no symbol: `toolchain.lock.changed`, `toolchain.edition.changed`, `authority.grant.widened`, `authority.ceiling.widened`, `escape.budget.raised`, `information.category.removed`, `trusted.dependency.added`, `policy.quality.weakened`, and `requirement.*`. What `symbol` holds for them is not decided. Card: #1319.
-6. **A changed `quality.toml` before Una Quality.** ADR 0128 rule 21 makes a `quality.toml` that lowers a rule a regression (`policy.quality.weakened`); amendment rule 30 says that `una diff` reads no `quality.toml` until Una Quality lands, and that rule 21 "reports a changed file". Whether that changed file is a `change` or blocks until then is not stated. Card: #1316.
-7. **Codes of some categories.** ADR 0128 rule 25 maps codes by family. It does not state the code of `symbol.public.removed`, `contract.fails.widened`, `contract.lock.weakened` and `signature.changed` (read here as contracts and public signatures, UQ9104, §10.1, but not stated per category), nor of `policy.quality.weakened`, which is a regression of the diff and is not in the families of UQ9101 to UQ9109 (it may be UQ9201 of `spec/32`), nor of `obligation.reproved` and `toolchain.verifier.changed`, which are `change` entries and appear in SARIF only when their verdict is not `change`. Card: #1319.
-8. **`--from` and `--to` under `--gate`.** §9 rule 1 blocks when "the current package does not pass `una check`", but `--from`/`--to` checks no package. Whether `--gate` is allowed with `--from`/`--to`, and how that condition applies, is not decided. Card: #1319.
-9. **The lapse day.** An approval is `lapsed` when "expired" (ADR 0128 rule 23). Waivers lapse on the day after `expires` (`spec/32 §14.4` rule 2); ADR 0128 does not say whether approvals follow the same day rule, nor which date applies without `--date`. Card: #1319.
-10. **Editions.** ADR 0128 changes no edition and reports `toolchain.edition.changed`, but does not say which editions `una diff` reads, nor whether a comparison across editions (for example of a package moved by `una migrate`) compares contracts or is `review_required`. Card: #1316.
-11. **Alignment of `spec/32`.** `spec/32 §14.4` rule 4 and `§15` rule 1 still say that an `active` approval covers a change; they do not carry amendment rule 32, that an approval covers a change under a gate only when the baseline already holds it. ADR 0128 says the amendment governs, and amendment section N gives rules 32 to 35 to #1319; which card aligns the text of `spec/32` is not named.
-12. **The final approvals file.** The grammar of `guarantees.una` (head word `guarantees`, ADR 0131 rule 5) and its conversion by `una migrate` are owned by ADR 0131's slices, from #1333. Which file wins when a package holds both `guarantees.toml` and `guarantees.una` is not stated in ADR 0128.
+ADR 0128 and its amendment leave these points undecided. This chapter does not resolve them; each is settled by an accepted amendment of ADR 0128 or by the card named. A pending amendment of ADR 0128 proposes a rule for each; until the Owner accepts it, none of these proposals is a rule of this chapter.
+
+1. **The first gated run.** Amendment rule 37 says that "how a pipeline marks the first gated run is a form of `--baseline` that `spec/33` names (slice #1319)", but no form is decided: neither a flag value, nor a snapshot of an empty package, nor how the pipeline produces a baseline for a package that the base revision does not hold, which still has to supply the base revision's approvals (§7 rule 6). Proposed in a pending ADR 0128 amendment (rule 40): an initial baseline, `una diff snapshot --initial`, of kind `initial`, against which every category is compared with an empty package. Card: #1319.
+2. **An independent review of the approvals file (CODEOWNERS).** Owner decision 69 item 4 asks #1319 to ship a CI recipe with CODEOWNERS on `guarantees.toml`. ADR 0128 does not mention CODEOWNERS or any repository review rule; it relies on the separate review of the change that adds an approval (amendment rule 35). The recipe of §13 therefore leaves it out. Proposed in a pending ADR 0128 amendment (rule 38): a forge-neutral requirement on the pipeline that every change to an approvals file, to the file that names its reviewers and to the pipeline definitions that run the gate takes an approving review by an account other than the change's author, on the exact head; that the gate is a required merge condition; that the baseline comes from the protected branch; and that one `una` binary from outside the change computes both sides, with CODEOWNERS as the example of one hosting service. Card: #1319.
+3. **The bytes and the length of the change id.** §8 rule 2 names the inputs of the hash but not their encoding: separators, the order and form of the category and names, and what "the before and after values" are for a change that is not a contract (a grant, a lock field, a requirement's text, a `checked` site). Two implementations could compute different ids for one change. The 12 hexadecimal digits of §8 rule 2 are 48 bits. Proposed in a pending ADR 0128 amendment (rule 39): the full SHA-256, 64 digits, over the RFC 8785 serialization of a versioned array of the category, the two subjects and the digests of the two values. Card: #1319.
+4. **`--from` and `--to` under `--gate`.** §9 rule 1 blocks when "the current package does not pass `una check`", but `--from`/`--to` checks no package. Whether `--gate` is allowed with `--from`/`--to`, and how that condition applies, is not decided. Proposed in a pending ADR 0128 amendment (rule 41): a usage error, exit code 2. Card: #1319.
+
+### 15.2. Defaults
+
+Process rule: an open decision never blocks; the work proceeds on the recommended default, which the Owner reviews. The rules below are such defaults. Each is marked "(default, pending the Owner's review)" where it appears, and none changes a rule of ADR 0128.
+
+1. The preset that bounds an approval's expiry after Una Quality lands: the smaller `max_days` of both sides, at most 90 days (§8 rule 4). Card: #1319.
+2. The subject of a change with no symbol (§8 rule 3). Card: #1319.
+3. A changed quality configuration before Una Quality is `review_required`, `policy.quality.changed` (§7 rule 7). Card: #1316.
+4. The codes of the categories the families leave open (§10.1). Card: #1319.
+5. The lapse day of an approval and the run's date (§8 rule 5). Card: #1319.
+6. The editions `una diff` reads, and the comparison of contracts across editions (§2.1 rule 7, §2.2 rule 3, §5 rule 7). Card: #1316.
+7. A `guarantees.una` at a package root before ADR 0131's slice makes the approvals file invalid (§8 rule 1). Card: #1319.
+
+Two former open points are settled by accepted text: which approvals file wins when a package holds both is ADR 0131 rule 9 (§8 rule 1), and `spec/32 §14.4` rule 4 and `§15` rule 1 now state amendment rule 32 (§8 rule 6).
