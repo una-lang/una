@@ -1,6 +1,7 @@
--- test: `acquire` of `std.limit`'s `Limit` is interruptible whatever handler serves it, a handler written in Una included, since the check cannot know which handler runs (ADR 0116 amendment of 2026-12-09, item 2): a `secret` body that reaches it is U4001 at the loop (spec/26 §7 rules 3 and 5, #2866)
+-- test: `acquire` of `std.limit`'s `Limit` is interruptible whatever handler serves it, a handler written in Una included, since the check cannot know which handler runs (ADR 0116 amendment of 2026-12-09, item 2): a `secret` body that reaches it is U4001 at the loop (spec/26 §7 rules 3 and 5, #2866); the `acquire` written in the body also runs under the timing floor of the body and accepts `internal` data: U4003 at it (ADR 0116 IF8, #2989)
 -- spec: spec/26 §7
--- expect: error U4001 at src/gate.una:23:3
+-- expect: error U4001 at src/gate.una:24:3
+-- expect: error U4003 at src/gate.una:26:26
 module gate
 
 import std.limit (Limit, Limited)

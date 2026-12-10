@@ -1901,8 +1901,10 @@ impl<'a> Checker<'_, 'a, '_> {
         let what = format!("`@{cap_name}.{op_name}`");
         self.sink(span, &what, &def.accepts, &sinks);
         // ADR 0116 IF8: in the body of a `for ever within`, an interruptible operation, one of
-        // the host's `Http` (rule 12, `spec/26 §7` rule 3), runs under the body's timing floor.
-        if host && capability.name == "Http" {
+        // the closed list (rule 12, amendment of 2026-12-09, `spec/26 §7` rule 3: the host's
+        // `Http`, `Limit.acquire` of `std.limit`, `HttpServer.next`), by its declaration, runs
+        // under the body's timing floor.
+        if resolved.is_some_and(|id| super::timing::listed(self.env, id, op_name)) {
             self.deadline_sink(span, &what, &def.accepts);
         }
         if def.requires {
