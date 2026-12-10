@@ -4,7 +4,7 @@
 -- expect: error U4002 at src/main.una:23:3
 module main
 
--- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), item 1, stated in `spec/10 §13.5`.
+-- Rule: ADR 0089, amendment of 2026-12-10, item 1, stated in `spec/10 §13.5`.
 
 pub const quota: internal Int = 1000
 

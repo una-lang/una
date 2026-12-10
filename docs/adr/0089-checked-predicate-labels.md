@@ -66,11 +66,11 @@ Edition 0.1 has the same `checked` and the same checker code, so it has the same
 - **Forbid φ from reading anything but `it`.** This is simpler, but it breaks predicates that compare with a public bound passed as a parameter, `checked(raw, raw.len < limit)`, which are safe.
 - **Label the result instead of the failure.** `checked` fails, so its failure is what reveals φ; a labeled result does not stop the failure from being observed. Rejected.
 
-## Amendment (2026-12-10, #2846): a `checked` predicate's reads that are not locals
+## Amendment (2026-12-10, Accepted): a `checked` predicate's reads that are not locals (#2846)
 
-- Status: Proposed, awaiting the Owner (2026-12-10).
-- Card: #2846. Settles this record against ADR 0126 (module constants), and adds one rule.
-- The accepted text above is unchanged. Where they differ, this amendment governs.
+- Status: Accepted by the Owner on 2026-12-10 (decision 83, una#2846).
+- Card: #2846. Settles this record against ADR 0126 (module constants), and adds one rule. ADR 0126 is not amended and carries no pointer to this amendment.
+- The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
 
 **Context.** Rule 1 counts the locals that φ reads. It calls every other name in φ "pure" and counts only its arguments. When this record was accepted, every such name was a predicate or a function. ADR 0126 added module constants, whose declared label applies to each use (ADR 0126, Question 3 and "Information flow"). Read literally, rule 1 gave a constant in φ no label, and `checked(x, it < limit)` with `const limit: secret Int` had a public failure that reveals `limit`. A predicate declared with a labeled result, whose body reads such a constant, carried the same leak through a call.
 
@@ -87,7 +87,7 @@ Edition 0.1 has the same `checked` and the same checker code, so it has the same
    where $\mathrm{fv}(\varphi)$ includes module constants (item 1). Otherwise it is U4002 at the `checked`, with the predicate as its related span when a read value is what makes the label non-public, and the operand otherwise, as before.
 6. **Why the walk does not enter a predicate's body.** A predicate's body is checked against its declared result type, with labels checked (`spec/07 §7`). A constant that the body reads either raises the declared result, which item 2 counts, or is U4001 in the body. So the label of a constant read through a predicate is counted at the call, and no body is walked.
 7. **Before substitution.** The check runs on the source, before ADR 0126 rule 8 replaces each constant with its literal. A check on Core IR alone would see a public literal, and does not discharge this rule.
-8. **Editions.** The rule applies in every edition the release serves. Item 1 has effect only in edition `0.5` and later, the editions with module constants. Items 2 and 3 apply in every edition. The change only refuses programs. Under `spec/13 §7`, a stable edition may change to fix a soundness or security error, and a preview edition may become stricter.
+8. **Editions.** The rule applies in every edition the release serves. Item 1 has effect only in edition `0.5` and later, the editions with module constants. Items 2 and 3 apply in every edition. The change only refuses programs, and it is breaking in each served edition, `0.1` to `0.5`, with no edition gate. Under `spec/13 §7`, a stable edition may change to fix a soundness or security error, and a preview edition may become stricter.
 
 **Complexity.** One pass over φ's syntax tree collects its names, O(|φ|). Each name is looked up among the locals, then among the module's names, O(log s) for `s` names in scope, and its deep label is computed as at any other use. $\ell(\varphi)$ comes from typing φ, which the checker already does. No predicate body is walked, so nothing grows with call depth. In total, O(|φ| log s).
 

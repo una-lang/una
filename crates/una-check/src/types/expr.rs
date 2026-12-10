@@ -2331,7 +2331,7 @@ impl<'a> Checker<'_, 'a, '_> {
         // The failure of `checked` reveals whether the predicate holds: it depends on the value
         // and on every other value the predicate reads, each with every label of its type
         // (S-17, ADR 0089, `spec/10 §13.2`). The label is the join of three paths
-        // (`spec/10 §13.5`, ADR 0089 amendment of 2026-12-10, Proposed):
+        // (`spec/10 §13.5`, ADR 0089 amendment of 2026-12-10):
         //   1. each name the predicate reads: a local, a module constant, or a predicate called
         //      by name (items 1 and 2), collected below;
         //   2. the label of the predicate's own type, the backstop (item 3), taken where the

@@ -3,7 +3,7 @@
 -- expect: ok
 module main
 
--- Rule: ADR 0089 rule 1 and its amendment of 2026-12-10 (Proposed): a local is looked up first.
+-- Rule: ADR 0089 rule 1 and its amendment of 2026-12-10: a local is looked up first.
 
 pub const limit: secret Int = 42
 

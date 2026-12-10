@@ -3,7 +3,7 @@
 -- expect: error U4002 at src/main.una:15:3
 module main
 
--- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), items 2 and 8: the rule holds in every edition.
+-- Rule: ADR 0089, amendment of 2026-12-10, items 2 and 8: the rule holds in every edition.
 
 predicate reflect positive(n: Int) -> secret Bool = n > 0
 

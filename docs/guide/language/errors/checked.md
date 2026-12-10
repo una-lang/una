@@ -1,7 +1,7 @@
 ---
 construct: checked
 editions: ["0.1", "0.2"]
-spec: ["spec/06 §6", "spec/02 §7", "spec/02 §8", "spec/03 §3", "spec/03 §4", "spec/13 §3", "spec/13 §6", "spec/13 §7", "spec/07 §3", "spec/10 §7", "spec/10 §13.2", "spec/18 §4", "spec/06 §2"]
+spec: ["spec/06 §6", "spec/02 §7", "spec/02 §8", "spec/03 §3", "spec/03 §4", "spec/13 §3", "spec/13 §6", "spec/13 §7", "spec/07 §3", "spec/10 §7", "spec/10 §13.2", "spec/10 §13.5", "spec/18 §4", "spec/06 §2"]
 codes: [U2013, U2014, U2016, U3009, U4002, U7003]
 ---
 
@@ -181,7 +181,7 @@ pub stock_level(units: Int) -> Int
   checked(units, it >= 0) else fail Declined
 ```
 
-**No test that depends on labeled data** (data marked with a label above `public`, such as `internal` or `secret`). A failure of `checked` reveals whether the predicate holds. So `checked` is U4002 on a labeled value, on a predicate that reads a labeled value, or under a raised [Branches and failures: implicit flows](/learn/information-flow/branches-and-failures-implicit-flows/) (the label of the conditions that decided whether this line runs):
+**No test that depends on labeled data** (data marked with a label above `public`, such as `internal` or `secret`). A failure of `checked` reveals whether the predicate holds. So `checked` is U4002 on a labeled value, on a predicate that reads a labeled value (the labeled result of a predicate it calls included, and, from edition `0.5`, a labeled module constant), or under a raised [Branches and failures: implicit flows](/learn/information-flow/branches-and-failures-implicit-flows/) (the label of the conditions that decided whether this line runs):
 
 `una.toml`
 
@@ -265,7 +265,7 @@ Further rules:
 - `spec/02 §7`: the grammar; `spec/02 §8`: where `it` may appear.
 - `spec/03 §3`: the refinement language; `spec/03 §4`: opaque predicates.
 - `spec/13 §3`: repairs; `spec/13 §6`: the build report; `spec/13 §7`: `[escape_budget]`.
-- `spec/10 §7`: T-Checked and its label rule; `spec/10 §13.2`: the predicate's other reads.
+- `spec/10 §7`: T-Checked and its label rule; `spec/10 §13.2`: the predicate's other reads; `spec/10 §13.5`: its reads that are not locals, module constants and predicate calls.
 - `spec/07 §3` rule 3: failures under the program counter.
 - `spec/18 §4` rule 4: narrowing conversions.
-- Decision record: ADR 0089, for the labels a predicate reads.
+- Decision record: ADR 0089, for the labels a predicate reads, and its amendment of 2026-12-10 (#2846), for module constants and predicate calls.

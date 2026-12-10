@@ -1,4 +1,4 @@
--- test: a `checked` predicate that reads a `public` module constant, directly or through a predicate, stays allowed (S-17 twin, #2846; rule: ADR 0089, amendment of 2026-12-10 (Proposed); background: ADR 0126 Question 3)
+-- test: a `checked` predicate that reads a `public` module constant, directly or through a predicate, stays allowed (S-17 twin, #2846; rule: ADR 0089, amendment of 2026-12-10; background: ADR 0126 Question 3)
 -- spec: spec/10 §13
 -- expect: ok
 module main

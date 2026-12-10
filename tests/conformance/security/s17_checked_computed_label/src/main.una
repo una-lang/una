@@ -4,7 +4,7 @@
 -- expect: error U4002 at src/main.una:26:3
 module main
 
--- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), item 3, stated in `spec/10 §13.5`.
+-- Rule: ADR 0089, amendment of 2026-12-10, item 3, stated in `spec/10 §13.5`.
 -- Background: ADR 0126 Question 3, a constant's declared label applies to each use.
 
 pub const limit: secret Int = 42

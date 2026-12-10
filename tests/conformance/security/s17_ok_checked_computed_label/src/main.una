@@ -3,7 +3,7 @@
 -- expect: ok
 module main
 
--- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), item 3, stated in `spec/10 §13.5`.
+-- Rule: ADR 0089, amendment of 2026-12-10, item 3, stated in `spec/10 §13.5`.
 
 pub const limit: Int = 42
 

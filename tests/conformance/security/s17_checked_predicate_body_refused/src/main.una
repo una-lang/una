@@ -6,7 +6,7 @@
 -- expect: error U4001 at src/main.una:21:43
 module main
 
--- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), item 6, stated in `spec/10 §13.5`.
+-- Rule: ADR 0089, amendment of 2026-12-10, item 6, stated in `spec/10 §13.5`.
 
 pub const limit: secret Int = 42
 

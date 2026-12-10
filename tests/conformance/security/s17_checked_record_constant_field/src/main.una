@@ -4,7 +4,7 @@
 -- expect: error U2014 at src/main.una:22:19
 module main
 
--- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), item 1, every label of the declared type, its fields' included.
+-- Rule: ADR 0089, amendment of 2026-12-10, item 1, every label of the declared type, its fields' included.
 
 pub kind Limits
   most: secret Int
