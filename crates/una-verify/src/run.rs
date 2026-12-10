@@ -1045,8 +1045,9 @@ fn outcome(
     }
     let mut bindings = Vec::new();
     let mut path = None;
-    if answer.status == Status::Refuted {
-        let value = values(requested, answer);
+    // One index of a refuted answer serves its path and its division (#2608).
+    let value = (answer.status == Status::Refuted).then(|| values(requested, answer));
+    if let Some(value) = &value {
         bindings = shown_bindings(&obligation.shown, requested, answer);
         for number in 1..=obligation.paths.len() {
             let selector = path_selector(number);
@@ -1057,23 +1058,20 @@ fn outcome(
         }
     }
     // ADR 0054, amendment of 2026-10-08: a model whose path divides by zero is no run.
-    let division = (answer.status == Status::Refuted)
-        .then(|| {
-            let value = values(requested, answer);
-            // An obligation at one site has one entry; a return obligation one per path.
-            let taken = if obligation.paths.is_empty() {
-                Some(0)
-            } else {
-                path
-            };
-            obligation
-                .divisions
-                .get(taken?)?
-                .iter()
-                .find(|(divisor, _)| integer(&value(divisor)) == Some(0))
-                .map(|(_, span)| *span)
-        })
-        .flatten();
+    let division = value.as_ref().and_then(|value| {
+        // An obligation at one site has one entry; a return obligation one per path.
+        let taken = if obligation.paths.is_empty() {
+            Some(0)
+        } else {
+            path
+        };
+        obligation
+            .divisions
+            .get(taken?)?
+            .iter()
+            .find(|(divisor, _)| integer(&value(divisor)) == Some(0))
+            .map(|(_, span)| *span)
+    });
     if division.is_some() {
         bindings.clear();
     }
@@ -1663,6 +1661,48 @@ mod missing_values_tests {
         let bindings = shown_bindings(&shown_terms, &terms, &refuted(&values, None));
         assert_eq!(expected.len(), N / 16 * 9);
         assert_eq!(bindings, expected);
+    }
+
+    #[test]
+    fn a_counterexample_scales_with_its_terms_not_shown_times_requested() {
+        // #2608 (CLAUDE.md, Performance): the time per shown term of a counterexample of `n`
+        // shown terms, each requested once, in reverse order so that a scan finds none early.
+        // Through the index a lookup costs O(log n), so sixteen times the terms cost about
+        // 1.4 times as much per term; a scan of the requested terms per lookup costs O(n),
+        // sixteen times as much. The bound of 4 sits between the two, and the shortest of
+        // three runs at each size keeps a loaded machine from inflating it.
+        use std::time::Instant;
+
+        let per_term = |n: usize| {
+            let terms: Vec<F> = (0..n).map(|i| constant(&format!("x{i}"), "Int")).collect();
+            let shown_terms: Vec<Shown> = terms
+                .iter()
+                .rev()
+                .enumerate()
+                .map(|(i, term)| shown(&format!("v{i}"), term, Show::Value))
+                .collect();
+            let values: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+            let values: Vec<&str> = values.iter().map(String::as_str).collect();
+            let answer = refuted(&values, None);
+            let started = Instant::now();
+            let bindings = shown_bindings(
+                std::hint::black_box(&shown_terms),
+                std::hint::black_box(&terms),
+                std::hint::black_box(&answer),
+            );
+            let elapsed = started.elapsed().as_secs_f64();
+            assert_eq!(bindings.len(), n);
+            assert_eq!(bindings[0].value, serde_json::json!(n - 1));
+            elapsed / n as f64
+        };
+        let shortest = |n: usize| (0..3).map(|_| per_term(n)).fold(f64::INFINITY, f64::min);
+        per_term(512);
+        let small = shortest(512);
+        let large = shortest(8192);
+        assert!(
+            large <= small * 4.0,
+            "the time per shown term grew from {small:e} s at 512 terms to {large:e} s at 8192"
+        );
     }
 
     #[test]
