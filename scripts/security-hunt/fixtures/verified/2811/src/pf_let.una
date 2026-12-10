@@ -1,0 +1,43 @@
+module pf_let
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+pub g(n: Int) -> List[Int]
+  fails Oops
+=
+  if n > 100 then fail Bad else [0]
+
+pub div_all(xs: List[Pos]) -> Int
+=
+  when xs.first()
+    is Some(p) -> 100 / p
+    is None -> 0
+
+pub direct(n: Int) -> Int
+=
+  let y: Result[List[Pos], Oops] = attempt g(n)
+  when y
+    is Ok(v) -> div_all(v)
+    is Err -> 0
+
+pub joined(c: Bool, n: Int, ys: List[Pos]) -> Int
+=
+  let y: Result[List[Pos], Oops] = if c
+    attempt g(n)
+  else
+    Ok(ys)
+  when y
+    is Ok(v) -> div_all(v)
+    is Err -> 0
+
+pub tail(n: Int) -> Result[List[Pos], Oops] = attempt g(n)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let a = direct(1)
+  @console.print("direct = {a}")
+  let r = joined(true, n: 1, ys: [1])
+  @console.print("joined = {r}")

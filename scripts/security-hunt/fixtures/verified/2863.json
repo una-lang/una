@@ -1,0 +1,37 @@
+{
+ "card": "#2863",
+ "check": {
+  "codes": [],
+  "verdict": "accepted"
+ },
+ "command": "una test .",
+ "name": "canary-2863",
+ "package": "2863",
+ "recorded": "reconstructed from the hunt's recorded output of v0.5.5 and main 6ffd48143 (ops/hunt/2026-12-08/morning-run2/TRIAGE.md, audit01-A1 (the run of test \"zero reaches the division\")); the 07:00 run re-records it from `una --json check` and `una --json run` of v0.5.5",
+ "run": {
+  "code": 3,
+  "document": {
+   "diagnostics": [
+    {
+     "code": "U8001",
+     "message": "evaluation stopped: `div` by zero, which a proof obligation excludes once tier 1 verifies it",
+     "primary": {
+      "file": "src/m.una",
+      "start": {
+       "col": 5,
+       "line": 14
+      }
+     },
+     "severity": "error"
+    }
+   ],
+   "failure": null,
+   "output": [],
+   "schema": "una.run/1",
+   "status": "aborted",
+   "tier": 1,
+   "trace": []
+  },
+  "stderr": ""
+ }
+}
