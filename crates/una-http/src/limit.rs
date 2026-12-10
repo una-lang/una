@@ -491,8 +491,9 @@ impl Governor {
         self.acquire_slots(grants, (deadline, until), interrupt, abandon)
     }
 
-    /// A permit over the slots `grants`, by index: at once when every one is free and no
-    /// request waits at any of them, else in ticket order, as [`Governor::acquire_until`] says.
+    /// A permit over the slots `grants`, by index: none once a deadline has passed, else at once
+    /// when every one is free and no request waits at any of them, else in ticket order, as
+    /// [`Governor::acquire_until`] says.
     fn acquire_slots(
         &self,
         grants: Vec<usize>,
@@ -500,6 +501,11 @@ impl Governor {
         interrupt: &dyn Interrupt,
         abandon: &Abandon,
     ) -> Result<Permit<'_>, Error> {
+        // Past its deadline a call takes no token, even a free one, and fails with `TimedOut`
+        // at once (`spec/26 §7` rule 3, `spec/27 §10` rule 3, #3005).
+        if Instant::now() >= deadline || self.clock.now_millis() >= until {
+            return Err(Error::TimedOut);
+        }
         let mut inner = self.lock();
         let now = self.now();
         if inner.servable(None, &grants, now) {

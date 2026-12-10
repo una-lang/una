@@ -490,6 +490,14 @@ pub fn next(site: i64) -> i64 {
             return crate::host::failed(INTERRUPTED);
         }
         let covering = crate::deadline::left();
+        // Past its deadline, `next` fails with no request taken, even one already queued
+        // (`spec/26 §7` rule 3, #3005). Under virtual time a wait for the network takes no
+        // virtual time (ADR 0116 rule 19), so only a deadline that has passed cuts it.
+        if let Some(covering) = covering
+            && covering.left.is_zero()
+        {
+            return timed_out(covering.bound);
+        }
         let epoch = serving.port.epoch();
         let retry = match serving.port.next() {
             Next::Exchange(exchange) => return deliver(&serving, task, site, exchange),
@@ -505,14 +513,6 @@ pub fn next(site: i64) -> i64 {
             Next::Blocked(retry) => retry,
             Next::Empty => None,
         };
-        // Past its deadline, the wait ends with no request taken. Under virtual time a wait for
-        // the network takes no virtual time (ADR 0116 rule 19), so only a deadline that has
-        // passed cuts it.
-        if let Some(covering) = covering
-            && covering.left.is_zero()
-        {
-            return timed_out(covering.bound);
-        }
         let now = clock.now();
         let until = covering.map(|covering| covering.at_millis());
         waiting.until(until);

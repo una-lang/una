@@ -683,3 +683,43 @@ fn a_secret_timed_acquire_under_for_ever_within_never_runs() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn an_acquire_past_a_for_ever_within_deadline_takes_no_token_in_both_engines() {
+    // `spec/26 §7` rule 3 and `spec/27 §10` rule 3, #3005: once the iteration has passed its
+    // deadline, an `acquire` it starts fails at once with `RateLimited`, even at a fresh limiter
+    // with a token left; before the deadline the same call takes its token. Both engines once
+    // took the free token past the deadline and printed "took" twice. The program is the
+    // conformance case, run here under `--virtual-time` in both engines.
+    let case = root().join("tests/conformance/runtime/for_ever_within_acquire_past_deadline");
+    let name = "for_ever_within_acquire_past_deadline";
+    let dir = std::env::temp_dir().join(format!("una-limiter-pastdeadline-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    for file in ["ita.una", "ita.lock", "src/gate.una", "src/release.una"] {
+        std::fs::copy(case.join(file), dir.join(file)).unwrap();
+    }
+    let document = both_engines(&dir, name);
+    assert_eq!(
+        document["output"],
+        serde_json::json!(["before the deadline: took", "past the deadline: cut"]),
+        "{document}"
+    );
+    // The iteration that passed its deadline has its one `timeout` event (`spec/26 §7` rule 4),
+    // and the fresh limiter's one `acquire` comes after it.
+    assert_eq!(outcomes(&document, "timeout"), 1, "{document}");
+    let trace = document["trace"].as_array().unwrap();
+    let timeout = trace
+        .iter()
+        .position(|event| event["outcome"]["kind"] == "timeout")
+        .unwrap();
+    let fresh: Vec<usize> = trace
+        .iter()
+        .enumerate()
+        .filter(|(_, event)| event["instance"] == "with:limiter#3")
+        .map(|(at, _)| at)
+        .collect();
+    assert_eq!(fresh.len(), 1, "{document}");
+    assert!(fresh[0] > timeout, "{document}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

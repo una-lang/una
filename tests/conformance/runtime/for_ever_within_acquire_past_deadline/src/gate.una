@@ -1,0 +1,46 @@
+-- test: once a `for ever within` iteration has passed its deadline, an `acquire` it starts later fails at once with `RateLimited` and takes no token, even at a fresh limiter with a token left; before the deadline the same call takes its token (spec/26 §7 rule 3, spec/27 §10 rule 3, #3005)
+-- spec: spec/26 §7
+-- grant: console
+-- expect: run-output "before the deadline: took"
+-- expect: run-output "past the deadline: cut"
+-- `Limited` is `internal` (spec/27 §10 rule 4): the text is released to the console through the
+-- policy `shown` of the trusted module `release`.
+module gate
+
+import release (shown)
+import std.limit (Limit, Limited, limiter)
+import std.time (millisecond)
+
+--- Two calls at a limit of one token per 50 ms: the second waits for a refill, which the
+--- deadline of the iteration around the call cuts, so the iteration has passed its deadline
+--- when the call returns.
+wait_past() -> Unit
+  uses @slow: Limit[acquire]
+=
+  const first = attempt @slow.acquire()
+  const second = attempt @slow.acquire()
+  unit
+
+--- The first call at a fresh limiter, which has a token left.
+grab() -> internal Text
+  uses @gate: Limit[acquire]
+=
+  const got = attempt @gate.acquire()
+  when got
+    is Ok(took) -> "took"
+    is Err(failure) -> "cut"
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  for ever within 1000 * millisecond
+    const bit = grab() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+    @console.print(shown("before the deadline: {bit}"))
+    stop
+  for ever within 10 * millisecond
+    wait_past() with @slow = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+    const bit = grab() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+    @console.print(shown("past the deadline: {bit}"))
+    stop
+  unit
