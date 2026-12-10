@@ -1,0 +1,19 @@
+-- test: an opaque predicate that calls a function value from its parameter can run any function named as a value, so a `within` in one is U2015 at the `within`, though no named call leads there (spec/03 §4, #2864)
+-- spec: spec/03 §4
+-- expect: error U2015 at src/m.una:12:13
+module m
+
+import std.time (millisecond)
+
+step(n: Int) -> Int = n + 1
+
+finishes(n: Int) -> Bool
+=
+  const r = attempt step(n) within 5 * millisecond
+  r is Ok
+
+apply(decide: fn(Int) -> Bool, n: Int) -> Bool = decide(n)
+
+pub run(n: Int) -> Bool = apply(finishes, n)
+
+pub predicate opaque holds(decide: fn(Int) -> Bool, n: Int) -> Bool = decide(n)

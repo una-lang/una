@@ -1,6 +1,7 @@
 //! Checks over the whole package: which kinds hold functions (for `==`, `spec/03 §1`), the
-//! recursion restriction on kinds (U2002, `spec/03 §2` rule 5), recursion of predicates
-//! (U2015, `spec/03 §4`), and equality on type parameters instantiated with function types.
+//! recursion restriction on kinds (U2002, `spec/03 §2` rule 5), recursion of predicates and the
+//! timing constructs they reach (U2015, `spec/03 §4`), and equality on type parameters
+//! instantiated with function types.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -601,6 +602,176 @@ pub(crate) fn predicate_recursion(env: &Env<'_>, findings: &Findings, report: &m
             ),
         );
     }
+}
+
+/// U2015: a timing construct that a predicate's body reaches (`spec/03 §4`, #2864). A
+/// predicate is a function of its arguments: the solver takes an opaque one as an uninterpreted
+/// symbol, so two `checked` of one value that evaluate it differently would give it the facts
+/// `p(x)` and `not p(x)`, and an inconsistent context proves every later goal. Whether a
+/// `within` or a `start ... within` meets its deadline, which branch of a `first of` wins, when
+/// a `for ever within` ends and whether a `limiter` finds a token depend on the machine's timing,
+/// not on the arguments, and none of them needs a capability or fails unhandled, so the checks
+/// of the body alone do not see them. Each such site that a predicate's body reaches, in the
+/// body, in a lambda written there, or in code it calls, performs or installs, along the graph
+/// of ADR 0116 P1, is U2015 at the site, naming the predicate and, when named calls lead there,
+/// the path. Function values follow the rule of the `via` reach ([`timing::reach_from_roots`]):
+/// a lambda's code counts with the function it is written in, and every lambda, with every
+/// function named as a value, counts only when the reached code calls a function value that
+/// can come from outside it, a predicate's parameter included.
+///
+/// The standard modules hold no such site (`tests/std_constructs.rs`), and the modules of a
+/// dependency are checked with the package (`spec/30 §3` rule 4), so their sites are in the
+/// findings. O(F + H + C + O + E) for the graph and one search from every predicate at once, and
+/// O(S log S) for the `S` sites; a reported site searches the named calls once more, O(E), on
+/// the error path only. No work in a package without a predicate or without a site.
+///
+/// [`timing::reach_from_roots`]: super::timing::reach_from_roots
+pub(crate) fn predicate_timing(env: &Env<'_>, findings: &Findings, report: &mut Report<'_>) {
+    let roots: BTreeSet<usize> = env
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, def)| matches!(def.kind, FnKind::Predicate { .. }))
+        .map(|(id, _)| id)
+        .collect();
+    if roots.is_empty() {
+        return;
+    }
+    // Each site: its words, what decides its outcome, its span, its function and its frame.
+    let mut sites: Vec<(
+        &'static str,
+        &'static str,
+        una_syntax::Span,
+        Option<usize>,
+        super::timing::TimingFrame,
+    )> = Vec::new();
+    for site in &findings.withins {
+        let what = match site.construct {
+            super::within::Construct::Within => "whether it meets its deadline",
+            super::within::Construct::FirstOf => "which branch wins",
+        };
+        sites.push((
+            site.construct.words(),
+            what,
+            site.span,
+            site.function,
+            site.frame,
+        ));
+    }
+    for site in &findings.deadline_loops {
+        sites.push((
+            "for ever within",
+            "when its deadline ends it",
+            site.span,
+            site.function,
+            site.frame,
+        ));
+    }
+    for site in &findings.limiter_sites {
+        sites.push((
+            "limiter",
+            "whether `acquire` finds a token",
+            site.span,
+            site.function,
+            site.frame,
+        ));
+    }
+    if sites.is_empty() {
+        return;
+    }
+    sites.sort_by_key(|(_, _, span, _, _)| (span.file, span.start, span.end));
+    sites.dedup_by_key(|(_, _, span, _, _)| *span);
+    let reach = super::timing::reach_from_roots(env, findings, &roots);
+    let name = |id: usize| {
+        env.functions
+            .get(id)
+            .map_or_else(String::new, |def| format!("`{}`", def.name))
+    };
+    for (words, what, span, function, frame) in sites {
+        let seed = findings.frames.own(frame);
+        let Some((predicate, path)) = reach.via_of(&seed) else {
+            continue;
+        };
+        let Some(def) = env.functions.get(predicate) else {
+            continue;
+        };
+        if report.has(Code::U2015, span) {
+            continue;
+        }
+        let kind = match def.kind {
+            FnKind::Predicate { reflect: true } => "reflect",
+            _ => "opaque",
+        };
+        let through = match path {
+            super::timing::ViaPath::Body => String::new(),
+            super::timing::ViaPath::Calls => {
+                match function.and_then(|to| call_path(findings, predicate, to)) {
+                    Some(chain) if chain.len() > 1 => format!(
+                        " through {}",
+                        chain
+                            .iter()
+                            .map(|id| name(*id))
+                            .collect::<Vec<_>>()
+                            .join(" -> ")
+                    ),
+                    _ => " through the code it calls".to_owned(),
+                }
+            }
+            super::timing::ViaPath::Lambda => {
+                " through a function value: the predicate, or code it calls, calls a function value that can come from outside it, so every lambda's code, and every function named as a value, counts as code it reaches, this site's included".to_owned()
+            }
+        };
+        let mut diagnostic = report.make(
+            Code::U2015,
+            span,
+            format!(
+                "this `{words}` is reached from the {kind} predicate {}{through}: {what} depends on the machine's timing, not on the predicate's arguments, so two evaluations of one value could disagree and give the verifier contradictory facts; the body of a predicate must be pure (`spec/03 §4`)",
+                name(predicate)
+            ),
+        );
+        if let FnAst::Predicate(decl) = def.ast {
+            diagnostic.related.push(report.related(
+                decl.name.span,
+                format!("the predicate {} reaches this `{words}`", name(predicate)),
+            ));
+        }
+        diagnostic.repairs.push(Report::advice(format!(
+            "compute the predicate from its arguments alone: move the `{words}` out of the predicate and the code it calls, and pass its outcome in as an argument if the test needs it"
+        )));
+        report.push(diagnostic);
+    }
+}
+
+/// The named calls from `from` to `to`, both included, by the shortest chain of
+/// `findings.edges`: one breadth-first search, O(E log F). `None` when no chain of named calls
+/// leads there (the site is reached through a handler or an operation).
+fn call_path(findings: &Findings, from: usize, to: usize) -> Option<Vec<usize>> {
+    let mut calls: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
+    for (caller, callee, _) in &findings.edges {
+        calls.entry(*caller).or_default().insert(*callee);
+    }
+    let mut parent: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut queue = std::collections::VecDeque::from([from]);
+    let mut seen = BTreeSet::from([from]);
+    while let Some(node) = queue.pop_front() {
+        if node == to {
+            let mut path = vec![to];
+            let mut at = to;
+            while let Some(&up) = parent.get(&at) {
+                path.push(up);
+                at = up;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        for &callee in calls.get(&node).into_iter().flatten() {
+            if seen.insert(callee) {
+                parent.insert(callee, node);
+                queue.push_back(callee);
+            }
+        }
+    }
+    None
 }
 
 /// U2001: a generic function that compares values of a type parameter with `==` or `!=`,
