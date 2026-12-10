@@ -20,13 +20,17 @@ pub mod variants;
 use crate::float;
 
 /// The bytes of the lanes of a sum (rule 45): a sum of elements of `s` bytes uses
-/// `LANE_BYTES / s` lanes.
+/// `LANE_BYTES / s` lanes: 32 for `F64`, and 64 for `F32`, 16 for `Complex[F64]` and 32 for
+/// `Complex[F32]` when those dense element types land. A constant of the language, settled by
+/// ADR 0120's amendment of 2026-12-10 by analysis, not measured: changing it changes results.
 pub const LANE_BYTES: usize = 256;
 
 /// The lanes of a sum of `F64` elements (rule 45): 32.
 pub const LANES_F64: usize = LANE_BYTES / 8;
 
-/// The terms of a block of an inner product, KB (rule 46): 64.
+/// The terms of a block of an inner product, KB (rule 46): 64, for every element type, and
+/// the panel width of rules 48 to 50. A constant of the language, settled by ADR 0120's
+/// amendment of 2026-12-10 by analysis, not measured: changing it changes results.
 pub const KB: usize = 64;
 
 /// The lane-blocked sum of `items` (rule 45): `LANES_F64` lanes from `+0`, element k added to

@@ -537,8 +537,8 @@ fn every_ledger_entry_has_a_package_that_uses_it() {
 }
 
 #[test]
-fn the_human_line_names_sites_and_unsettled_points() {
-    // ADR 0121 rule 8: `sum (ADR 0120, 1 site; unsettled: ...)`, with `sites` for more.
+fn the_human_line_names_sites() {
+    // ADR 0121 rule 8: `sum (ADR 0120, 1 site)`, with `sites` for more.
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("preview-constructs-line");
     let dir = package(
         &root,
@@ -559,12 +559,10 @@ fn the_human_line_names_sites_and_unsettled_points() {
         .unwrap()
         .clone();
     assert_eq!(sum["sites"], 3, "{json}");
-    assert!(
-        line.contains(
-            "sum (ADR 0120, 3 sites; unsettled: the accumulation order of 0120's kernels (L, KB))"
-        ),
-        "{line}"
-    );
+    // ADR 0120's amendment of 2026-12-10 settled the accumulation order, so `sum` lists no
+    // unsettled point; the form with one is checked on the formatter itself, in `report.rs`.
+    assert_eq!(sum["unsettled"], serde_json::json!([]), "{json}");
+    assert!(line.contains("sum (ADR 0120, 3 sites)"), "{line}");
     assert!(line.contains("ita.una (ADR 0122, 1 site)"), "{line}");
 }
 
