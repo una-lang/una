@@ -159,13 +159,13 @@ impl<'a> Checker<'_, 'a, '_> {
             _ => Vec::new(),
         };
         let what = if call { "field or function" } else { "field" };
-        let mut diagnostic = self.report.make(
-            Code::U1001,
-            name.span,
-            format!(
+        let message = match self.variant_field(ty.unlabeled(), member) {
+            Some(text) if !call => text,
+            _ => format!(
                 "`{shown}` has no {what} `{member}`, and no function `{member}` in scope applies"
             ),
-        );
+        };
+        let mut diagnostic = self.report.make(Code::U1001, name.span, message);
         if let Some(close) = closest(member, fields) {
             diagnostic.repairs.push(
                 self.report
@@ -184,6 +184,36 @@ impl<'a> Checker<'_, 'a, '_> {
             ));
         }
         self.report.push(diagnostic);
+    }
+
+    /// The U1001 message for `e.f` when `e`'s type is a sum kind and `f` is a field of one or
+    /// more of its variants: a variant's field is read through a pattern (`spec/02 §6`), so
+    /// the message names the variants and the `when` form (Owner decision 84, item 3, #3053). The
+    /// verdict is unchanged; only the text differs.
+    fn variant_field(&self, ty: &Ty, member: &str) -> Option<String> {
+        let Ty::Kind(id, _) = ty else {
+            return None;
+        };
+        let kind = self.env.kinds.get(*id)?;
+        if !kind.is_sum() {
+            return None;
+        }
+        let variants: Vec<String> = kind
+            .variants
+            .iter()
+            .filter(|v| v.fields.iter().any(|f| f.name == member))
+            .map(|v| format!("`{}`", v.name))
+            .collect();
+        let (last, rest) = variants.split_last()?;
+        let (noun, names) = if rest.is_empty() {
+            ("variant", last.clone())
+        } else {
+            ("variants", format!("{} and {last}", rest.join(", ")))
+        };
+        Some(format!(
+            "`{member}` is a field of the {noun} {names} of `{}`; read it with `when`",
+            kind.name
+        ))
     }
 
     /// Whether every argument of a call that may hold a function, by its parameter's type or
