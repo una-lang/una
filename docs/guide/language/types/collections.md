@@ -773,7 +773,7 @@ pub blend(base: Int, with: Int) -> Int = base + with
 
 **Keyed hashing.** A run that can make a hash table reads a 128-bit key from the operating system's random source before `main`. If the host gives no random bytes, the run stops with U6009 before any effect. No hash or key is ever observable, and the listing order of a hash table depends only on the order of its updates.
 
-**Sums of floats have a fixed order.** `sum`, `dot` and the products add their terms in a fixed blocked order, so every engine, on every target, gives the same bits, which may differ in the last digits from a left-to-right loop; write `fold` for that order. The lane width and block size of that order are unsettled points of edition `0.5`: they may change while the edition is a preview.
+**Sums of floats have a fixed order.** `sum`, `dot` and the products add their terms in a fixed blocked order, so every engine, on every target, gives the same bits, which may differ in the last digits from a left-to-right loop; write `fold` for that order. The lane width and block size of that order are constants of the language (ADR 0120, amendment of 2026-12-10).
 
 ## Diagnostics
 
@@ -813,7 +813,7 @@ pub energy(signal: List[Int]) -> Int = signal.dot(with: signal)
 
 Before edition `0.5`, `Array` is only the variant `Json.Array`, and `Matrix` and `Tensor` are ordinary names. A package raised from `0.4` to `0.5` keeps its results, except for a function named like a built-in method of a collection, or a function `update` whose first parameter is a `Map`: both become U1002.
 
-The accumulation order of the sums and products is an unsettled point of edition `0.5`: the entries `sum`, `dot` and `matrix kernels` of the ledger carry it. `una report` lists the constructs of the ledger that a package uses, with their unsettled points.
+The accumulation order of the sums and products is settled: 32 lanes for a sum of `F64` and blocks of 64 terms for every inner product (ADR 0120, amendment of 2026-12-10). The entries `sum`, `dot` and `matrix kernels` of the ledger have no unsettled point. `una report` lists the constructs of the ledger that a package uses.
 
 ## Normative source
 
