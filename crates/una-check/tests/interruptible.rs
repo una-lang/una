@@ -378,3 +378,40 @@ fn a_within_whose_callee_performs_acquire_reports_it() {
         "{accepted:?}"
     );
 }
+
+/// Review 2 of #2866, H2: a callee of a `within` that performs `acquire` in a lambda, or
+/// directly, on a `limiter` it installs itself has no `uses` for `Limit`, so only the operations
+/// recorded with their home function (`GraphEdge::home` in `types/timing.rs`) carry it into
+/// the summaries and the search. Before the fix the callee reached the `limiter` handler and
+/// `map`, never `Limit.acquire`, and IF8 was skipped. `map` runs the lambda twice under one
+/// bucket of one token, so the second `acquire` waits for a refill, which the deadline cuts.
+/// The `internal` twin is accepted: the bound is the `internal` that `Limited` declares.
+#[test]
+fn a_within_whose_callee_performs_acquire_in_a_lambda_under_its_own_limiter_reports_it() {
+    let program = |label: &str, waits: &str| {
+        format!(
+            "module m\n\nimport std.limit (Limit, limiter)\nimport std.time (millisecond)\n\ncrunch(key: {label} Int) -> {label} Int\n=\n  let edit acc: {label} Int = 0\n  for i in 0..<key\n    acc = acc + 1\n  acc\n\npaced(key: {label} Int) -> {label} Int\n=\n  let spent = crunch(key)\n  let tries = {waits} with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)\n  spent\n\npub main() -> Unit\n=\n  let key: {label} Int = 1000\n  let got = paced(key) within 100 * millisecond\n    if error use 0\n  unit\n"
+        )
+    };
+    for waits in [
+        "[1, 2].map(each: fn(n) -> attempt @gate.acquire())",
+        "attempt @gate.acquire()",
+    ] {
+        let refused = check("0.4", &program("secret", waits));
+        let errors = deadline_errors(&refused, "`within`");
+        assert_eq!(errors.len(), 1, "{waits}: {refused:?}");
+        assert!(
+            errors[0].contains("`Limit.acquire` fail with `RateLimited`"),
+            "{waits}: {errors:?}"
+        );
+        assert!(
+            errors[0].contains("the `internal` that the failure"),
+            "{waits}: {errors:?}"
+        );
+        let accepted = check("0.4", &program("internal", waits));
+        assert!(
+            deadline_errors(&accepted, "`within`").is_empty(),
+            "{waits}: {accepted:?}"
+        );
+    }
+}

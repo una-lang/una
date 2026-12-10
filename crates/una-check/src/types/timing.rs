@@ -3003,6 +3003,29 @@ fn callees_of(findings: &Findings) -> BTreeMap<usize, Vec<usize>> {
     callees
 }
 
+/// The operations each function performs in its own code, a lambda written there included, by
+/// the edges of ADR 0116 P1 that [`Checker::graph_op`] records with their home function
+/// ([`GraphEdge::home`]): every operation call, whatever `uses` names. An operation on a
+/// capability that the function binds itself with `with` or `given` appears in no `uses`, so
+/// without these the summaries and the search would not reach it from the function: as
+/// `[1, 2].map(each: fn(n) -> attempt @gate.acquire()) with @gate = limiter(...)` in a function
+/// with no `uses` for `Limit` (review 2 of #2866, H2). A handler's operations, its lambdas'
+/// included, are already in its seed ([`Findings::handler_seeds`]). O(G log G) for the `G`
+/// edges, sorted and without duplicates.
+fn performed_of(findings: &Findings) -> BTreeMap<usize, Vec<(CapId, String)>> {
+    let mut performed: BTreeMap<usize, Vec<(CapId, String)>> = BTreeMap::new();
+    for edge in &findings.graph_edges {
+        if let (Some(Caller::Function(f)), Target::Op(cap, op)) = (edge.home, &edge.to) {
+            performed.entry(f).or_default().push((*cap, op.clone()));
+        }
+    }
+    for ops in performed.values_mut() {
+        ops.sort_unstable();
+        ops.dedup();
+    }
+    performed
+}
+
 /// Whether a value of `ty` may hold a function value: a function type, or one inside a list, a
 /// map, a collection, an `Option`, a `Result` or a kind's fields, at any depth (#1436). A type
 /// parameter, a unification variable and a kind the table does not know count as holding one,
@@ -3051,6 +3074,9 @@ fn handler_param_label(env: &Env<'_>, ty: &Ty) -> Label {
 struct Gather<'f> {
     /// The callees of each function, from the package's call edges.
     callees: &'f BTreeMap<usize, Vec<usize>>,
+    /// The operations each function performs in its own code, its lambdas' included
+    /// ([`performed_of`]).
+    performed: &'f BTreeMap<usize, Vec<(CapId, String)>>,
     /// The functions reached so far.
     reached: BTreeSet<usize>,
     /// The prelude functions applied, in the site or in what it reaches, to an argument whose
@@ -3092,10 +3118,12 @@ impl Gather<'_> {
     /// Reaches the functions `roots` and what they call, and takes each function newly reached,
     /// in ascending order: a call of a function value in it, an application of it to an
     /// argument whose code is not known, the handlers it installs and the operations its `uses`
-    /// names. Each function is taken once, and its installs and opaque applications are looked
-    /// up by a range of the sets ordered by caller, so all the calls over one site take
-    /// O((F + E + I + A) log n) in all, for `F` functions reached, `E` their call edges, `I`
-    /// their installs and `A` their opaque applications (review R1 of #1440).
+    /// names, with those it performs in its own code, its lambdas' included ([`performed_of`]).
+    /// Each function is taken once, and its installs and opaque applications are looked up by a
+    /// range of the sets ordered by caller, so all the calls over one site take
+    /// O((F + E + I + A + P) log n) in all, for `F` functions reached, `E` their call edges, `I`
+    /// their installs, `A` their opaque applications and `P` the operations they perform (review
+    /// R1 of #1440).
     fn visit(
         &mut self,
         env: &Env<'_>,
@@ -3153,7 +3181,8 @@ impl Gather<'_> {
             // the call, it runs nothing the seed and the reached functions do not already
             // count: the lambdas' captures are the site's free variables (IF5 item 2) or locals
             // of a reached function, and what their bodies call and perform is recorded where
-            // they are written.
+            // they are written: their calls as the function's call edges, their operations in
+            // `performed` below.
             if applies_function(env, def) && self.opaque.contains(&f) && self.flagged.insert(f) {
                 self.sources.push((
                     top.clone(),
@@ -3165,6 +3194,11 @@ impl Gather<'_> {
                     self.needs
                         .extend(need.usage.ops.iter().map(|op| (cap, op.clone())));
                 }
+            }
+            // The operations it performs where no `uses` names them: in a lambda written in it,
+            // or on a capability it binds itself with `with` (review 2 of #2866, H2).
+            if let Some(performed) = self.performed.get(&f) {
+                self.needs.extend(performed.iter().cloned());
             }
         }
         self.flag_opaque(env);
@@ -3213,9 +3247,11 @@ pub(crate) fn timing_precise(
 ///
 /// **The graph.** Its nodes are the functions, the handlers and the operations named anywhere.
 /// A function goes to what its body calls or names, its lambdas' included (the package's call
-/// edges, and a policy to its `via`), to the handlers it installs and to the operations of its
-/// `uses`; a handler goes to the operations of its `uses` and to what its operation bodies call,
-/// perform and install; an operation goes to every handler of its capability. A node's own
+/// edges, and a policy to its `via`), to the handlers it installs, to the operations of its
+/// `uses` and to those it performs in its own code, its lambdas' included, which a capability it
+/// binds itself keeps out of every `uses` ([`performed_of`], review 2 of #2866); a handler goes
+/// to the operations of its `uses` and to what its operation bodies call, perform and install;
+/// an operation goes to every handler of its capability. A node's own
 /// label is what [`timing_with`] takes when it reaches the node:
 /// - a function: `⊤` when it calls a function value, `⊤` when it applies a prelude function such
 ///   as `map` to an argument whose code is not known (#1023), and the values its body computes
@@ -3238,8 +3274,9 @@ pub(crate) fn timing_precise(
 /// added; `L_res` (ADR 0116 P9) does not read it, and keeps the reach of `Http` alone from
 /// [`graph`].
 ///
-/// **Cost.** O(V + E) to build, for the `V` nodes and `E` edges above, then O(V + E) joins and
-/// O((V + E) · h) for the `h` listed operations the package names: at most the operations of
+/// **Cost.** O(V + E + G log G) to build, for the `V` nodes and `E` edges above and the `G`
+/// recorded edges of ADR 0116 P1 that give the operations a function performs, then O(V + E)
+/// joins and O((V + E) · h) for the `h` listed operations the package names: at most the operations of
 /// `Http` and two more, a constant of the prelude and `std.limit`, so the closure stays linear
 /// in the size of the program. One pass over the strongly connected components each. A site
 /// then costs O(size of its seed) lookups, instead of a search of the graph.
@@ -3420,8 +3457,8 @@ impl Summaries {
     }
 }
 
-/// [`Summaries`] of the package: O(V + E) to build, and two passes over the strongly connected
-/// components of its graph.
+/// [`Summaries`] of the package: O(V + E + G log G) to build, and two passes over the strongly
+/// connected components of its graph.
 pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
     fn add(succ: &mut [Vec<usize>], from: usize, to: usize) {
         if let Some(edges) = succ.get_mut(from) {
@@ -3477,6 +3514,16 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
         }
         for (cap, op) in &seed.ops {
             uses.push((functions + h, name(*cap, op, &mut ops)));
+        }
+    }
+    // The operations a function performs where no `uses` names them, in a lambda written in it
+    // or on a capability it binds itself, as the search takes them (review 2 of #2866, H2).
+    for (f, performed) in performed_of(findings) {
+        if f >= functions {
+            continue;
+        }
+        for (cap, op) in &performed {
+            uses.push((f, name(*cap, op, &mut ops)));
         }
     }
     let nodes = functions + handlers + op_of.len();
@@ -3617,10 +3664,11 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
 ///
 /// **Complexity** (review R1 of #1440): each function, handler and operation is taken once per
 /// site, and each lookup is in an ordered map or set, so a site costs
-/// O((F + E + H + O + S) log n), for `F` functions, `E` call edges, `H` handlers, `O`
-/// operations and `S` the size of the seeds of the handlers it reaches; the call edges are
-/// indexed once per site. `tests/handler_timing_scaling.rs` keeps it linear in a chain of
-/// handlers.
+/// O((F + E + H + O + S + G) log n), for `F` functions, `E` call edges, `H` handlers, `O`
+/// operations, `S` the size of the seeds of the handlers it reaches and `G` the recorded edges
+/// of ADR 0116 P1, which give the operations each function performs ([`performed_of`]); the
+/// call edges and the operations performed are indexed once per site.
+/// `tests/handler_timing_scaling.rs` keeps it linear in a chain of handlers.
 pub(crate) fn timing_with(
     env: &Env<'_>,
     findings: &Findings,
@@ -3631,6 +3679,7 @@ pub(crate) fn timing_with(
     let kinds = env.kind_labels.as_ref();
     let top = Label::top(&env.categories);
     let callees = callees_of(findings);
+    let performed = performed_of(findings);
     // The handlers of each capability, so that an operation finds its handlers without a scan
     // of every handler of the package.
     let mut of_capability: BTreeMap<CapId, Vec<usize>> = BTreeMap::new();
@@ -3642,6 +3691,7 @@ pub(crate) fn timing_with(
     }
     let mut gather = Gather {
         callees: &callees,
+        performed: &performed,
         reached: BTreeSet::new(),
         opaque: seed.opaque_applies.clone(),
         flagged: BTreeSet::new(),

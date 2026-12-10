@@ -1,0 +1,29 @@
+-- test: a callee of a `within` performs `acquire` in a lambda that `map` runs twice, under a `limiter` it installs itself, so no `uses` names `Limit`; the second `acquire` waits for a refill, which the deadline cuts, so `Limited`, `internal`, is too low for the `secret` work before it: U4001 at the `within` (spec/26 §7 rule 5, spec/27 §5 rule 8, ADR 0116 amendment of 2026-12-09, item 4, review 2 of #2866)
+-- spec: spec/26 §7, spec/27 §5, spec/27 §10
+-- expect: error U4001 at src/gate.una:27:15
+module gate
+
+import std.limit (Limit, limiter)
+import std.time (millisecond)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Work that a `secret` key makes long, then two waits at one limit installed after it: the
+--- second waits for a refill, which the caller's deadline can cut.
+paced(key: secret Int) -> secret Int
+=
+  const spent = crunch(key)
+  const tries = [1, 2].map(each: fn(n) -> attempt @gate.acquire()) with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+  spent
+
+pub main() -> Unit
+=
+  const key: secret Int = 1000
+  const got = paced(key) within 100 * millisecond
+    if error use 0
+  unit
