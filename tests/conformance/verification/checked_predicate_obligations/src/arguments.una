@@ -1,4 +1,4 @@
--- test: the predicate of `checked` runs, so an argument it passes to a refined parameter of a predicate, which the predicate's body assumes, is a `refinement` obligation, directly or through another opaque predicate, refused without a guard and proven with one, through `and` or the checked value's type; the predicate computes exactly, so a fixed-width product past its type carries no `overflow` obligation (spec/12 §3, spec/06 §6, spec/03 §4, spec/18 §2 rule 4, #2837)
+-- test: the predicate of `checked` runs, so an argument it passes to a refined parameter of a predicate, which the predicate's body assumes, is a `refinement` obligation, directly or through another opaque predicate, refused without a guard and proven with one, through `and` or the checked value's type; the predicate computes exactly, so a fixed-width product past its type carries no `overflow` obligation (spec/12 §3, spec/06 §6, spec/03 §4, spec/18 §2 rule 4, #2863)
 -- spec: spec/12 §3
 -- expect: error U5001 at src/arguments.una:21:24
 -- expect: error U5001 at src/arguments.una:36:24

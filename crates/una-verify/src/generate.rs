@@ -3465,7 +3465,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                 // The predicate runs (`spec/03 §4`, `spec/06 §6`): it is walked as code, with
                 // `it` the checked value, so each argument it passes to a predicate's refined
                 // parameter is a `refinement` obligation (`spec/12 §3`), whose fact the
-                // predicate's body assumes (#2837). It computes exactly (`spec/18 §2` rule 4),
+                // predicate's body assumes (#2863). It computes exactly (`spec/18 §2` rule 4),
                 // so no `overflow` obligation. Its value gives no fact here: `formula` gives it
                 // below.
                 let mut predicate_ctx = ctx.clone();
