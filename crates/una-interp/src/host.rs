@@ -545,9 +545,9 @@ fn unresolved(world: &mut dyn World, lexical: &Path) -> Confined {
     }
 }
 
-/// The keys of a key file: a TOML table of key names to base64 keys. The
-/// error names what is wrong, in one sentence.
-pub fn parse_keys(text: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
+/// The keys of a key file: a TOML table of key names to base64 keys, each made a [`Key`]
+/// once, here. The error names what is wrong, in one sentence.
+pub fn parse_keys(text: &str) -> Result<BTreeMap<String, Key>, String> {
     let table: BTreeMap<String, toml::Value> = toml::from_str(text)
         .map_err(|error| format!("it is not valid TOML: {}", error.message()))?;
     let mut keys = BTreeMap::new();
@@ -557,7 +557,7 @@ pub fn parse_keys(text: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
         };
         match base64(&encoded) {
             Some(key) if !key.is_empty() => {
-                keys.insert(name, key);
+                keys.insert(name, Key::new(key));
             }
             _ => return Err(format!("the key `{name}` is not a nonempty base64 string")),
         }
@@ -565,9 +565,78 @@ pub fn parse_keys(text: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
     Ok(keys)
 }
 
+/// A key of a `keys:` grant, as the run's table holds it: its bytes, and for a key longer than
+/// the block of SHA-256 the HMAC key that RFC 2104 §2 makes of it, its SHA-256, computed once
+/// when the key is made (#3022). `Keys.hmac` in both engines goes through [`Key::hmac`], so a
+/// call costs O(b) for the b bytes of its data whatever the key's length, the bound of
+/// `spec/14 §5` (ADR 0132), and not O(k + b) with the k bytes of the key hashed again on every
+/// call.
+///
+/// The digest is key material, as the key is: whoever holds it computes every MAC of the key.
+/// It is held in the key's own value and nowhere else, so the table holds what it held before
+/// and 32 bytes more for a long key; the `Http` operations read [`Key::bytes`], the key as the
+/// key file gives it. Both are overwritten with zeros when the key is dropped, without a
+/// volatile write (the technique and its limits of [`hmac_sha256`]); a copy the allocator or
+/// the compiler made before is not reached. Its `Debug` shows the length only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Key {
+    /// The key, as the key file gives it.
+    bytes: Vec<u8>,
+    /// The SHA-256 of a key longer than the block, the HMAC key RFC 2104 §2 uses in its place;
+    /// `None` for a key of at most one block, which the HMAC uses as it is.
+    hashed: Option<[u8; 32]>,
+}
+
+impl Key {
+    /// The key of `bytes`, prepared for the HMAC: a key longer than the block is hashed here,
+    /// once, in a scratch that is overwritten before this returns. Time O(length of the key).
+    pub fn new(bytes: Vec<u8>) -> Self {
+        let hashed = hmac::long_key(&bytes);
+        Self { bytes, hashed }
+    }
+
+    /// The key, as the key file gives it (the bearer key of an `Http` request).
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// HMAC-SHA-256 of `data` under this key, bit for bit [`hmac_sha256`] of the key's bytes
+    /// and `data`: RFC 2104 §2 defines the HMAC under a key longer than the block as the HMAC
+    /// under its hash. Time O(length of the data), whatever the key's length; space O(1)
+    /// beyond the result. Which of the two buffers it reads depends on the key's length alone,
+    /// the branch [`hmac_sha256`] takes on every call; nothing here depends on the key's
+    /// bytes.
+    pub fn hmac(&self, data: &[u8]) -> Vec<u8> {
+        let key = match &self.hashed {
+            Some(hashed) => hashed.as_slice(),
+            None => self.bytes.as_slice(),
+        };
+        hmac::mac(key, data).to_vec()
+    }
+}
+
+impl std::fmt::Debug for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Key({} bytes)", self.bytes.len())
+    }
+}
+
+impl Drop for Key {
+    /// Overwrites the key and its digest with zeros, then passes them through an optimization
+    /// barrier: the wipe of [`hmac_sha256`], with the same limits.
+    fn drop(&mut self) {
+        self.bytes.fill(0);
+        if let Some(hashed) = &mut self.hashed {
+            hashed.fill(0);
+        }
+        let _ = std::hint::black_box(self);
+    }
+}
+
 /// HMAC-SHA-256 (RFC 2104, FIPS 198-1) of `data` under `key`, the routine of `Keys.hmac` in
-/// both engines and of the reduced bodies of a serve trace. Time O(length of the key + length
-/// of the data); space O(1) beyond the result, and no allocation but the result.
+/// both engines (through [`Key::hmac`], which hands it a long key's digest) and of the reduced
+/// bodies of a serve trace. Time O(length of the key + length of the data); space O(1) beyond
+/// the result, and no allocation but the result.
 ///
 /// It reads the key where its caller holds it and copies it nowhere but into its own scratch,
 /// fixed arrays on its stack, which it overwrites with zeros before it returns (#2120). The
@@ -697,8 +766,17 @@ mod hmac {
             const { std::cell::RefCell::new(Vec::new()) };
     }
 
+    #[cfg(test)]
+    thread_local! {
+        /// The steps of the compression function this thread took, in tests: the measure of a
+        /// call's cost that the scaling tests count (#3022).
+        static COMPRESSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     /// One step of the SHA-256 compression function over `block`, read where it is.
     fn sha256_block(state: &mut [u32; 8], block: &[u8; BLOCK]) {
+        #[cfg(test)]
+        COMPRESSIONS.with(|count| count.set(count.get() + 1));
         sha2::compress256(state, std::slice::from_ref(block.into()));
     }
 
@@ -787,6 +865,25 @@ mod hmac {
         BEFORE_WIPE.with(|seen| *seen.borrow_mut() = scratch.bytes());
         scratch.wipe();
         mac
+    }
+
+    /// The SHA-256 of a `key` longer than the block, the HMAC key RFC 2104 §2 puts in its
+    /// place, computed in a scratch of its own that is overwritten before this returns; `None`
+    /// for a key of at most one block. The branch is on the key's length alone. Time O(length
+    /// of the key), no allocation.
+    pub(super) fn long_key(key: &[u8]) -> Option<[u8; OUTPUT]> {
+        if key.len() <= BLOCK {
+            return None;
+        }
+        let mut hashed = [0u8; OUTPUT];
+        let mut scratch = Scratch::new();
+        {
+            let Scratch { state, tail, .. } = &mut scratch;
+            *state = INITIAL;
+            sha256_finish(state, tail, &mut hashed, 0, key);
+        }
+        scratch.wipe();
+        Some(hashed)
     }
 
     /// The HMAC-SHA-256 of `data` under `key`, in a scratch of its own, on its stack, which is
@@ -1041,6 +1138,91 @@ mod hmac {
             }
         }
 
+        /// `Keys.hmac` goes through [`super::super::Key::hmac`]: the seven cases of RFC 4231,
+        /// two of them (6 and 7) with a key of 131 bytes, longer than the block, which the key
+        /// holds hashed once (#3022), and every key length around the block against the
+        /// reference, bit for bit.
+        #[test]
+        fn a_prepared_key_gives_the_mac_of_rfc_4231_and_of_the_routine() {
+            use super::super::Key;
+            for (number, (key, data, expected)) in rfc_4231().iter().enumerate() {
+                let prepared = Key::new(key.clone());
+                assert_eq!(prepared.bytes(), key.as_slice());
+                let mac = hex(&prepared.hmac(data));
+                assert_eq!(
+                    &mac[..expected.len()],
+                    *expected,
+                    "test case {}",
+                    number + 1
+                );
+            }
+            for key_length in (1..=70).chain([127, 128, 129, 131, 200, 1000, 1 << 16]) {
+                let key = pattern(key_length, 8);
+                let prepared = Key::new(key.clone());
+                assert_eq!(prepared.hashed.is_some(), key_length > BLOCK);
+                for data_length in [0, 1, 55, 56, 64, 119, 120, 1000] {
+                    let data = pattern(data_length, 9);
+                    assert_eq!(
+                        prepared.hmac(&data),
+                        hmac_sha256(&key, &data),
+                        "a key of {key_length} bytes, data of {data_length}"
+                    );
+                }
+            }
+            // A clone is equal and gives the same MACs; `Debug` shows the length, not the key.
+            let prepared = Key::new(vec![0xaa; 131]);
+            assert_eq!(prepared.clone(), prepared);
+            assert_eq!(format!("{prepared:?}"), "Key(131 bytes)");
+        }
+
+        /// The cost bound of `Keys.hmac` in `spec/14 §5` (ADR 0132), O(b) for the b bytes of the
+        /// data whatever the key's length (#3022), counted in steps of the compression function,
+        /// so that no clock is read: a call takes 3 + ceil((b + 9) / 64) steps for a key of 1
+        /// byte, 64, 65 or 1 MiB alike, and only making the key reads a long key, once, in
+        /// ceil((k + 9) / 64) steps. Before #3022 a call under a key of 1 MiB took 16 385 more.
+        #[test]
+        fn a_call_costs_the_data_alone_whatever_the_keys_length() {
+            use super::super::Key;
+            let steps = |run: &dyn Fn()| {
+                COMPRESSIONS.with(|count| count.set(0));
+                run();
+                COMPRESSIONS.with(std::cell::Cell::get)
+            };
+            for key_length in [1, 64, 65, 131, 1 << 10, 1 << 20] {
+                let key = pattern(key_length, 10);
+                let made = std::cell::RefCell::new(None);
+                let making = steps(&|| *made.borrow_mut() = Some(Key::new(key.clone())));
+                let expected = if key_length > BLOCK {
+                    (key_length + 9).div_ceil(BLOCK)
+                } else {
+                    0
+                };
+                assert_eq!(making, expected, "making a key of {key_length} bytes");
+                let made = made.borrow();
+                let Some(prepared) = made.as_ref() else {
+                    panic!("no key made")
+                };
+                for data_length in [0, 1, 55, 56, 1000, 1 << 16] {
+                    let data = pattern(data_length, 11);
+                    let call = steps(&|| {
+                        let _ = prepared.hmac(&data);
+                    });
+                    assert_eq!(
+                        call,
+                        3 + (data_length + 9).div_ceil(BLOCK),
+                        "a call under a key of {key_length} bytes, data of {data_length}"
+                    );
+                }
+            }
+            // The routine itself, handed a long key's bytes, still hashes them: the saving is
+            // the key's, made once.
+            let key = pattern(1 << 20, 12);
+            let routine = steps(&|| {
+                let _ = hmac_sha256(&key, b"x");
+            });
+            assert_eq!(routine, (key.len() + 9).div_ceil(BLOCK) + 4);
+        }
+
         /// While a key longer than the block is hashed, its last bytes are in the tail and its
         /// digest in the digest buffer: both are in the scratch the routine wipes, not
         /// elsewhere.
@@ -1235,7 +1417,10 @@ mod tests {
     #[test]
     fn key_files_are_tables_of_base64_keys() {
         let keys = parse_keys("phone_pepper = \"aGVsbG8=\"\n").unwrap();
-        assert_eq!(keys.get("phone_pepper"), Some(&b"hello".to_vec()));
+        assert_eq!(
+            keys.get("phone_pepper").map(Key::bytes),
+            Some(&b"hello"[..])
+        );
         assert!(parse_keys("phone_pepper = 3\n").is_err());
         assert!(parse_keys("phone_pepper = \"*\"\n").is_err());
         assert!(parse_keys("= broken").is_err());

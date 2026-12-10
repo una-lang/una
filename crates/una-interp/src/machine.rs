@@ -1028,7 +1028,7 @@ const CANCEL: u64 = u64::MAX;
 pub(crate) struct Machine<'p, 'w> {
     index: &'w Index<'p>,
     grants: &'w [Grant],
-    keys: &'w BTreeMap<String, Vec<u8>>,
+    keys: &'w BTreeMap<String, host::Key>,
     /// The limits and deadline of each HTTP request.
     http: una_http::client::Settings,
     /// The state of the run that its tasks share.
@@ -1122,7 +1122,7 @@ impl<'p, 'w> Machine<'p, 'w> {
         index: &'w Index<'p>,
         world: &'w mut dyn World,
         grants: &'w [Grant],
-        keys: &'w BTreeMap<String, Vec<u8>>,
+        keys: &'w BTreeMap<String, host::Key>,
         limits: Limits<'w>,
         clock: Clock,
     ) -> Machine<'p, 'w> {
@@ -4081,7 +4081,8 @@ impl<'p, 'w> Machine<'p, 'w> {
                 self.keys
                     .get(&name)
                     .ok_or_else(|| fail(Error::Denied))?
-                    .clone(),
+                    .bytes()
+                    .to_vec(),
             ),
             None => None,
         };
@@ -4330,10 +4331,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             // ADR 0123 rules 1 to 4, `spec/31 §1`.
             ("HttpServer", _) => self.server(op, args, span),
             ("Keys", "hmac") => match self.keys.get(&text(0)) {
-                Some(key) => Ok(Value::Hashed(Rc::from(host::hmac_sha256(
-                    key,
-                    text(1).as_bytes(),
-                )))),
+                Some(key) => Ok(Value::Hashed(Rc::from(key.hmac(text(1).as_bytes())))),
                 None => Err(Stop::Fail(Value::data(
                     prelude_ctor("KeyError", "UnknownKey", 0),
                     Vec::new(),

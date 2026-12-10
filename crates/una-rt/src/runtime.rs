@@ -1135,7 +1135,7 @@ pub(crate) struct State {
     failure: Option<Arc<Failure>>,
     /// The grants of the run, and the keys of its `keys:` grants, which every task reads.
     pub(crate) grants: Arc<Vec<Grant>>,
-    pub(crate) keys: Arc<BTreeMap<String, Vec<u8>>>,
+    pub(crate) keys: Arc<BTreeMap<String, una_interp::Key>>,
     /// The limits and deadline of each HTTP request (`spec/24 §4`).
     pub(crate) http: una_http::client::Settings,
     /// The run's `Http` grants and the state of their limits, which every task shares (ADR
@@ -1224,7 +1224,7 @@ pub(crate) struct TaskTemplate {
     sites: Arc<Vec<Location>>,
     failure: Option<Arc<Failure>>,
     grants: Arc<Vec<Grant>>,
-    keys: Arc<BTreeMap<String, Vec<u8>>>,
+    keys: Arc<BTreeMap<String, una_interp::Key>>,
     http: una_http::client::Settings,
     http_limits: Arc<una_http::limit::Governor>,
     types: Arc<Types>,
@@ -2956,7 +2956,7 @@ pub(crate) fn end_run_from_task(code: Code, location: Location, message: String)
 
 /// The keys of a run's `keys:` grants, by name; the first grant with a name wins, as in
 /// `una run`.
-type Keys = BTreeMap<String, Vec<u8>>;
+type Keys = BTreeMap<String, una_interp::Key>;
 
 /// The grants of the run: the embedded `[run] grants`, then the `--grant` flags, every
 /// relative path resolved against the current directory (`spec/16 §3`). A spec that is not a

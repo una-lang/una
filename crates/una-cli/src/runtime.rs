@@ -1449,7 +1449,7 @@ fn serve_inputs(grants: &[Grant]) -> Vec<una_http::serve::ServeInput<'_>> {
 }
 
 /// The keys of the key files of `keys:` grants; the first grant of a name wins.
-fn load_keys(grants: &[Grant]) -> Result<BTreeMap<String, Vec<u8>>, String> {
+fn load_keys(grants: &[Grant]) -> Result<BTreeMap<String, una_interp::Key>, String> {
     let mut keys = BTreeMap::new();
     for grant in grants {
         let Grant::Keys { file } = grant else {
