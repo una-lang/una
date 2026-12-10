@@ -1,0 +1,53 @@
+-- test: the public twin of `keys_handler_data_timing_secret`: the started task calls `hmac` through the same Keys handler with a `public` `data`; the handler's timing analyses drop `data*`, so `κ` of the `tasks` statement is `internal`, from the `internal Hashed` it computes, and the `within` in the sibling task keeps an outcome the `internal` sink accepts (ADR 0039 amendment of 2026-12-10, item 3; spec/27 §11, spec/14 §3, #2865, #3019)
+-- spec: spec/27 §11
+-- expect: ok
+module report
+
+import std.time (millisecond)
+
+capability Archive
+  op keep(note: Text) -> Unit
+    accepts internal
+
+handler shelf() for Archive
+  op keep(note) = unit
+
+-- The time of the answer depends on `data`, whose label inside the handler is `data*`.
+handler doubled() for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    @keys.hmac(key_name: "pepper", data: "{data}{data}")
+      if error pass
+
+digest(t: Text) -> internal Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "pepper", data: t)
+    if error pass
+
+-- The caller computes `data`, a `public` value, in the started task that runs the handler.
+churn() -> Unit
+  uses @keys: Keys[hmac]
+=
+  const key: Text = "1234"
+  const h = attempt digest(key) with @keys = doubled()
+  unit
+
+step(n: Int) -> Int = n + 1
+
+-- Keeps whether `step(n)` met its deadline: the value carries the deadline's timing label.
+report(n: Int) -> Unit
+=
+  const v = step(n) within 10 * millisecond
+    if error use 0
+  @archive.keep("{v}") with @archive = shelf()
+
+-- Starts `churn()`, and starts `report(n)` beside it.
+pub serve(n: Int) -> Unit
+  uses @keys: Keys[hmac]
+=
+  tasks
+    start churn()
+    start report(n)
+  unit
