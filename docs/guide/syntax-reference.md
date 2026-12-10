@@ -1,6 +1,6 @@
 # Una Language Guide: Syntax Reference (edition 0.5)
 
-**Status.** Informative summary of the normative specification in `docs/spec/`, written for packages of edition `0.5`, the newest edition and the default of this guide, a preview under the terms of ADR 0121; the command line (§15) and the diagnostic ranges (§16) are kept current with the toolchain. Edition `0.5` has every construct of editions `0.2` to `0.4`, and binds names with `const` and `var`. Where an older edition differs, the text says so, and [Older editions](#older-editions) maps their words to edition `0.5`. This page covers only some of what editions `0.4` and `0.5` add: see [Tasks and time](tasks-and-time.md), [Serving HTTP](serving-http.md), [Driven programs](driven-programs.md), the package manager in [configure/ita](configure/ita/manifest.md), [collections](../spec/28-collections.md) and [numerics](../spec/29-numerics.md). If this guide and `docs/spec/` disagree, the spec wins.
+**Status.** Informative summary of the normative specification in `docs/spec/`, written for packages of edition `0.5`, the newest edition and the default of this guide, a preview under the terms of ADR 0121; the command line (§15) and the diagnostic ranges (§16) are kept current with the toolchain. Edition `0.5` has every construct of editions `0.2` to `0.4`, and binds names with `const` and `var`. Where an older edition differs, the text says so, and [Older editions](#older-editions) maps their words to edition `0.5`. This page covers only some of what editions `0.4` and `0.5` add: see [Tasks and time](tasks-and-time.md), [Serving HTTP](serving-http.md), [Driven programs](driven-programs.md), the package manager in [configure/ita](configure/ita/manifest.md), [collections](../spec/28-collections.md), [numerics](../spec/29-numerics.md) and the guide to [the numeric foundation](language/types/numbers.md). If this guide and `docs/spec/` disagree, the spec wins.
 
 **Conventions.** Code blocks tagged `una` are whole modules. Each one is checked as the only module of a package of edition `0.5`, with a default `ita.una` and `ita.lock`, unless its first lines name another edition, as `-- edition 0.1` or `-- edition 0.2`, and `una check` accepts it at tier 1 in canonical form. A block whose first line is `-- fails with U####` yields that code and no other. A block preceded by a file path belongs to a package with the files named around it. `crates/una-cli/tests/guide.rs` checks every block. Diagnostic codes use the form `U####` (see §16). Where this guide says "error", the compiler rejects the program with the code shown.
 
@@ -169,7 +169,7 @@ active generated human owner proposed purpose regulation source status text to v
 | --- | --- |
 | `shared`, `iso`, `weak` | reserved for a later edition (aliasing) |
 | `parallel`, `actor` | reserved for a later version (concurrency beyond `together`) |
-| `simd`, `profile` | reserved for v0.2 (systems profile) |
+| `simd`, `profile` | reserved for v0.2 (systems profile); `simd` is an ordinary name from edition `0.5` |
 | `trait`, `impl` | reserved for a later version (user traits) |
 | `law`, `all` | reserved for a later edition (laws) |
 | `costs` | reserved for a later edition (cost contracts) |
