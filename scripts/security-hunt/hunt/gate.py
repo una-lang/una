@@ -245,8 +245,9 @@ WORKERS = 4
 # Family V's fixed slice (#2876, HC-1) adds 230 programs, each through the full check with the
 # solver, the 115 proven ones through a run too, and 12 native builds: run alone (`hunt verified
 # --workers 2`, where the gate shards on four), it took 24.5 and 27.1 seconds on 2026-12-10, under
-# load (1-minute load 46 to 52), so 27.1 rounded up to 5, 30: 400.
-TIME_BUDGET_MACOS = 400
+# load (1-minute load 46 to 52), and 59.2 seconds on the build of main 6098ae6e7 with its solver
+# linked (load 43): the slowest, rounded up to 5, 60, so 430.
+TIME_BUDGET_MACOS = 430
 # The budget of the gate on Linux (#793), in the hardened container of `scripts/hunt-linux.sh`,
 # where every run also starts the Landlock launcher: set from measured quiet runs on that
 # container, not from the macOS number. On Docker Desktop's VM on the same Apple M1 Max, the gate
@@ -255,8 +256,8 @@ TIME_BUDGET_MACOS = 400
 # With families D and Y (#1001), the macOS increase of 96 seconds scaled by the measured ratio
 # of the two platforms' budgets (390 / 270), 139 seconds, rounded up to 5: 530. An estimate, to be
 # measured on the release's first Linux run of the gate and pinned again.
-# Family V's 30 seconds, scaled by the same ratio, 43.3, rounded up to 5: 575.
-TIME_BUDGET_LINUX = 575
+# Family V's 60 seconds, scaled by the same ratio, 86.7, rounded up to 5: 620.
+TIME_BUDGET_LINUX = 620
 # The budget by sandbox backend. A backend with no budget here has none pinned, which is an error
 # of the gate: no platform runs unbudgeted.
 TIME_BUDGETS = {"sandbox-exec": TIME_BUDGET_MACOS, "landlock": TIME_BUDGET_LINUX}
