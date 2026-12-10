@@ -295,3 +295,13 @@ Each `via` function `f` has a failure-decision label $\ell_f$: `public` when its
 - The words `fail` and `pass` in its body are exactly those handling clauses.
 
 The check fails closed: anything it cannot read as the shape gives $\ell_f = \top$. `with` and `given` are the only ways to install a handler at this edition; a construct that installs or rebinds one must extend the shape. Where this section and §13.3 differ, this section wins.
+
+### 13.5 A `checked` predicate's reads that are not locals (2026-12-09, ADR 0089 amendment of 2026-12-10 (Proposed), ADR 0126, #2846)
+
+§13.2 counts the locals that φ reads. The rule of this section is the amendment of 2026-12-10 to ADR 0089 (Proposed); its background is ADR 0126 Question 3 and its "Information flow" section, by which a constant's declared label applies to each use. Besides the locals, φ reads in three ways:
+
+- A module constant `c` (ADR 0126), named directly, through an import or as the root of a field path, is in $\mathrm{fv}(\varphi)$, and $\ell^{*}(c)$ joins every label of its declared type, its fields' included. So `checked(x, it < limit)` with `const limit: secret Int` is U4002 under a `public` program counter, with the predicate as its related span.
+- A call of a predicate `p` in φ reads its arguments, as §13.2 says, and its result, whose label is the top label of `p`'s declared result type. The body of `p` is checked against that type (`spec/07 §7`), so a constant that the body reads either raises the declared result or is U4001 in the body; the label of a constant read through a predicate is therefore counted without walking the predicate's body.
+- The top label of φ's own type, as the checker types φ, is joined too. This backstop counts any read that the two items above do not name, such as a predicate called in method syntax, `it.under_limit()`. It is part of the rule, not an optimization: an implementation MUST NOT drop it as redundant with the names it collects.
+
+Where this section and §13.2 differ, this section wins.
