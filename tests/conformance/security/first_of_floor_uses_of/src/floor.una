@@ -1,0 +1,33 @@
+-- test: every branch of `first of` runs under the timing floor `pc ⊔ t` (ADR 0117 IF3), and so does a call of a `uses of` parameter there, and passing it on to a callee that runs it: beside a branch that computes on a `secret`, each is U4002, since its effects, not known in the function, are bounded by `public`
+-- spec: spec/27 §6
+-- expect: error U4002 at src/floor.una:24:5
+-- expect: error U4002 at src/floor.una:27:11
+module floor
+
+work(key: secret Int) -> Unit = unit
+
+announce() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("start")
+
+relay(go: fn() -> Unit) -> Unit
+  uses of go
+=
+  go()
+
+pub race(key: secret Int, step: fn() -> Unit) -> Unit
+  uses of step
+=
+  let called = first of
+    work(key)
+    step()
+  let passed = first of
+    work(key)
+    relay(step)
+  unit
+
+pub run(key: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  race(key, step: announce)

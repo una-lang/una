@@ -1,0 +1,29 @@
+-- test: the twin of `within_floor_uses_of`: the timing floor covers only the code inside `e`, so a call of a `uses of` parameter before and after a `within` with a `secret` deadline, and beside a `within` with a `public` deadline over pure work, runs under the function's `public` program counter and is accepted
+-- spec: spec/27 §5
+-- expect: ok
+module floor
+
+import std.time (millisecond)
+
+announce() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("start")
+
+work(n: Int) -> Int = n + 1
+
+pub ofs(limit: secret Int, step: fn() -> Unit) -> Unit
+  requires limit >= 1
+  uses of step
+=
+  step()
+  let timed = attempt work(1) within limit * millisecond
+  let calm = attempt work(2) within 10 * millisecond
+  step()
+  unit
+
+pub run(limit: secret Int) -> Unit
+  requires limit >= 1
+  uses @console: Console[print]
+=
+  ofs(limit, step: announce)
