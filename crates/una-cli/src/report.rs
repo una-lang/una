@@ -1857,15 +1857,25 @@ pub(crate) fn dependencies(
     out
 }
 
+/// The key under which an authority set holds the `uses of p` clauses of public functions, each
+/// as `module.function.p` relative to its package (#2947). `of` is a keyword, so no capability
+/// has this name.
+pub(crate) const OF_CLAUSE: &str = "of";
+
 /// What the code of the modules whose path starts with `prefix` uses: the union of the `uses` of
 /// their functions and handlers, as the report's `authority` of a dependency gives it (ADR 0122
 /// rule 58), and as a release statement's `authority` must cover it (rule 37). An empty prefix
-/// takes every module. O(H) for H headers and handlers.
+/// takes every module. A `uses of p` clause of a public function counts too, under
+/// [`OF_CLAUSE`] as `module.function.p` with `prefix` taken off: the package runs whatever its
+/// callers pass for `p`, within their ceiling (spec/30 §12 rule 8, #2947). A private function's
+/// clause is reached only through a public one, so it adds nothing. O(H) for H headers and
+/// handlers.
 pub(crate) fn authority_under(
     analysis: &crate::Analysis,
     prefix: &str,
 ) -> una_project::authority::Authority {
     let mut used = una_project::authority::Authority::new();
+    let public = public_functions(analysis);
     for header in analysis
         .headers
         .iter()
@@ -1874,6 +1884,17 @@ pub(crate) fn authority_under(
         for u in &header.uses {
             for op in &u.ops {
                 used.insert((u.capability.clone(), op.clone()));
+            }
+        }
+        if !header.uses_of.is_empty()
+            && public.contains(&(header.module.as_str(), header.name.as_str()))
+        {
+            let module = header.module.strip_prefix(prefix).unwrap_or(&header.module);
+            for param in &header.uses_of {
+                used.insert((
+                    OF_CLAUSE.to_owned(),
+                    format!("{module}.{}.{param}", header.name),
+                ));
             }
         }
     }
@@ -1929,15 +1950,37 @@ fn registries_of(package: &Package, manifest: &una_project::Manifest) -> Vec<Reg
         .collect()
 }
 
-/// A set of operations as `Cap[op, op]` entries, by capability.
-fn render_authority(set: una_project::authority::Authority) -> Vec<String> {
+/// The public functions of the program, by module path and name. O(D) for D declarations.
+pub(crate) fn public_functions(analysis: &crate::Analysis) -> BTreeSet<(&str, &str)> {
+    analysis
+        .program
+        .modules
+        .iter()
+        .flat_map(|module| {
+            module.decls.iter().filter_map(move |decl| match decl {
+                Decl::Fun(fun) if fun.public => Some((module.path.as_str(), fun.name.as_str())),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+/// A set of operations as `Cap[op, op]` entries, by capability, then each `uses of` clause as
+/// `of module.function.p`, the form `spec/13 §6` gives a clause, with its function named.
+pub(crate) fn render_authority(set: una_project::authority::Authority) -> Vec<String> {
     let mut by_capability: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut clauses = Vec::new();
     for (capability, op) in set {
-        by_capability.entry(capability).or_default().push(op);
+        if capability == OF_CLAUSE {
+            clauses.push(format!("{OF_CLAUSE} {op}"));
+        } else {
+            by_capability.entry(capability).or_default().push(op);
+        }
     }
     by_capability
         .into_iter()
         .map(|(capability, ops)| format!("{capability}[{}]", ops.join(", ")))
+        .chain(clauses)
         .collect()
 }
 

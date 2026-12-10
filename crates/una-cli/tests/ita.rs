@@ -2362,3 +2362,167 @@ fn verify_checks_each_registry_package_wherever_it_is() {
     let (code, out, _) = una(&["una", "ita", "verify", path(&plain)]);
     assert_eq!((code, out.as_str()), (0, "no registry package is locked\n"));
 }
+
+// --- #2947: a `uses of` clause is authority in the report, the review and the lock ----------
+
+/// The dependency `parcels` of `ops/hunt/2026-12-10/rev160n/f3`: `repeat` runs the callback its
+/// caller passes, and uses no capability of its own.
+const PARCELS_OF: &str = "module label\n\n--- Calls back.\npub repeat(action: fn(Text) -> Unit) -> Unit\n  uses of action\n=\n  action(\"one\")\n  action(\"two\")\n";
+/// The root of f3: a lambda that prints, passed with no `with`.
+const ROOT_OF: &str = "module store.app\n\nimport parcels.label (repeat)\n\n--- Main.\npub main() -> Unit\n  uses @console: Console[print]\n=\n  repeat(fn(line) -> @console.print(line))\n";
+/// The control `q/c1`: the dependency declares `uses @console` and the root grants it.
+const PARCELS_USES: &str = "module label\n\n--- Prints twice, with the binding its caller grants.\npub repeat(line: Text) -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"{line} one\")\n  @console.print(\"{line} two\")\n";
+const ROOT_USES: &str = "module store.app\n\nimport parcels.label (repeat)\n\n--- Main.\npub main() -> Unit\n  uses @console: Console[print]\n=\n  repeat(\"x\") with @console = @console[print]\n";
+/// Version 1 of the upgrade probe: `parcels` uses nothing, and the root prints its result.
+const PARCELS_NOTHING: &str =
+    "module label\n\n--- Joins a line twice.\npub repeat(line: Text) -> Text = \"{line} {line}\"\n";
+const ROOT_NOTHING: &str = "module store.app\n\nimport parcels.label (repeat)\n\n--- Main.\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(repeat(\"one\"))\n";
+
+/// A root `store` of edition 0.5 that needs `parcels` from `deps/parcels` with
+/// `may Console[print]`, with the modules given.
+fn store_with(name: &str, parcels: &str, root: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("ita-uses-of")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src/store")).unwrap();
+    std::fs::create_dir_all(dir.join("deps/parcels/src")).unwrap();
+    std::fs::write(
+        dir.join("ita.una"),
+        "ita store\n  version 0.1.0\n  edition 0.5\n\nneeds\n  parcels from path \"deps/parcels\"\n    may Console[print]\n    accept name\n\nrun\n  entry store.app\n  grants\n    console\n",
+    )
+    .unwrap();
+    set_parcels(&dir, "1.2.0", parcels, root);
+    dir
+}
+
+fn set_parcels(dir: &Path, version: &str, parcels: &str, root: &str) {
+    std::fs::write(
+        dir.join("deps/parcels/ita.una"),
+        format!("ita parcels\n  version {version}\n  edition 0.5\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("deps/parcels/src/label.una"), parcels).unwrap();
+    std::fs::write(dir.join("src/store/app.una"), root).unwrap();
+}
+
+fn accept_parcels(dir: &Path) -> String {
+    let (code, out, err) = una(&[
+        "una",
+        "ita",
+        "lock",
+        "--accept-authority",
+        "parcels",
+        path(dir),
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    out
+}
+
+/// The `dependencies` line of the human report, and the entry of `--json`.
+fn dependency_report(dir: &Path) -> (String, serde_json::Value) {
+    let (code, out, err) = una(&["una", "report", path(dir)]);
+    assert_eq!(code, 0, "{err}");
+    let line = out
+        .lines()
+        .skip_while(|l| *l != "dependencies:")
+        .nth(1)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let (code, out, err) = una(&["una", "--json", "report", path(dir)]);
+    assert_eq!(code, 0, "{err}");
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+    (line, document["dependencies"][0].clone())
+}
+
+/// f3: a dependency that reaches the root's console only through a lambda the root passes to
+/// its `uses of` parameter is not listed as using nothing; its `of` clause is listed, in the
+/// human report and in `--json`, under the ceiling the root consented to.
+#[test]
+fn a_dependency_that_runs_its_callers_lambda_lists_its_of_clause() {
+    let dir = store_with("report-f3", PARCELS_OF, ROOT_OF);
+    accept_parcels(&dir);
+    let (line, entry) = dependency_report(&dir);
+    assert_eq!(
+        line,
+        "parcels 1.2.0 (path deps/parcels): may Console[print] (by store); uses of label.repeat.action; trust none"
+    );
+    assert_eq!(
+        entry["effective_ceiling"],
+        serde_json::json!(["Console[print]"])
+    );
+    assert_eq!(
+        entry["authority"],
+        serde_json::json!(["of label.repeat.action"])
+    );
+}
+
+/// q/c1, the control: an explicit grant is listed as before.
+#[test]
+fn a_dependency_granted_a_binding_lists_the_capability() {
+    let dir = store_with("report-c1", PARCELS_USES, ROOT_USES);
+    accept_parcels(&dir);
+    let (line, entry) = dependency_report(&dir);
+    assert_eq!(
+        line,
+        "parcels 1.2.0 (path deps/parcels): may Console[print] (by store); uses Console[print]; trust none"
+    );
+    assert_eq!(entry["authority"], serde_json::json!(["Console[print]"]));
+}
+
+/// The consent review of a package that takes a callback says so, in the human line and in
+/// `--json` (q/r1 read `uses nothing`).
+#[test]
+fn the_lock_review_lists_an_of_clause() {
+    let dir = store_with("review-f3", PARCELS_OF, ROOT_OF);
+    let (code, out, _) = una(&["una", "--json", "ita", "lock", "--dry-run", path(&dir)]);
+    assert_eq!(code, 1, "{out}");
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        document["changes"][0]["authority"],
+        serde_json::json!(["of label.repeat.action"])
+    );
+    let out = accept_parcels(&dir);
+    assert!(
+        out.starts_with("add parcels 1.2.0 (path deps/parcels): digest sha256:")
+            && out.ends_with("; may Console[print]; uses of label.repeat.action\nwrote ita.lock\n"),
+        "{out}"
+    );
+    let (code, out, err) = una(&["una", "ita", "lock", "--check", path(&dir)]);
+    assert_eq!(code, 0, "{out}{err}");
+    let checked = una_cli::check(&dir, una_cli::Tier::Zero).unwrap();
+    assert_eq!(checked.diagnostics, []);
+}
+
+/// The upgrade probe of #2947: a root locked against `parcels` 1.0.0, which uses nothing, then
+/// moved to 2.0.0, which starts running the root's console through a `uses of` callback. The
+/// review line of the change shows the use; on v0.5.5 it read `uses nothing`. Consent is
+/// unchanged: the ceiling the root wrote already covers it (recording the use in the lock is
+/// #2952).
+#[test]
+fn an_upgrade_that_starts_taking_a_callback_shows_the_use_in_the_review() {
+    let dir = store_with("upgrade", PARCELS_NOTHING, ROOT_NOTHING);
+    set_parcels(&dir, "1.0.0", PARCELS_NOTHING, ROOT_NOTHING);
+    let out = accept_parcels(&dir);
+    assert!(
+        out.ends_with("; may Console[print]; uses nothing\nwrote ita.lock\n"),
+        "{out}"
+    );
+    set_parcels(&dir, "2.0.0", PARCELS_OF, ROOT_OF);
+    let (code, out, err) = una(&["una", "ita", "lock", "--dry-run", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        out.starts_with("change parcels 1.0.0 -> 2.0.0 (path deps/parcels): digest sha256:")
+            && out.ends_with(
+                "; may Console[print]; uses of label.repeat.action\n--dry-run: nothing written\n"
+            ),
+        "{out}"
+    );
+    let (_, out, _) = una(&["una", "--json", "ita", "lock", "--dry-run", path(&dir)]);
+    let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        document["changes"][0]["authority"],
+        serde_json::json!(["of label.repeat.action"])
+    );
+}

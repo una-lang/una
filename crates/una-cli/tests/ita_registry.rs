@@ -151,8 +151,9 @@ fn log_submission(registry: &mut TestRegistry, inbox: &Path, submission: &Submis
     registry.append(name, &entry);
 }
 
-/// The files of the release `acme/ledger` at `version`, as a publisher's package holds them.
-fn ledger_files(version: &str) -> (String, Vec<File>) {
+/// The files of the release `acme/ledger` at `version`, with the module `ledger` given, as a
+/// publisher's package holds them.
+fn ledger_files_with(version: &str, module: &[u8]) -> (String, Vec<File>) {
     let manifest = format!(
         "ita acme/ledger\n  version {version}\n  edition 0.4\n  about \"Ledgers\"\n  license \"Apache-2.0\"\n  publish to acme\n"
     );
@@ -163,7 +164,7 @@ fn ledger_files(version: &str) -> (String, Vec<File>) {
         },
         File {
             path: "src/ledger.una".to_owned(),
-            bytes: b"module ledger\n\npub total() -> Int = 3\n".to_vec(),
+            bytes: module.to_vec(),
         },
     ];
     (manifest, files)
@@ -199,6 +200,19 @@ fn project(name: &str, registry: &TestRegistry) -> (PathBuf, PathBuf, PathBuf) {
 /// A registry `acme` that holds `acme/ledger 0.3.1`, published through the library into a
 /// directory and logged a month ago, and a fresh checkpoint.
 fn published_registry(name: &str) -> (TestRegistry, Vec<SigningKey>, PathBuf) {
+    published_registry_with(
+        name,
+        b"module ledger\n\npub total() -> Int = 3\n",
+        &std::collections::BTreeMap::new(),
+    )
+}
+
+/// [`published_registry`] with the module `ledger` and the statement's `authority` given.
+fn published_registry_with(
+    name: &str,
+    module: &[u8],
+    authority: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+) -> (TestRegistry, Vec<SigningKey>, PathBuf) {
     let (mut registry, signing) = acme_with(40 * DAY);
     let inbox = scratch("ita-registry-inbox", name);
     let size = registry.entries.len() as u64;
@@ -224,13 +238,13 @@ fn published_registry(name: &str) -> (TestRegistry, Vec<SigningKey>, PathBuf) {
     )
     .unwrap();
     let state = NameState::read(&mut reader, "acme/ledger").unwrap();
-    let (text, files) = ledger_files("0.3.1");
+    let (text, files) = ledger_files_with("0.3.1", module);
     let (manifest, errors) = una_syntax::ita::parse_manifest(&text);
     assert!(errors.is_empty(), "{errors:?}");
     let submission = submit::release(
         &manifest,
         files,
-        &std::collections::BTreeMap::new(),
+        authority,
         &std::collections::BTreeSet::new(),
         &state,
         &signers(&signing),
@@ -926,4 +940,28 @@ fn unbundle_refuses_a_link_to_a_large_file() {
     }
     assert!(!isolated.join("packages").exists());
     let _ = std::fs::remove_file(&large);
+}
+
+// --- #2947: a `uses of` clause is part of a release statement's `authority` -----------------
+
+/// `acme/ledger` with a public function that runs its caller's callback.
+const LEDGER_OF: &[u8] =
+    b"module ledger\n\npub each(action: fn(Int) -> Unit) -> Unit\n  uses of action\n=\n  action(1)\n  action(2)\n";
+
+/// The release statement is not changed by #2947: its `authority` states capabilities, so a
+/// package whose public function takes a callback publishes `authority none`, is fetched, and
+/// its review line lists the capabilities its statement gives. Stating the clause is #2952.
+#[test]
+fn a_statement_of_a_package_with_an_of_clause_is_unchanged_and_fetched() {
+    let (registry, _, _) = published_registry_with(
+        "of-unchanged",
+        LEDGER_OF,
+        &std::collections::BTreeMap::new(),
+    );
+    let (dir, _, itaoca) = project("of-unchanged", &registry);
+    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    assert!(out.contains("; may nothing; uses nothing\n"), "{out}");
+    let (status, out, err) = una_in(&["una", "ita", "fetch", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
 }
