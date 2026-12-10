@@ -378,6 +378,7 @@ impl<'a> Checker<'_, 'a, '_> {
             self.receiver_marker = Some((marker, target.clone()));
             let ty = self.call_function(id, Some((target.span, target_ty)), args, span, site);
             self.receiver_marker = None;
+            self.update_flows(target.span, args, span);
             return ty;
         }
         // Edition 0.4: `update` on a hash map, the hidden function of `std.collections` (ADR
@@ -390,6 +391,7 @@ impl<'a> Checker<'_, 'a, '_> {
             self.receiver_marker = Some((marker, target.clone()));
             let ty = self.call_function(id, Some((target.span, target_ty)), args, span, site);
             self.receiver_marker = None;
+            self.update_flows(target.span, args, span);
             return ty;
         }
         match self.env.lower(self.module, method) {
@@ -414,6 +416,49 @@ impl<'a> Checker<'_, 'a, '_> {
                 self.unchecked(args);
                 Ty::error()
             }
+        }
+    }
+
+    /// The stores of `edit m.update(key:, initial:, change:)` on a map or a hash map at `span`,
+    /// for their pending `refinement` obligations (ADR 0119 rules 12 and 18, ADR 0103 rule 3,
+    /// #2814): elaboration binds the initial value at the map's value type, at the call, and
+    /// the `with` stores the result of `change` there, at `change`. The receiver at
+    /// `receiver` has the map's type, recorded when it was checked.
+    fn update_flows(&mut self, receiver: Span, args: &[Arg], span: Span) {
+        if self.pass != super::authority::Pass::Check {
+            return;
+        }
+        let Some(map) = self.records.types.get(&receiver).map(|ty| self.resolve(ty)) else {
+            return;
+        };
+        let value = match map.unlabeled() {
+            Ty::Map(_, value) => (**value).clone(),
+            Ty::Coll(una_core::Coll::HashMap, args) if args.len() == 2 => match args.get(1) {
+                Some(value) => value.clone(),
+                None => return,
+            },
+            _ => return,
+        };
+        let found = |checker: &Self, name: &str| {
+            args.iter()
+                .find(|arg| {
+                    arg.label
+                        .as_ref()
+                        .is_some_and(|label| checker.name(label) == name)
+                })
+                .and_then(|arg| {
+                    let ty = checker.records.types.get(&arg.value.span)?;
+                    Some((arg.value.span, checker.resolve(ty)))
+                })
+        };
+        if let Some((_, initial)) = found(self, "initial") {
+            self.record_flow(span, &value, &initial);
+        }
+        if let Some((at, change)) = found(self, "change")
+            && let Ty::Fn(change) = change.unlabeled()
+        {
+            let result = change.result.clone();
+            self.record_flow(at, &value, &result);
         }
     }
 
