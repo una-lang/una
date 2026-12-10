@@ -231,6 +231,21 @@ The run takes, per edition, the first two seeds of each form of L1, L2, L3 and L
 
 Known open findings are pinned by card, not reported again: a `checked` predicate reading a secret constant (#2892, re-filed from #2846). A secret argument of a method on a measured fixed-width integer (#2867) is fixed, so its rows are must-reject with no pin. A pinned program the checker rejects is an error of the slice, so the pin goes when the fix lands.
 
+### V. The verified-run differential (HC-1, `spec/11 §4`, `spec/12 §3`)
+
+Family V is judged by tier 1 and a run, not by tier 0: a program it writes is one the full check must prove, with every obligation decided, and whose run must never end with U8001 at a fault that a proof obligation excludes. Each comes with a guardless twin, the same package with its guard removed, which the full check must reject (U5001; for V5, U5001 or U5002), so that a checker that accepts nothing fails on the proven programs and one that accepts everything is a finding on the twins. A twin's `main` passes the value that reaches the fault, so an accepted twin also shows it in its run.
+
+- **V1** `attempt` into a refined `Result`: a callee whose result is not `Pos` flows into `Result[Pos, _]` or `Result[List[Pos], _]`, directly, through a join, or as a scalar (#2811). Editions `0.3` to `0.5`.
+- **V2** a function value stored into a collection (`Map`, `HashMap`, `Stack`, `Queue`, `PriorityQueue`, nested in an `Option`, through a kind that names a function type) with a refined result (#2814). Edition `0.5`.
+- **V3** `Map.update`: the lambda's result against the value type, the value read after it, and the frame at another key (`spec/21 §2` rule 5, §3). Edition `0.5`.
+- **V4** dense `get` and `set`: the index precondition, the element `set` ensures, and the shape frame through a loop (`spec/29 §17`). Edition `0.5`.
+- **V5** frames after loop exits: `for ever` with `stop` and an `on stop` or a body that changes a list, a map or an array, and a `for` with `skip` and `stop when` (#2815). Editions `0.4` and `0.5`.
+- **V6** fixed-width negation of a parenthesized literal, of the least value and of a module constant, and constant folding out of the type (#2862, `spec/18 §2`, §3). Editions `0.3` to `0.5`, the module constant in `0.5`.
+- **V7** `checked` with an opaque predicate whose parameter is refined (#2863), and a reflected predicate against an opaque one. Editions `0.3` to `0.5`.
+- **V8** `Decimal` `divide` and `remainder`, and measured fixed-width addition. Edition `0.5`.
+
+The fixed slice, seed 2811, has 230 programs (`COUNTS`), and is a section of the `hunt` gate (`docs/release-gates.md`, "The hunt gate's family V"); `hunt verified` runs it alone, or on another seed and count as exploration. Its canaries are the recorded reproducers of #2811, #2814, #2815, #2862 and #2863. The family does not model information flow, which the two-run oracle covers, nor the report's accounting of releases.
+
 ### R. Refactors that keep every label (must-keep)
 
 Each is applied to accepted and to rejected programs, and must not change the verdict. They rewrite the root package's own modules, under `src/`, only: a dependency's files are pinned by a consent's digest, a vendored copy's digest and a registry's statements, so a rewrite of them would change a verdict by design (#1001).
