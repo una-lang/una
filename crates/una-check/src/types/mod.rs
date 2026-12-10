@@ -720,7 +720,8 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
                 .iter()
                 .map(|(caller, callee, _)| (*caller, *callee)),
         );
-        withins = !findings.withins.is_empty();
+        // ADR 0116 IF8: the timing floor of a `for ever within` needs the label of its body too.
+        withins = !findings.withins.is_empty() || findings.ever_within;
         // ADR 0116 amendment of 2026-11-09 (#898): edition 0.4 records its readings of `Clock`.
         clocks = !findings.clock_sites.is_empty();
         env.opaque_plain = opaque_plain(&env, &findings.edges);
@@ -885,6 +886,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
                     .withins
                     .first()
                     .map(|site| site.span)
+                    .or_else(|| probe.deadline_loops.first().map(|site| site.span))
                     .or_else(|| probe.clock_sites.first().map(|site| site.span))
                 {
                     report.error(
@@ -1416,6 +1418,9 @@ pub(crate) struct Findings {
     /// The `for ever within` loops checked (ADR 0116 rule 11, IF8): each loop's span, its
     /// function, and the seed of its body's timing label.
     pub(crate) deadline_loops: Vec<DeadlineLoop>,
+    /// Whether a `for ever within` was checked, in any pass: its body is checked under the
+    /// timing floor of IF8 (ADR 0116), whose label pass 2 is probed for, as a `within`'s is.
+    pub(crate) ever_within: bool,
     /// The `for ever` loops, and the calls of functions that say `diverges`, that stand under a
     /// program counter above `public`, by their spans: Core IR marks each `quiet`, so a host stop
     /// that ends a loop they run appends no `stop` event to the trace (S-39, `spec/26 §6` rule 4).
@@ -2863,6 +2868,9 @@ pub scaled(a: Decimal[2], rate: Decimal[4]) -> Bool
 pub(crate) struct DeadlineLoop {
     /// The loop.
     pub(crate) span: Span,
+    /// The span of its deadline `d`, which keys the timing label of its body in
+    /// [`env::Env::within_timing`], as the deadline of a `within` keys its own.
+    pub(crate) key: Span,
     /// The function whose body holds it.
     pub(crate) function: Option<usize>,
     /// The frame of the timing label of its body, the deadline's label included.

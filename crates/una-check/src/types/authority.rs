@@ -3581,6 +3581,24 @@ pub(crate) fn deadline_timing(
         });
         // ADR 0116 P9 and C: every timing site joins `L_res`.
         let timing = residue.join_into(timing);
+        // IF8: the body's timing floor read the probe's `τ`; the label from what pass 2
+        // recorded is never above it, an internal error (U8001) otherwise, never an operation
+        // that a lower floor let pass.
+        let used = env
+            .within_timing
+            .get(&site.key)
+            .cloned()
+            .unwrap_or_else(Label::public);
+        if !timing.label.flows_to(&used) {
+            report.error(
+                Code::U8001,
+                site.span,
+                format!(
+                    "internal error: the timing label of the body of this `for ever within` is `{}`, above the `{used}` that the checks of its interruptible operations used (ADR 0116 IF8)",
+                    timing.label
+                ),
+            );
+        }
         let function = site
             .function
             .and_then(|id| env.functions.get(id))
@@ -3886,16 +3904,18 @@ pub(crate) fn clock_timing(
 }
 
 /// The timing label `τ(e)` of each `within` and `first of` that `findings` recorded, by the
-/// span of its deadline or its words (ADR 0117 IF2, IF3, ADR 0116 IF5 and IF6), each joined with
-/// the residue label `L_res` (ADR 0116 P9 and C), which is returned too, for the messages of pass
-/// 2. O(V + E) and O((V + E) · h) once for the summaries ([`super::timing::Summaries`]), then
-/// every frame's label bottom up ([`super::timing::FrameTimings`]), O(N + (R + F) log F),
-/// O(1) per site, and O(V + E + N + (R + F) log F) once for `L_res`.
+/// span of its deadline or its words (ADR 0117 IF2, IF3, ADR 0116 IF5 and IF6), and `τ` of the
+/// body of each `for ever within`, by the span of its deadline, for its timing floor (ADR 0116
+/// IF8), each joined with the residue label `L_res` (ADR 0116 P9 and C), which is returned too,
+/// for the messages of pass 2. O(V + E) and O((V + E) · h) once for the summaries
+/// ([`super::timing::Summaries`]), then every frame's label bottom up
+/// ([`super::timing::FrameTimings`]), O(N + (R + F) log F), O(1) per site, and
+/// O(V + E + N + (R + F) log F) once for `L_res`.
 pub(crate) fn within_labels(
     env: &Env<'_>,
     findings: &Findings,
 ) -> (BTreeMap<Span, Label>, super::timing::Residue) {
-    if findings.withins.is_empty() {
+    if findings.withins.is_empty() && findings.deadline_loops.is_empty() {
         return (BTreeMap::new(), super::timing::Residue::none());
     }
     let concurrency = super::timing::concurrency_of(env, findings);
@@ -3903,15 +3923,23 @@ pub(crate) fn within_labels(
     let timings = summaries.frames(env, &findings.frames);
     let residue = super::timing::residue_of(env, findings);
     let mut labels: BTreeMap<Span, Label> = BTreeMap::new();
-    for site in &findings.withins {
-        let timing = within_site_timing(findings, site, &concurrency, &timings);
+    // A `for ever within`'s body as [`deadline_timing`] labels it: the same frame rule.
+    let loops = findings.deadline_loops.iter().map(|site| {
+        let own = concurrency.tau_conc(&findings.frames.own(site.frame));
+        (site.key, timings.timing(site.frame, own))
+    });
+    let sites = findings
+        .withins
+        .iter()
+        .map(|site| (site.key, within_site_timing(findings, site, &concurrency, &timings)));
+    for (key, timing) in sites.chain(loops) {
         let timing = residue.join_into(timing);
         // A site checked twice, as an `attempt` inside a probe, keeps the join.
-        let label = match labels.get(&site.key) {
+        let label = match labels.get(&key) {
             Some(before) => before.join(&timing.label),
             None => timing.label,
         };
-        labels.insert(site.key, label);
+        labels.insert(key, label);
     }
     (labels, residue)
 }

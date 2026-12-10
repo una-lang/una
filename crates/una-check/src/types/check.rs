@@ -302,6 +302,13 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// Inside the body of a `for ever`, which runs no `for ever` and calls no `diverges`
     /// function (U3027, `spec/26 §5`).
     pub(crate) in_ever: bool,
+    /// Inside the body of a `for ever within d`, the timing label `τ` of the body, as the probe
+    /// found it, and the loop's words: the timing floor of IF8 (ADR 0116), which raises the
+    /// program counter of every interruptible operation written in the body, its lambdas and
+    /// the tasks the iteration starts included, since the deadline can cut it. Unlike
+    /// [`Ctx::timing`], it raises no other operation and no call: the deadline cuts only the
+    /// interruptible operations (`spec/26 §7` rules 3 and 5).
+    pub(crate) deadline_floor: Option<(Label, Span)>,
     /// In the `do` line of an example with a `stop after` line, which may run a `for ever`
     /// loop until the stop (U3027, ADR 0116 rule 19).
     pub(crate) do_stops: bool,
@@ -640,6 +647,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             start_captures: Vec::new(),
             tasks_frames: Vec::new(),
             in_ever: false,
+            deadline_floor: None,
             do_stops: false,
             timing: Vec::new(),
             parts: Vec::new(),

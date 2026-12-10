@@ -20,6 +20,10 @@
 //! of `τ` of every branch, labels its value, and every branch is checked under the timing floor
 //! `pc ⊔ t` ([`Checker::race_open`]).
 //!
+//! The body of a `for ever within d` has a timing floor of its own, `pc ⊔ τ` of the body, which
+//! raises its interruptible operations only (ADR 0116 IF8, [`Checker::deadline_sink`]): the
+//! deadline cuts nothing else. Its `τ` comes from the same probe of pass 2, keyed by `d`.
+//!
 //! [`Env::within_timing`]: super::env::Env::within_timing
 
 use una_diag::Code;
@@ -27,7 +31,7 @@ use una_syntax::Span;
 use una_syntax::ast::{Convention, Expr, ExprKind};
 
 use super::check::Checker;
-use super::label::Label;
+use super::label::{Accepts, Label};
 use super::memory::place_root;
 use super::ty::Ty;
 
@@ -304,6 +308,53 @@ impl Checker<'_, '_, '_> {
                 );
             }
         }
+    }
+
+    /// IF8 (ADR 0116, `spec/26 §7` rule 5): U4003 at the interruptible operation `what`, at
+    /// `span`, written in the body of a `for ever within d`, when its `accepts` label is below
+    /// `pc ⊔ τ`, the timing floor of the body ([`Checker::deadline_floor`]): whether the
+    /// deadline cuts it depends on how long the iteration took before it. Not when the
+    /// program counter alone, raised by the effect floor and the timing floor of a `within` or
+    /// a `first of`, is above it already, which [`Self::sink`] reports. O(1) label joins.
+    pub(crate) fn deadline_sink(&mut self, span: Span, what: &str, accepts: &Accepts) {
+        if !self.labels() {
+            return;
+        }
+        let Some((tau, words)) = self.deadline_floor.clone() else {
+            return;
+        };
+        let Some(accepts) = accepts else {
+            return;
+        };
+        // A symbolic program counter is U4002 at the operation already (ADR 0038 D3.3).
+        if super::flow::symbolic(&self.ctx.pc) {
+            return;
+        }
+        let mut floored = self.ctx.pc.clone();
+        if let Some(floor) = &self.ctx.floor {
+            floored = floored.join(floor);
+        }
+        if let Some((timing, _, _)) = &self.ctx.timing {
+            floored = floored.join(timing);
+        }
+        if !floored.flows_to(accepts) || floored.join(&tau).flows_to(accepts) {
+            return;
+        }
+        let residue = self.residue_clause(accepts);
+        let mut diagnostic = self.report.make(
+            Code::U4003,
+            span,
+            format!(
+                "{what} accepts `{accepts}` data, and it runs in the body of a `for ever within` whose deadline can make it fail, depending on `{tau}` timing, which whether it fails would reveal{residue}"
+            ),
+        );
+        diagnostic
+            .related
+            .push(self.report.related(words, "the `for ever within`"));
+        diagnostic.repairs.push(super::Report::advice(format!(
+            "move the work on data above `{accepts}` out of the loop's body, or remove `within` from the loop"
+        )));
+        self.report.push(diagnostic);
     }
 
     /// U4001 at each place that `e within d` updates, an `edit` argument, when it is labeled

@@ -1,6 +1,7 @@
 -- test: a policy call runs its `via` function (#1673): the body of a `for ever within` calls a policy whose `via` performs `Store.get`, which a handler with a `secret` parameter can serve, so the loop's timing label is `secret`, above the `internal` failure of `Http` (U4001 at the loop)
 -- spec: spec/07 §5
--- expect: error U4001 at src/main.una:14:3
+-- expect: error U4001 at src/main.una:15:3
+-- expect: error U4003 at src/main.una:17:27
 module main
 
 import release (key_of)

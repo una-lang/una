@@ -1,6 +1,7 @@
 -- test: precise `τ_conc` of a `for ever within` (ADR 0116 C, `spec/27 §11`): the loop runs in the block of a `tasks` statement, beside a started task that works on a `secret`, so `τ_conc` at the loop is `secret`, above the `internal` failure of `Http` (U4001 at the loop)
 -- spec: spec/27 §11
--- expect: error U4001 at src/poll.una:23:5
+-- expect: error U4001 at src/poll.una:24:5
+-- expect: error U4003 at src/poll.una:25:29
 module poll
 
 import std.time (millisecond)
