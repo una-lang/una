@@ -346,10 +346,32 @@ class Verdicts(unittest.TestCase):
         _, errors, _ = verified.verdicts(rows)
         self.assertTrue(any("V7" in e and "no twin the full check rejected" in e for e in errors))
 
+    def test_a_known_completeness_gap_is_pinned_by_card(self):
+        """V3's `lambda-result` proven programs are refuted while #2998 is open: listed as known
+        with U5001 alone, an error with any other code, and an error once accepted."""
+        self.assertEqual(verified.KNOWN_REJECTED, {("V3", "lambda-result"): 2998})
+        row = dict(judged_row("V3", "0.5", False, "error", name="V3-k"),
+                   variant="lambda-result", full={"codes": [["U5001", "src/main.una", 9, 8]]})
+        findings, errors, sizes = verified.verdicts(clean_slice() + [row])
+        self.assertEqual((findings, errors), ([], []))
+        self.assertEqual(sizes["known"], ["verified V3-k: rejected (U5001), known #2998"])
+        other = dict(row, full={"codes": [["U5002", "src/main.una", 9, 8]]}, check_detail="x")
+        _, errors, _ = verified.verdicts(clean_slice() + [other])
+        self.assertEqual(errors, ["verified V3-k: x"])
+        accepted = dict(row, check="accepted", run="clean")
+        _, errors, _ = verified.verdicts(clean_slice() + [accepted])
+        self.assertTrue(any("remove the pin" in e for e in errors))
+        twin = dict(row, **{"class": MUST_REJECT}, variant="lambda-result-twin")
+        self.assertIsNone(verified.known_rejected_card(twin))
+
     def test_every_known_pin_names_a_form_the_slice_has(self):
         twins = {(p.op, p.variant) for p in verified.programs() if p.cls == MUST_REJECT}
         for (op, form), card in verified.KNOWN.items():
             self.assertIn((op, f"{form}-twin"), twins)
+            self.assertIsInstance(card, int)
+        proven = {(p.op, p.variant) for p in verified.programs() if p.cls != MUST_REJECT}
+        for (op, form), card in verified.KNOWN_REJECTED.items():
+            self.assertIn((op, form), proven)
             self.assertIsInstance(card, int)
 
     def test_a_program_not_compiled_must_be_pinned(self):

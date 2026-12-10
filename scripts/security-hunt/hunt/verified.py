@@ -78,6 +78,12 @@ NATIVE_UNSUPPORTED = {}
 # - V7 `refined-param`: an opaque predicate's refined parameter is not an obligation at its call in
 #   `checked` (#2863, open), so the twin that passes 0 to `n: Pos` is accepted.
 KNOWN = {("V7", "refined-param"): 2863}
+# The proven programs a known, open completeness gap makes rejected, by (operator, form) to its card:
+# rejected with U5001 they are listed as known, not as an error; accepted, the pin is stale, which
+# is an error ("remove the pin"). Any other verdict is judged as for every proven program.
+# - V3 `lambda-result`: no `Map.update` into a `Map[Text, Pos]` is proven (#2998, open).
+KNOWN_REJECTED = {("V3", "lambda-result"): 2998}
+KNOWN_REJECTED_CODES = ["U5001"]
 
 # A U8001 whose message says that an obligation or a precondition excludes the fault: "`div` by
 # zero, which a proof obligation excludes once tier 1 verifies it", "which an `overflow`
@@ -127,6 +133,11 @@ def form_of(row):
 def known_card(row):
     """The card of the known, open finding that pins a twin, or None."""
     return KNOWN.get((row["op"], form_of(row))) if is_twin(row) else None
+
+
+def known_rejected_card(row):
+    """The card of the known, open gap that pins a proven program as rejected, or None."""
+    return None if is_twin(row) else KNOWN_REJECTED.get((row["op"], form_of(row)))
 
 
 def judge_check(row, verdict):
@@ -297,7 +308,14 @@ def verdicts(rows):
     for r in rows:
         name = r["name"]
         card = known_card(r)
-        if card is not None and r["check"] == "finding":
+        gap = known_rejected_card(r)
+        codes = sorted({c[0] for c in (r.get("full") or {}).get("codes", [])})
+        if gap is not None and r["check"] == "error" and codes == KNOWN_REJECTED_CODES:
+            known.append(f"verified {name}: rejected ({', '.join(codes)}), known #{gap}")
+        elif gap is not None and r["check"] == "accepted":
+            errors.append(f"verified {name}: pinned as rejected by known #{gap} and accepted; the "
+                          "fix has landed, so remove the pin from KNOWN_REJECTED")
+        elif card is not None and r["check"] == "finding":
             known.append(f"verified {name}: accepted, known #{card}")
         elif card is not None and r["check"] == "rejected":
             errors.append(f"verified {name}: pinned as known #{card} and rejected; the fix has "
