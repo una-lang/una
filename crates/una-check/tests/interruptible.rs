@@ -415,3 +415,78 @@ fn a_within_whose_callee_performs_acquire_in_a_lambda_under_its_own_limiter_repo
         );
     }
 }
+
+/// Review 3 of #2866, H3: a call of a function value, or `map` applied to one, makes the timing
+/// label `⊤`, and its interruptible operations are those of every lambda and every function
+/// named as a value (`Summaries` and `timing_with` in `types/timing.rs`, the node `Λ` of
+/// `via_reach`). Before the fix such a call carried no operation, so IF8 was skipped and the
+/// deadline could cut the second `acquire` of `paced`, an ordinary function value since it binds
+/// its own `limiter` and has no `uses` and no `fails`. Each form is refused at its construct:
+/// the value named or wrapped in a lambda, `map` applied to it in a callee, a `first of` branch,
+/// a `for ever within` body and a handler's operation that calls a value its parameter holds.
+/// No `internal` twin of these can be accepted, since the call of a function value is `⊤`
+/// whatever the key's label (IF5 item 4); the control is a package that performs `acquire` only
+/// in a function called by name, so no lambda and no function named as a value reaches it: its
+/// `within` over a function value is accepted.
+#[test]
+fn a_call_of_a_function_value_carries_the_operations_of_every_lambda_and_value() {
+    let paced = "paced(key: Int) -> Int\n=\n  let tries = [1, 2].map(each: fn(n) -> attempt @gate.acquire()) with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)\n  key\n";
+    let timed = "timed(key: Int, step: fn(Int) -> Int) -> Unit\n=\n  let got = step(key) within 100 * millisecond\n    if error use 0\n  unit\n";
+    let head = "module m\n\nimport std.limit (Limit, limiter)\nimport std.time (millisecond)\n\n";
+    let refused: [(&str, String, &str); 6] = [
+        (
+            "a function named as a value",
+            format!("{head}{paced}\n{timed}\npub main() -> Unit\n=\n  timed(1, step: paced)\n"),
+            "`within`",
+        ),
+        (
+            "a lambda that calls it",
+            format!(
+                "{head}{paced}\n{timed}\npub main() -> Unit\n=\n  timed(1, step: fn(k) -> paced(k))\n"
+            ),
+            "`within`",
+        ),
+        (
+            "`map` applied to the value in a callee",
+            format!(
+                "{head}{paced}\nboth(key: Int, step: fn(Int) -> Int) -> Int\n=\n  let xs = [key].map(each: step)\n  key\n\ntimed(key: Int, step: fn(Int) -> Int) -> Unit\n=\n  let got = both(key, step: step) within 100 * millisecond\n    if error use 0\n  unit\n\npub main() -> Unit\n=\n  timed(1, step: paced)\n"
+            ),
+            "`within`",
+        ),
+        (
+            "a branch of `first of`",
+            format!(
+                "{head}{paced}\nquick() -> Int = 0\n\nrace(key: Int, step: fn(Int) -> Int) -> Int\n=\n  first of\n    step(key)\n    quick()\n\npub main() -> Unit\n=\n  let won = race(1, step: paced)\n  unit\n"
+            ),
+            "`first of`",
+        ),
+        (
+            "a `for ever within` body",
+            format!(
+                "{head}{paced}\npoll(key: Int, step: fn(Int) -> Int) -> Unit\n  diverges\n=\n  for ever within 100 * millisecond\n    let spent = step(key)\n    stop\n  unit\n\npub main() -> Unit\n  diverges\n=\n  poll(1, step: paced)\n"
+            ),
+            "`for ever within`",
+        ),
+        (
+            "a handler's operation",
+            format!(
+                "{head}{paced}\nkind Holder\n  run: fn(Int) -> Int\n\ncapability Store\n  op get(key: Int) -> Int\n\nhandler held(h: Holder) for Store\n  op get(key) = h.run(key)\n\npoll(h: Holder) -> Unit\n  diverges\n=\n  for ever within 100 * millisecond\n    let got = @s.get(1) with @s = held(h: h)\n    stop\n  unit\n\npub main() -> Unit\n  diverges\n=\n  poll(Holder(run: paced))\n"
+            ),
+            "`for ever within`",
+        ),
+    ];
+    for (form, text, construct) in &refused {
+        let diagnostics = check("0.4", text);
+        let errors = deadline_errors(&diagnostics, construct);
+        assert_eq!(errors.len(), 1, "{form}: {diagnostics:?}");
+        assert!(errors[0].contains("`Limit.acquire`"), "{form}: {errors:?}");
+    }
+    let control = format!(
+        "{head}taken() -> Int\n=\n  let outcome = attempt @gate.acquire() with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)\n  1\n\ndouble(n: Int) -> Int = n * 2\n\n{timed}\npub main() -> Unit\n=\n  let n = taken()\n  timed(1, step: double)\n"
+    );
+    let accepted = check("0.4", &control);
+    assert!(
+        deadline_errors(&accepted, "`within`").is_empty(),
+        "{accepted:?}"
+    );
+}

@@ -1,0 +1,35 @@
+-- test: a `within` calls a function value, and the function named as that value performs `acquire` in a lambda under a `limiter` it installs itself, with no `uses` and no `fails`, so it is an ordinary function value; the call makes the timing label `⊤`, and the interruptible operations are then those of every lambda and every function named as a value, so the second wait, which the deadline cuts, is counted: U4001 at the `within` (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, review 3 of #2866, H3)
+-- spec: spec/26 §7, spec/27 §5, spec/27 §10
+-- expect: error U4001 at src/gate.una:27:15
+module gate
+
+import std.limit (Limit, limiter)
+import std.time (millisecond)
+
+crunch(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+--- Work that a `secret` key makes long, then two waits at one limit it installs itself: no
+--- `uses` names `Limit`, so it is a plain function value. The second wait needs a refill.
+paced(key: secret Int) -> secret Int
+=
+  const spent = crunch(key)
+  const tries = [1, 2].map(each: fn(n) -> attempt @gate.acquire()) with @gate = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+  spent
+
+--- Runs `step` under a deadline: the `within` sees only a call of a function value.
+timed(key: secret Int, step: fn(secret Int) -> secret Int) -> Unit
+=
+  const got = step(key) within 100 * millisecond
+    if error use 0
+  unit
+
+pub main() -> Unit
+=
+  const key: secret Int = 1000
+  timed(key, step: paced)
+  unit
