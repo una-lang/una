@@ -1,4 +1,4 @@
--- test: the direct twin of `task_switch_keys_handler_generic`: a Keys handler calls a function under a branch on `data`, in a program that starts tasks, and that check point is U4002 (spec/27 §8 rule 5, spec/14 §3, #1684, #2865)
+-- test: the direct twin of `keys_handler_task_switch_generic`: a Keys handler calls a function under a branch on `data`, in a program that starts tasks, and that check point is U4002 (spec/27 §8 rule 5, spec/14 §3, #1684, #2865)
 -- spec: spec/27 §8
 -- expect: error U4002 at src/order.una:12:7
 module order

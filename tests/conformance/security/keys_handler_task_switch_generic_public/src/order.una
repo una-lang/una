@@ -1,4 +1,4 @@
--- test: the public twin of `task_switch_keys_handler_generic`: the handler calls the same generic function with `key_name`, which is `public`, so the call is accepted (spec/27 §8 rule 5, spec/14 §3, #1684, #2865)
+-- test: the public twin of `keys_handler_task_switch_generic`: the handler calls the same generic function with `key_name`, which is `public`, so the call is accepted (spec/27 §8 rule 5, spec/14 §3, #1684, #2865)
 -- spec: spec/27 §8
 -- expect: ok
 module order
