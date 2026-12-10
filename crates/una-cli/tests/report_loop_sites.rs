@@ -43,7 +43,10 @@ fn policy_calls_in_on_stop_and_until_are_listed_once_each() {
         .unwrap()
         .iter()
         .map(|call| {
-            assert_eq!(call["purpose"], "the size of a batch, which the operator sees");
+            assert_eq!(
+                call["purpose"],
+                "the size of a batch, which the operator sees"
+            );
             assert_eq!(call["owner"], "operations");
             format!(
                 "{} {}:{}:{}",
