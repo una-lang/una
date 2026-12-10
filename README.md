@@ -319,6 +319,7 @@ Every command but `una lsp` takes `--json` and prints exactly one JSON document,
 | [Driven programs](docs/guide/driven-programs.md) | A loop the host runs: the `drive` section, `init`, `step` and `on_stop`, stopping and testing, in edition 0.4 |
 | [Tasks and time](docs/guide/tasks-and-time.md) | `together`, `tasks` and `start`, `within` and `first of`, cancellation, the two engines' schedules and the timing labels, in editions 0.2 and 0.4 |
 | [Collections](docs/guide/language/types/collections.md) | `std.collections` (stacks, queues, sets, hash maps, priority queues, bit sets), `Map.update`, `Array`, `Matrix` and `Tensor`, and the `with:` and `and:` labels, in edition 0.5 |
+| [The numeric foundation](docs/guide/language/types/numbers.md) | `Decimal`, `F32`, `Complex`, `Array`, `Matrix` and `Tensor`, the kernels `sum`, `dot`, `multiply` and the solves, and `simd` as a name, in edition 0.5 |
 | [Specification](docs/spec/) | The normative definition of the language |
 | [Charter](docs/00-charter.md) | What Una is for, what it proves and what it assumes |
 | [Design decisions](docs/adr/) | Why each key decision was made |
