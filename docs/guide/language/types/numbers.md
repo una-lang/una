@@ -178,7 +178,7 @@ pub mean(a: Finite32, b: Finite32) -> F32 = (a + b) / 2.0
 | `a.lu()`, `a.cholesky()` | `Option` of a factorization | `a` is square |
 | `a.solve(rhs: b)`, `a.solve_array(rhs: v)` | `Option` of the solution of `a x = b` | `a` is square, `b` of its rows |
 
-**The order of a kernel.** Each element of a kernel's result is one chain of IEEE operations whose operands and order the specification fixes (`spec/29 §17`, "Definitions by scalar chains"). A sum puts element k in lane k mod L, adds each lane from `+0` in order, and combines the lanes in a fixed tree. An inner product, the heart of `dot`, `multiply`, `multiply_array`, `add_product` and the factorizations, cuts its terms into blocks of KB, runs each block as one chain of `fma` from `+0`, and adds the blocks in order. An implementation may vectorize and run independent chains at once, but must not change a chain, so every engine on every target gives the same bits. In this release L is 32 and KB is 64; **both are unsettled while edition `0.5` is a preview** (ADR 0121 rule 5), so a later release may change them, and with them the last digits of a sum, a dot product or a matrix kernel. A program that needs a particular order writes `fold`, which visits the elements left to right.
+**The order of a kernel.** Each element of a kernel's result is one chain of IEEE operations whose operands and order the specification fixes (`spec/29 §17`, "Definitions by scalar chains"). A sum puts element k in lane k mod L, adds each lane from `+0` in order, and combines the lanes in a fixed tree. An inner product, the heart of `dot`, `multiply`, `multiply_array`, `add_product` and the factorizations, cuts its terms into blocks of KB, runs each block as one chain of `fma` from `+0`, and adds the blocks in order. An implementation may vectorize and run independent chains at once, but must not change a chain, so every engine on every target gives the same bits. L is 32 for `F64` and KB is 64, and **both are constants of the language** (ADR 0120, amendment of 2026-12-10): no release changes them in this edition, so the last digits of a sum, a dot product or a matrix kernel are fixed. A program that needs a particular order writes `fold`, which visits the elements left to right.
 
 **`simd`** (`spec/01 §5`) is an ordinary name in edition `0.5`: a field, a parameter, a function or a local may be called `simd`. **`with` and `and`** stay keywords, but right before `:` in a call they are argument labels.
 
@@ -669,12 +669,12 @@ pub kind Target
   simd: Int in 64..2048
 ```
 
-The lane width L and the block size KB of the kernels are the unsettled points of the edition ledger's entries for `sum`, `dot` and the matrix kernels: a benchmark plan, run before the edition leaves preview, may choose other values. Until then, do not pin the last digits of a kernel's result in a test; compare with a tolerance, or test values that are exact in any order, as the mean above is.
+The lane width L and the block size KB of the kernels are constants of the language: L = 32 for a sum of `F64` and KB = 64 (ADR 0120, amendment of 2026-12-10). They were settled by analysis, not measured, and changing either would change results, so it would need a new record and a new edition. A test may pin the last digits of a kernel's result: every engine, on every target, gives the same bits.
 
 ## Normative source
 
 - `spec/29 §16`: `Decimal[s]`, its arithmetic, rounding modes, methods, text and verification.
-- `spec/29 §17`: `Array`, `Matrix`, `Tensor` and `Lu`; the element-wise operations, the reductions, the product kernels, the definitions by scalar chains and their unsettled points L and KB; the factorizations; verification and information flow.
+- `spec/29 §17`: `Array`, `Matrix`, `Tensor` and `Lu`; the element-wise operations, the reductions, the product kernels, the definitions by scalar chains and their constants L and KB; the factorizations; verification and information flow.
 - `spec/29 §18`: `F32`, `Finite64` and `Finite32`. `spec/29 §19`: `Complex[F64]` and `Complex[F32]`.
 - `spec/29 §2` and `§5`: float literals, equality and order, which `F32` shares with `F64`.
 - `spec/01 §5`: `simd` as a name, and `with` and `and` as labels. `spec/13 §7`: the editions.
