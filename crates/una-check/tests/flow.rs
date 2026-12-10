@@ -803,6 +803,45 @@ fn a_for_ever_within_beside_secret_tasks_names_the_tasks_beside_it() {
     );
 }
 
+/// A package of edition 0.4 whose functions call a `uses of` parameter, or pass it on, under
+/// the timing floor of a `within` with a `secret` deadline and of a `first of` beside `secret`
+/// work, and once outside both.
+const USES_OF_FLOOR: &str = "module t\n\nimport std.time (millisecond)\n\nrelay(go: fn() -> Unit) -> Unit\n  uses of go\n=\n  go()\n\npub timed(limit: secret Int, step: fn() -> Unit) -> Unit\n  requires limit >= 1\n  uses of step\n=\n  let a = attempt step() within limit * millisecond\n  let b = attempt relay(step) within limit * millisecond\n  step()\n  unit\n\npub raced(key: secret Int, step: fn() -> Unit) -> Unit\n  uses of step\n=\n  let c = first of\n    work(key)\n    step()\n  unit\n\nwork(key: secret Int) -> Unit = unit\n";
+
+/// The timing floor of `e within d` and of `first of` (`spec/27 §5` rule 8, `§6` rule 8)
+/// covers a `uses of` parameter (`spec/07 §7` rule 9): its effects are not known in the
+/// function, so their bound is `public`, and a call of it, or passing it on, under a floor
+/// above `public` is U4002, which names the construct and points to it. The call after the
+/// `within`, under the function's `public` program counter, is accepted.
+#[test]
+fn a_uses_of_parameter_runs_under_the_timing_floor() {
+    let manifest = "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"0.4\"\n";
+    let (_, types) = run(&[("una.toml", manifest), ("src/t.una", USES_OF_FLOOR)], false);
+    let mut floor: Vec<(u32, u32, bool, String)> = types
+        .diagnostics
+        .iter()
+        .filter(|d| d.code.as_str() == "U4002")
+        .map(|d| {
+            let related = d.related.first().map(|r| r.message.clone()).unwrap_or_default();
+            (
+                d.primary.start.line,
+                d.primary.start.col,
+                d.message.contains("runs effects that this function cannot see"),
+                related,
+            )
+        })
+        .collect();
+    floor.sort();
+    assert_eq!(
+        floor,
+        [
+            (14, 19, true, "the `within`".to_owned()),
+            (15, 25, true, "the `within`".to_owned()),
+            (24, 5, true, "the `first of`".to_owned()),
+        ]
+    );
+}
+
 // ----- `Json` values that carry labeled data (ADR 0073 J5, accepted amendment of 2026-11-09, #917) -----
 
 /// The diagnostics of one module `t` in a package of `edition`, at `src/t.una`, whose

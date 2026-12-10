@@ -910,12 +910,7 @@ impl Checker<'_, '_, '_> {
         if let Some((t, within, construct)) = timing
             && floored.flows_to(&bound)
         {
-            let place = match construct {
-                super::within::Construct::Within => "inside a `within` whose deadline can cut it",
-                super::within::Construct::FirstOf => {
-                    "in a branch of `first of`, which a sibling that wins can cut"
-                }
-            };
+            let place = construct.place();
             let words = construct.words();
             let residue = self.residue_clause(&bound);
             let mut diagnostic = self.report.make(

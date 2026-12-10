@@ -48,6 +48,14 @@ impl Construct {
             Construct::FirstOf => "first of",
         }
     }
+
+    /// Where code under its timing floor runs, as a message of the floor names it.
+    pub(crate) fn place(self) -> &'static str {
+        match self {
+            Construct::Within => "inside a `within` whose deadline can cut it",
+            Construct::FirstOf => "in a branch of `first of`, which a sibling that wins can cut",
+        }
+    }
 }
 
 /// A `within` or a `first of` checked, for its timing label once the package is checked (IF2,
