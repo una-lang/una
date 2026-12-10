@@ -900,5 +900,9 @@ fn a_label_under_a_refinement_is_read_as_the_label_of_its_position() {
     );
     assert_eq!(odd.top_label(), secret());
     assert!(matches!(odd.unlabeled(), Ty::Int), "{odd:?}");
-    assert!(Ty::Refined(any(), Shared::new(Ty::Int)).top_label().is_public());
+    assert!(
+        Ty::Refined(any(), Shared::new(Ty::Int))
+            .top_label()
+            .is_public()
+    );
 }
