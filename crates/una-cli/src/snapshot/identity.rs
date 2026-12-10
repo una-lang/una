@@ -240,10 +240,7 @@ fn unique(
 /// # Errors
 ///
 /// [`IdentityError::DuplicateName`] when a side has two symbols with one qualified name.
-pub fn match_symbols(
-    baseline: &[Symbol],
-    current: &[Symbol],
-) -> Result<Vec<Match>, IdentityError> {
+pub fn match_symbols(baseline: &[Symbol], current: &[Symbol]) -> Result<Vec<Match>, IdentityError> {
     let baseline_names = by_name(baseline, Side::Baseline)?;
     by_name(current, Side::Current)?;
 
@@ -315,12 +312,7 @@ pub fn match_symbols(
             continue;
         }
         if let Some(source) = lost.get(&symbol.fingerprint).filter(|o| o.count == 1) {
-            *slot = Some((
-                None,
-                MatchKind::ExtractedFrom {
-                    from: source.index,
-                },
-            ));
+            *slot = Some((None, MatchKind::ExtractedFrom { from: source.index }));
         }
     }
 
@@ -538,10 +530,7 @@ mod tests {
     #[test]
     fn a_function_made_of_a_removed_run_is_extracted_from_it() {
         let baseline = [with_runs(fun("m.big", 1), &[10, 11, 12])];
-        let current = [
-            with_runs(fun("m.big", 2), &[10, 12]),
-            fun("m.helper", 11),
-        ];
+        let current = [with_runs(fun("m.big", 2), &[10, 12]), fun("m.helper", 11)];
         let matches = match_symbols(&baseline, &current).unwrap();
         assert_eq!(
             named(&baseline, &current, &matches),
@@ -559,10 +548,7 @@ mod tests {
     fn a_run_still_present_is_not_extracted() {
         // The run is still in `m.big`: the new function copies it, it does not extract it.
         let baseline = [with_runs(fun("m.big", 1), &[10, 11])];
-        let current = [
-            with_runs(fun("m.big", 2), &[10, 11]),
-            fun("m.copy", 11),
-        ];
+        let current = [with_runs(fun("m.big", 2), &[10, 11]), fun("m.copy", 11)];
         let matches = match_symbols(&baseline, &current).unwrap();
         assert_eq!(
             named(&baseline, &current, &matches),

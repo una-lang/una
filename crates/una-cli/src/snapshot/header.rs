@@ -377,8 +377,7 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     use super::{
-        Document, Header, HeaderError, OwnKeys, PackageId, Schema, SymbolEntry, Tool,
-        source_digest,
+        Document, Header, HeaderError, OwnKeys, PackageId, Schema, SymbolEntry, Tool, source_digest,
     };
     use crate::snapshot::identity::{Fingerprint, SymbolKind};
 
@@ -418,7 +417,11 @@ mod tests {
             vec![
                 entry(SymbolKind::Lambda, "billing.refunds.issue#1", 0x22),
                 entry(SymbolKind::Function, "billing.refunds.issue", 0x11),
-                entry(SymbolKind::HandlerOperation, "billing.ledger.memory.credit", 0x33),
+                entry(
+                    SymbolKind::HandlerOperation,
+                    "billing.ledger.memory.credit",
+                    0x33,
+                ),
                 entry(SymbolKind::Predicate, "billing.refunds.is_support", 0x44),
             ],
         )
