@@ -515,3 +515,16 @@ In the Target, Question 3, rule 16, rule 18 and the Glossary, "the promise of ed
    - (e) a warning that an accepted record adds and states never changes a result (U7017, ADR 0145) is not a change to the edition, from the release that record names and at the place it names.
 6. **Rule 6, the changelog.** Edition `0.3` gets a heading like those of `0.4` and `0.5`, and stable editions get a heading of their own. The kinds of rule 6 gain "looser", "conformance fix" and "solver". An entry belongs under these headings when it changes what an edition accepts or rejects, or the result of a program it accepts, whatever its subject; every changelog fragment declares `editions:` and `kind:`, and a test refuses one without them.
 7. **Rule 13.** From the stabilizing release, edition `0.3` has the promise of rule 16. The narrower preview terms of rule 13 end with it.
+
+## Amendment (2026-12-10, Accepted): editions `0.3` and `0.4` leave `main` (ADR 0145)
+
+- Status: Accepted by the Owner on 2026-12-10, with ADR 0145 (decision 80), and in its revised text after review (decision 83, item 2: option 3 for question A, yes for question B, and the seven stricter fixes). The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs. The text is ADR 0145's Appendix A, unchanged.
+- Issue: #2935.
+
+1. **Rule 16.** From the release that ADR 0145 rule 1 names, the promise of editions `0.3` and `0.4` binds the releases that served them, which stay published and unchanged, and no later release serves them. This is the reading that this record's amendment of 2026-12-01 gives for editions `0.1` and `0.2`. Until that release, rule 16 binds every release that serves them, unchanged.
+2. **Rule 12, at the retirement release.** At the release that an accepted retirement plan names, and only there, the `preview` gate treats the editions that plan retires as follows:
+   - **Excluded items.** An item of its corpus is excluded from the comparison, at the previous tag and at the candidate, when the item holds a package of a retired edition: a root or a dependency, vendored or mirrored, by its manifest or by the fallback of a manifest that does not read. The items are the conformance cases, `examples/`, the `docs/std` packages, and the hunt's fixed slice and regression corpus.
+   - **The justification.** The deletion of an excluded item passes with the justification "retired (ADR 0145)". The new cases that test the refusal and the fallback are excluded at the candidate by the same rule, and checked by the conformance suite's expectations.
+   - **Everything else is compared.** Any other difference of an item of an edition that the release still serves fails, as before.
+   - **After that release,** the gate does not cover the retired editions.
+3. **Rule 11.** From the release that ADR 0145 rule 1 names, the edition test compares each edition `main` serves with the edition before it, from `0.5` against `0.6`. Until that release, its pairs `0.3`→`0.4` and `0.4`→`0.5` stay, as ADR 0144 G2 and G5 require.

@@ -211,3 +211,14 @@ Rule 4's plan for editions `0.1` and `0.2` is ADR 0140. In the Target, "Editions
 **Cost.** No algorithm and no run-time or check-time work. An edition switch in the checker is an O(1) table lookup. The cost of serving editions is in tests: the conformance suite, the edition-test pairs and the hunt families grow linearly in the number of editions `main` serves. Under rule 4 that number returns to two after each retirement plan lands.
 
 **The documents.** `docs/release-gates.md` rule 5 takes the text of item 7. `spec/13 §7`, the guide's edition page and `docs/plan/roadmap.md` cite this amendment when ADR 0144's release lands, and ADR 0145 when its switch lands. ADR 0121 gets a dated note with item 2, carried with ADR 0144.
+
+## Amendment (2026-12-10, Accepted): the plan for editions `0.3` and `0.4` is accepted (ADR 0145)
+
+- Status: Accepted by the Owner on 2026-12-10, with ADR 0145 (decision 80), and in its revised text after review (decision 83, item 2: option 3 for question A, yes for question B, and the seven stricter fixes). The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs. The text is ADR 0145's Appendix A, unchanged.
+- Issue: #2935.
+
+- Rule 4's plan for editions `0.3` and `0.4`, which the amendment of 2026-12-10 (item 4) requires, is ADR 0145.
+- **The editions served.** From the release that ADR 0145 rule 1 names, `main` serves edition `0.5`, stable, and the current preview. Until that release, the Target's "Editions `0.1` to `0.3` keep their names, their terms and their promise", and the amendment of 2026-12-01's "Edition `0.3` keeps its name, terms and promise", hold for editions `0.3` and `0.4`. From it, they read as rule 16 of ADR 0121 reads after its amendment by ADR 0145.
+- **If the retirement falls after 1.0.** When ADR 0145 rule 2 (d) places the retirement release after v1.0.0, release 1.0 serves editions `0.3` and `0.4` as older editions of rule 4, with that release named in 1.0's release notes, in U7017 and in `una --version`. The promise of 1.0 does not cover them beyond that release, and their retirement there is not a break of it (ADR 0145 question A, option 3, decision 83).
+- **Two open previews.** Rule 4 counts one current preview; this amendment allows no second open preview, and edition `0.8` does not open while `0.6` is a preview (ADR 0145 rule 7a, decision 83).
+- Rules 5 and 8 are unchanged.
