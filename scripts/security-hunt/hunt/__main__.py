@@ -7,12 +7,16 @@
     python3 -m hunt gate --una PATH --out DIR --tip SHA
     python3 -B -m hunt timing --una PATH --out DIR [--seed 973] [--count 40] [--z3 PATH]
     python3 -B -m hunt servers --una PATH --out DIR [--seed 1011] [--count 40] [--z3 PATH]
+    python3 -B -m hunt loops --una PATH --out DIR [--seed 2908] [--count 20] [--workers 2]
 
 `gen --ops W` and `repro --op W1` reach family W (tasks and time, #973), which no default
 selection and no gate includes: `timing` runs it, through must-reject and the oracle under the
 cost clock (`spec/27 §8` rule 6, `hunt/costclock.py`). Likewise `gen --ops N` and `repro --op N1`
 reach family N (servers, #1011), which `servers` runs through scripts of connections
-(`spec/31 §8` rule 6, `hunt/serving.py`) with a test build of `una`.
+(`spec/31 §8` rule 6, `hunt/serving.py`) with a test build of `una`. `gen --ops L` and
+`repro --op L1` reach family L (long-running loop forms, #2908), in editions 0.5 and 0.4, which
+`loops` runs through must-reject, the oracle, the accounting oracle and the verified run
+(`hunt/longrun.py`).
 
 `gen` and `repro` only write files. `reject`, `keep`, `gate`, `timing` and `servers` run the compiler,
 which is heavy work: only in a machine slot. `gate` is the release gate's fixed run
@@ -24,8 +28,10 @@ import os
 import sys
 from collections import Counter
 
-from . import costclock, drivers, gate, serving
-from .families import OPERATORS, SERVER_OPERATORS, TIMING_OPERATORS, editions_for, family_of
+from . import costclock, drivers, gate, longrun, serving
+from .families import (LOOP_OPERATORS, OPERATORS, SERVER_OPERATORS, TIMING_OPERATORS,
+                       editions_for, family_of)
+from .families.loops import EDITIONS as LOOP_EDITIONS
 from .families.servers import EDITIONS as SERVER_EDITIONS
 from .families.timing import EDITIONS as TIMING_EDITIONS
 from .program import derive_seed, write_manifest
@@ -35,7 +41,7 @@ def select_ops(spec):
     if not spec:
         return sorted(OPERATORS, key=lambda o: (family_of(o), int(o[len(family_of(o)):])))
     out = []
-    every = {**OPERATORS, **TIMING_OPERATORS, **SERVER_OPERATORS}
+    every = {**OPERATORS, **TIMING_OPERATORS, **SERVER_OPERATORS, **LOOP_OPERATORS}
     for part in spec.split(","):
         part = part.strip()
         if part in every:
@@ -59,6 +65,7 @@ def cmd_gen(a):
             # gate's programs can be checked outside it (#1911).
             editions = (TIMING_EDITIONS if op in TIMING_OPERATORS else
                         SERVER_EDITIONS if op in SERVER_OPERATORS else
+                        LOOP_EDITIONS if op in LOOP_OPERATORS else
                         editions_for(op, i) if a.editions == "gate" else a.editions.split(","))
             for edition in editions:
                 programs.append(drivers._build(op, seed, edition))
@@ -147,7 +154,21 @@ def main(argv=None):
     sv.add_argument("--count", type=int, default=serving.COUNT,
                     help="programs per operator of family N")
     sv.add_argument("--z3", help="the pinned solver: its directory goes first on the runs' PATH")
+    lp = sub.add_parser("loops")
+    lp.add_argument("--una", required=True)
+    lp.add_argument("--out", required=True)
+    lp.add_argument("--seed", type=int, default=longrun.SEED)
+    lp.add_argument("--count", type=int, default=longrun.COUNT,
+                    help="programs of L4 per edition; the other operators take two per form")
+    lp.add_argument("--per-form", type=int, default=longrun.PER_FORM,
+                    help="programs per form and edition of L1, L2, L3 and L5")
+    lp.add_argument("--workers", type=int, default=longrun.WORKERS)
+    lp.add_argument("--z3", help="the pinned solver: its directory goes first on the runs' PATH")
     a = ap.parse_args(argv)
+    if a.cmd == "loops":
+        longrun.WORKERS = a.workers
+        return longrun.run(os.path.realpath(a.una), a.out, a.seed, a.count,
+                           os.path.realpath(a.z3) if a.z3 else None, a.per_form)
     if a.cmd == "gate":
         return gate.run(os.path.realpath(a.una), a.out, a.tip, os.path.realpath(a.core_check),
                         os.path.realpath(a.z3))

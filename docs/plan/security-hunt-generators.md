@@ -203,6 +203,24 @@ The `reply` events of N5 are not counted: the fallback replies under a program c
 
 The run takes the first 40 seeds of each operator and then, for each form those did not reach, the first later seed that has it, so every form runs (243 programs). Measured on an Apple M1 Max with a debug test build of `una` at a load average of 7 to 46 from other work (2026-11-09): 203 programs of N1 to N5 in 10 seconds, and 750 with seed 3, 150 per operator, in 35 seconds, all clean; the whole run of 243 programs, N6 through the oracle (20 programs compared at 100 variants, 20 closed calls rejected), in 17 seconds, PASS.
 
+### L. Long-running loop forms (ADR 0116, `spec/26`, #2908)
+
+Editions 0.5 and 0.4 (edition 0.4 writes `let` and `let edit` where 0.5 writes `const` and `var`). `for ever`, `on stop`, `stop`, `skip`, `for until c decreases m` and `diverges`, crossed with `take`, labels, policies and `checked` in each block, and `start` in `on stop`. Every refused form has a twin, the nearest form a correct checker accepts. The family is not in the `hunt` gate's fixed run: `hunt loops` (`scripts/security-hunt/hunt/longrun.py`) runs it, seed 2908.
+
+| Operator | Rules | Forms (refused, then twins) | Judge |
+|---|---|---|---|
+| L1 | `spec/17 §3` rule 3, `spec/26 §3` rule 2, §5 rule 4 | a binding taken at the end of the body, before a `skip`, before a `stop` and read after the loop, before a `stop` and read in `on stop`, before the loop and given a value only in the body (the host stop at the first iteration), each in `for`, `for until` and `for ever` where it applies (U2017); twins revived before the `skip` or the `stop`, or never read after a `stop` | must-reject |
+| L2 | ADR 0116 rules 8 to 10 | `for ever` or a `diverges` call in a function without `diverges`, in a lambda, a `together` task, a `first of` branch, a handler's operation, an `on stop` block, a `start` in `on stop`, the body of a `for ever`, and a `via` that says `diverges` (U3027); twins with `diverges` in the header, `start` of a `diverges` function in the body, a `start` that ends in `on stop`, a bounded `via` | must-reject |
+| L3 | `spec/26 §3`, §4, §5 | `stop when` on a secret, `stop` in a secret branch, a `for until` condition on a secret (U4002, U4001), a public print after a secret `skip`, a secret `on stop` shown (U4003); twins that keep the secret in a secret binding | must-reject, the two-run oracle |
+| L4 | `spec/07 §5` rule 5, `spec/06 §6` | accepted programs with policy calls in a `for ever` body, its `stop when`, its `on stop`, a `for until` condition and body, and a `for` body, and `checked` in a `for until` condition or a body | the accounting oracle |
+| L5 | ADR 0071 D2, ADR 0116 V3, `spec/26 §4` rule 4 | after `for ever ... on stop`, a list appended or an array rebound (#2815); a division in a `for until` or `stop when` condition without a guard (UNA-SA-026); a measure that grows (U5001, U5002); twins that keep the length or guard the divisor | the verified run |
+
+**The accounting oracle.** `una --json report` must list, in `information.policy_calls`, each policy call site the program writes, once, and no other, and count in `escapes.checked` each `checked` it writes. The generator records the sites with the position of each (`Program.sites`).
+
+**The verified run.** The full check (`una check`) must refuse each guardless L5 form with U5001 or U5002 and prove its twin; the twin's `una run` must end with exit 0, never with U8001, the abort of a check that a proof excluded.
+
+The run takes, per edition, the first two seeds of each form of L1, L2, L3 and L5 and 20 seeds of L4 (208 programs). The findings of open cards (#2844, #2847, #2848, #2852) are pinned by form in `KNOWN`: reported apart, and an error once they no longer reproduce. Each judge has a canary and a floor.
+
 ### R. Refactors that keep every label (must-keep)
 
 Each is applied to accepted and to rejected programs, and must not change the verdict. They rewrite the root package's own modules, under `src/`, only: a dependency's files are pinned by a consent's digest, a vendored copy's digest and a registry's statements, so a rewrite of them would change a verdict by design (#1001).
