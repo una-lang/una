@@ -14,7 +14,7 @@ handler names() for Store
     if file == "missing"
       fail NotFound
     else
-      "ana"
+      "owner-1"
 
 labeled(s: internal Int) -> Unit
   uses @store: Store[owner gives internal]

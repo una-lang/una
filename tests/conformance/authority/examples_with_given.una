@@ -62,5 +62,5 @@ example "a digest is the fake hash"
 
 example "a host capability may be given a handler"
   given @console = fake_console()
-  do greet("Ana")
+  do greet("world")
   expect performed @console.print

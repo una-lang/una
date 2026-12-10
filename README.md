@@ -151,7 +151,7 @@ or `sh install.sh --uninstall` with a local copy of the script.
 
 The [releases page](https://github.com/una-lang/una/releases) also has an archive per platform with its digest beside it: from v0.4.0, macOS arm64 and Linux arm64, and from v0.5.3 Linux x86_64 again (releases before v0.4.0 also have Linux x86_64; the installer installs none of those releases, as above).
 
-- **Guides.** Each archive, and an installation, also holds the guides under `docs/guide/`: [Getting started](docs/guide/getting-started.md), the [language guide](docs/guide/syntax-reference.md), [Una for agents](docs/guide/una-for-agents.md) and its [compact form](docs/guide/una-compact.md), under 2,000 tokens, so an agent can learn edition `0.2` from the archive alone, with `una explain <code>` for each diagnostic; the edition `0.4` pages are in the repository and on the site.
+- **Guides.** Each archive, and an installation, also holds the guides under `docs/guide/`: [Getting started](docs/guide/getting-started.md), the [language guide](docs/guide/syntax-reference.md), [Una for agents](docs/guide/una-for-agents.md) and its [compact form](docs/guide/una-compact.md), under 2,000 tokens, so an agent can learn edition `0.2` from the archive alone, with `una explain <code>` for each diagnostic, and the tutorial [Your first program](docs/guide/first-program.md) and [Known limits](docs/guide/known-limits.md); the edition `0.4` pages are in the repository and on the site.
 - **Runtime.** An archive whose `una` has the runtime built in holds no `lib/`; with an earlier archive, keep `lib/` beside `una`.
 - **Solver.** Z3 5.1.0 is built into `una`, and `una --version` prints its version. When the solver cannot run, `una check` fails with U5003, for example when it runs as root, which the solver refuses (in a container, run as an ordinary user: `docker run --user 1000:1000 ...`): verification never passes silently.
 
@@ -163,7 +163,7 @@ The `una` in the macOS archive is ad hoc signed and is not notarized. A browser 
 
 ## A taste
 
-From [`examples/wordfreq`](examples/wordfreq), the program of the [first-program tutorial](https://github.com/una-lang/una/blob/main/docs/guide/first-program.md). It uses maps and text operations, in edition `0.5`, the newest edition (a preview), from v0.5.2:
+From [`examples/wordfreq`](examples/wordfreq), the program of the [first-program tutorial](docs/guide/first-program.md). It uses maps and text operations, in edition `0.5`, the newest edition (a preview), from v0.5.2:
 
 ```una
 --- The first letter of a word.
@@ -310,7 +310,7 @@ Every command but `una lsp` takes `--json` and prints exactly one JSON document,
 | Document | What it is |
 | --- | --- |
 | [Getting started](docs/guide/getting-started.md) | Five minutes: install, a contract that fails, its repair and the proof |
-| [Your first program](https://github.com/una-lang/una/blob/main/docs/guide/first-program.md) | A tutorial, from the quickstart's package to a verified, natively built program |
+| [Your first program](docs/guide/first-program.md) | A tutorial, from the quickstart's package to a verified, natively built program |
 | [Language guide](docs/guide/syntax-reference.md) | Every construct, with its diagnostics |
 | [Una for agents](docs/guide/una-for-agents.md) | A compact reference for agents writing Una; every code block is checked by the tests |
 | [Known limits](docs/guide/known-limits.md) | What this release does not do, or does only with limits, in edition 0.4, each item with its rule |

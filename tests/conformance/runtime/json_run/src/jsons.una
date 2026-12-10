@@ -1,9 +1,9 @@
 -- test: parse_json reads strict RFC 8259 JSON into Json, with exact integers, decimals kept as written and objects in key order; to_json writes the canonical form; failures name the first error in reading order, in scalar values, including a duplicate key and nesting past 512; quote_json escapes for JSON; both engines agree (spec/23, ADR 0073)
 -- spec: spec/23 §3
 -- grant: console
--- expect: run-output "canonical: {\"a\":[1,2.50,-1E+3,true,null],\"b\":{},\"name\":\"Ana \\\"A\\\" \\u2028\"}"
+-- expect: run-output "canonical: {\"a\":[1,2.50,-1E+3,true,null],\"b\":{},\"name\":\"c1 \\\"A\\\" \\u2028\"}"
 -- expect: run-output "big: 123456789012345678901234567891 Decimal(\"0.1\")"
--- expect: run-output "name: \"Ana \\\"A\\\" \\u2028\", missing: ?"
+-- expect: run-output "name: \"c1 \\\"A\\\" \\u2028\", missing: ?"
 -- expect: run-output "errors: syntax at 0 / syntax at 3 / syntax at 1 / duplicate key at 7 / syntax at 2 / syntax at 6 / too deep at 512 / ok"
 -- expect: run-output "built: [\"x\",{\"k\":-0.5}] quoted: \"tab\\tq\\\"\""
 -- expect: run-output "long: number too long at 1 / ok, integers: null"
@@ -51,7 +51,7 @@ decimal(t: Text) -> Json
 pub main() -> Unit
   uses @console: Console[print]
 =
-  const text = " \{ \"name\": \"Ana \\\"A\\\" \\u2028\", \"b\": \{\}, \"a\": [1, 2.50, -1E+3, true, null] \} "
+  const text = " \{ \"name\": \"c1 \\\"A\\\" \\u2028\", \"b\": \{\}, \"a\": [1, 2.50, -1E+3, true, null] \} "
   const doc = text.parse_json()
     if error use Null
   @console.print("canonical: {doc.to_json()}")

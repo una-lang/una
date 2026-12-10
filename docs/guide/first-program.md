@@ -230,4 +230,4 @@ The pages on what edition `0.4` added are [Tasks and time](tasks-and-time.md), [
 - **With an agent:** [Una, compact](una-compact.md) is the language in one page, and [the guide for agents](una-for-agents.md) is the full reference to edition `0.2`, with notes where the later editions differ.
 - **A construct:** [the syntax reference](syntax-reference.md) lists the constructs of edition `0.2`, and some of what the later editions add.
 - **A diagnostic:** `una explain <code>` explains any code, with examples.
-- **The definition:** [the specification](https://github.com/una-lang/una/tree/main/docs/spec) is normative.
+- **The definition:** [the specification](../spec/) is normative.

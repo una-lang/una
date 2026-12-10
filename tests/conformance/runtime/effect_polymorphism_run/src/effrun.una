@@ -1,16 +1,16 @@
 -- test: from edition 0.2, `map`, `filter`, `fold`, `first_where` and a user function with `uses of` run effectful and failing functions left to right, once per element; a failure stops them, and effects already performed stay performed (spec/14 §1, ADR 0062)
 -- spec: spec/14 §1
 -- grant: console
--- expect: run-output "map ann"
--- expect: run-output "map bo"
+-- expect: run-output "map k10"
+-- expect: run-output "map k2"
 -- expect: run-output "map "
--- expect: run-output "map cy"
--- expect: run-output "each ann"
--- expect: run-output "each bo"
+-- expect: run-output "map k3"
+-- expect: run-output "each k10"
+-- expect: run-output "each k2"
 -- expect: run-output "each "
--- expect: run-output "each cy"
--- expect: run-output "shout ann"
--- expect: run-output "shout bo"
+-- expect: run-output "each k3"
+-- expect: run-output "shout k10"
+-- expect: run-output "shout k2"
 -- expect: run-output "7 0 0 true 0"
 module effrun
 
@@ -40,7 +40,7 @@ pub each_of(xs: List[Text], f: fn(Text) -> Unit) -> Unit
 pub main() -> Unit
   uses @console: Console[print]
 =
-  const names = ["ann", "bo", "", "cy"]
+  const names = ["k10", "k2", "", "k3"]
   const shown = names.map(each: fn(n) -> @console.print("map {n}"))
   each_of(names, f: fn(n) -> @console.print("each {n}"))
   const total = names.fold(initial: 0, step: fn(sum, n) -> sum + n.len)

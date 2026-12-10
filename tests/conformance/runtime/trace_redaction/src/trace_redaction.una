@@ -18,7 +18,7 @@ pub handler vault() for Vault
 pub store(pin: secret Text) -> Unit
   uses @vault: Vault[keep]
 =
-  let card = Card(owner: "Ana", number: pin)
+  let card = Card(owner: "acct-1", number: pin)
   @vault.keep("t", card, extra: [pin, "x"], maybe: Some(pin), raw: pin)
 
 test "the trace does not show the pin"

@@ -14,6 +14,10 @@ definition `[ref]: target` (#719):
 - or, when it starts with `/`, is a page of the website's Learn section: `/learn/` and lowercase
   route segments, each ending in `/`, with an optional plain `#anchor` (#859). The website build
   checks that the route exists (its learn-pages.json); here only its form is checked.
+A URL is not checked, except that none may name a file of this repository on GitHub
+(`https://github.com/una-lang/una/blob/...`, #2614): such a link sends a reader of the website or
+of an older release to the file on GitHub, not to the page of their version, so it is written
+relative.
 A percent-encoded path or fragment is decoded first, and a malformed escape is refused.
 
 A heading's fragment is the id the website gives it (una-lang/website,
@@ -269,6 +273,8 @@ REFERENCE = re.compile(
 MALFORMED_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 # A link to a page of the website's Learn section (#859).
 LEARN = re.compile(r"/learn/(?:[a-z0-9]+(?:-[a-z0-9]+)*/)*(?:#[a-z0-9]+(?:-[a-z0-9]+)*)?")
+# A link to a file of this repository on GitHub, at any revision (#2614).
+OWN_FILE = re.compile(r"^https?://(?:www\.)?github\.com/una-lang/una/blob/", re.IGNORECASE)
 
 
 def resolve(page, target):
@@ -293,6 +299,8 @@ def problems(root, docs, files, dirs):
     found = []
 
     def target_problem(page, target):
+        if OWN_FILE.match(target):
+            return "names a file of this repository by its GitHub URL; link it relatively"
         if re.match(r"^[a-z]+:", target) or target.startswith("//"):
             return None
         if target.startswith("/"):
@@ -377,6 +385,12 @@ def self_test():
         "a /learn/ link without its trailing slash": "[x](/learn/capabilities)",
         "a /learn/ link with a query": "[x](/learn/capabilities/?x=1)",
         "a /learn/ link with markup in its anchor": "[x](/learn/capabilities/#<b>)",
+        "a GitHub URL of a file of this repository": (
+            "[x](https://github.com/una-lang/una/blob/main/docs/b.md)"
+        ),
+        "a GitHub URL of a file of this repository at a tag": (
+            "[r]: https://github.com/una-lang/una/blob/v0.5.5/docs/b.md"
+        ),
     }
     # `i%zz.png` is tracked, so the malformed escape that names it is refused for the escape alone.
     files = {"docs/a.md", "docs/b.md", "docs/sub/i.png", "docs/sub/a b.png", "docs/sub/i%zz.png"}

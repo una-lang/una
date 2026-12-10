@@ -5,6 +5,6 @@ import std.collections (Queue, to_queue)
 pub main() -> Unit
   uses @console: Console[print]
 =
-  var line: Queue[Text] = to_queue(["Ana", "Bo"])
-  edit line.push_front(item: "Cy")
+  var line: Queue[Text] = to_queue(["c1", "c2"])
+  edit line.push_front(item: "c3")
   @console.print("{line.items()}")

@@ -2,7 +2,7 @@
 # Builds the native runtime library and then `una`, with that runtime built into it, in release
 # mode (ADR 0124 rules 12, 14 and 18, step 2), and packs `una` with the license and the readme
 # into target/release-archives/una-<version>-<target>.tar.gz, with `una`, `LICENSE`, `README.md`
-# and the four guides under `docs/guide/` (#410, #430) and no `lib/` (ADR 0059's amendment of
+# and the six guides under `docs/guide/` (#410, #430) and no `lib/` (ADR 0059's amendment of
 # ADR 0124), and its SHA-256 digest beside it in a .sha256 file (ADR 0035 rule 3). The runtime
 # that `una` embeds stays at target/release-remapped/embed/libuna_rt.a, where
 # scripts/check-release.sh scans it. Each target builds natively on its own
@@ -253,8 +253,10 @@ out="$root/target/release-archives"
 rm -rf "${out:?}/$name" "$out/$name.tar.gz" "$out/$name.tar.gz.sha256"
 mkdir -p "$out/$name/docs/guide"
 cp "$built/release/una" LICENSE README.md "$out/$name/"
-# The guides, at the paths the README links, so the archive alone teaches Una (#410, N-65).
-cp docs/guide/getting-started.md docs/guide/syntax-reference.md docs/guide/una-compact.md docs/guide/una-for-agents.md "$out/$name/docs/guide/"
+# The guides, at the paths the README links, so the archive alone teaches Una (#410, N-65); the
+# tutorial and the known limits too, which the README and Getting started link relatively (#2614).
+cp docs/guide/first-program.md docs/guide/getting-started.md docs/guide/known-limits.md \
+    docs/guide/syntax-reference.md docs/guide/una-compact.md docs/guide/una-for-agents.md "$out/$name/docs/guide/"
 
 # The archive is a function of the commit, so two builds of one commit give the same bytes
 # (#679): the binaries already are, with the paths above remapped, and the packing fixes what
