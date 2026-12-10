@@ -179,7 +179,7 @@ pub looks_valid(raw: Text) -> Bool = valid_phone(raw)
 Further rules:
 
 - **Naming is not establishing.** The `where` clause of a kind, and the `requires` and `ensures` clauses of a capability operation, may name an opaque predicate, since they state the fact without establishing it.
-- **Sound by construction.** The solver knows nothing about an opaque predicate beyond facts established at run time, so it cannot introduce an inconsistency.
+- **Sound by construction.** The solver knows nothing about an opaque predicate beyond facts established at run time, so it cannot introduce an inconsistency. That holds because a predicate is a function of its arguments: a body that reaches `within`, `first of`, `for ever within` or a `limiter`, whose outcomes depend on the machine's timing, is U2015, in the body or in the code it calls.
 - **Budgeted.** Each `checked` counts against the module's escape budget, U7003 beyond it.
 
 ## Diagnostics
