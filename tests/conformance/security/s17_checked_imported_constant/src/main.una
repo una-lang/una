@@ -1,4 +1,4 @@
--- test: a `secret` module constant brought in by `import` and read in a `checked` predicate labels its failure, so a public failure is U4002 (S-17, #2846)
+-- test: a `secret` module constant brought in by `import` and read in a `checked` predicate labels its failure, so a public failure is U4002 (S-17, #2892)
 -- spec: spec/10 §13
 -- expect: error U4002 at src/main.una:16:3
 module main

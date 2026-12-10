@@ -1,4 +1,4 @@
--- test: an `in` range of an expression cannot name a module constant as a bound, so a `checked` predicate cannot read a `secret` constant through one (S-17, #2846)
+-- test: an `in` range of an expression cannot name a module constant as a bound, so a `checked` predicate cannot read a `secret` constant through one (S-17, #2892)
 -- spec: spec/02 §2, §7
 -- expect: error U0101 at src/main.una:15:23
 module main

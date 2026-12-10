@@ -1,4 +1,4 @@
--- test: a module constant of a record kind whose field is `secret`, read through that field in a `checked` predicate, labels its failure, so a public failure is U4002 besides the U2014 of a record constant in the refinement language (S-17, #2846)
+-- test: a module constant of a record kind whose field is `secret`, read through that field in a `checked` predicate, labels its failure, so a public failure is U4002 besides the U2014 of a record constant in the refinement language (S-17, #2892)
 -- spec: spec/10 §13
 -- expect: error U4002 at src/main.una:22:3
 -- expect: error U2014 at src/main.una:22:19

@@ -1,4 +1,4 @@
--- test: a `public` parameter that shadows a `secret` module constant is the value a `checked` predicate reads, so the check stays allowed (S-17 twin, #2846)
+-- test: a `public` parameter that shadows a `secret` module constant is the value a `checked` predicate reads, so the check stays allowed (S-17 twin, #2892)
 -- spec: spec/10 §13
 -- expect: ok
 module main

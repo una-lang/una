@@ -268,4 +268,4 @@ Further rules:
 - `spec/10 §7`: T-Checked and its label rule; `spec/10 §13.2`: the predicate's other reads; `spec/10 §13.5`: its reads that are not locals, module constants and predicate calls.
 - `spec/07 §3` rule 3: failures under the program counter.
 - `spec/18 §4` rule 4: narrowing conversions.
-- Decision record: ADR 0089, for the labels a predicate reads, and its amendment of 2026-12-10 (#2846), for module constants and predicate calls.
+- Decision record: ADR 0089, for the labels a predicate reads, and its amendment of 2026-12-10 (#2892), for module constants and predicate calls.

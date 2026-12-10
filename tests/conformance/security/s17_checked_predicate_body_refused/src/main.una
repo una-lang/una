@@ -1,4 +1,4 @@
--- test: a predicate whose declared result is `public` and whose body reads a `secret` module constant, directly, through a branch or through another predicate, is U4001 in its body, so it cannot carry the constant into a `checked` predicate unlabeled (S-17, #2846)
+-- test: a predicate whose declared result is `public` and whose body reads a `secret` module constant, directly, through a branch or through another predicate, is U4001 in its body, so it cannot carry the constant into a `checked` predicate unlabeled (S-17, #2892)
 -- spec: spec/10 §13
 -- expect: error U4001 at src/main.una:13:49
 -- expect: error U4001 at src/main.una:15:55

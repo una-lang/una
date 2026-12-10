@@ -1,4 +1,4 @@
--- test: a predicate called in method syntax is not a name that the walk of a `checked` predicate collects, so only the label of the predicate's own type counts it, and a public failure is U4002 (S-17, #2846)
+-- test: a predicate called in method syntax is not a name that the walk of a `checked` predicate collects, so only the label of the predicate's own type counts it, and a public failure is U4002 (S-17, #2892)
 -- spec: spec/10 §13
 -- expect: error U4002 at src/main.una:21:3
 -- expect: error U4002 at src/main.una:26:3

@@ -1,4 +1,4 @@
--- test: in edition 0.4, which has no module constants, a `checked` predicate that calls a predicate whose declared result is `secret Bool` fails under that label, so a public failure is U4002 (S-17, #2846)
+-- test: in edition 0.4, which has no module constants, a `checked` predicate that calls a predicate whose declared result is `secret Bool` fails under that label, so a public failure is U4002 (S-17, #2892)
 -- spec: spec/10 §13
 -- expect: error U4002 at src/main.una:15:3
 module main

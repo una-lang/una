@@ -1,4 +1,4 @@
--- test: a predicate that calls another predicate whose result is `secret Bool` declares a `secret Bool` result itself, and a `checked` predicate that calls it fails under that label, so a public failure is U4002 (S-17, #2846)
+-- test: a predicate that calls another predicate whose result is `secret Bool` declares a `secret Bool` result itself, and a `checked` predicate that calls it fails under that label, so a public failure is U4002 (S-17, #2892)
 -- spec: spec/10 §13
 -- expect: error U4002 at src/main.una:19:3
 module main

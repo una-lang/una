@@ -2351,7 +2351,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 continue;
             }
             // A name that is not a local is a value the predicate reads too (`spec/10 §13.5`,
-            // ADR 0089 amendment of 2026-12-10, items 1 and 2; #2846): a module constant with
+            // ADR 0089 amendment of 2026-12-10, items 1 and 2; #2892): a module constant with
             // every label of its declared type (the declared label applies to each use, ADR
             // 0126 Question 3 and its "Information flow" section), and a predicate's call with
             // the label its declared result carries. The predicate's body is checked against
@@ -2383,7 +2383,7 @@ impl<'a> Checker<'_, 'a, '_> {
             ..self.ctx.clone()
         };
         // Path 2, the backstop (`spec/10 §13.5`, ADR 0089 amendment of 2026-12-10, item 3;
-        // #2846). No flow is checked inside the predicate (labels off), but its type still
+        // #2892). No flow is checked inside the predicate (labels off), but its type still
         // carries the labels of what it computes from, so the label of the predicate's own type
         // counts any read that path 1 does not name. A predicate called in method syntax,
         // `it.under_limit()`, is one: `reads` names its target `it`, not the predicate. Do not

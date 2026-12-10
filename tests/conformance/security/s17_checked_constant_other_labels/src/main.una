@@ -1,4 +1,4 @@
--- test: a module constant labeled `internal`, or `secret` with a category the package declares, read in a `checked` predicate labels its failure, so a public failure is U4002 whatever the label above `public` (S-17, #2846)
+-- test: a module constant labeled `internal`, or `secret` with a category the package declares, read in a `checked` predicate labels its failure, so a public failure is U4002 whatever the label above `public` (S-17, #2892)
 -- spec: spec/10 §13
 -- expect: error U4002 at src/main.una:18:3
 -- expect: error U4002 at src/main.una:23:3

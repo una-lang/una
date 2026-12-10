@@ -296,7 +296,7 @@ Each `via` function `f` has a failure-decision label $\ell_f$: `public` when its
 
 The check fails closed: anything it cannot read as the shape gives $\ell_f = \top$. `with` and `given` are the only ways to install a handler at this edition; a construct that installs or rebinds one must extend the shape. Where this section and §13.3 differ, this section wins.
 
-### 13.5 A `checked` predicate's reads that are not locals (2026-12-10, ADR 0089 amendment of 2026-12-10, ADR 0126, #2846)
+### 13.5 A `checked` predicate's reads that are not locals (2026-12-10, ADR 0089 amendment of 2026-12-10, ADR 0126, #2892)
 
 §13.2 counts the locals that φ reads. The rule of this section is the amendment of 2026-12-10 to ADR 0089; its background is ADR 0126 Question 3 and its "Information flow" section, by which a constant's declared label applies to each use. Besides the locals, φ reads in three ways:
 

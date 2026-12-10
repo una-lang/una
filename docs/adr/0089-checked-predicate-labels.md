@@ -66,10 +66,10 @@ Edition 0.1 has the same `checked` and the same checker code, so it has the same
 - **Forbid φ from reading anything but `it`.** This is simpler, but it breaks predicates that compare with a public bound passed as a parameter, `checked(raw, raw.len < limit)`, which are safe.
 - **Label the result instead of the failure.** `checked` fails, so its failure is what reveals φ; a labeled result does not stop the failure from being observed. Rejected.
 
-## Amendment (2026-12-10, Accepted): a `checked` predicate's reads that are not locals (#2846)
+## Amendment (2026-12-10, Accepted): a `checked` predicate's reads that are not locals (#2892)
 
-- Status: Accepted by the Owner on 2026-12-10 (decision 83, una#2846).
-- Card: #2846. Settles this record against ADR 0126 (module constants), and adds one rule. ADR 0126 is not amended and carries no pointer to this amendment.
+- Status: Accepted by the Owner on 2026-12-10 (decision 83, una#2892).
+- Card: #2892. Settles this record against ADR 0126 (module constants), and adds one rule. ADR 0126 is not amended and carries no pointer to this amendment.
 - The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
 
 **Context.** Rule 1 counts the locals that φ reads. It calls every other name in φ "pure" and counts only its arguments. When this record was accepted, every such name was a predicate or a function. ADR 0126 added module constants, whose declared label applies to each use (ADR 0126, Question 3 and "Information flow"). Read literally, rule 1 gave a constant in φ no label, and `checked(x, it < limit)` with `const limit: secret Int` had a public failure that reveals `limit`. A predicate declared with a labeled result, whose body reads such a constant, carried the same leak through a call.
