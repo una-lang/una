@@ -300,7 +300,7 @@ impl Vars {
         match node {
             Ty::Labeled(label, inner) => node.relabeled(resolve(inner), label),
             Ty::Refined(refinements, inner) => {
-                Ty::Refined(refinements.clone(), reuse(inner, resolve(inner)))
+                Ty::refined(refinements.clone(), reuse(inner, resolve(inner)))
             }
             Ty::List(element) => Ty::List(reuse(element, resolve(element))),
             Ty::Dense(dense, element) => Ty::Dense(*dense, reuse(element, resolve(element))),
@@ -375,7 +375,7 @@ impl Vars {
         match self.shallow(ty) {
             Ty::Labeled(label, inner) => self.head(&inner).with_label(&label),
             Ty::Refined(refinements, inner) => {
-                Ty::Refined(refinements, Shared::new(self.head(&inner)))
+                Ty::refined(refinements, Shared::new(self.head(&inner)))
             }
             other => other,
         }
@@ -780,7 +780,7 @@ fn overlay(ty: &Ty, from: &Ty) -> Ty {
     let refinements = from.refinements().or_else(|| ty.refinements()).cloned();
     let inner = match refinements {
         Some(refinements) if !matches!(inner, Ty::Error(_) | Ty::Never) => {
-            Ty::Refined(refinements, Shared::new(inner))
+            Ty::refined(refinements, Shared::new(inner))
         }
         _ => inner,
     };

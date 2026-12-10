@@ -1,0 +1,57 @@
+-- test: a type argument's label at a refined position over a type parameter (`List[Any[T]]` with `kind Any[T] = T where true`) is the label of that position: a `secret` argument is refused at a public reader, as without the refinement
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:23:49
+-- expect: error U4001 at src/m.una:25:45
+-- expect: error U4001 at src/m.una:27:46
+-- expect: error U4001 at src/m.una:32:25
+-- expect: error U4003 at src/m.una:42:17
+-- expect: error U4003 at src/m.una:43:17
+-- expect: error U4001 at src/m.una:56:24
+module m
+
+pub kind Any[T] = T where true
+
+wrap_option[T](x: T) -> Option[Any[T]] = Some(x)
+
+wrap_list[T](x: T) -> List[Any[T]] = [x]
+
+wrap_const[T](x: T) -> List[Any[T]]
+=
+  const y: Any[T] = x
+  [y]
+
+pub leak_option(s: secret Int) -> Option[Int] = wrap_option(s)
+
+pub leak_list(s: secret Int) -> List[Int] = wrap_list(s)
+
+pub leak_const(s: secret Int) -> List[Int] = wrap_const(s)
+
+pub leak_annotated(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  const xs: List[Int] = wrap_list(s)
+  @console.print("{xs}")
+
+pub leak_when(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  const o = wrap_option(s)
+  when o
+    is Some(v) ->
+      when v
+        is 0 -> @console.print("zero")
+        else -> @console.print("not zero")
+    is None -> unit
+
+show(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+
+pub leak_argument(s: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  const o = wrap_option(s)
+  when o
+    is Some(v) -> show(v)
+    is None -> unit

@@ -558,6 +558,7 @@ fn walked_flags(ty: &Ty) -> Flags {
         }
         Ty::Refined(_, inner) => Flags {
             refined: true,
+            normal: walked_flags(inner).normal && !matches!(**inner, Ty::Labeled(..)),
             ..walked_flags(inner)
         },
         Ty::Labeled(label, inner) => Flags {
@@ -800,4 +801,108 @@ fn resolving_with_solved_variables_and_the_resolver_give_what_rebuilding_gave() 
             );
         }
     }
+}
+
+// ----- a refined position keeps the label of what it refines outside it (ADR 0103) -----
+
+fn any() -> Shared<[Refinement]> {
+    std::iter::once(Refinement::Range("in 0..5".to_owned(), span())).collect()
+}
+
+fn secret() -> Label {
+    let mut label = Label::public();
+    label.level = Level::Secret;
+    label
+}
+
+/// Whether a refined node directly holds a labeled one, anywhere in `ty`: the shape whose
+/// label `top_label` and the flow check would not see before the fix.
+fn label_under_refinement(ty: &Ty) -> bool {
+    match ty {
+        Ty::Refined(_, inner) => {
+            matches!(**inner, Ty::Labeled(..)) || label_under_refinement(inner)
+        }
+        Ty::Labeled(_, inner) | Ty::List(inner) | Ty::Dense(_, inner) => {
+            label_under_refinement(inner)
+        }
+        Ty::Map(key, value) => label_under_refinement(key) || label_under_refinement(value),
+        Ty::Kind(_, args) | Ty::Coll(_, args) => args.iter().any(label_under_refinement),
+        Ty::Fn(function) => {
+            function.params.iter().any(label_under_refinement)
+                || label_under_refinement(&function.result)
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn instantiating_a_refined_type_parameter_puts_the_argument_label_outside_the_refinement() {
+    // `List[Any[T]]` with `kind Any[T] = T where true`, at `T := secret Int`.
+    let declared = Ty::List(Shared::new(Ty::Refined(any(), Shared::new(Ty::Param(0)))));
+    let args = [Ty::Int.with_label(&secret())];
+    let result = declared.substitute(&args);
+    assert!(!label_under_refinement(&result), "{result:?}");
+    let Ty::List(element) = &result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(element.top_label(), secret(), "{result:?}");
+    assert!(matches!(element.unlabeled(), Ty::Int), "{result:?}");
+    assert!(element.refinements().is_some(), "{result:?}");
+    // A labeled position over the refinement joins both labels, its refinements kept once.
+    let labeled = Label::symbol("A");
+    let declared = Ty::Refined(any(), Shared::new(Ty::Param(0))).with_label(&labeled);
+    let result = declared.substitute(&args);
+    assert!(!label_under_refinement(&result), "{result:?}");
+    assert_eq!(result.top_label(), labeled.join(&secret()), "{result:?}");
+    let Ty::Labeled(_, inner) = &result else {
+        panic!("{result:?}");
+    };
+    assert!(
+        matches!(&**inner, Ty::Refined(_, base) if matches!(**base, Ty::Int)),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn the_symbolic_label_of_a_refined_type_parameter_is_outside_the_refinement() {
+    let declared = Ty::Refined(any(), Shared::new(Ty::Param(0)));
+    let result = declared.symbolic(&["T".to_owned()]);
+    assert!(!label_under_refinement(&result), "{result:?}");
+    assert_eq!(result.top_label(), Label::symbol("T"), "{result:?}");
+}
+
+#[test]
+fn a_solved_variable_under_a_refinement_brings_its_label_outside() {
+    let declared = Ty::Refined(any(), Shared::new(Ty::Var(0)));
+    let result = declared.replace_vars(&|_| Ty::Int.with_label(&secret()));
+    assert!(!label_under_refinement(&result), "{result:?}");
+    assert_eq!(result.top_label(), secret(), "{result:?}");
+    // Resolving a type that holds the shape already puts it in normal form.
+    let odd = Ty::List(Shared::new(Ty::Refined(
+        any(),
+        Shared::new(Ty::Labeled(secret(), Shared::new(Ty::Var(0)))),
+    )));
+    assert!(!odd.flags().normal, "{odd:?}");
+    assert_eq!(odd.flags(), walked_flags(&odd), "{odd:?}");
+    let resolved = Vars::default().resolve_shape(&odd);
+    assert!(!label_under_refinement(&resolved), "{resolved:?}");
+    let mapped = odd.map_labels(&|l: &Label| l.clone());
+    assert!(!label_under_refinement(&mapped), "{mapped:?}");
+}
+
+#[test]
+fn a_label_under_a_refinement_is_read_as_the_label_of_its_position() {
+    // Defense in depth: the shape is never built now, but were it built, its label is not
+    // read as `public` and its shape is the one below the label.
+    let odd = Ty::Refined(
+        any(),
+        Shared::new(Ty::Labeled(secret(), Shared::new(Ty::Int))),
+    );
+    assert_eq!(odd.top_label(), secret());
+    assert!(matches!(odd.unlabeled(), Ty::Int), "{odd:?}");
+    assert!(
+        Ty::Refined(any(), Shared::new(Ty::Int))
+            .top_label()
+            .is_public()
+    );
 }
