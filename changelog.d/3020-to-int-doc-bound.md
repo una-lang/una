@@ -1,0 +1,1 @@
+- **The `to_int` documentation states its 4300-digit bound** (#3020). The doc comment of `to_int`, which the editor hover and `docs/std/listing.json` show, said a long text of digits is never `None` for its length; since the security fix of #914 a text of more than 4300 digits, the sign excluded and leading zeros counted, is `None`, as `spec/14 §1` states. No behavior changes.

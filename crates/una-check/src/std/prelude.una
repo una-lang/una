@@ -92,8 +92,9 @@ pub trim(t: Text) -> Text
 
 --- `Some` of the integer that `t` writes when `t` is an optional `-` followed by one or more
 --- ASCII digits, leading zeros allowed, and `None` for any other text: the empty text, `"-"`, a
---- leading `+`, whitespace or digits outside ASCII. `Int` has no bound, so a long text of digits
---- is never `None` for its length (`spec/14 §1`).
+--- leading `+`, whitespace or digits outside ASCII. A text of more than 4300 digits, the sign
+--- excluded and leading zeros counted, is `None` too, so the work it asks for stays linear in
+--- its length (`spec/14 §1`).
 pub to_int(t: Text) -> Option[Int] = None
 
 --- Whether `xs` has no elements (`spec/14 §1`).
