@@ -144,6 +144,9 @@ performance	crates/una-rt/src/values.rs	the_walk_of_start_is_linear_in_the_value
 performance	crates/una-http/src/limit.rs	charging_scales_linearly	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827); its clock is in history_growth
 performance	crates/una-rt/src/reactor.rs	registering_waking_and_removing_scale_linearly	a scaling bound; still blocks: its bound is not yet routed through the policy helper (follow-up of #2827); its clock is in register_wake_remove
 performance	crates/una-rt/src/sched.rs	requests_four_times_the_pool_scenario	the scheduler's share of the machine under a load of four times the pool, a bound on lateness; still blocks: not routed through the policy helper (follow-up of #2827)
+performance	crates/una-cli/tests/common/std_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-cli/tests/std_lists_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+performance	crates/una-cli/tests/std_text_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 hard-timeout	crates/una-diag/src/safe_write.rs	stale_private_directories_of_the_same_user_are_swept_and_nothing_else	reads the clock only to age its fixture directories; no time verdict; blocking
 hard-timeout	crates/una-http/src/limit.rs	a_bucket_lets_its_burst_through_then_waits	a deadline of the product that must fire, or a guard against a hang; blocking
 hard-timeout	crates/una-http/src/limit.rs	an_abandoned_wait_leaves_the_queue_at_once	a deadline of the product that must fire, or a guard against a hang; blocking
