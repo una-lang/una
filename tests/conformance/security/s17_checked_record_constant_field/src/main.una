@@ -1,0 +1,22 @@
+-- test: a module constant of a record kind whose field is `secret`, read through that field in a `checked` predicate, labels its failure, so a public failure is U4002 besides the U2014 of a record constant in the refinement language (S-17, #2846)
+-- spec: spec/10 §13
+-- expect: error U4002 at src/main.una:22:3
+-- expect: error U2014 at src/main.una:22:19
+module main
+
+-- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), item 1, every label of the declared type, its fields' included.
+
+pub kind Limits
+  most: secret Int
+  least: Int
+
+pub const limits: Limits = Limits(most: 42, least: 0)
+
+pub kind ProbeError = | Above
+
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  -- The walk collects the root `limits`, whose declared type carries the field's label. A record
+  -- constant is outside the refinement language (U2014), so this pins the label as a second guard.
+  checked(x, it < limits.most) else fail Above

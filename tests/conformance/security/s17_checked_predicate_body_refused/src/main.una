@@ -1,0 +1,43 @@
+-- test: a predicate whose declared result is `public` and whose body reads a `secret` module constant, directly, through a branch or through another predicate, is U4001 in its body, so it cannot carry the constant into a `checked` predicate unlabeled (S-17, #2846)
+-- spec: spec/10 §13
+-- expect: error U4001 at src/main.una:13:49
+-- expect: error U4001 at src/main.una:15:55
+-- expect: error U4001 at src/main.una:17:42
+-- expect: error U4001 at src/main.una:21:43
+module main
+
+-- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), item 6, stated in `spec/10 §13.5`.
+
+pub const limit: secret Int = 42
+
+predicate reflect under_limit(n: Int) -> Bool = n < limit
+
+predicate opaque under_limit_opaque(n: Int) -> Bool = n < limit
+
+predicate opaque split(n: Int) -> Bool = if limit > 40 then n < 1 else n < 2
+
+predicate reflect inner(n: Int) -> secret Bool = n < limit
+
+predicate reflect outer(n: Int) -> Bool = inner(n)
+
+pub kind ProbeError = | Above
+
+pub through_reflect(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, under_limit(it)) else fail Above
+
+pub through_opaque(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, under_limit_opaque(it)) else fail Above
+
+pub through_branch(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, split(it)) else fail Above
+
+pub through_chain(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, outer(it)) else fail Above

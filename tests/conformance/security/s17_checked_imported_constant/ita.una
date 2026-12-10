@@ -1,0 +1,6 @@
+ita s17_checked_imported_constant
+  version 0.1.0
+  edition 0.5
+
+escapes
+  checked per module 1

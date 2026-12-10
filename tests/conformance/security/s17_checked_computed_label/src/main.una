@@ -1,0 +1,26 @@
+-- test: a predicate called in method syntax is not a name that the walk of a `checked` predicate collects, so only the label of the predicate's own type counts it, and a public failure is U4002 (S-17, #2846)
+-- spec: spec/10 §13
+-- expect: error U4002 at src/main.una:21:3
+-- expect: error U4002 at src/main.una:26:3
+module main
+
+-- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), item 3, stated in `spec/10 §13.5`.
+-- Background: ADR 0126 Question 3, a constant's declared label applies to each use.
+
+pub const limit: secret Int = 42
+
+pub kind ProbeError = | Above
+
+predicate reflect under_limit(n: Int) -> secret Bool = n < limit
+
+predicate opaque under_limit_opaque(n: Int) -> secret Bool = n < limit
+
+pub through_method(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, it.under_limit()) else fail Above
+
+pub through_opaque_method(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, it.under_limit_opaque()) else fail Above

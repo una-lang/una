@@ -1,0 +1,17 @@
+-- test: a `secret` module constant that bounds the operand's range in a `checked` predicate labels its failure, so a public failure is U4002 (S-17, #2846)
+-- spec: spec/10 §13
+-- expect: error U4002 at src/main.una:17:3
+module main
+
+-- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), item 1, stated in `spec/10 §13.5`.
+-- An `in` range of an expression takes integer literals only (`spec/02`), so a bound that
+-- names a constant is written as two comparisons; `s17_checked_in_range_names_constant` pins that.
+
+pub const most: secret Int = 42
+
+pub kind ProbeError = | Outside
+
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, 0 <= it and it <= most) else fail Outside

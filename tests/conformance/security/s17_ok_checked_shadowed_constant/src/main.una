@@ -1,0 +1,15 @@
+-- test: a `public` parameter that shadows a `secret` module constant is the value a `checked` predicate reads, so the check stays allowed (S-17 twin, #2846)
+-- spec: spec/10 §13
+-- expect: ok
+module main
+
+-- Rule: ADR 0089 rule 1 and its amendment of 2026-12-10 (Proposed): a local is looked up first.
+
+pub const limit: secret Int = 42
+
+pub kind ProbeError = | Above
+
+pub probe(x: Int, limit: Int) -> Int
+  fails ProbeError
+=
+  checked(x, it < limit) else fail Above

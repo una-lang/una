@@ -1,0 +1,15 @@
+-- test: in edition 0.4, which has no module constants, a `checked` predicate that calls a predicate whose declared result is `secret Bool` fails under that label, so a public failure is U4002 (S-17, #2846)
+-- spec: spec/10 §13
+-- expect: error U4002 at src/main.una:15:3
+module main
+
+-- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), items 2 and 8: the rule holds in every edition.
+
+predicate reflect positive(n: Int) -> secret Bool = n > 0
+
+pub kind ProbeError = | NotPositive
+
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, positive(it)) else fail NotPositive

@@ -1,0 +1,16 @@
+-- test: a `secret` module constant brought in by `import` and read in a `checked` predicate labels its failure, so a public failure is U4002 (S-17, #2846)
+-- spec: spec/10 §13
+-- expect: error U4002 at src/main.una:16:3
+module main
+
+-- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), item 1, stated in `spec/10 §13.5`.
+
+import cfg (limit)
+
+pub kind ProbeError = | Above
+
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  -- The name resolves through the imports, not the module's own declarations.
+  checked(x, it < limit) else fail Above

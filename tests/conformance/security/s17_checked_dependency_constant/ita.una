@@ -1,0 +1,10 @@
+ita case
+  version 0.1.0
+  edition 0.5
+
+needs
+  limits from path "deps/limits"
+    accept name
+
+escapes
+  checked per module 1

@@ -1,0 +1,19 @@
+-- test: a predicate that calls another predicate whose result is `secret Bool` declares a `secret Bool` result itself, and a `checked` predicate that calls it fails under that label, so a public failure is U4002 (S-17, #2846)
+-- spec: spec/10 §13
+-- expect: error U4002 at src/main.una:19:3
+module main
+
+-- Rule: ADR 0089, amendment of 2026-12-10 (Proposed), items 2 and 6, stated in `spec/10 §13.5`.
+
+pub const limit: secret Int = 42
+
+predicate reflect inner(n: Int) -> secret Bool = n < limit
+
+predicate reflect outer(n: Int) -> secret Bool = inner(n)
+
+pub kind ProbeError = | Above
+
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, outer(it)) else fail Above
