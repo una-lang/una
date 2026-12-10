@@ -136,7 +136,9 @@ Sorts and predicates follow the same scheme. The two namespaces cannot collide b
 
 ## Amendment (2026-12-09): a policy never releases a function value (D5)
 
-**Context.** A function written in a `via` body was exempt from label checks with the body, and could leave it in the value the policy releases, in its failure, or through an operation. Each later application lowered labels outside the policy: no check of the policy's premises and no line in the build report (hidden #2842 and its follow-up). The 2026-10 design note that allowed a `via` to return a pure function (review v0.3.3) held only for functions whose parameters are no more labeled than their result; it is withdrawn. The formal track's model of releases (B1) already excludes this shape.
+- Status: Accepted by the Owner on 2026-12-09 (decision 75, una#2870).
+
+**Context.** A function written in a `via` body was exempt from label checks with the body, and could leave it in the value the policy releases, in its failure, or through an operation. Each later application lowered labels outside the policy: no check of the policy's premises and no line in the build report (#2870 and #2880). The 2026-10 design note that allowed a `via` to return a pure function (review v0.3.3) held only for functions whose parameters are no more labeled than their result; it is withdrawn. The formal track's model of releases (B1) already excludes this shape.
 
 **Rule D5.1 (types).** None of these may be, or hold at any depth, a function type: a policy's `from`; its `to`; the error kind of its `via` function; the parameter types of the operations that the `via` function's `uses`, declared or inferred, permit. A type holds a function type through labels, refinements, units, lists, maps, collections, `Option`, `Result`, type arguments and the fields and variant fields of kinds, recursively. A type parameter, or a kind whose fields are not known to the package, counts as holding one. The violation is U4005, at the type that holds the function in the policy, or at the `via` function's `fails` clause, or at the operation in its `uses`.
 
