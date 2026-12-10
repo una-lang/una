@@ -195,7 +195,8 @@ struct ChangeDoc {
     consented_from: Option<String>,
     consented_to: Option<String>,
     /// What its code uses in the new graph, checked at tier 0: the union of the `uses` of its
-    /// functions and handlers.
+    /// functions and handlers, each `uses of p` clause of a public function as
+    /// `of module.function.p` (#2947).
     authority: Vec<String>,
 }
 
@@ -3475,7 +3476,11 @@ fn archive_authority(
             una_project::client::shown(&diagnostic.message)
         ));
     }
-    Ok(crate::report::authority_under(&analysis, ""))
+    // A release statement's `authority` states capabilities only (ADR 0122 rule 37), so the
+    // `uses of` clauses the report lists (#2947) are not compared here; stating them is #2952.
+    let mut used = crate::report::authority_under(&analysis, "");
+    used.retain(|(capability, _)| capability != crate::report::OF_CLAUSE);
+    Ok(used)
 }
 
 /// A pending key change of an owner's chain as U7014 names it: what it is, where it was
