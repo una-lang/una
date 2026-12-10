@@ -567,9 +567,10 @@ impl Checker<'_, '_, '_> {
     }
 
     /// The effects and failure of the parameter `index` of the function being checked, run
-    /// or passed on at `span`: allowed only under a public program counter (ADR 0062 E4),
-    /// with the label `raise` of the callee that it is passed on to, and in the function's
-    /// own context.
+    /// or passed on at `span`: allowed only under a public program counter (ADR 0062 E4), for
+    /// its effects under a public timing floor too (`spec/27 §5` rule 8, `§6` rule 8), with the
+    /// label `raise` of the callee that it is passed on to, and in the function's own context.
+    /// O(1) besides the labels it compares.
     pub(crate) fn run_of_param(
         &mut self,
         name: &str,
@@ -621,6 +622,27 @@ impl Checker<'_, '_, '_> {
                     &pc,
                     &Label::public(),
                 );
+                self.report.push(diagnostic);
+            } else if effects
+                && self.labels()
+                && let Some((t, within, construct)) =
+                    self.ctx.timing.clone().filter(|(t, _, _)| !t.is_public())
+            {
+                // The timing floor of `e within d` and of a branch of `first of` (`spec/27 §5`
+                // rule 8, `§6` rule 8; ADR 0117 IF2, IF3): a call with effects inside it runs
+                // under `pc ⊔ t`. The effects of `p` are not known here, so their bound is
+                // `public`, as under the program counter above, and any `t` above it is U4002,
+                // for a call of `p` and for passing it on (`spec/07 §7` rule 9).
+                let place = construct.place();
+                let words = construct.words();
+                let mut diagnostic = self.report.make(
+                    Code::U4002,
+                    span,
+                    format!("`{name}` runs effects that this function cannot see, and it runs them {place}, depending on `{t}` timing, which whether they happen would reveal"),
+                );
+                diagnostic
+                    .related
+                    .push(self.report.related(within, format!("the `{words}`")));
                 self.report.push(diagnostic);
             } else if !own.is_public() {
                 // A call of a function value labeled `own` is a call under `pc ⊔ own`

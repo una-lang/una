@@ -1,0 +1,33 @@
+-- test: the timing floor of `e within d` (ADR 0117 IF2) covers a call of a `uses of` parameter: its effects are its caller's argument's, not known in the function, so their bound is `public`, and with a `secret` deadline the call is U4002, as the call of a parameter whose type writes the same `uses` is (`typed`)
+-- spec: spec/27 §5
+-- expect: error U4002 at src/floor.una:18:25
+-- expect: error U4002 at src/floor.una:25:25
+module floor
+
+import std.time (millisecond)
+
+announce() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("start")
+
+pub ofs(limit: secret Int, step: fn() -> Unit) -> Unit
+  requires limit >= 1
+  uses of step
+=
+  let outcome = attempt step() within limit * millisecond
+  unit
+
+pub typed(limit: secret Int, step: fn() -> Unit uses @console: Console[print]) -> Unit
+  requires limit >= 1
+  uses @console: Console[print]
+=
+  let outcome = attempt step() within limit * millisecond
+  unit
+
+pub run(limit: secret Int) -> Unit
+  requires limit >= 1
+  uses @console: Console[print]
+=
+  ofs(limit, step: announce)
+  typed(limit, step: announce)
