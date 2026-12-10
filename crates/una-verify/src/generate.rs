@@ -5682,9 +5682,13 @@ impl<'p, 'i> Walker<'p, 'i> {
 
     /// The obligations of a primitive of fixed-width integers (`spec/18 §3`, `§5`): an
     /// `overflow` obligation for arithmetic whose result has a fixed-width type and for a
-    /// narrowing conversion, and the precondition `0 <= n and n < width` of a shift. A negated
-    /// literal is a literal, which the checker bounds (U2022). In a `systems` package, `Int`
-    /// arithmetic has its `overflow` obligations too ([`Walker::int_sites`], ADR 0109 rule 3).
+    /// narrowing conversion, and the precondition `0 <= n and n < width` of a shift. Unary `-`
+    /// on an integer atom has its obligation too, ground: the atom may be a negated literal, which
+    /// the checker bounds (U2022), but also a parenthesized literal, as in `-(5)`, or a folded
+    /// constant, as in `-step`, which the checker types as any negation, so the verifier never
+    /// assumes the result in range without a goal for it (`spec/18 §3` rule 1). In a `systems`
+    /// package, `Int` arithmetic has its `overflow` obligations too ([`Walker::int_sites`],
+    /// ADR 0109 rule 3).
     #[allow(clippy::too_many_arguments)]
     fn fixed_sites(
         &mut self,
@@ -5733,7 +5737,26 @@ impl<'p, 'i> Walker<'p, 'i> {
         };
         let exact = match prim {
             Prim::Add | Prim::Sub | Prim::Mul | Prim::Div | Prim::Mod => self.prim(prim, values),
-            Prim::Neg if !matches!(args.first(), Some(Atom::Int(_))) => self.prim(prim, values),
+            // Unary `-` on an integer atom: its value is known, so a site only when it does not
+            // fit, whose ground goal is refuted at once.
+            Prim::Neg => match args.first() {
+                Some(Atom::Int(digits)) => {
+                    let value = negated(digits);
+                    if fits(&value, int.least(), int.greatest()) {
+                        return;
+                    }
+                    self.overflow_site(
+                        F::Int(value),
+                        (int.least(), int.greatest()),
+                        None,
+                        OverflowOf::Fixed,
+                        span,
+                        ctx,
+                    );
+                    return;
+                }
+                _ => self.prim(prim, values),
+            },
             Prim::Convert(Some(_)) => {
                 let source = values.first().map(|v| &v.ty);
                 let widening = matches!(
@@ -5850,7 +5873,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             Prim::Neg => match args.first() {
                 // A negated literal is one literal: a site only outside the range.
                 Some(Atom::Int(digits)) => {
-                    let value = format!("-{digits}");
+                    let value = negated(digits);
                     if fits_word(&value) {
                         return;
                     }
@@ -8738,9 +8761,25 @@ const INT_GREATEST: i128 = (1 << 62) - 1;
 /// Whether the integer literal `digits`, in decimal with an optional `-`, lies in the tagged
 /// range of `Int`. A literal too long for 128 bits lies outside it.
 fn fits_word(digits: &str) -> bool {
+    fits(digits, INT_LEAST, INT_GREATEST)
+}
+
+/// Whether the integer literal `digits`, with an optional leading `-`, lies in
+/// `least..greatest`; a literal too large for `i128` lies in no range of a type.
+fn fits(digits: &str, least: i128, greatest: i128) -> bool {
     digits
         .parse::<i128>()
-        .is_ok_and(|value| (INT_LEAST..=INT_GREATEST).contains(&value))
+        .is_ok_and(|value| (least..=greatest).contains(&value))
+}
+
+/// The literal of the negation of the integer literal `digits`, with an optional leading
+/// `-`: `5` gives `-5`, `-5` gives `5`, and `0` stays `0`. Linear in the digits.
+fn negated(digits: &str) -> String {
+    match digits.strip_prefix('-') {
+        Some(magnitude) => magnitude.to_owned(),
+        None if digits.trim_start_matches('0').is_empty() => digits.to_owned(),
+        None => format!("-{digits}"),
+    }
 }
 
 /// What an `overflow` obligation is on, which decides its repairs (`spec/18 §3`).
@@ -9484,6 +9523,23 @@ mod tests {
             refinements: Vec::new(),
             label: una_core::Label::public(),
         }
+    }
+
+    #[test]
+    fn a_negated_literal_is_the_literal_of_the_opposite_value() {
+        // #2836: a negative folded constant negates to its magnitude, never to `--5`, and a
+        // value too large for `i128` fits no range.
+        assert_eq!(negated("5"), "-5");
+        assert_eq!(negated("-5"), "5");
+        assert_eq!(negated("0"), "0");
+        assert_eq!(negated("-128"), "128");
+        assert!(fits(&negated("-127"), -128, 127));
+        assert!(!fits(&negated("-128"), -128, 127));
+        assert!(!fits(&negated("5"), 0, 255));
+        assert!(fits(&negated("0"), 0, 255));
+        assert!(!fits("-340282366920938463463374607431768211457", -128, 127));
+        assert!(fits_word(&negated("-4611686018427387903")));
+        assert!(!fits_word(&negated("-4611686018427387904")));
     }
 
     #[test]
