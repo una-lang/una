@@ -1,0 +1,30 @@
+-- test: a `within` over a call of a function value whose type writes `uses @http: Http[get]`, which `run` gives a function that performs the host's `Http.get` after work that a `secret` key makes long; the function named as that value is counted with the interruptible operations of a call of a function value, so the `internal` failure of `get` is too low for the `⊤` timing label: U4001 at the `within` (ADR 0116 IF8, spec/27 §5 rule 8, ADR 0116 amendment of 2026-12-09, item 4, finding F1 of the reading of H3 on main, review 4 of #2866); the call, with effects inside the bounded expression, also runs under the timing floor (ADR 0117 IF2): U4002 at the call
+-- spec: spec/27 §5, spec/26 §7, spec/24 §5
+-- expect: error U4001 at src/timed.una:24:19
+-- expect: error U4002 at src/timed.una:24:27
+module timed
+
+import std.time (millisecond)
+
+burn(k: secret Int) -> Unit
+=
+  for i in 0..<k
+    unit
+
+fetch(key: secret Int, url: Text) -> Unit
+  uses @http: Http[get]
+=
+  burn(key)
+  const reading = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+pub timed(key: secret Int, url: Text, step: fn(secret Int, Text) -> Unit uses @http: Http[get]) -> Unit
+  uses @http: Http[get]
+=
+  const outcome = attempt step(key, url) within 100 * millisecond
+  unit
+
+pub run(key: secret Int, url: Text) -> Unit
+  uses @http: Http[get]
+=
+  timed(key, url, step: fetch)

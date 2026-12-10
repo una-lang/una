@@ -1,0 +1,43 @@
+-- test: the body of a `for ever within` reaches the host's `Http.get` only through a call of a function value whose type writes `uses @http: Http[get]`, after work that a `secret` key makes long; the call makes the timing label `⊤`, and the function named as that value performs `get`, whose `internal` failure the loop's deadline can cut: U4001 at the loop, as for `direct`, the control that makes the same request through a named call (spec/26 §7 rule 5, ADR 0116 amendment of 2026-12-09, item 4, finding F1 of the reading of H3 on main, review 4 of #2866)
+-- spec: spec/26 §7, spec/24 §5
+-- expect: error U4001 at src/poll.una:25:3
+-- expect: error U4001 at src/poll.una:34:3
+module poll
+
+import std.time (millisecond)
+
+burn(k: secret Int) -> Unit
+=
+  for i in 0..<k
+    unit
+
+fetch(key: secret Int, url: Text) -> Unit
+  uses @http: Http[get]
+=
+  burn(key)
+  const reading = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+pub direct(key: secret Int, url: Text) -> Unit
+  uses @http: Http[get]
+  diverges
+=
+  for ever within 100 * millisecond
+    fetch(key, url)
+    stop
+  unit
+
+pub paced(key: secret Int, url: Text, step: fn(secret Int, Text) -> Unit uses @http: Http[get]) -> Unit
+  uses @http: Http[get]
+  diverges
+=
+  for ever within 100 * millisecond
+    step(key, url)
+    stop
+  unit
+
+pub run(key: secret Int, url: Text) -> Unit
+  uses @http: Http[get]
+  diverges
+=
+  paced(key, url, step: fetch)

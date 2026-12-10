@@ -1,0 +1,33 @@
+-- test: the body of a `for ever within` calls a `uses of` parameter, and `run` gives it a function that performs the host's `Http.get` after work that a `secret` key makes long; the function named as that value is counted with the interruptible operations of a call of a function value, so the `internal` failure of `get`, which the loop's deadline can cut, is too low: U4001 at the loop (spec/26 §7 rule 5, spec/05 §9 rule 9, ADR 0116 amendment of 2026-12-09, item 4, finding F1 of the reading of H3 on main, review 4 of #2866)
+-- spec: spec/26 §7, spec/05 §9, spec/24 §5
+-- expect: error U4001 at src/poll.una:24:3
+module poll
+
+import std.time (millisecond)
+
+burn(k: secret Int) -> Unit
+=
+  for i in 0..<k
+    unit
+
+fetch(key: secret Int, url: Text) -> Unit
+  uses @http: Http[get]
+=
+  burn(key)
+  const reading = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+pub paced(key: secret Int, url: Text, step: fn(secret Int, Text) -> Unit) -> Unit
+  uses of step
+  diverges
+=
+  for ever within 100 * millisecond
+    step(key, url)
+    stop
+  unit
+
+pub run(key: secret Int, url: Text) -> Unit
+  uses @http: Http[get]
+  diverges
+=
+  paced(key, url, step: fetch)
