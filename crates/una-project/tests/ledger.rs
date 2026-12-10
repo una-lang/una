@@ -190,3 +190,171 @@ fn the_guide_lists_the_constructs_of_the_ledger() {
     let ledger: Vec<Row> = LEDGER.iter().map(row).collect();
     assert_eq!(guide, ledger, "the guide's list and the ledger disagree");
 }
+
+/// The entries whose guide page is not yet on `main`, or is on `main` without an `## Edition`
+/// part, with the cards that write it (ADR 0121 rule 15, item 2). The list only shrinks: an
+/// entry leaves it in the change that makes its page pass, and no entry may join it.
+const PENDING_GUIDE_PAGES: &[(Construct, &str)] = &[
+    // `docs/guide/tasks-and-time.md` has no `## Edition` part (N13a, #2915); #2932 adds the
+    // `limiter` section to it.
+    (Construct::StdTime, "#2915"),
+    (Construct::Within, "#2915"),
+    (Construct::FirstOf, "#2915"),
+    (Construct::TasksStart, "#2915"),
+    (Construct::Limiter, "#2932, #2915"),
+    // `docs/guide/serving-http.md` has no `## Edition` part (N13b, #2917).
+    (Construct::HttpServer, "#2917"),
+    // `docs/guide/language/types/collections.md` is on `dev/guide-collections-0-5` (#2930; N13c,
+    // #2918).
+    (Construct::Collections, "#2930, #2918"),
+    (Construct::MapUpdate, "#2930, #2918"),
+    (Construct::Dense, "#2930, #2918"),
+    (Construct::ArgumentLabels, "#2930, #2918"),
+    // `docs/guide/language/types/numbers.md` is on `dev/guide-numeric-0-5` (#2931; N13c, #2918).
+    (Construct::Decimal, "#2931, #2918"),
+    (Construct::Sum, "#2931, #2918"),
+    (Construct::Dot, "#2931, #2918"),
+    (Construct::MatrixKernels, "#2931, #2918"),
+    (Construct::SimdName, "#2931, #2918"),
+    (Construct::F32, "#2931, #2918"),
+    (Construct::Complex, "#2931, #2918"),
+];
+
+/// The pending list when the check landed (2026-12-10, #2916). `PENDING_GUIDE_PAGES` stays a
+/// subset of it; this list is never edited.
+const PENDING_WHEN_THE_CHECK_LANDED: &[Construct] = &[
+    Construct::StdTime,
+    Construct::Within,
+    Construct::FirstOf,
+    Construct::TasksStart,
+    Construct::Limiter,
+    Construct::HttpServer,
+    Construct::Collections,
+    Construct::MapUpdate,
+    Construct::Dense,
+    Construct::ArgumentLabels,
+    Construct::Decimal,
+    Construct::Sum,
+    Construct::Dot,
+    Construct::MatrixKernels,
+    Construct::SimdName,
+    Construct::F32,
+    Construct::Complex,
+];
+
+/// Why the guide page `page`, a path under `guide`, does not serve as an entry's page: it is
+/// not named, it does not exist, or it has no `## Edition` part outside a code block.
+fn guide_page_fault(guide: &std::path::Path, page: &str) -> Option<String> {
+    if page.is_empty() {
+        return Some("names no guide page".to_owned());
+    }
+    if !page.ends_with(".md") || page.starts_with('/') || page.split('/').any(|p| p == "..") {
+        return Some(format!("names `{page}`, not a page under docs/guide/"));
+    }
+    let Ok(text) = std::fs::read_to_string(guide.join(page)) else {
+        return Some(format!("names `{page}`, which does not exist"));
+    };
+    let mut in_code = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+        } else if !in_code && line.trim_end() == "## Edition" {
+            return None;
+        }
+    }
+    Some(format!("names `{page}`, which has no `## Edition` part"))
+}
+
+#[test]
+fn each_entry_names_a_guide_page_with_an_edition_part() {
+    // ADR 0121 rule 15, item 2: "every ledger entry has ... its guide page with its Edition
+    // part". Every entry names its page, pending or not.
+    let guide = repository().join("docs/guide");
+    let pending: BTreeSet<Construct> = PENDING_GUIDE_PAGES.iter().map(|(c, _)| *c).collect();
+    let mut faults = Vec::new();
+    let mut stale = Vec::new();
+    for entry in &LEDGER {
+        assert!(
+            !entry.guide.is_empty(),
+            "{}: names no guide page",
+            entry.name
+        );
+        match (
+            guide_page_fault(&guide, entry.guide),
+            pending.contains(&entry.id),
+        ) {
+            (Some(fault), false) => faults.push(format!("{}: {fault}", entry.name)),
+            (None, true) => stale.push(entry.name),
+            _ => {}
+        }
+    }
+    assert!(faults.is_empty(), "{faults:#?}");
+    assert!(
+        stale.is_empty(),
+        "the guide pages of {stale:?} now pass: remove them from PENDING_GUIDE_PAGES"
+    );
+}
+
+#[test]
+fn the_pending_guide_pages_only_shrink() {
+    let baseline: BTreeSet<Construct> = PENDING_WHEN_THE_CHECK_LANDED.iter().copied().collect();
+    assert_eq!(baseline.len(), 17, "the baseline is never edited");
+    let mut seen = BTreeSet::new();
+    for (construct, cards) in PENDING_GUIDE_PAGES {
+        assert!(seen.insert(*construct), "{construct:?} twice");
+        assert!(
+            baseline.contains(construct),
+            "{construct:?} joined the pending guide pages: write its page instead"
+        );
+        assert!(cards.starts_with('#'), "{construct:?}: cite its cards");
+    }
+    assert!(PENDING_GUIDE_PAGES.len() <= baseline.len());
+}
+
+#[test]
+fn a_guide_page_fails_when_missing_or_without_its_edition_part() {
+    // The seeded faults: no page named, a missing page, a page without `## Edition` (only in a
+    // code block, or under another heading), and a page that passes.
+    let guide = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ledger-guide-pages");
+    let _ = std::fs::remove_dir_all(&guide);
+    std::fs::create_dir_all(guide.join("language")).unwrap();
+    std::fs::write(
+        guide.join("language/plain.md"),
+        "# Plain\n\n## Forms\n\n### Edition\n\nEdition `0.5`.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        guide.join("language/fenced.md"),
+        "# Fenced\n\n```markdown\n## Edition\n```\n",
+    )
+    .unwrap();
+    std::fs::write(
+        guide.join("language/good.md"),
+        "# Good\n\n## Forms\n\n## Edition\n\nEdition `0.5`, a preview.\n",
+    )
+    .unwrap();
+    let fault = |page| guide_page_fault(&guide, page);
+    assert!(fault("").unwrap().contains("names no guide page"));
+    assert!(
+        fault("language/missing.md")
+            .unwrap()
+            .contains("does not exist")
+    );
+    assert!(
+        fault("language/plain.md")
+            .unwrap()
+            .contains("no `## Edition`")
+    );
+    assert!(
+        fault("language/fenced.md")
+            .unwrap()
+            .contains("no `## Edition`")
+    );
+    assert!(
+        fault("../guide/language/good.md")
+            .unwrap()
+            .contains("not a page")
+    );
+    assert_eq!(fault("language/good.md"), None);
+    std::fs::remove_dir_all(&guide).unwrap();
+}
