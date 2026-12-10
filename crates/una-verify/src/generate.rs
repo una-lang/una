@@ -9554,7 +9554,7 @@ mod tests {
 
     #[test]
     fn a_negated_literal_is_the_literal_of_the_opposite_value() {
-        // #2836: a negative folded constant negates to its magnitude, never to `--5`, and a
+        // #2862: a negative folded constant negates to its magnitude, never to `--5`, and a
         // value too large for `i128` fits no range.
         assert_eq!(negated("5"), "-5");
         assert_eq!(negated("-5"), "5");
