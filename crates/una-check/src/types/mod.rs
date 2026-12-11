@@ -1130,7 +1130,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     // ADR 0116 amendment of 2026-11-09 (#898, C7): the readings of `Clock` a `via` reaches.
     authority::via_clock_timing(&env, &findings, &mut report);
     // ADR 0123 IF6: the auto-answers of the reply rights each `start` moves.
-        server::start_rights(&env, &findings, package.settings, &mut report);
+    server::start_rights(&env, &findings, package.settings, &mut report);
     // ADR 0117 amendment of 2026-12-11 (B): every depth floor that pass 2 finds was read.
     if depths {
         depth::confirm(

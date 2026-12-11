@@ -514,6 +514,10 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
     }
     let mut floors_at = vec![Label::public(); calls.len()];
     let mut delta_out = vec![Label::public(); count];
+    // An installation runs none of its handler's code: its edge makes that code code a started
+    // task runs (B.1), and an operation of the capability runs it, through the capability's
+    // hub, where its floor is raised. So an installation raises no floor of its own.
+    let installs = |edge: &super::timing::GraphEdge| matches!(edge.to, Target::Install(_));
     for (members, _) in &components {
         let mut joined = Label::public();
         for &m in members {
@@ -523,6 +527,9 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
                 else {
                     continue;
                 };
+                if installs(edge) {
+                    continue;
+                }
                 let floor = floor_of(edge, to, Some(m), &delta_out);
                 joined = joined.join(&floor);
                 if let Some(slot) = floors_at.get_mut(position) {
@@ -539,6 +546,7 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
     // Calls outside every node, in the expression of a `start`.
     for (position, (edge, (from, to))) in findings.graph_edges.iter().zip(&calls).enumerate() {
         if from.is_none()
+            && !installs(edge)
             && let Some(slot) = floors_at.get_mut(position)
         {
             *slot = floor_of(edge, to, None, &delta_out);
