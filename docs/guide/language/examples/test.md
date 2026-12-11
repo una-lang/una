@@ -1,6 +1,6 @@
 ---
 construct: test
-editions: ["0.3", "0.4"]
+editions: ["0.3", "0.4", "0.5"]
 spec: ["spec/08 §2", "spec/01 §5", "spec/02 §5", "spec/07 §4", "spec/04 §4", "spec/11 §5", "spec/13 §5", "spec/05 §9"]
 codes: [U1001, U1002, U3001, U3014, U3020, U3021]
 ---
@@ -193,6 +193,28 @@ Further rules:
 ## Edition
 
 In edition `0.3` the declaration is written `test`, and `test` is a keyword there: a local named `test` is renamed by `una fix` to `test_value`, and a function, field, handler or module named `test` needs another name (U0101). An `example` declaration in an edition `0.3` package is U0103, "`example` is written `test` in edition 0.3", and `una fix` rewrites the keyword; the body does not change. Editions `0.1` and `0.2` keep [`example`](example.md) and `test` as a name. In editions `0.4` and `0.5` the declaration is `test` too, and `example` is an ordinary name: a function, a local, a field or a module may be called `example`, and a line `example "..."` is a plain syntax error (U0101) with no rewrite, since `una fix` rewrites `example` in edition `0.3` packages only. `una test` prints `test <module> "<name>" ... ok` and `<n> tests: ...` for an edition `0.3` package, and its `--json` is `una.test/2`, with the key `tests` where `una.test/1` has `examples`. Edition `0.3` also adds boundaries (modules whose authority `una.toml` limits, see [`[boundaries]`](../../configure/boundaries.md)): the `given` handlers of an example of a boundary module count against its ceiling (U3021), and a `do` line that calls into a boundary from outside it grants it nothing by name (U3020). Learn more: [A ceiling for a module: boundaries](/learn/authority/a-ceiling-for-a-module-boundaries/).
+
+The first example of this page, in edition `0.5`:
+
+```una
+-- edition 0.5
+module shop
+
+pub kind OrderError = | TooMany
+
+pub add_units(units: Int) -> Int
+  fails OrderError
+=
+  if units > 100 then fail TooMany else units + 1
+
+test "adding a unit"
+  do add_units(1)
+  expect result == 2
+
+test "too many units"
+  do add_units(101)
+  expect fails TooMany
+```
 
 ## Normative source
 
