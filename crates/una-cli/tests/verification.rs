@@ -1336,6 +1336,8 @@ fn a_counterexample_shows_the_binder_of_the_path_the_model_takes_3075() {
     // On the path the model takes, the other branch's binder is unconstrained, and the
     // counterexample showed whichever of the two came last. `lightest` fails on its first
     // branch, where `rest` is `small()`, and `heaviest` on its second, where it is `large()`.
+    // `lonely` fails on a first branch that binds no `rest`: the old code showed the other
+    // branch's `rest` there whatever the model, so that function fails it every time.
     let output = una(&[
         "--json",
         "check",
@@ -1344,7 +1346,7 @@ fn a_counterexample_shows_the_binder_of_the_path_the_model_takes_3075() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let document: Value = serde_json::from_str(stdout(&output)).unwrap();
     let diagnostics = document["diagnostics"].as_array().unwrap();
-    assert_eq!(diagnostics.len(), 2, "{document}");
+    assert_eq!(diagnostics.len(), 3, "{document}");
     let mut seen = Vec::new();
     for diagnostic in diagnostics {
         assert_eq!(diagnostic["code"], "U5001", "{diagnostic}");
@@ -1362,19 +1364,29 @@ fn a_counterexample_shows_the_binder_of_the_path_the_model_takes_3075() {
                 .collect()
         };
         let line = diagnostic["primary"]["start"]["line"].as_u64().unwrap();
-        let (weight, value, compact) = match line {
-            30 => (1, 10, true),
-            44 => (5, 20, false),
+        let (rest, compact, result) = match line {
+            31 => (Some((1, 10)), true, 1),
+            45 => (Some((5, 20)), false, 5),
+            52 => (None, true, 1),
             other => panic!("a diagnostic at line {other}: {diagnostic}"),
         };
-        assert_eq!(values("rest.weight"), [json!(weight)], "{bindings:?}");
-        assert_eq!(values("rest.value"), [json!(value)], "{bindings:?}");
+        match rest {
+            Some((weight, value)) => {
+                assert_eq!(values("rest.weight"), [json!(weight)], "{bindings:?}");
+                assert_eq!(values("rest.value"), [json!(value)], "{bindings:?}");
+            }
+            None => {
+                assert_eq!(values("rest.weight"), Vec::<Value>::new(), "{bindings:?}");
+                assert_eq!(values("rest.value"), Vec::<Value>::new(), "{bindings:?}");
+                assert_eq!(values("rest"), Vec::<Value>::new(), "{bindings:?}");
+            }
+        }
         assert_eq!(values("compact"), [json!(compact)], "{bindings:?}");
-        assert_eq!(values("result"), [json!(weight)], "{bindings:?}");
+        assert_eq!(values("result"), [json!(result)], "{bindings:?}");
         seen.push(line);
     }
     seen.sort_unstable();
-    assert_eq!(seen, [30, 44]);
+    assert_eq!(seen, [31, 45, 52]);
 }
 
 #[test]

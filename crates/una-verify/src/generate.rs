@@ -7407,7 +7407,14 @@ impl<'p, 'i> Walker<'p, 'i> {
             paths_f.push(path);
         }
         assertions.push(F::or(selectors));
-        self.returned_paths = path_binders(entry, &paths_f);
+        // The goal and `result` are asserted outside the paths: a binder they mention is
+        // constrained on every path, as `result` is on a path whose leaf has no value.
+        let outside: Vec<&F> = goal
+            .iter()
+            .map(|g| &g.f)
+            .chain(std::iter::once(&result.f))
+            .collect();
+        self.returned_paths = path_binders(entry, &outside, &paths_f);
         // A single path with an `F64` term is also asserted on its own: its selector is true,
         // so this adds nothing a model does not already satisfy, and the solver bit-blasts
         // the float facts of the path once instead of under the selector's equivalence,
@@ -8124,18 +8131,9 @@ impl<'p, 'i> Walker<'p, 'i> {
                 _ => {}
             }
         }
-        // The first shown term of a name that the model holds is the one that shows: of a name
-        // and its variants, a binder of some paths comes before one of every path, as it binds
-        // later on the path the model takes. Stable, so the order is otherwise the keys'.
-        let mut shown: Vec<((String, Vec<usize>), Shown)> = out
-            .into_iter()
-            .map(|((name, variants, _), item)| ((name, variants), item))
-            .collect();
-        shown.sort_by(|(a, x), (b, y)| {
-            a.cmp(b)
-                .then_with(|| x.paths.is_empty().cmp(&y.paths.is_empty()))
-        });
-        shown.into_iter().map(|(_, item)| item).collect()
+        // Of the terms of one name that the model holds, the run shows the latest binder's
+        // ([`binder_number`]).
+        out.into_values().collect()
     }
 
     /// The label of a shown term: its binder's declared type, deeply, and for a field or a
@@ -8634,6 +8632,16 @@ fn variant_guards(term: &F) -> Vec<(F, usize)> {
     guards
 }
 
+/// The rebind number of the binder a shown term reads: `x%3` is 3, `x` 0. Core numbers the
+/// binders of one name in source order, so along one path the latest binding has the highest
+/// number (`spec/12 §7`: a rebound binding shows its latest value).
+pub(crate) fn binder_number(term: &F) -> usize {
+    root_binder(term)
+        .and_then(|name| name.split_once('%'))
+        .and_then(|(_, number)| number.parse().ok())
+        .unwrap_or(0)
+}
+
 /// The binder a shown term reads: the term itself, or the owner at the root of a field or a
 /// length.
 fn root_binder(term: &F) -> Option<&str> {
@@ -8655,14 +8663,18 @@ fn root_binder(term: &F) -> Option<&str> {
 
 /// The binders that some paths of a return obligation mention and others do not, with the
 /// numbers of the paths that mention each, from 0 (#3075). A binder of the context before the
-/// paths, a parameter among them, is bound on every path and never one of them. The query
+/// paths, a parameter among them, or of a term of `outside`, the formulas asserted outside the
+/// paths (the goal, `result`), is constrained on every path and never one of them. The query
 /// asserts each path only under its selector, so on the path the model takes, a binder of
 /// another path is unconstrained and its value is no value of the run. Linear in the size of
 /// the formulas, with a logarithmic factor for the maps.
-fn path_binders(entry: &Ctx, paths: &[F]) -> BTreeMap<String, Vec<usize>> {
+fn path_binders(entry: &Ctx, outside: &[&F], paths: &[F]) -> BTreeMap<String, Vec<usize>> {
     let mut terms = Vec::new();
     for hyp in entry.hyps.iter() {
         hyp.f.visit(&mut terms);
+    }
+    for f in outside.iter().copied() {
+        f.visit(&mut terms);
     }
     let before: BTreeSet<&str> = terms
         .iter()
@@ -9930,13 +9942,31 @@ mod tests {
             ]),
         ];
         assert_eq!(
-            path_binders(&entry, &paths),
+            path_binders(&entry, &[], &paths),
             BTreeMap::from([("rest".to_owned(), vec![0]), ("rest%2".to_owned(), vec![1])])
         );
         assert_eq!(root_binder(&weight(var("rest%2", load))), Some("rest%2"));
         assert_eq!(root_binder(&int("1")), None);
         // One path ties nothing: its binders are on the only path there is.
-        assert!(path_binders(&entry, &paths[..1]).is_empty());
+        assert!(path_binders(&entry, &[], &paths[..1]).is_empty());
+        // Review F1: a path whose leaf has no value, as a tail loop's, does not mention
+        // `result`; the goal and `result` are outside the paths, so it stays on every path.
+        let goal = F::not(F::op(">=", vec![var("result", "Int"), int("3")]));
+        let result = var("result", "Int");
+        let mixed = [
+            F::eq(var("result", "Int"), weight(var("rest", load))),
+            F::op(">", vec![var("n", "Int"), int("0")]),
+        ];
+        assert_eq!(
+            path_binders(&entry, &[], &mixed).get("result"),
+            Some(&vec![0])
+        );
+        assert_eq!(
+            path_binders(&entry, &[&goal, &result], &mixed).get("result"),
+            None
+        );
+        assert_eq!(binder_number(&weight(var("rest%2", load))), 2);
+        assert_eq!(binder_number(&var("rest", load)), 0);
     }
 
     #[test]

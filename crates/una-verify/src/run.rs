@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use una_diag::{Binding, ObligationKind, ObligationStatus};
 
 use crate::cache;
-use crate::generate::{Collection, Obligation, Show, Shown};
+use crate::generate::{Collection, Obligation, Show, Shown, binder_number};
 use crate::smt::{Const, ConstRole, F, path_selector};
 use crate::solver::{self, Answer, Status};
 
@@ -1115,20 +1115,37 @@ fn shown_bindings(
             texts.entry(raw).or_insert(text.as_str());
         }
     }
+    // A field of a variant shows only when the model's tags name that variant, at every level
+    // above it: the field function of another variant is unconstrained, and its value is no
+    // value of the run (#2582). A tag the solver gave no value hides it. A binder of other
+    // paths than the model's is unconstrained too, so its value is no value of the run either
+    // (#3075).
+    let mut held: Vec<&Shown> = shown
+        .iter()
+        .filter(|shown| {
+            shown.guards.iter().all(|(tag, variant)| {
+                value(tag).and_then(|raw| raw.parse::<usize>().ok()) == Some(*variant)
+            }) && (shown.paths.is_empty() || path.is_some_and(|path| shown.paths.contains(&path)))
+        })
+        .collect();
+    // Of the held terms of one name, the latest binder's shows (`spec/12 §7`), then one of the
+    // model's path before one of every path; the names keep the order of their first term.
+    // Stable, O(n log n) for n shown terms.
+    let mut first: BTreeMap<&str, usize> = BTreeMap::new();
+    for (position, shown) in held.iter().copied().enumerate() {
+        first.entry(shown.name.as_str()).or_insert(position);
+    }
+    held.sort_by_key(|shown| {
+        (
+            first.get(shown.name.as_str()).copied().unwrap_or(0),
+            std::cmp::Reverse(binder_number(&shown.term)),
+            shown.paths.is_empty(),
+        )
+    });
     let mut bindings: Vec<Binding> = Vec::new();
     let mut names: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-    for shown in shown {
-        // A field of a variant shows only when the model's tags name that variant, at every
-        // level above it: the field function of another variant is unconstrained, and its
-        // value is no value of the run (#2582). A tag the solver gave no value hides it.
-        let held = shown.guards.iter().all(|(tag, variant)| {
-            value(tag).and_then(|raw| raw.parse::<usize>().ok()) == Some(*variant)
-        });
-        // A binder of other paths than the model's is unconstrained, so its value is no value
-        // of the run either (#3075). Of one name, a binder of the model's path comes first.
-        let held = held
-            && (shown.paths.is_empty() || path.is_some_and(|path| shown.paths.contains(&path)));
-        if !held || names.contains(shown.name.as_str()) {
+    for shown in held {
+        if names.contains(shown.name.as_str()) {
             continue;
         }
         let json = match &shown.show {
@@ -1568,6 +1585,34 @@ mod missing_values_tests {
             names(None),
             [("rest.weight".to_owned(), serde_json::json!(7))]
         );
+    }
+
+    #[test]
+    fn of_overlapping_paths_the_latest_binder_held_shows() {
+        // Review F2 of #3075: `var x = 0`, then `x = x + 1` (`x%2`) before a branch whose
+        // second path assigns again (`x%3`). On path 1 both `x%2` and `x%3` are held, and
+        // `spec/12 §7` shows the latest value; on path 0 only `x%2` is; on a path that
+        // assigns neither, `x` shows.
+        let x = constant("x", "Int");
+        let x2 = constant("x%2", "Int");
+        let x3 = constant("x%3", "Int");
+        let terms = vec![x.clone(), x2.clone(), x3.clone()];
+        let on = |term: &F, paths: Vec<usize>| Shown {
+            paths,
+            ..shown("x", term, Show::Value)
+        };
+        // The order of `shown()`'s keys: no paths first, then the paths' vectors.
+        let shown = vec![on(&x, Vec::new()), on(&x2, vec![0, 1]), on(&x3, vec![1])];
+        let answer = refuted(&["0", "1", "2"], None);
+        let names = |path: Option<usize>| -> Vec<(String, serde_json::Value)> {
+            shown_bindings(&shown, &terms, &answer, path)
+                .into_iter()
+                .map(|b| (b.name, b.value))
+                .collect()
+        };
+        assert_eq!(names(Some(1)), [("x".to_owned(), serde_json::json!(2))]);
+        assert_eq!(names(Some(0)), [("x".to_owned(), serde_json::json!(1))]);
+        assert_eq!(names(Some(2)), [("x".to_owned(), serde_json::json!(0))]);
     }
 
     #[test]
