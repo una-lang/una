@@ -1,0 +1,18 @@
+-- test: an import of a kind of the server brings its variants into scope in edition 0.4, as a value and after `fail` (spec/31 §1, ADR 0123 rules 0 and 1)
+-- spec: spec/31 §1
+-- expect: ok
+module m
+
+import std.host (ServeError)
+
+pub kind Door = Open | Shut
+
+pub state(door: Door) -> ServeError = if door is Open then NotHeld else Closed
+
+pub opened(x: Int) -> Int
+  fails ServeError
+=
+  if x < 0
+    fail Closed
+  else
+    x

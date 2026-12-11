@@ -1247,6 +1247,20 @@ impl<'a> Env<'a> {
             {
                 Vec::new()
             }
+            // ADR 0123 rules 0 and 1: a variant of a kind of the server, such as `Closed` of
+            // `ServeError` or `Get` of `Method`, is in scope only through an import of its kind,
+            // which `imported_variants` holds, as in name resolution. Found here, a name that
+            // name resolution reported as U1001 would be typed as the server's variant and
+            // report a second diagnostic at the same site (#2767).
+            Some(&Entity::Variant(id, _))
+                if module < self.prelude
+                    && self
+                        .kinds
+                        .get(id)
+                        .is_some_and(|kind| prelude::SERVER_NAMES.contains(&kind.name)) =>
+            {
+                Vec::new()
+            }
             Some(&entity) => vec![entity],
             None => Vec::new(),
         }
