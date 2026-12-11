@@ -19,8 +19,11 @@
 //! 4. Every U3013 of the statement meets 1 to 3, no two of the calls nest, no call is directly
 //!    the operand of `attempt`, and nothing that the statement evaluates before the last of
 //!    them, apart from the calls and their own arguments, can have an effect, fail or fault:
-//!    only literals, names, record fields, comparisons, `not`, `and`, `or`, `implies`, `is`,
-//!    `in` and text built from these. The calls then run first, in evaluation order
+//!    only literals, text without interpolation, names, record fields, `not`, `and`, `or`,
+//!    `implies`, `is` of a variant and `in` built from these. A comparison can abort on the
+//!    memory budget (U6003, `spec/11 §7`), and so can interpolation, so neither may come
+//!    before a call; in a text, only literal text comes before the interpolation that holds
+//!    the calls. The calls then run first, in evaluation order
 //!    (`spec/11 §3`, left to right), and nothing they move ahead of can be told apart from
 //!    its old place.
 //! 5. A generic callee whose type arguments the statement's context could decide is left
@@ -39,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use una_diag::{Code, Location, Repair};
 use una_project::Edition;
 use una_syntax::Span;
-use una_syntax::ast::{BinaryOp, Expr, ExprKind, Handled, Literal, TextPart, UnaryOp};
+use una_syntax::ast::{BinaryOp, Expr, ExprKind, Handled, IsTarget, Literal, TextPart, UnaryOp};
 
 use super::check::Checker;
 use super::records::Res;
@@ -218,10 +221,10 @@ impl Checker<'_, '_, '_> {
         }
         let description = match names.as_slice() {
             [name] => format!(
-                "bind the call's result with `let` first, on a line of its own before the statement, as `let {name} = ...`, and use `{name}` in its place"
+                "bind the call's result with `{word}` first, on a line of its own before the statement, as `{word} {name} = ...`, and use `{name}` in its place"
             ),
             _ => format!(
-                "bind each call's result with `let` first, one line each before the statement in the order they run, as `let {} = ...`, and use the names in their places",
+                "bind each call's result with `{word}` first, one line each before the statement in the order they run, as `{word} {} = ...`, and use the names in their places",
                 names.first().map_or("", String::as_str)
             ),
         };
@@ -303,12 +306,36 @@ impl<'e> Walk<'_, 'e> {
             ExprKind::Field { target, .. } => {
                 self.visit(target) && (!self.remaining() || self.plain_field(expr.span))
             }
-            ExprKind::Is { value, .. } | ExprKind::In { value, .. } => self.visit(value),
+            ExprKind::Is { value, target } => {
+                self.visit(value) && (!self.remaining() || matches!(target, IsTarget::Variant(_)))
+            }
+            ExprKind::In { value, .. } => self.visit(value),
             ExprKind::List(items) => items.iter().all(|item| self.visit(item)),
-            ExprKind::Literal(Literal::Text(lit)) => lit.parts.iter().all(|part| match part {
-                TextPart::Text(_) => true,
-                TextPart::Interpolation(inner) => self.visit(inner),
-            }),
+            // Interpolation converts each value as it comes and reserves memory as the text
+            // grows (`spec/11 §7`, U6003): only literal text, short of the 64 KiB at which a
+            // growth reserves, may come before the interpolation that holds the calls, and no
+            // call may come after it.
+            ExprKind::Literal(Literal::Text(lit)) => {
+                let mut before = 0usize;
+                for part in &lit.parts {
+                    if !self.remaining() {
+                        break;
+                    }
+                    match part {
+                        TextPart::Text(text) => before += text.len(),
+                        TextPart::Interpolation(inner) => {
+                            if before >= TEXT_RESERVE
+                                || !self.holds(inner.span)
+                                || !self.visit(inner)
+                                || self.remaining()
+                            {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                !self.remaining()
+            }
             // A call that is not hoisted runs after its arguments: only after the last call.
             ExprKind::Call { callee, args } => {
                 self.visit(callee)
@@ -339,13 +366,16 @@ impl<'e> Walk<'_, 'e> {
     }
 
     /// Whether `expr` has no effect, cannot fail and cannot fault, so that running it after
-    /// the calls cannot be told from running it before.
+    /// the calls cannot be told from running it before. A comparison is not: `==` and `!=`
+    /// on values with parts check the memory budget and can abort with U6003, and the order
+    /// operators are left out with them; nor is a text with an interpolation, which converts
+    /// and reserves as it grows (`spec/11 §7`).
     fn inert(&self, expr: &Expr) -> bool {
         match &expr.kind {
-            ExprKind::Literal(Literal::Text(lit)) => lit.parts.iter().all(|part| match part {
-                TextPart::Text(_) => true,
-                TextPart::Interpolation(inner) => self.inert(inner),
-            }),
+            ExprKind::Literal(Literal::Text(lit)) => lit
+                .parts
+                .iter()
+                .all(|part| matches!(part, TextPart::Text(_))),
             ExprKind::Literal(_) | ExprKind::Name(_) | ExprKind::UpperName(_) => true,
             ExprKind::Paren(inner) => self.inert(inner),
             ExprKind::Field { target, .. } => self.plain_field(expr.span) && self.inert(target),
@@ -356,7 +386,11 @@ impl<'e> Walk<'_, 'e> {
             ExprKind::Binary { op, left, right } => {
                 inert_op(*op) && self.inert(left) && self.inert(right)
             }
-            ExprKind::Is { value, .. } | ExprKind::In { value, .. } => self.inert(value),
+            ExprKind::Is {
+                value,
+                target: IsTarget::Variant(_),
+            }
+            | ExprKind::In { value, .. } => self.inert(value),
             _ => false,
         }
     }
@@ -367,18 +401,11 @@ impl<'e> Walk<'_, 'e> {
     }
 }
 
-/// The operators that cannot fault on any operands: comparisons and the logical ones.
+/// The operators that cannot fault on any operands: the logical ones, on `Bool`.
 fn inert_op(op: BinaryOp) -> bool {
-    matches!(
-        op,
-        BinaryOp::Eq
-            | BinaryOp::NotEq
-            | BinaryOp::Lt
-            | BinaryOp::Le
-            | BinaryOp::Gt
-            | BinaryOp::Ge
-            | BinaryOp::And
-            | BinaryOp::Or
-            | BinaryOp::Implies
-    )
+    matches!(op, BinaryOp::And | BinaryOp::Or | BinaryOp::Implies)
 }
+
+/// The size from which a text that interpolation builds reserves memory as it grows
+/// (`spec/11 §7`, "Writing an integer").
+const TEXT_RESERVE: usize = 64 * 1024;

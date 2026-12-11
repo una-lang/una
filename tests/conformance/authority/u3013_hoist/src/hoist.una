@@ -1,12 +1,12 @@
--- test: U3013 at a nested call that cannot fail and runs every time its statement does gets a first repair whose exact edit binds the call with `const` first, on its own line before the statement: in a `const`, a `var`, a plain statement, an interpolation, a left operand of `and` and a block's final line, two calls of one statement bound in evaluation order, after names and a record field, each name taken by one statement only, and a fresh name that avoids both the module function and an outer local of the same name; `u3013_repair.rs` applies the edits and gets `runtime/u3013_hoist_fixed` (#2644)
+-- test: U3013 at a nested call that cannot fail and runs every time its statement does gets a first repair whose exact edit binds the call with `const` first, on its own line before the statement: in a `const`, a `var`, a plain statement, the first interpolation of a text, a left operand of `and` and a block's final line, two calls of one statement bound in evaluation order, after names and a record field, each name taken by one statement only, and a fresh name that avoids both the module function and an outer local of the same name; `u3013_repair.rs` applies the edits and gets `runtime/u3013_hoist_fixed` (#2644)
 -- spec: spec/04 §4
 -- expect: error U3013 at src/hoist.una:28:11
 -- expect: error U3013 at src/hoist.una:35:26
 -- expect: error U3013 at src/hoist.una:36:15
 -- expect: error U3013 at src/hoist.una:36:27
--- expect: error U3013 at src/hoist.una:38:48
+-- expect: error U3013 at src/hoist.una:38:24
 -- expect: error U3013 at src/hoist.una:39:16
--- expect: error U3013 at src/hoist.una:40:41
+-- expect: error U3013 at src/hoist.una:40:29
 module hoist
 
 pub kind Point
@@ -35,6 +35,6 @@ pub main() -> Unit
   const sum = origin.x + traced(2)
   var count = traced(3) * traced(4)
   count = count + sum
-  @console.print("sum {sum} count {count} big {traced(5) > 4}")
+  @console.print("big {traced(5) > 4} sum {sum} count {count}")
   const flag = traced(6) == 6 and sum > 2
-  @console.print("flag {flag} at least {at_least(7)}")
+  @console.print("at least {at_least(7)} flag {flag}")

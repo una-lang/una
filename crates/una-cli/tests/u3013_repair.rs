@@ -167,7 +167,7 @@ fn una_fix_writes_the_reference_source() {
 fn where_a_condition_fails_u3013_keeps_its_advice_and_no_edit() {
     let root = copy_case("authority/u3013_hoist_advice", "advice");
     let found = u3013(&root);
-    assert_eq!(found.len(), 11, "{found:#?}");
+    assert_eq!(found.len(), 13, "{found:#?}");
     for diagnostic in &found {
         assert_eq!(
             diagnostic["repairs"],

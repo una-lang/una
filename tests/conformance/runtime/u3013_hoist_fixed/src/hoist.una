@@ -5,11 +5,11 @@
 -- expect: run-output "traced 3"
 -- expect: run-output "traced 4"
 -- expect: run-output "traced 5"
--- expect: run-output "sum 3 count 15 big true"
+-- expect: run-output "big true sum 3 count 15"
 -- expect: run-output "traced 6"
 -- expect: run-output "at_least 7"
 -- expect: run-output "traced 1"
--- expect: run-output "flag true at least 8"
+-- expect: run-output "at least 8 flag true"
 module hoist
 
 pub kind Point
@@ -43,8 +43,8 @@ pub main() -> Unit
   var count = traced5 * traced6
   count = count + sum
   const traced7 = traced(5)
-  @console.print("sum {sum} count {count} big {traced7 > 4}")
+  @console.print("big {traced7 > 4} sum {sum} count {count}")
   const traced8 = traced(6)
   const flag = traced8 == 6 and sum > 2
   const at_least2 = at_least(7)
-  @console.print("flag {flag} at least {at_least2}")
+  @console.print("at least {at_least2} flag {flag}")

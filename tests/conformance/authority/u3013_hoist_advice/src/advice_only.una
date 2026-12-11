@@ -1,16 +1,18 @@
--- test: U3013 keeps its advice and gets no edit where binding the call with `const` first would change what runs or fail to check: under the right operand of `and`, in a branch of a one-line `if`, in a lambda, at a call that can fail, in a branch of `together`, at two calls that nest, after arithmetic that runs first, at a generic callee, and in a statement where one call may move and another may not (#2644)
+-- test: U3013 keeps its advice and gets no edit where binding the call with `const` first would change what runs or fail to check: under the right operand of `and`, in a branch of a one-line `if`, in a lambda, at a call that can fail, in a branch of `together`, at two calls that nest, after arithmetic that runs first, at a generic callee, in a statement where one call may move and another may not, and after a comparison or an interpolation, which can abort on the memory budget (U6003) before the call runs (#2644)
 -- spec: spec/04 §4
--- expect: error U3013 at src/advice_only.una:45:13
--- expect: error U3013 at src/advice_only.una:50:17
--- expect: error U3013 at src/advice_only.una:55:24
--- expect: error U3013 at src/advice_only.una:61:21
--- expect: error U3013 at src/advice_only.una:68:19
--- expect: error U3013 at src/advice_only.una:75:17
--- expect: error U3013 at src/advice_only.una:75:24
--- expect: error U3013 at src/advice_only.una:81:21
--- expect: error U3013 at src/advice_only.una:87:17
--- expect: error U3013 at src/advice_only.una:93:3
--- expect: error U3013 at src/advice_only.una:93:21
+-- expect: error U3013 at src/advice_only.una:47:13
+-- expect: error U3013 at src/advice_only.una:52:17
+-- expect: error U3013 at src/advice_only.una:57:24
+-- expect: error U3013 at src/advice_only.una:63:21
+-- expect: error U3013 at src/advice_only.una:70:19
+-- expect: error U3013 at src/advice_only.una:77:17
+-- expect: error U3013 at src/advice_only.una:77:24
+-- expect: error U3013 at src/advice_only.una:83:21
+-- expect: error U3013 at src/advice_only.una:89:17
+-- expect: error U3013 at src/advice_only.una:95:3
+-- expect: error U3013 at src/advice_only.una:95:21
+-- expect: error U3013 at src/advice_only.una:100:26
+-- expect: error U3013 at src/advice_only.una:105:14
 module advice_only
 
 kind StoreError = | Timeout
@@ -91,3 +93,13 @@ pub one_safe_one_not(k: Int) -> Bool
   uses @log: Log
 =
   logged(k) > 0 and logged(k) > 1
+
+pub compared_in_text(xs: List[Int], ys: List[Int]) -> Text
+  uses @log: Log
+=
+  "same {xs == ys} then {logged(1)}"
+
+pub compared_first(xs: List[Int], ys: List[Int]) -> List[Bool]
+  uses @log: Log
+=
+  [xs == ys, logged(1) > 0]

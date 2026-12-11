@@ -1538,10 +1538,13 @@ mod tests {
             fresh_local(&taken, &also, "traced"),
             Some("traced4".to_owned())
         );
-        // A prelude name and a keyword are never taken.
+        // A function the prelude declares and a keyword are never taken. `print` is only an
+        // operation of the prelude's `Console`, declared after `op` on an indented line, which
+        // is no name in scope (`spec/10 §11` rule 2), so it stays free.
+        assert_eq!(fresh_local(&taken, &none, "trim"), Some("trim2".to_owned()));
         assert_eq!(
             fresh_local(&taken, &none, "print"),
-            Some("print2".to_owned())
+            Some("print".to_owned())
         );
         assert_eq!(
             fresh_local(&taken, &none, "const"),
