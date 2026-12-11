@@ -1,0 +1,10 @@
+ita serve_imported_handle_ungranted
+  version 0.1.0
+  edition 0.5
+
+run
+  grants
+    serve "http://127.0.0.1:18431"
+
+serve
+  module api
