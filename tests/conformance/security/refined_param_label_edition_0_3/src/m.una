@@ -1,0 +1,21 @@
+-- test: in edition 0.3, where refined type arguments begin (ADR 0103), a type argument's label at a refined position over a type parameter is that position's label: a `secret` argument is refused at a public result and at a public annotated `let`, as without the refinement
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:14:49
+-- expect: error U4001 at src/m.una:16:45
+-- expect: error U4001 at src/m.una:20:23
+module m
+
+pub kind Any[T] = T where true
+
+wrap_option[T](x: T) -> Option[Any[T]] = Some(x)
+
+wrap_list[T](x: T) -> List[Any[T]] = [x]
+
+pub leak_option(s: secret Int) -> Option[Int] = wrap_option(s)
+
+pub leak_list(s: secret Int) -> List[Int] = wrap_list(s)
+
+pub leak_let(s: secret Int) -> List[Int]
+=
+  let xs: List[Int] = wrap_list(s)
+  xs

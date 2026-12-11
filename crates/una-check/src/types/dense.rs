@@ -404,7 +404,8 @@ fn element_in_unit(element: &Ty, unit: Option<&Unit>) -> Ty {
         Ty::Labeled(label, inner) => {
             Ty::Labeled(label.clone(), Shared::new(element_in_unit(inner, unit)))
         }
-        Ty::Refined(refinements, inner) => Ty::Refined(
+        // The normal form of ADR 0103: a label of what the refinement holds goes outside it.
+        Ty::Refined(refinements, inner) => Ty::refined(
             refinements.clone(),
             Shared::new(element_in_unit(inner, unit)),
         ),

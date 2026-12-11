@@ -1,0 +1,21 @@
+-- test: the accepted twin of refined_param_label_edition_0_3: in edition 0.3, a `secret` argument at a refined position over a type parameter reaches a `secret` reader, and a public argument a public one
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+pub kind Any[T] = T where true
+
+wrap_option[T](x: T) -> Option[Any[T]] = Some(x)
+
+wrap_list[T](x: T) -> List[Any[T]] = [x]
+
+pub keep_option(s: secret Int) -> Option[secret Int] = wrap_option(s)
+
+pub keep_list(s: secret Int) -> List[secret Int] = wrap_list(s)
+
+pub keep_let(s: secret Int) -> List[secret Int]
+=
+  let xs: List[secret Int] = wrap_list(s)
+  xs
+
+pub public_list(n: Int) -> List[Int] = wrap_list(n)
