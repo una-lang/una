@@ -29,7 +29,7 @@ trust
 `ita.lock`
 
 ```una
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -42,6 +42,7 @@ solver
 package privacy 1.0.0
   from path "deps/privacy"
   digest "sha256:3fe7550783d474c8fdee6cc550375b7d5906cda5d448f75a865524cce35e8526"
+  uses "nothing"
   consented "sha256:3fe7550783d474c8fdee6cc550375b7d5906cda5d448f75a865524cce35e8526"
   trusted modules keys
 ```

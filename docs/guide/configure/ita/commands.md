@@ -28,7 +28,7 @@ needs
 `ita.lock`
 
 ```una
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -40,7 +40,8 @@ solver
 
 package util 0.2.0
   from path "deps/util"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:ee236affea6c77094abeec19f450eedb2c89b5ee0569cecebfe5d33699cb3c51"
+  uses "nothing"
 ```
 
 `deps/util/ita.una`
@@ -72,8 +73,8 @@ pub greet() -> Text = shout("hello")
 ## Forms
 
 ```text
-una ita lock [path] [--check [--fresh]] [--dry-run] [--accept-authority <package>]... [--accept-trust <package>@<digest>]... [--accept-key <package>]...
-una ita update [<name>...] [--cooldown <hours>] [--now] [--dry-run] [--accept-authority <package>]... [--accept-trust <package>@<digest>]... [--accept-key <package>]...
+una ita lock [path] [--check [--fresh]] [--dry-run] [--accept-authority <package>]... [--accept-use <package>]... [--accept-trust <package>@<digest>]... [--accept-key <package>]...
+una ita update [<name>...] [--cooldown <hours>] [--now] [--dry-run] [--accept-authority <package>]... [--accept-use <package>]... [--accept-trust <package>@<digest>]... [--accept-key <package>]...
 una ita add <name> [<version>] [--as <local>] [--from <source>] [--now] [--dry-run]
 una ita remove <name> [path]
 una ita tree [path]
@@ -101,7 +102,7 @@ una ita unbundle <file> [path]
 - **`watch`** prints the new entries of an owner's chains since the position it keeps in Itaoca, and reports a registry's promise to log a submission that it did not keep.
 - **`bundle`** writes the lock's registry packages, with their provenance and the registry's files that prove them (its roots, checkpoints, the names' chains and the owners' keys), into one file, and **`unbundle`** on an air-gapped machine verifies all of it against `ita.una` and `ita.lock`, then fills Itaoca. A bundle is trusted for nothing: one changed byte refuses it whole, and nothing is written.
 - **The review.** Before it writes a changed lock, a command prints one line per package added, changed or dropped: its origin, its versions and digests, the ceiling granted, what its code uses, and its consented trust. `--dry-run` prints it and writes nothing.
-- **Consent.** Each flag names what it accepts. A wider ceiling needs `--accept-authority <package>`, and a dependency's trusted modules need `--accept-trust <package>@<digest>` for the content digest of the package as it is now; both repeat, one per package. Without consent the review is printed all the same, with `to accept, after reviewing: una ita lock ...` and the exact flags to copy, and nothing is written. `add` and `remove` take neither flag: `una ita lock` with it is the repair.
+- **Consent.** Each flag names what it accepts. A wider ceiling needs `--accept-authority <package>`, a path dependency whose code uses more than the lock records needs `--accept-use <package>`, and a dependency's trusted modules need `--accept-trust <package>@<digest>` for the content digest of the package as it is now; both repeat, one per package. Without consent the review is printed all the same, with `to accept, after reviewing: una ita lock ...` and the exact flags to copy, and nothing is written. `add` and `remove` take neither flag: `una ita lock` with it is the repair.
 - **`add` and `update`** work on the package in the current directory; the other commands take its directory, `.` by default.
 - **`--json`** prints one `una.ita/1` document; a command that writes the lock gives the review as `changes`, and `error`, why it failed outside its diagnostics, or `null`.
 - **More.** [Registry dependencies](registry.md) shows `sources`, `mirrors.una` and `fetch`; [offline builds](offline.md) shows `vendor`, `verify`, `bundle` and `unbundle`; `publish`, `yank`, `audit` and `watch` are described above.

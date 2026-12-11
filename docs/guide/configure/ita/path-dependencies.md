@@ -28,7 +28,7 @@ needs
 `ita.lock`
 
 ```una
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -40,7 +40,8 @@ solver
 
 package util 0.2.0
   from path "deps/util"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:ee236affea6c77094abeec19f450eedb2c89b5ee0569cecebfe5d33699cb3c51"
+  uses "nothing"
 ```
 
 `deps/util/ita.una`
@@ -80,7 +81,7 @@ needs
 
 - **`as`** gives the dependency another local name.
 - **No version.** A path need takes its version from the dependency's own `ita.una`.
-- **The lock** records the dependency's version, directory and content digest: run `una ita lock` after adding or changing one.
+- **The lock** records the dependency's version, directory, content digest and what its code uses: run `una ita lock` after adding or changing one, since code that is not the content the lock records is not checked, built or run until it is locked again.
 
 ## Examples
 
@@ -101,7 +102,7 @@ needs
 `ita.lock`
 
 ```una
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -113,7 +114,8 @@ solver
 
 package util 0.2.0
   from path "deps/util"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:ee236affea6c77094abeec19f450eedb2c89b5ee0569cecebfe5d33699cb3c51"
+  uses "nothing"
 ```
 
 `deps/util/ita.una`
@@ -157,7 +159,7 @@ needs
 `ita.lock`
 
 ```una
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -169,7 +171,8 @@ solver
 
 package util 0.2.0
   from path "deps/util"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:ee236affea6c77094abeec19f450eedb2c89b5ee0569cecebfe5d33699cb3c51"
+  uses "nothing"
 ```
 
 `deps/util/ita.una`

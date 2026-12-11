@@ -31,7 +31,7 @@ needs
 `ita.lock`
 
 ```una
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -43,8 +43,9 @@ solver
 
 package util 0.2.0
   from path "deps/util"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:8e2df6ad30d1fbd2e23e6601c6b67c2860e1e3fdfca3a2cda49665864932b018"
   granted by shop may Console[print]
+  uses "Console[print]"
 ```
 
 `deps/util/ita.una`
@@ -110,7 +111,7 @@ needs
 `ita.lock`
 
 ```una
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -122,8 +123,9 @@ solver
 
 package util 0.2.0
   from path "deps/util"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:8e2df6ad30d1fbd2e23e6601c6b67c2860e1e3fdfca3a2cda49665864932b018"
   granted by shop may Console[print]
+  uses "Console[print]"
 ```
 
 `deps/util/ita.una`
@@ -176,7 +178,7 @@ needs
 `ita.lock`
 
 ```una
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -188,7 +190,8 @@ solver
 
 package util 0.2.0
   from path "deps/util"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:8e2df6ad30d1fbd2e23e6601c6b67c2860e1e3fdfca3a2cda49665864932b018"
+  uses "Console[print]"
 ```
 
 `deps/util/ita.una`
@@ -243,7 +246,7 @@ needs
 `ita.lock`
 
 ```una
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -255,7 +258,8 @@ solver
 
 package util 0.2.0
   from path "deps/util"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:8e2df6ad30d1fbd2e23e6601c6b67c2860e1e3fdfca3a2cda49665864932b018"
+  uses "Console[print]"
 ```
 
 `deps/util/ita.una`

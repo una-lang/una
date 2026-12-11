@@ -45,7 +45,7 @@ pub one() -> Int = 1
 ## Forms
 
 ```text
-lock 1
+lock 1 | lock 2                   -- 2 when the lock holds a path package
 solver
   encoding "una-smt-1"
   name "z3"
@@ -57,12 +57,14 @@ package <name> <version>         -- one per package of the program but the root
   from <source> | from path "<dir>"
   digest "sha256:<hex>"
   granted by <dependent> may <Capability>[<op>, ...], ...
+  uses "<use>"                   -- a path package, in format 2
   consented "sha256:<hex>"
   trusted modules <module path>, ...
 ```
 
 - **Canonical.** Packages are sorted by name, then version; a lock in another order is U7009.
 - **The solver section** has the six keys of `verification.lock`, in this order.
+- **The format.** `una ita lock` writes format 2 whenever the lock holds a path package: each path package then has a `uses` line, what its code uses, computed again at every lock and `--check`, or `nothing`. A path package whose content digest or use is not the one the lock records is U7009 at its need, until `una ita lock` records it; a wider use needs `--accept-use <package>`. A lock of format 1 has no `uses` line and is still read.
 
 ## Examples
 
