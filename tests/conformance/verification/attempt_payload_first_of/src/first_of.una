@@ -1,4 +1,4 @@
--- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: each branch of a `first of` that is an `attempt`, into a `const` annotated `Result[Pos, Oops]` is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: each branch of a `first of` that is an `attempt`, into a `const` annotated `Result[Pos, Oops]` is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2858)
 -- spec: spec/12 §3
 -- expect: error U5001 at src/first_of.una:29:5
 module first_of

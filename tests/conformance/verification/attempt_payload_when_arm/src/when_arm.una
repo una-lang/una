@@ -1,4 +1,4 @@
--- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: an arm of a `when` that is `attempt h(v)`, into a `const` annotated `Result[Pos, Oops]`; the callee's `ensures` proves the refinement as its declared type does is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: an arm of a `when` that is `attempt h(v)`, into a `const` annotated `Result[Pos, Oops]`; the callee's `ensures` proves the refinement as its declared type does is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2858)
 -- spec: spec/12 §3
 -- expect: error U5001 at src/when_arm.una:29:19
 module when_arm

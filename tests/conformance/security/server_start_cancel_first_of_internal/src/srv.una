@@ -1,4 +1,4 @@
--- test: the same race over `internal` data at most is accepted (spec/31 §1 rule 5 item 6, #2809)
+-- test: the same race over `internal` data at most is accepted (spec/31 §1 rule 5 item 6, #2856)
 -- spec: spec/31 §1
 -- expect: ok
 module srv

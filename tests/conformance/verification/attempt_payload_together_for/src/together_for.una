@@ -1,4 +1,4 @@
--- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: the body of a `together for` that is `attempt h(i)`, into a `const` annotated `List[Result[Pos, Oops]]` is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: the body of a `together for` that is `attempt h(i)`, into a `const` annotated `List[Result[Pos, Oops]]` is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2858)
 -- spec: spec/12 §3
 -- expect: error U5001 at src/together_for.una:29:5
 module together_for

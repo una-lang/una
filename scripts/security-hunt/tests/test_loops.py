@@ -138,18 +138,18 @@ class Judges(unittest.TestCase):
         self.assertTrue(longrun.judge_sites(q, report_of(q, listed, 0))[2])
 
     def test_known_findings_by_form_and_position(self):
-        self.assertEqual(longrun.known_of({"op": "L1", "variant": "skip-taken-for"}), "#2847")
+        self.assertEqual(longrun.known_of({"op": "L1", "variant": "skip-taken-for"}), "#2893")
         self.assertIsNone(longrun.known_of({"op": "L1", "variant": "end-taken-for"}))
-        self.assertEqual(longrun.known_of({"op": "L2", "variant": "on-stop-start"}), "#2848")
+        self.assertEqual(longrun.known_of({"op": "L2", "variant": "on-stop-start"}), "#2894")
         self.assertIsNone(longrun.known_of({"op": "L2", "variant": "lambda"}))
         on_stop = {"op": "L4", "missing": [["f", 1, 1, "on-stop"]], "extra": [], "uncounted": []}
-        self.assertEqual(longrun.known_of(on_stop), "#2852")
+        self.assertEqual(longrun.known_of(on_stop), "#2906")
         body = {"op": "L4", "missing": [["f", 1, 1, "body"]], "extra": [], "uncounted": []}
         self.assertIsNone(longrun.known_of(body))
         extra = {"op": "L4", "missing": [], "extra": [["f", 1, 1]], "uncounted": []}
         self.assertIsNone(longrun.known_of(extra))
         cond = {"op": "L4", "missing": [], "extra": [], "uncounted": ["until-cond", "body"]}
-        self.assertEqual(longrun.known_of(cond), "#2852")
+        self.assertEqual(longrun.known_of(cond), "#2906")
 
     def test_verified(self):
         p = family.l5(derive_seed(1, "L5", 0), "0.5")

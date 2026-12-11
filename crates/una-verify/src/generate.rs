@@ -1449,7 +1449,7 @@ struct Leaf {
 }
 
 /// How the values of a [`Leaf`] with no value are checked against the type they flow into
-/// (`spec/12 §3`, #2811). A flow never skips such a leaf: a value that no rule checks cannot
+/// (`spec/12 §3`, #2858). A flow never skips such a leaf: a value that no rule checks cannot
 /// reach a refined position.
 #[derive(Clone, Debug)]
 enum Cover {
@@ -2194,7 +2194,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                     }
                     let element = self.together_element.take();
                     // The binder's element type checks every value of the list; with none,
-                    // the list's values are unchecked (#2811).
+                    // the list's values are unchecked (#2858).
                     let together_cover = if element.is_some() {
                         Cover::Checked
                     } else {
@@ -2204,7 +2204,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                     self.walk(task, &task_ctx, &mut task_leaves);
                     // ADR 0103 rule 3: each task's value is an element of the list, an
                     // `attempt`'s at its `Ok` position, and a function value is compared by
-                    // its function type (ADR 0037 rule 2, #2811).
+                    // its function type (ADR 0037 rule 2, #2858).
                     if let Some(element) = element {
                         for leaf in &task_leaves {
                             let Some(value) = &leaf.value else {
@@ -2246,7 +2246,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                         };
                         for leaf in &task_leaves {
                             let Some(value) = &leaf.value else {
-                                // An `attempt`'s values at its `Ok` position (#2811).
+                                // An `attempt`'s values at its `Ok` position (#2858).
                                 self.valueless_flows(&ctx, leaf, result, None, true);
                                 continue;
                             };
@@ -4148,7 +4148,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         at: Option<Span>,
     ) {
         // Each path at its own value, as a function's returns are, a bound expression's too.
-        // A path with no value is never skipped (#2811).
+        // A path with no value is never skipped (#2858).
         for leaf in leaves {
             let Some(value) = &leaf.value else {
                 self.valueless_flows(entry, leaf, target, at, false);
@@ -4171,7 +4171,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
     }
 
-    /// The values of `leaf`, a path with no value, flowing into `target` (`spec/12 §3`, #2811):
+    /// The values of `leaf`, a path with no value, flowing into `target` (`spec/12 §3`, #2858):
     /// an `attempt`'s through the `Ok` position ([`Walker::attempt_flows`]), a loop's at the
     /// types of its state; a `together for` or `first of` whose own rule checked them gives
     /// none. Any other is refused when `target` holds a refinement, a function type's
@@ -4207,7 +4207,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
     }
 
-    /// The values of an `attempt` flowing into `target` (`spec/06 §5`, `spec/12 §3`, #2811).
+    /// The values of an `attempt` flowing into `target` (`spec/06 §5`, `spec/12 §3`, #2858).
     /// Each normal return of the attempted call is an `Ok` value, so it flows into the `Ok`
     /// position of `target`, `arg 1`: its nested positions by [`Walker::nested_flows`], the top
     /// refinements of the position under the facts of its return path, among them the callee's
@@ -4312,7 +4312,7 @@ impl<'p, 'i> Walker<'p, 'i> {
     }
 
     /// A value that no rule of tier 1 checks flowing into `target`, which holds a refinement,
-    /// a function type or a type argument (#2811): outside the encoding, so unknown by
+    /// a function type or a type argument (#2858): outside the encoding, so unknown by
     /// construction (U5002), never proven and never skipped. No query is sent, and its one
     /// repair is a binder at a type tier 1 checks.
     fn unchecked_flow(&mut self, ctx: &Ctx, path: &str, what: &str, target: &Type, span: Span) {
@@ -4419,7 +4419,7 @@ impl<'p, 'i> Walker<'p, 'i> {
     }
 
     /// [`Walker::nested_flows`] of a value at the position `path` of the flow's type, as the
-    /// `Ok` value of an `attempt` (#2811). `subject` names the value as the goal shows it.
+    /// `Ok` value of an `attempt` (#2858). `subject` names the value as the goal shows it.
     fn nested_flows_at(
         &mut self,
         source: &Type,
@@ -9331,7 +9331,7 @@ fn position(path: &str, own: &str) -> String {
 
 /// Whether a value of a type no rule follows may differ from `ty` at a position a flow compares:
 /// a refinement, a function type, whose parameters are contravariant, or a type argument,
-/// where the value's own refinements may count (#2811). A path with no value into such a type
+/// where the value's own refinements may count (#2858). A path with no value into such a type
 /// is refused.
 fn may_differ(ty: &Type) -> bool {
     match ty {
@@ -9956,7 +9956,7 @@ mod tests {
     }
 
     /// A program whose function `f` returns `result` from a `together for` that no `let`
-    /// binds, so that no binder's type checks its values (#2811).
+    /// binds, so that no binder's type checks its values (#2858).
     fn unbound_together_program(result: Type, span: Span) -> Program {
         let int = || base_type(Base::Int);
         let task = Expr::Atom {
@@ -10003,7 +10003,7 @@ mod tests {
 
     #[test]
     fn a_path_with_no_value_that_no_rule_checks_is_refused_at_a_refined_position() {
-        // #2811: a leaf with no value whose values nothing checked is never skipped. Into a
+        // #2858: a leaf with no value whose values nothing checked is never skipped. Into a
         // refined element it gives an obligation outside the encoding, which is never proven;
         // into a type with no refinement, function type or type argument it gives none.
         let mut sources = SourceDb::new();

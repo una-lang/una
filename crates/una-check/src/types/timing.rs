@@ -160,11 +160,11 @@ pub(crate) struct GraphEdge {
     /// The timing floor around the call in its own body (`Ctx::timing`): the join of `t` of
     /// every `within` whose expression holds it and of every `first of` whose branch holds it,
     /// with the innermost of them, `None` when it is `public`. A deadline or a race that cuts
-    /// the call cancels every task the callee's code runs (`spec/31 §1` rule 5 item 6, #2809).
+    /// the call cancels every task the callee's code runs (`spec/31 §1` rule 5 item 6, #2856).
     pub(crate) floor: Option<(Label, una_syntax::Span, super::within::Construct)>,
     /// Whether the call lies in the expression of a `start`, whose task a failing block of its
     /// `tasks` statement cancels, rather than in the block itself, whose own task it does not;
-    /// only the wording of IF6's message reads it (#2809).
+    /// only the wording of IF6's message reads it (#2856).
     pub(crate) in_start: bool,
 }
 
@@ -212,7 +212,7 @@ pub(crate) struct ConstructNode {
     /// Whether a failure in it can cancel the code of its parts while it runs: a `together`, a
     /// `together for` or a `tasks` statement in code that can fail (`spec/19 §6` rule 3,
     /// `spec/27 §7` rule 4). A failed branch cancels the branches after it, and a failed block
-    /// the tasks its statement started, whose reply rights the host then answers `503` (#2809).
+    /// the tasks its statement started, whose reply rights the host then answers `503` (#2856).
     pub(crate) cancels: bool,
 }
 
@@ -4203,7 +4203,7 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
 }
 
 /// What can cancel the code of a node on timing, with the construct that does, for the
-/// auto-answers of IF6 (`spec/31 §1` rule 5 item 6, #2809).
+/// auto-answers of IF6 (`spec/31 §1` rule 5 item 6, #2856).
 #[derive(Clone, Debug)]
 pub(crate) struct CancelBy {
     /// The join of the timing labels that decide whether the code is canceled.
@@ -4237,7 +4237,7 @@ impl CancelBy {
     }
 }
 
-/// What can cancel the code of every node on timing (`spec/31 §1` rule 5 item 6, #2809): a
+/// What can cancel the code of every node on timing (`spec/31 §1` rule 5 item 6, #2856): a
 /// started task's auto-answer is `500` when the task ends and `503` when it is canceled, so the
 /// labels that decide whether it is canceled flow to `internal`, as a `reply` of it would.
 pub(crate) struct Cancels {

@@ -1,4 +1,4 @@
--- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: a function's result `Result[Pos, Oops]` or `Result[List[Pos], Oops]` returned by `attempt`, as the whole body and as a branch of an `if` block is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: a function's result `Result[Pos, Oops]` or `Result[List[Pos], Oops]` returned by `attempt`, as the whole body and as a branch of an `if` block is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2858)
 -- spec: spec/12 §3
 -- expect: error U5001 at src/results.una:37:45
 -- expect: error U5001 at src/results.una:42:5

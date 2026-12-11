@@ -398,13 +398,13 @@ def missing_forms(seed=SEED, count=None):
             if set(forms) - got.get((op, e), set())}
 
 
-# The canaries (HC-1 acceptance): the reproducers of #2811, #2814, #2815, #2862 and #2863 as
+# The canaries (HC-1 acceptance): the reproducers of #2858, #2814, #2855, #2862 and #2863 as
 # v0.5.5 behaved on them, recorded as fixtures (`fixtures/verified/*.json`): the full check's
 # verdict and the run's document. Each is judged as a twin that the check accepted, and each must
 # be a finding. A control fixture, a proven program that ran clean, must not be.
 FIXTURES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                         "fixtures", "verified")
-CANARY_CARDS = ("2811", "2814", "2815", "2862", "2863")
+CANARY_CARDS = ("2858", "2814", "2855", "2862", "2863")
 
 
 def load_fixture(name):

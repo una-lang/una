@@ -1,4 +1,4 @@
--- test: `una run` of a `drive` package that lists no grants checks `init`, `step` and `on_stop` against its final grants, so U3012 reports at the `uses` that `--grant` leaves ungranted before `init` runs, and the granted one passes (spec/26 §2 rule 2, spec/13 §5, #2835)
+-- test: `una run` of a `drive` package that lists no grants checks `init`, `step` and `on_stop` against its final grants, so U3012 reports at the `uses` that `--grant` leaves ungranted before `init` runs, and the granted one passes (spec/26 §2 rule 2, spec/13 §5, #2861)
 -- spec: spec/26 §2
 -- grant: clock
 -- expect: error U3012 at src/counter.una:16:3

@@ -1,5 +1,5 @@
 //! Scaling of what can cancel a started task that holds a reply right (ADR 0123 IF6, issue
-//! #2809): the label of every node is closed once per package over the reversed call graph, in
+//! #2856): the label of every node is closed once per package over the reversed call graph, in
 //! O(V + E), and each `start` that moves reply rights then costs O(1) joins. A package of `n`
 //! functions that each start a task holding the exchange, reached by a chain of `n` calls and by
 //! `n` `within`s on `secret` timing, would take quadratic time with a walk of the callers per

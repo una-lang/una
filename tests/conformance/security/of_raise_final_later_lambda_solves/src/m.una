@@ -1,4 +1,4 @@
--- test: a call of an `of` parameter inside a lambda whose parameters a later lambda argument solves stays refused at the parameters it reads (#2793, #2803): reject
+-- test: a call of an `of` parameter inside a lambda whose parameters a later lambda argument solves stays refused at the parameters it reads (#2793, #2853): reject
 -- spec: spec/07 §7
 -- expect: error U4001 at src/m.una:18:12
 -- expect: error U4001 at src/m.una:18:15

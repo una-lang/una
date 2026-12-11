@@ -1390,7 +1390,7 @@ The conformance cases `serve_handle_requires`, `serve_on_stop_requires`, `serve_
 ## Amendment (2026-12-09, Accepted): what can cancel a task in IF6
 
 - Status: Accepted by the Owner on 2026-12-09 (decision 67), on the draft of the same day. The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs. ADR 0065 carries a dated pointer to it (section B).
-- Issue: #2809, a finding of the information-flow hunt of 2026-12-08. `una check` accepted it in v0.5.5 and on `main` before the fix. Implemented with `spec/31 §1` rule 5 item 6 and `spec/19 §3` rule 3.
+- Issue: #2856, a finding of the information-flow hunt of 2026-12-08. `una check` accepted it in v0.5.5 and on `main` before the fix. Implemented with `spec/31 §1` rule 5 item 6 and `spec/19 §3` rule 3.
 
 ### Why
 

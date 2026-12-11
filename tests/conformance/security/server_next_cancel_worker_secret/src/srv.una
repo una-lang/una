@@ -1,4 +1,4 @@
--- test: a started task that takes a reply right with `next` works on `secret` data before it replies, and the failing block of its `tasks` statement can cancel it first: U4003 at `next` (spec/31 §1 rule 5 item 6, #2809)
+-- test: a started task that takes a reply right with `next` works on `secret` data before it replies, and the failing block of its `tasks` statement can cancel it first: U4003 at `next` (spec/31 §1 rule 5 item 6, #2856)
 -- spec: spec/31 §1
 -- expect: error U4003 at src/srv.una:20:23
 module srv

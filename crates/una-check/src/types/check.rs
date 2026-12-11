@@ -461,7 +461,7 @@ pub(crate) struct Checker<'c, 'a, 's> {
     pub(crate) unsettled_reads: Vec<super::flow::UnsettledRead>,
     /// The arguments for `of` parameters that ran effects or failures under a raise whose type
     /// variables could still rise, checked again once the declaration ends
-    /// ([`Checker::settle_raises`], #2803).
+    /// ([`Checker::settle_raises`], #2853).
     pub(crate) unsettled_raises: Vec<super::effects::UnsettledRaise>,
     /// The statement whose expression is checked, for repairs that add a `with` binding.
     pub(crate) statement: Option<Statement>,

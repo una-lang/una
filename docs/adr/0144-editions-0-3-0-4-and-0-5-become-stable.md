@@ -150,7 +150,7 @@ Each gate states what must hold, how it is confirmed, and its deadline.
      - Moved by dated amendments: ADR 0111 (arenas) and ADR 0141 (elementary functions of `F64`) to edition `0.6`; ADR 0130 to edition `0.8` (its amendment of 2026-11-06).
      - ADR 0131 is read by rule 16: its tool configuration is outside the frozen surface, and its package files are those of ADR 0122.
      - The two Proposed amendments that would loosen `0.4` are retargeted to edition `0.6` (decision 77, item 2): ADR 0123 of 2026-11-08 and ADR 0117 of 2026-11-22 (second).
-     - Every amendment already decided that changes these editions has merged: ADR 0093 (#2869), ADR 0116 (#2866), ADR 0038 (#2870), ADR 0103 loosening 2 (#2766), ADR 0123 IF6 (#2809), and the ADR 0140 switch (#2523, #2524, #2525).
+     - Every amendment already decided that changes these editions has merged: ADR 0093 (#2869), ADR 0116 (#2866), ADR 0038 (#2870), ADR 0103 loosening 2 (#2766), ADR 0123 IF6 (#2856), and the ADR 0140 switch (#2523, #2524, #2525).
    - **How it is confirmed.**
      - A committed table (card N1b of the stabilization plan, not yet filed; in `docs/plan/`) classifies **every** Accepted record under `docs/adr` on the gated commit, read with its latest amendment, as one of: binds these editions and landed (with its spec section, ledger entry, changelog entry or conformance cases); binds them and moved (with the amendment); binds every edition; or tooling only, or other editions only.
      - A committed script, run by release gate `docs`, enumerates every record whose status is Accepted and fails if one is missing from the table, or if the table's file is older than a record's latest amendment.

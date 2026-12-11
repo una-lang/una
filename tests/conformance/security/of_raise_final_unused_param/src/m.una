@@ -1,4 +1,4 @@
--- test: a lambda for a `uses of` parameter with an unused parameter of the type variable stays refused, and runs under the variable's final label (#2793, #2803): reject
+-- test: a lambda for a `uses of` parameter with an unused parameter of the type variable stays refused, and runs under the variable's final label (#2793, #2853): reject
 -- spec: spec/07 §7
 -- expect: error U4001 at src/m.una:18:15
 -- expect: error U4001 at src/m.una:18:21

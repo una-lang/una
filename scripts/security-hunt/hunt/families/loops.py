@@ -7,20 +7,20 @@ correct checker refuses, with its expected code, and the nearest form it accepts
 
 - **L1** (`spec/17 §3` rule 3, `spec/26 §3` rule 2, §5 rule 4): a binding taken in a loop body
   stays taken on the path a `skip` or a `stop` leads to, and `on stop` sees the state where the
-  loop ended, a host stop before the first iteration included (U2017, #2847).
+  loop ended, a host stop before the first iteration included (U2017, #2893).
 - **L2** (ADR 0116 rules 8 to 10, `spec/26 §5`): `for ever`, and a call of a `diverges` function,
   only where a function says `diverges`, never in a lambda, a `together` task, a `first of`
-  branch, a handler's operation, an `on stop` block (a `start` there included, #2848), the body of
-  a `for ever`, or the `via` function of a policy (#2844) (U3027).
+  branch, a handler's operation, an `on stop` block (a `start` there included, #2894), the body of
+  a `for ever`, or the `via` function of a policy (#2890) (U3027).
 - **L3** (`spec/26 §3` rule 4, §4): whether a loop stops, or an iteration is skipped, under a
   secret. Accepted forms have a `main` and one varied secret literal for the two-run oracle; the
   closed forms are the same programs with the label missed (U4002, U4003).
 - **L4** (`spec/07 §5` rule 5, `spec/06 §6`): policy calls and `checked` in every block of a
   loop: a body, an `on stop`, a `for until` condition, a `stop when` condition. The programs are
   accepted, and judged by the accounting oracle: `una --json report` lists every site the
-  program writes (`Program.sites`), once (#2852).
+  program writes (`Program.sites`), once (#2906).
 - **L5** (ADR 0071 D2, ADR 0116 V3, `spec/26 §4` rule 4): the frames and obligations of tier 1
-  after a `for ever ... on stop` (#2815) and in a `for until` condition (UNA-SA-026). A guardless
+  after a `for ever ... on stop` (#2855) and in a `for until` condition (UNA-SA-026). A guardless
   form the full check must refuse (U5001, U5002), and a guarded twin it must prove, whose run
   must never end with U8001 (`Program.command` `verify`, judged by `hunt/loops.py`).
 

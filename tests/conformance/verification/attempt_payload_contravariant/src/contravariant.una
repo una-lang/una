@@ -1,4 +1,4 @@
--- test: the refinements of the value's type count too: `attempt mkp(n)` with `mkp -> fn(Pos) -> Int`, into `Result[fn(Int) -> Int, Oops]`, whose target has no refinement, is a `refinement` obligation at the `attempt` on the parameter, refuted, while the same value at `Result[fn(Pos) -> Int, Oops]` gives none (#2811, ADR 0037 rule 2)
+-- test: the refinements of the value's type count too: `attempt mkp(n)` with `mkp -> fn(Pos) -> Int`, into `Result[fn(Int) -> Int, Oops]`, whose target has no refinement, is a `refinement` obligation at the `attempt` on the parameter, refuted, while the same value at `Result[fn(Pos) -> Int, Oops]` gives none (#2858, ADR 0037 rule 2)
 -- spec: spec/12 §3
 -- expect: error U5001 at src/contravariant.una:19:43
 module contravariant
