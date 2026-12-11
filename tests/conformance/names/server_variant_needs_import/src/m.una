@@ -1,0 +1,19 @@
+-- test: a variant of a kind of the server is in no scope without an import of its kind in edition 0.4, as a value and after `fail`, so `Closed` is U1001 and only U1001 (spec/31 §1, ADR 0123 rules 0 and 1)
+-- spec: spec/31 §1
+-- expect: error U1001 at src/m.una:11:53
+-- expect: error U1001 at src/m.una:17:10
+module m
+
+pub kind Door = Open | Shut
+
+pub kind DoorError = Jammed | Stuck
+
+pub state(x: Int) -> Door = if x > 0 then Open else Closed
+
+pub opened(x: Int) -> Int
+  fails DoorError
+=
+  if x < 0
+    fail Closed
+  else
+    x

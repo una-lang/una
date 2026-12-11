@@ -69,16 +69,6 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
         added: &[("U4001", "src/json_labels_0_3.una:25:43")],
         removed: &[("U4001", "src/json_labels_0_3.una:25:47")],
     },
-    // Not a rule of edition 0.4 but a known defect, listed so that it stays visible (moved from
-    // a loose file, ADR 0140 rule 20; reported with card #2521): edition 0.4 reports the
-    // unresolved constructor `Closed` (U1001) and then also types it as `ServeError`, whose
-    // variant of that name edition 0.4 has, so a second diagnostic (U2001) follows at the same
-    // site. The U1001 that the case expects is unchanged.
-    Difference04 {
-        case: "names/unresolved_constructor",
-        added: &[("U2001", "src/unresolved_constructor.una:8:68")],
-        removed: &[],
-    },
     // ADR 0116 amendment of 2026-11-09 (#898, C1, C6): a reading of `Clock.now` carries its
     // timing label from edition 0.4, so the handler's `op count`, which returns one as the plain
     // `Int` its operation declares, is U4001 there (moved from a loose file, ADR 0140 rule 20).

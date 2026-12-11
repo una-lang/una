@@ -1,0 +1,9 @@
+-- test: in edition 0.4, `fail` in the lambda of a `fails of` parameter, where no error kind is declared, does not find a variant of a kind of the server without an import of its kind, so `fail Closed` is U1001 (spec/31 §1, ADR 0123 rules 0 and 1, ADR 0062)
+-- spec: spec/31 §1
+-- expect: error U1001 at src/m.una:8:72
+module m
+
+pub any_negative(xs: List[Int]) -> Bool
+=
+  let found = attempt xs.first_where(keep: fn(x) -> if x < 0 then fail Closed else false)
+  found is Ok

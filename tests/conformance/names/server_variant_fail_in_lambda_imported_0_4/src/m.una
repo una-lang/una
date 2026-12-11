@@ -1,0 +1,11 @@
+-- test: in edition 0.4, an import of `ServeError` brings its variants into scope, so `fail Closed` in the lambda of a `fails of` parameter raises `ServeError.Closed` (spec/31 §1, ADR 0123 rules 0 and 1, ADR 0062)
+-- spec: spec/31 §1
+-- expect: ok
+module m
+
+import std.host (ServeError)
+
+pub any_negative(xs: List[Int]) -> Bool
+=
+  let found = attempt xs.first_where(keep: fn(x) -> if x < 0 then fail Closed else false)
+  found is Ok
