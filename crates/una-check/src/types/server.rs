@@ -28,6 +28,7 @@
 use std::collections::BTreeSet;
 
 use una_diag::Code;
+use una_project::Manifest;
 use una_syntax::Span;
 
 use super::Findings;
@@ -363,9 +364,18 @@ pub(crate) fn moves_rights(env: &Env<'_>, site: &StartSite) -> bool {
 /// the answer accepts. The prelude's functions are host code in both engines and push no frame
 /// of Una code but through a function argument, which is a call of a function value.
 ///
+/// The driver of a `serve` section starts a task per request that runs `handle` (`spec/31 §7`
+/// rule 4), engine code with no `start` in source; its depth is checked the same way, at the
+/// section's `module` line, with `handle` as the seed (`spec/31 §7` rule 3 item 8).
+///
 /// O(V + E) once for the package ([`super::timing::start_reaches`], [`super::timing::cancels`]),
-/// then O(size of the seed) per `start`.
-pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Report<'_>) {
+/// then O(size of the seed) per `start`, the driver's included.
+pub(crate) fn start_rights(
+    env: &Env<'_>,
+    findings: &Findings,
+    settings: &Manifest,
+    report: &mut Report<'_>,
+) {
     let internal = Label {
         level: una_syntax::ast::Level::Internal,
         ..Label::public()
@@ -432,33 +442,12 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
         } else if let Some(cancel) = &cancel {
             cancel_reason(cancel)
         } else {
-            let how = match found.unbounded {
-                Some(super::timing::Unbounded::Cycle(node)) => {
-                    format!("its task can recurse, through {}", reach.name(env, node))
-                }
-                Some(super::timing::Unbounded::Unseen(node)) => format!(
-                    "its task calls {}, whose code the checker does not see",
-                    reach.name(env, node)
-                ),
-                _ => {
-                    "its task calls a function value, whose code the call does not show".to_owned()
-                }
-            };
-            if found.imprecise || site.function.is_none() {
-                let data = match (&found.source, found.labeled) {
-                    (Some(source), _) => source.clone(),
-                    (None, Some(node)) => format!("the data of {}", reach.name(env, node)),
-                    (None, None) => "its data".to_owned(),
-                };
-                format!(
-                    "{how}, and it holds `{}` data, {data}, which may decide how deep it goes; a started task that runs past `--task-depth` ends alone and its rights are answered `500`",
-                    found.label
-                )
-            } else {
-                format!(
-                    "{how}, and data above `internal` decide some of its calls, which may decide how deep it goes; a started task that runs past `--task-depth` ends alone and its rights are answered `500`"
-                )
-            }
+            depth_reason(
+                env,
+                reach,
+                &found,
+                found.imprecise || site.function.is_none(),
+            )
         };
         let mut diagnostic = report.make(
             Code::U4003,
@@ -476,6 +465,51 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
             "start the task under an `internal` condition at most, without a deadline whose timing is above `internal`, and reply inside it; a task that recurses or calls a function value holds data at most `internal`, in what it captures, reads and calls; keep the work on data above `internal` out of the `within`, `first of`, `together` or failing `tasks` block that can cancel a task holding a reply right",
         ));
         report.push(diagnostic);
+    }
+    // The driver of a `serve` section runs `start answer(exchange)` for each request
+    // (`spec/31 §7` rule 4), which moves the request's reply right to a task that runs
+    // `handle`. That `start` is engine code, not source, so no `StartSite` holds it: the depth
+    // of its task is checked here, as a `start` at a `public` program counter whose expression
+    // calls `handle` (`spec/31 §7` rule 3 item 8). Its deadline, with `within`, is checked by
+    // `serve_within`; nothing around the driver's `start` can cancel its task.
+    if let (Some(serve), Some(driver), Some(handle)) =
+        (&settings.serve, env.serve_driver, env.serve_handle)
+    {
+        let seed = super::timing::TimingSeed {
+            callees: BTreeSet::from([handle]),
+            unplaced: true,
+            ..super::timing::TimingSeed::default()
+        };
+        let reach = reach.get_or_insert_with(|| super::timing::start_reaches(env, findings));
+        let found = super::timing::start_reach(reach, &seed, false, &internal);
+        // The driver's own code decides none of its calls: it takes each exchange and starts
+        // its task, so the precise test of #1682 looks at what the task reaches only.
+        let coarse = found.imprecise;
+        let by_data = if coarse {
+            !found.label.flows_to(&internal)
+        } else {
+            found.decided
+        };
+        if found.unbounded.is_some() && by_data {
+            let why = depth_reason(env, reach, &found, coarse);
+            let span = Span::new(
+                driver.file,
+                serve.module.range.start,
+                serve.module.range.end,
+            );
+            let mut diagnostic = report.make(
+                Code::U4003,
+                span,
+                format!(
+                    "the driver of the `serve` section starts a task for each request that runs {}, and moves the request's reply right to it, which the host answers when the task leaves it unanswered, and that answer accepts `internal` data; {why}, which that answer would reveal",
+                    reach.name(env, handle)
+                ),
+            );
+            diagnostic.repairs.push(Report::advice(
+                "make each call that recurses, or calls a function value or a standard module other than the prelude, from `handle`, decided by data at most `internal`, and keep the data above `internal` out of a task that recurses through a policy's `via`, a lambda or code the checker does not see",
+            ));
+            report.push(diagnostic);
+        }
     }
     // #2809: a `next` gives its task a reply right as a `start` moves one, so what can cancel
     // that task is checked at the `next` too, with the same labels; O(1) joins per `next`.
@@ -512,6 +546,42 @@ pub(crate) fn start_rights(env: &Env<'_>, findings: &Findings, report: &mut Repo
             "keep the work on data above `internal` out of the `within`, `first of`, `together` or failing `tasks` block that can cancel the task that calls `next`, or take the exchange in a task that nothing cancels on that timing, outside the block of a `tasks` statement in code that can fail",
         ));
         report.push(diagnostic);
+    }
+}
+
+/// Why the depth of a started task may reveal data above `internal` (#1674), for the message of
+/// U4003: what lets it push frames without a bound its code shows, and, by the coarse test, the
+/// data it holds, or, by the precise test of #1682, that such data decide some of its calls.
+fn depth_reason(
+    env: &Env<'_>,
+    reach: &super::timing::Reach,
+    found: &super::timing::StartReach,
+    coarse: bool,
+) -> String {
+    let how = match found.unbounded {
+        Some(super::timing::Unbounded::Cycle(node)) => {
+            format!("its task can recurse, through {}", reach.name(env, node))
+        }
+        Some(super::timing::Unbounded::Unseen(node)) => format!(
+            "its task calls {}, whose code the checker does not see",
+            reach.name(env, node)
+        ),
+        _ => "its task calls a function value, whose code the call does not show".to_owned(),
+    };
+    if coarse {
+        let data = match (&found.source, found.labeled) {
+            (Some(source), _) => source.clone(),
+            (None, Some(node)) => format!("the data of {}", reach.name(env, node)),
+            (None, None) => "its data".to_owned(),
+        };
+        format!(
+            "{how}, and it holds `{}` data, {data}, which may decide how deep it goes; a started task that runs past `--task-depth` ends alone and its rights are answered `500`",
+            found.label
+        )
+    } else {
+        format!(
+            "{how}, and data above `internal` decide some of its calls, which may decide how deep it goes; a started task that runs past `--task-depth` ends alone and its rights are answered `500`"
+        )
     }
 }
 

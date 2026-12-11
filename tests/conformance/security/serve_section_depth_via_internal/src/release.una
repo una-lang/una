@@ -1,0 +1,18 @@
+--- Releases whether a length is positive; its `via` recurses on the `internal` length only.
+trusted module release
+
+pub policy shown
+  from internal Int
+  to Text
+  via written
+  purpose "answer whether a body is empty"
+  owner tests
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+written(size: internal Int) -> Text = if deep(size) > 0 then "full" else "empty"
