@@ -1021,6 +1021,98 @@ pub main() -> Unit
     )
 }
 
+/// The machine control of [`serve_prefix_oracle`] (#3089): [`prefix_program`]'s set-up, with
+/// the same key, then the probe's `work` on the main thread, in a package with no server and
+/// no serve threads. It prints `ready` after the set-up and `done` after the work, so the
+/// harness times the same work after the same set-up with no serve engine in the process.
+/// What separates the keys here is the machine's response to the set-up's length (its clock
+/// rate, caches, the scheduler's state, the executable's pages): ADR 0123 IF-S1, "The
+/// machine", and ADR 0116 P12 put it out of model. It is a diagnostic: logged, not asserted.
+fn machine_program(key: u8, work: u64, setup: u64) -> String {
+    format!(
+        r#"module machine
+
+key() -> internal Int = {key}
+
+setup(n: internal Int) -> internal Int
+=
+  let edit total: internal Int = 0
+  for i in 1..n
+    total = total + 1
+  total
+
+work(n: Int) -> Int
+=
+  let edit total = 0
+  for i in 1..n
+    total = total + 1
+  total
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let base = work({setup})
+  let n = if key() > 0 then {setup} else 0
+  let spent = setup(n)
+  @console.print("ready")
+  let done = work({work})
+  @console.print("done")
+"#
+    )
+}
+
+/// The package of [`machine_program`] named `name`, built by `una build` for
+/// [`Engine::Native`] and checked for [`Engine::Interpreter`], as [`serve_package_linked`]
+/// does for a serve package; removed when dropped.
+fn machine_package(name: &str, program: &str, engine: Engine) -> Package {
+    let dir = Package(native_build::write_within_package(name, "machine", program));
+    let verb = match engine {
+        Engine::Native => {
+            native_build::runtime();
+            "build"
+        }
+        Engine::Interpreter => "check",
+    };
+    let built = Command::new(pinned_una::una_with_runtime())
+        .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+        .env("NO_COLOR", "1")
+        .args([verb, "."])
+        .current_dir(&*dir)
+        .output()
+        .unwrap();
+    assert_eq!(built.status.code(), Some(0), "{name}: {built:?}");
+    dir
+}
+
+/// One run of the machine control in `dir`: the time from `ready` to `done`, in milliseconds,
+/// as the harness reads the two lines; the run must end with 0.
+fn machine_run(dir: &Path, name: &str, engine: Engine) -> f64 {
+    use std::io::{BufRead, BufReader};
+    let mut child = engine.command(dir, name, &[]).spawn().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    let mut ready = None;
+    while line.trim() != "done" {
+        line.clear();
+        assert!(
+            stdout.read_line(&mut line).unwrap() > 0,
+            "{name}: no `done`"
+        );
+        if line.trim() == "ready" {
+            ready = Some(Instant::now());
+        }
+    }
+    let took = ready
+        .expect("`ready` comes before `done`")
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0;
+    drop(stdout);
+    let ended = child.wait_with_output().unwrap();
+    assert_eq!(ended.status.code(), Some(0), "{name}: {ended:?}");
+    took
+}
+
 /// The engine that runs the program of a serve oracle (#1660, decision D-20): each of the five
 /// oracles of ADR 0123's serve threads runs once per engine, since the waiting and waking of
 /// the serve engine is separate code in each (`una-rt`'s `serve.rs` and `una-interp`'s
@@ -1342,6 +1434,28 @@ fn serve_prefix_oracle(label: &str, early: bool, engine: Engine) {
             bodies.insert(body);
         }
     }
+    // The machine control (#3089), a phase of its own after every serve sample: its packages
+    // are built and run only once the serve samples are taken, so the sequence of processes
+    // the verdict's samples come from is the one without it, and no serve sample follows a
+    // control. Within the phase, run `r` takes key `r % 2` first, so the keys come as 0 1 1 0
+    // 0 1 1 0 ...: each key follows key 0 and key 1 equally often, 9 or 10 times each.
+    let machine_names = [
+        format!("{label}{engine_name}machinekey0"),
+        format!("{label}{engine_name}machinekey1"),
+    ];
+    let machines = [
+        machine_package(&machine_names[0], &machine_program(0, work, setup), engine),
+        machine_package(&machine_names[1], &machine_program(1, work, setup), engine),
+    ];
+    let mut machine: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+    for run in 0..20 {
+        for step in 0..2 {
+            let key = (run + step) % 2;
+            let work = machine_run(&machines[key], &machine_names[key], engine);
+            eprintln!("{engine_name} run {run} key {key}: machine control, work {work:.2} ms");
+            machine[key].push(work);
+        }
+    }
     let median = |values: &[f64]| {
         let mut sorted = values.to_vec();
         sorted.sort_by(f64::total_cmp);
@@ -1360,6 +1474,19 @@ fn serve_prefix_oracle(label: &str, early: bool, engine: Engine) {
     );
     let secret = mann_whitney(&samples[0], &samples[1]);
     let control = mann_whitney(&samples[1], &samples[2]);
+    // A diagnostic, not a verdict (#3089): how far the same work after the same set-up moves
+    // with the key in a process with no serve engine, beside how far the probe moves.
+    let machine_test = mann_whitney(&machine[0], &machine[1]);
+    eprintln!(
+        "{engine_name}: diagnostic: shift of the medians, key 1 less key 0: probe {:.3} ms, machine control {:.3} ms; machine control U = {}, z = {:.3}, p = {:.3e}; {:?} against {:?}",
+        median(&samples[1]) - median(&samples[0]),
+        median(&machine[1]) - median(&machine[0]),
+        machine_test.u,
+        machine_test.z,
+        machine_test.p,
+        machine[0],
+        machine[1]
+    );
     eprintln!(
         "{engine_name}: key 0 against key 1: U = {}, z = {:.3}, p = {:.3e}; {:?} against {:?}",
         secret.u, secret.z, secret.p, samples[0], samples[1]
@@ -2522,6 +2649,15 @@ fn every_timing_oracle_program_checks() {
         let name = engine.name();
         let (work, setup) = (engine.iterations(200_000), engine.iterations(3_000_000));
         for key in [0u8, 1] {
+            packages.push((
+                format!("machine control {name} key {key}"),
+                native_build::write_within_package(
+                    &format!("checkmachine{name}{key}"),
+                    "machine",
+                    &machine_program(key, work, setup),
+                ),
+                Expected::Accepted,
+            ));
             // The positive controls read `Clock` around a `next` (#2866), so they hold its grant.
             let programs = [
                 (
