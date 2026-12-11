@@ -127,7 +127,7 @@ fn script(obligation: &Obligation, lock: &Lock) -> (String, Vec<F>) {
 }
 
 /// The terms whose values a model shows: the shown terms (a sum by its tag), the path
-/// selectors and the text literals.
+/// selectors, the paths of the joins that tie a shown term and the text literals.
 fn requested(obligation: &Obligation) -> Vec<F> {
     let mut terms: Vec<F> = obligation
         .shown
@@ -150,6 +150,12 @@ fn requested(obligation: &Obligation) -> Vec<F> {
         let selector = path_selector(number);
         seen.insert(selector.clone());
         terms.push(selector);
+    }
+    // The paths of the joins that tie a shown term (#3088).
+    for path in &obligation.join_paths {
+        if seen.insert(path.clone()) {
+            terms.push(path.clone());
+        }
     }
     for term in obligation.query.applications() {
         if let F::Const(Const {
@@ -1055,7 +1061,13 @@ fn outcome(
                 break;
             }
         }
-        bindings = shown_bindings(&obligation.shown, requested, answer, path);
+        bindings = shown_bindings(
+            &obligation.shown,
+            &obligation.join_paths,
+            requested,
+            answer,
+            path,
+        );
     }
     // ADR 0054, amendment of 2026-10-08: a model whose path divides by zero is no run.
     let division = value.as_ref().and_then(|value| {
@@ -1088,9 +1100,11 @@ fn outcome(
 
 /// The counterexample of a refuted `answer`: each shown term with its value. A term the
 /// solver gave no value, or an empty one, is left out, never shown empty (#668). `path` is
-/// the number of the path the model takes, from 0, for a return obligation.
+/// the number of the path the model takes, from 0, for a return obligation; `join_paths` are
+/// the paths of the joins that `Shown::joins` names.
 fn shown_bindings(
     shown: &[Shown],
+    join_paths: &[F],
     requested: &[F],
     answer: &Answer,
     path: Option<usize>,
@@ -1119,18 +1133,29 @@ fn shown_bindings(
     // above it: the field function of another variant is unconstrained, and its value is no
     // value of the run (#2582). A tag the solver gave no value hides it. A binder of other
     // paths than the model's is unconstrained too, so its value is no value of the run either
-    // (#3075).
+    // (#3075), and so is a binder of the paths of a join that the model does not make true: it
+    // shows only when, at each join that ties it, the model makes one of its paths true
+    // (#3088). A path the solver gave no value hides it.
+    let true_in_model = |index: &usize| {
+        join_paths
+            .get(*index)
+            .is_some_and(|path| value(path).as_deref() == Some("true"))
+    };
     let mut held: Vec<&Shown> = shown
         .iter()
         .filter(|shown| {
             shown.guards.iter().all(|(tag, variant)| {
                 value(tag).and_then(|raw| raw.parse::<usize>().ok()) == Some(*variant)
             }) && (shown.paths.is_empty() || path.is_some_and(|path| shown.paths.contains(&path)))
+                && shown
+                    .joins
+                    .iter()
+                    .all(|level| level.iter().any(true_in_model))
         })
         .collect();
     // Of the held terms of one name, the latest binder's shows (`spec/12 §7`), then one of the
-    // model's path before one of every path; the names keep the order of their first term.
-    // Stable, O(n log n) for n shown terms.
+    // model's path before one of every path, and one of a join's path before one of no join;
+    // the names keep the order of their first term. Stable, O(n log n) for n shown terms.
     let mut first: BTreeMap<&str, usize> = BTreeMap::new();
     for (position, shown) in held.iter().copied().enumerate() {
         first.entry(shown.name.as_str()).or_insert(position);
@@ -1140,6 +1165,7 @@ fn shown_bindings(
             first.get(shown.name.as_str()).copied().unwrap_or(0),
             std::cmp::Reverse(binder_number(&shown.term)),
             shown.paths.is_empty(),
+            shown.joins.is_empty(),
         )
     });
     let mut bindings: Vec<Binding> = Vec::new();
@@ -1499,6 +1525,7 @@ mod missing_values_tests {
             label: una_core::Label::public(),
             guards: Vec::new(),
             paths: Vec::new(),
+            joins: Vec::new(),
         }
     }
 
@@ -1528,7 +1555,7 @@ mod missing_values_tests {
         };
         let shown = vec![guarded(&handled, 0), guarded(&dead, 1)];
         let names = |answer: &Answer| -> Vec<(String, serde_json::Value)> {
-            shown_bindings(&shown, &terms, answer, None)
+            shown_bindings(&shown, &[], &terms, answer, None)
                 .into_iter()
                 .map(|b| (b.name, b.value))
                 .collect()
@@ -1564,7 +1591,7 @@ mod missing_values_tests {
         ];
         let answer = refuted(&["3", "1", "7"], None);
         let names = |path: Option<usize>| -> Vec<(String, serde_json::Value)> {
-            shown_bindings(&shown, &terms, &answer, path)
+            shown_bindings(&shown, &[], &terms, &answer, path)
                 .into_iter()
                 .map(|b| (b.name, b.value))
                 .collect()
@@ -1588,6 +1615,57 @@ mod missing_values_tests {
     }
 
     #[test]
+    fn a_binder_of_a_join_path_the_model_does_not_take_never_shows() {
+        // #3088: two branches that are not in tail position bind `rest`, as `rest` and
+        // `rest%2`, and the join holds them only as the disjunction of its paths `p0` and
+        // `p1`. Of the two, the binder of the path the model makes true shows, even when the
+        // other has the higher rebind number. `inner`, bound inside `p0` within an outer
+        // join's path `outer`, shows only when the model makes both true. A path without a
+        // value hides the binders tied to it.
+        let rest = constant("rest", "Int");
+        let rest2 = constant("rest%2", "Int");
+        let inner = constant("inner", "Int");
+        let (p0, p1, outer) = (
+            constant("p0", "Bool"),
+            constant("p1", "Bool"),
+            constant("outer", "Bool"),
+        );
+        let join_paths = vec![p0.clone(), p1.clone(), outer.clone()];
+        let terms = vec![rest.clone(), rest2.clone(), inner.clone(), p0, p1, outer];
+        let on = |name: &str, term: &F, joins: Vec<Vec<usize>>| Shown {
+            joins,
+            ..shown(name, term, Show::Value)
+        };
+        let shown = vec![
+            on("rest", &rest, vec![vec![0]]),
+            on("rest", &rest2, vec![vec![1]]),
+            on("inner", &inner, vec![vec![0], vec![2]]),
+        ];
+        let names = |values: &[&str]| -> Vec<(String, serde_json::Value)> {
+            shown_bindings(&shown, &join_paths, &terms, &refuted(values, None), None)
+                .into_iter()
+                .map(|b| (b.name, b.value))
+                .collect()
+        };
+        assert_eq!(
+            names(&["1", "5", "7", "true", "false", "true"]),
+            [
+                ("rest".to_owned(), serde_json::json!(1)),
+                ("inner".to_owned(), serde_json::json!(7)),
+            ]
+        );
+        assert_eq!(
+            names(&["1", "5", "7", "true", "false", "false"]),
+            [("rest".to_owned(), serde_json::json!(1))]
+        );
+        assert_eq!(
+            names(&["1", "5", "7", "false", "true", "true"]),
+            [("rest".to_owned(), serde_json::json!(5))]
+        );
+        assert_eq!(names(&["1", "5", "7", "", "", ""]), []);
+    }
+
+    #[test]
     fn of_overlapping_paths_the_latest_binder_held_shows() {
         // Review F2 of #3075: `var x = 0`, then `x = x + 1` (`x%2`) before a branch whose
         // second path assigns again (`x%3`). On path 1 both `x%2` and `x%3` are held, and
@@ -1605,7 +1683,7 @@ mod missing_values_tests {
         let shown = vec![on(&x, Vec::new()), on(&x2, vec![0, 1]), on(&x3, vec![1])];
         let answer = refuted(&["0", "1", "2"], None);
         let names = |path: Option<usize>| -> Vec<(String, serde_json::Value)> {
-            shown_bindings(&shown, &terms, &answer, path)
+            shown_bindings(&shown, &[], &terms, &answer, path)
                 .into_iter()
                 .map(|b| (b.name, b.value))
                 .collect()
@@ -1637,7 +1715,7 @@ mod missing_values_tests {
             shown("s", &s, Show::Opaque("S".to_owned())),
         ];
         let names = |answer: &Answer| -> Vec<(String, serde_json::Value)> {
-            shown_bindings(&shown, &terms, answer, None)
+            shown_bindings(&shown, &[], &terms, answer, None)
                 .into_iter()
                 .map(|b| (b.name, b.value))
                 .collect()
@@ -1757,7 +1835,7 @@ mod missing_values_tests {
         terms.push(late.clone());
         shown_terms.push(shown("late", &late, Show::Value));
         let values: Vec<&str> = values.iter().map(String::as_str).collect();
-        let bindings = shown_bindings(&shown_terms, &terms, &refuted(&values, None), None);
+        let bindings = shown_bindings(&shown_terms, &[], &terms, &refuted(&values, None), None);
         assert_eq!(expected.len(), N / 16 * 9);
         assert_eq!(bindings, expected);
     }
@@ -1786,6 +1864,7 @@ mod missing_values_tests {
             let started = Instant::now();
             let bindings = shown_bindings(
                 std::hint::black_box(&shown_terms),
+                &[],
                 std::hint::black_box(&terms),
                 std::hint::black_box(&answer),
                 None,
@@ -1855,6 +1934,7 @@ mod missing_values_tests {
             divisions: Vec::new(),
             unencodable: None,
             full: None,
+            join_paths: Vec::new(),
         };
         let error = refuted(&[], Some("unknown constant"));
         let plain = outcome(
@@ -1926,6 +2006,7 @@ mod missing_values_tests {
             divisions: Vec::new(),
             unencodable: None,
             full: None,
+            join_paths: Vec::new(),
         };
         let refutation = outcome(
             &obligation,
@@ -2010,6 +2091,7 @@ mod missing_values_tests {
             divisions: Vec::new(),
             unencodable: Some("mode == unit".to_owned()),
             full: None,
+            join_paths: Vec::new(),
         };
         let refutation = outcome(&obligation, &[], &refuted(&[], None), None, false);
         assert_eq!(refutation.status, ObligationStatus::Unknown);

@@ -1390,6 +1390,67 @@ fn a_counterexample_shows_the_binder_of_the_path_the_model_takes_3075() {
 }
 
 #[test]
+fn a_counterexample_shows_the_binder_of_the_branch_the_model_takes_before_a_join_3088() {
+    // #3088: the branches bind `rest` in an `if` that is not in tail position, so the join
+    // holds their paths only as a disjunction, and #3075's keying by return path does not
+    // reach them. `packed_lightest` fails through its first branch, where `rest` is `small()`,
+    // and `packed_heaviest` through its second, where it is `large()`. `packed_lonely` fails
+    // through a first branch that binds no `rest`, and `nested_lonely` through an outer first
+    // branch, outside the inner `if` that binds `rest`: the old code showed that `rest` there
+    // whatever the model, since it is the only binder of the name and the query mentions it,
+    // so those two functions fail it every time.
+    let output = una(&[
+        "--json",
+        "check",
+        "tests/conformance/verification/join_binder_counterexample",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let document: Value = serde_json::from_str(stdout(&output)).unwrap();
+    let diagnostics = document["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 4, "{document}");
+    let mut seen = Vec::new();
+    for diagnostic in diagnostics {
+        assert_eq!(diagnostic["code"], "U5001", "{diagnostic}");
+        let bindings: Vec<(String, Value)> = diagnostic["counterexample"]["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["name"].as_str().unwrap().to_owned(), b["value"].clone()))
+            .collect();
+        let values = |name: &str| -> Vec<Value> {
+            bindings
+                .iter()
+                .filter(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+                .collect()
+        };
+        let line = diagnostic["primary"]["start"]["line"].as_u64().unwrap();
+        let (rest, compact, result) = match line {
+            36 => (Some((1, 10)), true, 1),
+            48 => (Some((5, 20)), false, 5),
+            59 | 74 => (None, true, 1),
+            other => panic!("a diagnostic at line {other}: {diagnostic}"),
+        };
+        match rest {
+            Some((weight, value)) => {
+                assert_eq!(values("rest.weight"), [json!(weight)], "{bindings:?}");
+                assert_eq!(values("rest.value"), [json!(value)], "{bindings:?}");
+            }
+            None => {
+                assert_eq!(values("rest.weight"), Vec::<Value>::new(), "{bindings:?}");
+                assert_eq!(values("rest.value"), Vec::<Value>::new(), "{bindings:?}");
+                assert_eq!(values("rest"), Vec::<Value>::new(), "{bindings:?}");
+            }
+        }
+        assert_eq!(values("compact"), [json!(compact)], "{bindings:?}");
+        assert_eq!(values("result"), [json!(result)], "{bindings:?}");
+        seen.push(line);
+    }
+    seen.sort_unstable();
+    assert_eq!(seen, [36, 48, 59, 74]);
+}
+
+#[test]
 fn a_scalar_constant_factor_is_its_literal_in_the_query_2581() {
     // #2581, `spec/10 §8` T-Const rule 5 and `spec/12 §2`, `§3`: a module constant of a scalar
     // type is a literal of the refinement language, and the query holds its value. A product,
