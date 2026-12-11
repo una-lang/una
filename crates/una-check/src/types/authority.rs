@@ -2582,25 +2582,36 @@ fn imported_entries(
         if module.lower.contains_key(name) || !module.imports.contains_key(name) {
             continue;
         }
-        let Some((import, ident)) = module.tree.imports.iter().find_map(|import| {
+        // The import that names it. Every entry of `imports` comes from one today; should none
+        // be found (a future alias form), the refusal still reports, at the section or the
+        // module header, so that the check fails closed.
+        let found = module.tree.imports.iter().find_map(|import| {
             import
                 .names
                 .iter()
                 .find(|ident| module.interner.resolve(ident.name) == name)
                 .map(|ident| (import, ident))
-        }) else {
-            continue;
-        };
-        let from = import
-            .module
-            .segments
-            .iter()
-            .map(|segment| module.interner.resolve(segment.name))
-            .collect::<Vec<_>>()
-            .join(".");
+        });
+        let from = found.map_or_else(
+            || "another module".to_owned(),
+            |(import, _)| {
+                import
+                    .module
+                    .segments
+                    .iter()
+                    .map(|segment| module.interner.resolve(segment.name))
+                    .collect::<Vec<_>>()
+                    .join(".")
+            },
+        );
         let at = match (manifest, written) {
-            (Some(file), Some(range)) => Span::new(file, range.start, range.end),
-            _ => ident.span,
+            (Some(file), Some(range)) => Some(Span::new(file, range.start, range.end)),
+            _ => found
+                .map(|(_, ident)| ident.span)
+                .or_else(|| module.tree.module.as_ref().map(|header| header.span)),
+        };
+        let Some(at) = at else {
+            continue;
         };
         let mut diagnostic = report.make(
             settings.format.code(),
@@ -2609,9 +2620,11 @@ fn imported_entries(
                 "{what} `{path}` imports `{name}` from `{from}`, but the host calls only a `{name}` that the module declares itself"
             ),
         );
-        diagnostic
-            .related
-            .push(report.related(ident.span, format!("the import of `{name}`")));
+        if let Some((_, ident)) = found {
+            diagnostic
+                .related
+                .push(report.related(ident.span, format!("the import of `{name}`")));
+        }
         diagnostic.repairs.push(Report::advice(format!(
             "declare `{name}` in the module `{path}` and remove it from the import of `{from}`"
         )));

@@ -5,7 +5,6 @@ ita drive_declared_step_granted
 run
   grants
     console
-    env
 
 drive
   module game
