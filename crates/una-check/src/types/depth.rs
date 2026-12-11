@@ -518,6 +518,13 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
                         .unwrap_or(0);
                     chain = chain.max(deepest.saturating_add(host_frame(position)));
                 }
+                // A hub makes no call of its own: its edges go to the code it dispatches to,
+                // the function values and lambdas, or a capability's handlers (review 2, H2).
+                if m >= hub {
+                    for &t in succ.get(m).into_iter().flatten() {
+                        chain = chain.max(longest.get(t).copied().unwrap_or(0));
+                    }
+                }
                 chain = chain.saturating_add(frame(m));
             }
         }
@@ -628,6 +635,17 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
                     let frames = from
                         .saturating_add(host_frame(position))
                         .saturating_add(frame(t));
+                    if unbounded_at(t).is_none()
+                        && let Some(slot) = above.get_mut(t)
+                    {
+                        *slot = (*slot).max(frames);
+                    }
+                }
+            }
+            // A hub passes its frames on to the code it dispatches to (H2).
+            if m >= hub {
+                for &t in succ.get(m).into_iter().flatten() {
+                    let frames = from.saturating_add(frame(t));
                     if unbounded_at(t).is_none()
                         && let Some(slot) = above.get_mut(t)
                     {
