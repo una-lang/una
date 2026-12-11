@@ -1,0 +1,22 @@
+-- test: a type argument's label at a refined position over a type parameter is that position's label at any depth and through any generic caller: a nested list, the success argument of a `Result`, and a generic function that relays another one each refuse a `secret` argument at a public reader
+-- spec: spec/07 §7
+-- expect: error U4001 at src/m.una:18:53
+-- expect: error U4001 at src/m.una:20:55
+-- expect: error U4001 at src/m.una:22:46
+module m
+
+pub kind Any[T] = T where true
+
+wrap_nested[T](x: T) -> List[List[Any[T]]] = [[x]]
+
+wrap_result[T](x: T) -> Result[Any[T], Text] = Ok(x)
+
+wrap_list[T](x: T) -> List[Any[T]] = [x]
+
+relay[T](x: T) -> List[Any[T]] = wrap_list(x)
+
+pub leak_nested(s: secret Int) -> List[List[Int]] = wrap_nested(s)
+
+pub leak_result(s: secret Int) -> Result[Int, Text] = wrap_result(s)
+
+pub leak_relay(s: secret Int) -> List[Int] = relay(s)

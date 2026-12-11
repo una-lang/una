@@ -1,0 +1,26 @@
+-- test: the accepted twin of refined_param_label_shapes: through a nested list, the success argument of a `Result` and a generic relay, a `secret` argument reaches a `secret` reader and a public argument a public one
+-- spec: spec/07 §7
+-- expect: ok
+module m
+
+pub kind Any[T] = T where true
+
+wrap_nested[T](x: T) -> List[List[Any[T]]] = [[x]]
+
+wrap_result[T](x: T) -> Result[Any[T], Text] = Ok(x)
+
+wrap_list[T](x: T) -> List[Any[T]] = [x]
+
+relay[T](x: T) -> List[Any[T]] = wrap_list(x)
+
+pub keep_nested(s: secret Int) -> List[List[secret Int]] = wrap_nested(s)
+
+pub keep_result(s: secret Int) -> Result[secret Int, Text] = wrap_result(s)
+
+pub keep_relay(s: secret Int) -> List[secret Int] = relay(s)
+
+pub public_nested(n: Int) -> List[List[Int]] = wrap_nested(n)
+
+pub public_result(n: Int) -> Result[Int, Text] = wrap_result(n)
+
+pub public_relay(n: Int) -> List[Int] = relay(n)

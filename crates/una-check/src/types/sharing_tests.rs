@@ -906,3 +906,55 @@ fn a_label_under_a_refinement_is_read_as_the_label_of_its_position() {
             .is_public()
     );
 }
+
+#[test]
+fn a_label_under_the_refinement_of_a_labeled_position_joins_the_outer_label() {
+    // Defense in depth, as above, for a labeled position whose refinement holds a label: both
+    // labels are the position's, and the shape is the one below both.
+    let outer = Label::symbol("A");
+    let odd = Ty::Labeled(
+        outer.clone(),
+        Shared::new(Ty::Refined(
+            any(),
+            Shared::new(Ty::Labeled(secret(), Shared::new(Ty::Int))),
+        )),
+    );
+    assert!(!odd.flags().normal, "{odd:?}");
+    assert_eq!(odd.top_label(), outer.join(&secret()), "{odd:?}");
+    assert!(matches!(odd.unlabeled(), Ty::Int), "{odd:?}");
+    assert!(odd.refinements().is_some(), "{odd:?}");
+    // The normal form keeps reading its one label.
+    let normal = Ty::Refined(any(), Shared::new(Ty::Int)).with_label(&outer);
+    assert_eq!(normal.top_label(), outer, "{normal:?}");
+    assert!(matches!(normal.unlabeled(), Ty::Int), "{normal:?}");
+    // Resolving and mapping the shape put it in normal form, both labels kept outside.
+    let resolved = Vars::default().resolve_shape(&odd);
+    assert!(!label_under_refinement(&resolved), "{resolved:?}");
+    assert_eq!(resolved.top_label(), outer.join(&secret()), "{resolved:?}");
+    let mapped = odd.map_labels(&|l: &Label| l.clone());
+    assert!(!label_under_refinement(&mapped), "{mapped:?}");
+    assert_eq!(mapped.top_label(), outer.join(&secret()), "{mapped:?}");
+}
+
+#[test]
+fn the_head_of_a_refined_solved_variable_brings_its_label_outside() {
+    let mut vars = Vars::default();
+    let Ty::Var(var) = vars.fresh(Origin::Element, span()) else {
+        panic!("a fresh variable is a variable");
+    };
+    vars.solve(var, Ty::Int.with_label(&secret()));
+    let head = vars.head(&Ty::Refined(any(), Shared::new(Ty::Var(var))));
+    assert!(!label_under_refinement(&head), "{head:?}");
+    assert_eq!(head.top_label(), secret(), "{head:?}");
+    assert!(head.refinements().is_some(), "{head:?}");
+}
+
+#[test]
+fn relabeling_a_refined_position_with_a_labeled_result_keeps_both_labels_outside() {
+    let outer = Label::symbol("A");
+    let before = Ty::Refined(any(), Shared::new(Ty::Int)).with_label(&outer);
+    let after = before.relabeled(Ty::Int.with_label(&secret()), &outer);
+    assert!(!label_under_refinement(&after), "{after:?}");
+    assert_eq!(after.top_label(), outer.join(&secret()), "{after:?}");
+    assert!(after.refinements().is_some(), "{after:?}");
+}

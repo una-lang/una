@@ -712,7 +712,14 @@ impl Ty {
     /// The label of the top position, `public` when it has none.
     pub(crate) fn top_label(&self) -> Label {
         match self {
-            Ty::Labeled(label, _) => label.clone(),
+            // A label under the refinement of a labeled position is not the normal form
+            // either, and is the position's label too: it joins the outer one.
+            Ty::Labeled(label, inner) => match &**inner {
+                Ty::Refined(_, base) if matches!(**base, Ty::Labeled(..)) => {
+                    label.join(&base.top_label())
+                }
+                _ => label.clone(),
+            },
             // Not the normal form ([`Ty::refined`]), but its label is the position's all the
             // same: it is never read as `public`.
             Ty::Refined(_, inner) => inner.top_label(),
@@ -725,7 +732,11 @@ impl Ty {
     pub(crate) fn unlabeled(&self) -> &Ty {
         match self {
             Ty::Labeled(_, inner) => match &**inner {
-                Ty::Refined(_, base) => base,
+                Ty::Refined(_, base) => match &**base {
+                    // Not the normal form: the shape is below the inner label too.
+                    Ty::Labeled(..) => base.unlabeled(),
+                    other => other,
+                },
                 other => other,
             },
             Ty::Refined(_, base) => match &**base {
@@ -794,7 +805,7 @@ impl Ty {
         match self {
             Ty::Measured(_, inner) => inner.without_units(),
             Ty::Refined(refinements, inner) => {
-                Ty::Refined(refinements.clone(), Shared::new(inner.without_units()))
+                Ty::refined(refinements.clone(), Shared::new(inner.without_units()))
             }
             Ty::Labeled(label, inner) => {
                 Ty::Labeled(label.clone(), Shared::new(inner.without_units()))
