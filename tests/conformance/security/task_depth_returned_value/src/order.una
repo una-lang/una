@@ -1,0 +1,36 @@
+-- test: a function argument of `map` written as a call `k.pick`, which returns a lambda that recurses on `internal` data, is not taken for `pick` itself: it reaches every function value and lambda, the recursion among them, so the `public` print after the `map` stands under the depth floor and is U4002 (ADR 0117 amendment of 2026-12-11, B.1; review 4, N1)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:28:3
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+bit(k: Int, key: internal Int) -> internal Int
+=
+  let edit x: internal Int = key
+  for i in 0..<k
+    x = x / 2
+  x mod 2
+
+pick(c: Int) -> fn(internal Int) -> internal Int
+=
+  fn(n) -> deep(n)
+
+worker(k: Int, key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  let rs = [bit(k, key: key) * 3000].map(each: k.pick)
+  @console.print("{k}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let key: internal Int = 90
+  tasks
+    for k in 0..<8
+      start worker(k, key: key)

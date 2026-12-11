@@ -19,8 +19,8 @@
 //! function body, each handler's operations and each lambda is a node. Besides them:
 //! - one node for code the checker does not see;
 //! - one hub for function values, with an edge to every function of the package named as a
-//!   value and to every lambda. A call of a function value goes to the hub. It goes to unseen
-//!   code instead when it calls a `uses of` parameter, or when the package calls a dependency
+//!   value and to every lambda. A call of a function value goes to the hub. It also goes to
+//!   unseen code when it calls a `uses of` parameter, or when the package calls a dependency
 //!   not checked with it, whose values the checker does not see;
 //! - one hub per capability, with an edge to the operation bodies of each handler of the
 //!   package for it, which an operation of the capability goes to. An installation goes to its
@@ -30,18 +30,24 @@
 //! argument, and the engines check the depth and the stack only on entry to Una code
 //! (`Machine::enter`, `una_rt_enter`). The ones that apply a function argument are stated, in
 //! `docs/security/tcb.md`, to call it at one fixed nesting level ([`bounded_host`]). A call of
-//! one goes to its function arguments: the lambda written there, the function named there, or
-//! the hub for any other value. One that applies a function argument and is not stated
+//! one goes to its function arguments: the lambda written there, found by its exact span, the
+//! function named there by a bare name, or the hub for any other value, a call that returns a
+//! function included. One that applies a function argument and is not stated
 //! reaches unseen code.
 //!
 //! When the package calls a dependency not checked with it, that code may start tasks that run
 //! any function value of the package, or perform operations served by any handler of it, so the
-//! hub and every handler count as code a started task runs (review 3, H2).
+//! hub and every handler count as code a started task runs (review 3, H2). In this checker a
+//! dependency is mounted as source and checked with the package, so a module "not checked with
+//! it" is one whose declarations are broken (`reports` is `!broken`): the package is already
+//! refused. The rule only keeps the analysis closed should that change.
 //!
-//! O(V + E) to build the resolved graph, with the hubs, and its components (Tarjan). Then
-//! O(V + E) label joins for `δ` and `δ_out`, in the order of the components. Last, each floored
-//! call is visited once for each loop that holds it, O(k · n + L log k), where k is the number
-//! of floored calls, n the deepest nesting of loops, and L the number of loops.
+//! O((V + E) log(V + E)) to build the resolved graph, with the hubs: the ordered maps that find
+//! a span's labels, names, arguments and `via`s, and the sort of each node's targets. Then
+//! O(V + E) for its components (Tarjan) and for the label joins of `δ` and `δ_out`, in the order
+//! of the components. Last, each floored call is visited once for each loop that holds it,
+//! O(k · n + L log k), where k is the number of floored calls, n the deepest nesting of loops,
+//! and L the number of loops. In all, O((V + E) log(V + E) + k · n + L log k).
 
 use std::collections::BTreeMap;
 
@@ -179,7 +185,8 @@ impl Nodes {
 
 /// The floor after each call of code a started task runs, by the call's span, and from the
 /// entry of each loop that holds one, by the loop's span (B.1 to B.3). Empty when the program
-/// of the package runs no started task. O(V + E + k · n + L log k), as the module states.
+/// of the package runs no started task. O((V + E) log(V + E) + k · n + L log k), as the module
+/// states.
 pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeMap<Span, Floor> {
     let mut out: BTreeMap<Span, Floor> = BTreeMap::new();
     if !super::switch::runs_tasks(env, findings, serves) {
@@ -281,30 +288,26 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
             _ => None,
         })
         .collect();
-    // The lambdas by the end of their span, for an argument whose span holds a lambda.
-    let by_end: BTreeMap<(una_syntax::FileId, usize), Span> = nodes
-        .lambdas
-        .keys()
-        .map(|span| ((span.file, span.end), *span))
-        .collect();
     let argument = |arg: &HostArgument| -> Vec<usize> {
-        // A lambda written at the call: its own node, or none when its body holds no call and
-        // no loop, so it pushes no frame of its own.
+        // A lambda written at the call, found by its exact span, which is the argument's value
+        // span (review 4, N2): its own node, or none when its body holds no call and no loop,
+        // so it pushes no frame of its own.
         if arg.lambda {
-            return match by_end.get(&(arg.span.file, arg.span.end)) {
-                Some(lambda) if lambda.start >= arg.span.start => {
-                    nodes.lambda(*lambda).into_iter().collect()
-                }
-                _ => Vec::new(),
-            };
+            return nodes.lambda(arg.span).into_iter().collect();
         }
+        // A function named at the call: a bare name (no `.`, so not a call `e.f` of a function
+        // of one parameter, review 4, N1), for a function the package uses as a value, whose
+        // result is not a function, so that the name cannot be a call that returns one.
         if arg.named
             && let Some(&f) = named.get(&arg.span)
+            && findings.function_values.contains(&f)
             && let Some(def) = env.functions.get(f)
             && def.module < env.prelude
+            && !matches!(def.result.base.unlabeled(), super::ty::Ty::Fn(_))
         {
             return vec![if env.reports(def.module) { f } else { unseen }];
         }
+        // Any other value, a call that returns a function included: the hub.
         vec![if foreign { unseen } else { hub }]
     };
     // The targets of each edge, resolved: O(1), or O(a) for the a function arguments of a call
@@ -339,8 +342,11 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
                 }
             }
             Target::Lambda => {
+                // A `uses of` parameter runs code the checker does not see from here, and the
+                // lambda its caller passed, which the hub reaches: so that lambda is code a
+                // started task runs when the call is (review 4, N3).
                 if foreign || findings.depth_unresolved.contains(&edge.span) {
-                    vec![unseen]
+                    vec![unseen, hub]
                 } else {
                     vec![hub]
                 }

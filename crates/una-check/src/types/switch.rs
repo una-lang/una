@@ -139,10 +139,8 @@ impl Checker<'_, '_, '_> {
                 .filter(|(_, _, param, _)| matches!(param.unlabeled(), super::ty::Ty::Fn(_)))
                 .map(|(span, _, _, _)| {
                     let text = self.report.text(*span);
-                    let named = !text.is_empty()
-                        && text
-                            .chars()
-                            .all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+                    let named =
+                        !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_');
                     let lambda = text.starts_with("fn(") || text.starts_with("fn ");
                     super::depth::HostArgument {
                         span: *span,
