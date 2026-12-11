@@ -1,4 +1,4 @@
--- test: the accumulation order settled by ADR 0120's amendment of 2026-12-10: an F64 sum adds in 32 lanes and an inner product in blocks of 64 terms. Each input is built so that every other power-of-two lane width from 1 to 256 (sum), and every other block size from 1 to 256 or one unbounded block (dot), gives other bits: S sums to 3.0 (1.0 for L up to 16, 2.0 for L from 64); D is 1.0 (0.0, 4.0 or 3.0 for other KB); D with an accumulator of 8.0 is 9.0 (8.0, 12.0 or 11.0 for other KB); and the fused chain gives -2^-60 where an unfused one gives 0.0
+-- test: the accumulation order settled by ADR 0120's amendment of 2026-12-10: an F64 sum adds in 32 lanes and an inner product in blocks of 64 terms. Each input is built so that every other power-of-two lane width from 1 to 256 (sum), and every other block size from 1 to 256 or one unbounded block (dot), gives other bits: S sums to 3.0 (1.0 for L up to 16, 2.0 for L from 64); D is 1.0 (0.0, 2.0, 3.0 or 4.0 for every other KB); D with an accumulator of 8.0 is 9.0 (8.0, 10.0, 11.0 or 12.0 for every other KB); and the fused chain gives -2^-60 where an unfused one gives 0.0
 -- spec: spec/29 §17
 -- grant: console
 -- expect: run-output "sum 4613937818241073152 4613937818241073152 4613937818241073152 4613937818241073152"
@@ -20,17 +20,17 @@ lanes() -> Array[F64]
   edit x.set(index: 64, item: 1.0)
   x
 
--- Fixture D: 2^54, 2^53, 2.0, -2^54, 1.0 and -2^53 at 0, 1, 32, 33, 65 and 66, of 67 terms.
+-- Fixture D: -2^53, -1.0, 1.0, 2.0, 2^54 and -2^53 at 31, 62, 63, 64, 65 and 66, of 67 terms.
 blocks() -> Array[F64]
   ensures result.len == 67
 =
   const zero = 0.0
   var x = array_filled(length: 67, value: zero)
-  edit x.set(index: 0, item: 18014398509481984.0)
-  edit x.set(index: 1, item: 9007199254740992.0)
-  edit x.set(index: 32, item: 2.0)
-  edit x.set(index: 33, item: -18014398509481984.0)
-  edit x.set(index: 65, item: 1.0)
+  edit x.set(index: 31, item: -9007199254740992.0)
+  edit x.set(index: 62, item: -1.0)
+  edit x.set(index: 63, item: 1.0)
+  edit x.set(index: 64, item: 2.0)
+  edit x.set(index: 65, item: 18014398509481984.0)
   edit x.set(index: 66, item: -9007199254740992.0)
   x
 
