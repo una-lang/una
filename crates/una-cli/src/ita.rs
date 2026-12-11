@@ -2652,9 +2652,18 @@ pub(crate) fn fmt_command(path: &Path, check: bool, out: Output<'_>) -> io::Resu
         .collect();
     let mut diagnostics = located(&sources, id, errors);
     let canonical = if diagnostics.is_empty() {
-        una_syntax::ita::format(sources.file(id))
+        una_syntax::ita::format(sources.file(id)).map(crate::unparsable_hook)
     } else {
         None
+    };
+    // Defense in depth (#2661, #2669): a canonical form that its own grammar does not read is a
+    // bug of the formatter. It is neither written nor compared; the file gets U8001, exit 3.
+    let canonical = match canonical {
+        Some(canonical) if !project_file_parses(&name, &canonical) => {
+            diagnostics.push(crate::unparsed_canonical(&sources, id));
+            None
+        }
+        canonical => canonical,
     };
     let Some(canonical) = canonical else {
         return crate::report(
@@ -2689,6 +2698,18 @@ pub(crate) fn fmt_command(path: &Path, check: bool, out: Output<'_>) -> io::Resu
         out.stdout,
         out.stderr,
     )
+}
+
+/// Whether `text`, the canonical form of the project file `name`, reads without errors by the
+/// grammar of `itaty.una` or of `ita.una` (ADR 0122 rule 5), the one [`fmt_command`] read it
+/// by. Linear in the length of `text`, as reading it is.
+fn project_file_parses(name: &str, text: &str) -> bool {
+    let text = ita::Text::Written(text);
+    if name == "itaty.una" {
+        ita::parse_workspace(text).1.is_empty()
+    } else {
+        ita::parse_manifest(text).1.is_empty()
+    }
 }
 
 /// `una.ita/2` of `una ita tree`, with `schema` first.
@@ -3973,5 +3994,29 @@ fn pending_change(pending: &una_project::tlog::owner::Pending) -> String {
         Change::Cosigners(None) => {
             format!("a co-signer change logged at {index} removing the recovery cosigners")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::project_file_parses;
+
+    /// #2669: the guard of `una fmt ita.una` and `una fmt itaty.una` reads a canonical form by
+    /// the grammar of its own file, and a text that grammar refuses is never written.
+    #[test]
+    fn a_project_file_form_is_read_by_its_own_grammar() {
+        let manifest = "ita demo\n  version 0.1.0\n  edition 0.5\n";
+        let workspace = "itaty\n  members\n    \"app\"\n";
+        assert!(project_file_parses("ita.una", manifest));
+        assert!(project_file_parses("itaty.una", workspace));
+        // The line that the test hook appends (`crate::unparsable_hook`).
+        assert!(!project_file_parses("ita.una", &format!("{manifest})\n")));
+        assert!(!project_file_parses(
+            "itaty.una",
+            &format!("{workspace})\n")
+        ));
+        // Each file by its own grammar: a manifest is not a workspace, nor the reverse.
+        assert!(!project_file_parses("itaty.una", manifest));
+        assert!(!project_file_parses("ita.una", workspace));
     }
 }
