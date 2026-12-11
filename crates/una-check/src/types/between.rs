@@ -758,7 +758,7 @@ fn callees(body: &Expr, index: &Index<'_>) -> Vec<usize> {
 
 /// The strongly connected components of `succ`, callees before callers (Tarjan's algorithm,
 /// iterative), and whether each has a cycle.
-fn components(succ: &[Vec<usize>]) -> Vec<(Vec<usize>, bool)> {
+pub(crate) fn components(succ: &[Vec<usize>]) -> Vec<(Vec<usize>, bool)> {
     let n = succ.len();
     let none = usize::MAX;
     let mut order = vec![none; n];

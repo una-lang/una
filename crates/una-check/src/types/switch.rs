@@ -194,7 +194,7 @@ impl Checker<'_, '_, '_> {
 /// statement, it has a `serve` section, whose driver runs each request's `handle` as a started
 /// task (`spec/31 §7` rule 4), or it calls a dependency not checked with it, whose code may
 /// hold one.
-fn runs_tasks(env: &Env<'_>, findings: &Findings, serves: bool) -> bool {
+pub(crate) fn runs_tasks(env: &Env<'_>, findings: &Findings, serves: bool) -> bool {
     serves
         || !findings.tasks_sites.is_empty()
         || env

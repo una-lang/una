@@ -889,6 +889,14 @@ impl Checker<'_, '_, '_> {
         let effect_pc = timing
             .as_ref()
             .map_or_else(|| effect_pc.clone(), |(t, _, _)| effect_pc.join(t));
+        // ADR 0117 amendment of 2026-12-11 (B.4): after a call whose depth labeled data decide,
+        // whether the callee's effects happen would reveal them.
+        if !symbolic(&effect_pc)
+            && let Some(bound) = self.bound(uses)
+            && self.depth_effect(span, &effect_pc, &bound)
+        {
+            return;
+        }
         if effect_pc.is_public() {
             return;
         }
@@ -1068,6 +1076,11 @@ impl Checker<'_, '_, '_> {
                 .related
                 .push(self.report.related(within, format!("the `{words}`")));
             self.report.push(diagnostic);
+            return;
+        }
+        // ADR 0117 amendment of 2026-12-11 (B.4): after a call whose depth labeled data decide,
+        // whether the operation runs would reveal them.
+        if self.depth_effect(span, &pc, accepts) {
             return;
         }
         if !pc.flows_to(accepts) {

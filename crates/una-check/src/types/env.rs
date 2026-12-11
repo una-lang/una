@@ -437,6 +437,10 @@ pub(crate) struct Env<'a> {
     /// probe of pass 2 found, read by the checks of pass 2; a site absent here is `public` (the
     /// first probe).
     pub(crate) within_timing: BTreeMap<Span, Label>,
+    /// The depth floor after each call of code a started task runs, and from the entry of each
+    /// loop that holds one, with the call that raises it (ADR 0117 amendment of 2026-12-11,
+    /// B.3): what the probe of pass 2 found, read by the checks of pass 2.
+    pub(crate) depth_floor: BTreeMap<Span, (Label, Span)>,
     /// `L_clk` of each reading of the host's `Clock`, by its span (ADR 0116 amendment of
     /// 2026-11-09, #898, C1): what the probe of pass 2 found, read by the checks of pass 2; a
     /// site absent here is `public` (the first probe).
@@ -662,6 +666,7 @@ impl<'a> Env<'a> {
             files_written: false,
             file_state: Label::public(),
             within_timing: BTreeMap::new(),
+            depth_floor: BTreeMap::new(),
             clock_timing: BTreeMap::new(),
             residue: super::timing::Residue::none(),
             file_writes: Vec::new(),

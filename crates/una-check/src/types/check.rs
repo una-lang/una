@@ -284,6 +284,9 @@ pub(crate) struct Checker<'c, 'a, 's> {
     pub(crate) task_mark: Option<usize>,
     /// How many `together` tasks enclose the expression checked (`spec/26 §3`).
     pub(crate) task_depth: usize,
+    /// The depth floor of the rest of the started task that runs the code checked, with the call
+    /// that raised it (ADR 0117 amendment of 2026-12-11, B.3): `None` at the start of each body.
+    pub(crate) depth_floor: Option<(Label, Span)>,
     /// What the innermost enclosing task is, for the messages of U2023: a `together` task or
     /// a branch of `first of` (ADR 0117 rule 6).
     pub(crate) task_word: &'static str,
@@ -644,6 +647,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             prelude_lambda: false,
             task_mark: None,
             task_depth: 0,
+            depth_floor: None,
             task_word: "`together` task",
             loops: Vec::new(),
             misplaced_exits: Vec::new(),
@@ -1482,6 +1486,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             return;
         };
         self.current = Some(id);
+        self.depth_floor = None;
         self.type_params = def.type_params.clone();
         for param in &def.params {
             let ty = self.symbolic(&self.env.top_refined(&param.ty));
@@ -2098,9 +2103,12 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 ..Ctx::plain()
             };
             let expected = op_def.map(|o| o.result.base.clone().with_label(&carried_label));
+            // Each operation body starts with no depth floor of its own (B.3).
+            self.depth_floor = None;
             self.within(ctx, |checker| {
                 checker.body(&op.body, expected.as_ref(), Role::Return(name), true);
             });
+            self.depth_floor = None;
             self.returning = None;
             self.locals.truncate(mark);
         }

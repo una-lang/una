@@ -1,10 +1,6 @@
--- test: the depth of a started task is a channel at `internal`, a known residual (#1677, as #1708 is for the count of check points): a task whose recursion an `internal` key decides runs past `--task-depth` and ends alone, and the run goes on, so whether its public print happens follows the key's bits (90 is 0b1011010: the tasks of the bits that are 0 print). Above `internal` the same program is refused, `security/task_switch_recursion` (spec/27 §7, §8 rule 5)
+-- test: the depth of a started task at `internal` decides whether its later effects happen: a task whose recursion an `internal` key decides can run past `--task-depth` and end alone while the run goes on, so its `public` print after the recursion stands under the depth floor of the call and is U4002 at the print (ADR 0117 amendment of 2026-12-11, B; spec/27 §8 rule 5); above `internal` the recursion itself is refused too, `security/task_switch_recursion`; the twins `security/task_depth_public` and `security/task_depth_bounded_internal` are accepted
 -- spec: spec/27 §8
--- grant: console
--- expect: run-output "0"
--- expect: run-output "2"
--- expect: run-output "5"
--- expect: run-output "7"
+-- expect: error U4002 at src/order.una:24:3
 module order
 
 deep(n: internal Int) -> internal Int

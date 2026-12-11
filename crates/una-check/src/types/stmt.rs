@@ -275,6 +275,8 @@ impl<'a> Checker<'_, 'a, '_> {
         self.switch_site(stmt.span, &Label::public(), || {
             "whether this `for ever` loop runs".to_owned()
         });
+        // B.3: the floor of a call in the body holds from the loop's entry.
+        self.depth_loop(stmt.span);
         if let Some(reason) = self.divergence_refused() {
             self.report.error(
                 Code::U3027,
@@ -649,6 +651,8 @@ impl<'a> Checker<'_, 'a, '_> {
         self.switch_site(stmt.span, &Label::public(), || {
             "how many times this `for` loop iterates".to_owned()
         });
+        // B.3: the floor of a call in the body holds from the loop's entry.
+        self.depth_loop(stmt.span);
         let mark = self.locals.len();
         self.bind_loop_var(self.name(&stmt.var), var_ty, "a `for` loop");
         self.loops.push(LoopFrame {
@@ -831,6 +835,8 @@ impl<'a> Checker<'_, 'a, '_> {
         self.switch_site(stmt.span, &Label::public(), || {
             "how many times this `for until` loop iterates".to_owned()
         });
+        // B.3: the floor of a call in the body holds from the loop's entry.
+        self.depth_loop(stmt.span);
         let mark = self.locals.len();
         self.loops.push(LoopFrame {
             pc: self.ctx.pc.clone(),
@@ -1012,6 +1018,9 @@ impl<'a> Checker<'_, 'a, '_> {
         let saved_mark = self.task_mark.replace(mark);
         let word = std::mem::replace(&mut self.task_word, "started task");
         let in_start = std::mem::replace(&mut self.in_start, true);
+        // The started task's depth floor ends with its expression: the code after the `start`
+        // runs in the task that started it (B.3).
+        let depth_floor = self.depth_floor.take();
         self.task_depth += 1;
         // ADR 0123 IF6: what the started expression captures.
         self.start_capture_open();
@@ -1019,6 +1028,7 @@ impl<'a> Checker<'_, 'a, '_> {
         self.task_depth -= 1;
         let within = stmt.handled.within.as_ref().map(|deadline| deadline.span);
         self.start_capture_close(stmt.keyword, within);
+        self.depth_floor = depth_floor;
         self.in_start = in_start;
         self.task_word = word;
         self.task_mark = saved_mark;
@@ -1226,6 +1236,9 @@ impl<'a> Checker<'_, 'a, '_> {
         self.quiet_site(together.span);
         // ADR 0116 P2: the seed of `κ` covers the list too.
         self.timing_start();
+        // B.3: one task per element, one after another: the floor of a call in the block holds
+        // from its entry.
+        self.depth_loop(together.span);
         let (var_ty, label, from) = self.loop_source(&together.source);
         let var_ty = var_ty.with_label(&label);
         self.typed(together.var.span, &var_ty);

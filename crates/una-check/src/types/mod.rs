@@ -26,6 +26,7 @@ mod crossing;
 mod dead;
 mod decimal;
 mod dense;
+mod depth;
 mod edit_labels;
 mod effects;
 mod elab;
@@ -755,6 +756,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     let mut edges = Vec::new();
     let withins;
     let clocks;
+    let depths;
     {
         let mut scratch = Report::new(package.sources);
         let mut findings = Findings::default();
@@ -781,6 +783,9 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         withins = !findings.withins.is_empty() || findings.ever_within;
         // ADR 0116 amendment of 2026-11-09 (#898): edition 0.4 records its readings of `Clock`.
         clocks = !findings.clock_sites.is_empty();
+        // ADR 0117 amendment of 2026-12-11 (B): the depth floor of a started task needs the
+        // labels of the check points of the whole package, so pass 2 is probed for it.
+        depths = switch::runs_tasks(&env, &findings, package.settings.serve.is_some());
         env.opaque_plain = opaque_plain(&env, &findings.edges);
     }
     if package.settings.edition >= Edition::V0_2 {
@@ -956,6 +961,32 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             }
         }
     }
+    // ADR 0117 amendment of 2026-12-11 (B): the depth floor after each call of code a started
+    // task runs, from one probe of pass 2 with its diagnostics dropped. The floor raises only
+    // the checks of effects, never a label that a check point, an edge or `τ` records, so one
+    // probe is its fixpoint; pass 2 confirms it (`depth::confirm`).
+    if depths {
+        let mut scratch = Report::new(package.sources);
+        let mut probe = Findings::default();
+        let mut unused = authority::Collected::default();
+        for module in 0..package.modules.len() {
+            if env.reports(module) {
+                check::module(
+                    &mut env,
+                    &facts,
+                    &mut scratch,
+                    &mut probe,
+                    &mut unused,
+                    authority::Pass::Check,
+                    module,
+                );
+            }
+        }
+        env.file_writes.clear();
+        env.file_calls.clear();
+        env.file_escaped.clear();
+        env.depth_floor = depth::floors(&env, &probe, package.settings.serve.is_some());
+    }
     let mut findings = Findings::default();
     let mut unused = authority::Collected::default();
     for module in 0..package.modules.len() {
@@ -1099,7 +1130,16 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     // ADR 0116 amendment of 2026-11-09 (#898, C7): the readings of `Clock` a `via` reaches.
     authority::via_clock_timing(&env, &findings, &mut report);
     // ADR 0123 IF6: the auto-answers of the reply rights each `start` moves.
-    server::start_rights(&env, &findings, package.settings, &mut report);
+        server::start_rights(&env, &findings, package.settings, &mut report);
+    // ADR 0117 amendment of 2026-12-11 (B): every depth floor that pass 2 finds was read.
+    if depths {
+        depth::confirm(
+            &env,
+            &findings,
+            package.settings.serve.is_some(),
+            &mut report,
+        );
+    }
     // `spec/27 §8` rule 5: the check points that move the schedule of started tasks (#1684);
     // those that data at most `internal` decide go to the report (#1708).
     timing_sites.extend(switch::switch_points(
@@ -1528,6 +1568,16 @@ pub(crate) struct Findings {
     /// The calls of generic functions, with the labels their type arguments can carry, for
     /// the sites of `switch_sites` that only a type parameter decides (#1684).
     pub(crate) switch_calls: Vec<switch::GenericCall>,
+    /// The loops checked, for the depth floor of a started task from a loop's entry (ADR 0117
+    /// amendment of 2026-12-11, B.3).
+    pub(crate) depth_loops: Vec<depth::DepthLoop>,
+    /// The deep labels of the arguments of each call of a function value, by its span: what
+    /// decides the depth of code the checker does not see behind it (B.2).
+    pub(crate) depth_inputs: std::collections::BTreeMap<Span, una_core::Label>,
+    /// The calls of a `uses of` parameter, which reach code the checker does not see (B.1).
+    pub(crate) depth_unresolved: std::collections::BTreeSet<Span>,
+    /// The calls and loops whose depth floor the checks read (B.3), confirmed after pass 2.
+    pub(crate) depth_applied: std::collections::BTreeSet<Span>,
     /// The functions whose body evaluates a `checked` predicate, in the refinement language,
     /// whose decisions record no check point with its label (#1682).
     pub(crate) unlabeled_checks: std::collections::BTreeSet<usize>,
