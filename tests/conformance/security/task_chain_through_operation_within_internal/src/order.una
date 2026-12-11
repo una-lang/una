@@ -4,20 +4,20 @@
 module order
 
 capability Depth
-  op go(n: internal Int) -> internal Int
+  op go() -> internal Int
 
-handler chained() for Depth
-  op go(n) = if n > 0 then h1(n) else n
+handler chained(k: internal Int) for Depth
+  op go() = if k > 0 then h1(k) else k
 
-use_depth(key: internal Int) -> internal Int
+use_depth() -> internal Int
   uses @d: Depth[go]
 =
-  @d.go(key)
+  @d.go()
 
 worker(key: internal Int) -> Unit
   uses @console: Console[print]
 =
-  let d = use_depth(key) with @d = chained()
+  let d = use_depth() with @d = chained(key)
   @console.print("done")
 
 pub main() -> Unit
