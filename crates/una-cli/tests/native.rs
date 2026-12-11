@@ -7077,12 +7077,20 @@ pub main() -> Unit
 fn a_change_of_update_too_deep_under_an_internal_program_counter_ends_with_no_event_and_no_line() {
     // ADR 0117 amendment of 2026-12-11 (D), review 1 of C and D, H3: elaboration applies the
     // `change` of `update` at its argument's span, not the call's, and the checker marks that
-    // span. The shape of H3, `update` itself under a branch on `internal` data, is refused
-    // before it runs: `update` takes a `public` map, and a `public` map cannot be edited under
-    // an `internal` condition (U4001), so that marking is defense in depth. The shape that
-    // runs: the `change` of `update` branches on `internal` data and calls `grow`, which runs
-    // too deep in `sink` on `public` data; the task ends alone with no `aborted` event and no
-    // line on stderr, in both engines. Its `public` twin keeps both.
+    // span. Three shapes, each with its `public` twin, which keeps the `aborted` event and the
+    // line:
+    // - (a) H3 as reported, `update` itself under a branch on `internal` data, is refused
+    //   before it runs: `update` takes a `public` map, and a `public` map cannot be edited
+    //   under an `internal` condition (U4001).
+    // - (b) The `change` of `update` branches on `internal` data and calls `grow`, which runs
+    //   too deep in `sink` on `public` data; the mark of the call of `grow` hushes it.
+    // - (c) `update` after `deep(key)`, a recursion that `internal` data decide (lane S review 5
+    //   of C and D, M1): the depth floor marks `update`, and so its `change` span, and `grow`,
+    //   entered at that span, is the only frame on the aborting stack entered at a marked span.
+    //   This is the leg that needs the `change`-span mark: without it the `aborted` event and
+    //   the line would show whether the task ended in `deep` or in `sink`, that is, `key`.
+    // In (b) and (c) the task ends alone with no `aborted` event and no line on stderr, in both
+    // engines.
     let refused = "module updated\n\nsink(n: Int) -> Int\n=\n  if n <= 0\n    0\n  else\n    1 + sink(n - 1)\n\ngrow(v: Int) -> Int = v + sink(100000)\n\nworker(key: internal Int) -> Unit\n=\n  var m: Map[Text, Int] = empty_map()\n  if key > 0\n    edit m.update(key: \"k\", initial: 0, change: grow)\n\npub main() -> Unit\n=\n  const key: internal Int = 1\n  tasks\n    start worker(key)\n";
     let dir =
         std::env::temp_dir().join(format!("una-native-updated_refused-{}", std::process::id()));
@@ -7107,9 +7115,13 @@ fn a_change_of_update_too_deep_under_an_internal_program_counter_ends_with_no_ev
     let _ = std::fs::remove_dir_all(&dir);
     let internal = "module updated\n\nsink(n: Int) -> Int\n=\n  if n <= 0\n    0\n  else\n    1 + sink(n - 1)\n\ngrow(v: internal Int) -> internal Int = v + sink(100000)\n\nworker(key: internal Int) -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"started\")\n  var m: Map[Text, internal Int] = empty_map()\n  edit m.update(key: \"k\", initial: 0, change: fn(v) -> if key > 0 then grow(v) else v)\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  const key: internal Int = 1\n  tasks\n    start worker(key)\n  @console.print(\"done\")\n";
     let public = internal.replace("internal ", "");
+    let after = "module updated\n\ndeep(n: internal Int) -> internal Int\n=\n  if n <= 0\n    0\n  else\n    1 + deep(n - 1)\n\nsink(n: Int) -> Int\n=\n  if n <= 0\n    0\n  else\n    1 + sink(n - 1)\n\ngrow(v: Int) -> Int = v + sink(100000)\n\nworker(key: internal Int) -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"started\")\n  const d = deep(key)\n  var m: Map[Text, Int] = empty_map()\n  edit m.update(key: \"k\", initial: 0, change: grow)\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  const key: internal Int = 1\n  tasks\n    start worker(key)\n  @console.print(\"done\")\n";
+    let after_public = after.replace("internal ", "");
     for (name, program, hushed) in [
         ("updated", internal.to_owned(), true),
         ("updated_heard", public, false),
+        ("updated_after", after.to_owned(), true),
+        ("updated_after_heard", after_public, false),
     ] {
         let dir = within_package_of("0.5", name, "updated", &program);
         let interpreted = una(&dir, &["--json", "run", ".", "--virtual-time"]);
