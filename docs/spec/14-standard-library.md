@@ -104,7 +104,7 @@ The host capabilities are declared in the module `std.host` and are in scope in 
 | --- | --- | --- | --- | --- |
 | `Console` | `print(line: Text) -> Unit` | | `public` | Writes the line and a newline to stdout |
 | `Clock` | `now() -> Int` | | `public` | Milliseconds since the Unix epoch |
-| `Env` | `get(name: Text) -> Option[internal Text]` | | `public` | Reads a process environment variable |
+| `Env` | `get(name: Text) -> Option[internal Text]` | | `public` | Reads a process environment variable; `None`, with no lookup, for an empty name or one that holds `=` or NUL |
 | `Files` | `read(path: Text) -> internal Text` | `FileError` | `public` | Path relative to the grant prefix |
 | `Files` | `write(path: Text, content: Text) -> Unit` | `FileError` | `internal` | Path relative to the grant prefix |
 | `Keys` | `hmac(key_name: Text, data: Text) -> internal Hashed` | `KeyError` | `public` for `key_name`, any label for `data` | HMAC-SHA-256 with a named key; the result carries the label of `data` |
@@ -259,7 +259,7 @@ The host capabilities (§3, `spec/24`, `spec/31`), with g the grants of the capa
 | --- | --- | --- |
 | `Console.print` | O(b) and one write of b + 1 bytes to standard output | O(b) |
 | `Clock.now` | O(1) and one read of the clock, none under virtual time (`spec/26 §8`) | O(1) |
-| `Env.get` | O(m + r) and one lookup of the variable, m the bytes of `name` and r those of its value | O(r) |
+| `Env.get` | O(m + r) and one lookup of the variable, m the bytes of `name` and r those of its value; O(m) and no host call for a name that is empty or holds `=` or NUL | O(r) |
 | `Files.read` | O(g · p) and O(g · c) lookups of directory entries, then one read of the file; O(r) for its r bytes and their UTF-8 check | O(p + r) |
 | `Files.write` | O(g · p) and O(g · c) lookups of directory entries, then one write; O(b) for the b bytes of `content` | O(p + b) |
 | `Keys.hmac` | O(q log K + b), q the bytes of `key_name`, K the keys of the grant and b the bytes of `data`, with no host call, the keys being read once, before `main` | O(1), the result 32 bytes |
