@@ -649,6 +649,65 @@ fn a_release_statement_needs_packages_of_a_source() {
     }
 }
 
+#[test]
+fn a_release_statement_names_and_needs_no_reserved_package() {
+    // #2742: ADR 0122 rule 45 (`spec/30 §3` rule 1) on the statement's own name and on each
+    // need's name: the last segment is not a reserved name and has not the skeleton of one.
+    // The registry already compares the statement with the archive's ita.una, which refuses
+    // such names, so this is defense in depth.
+    use una_project::tlog::release::parse_statement;
+    let named = |name: &str| STATEMENT.replacen("name acme/ledger", &format!("name {name}"), 1);
+    let base = STATEMENT.replacen("needs itaty text_utf8 1.0.3\n", "", 1);
+    let needing =
+        |name: &str| base.replacen("needs itaty json ", &format!("needs itaty {name} "), 1);
+    // The accepted twins: near a reserved name, with another skeleton.
+    for good in [
+        "acme/stdx",
+        "acme/stdlib",
+        "acme/tester",
+        "acme/una_kit",
+        "http_client",
+        "modules",
+    ] {
+        assert_eq!(
+            parse_statement(&named(good)).map(|s| s.name),
+            Ok(good.to_owned()),
+            "release of {good}"
+        );
+        assert_eq!(
+            parse_statement(&needing(good)).map(|s| s.needs[0].1.clone()),
+            Ok(good.to_owned()),
+            "needs {good}"
+        );
+    }
+    for bad in [
+        "std",
+        "acme/std",
+        "acme/s7d",
+        "acme/s_t_d",
+        "prelude",
+        "acme/p_r_e_l_u_d_e",
+        "acme/module",
+        "acme/test",
+        "acme/var",
+        "acme/h77p",
+        "acme/c0nsole",
+        "acme/itauna",
+        "acme/vvorkspace",
+    ] {
+        let read = parse_statement(&named(bad));
+        assert!(
+            read.as_ref().is_err_and(|why| why.contains("reserved")),
+            "release of `{bad}`: {read:?}"
+        );
+        let read = parse_statement(&needing(bad));
+        assert!(
+            read.as_ref().is_err_and(|why| why.contains("reserved")),
+            "needs `{bad}`: {read:?}"
+        );
+    }
+}
+
 /// Root metadata of `version`, its root keys `roots` (seeds), signed by the seeds `signers`.
 fn root_document(version: u64, expires: u64, roots: &[u8], signers: &[u8]) -> String {
     let key = |seed: u8, name: &str| {

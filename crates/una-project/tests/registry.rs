@@ -539,6 +539,125 @@ fn a_yank_or_advisory_names_a_package() {
     assert!(parse_yank(found).is_err());
 }
 
+#[test]
+fn a_yank_or_advisory_comes_from_a_source_name() {
+    // #2742: a release statement's `source` is a name that `publish to` could write (#2733), but
+    // a yank or an advisory took any text. Both now apply the same rule: `itaty`, or a lowercase
+    // word of 1 to 64 bytes that is not `path`, `git` or `workspace` (`spec/30 §2`, §3 rule 2).
+    let yank = |source: &str| {
+        format!("ita-yank/1\nsource {source}\nname acme/ledger\nversion 0.3.0\nprevious none\n")
+    };
+    let advisory = |source: &str| {
+        format!(
+            "ita-advisory/1\nsource {source}\nname acme/ledger\nprevious none\nid ITA-1\nline 0.3\naffected 0.3.0\nfixed none\nseverity high\nsummary An overflow\n"
+        )
+    };
+    let longest = "s".repeat(64);
+    for good in ["itaty", "acme", "a", "test", "corp_2", longest.as_str()] {
+        assert_eq!(
+            parse_yank(&yank(good)).map(|y| y.source),
+            Ok(good.to_owned()),
+            "yank from {good}"
+        );
+        assert_eq!(
+            parse_advisory(&advisory(good)).map(|a| a.source),
+            Ok(good.to_owned()),
+            "advisory from {good}"
+        );
+    }
+    let too_long = "s".repeat(65);
+    for bad in [
+        "",
+        "path",
+        "git",
+        "workspace",
+        "Itaty",
+        "acme_",
+        "ac__me",
+        "9acme",
+        "_acme",
+        "q.c[me",
+        "owner:acme",
+        "acme/corp",
+        "..",
+        "https://acme.example",
+        "ac\u{e9}me",
+        "acme\r",
+        too_long.as_str(),
+    ] {
+        assert!(parse_yank(&yank(bad)).is_err(), "yank from `{bad}`");
+        assert!(
+            parse_advisory(&advisory(bad)).is_err(),
+            "advisory from `{bad}`"
+        );
+    }
+}
+
+#[test]
+fn a_yank_or_advisory_names_no_reserved_package() {
+    // #2742: the last segment of the name of any package is not a reserved name of ADR 0122
+    // rule 45 and has not the skeleton of one (`spec/30 §3` rule 1). The registry refuses such
+    // names when it logs them; a client refuses a yank or an advisory about one as well.
+    let yank = |name: &str| {
+        format!("ita-yank/1\nsource acme\nname {name}\nversion 0.3.0\nprevious none\n")
+    };
+    let advisory = |name: &str| {
+        format!(
+            "ita-advisory/1\nsource acme\nname {name}\nprevious none\nid ITA-1\nline 0.3\naffected 0.3.0\nfixed none\nseverity high\nsummary An overflow\n"
+        )
+    };
+    // The accepted twins: near a reserved name, with another skeleton.
+    for good in [
+        "acme/stdx",
+        "acme/stdlib",
+        "acme/tester",
+        "acme/consoles",
+        "acme/una_kit",
+        "acme/http_client",
+        "modules",
+    ] {
+        assert_eq!(
+            parse_yank(&yank(good)).map(|y| y.name),
+            Ok(good.to_owned()),
+            "yank of {good}"
+        );
+        assert_eq!(
+            parse_advisory(&advisory(good)).map(|a| a.name),
+            Ok(good.to_owned()),
+            "advisory of {good}"
+        );
+    }
+    for bad in [
+        "std",
+        "acme/std",
+        "acme/s7d",
+        "acme/s_t_d",
+        "acme/prelude",
+        "acme/p_r_e_l_u_d_e",
+        "acme/module",
+        "acme/within",
+        "acme/test",
+        "acme/const",
+        "acme/http",
+        "acme/h77p",
+        "acme/c0nsole",
+        "acme/itaty",
+        "acme/una",
+        "acme/vvorkspace",
+    ] {
+        let read = parse_yank(&yank(bad));
+        assert!(
+            read.as_ref().is_err_and(|why| why.contains("reserved")),
+            "yank of `{bad}`: {read:?}"
+        );
+        let read = parse_advisory(&advisory(bad));
+        assert!(
+            read.as_ref().is_err_and(|why| why.contains("reserved")),
+            "advisory of `{bad}`: {read:?}"
+        );
+    }
+}
+
 // --- Audit and watch (rules 36, 36.2, 38, 41; U7014) ----------------------------------------
 
 fn locked(name: &str, version: &str) -> Locked {

@@ -95,8 +95,11 @@ fn expect<'t>(fields: &[(&'t str, &'t str)], at: usize, key: &str) -> Result<&'t
 }
 
 /// `name` when it is a package name, `name` or `owner/name` (ADR 0122 rules 6 and 44), the
-/// rule the manifest applies; a yank, advisory or release statement about any other name is
-/// refused (spec/30 §11 rules 6 and 11, #2674, #2676). O(length).
+/// rule the manifest applies, whose last segment is not a reserved name of ADR 0122 rule 45 and
+/// does not have the skeleton of one (`spec/30 §3` rule 1: "the last segment of the name of any
+/// package"); a yank, advisory or release statement about any other name, or needing one, is
+/// refused (spec/30 §11 rules 6 and 11, #2674, #2676, #2742). The registry refuses such names
+/// when it logs them, so this is defense in depth. O(r · length) for the r reserved names.
 pub(crate) fn package_name(name: &str) -> Result<String, String> {
     let parsed = match name.split_once('/') {
         Some((owner, short)) => una_syntax::ita::PkgName {
@@ -109,6 +112,16 @@ pub(crate) fn package_name(name: &str) -> Result<String, String> {
         },
     };
     crate::ita::check_package_name(&parsed)?;
+    if let Some(reserved) = crate::names::reserved_like(&parsed.name) {
+        return Err(if parsed.name == reserved {
+            format!("`{name}` is not a package name: `{reserved}` is reserved")
+        } else {
+            format!(
+                "`{name}` is not a package name: `{}` has the skeleton of the reserved name `{reserved}`",
+                parsed.name
+            )
+        });
+    }
     Ok(name.to_owned())
 }
 
@@ -118,7 +131,10 @@ pub fn parse_yank(text: &str) -> Result<Yank, String> {
     if f.len() != 4 {
         return Err("a yank has `source`, `name`, `version` and `previous`".to_owned());
     }
+    // The source is a name that `publish to` could write, as a release statement's is
+    // (`spec/30 §2`, §3 rule 2, #2733, #2742).
     let source = expect(&f, 0, "source")?.to_owned();
+    crate::ita::check_source_name(&source)?;
     let name = package_name(expect(&f, 1, "name")?)?;
     let version = Version::parse_full(expect(&f, 2, "version")?)?;
     let previous = parse_previous(expect(&f, 3, "previous")?)?;
@@ -136,7 +152,10 @@ pub fn parse_advisory(text: &str) -> Result<Advisory, String> {
     if f.len() != 9 {
         return Err("an advisory has `source`, `name`, `previous`, `id`, `line`, `affected`, `fixed`, `severity` and `summary`".to_owned());
     }
+    // The source is a name that `publish to` could write, as a release statement's is
+    // (`spec/30 §2`, §3 rule 2, #2733, #2742).
     let source = expect(&f, 0, "source")?.to_owned();
+    crate::ita::check_source_name(&source)?;
     let name = package_name(expect(&f, 1, "name")?)?;
     let previous = parse_previous(expect(&f, 2, "previous")?)?;
     let id = expect(&f, 3, "id")?.to_owned();
