@@ -1,0 +1,6 @@
+-- test: from edition 0.3 an imported `main` of the entry module is U7002 at `[run] entry` in una.toml, even when the grants allow its `uses`, since the host calls only a `main` the module declares (spec/05 §7 rule 2, #3082)
+-- spec: spec/05 §7
+-- expect: error U7002 at una.toml:7:9
+module app
+
+import inner (main)

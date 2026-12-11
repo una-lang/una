@@ -1,0 +1,6 @@
+module inner
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("printed from an imported main")

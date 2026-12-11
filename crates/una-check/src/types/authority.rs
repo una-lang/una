@@ -2467,10 +2467,12 @@ fn granted(grants: &[String]) -> BTreeMap<&'static str, BTreeSet<&'static str>> 
 /// `[drive]` module (ADR 0116 rule 2). A capability that is not a host capability
 /// can never be granted; host capabilities are compared with `[run] grants` when `una.toml`
 /// lists grants, even none, and with the final grants of `una run` when it checks the package
-/// to run it.
+/// to run it. From edition 0.3 a host-called function that the module imports is refused
+/// first (`imported_entries`).
 pub(crate) fn grants(
     env: &Env<'_>,
     settings: &Manifest,
+    manifest: Option<una_syntax::FileId>,
     run: Option<RunInput<'_>>,
     report: &mut Report<'_>,
 ) {
@@ -2505,13 +2507,16 @@ pub(crate) fn grants(
     let Some(entry) = env.modules.get(module) else {
         return;
     };
+    imported_entries(settings, manifest, (path, entry), names, report);
     for &name in names {
         // A function the host calls may be declared in the module or imported into it (#2956):
         // an imported one is checked exactly as a declared one, at its own `uses` clauses, a
         // dependency's included, whose modules report as the package's own do. So a package
         // that `una check` passes does not hide an ungranted `uses` behind an import. A
         // declaration of the module wins over an import of the same name, as in name
-        // resolution.
+        // resolution. From edition 0.3 the import itself is refused (`imported_entries`,
+        // #3082); this check stays as defense in depth, and it is the only one in editions
+        // 0.1 and 0.2.
         let entity = match entry.lower.get(name) {
             Some(&entity) => entity,
             None => match entry.imports.get(name) {
@@ -2525,6 +2530,92 @@ pub(crate) fn grants(
         if let Some(def) = env.functions.get(id) {
             function_grants(env, settings, run, name, def, &granted, report);
         }
+    }
+}
+
+/// U7008 in `ita.una` (U7002 in `una.toml`), from edition 0.3: a function the host calls,
+/// `main` of the `run entry` module, `init`, `step` or `on_stop` of the `drive` section's
+/// module, `handle` or `on_stop` of the `serve` section's module, that the module imports
+/// instead of declaring it (#3082). The host calls only a function the module declares
+/// (`spec/05 §7` rule 2, `spec/26 §2` rule 2, `spec/31 §7` rule 2): `una run` and `una build`
+/// look the entry up among the module's declarations, so they refuse an imported `main`,
+/// `init`, `step` or `handle` and never call an imported `on_stop`. `una check` refuses each
+/// at the section's `module` or `entry` line (at the import when the package has no manifest,
+/// a single file), with the import as the related span; since `una run` and `una build` check the
+/// package first, all three give this diagnostic. Editions 0.1 and 0.2 keep their stability
+/// promise (`spec/13 §7`); `una run` refuses the package there as before.
+///
+/// `module` is the host's module, with its path. O(imported names) of that module.
+fn imported_entries(
+    settings: &Manifest,
+    manifest: Option<una_syntax::FileId>,
+    (path, module): (&str, &super::env::Module<'_>),
+    names: &[&str],
+    report: &mut Report<'_>,
+) {
+    if settings.edition < una_project::Edition::V0_3 {
+        return;
+    }
+    // The section's module or entry, as messages name it, and where `ita.una` writes it.
+    let (what, written) =
+        if let Some(drive) = settings.drive.as_ref().filter(|d| d.module.value == path) {
+            (
+                "the `drive` section's module".to_owned(),
+                Some(&drive.module.range),
+            )
+        } else if let Some(serve) = settings.serve.as_ref().filter(|s| s.module.value == path) {
+            (
+                "the `serve` section's module".to_owned(),
+                Some(&serve.module.range),
+            )
+        } else {
+            (
+                format!("the {} module", settings.format.section("[run] entry")),
+                settings
+                    .entry
+                    .as_ref()
+                    .filter(|entry| entry.value == path)
+                    .map(|entry| &entry.range),
+            )
+        };
+    for &name in names {
+        if module.lower.contains_key(name) || !module.imports.contains_key(name) {
+            continue;
+        }
+        let Some((import, ident)) = module.tree.imports.iter().find_map(|import| {
+            import
+                .names
+                .iter()
+                .find(|ident| module.interner.resolve(ident.name) == name)
+                .map(|ident| (import, ident))
+        }) else {
+            continue;
+        };
+        let from = import
+            .module
+            .segments
+            .iter()
+            .map(|segment| module.interner.resolve(segment.name))
+            .collect::<Vec<_>>()
+            .join(".");
+        let at = match (manifest, written) {
+            (Some(file), Some(range)) => Span::new(file, range.start, range.end),
+            _ => ident.span,
+        };
+        let mut diagnostic = report.make(
+            settings.format.code(),
+            at,
+            format!(
+                "{what} `{path}` imports `{name}` from `{from}`, but the host calls only a `{name}` that the module declares itself"
+            ),
+        );
+        diagnostic
+            .related
+            .push(report.related(ident.span, format!("the import of `{name}`")));
+        diagnostic.repairs.push(Report::advice(format!(
+            "declare `{name}` in the module `{path}` and remove it from the import of `{from}`"
+        )));
+        report.push(diagnostic);
     }
 }
 

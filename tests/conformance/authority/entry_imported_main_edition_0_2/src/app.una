@@ -1,0 +1,6 @@
+-- test: edition 0.2 keeps its stability promise: an imported `main` whose `uses` the grants allow still checks clean, and `una run` refuses it as an entry without `pub main() -> Unit`, as before (spec/05 §7 rule 2, spec/13 §7, #3082)
+-- spec: spec/05 §7
+-- expect: ok
+module app
+
+import inner (main)
