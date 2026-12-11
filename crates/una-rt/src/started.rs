@@ -630,12 +630,21 @@ fn started(
         let ended = match &state.stopped {
             None if state.cancelled() => Some(EventOutcome::Cancelled),
             None => None,
+            // ADR 0117 amendment of 2026-12-11 (D): too deep under a raised program counter,
+            // the task ends alone with no event, as a task cancelled in quiet code has none.
+            Some(_) if depth && state.raised_stop => None,
             Some(_) if depth => Some(EventOutcome::TaskAborted),
             Some(_) => None,
         };
-        (ended, state.stopped.clone(), depth, state.path.clone())
+        (
+            ended,
+            state.stopped.clone(),
+            depth,
+            state.path.clone(),
+            state.raised_stop,
+        )
     });
-    if let Some((ended, stopped, depth, path)) = ended {
+    if let Some((ended, stopped, depth, path, raised)) = ended {
         // The rights the task still holds: `500` when it returned or ended alone past its
         // depth, `503` when it was cancelled, cut or stopped; their `unanswered` events come
         // before the event that ends the task (ADR 0123 rule 4.5).
@@ -656,6 +665,8 @@ fn started(
         // A task of a run that aborted ends as the run's tasks do, with no `cancelled` event.
         let ended = ended.filter(|_| !crate::serve::run_aborted());
         match (stopped, depth) {
+            // Too deep under a raised program counter: alone, and with no line (D).
+            (Some(_), true) if raised => {}
             // Too deep: the task ends alone, and the others run on (ADR 0117 rule 7).
             (Some((_, location, message)), true) => {
                 let line = una_interp::concurrency::ended_alone(

@@ -680,9 +680,22 @@ pub(crate) fn run_command(
         )?;
         return Ok(ExitStatus::Usage);
     };
-    if let Err(message) = options.tasks.check(options.max_depth) {
-        writeln!(stderr, "error: {message}")?;
-        return Ok(ExitStatus::Usage);
+    match options.tasks.check(options.max_depth) {
+        Err(message) => {
+            writeln!(stderr, "error: {message}")?;
+            return Ok(ExitStatus::Usage);
+        }
+        // ADR 0117 amendment of 2026-12-11 (C): a `--task-depth` below `D`, given or lowered
+        // with `--max-depth`, is a usage error before `main` starts.
+        Ok(settings) => {
+            if let Some(message) = una_interp::concurrency::chain_refused(
+                settings.task_depth,
+                analysis.program.task_chain,
+            ) {
+                writeln!(stderr, "error: {message}")?;
+                return Ok(ExitStatus::Usage);
+            }
+        }
     }
     // ADR 0116 rule 18: a run that can reach a `for ever` or runs a driver installs the
     // handlers of SIGINT and SIGTERM; any other keeps their default actions.

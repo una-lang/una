@@ -327,6 +327,13 @@ pub(crate) fn build_command(
         if let (Some(drive), Some(object)) = (&drive, meta.as_object_mut()) {
             object.insert("drive".to_owned(), drive.clone());
         }
+        // ADR 0117 amendment of 2026-12-11 (C): `D`, below which the executable refuses a
+        // `--task-depth`, as `una run` does.
+        if analysis.program.task_chain > 0
+            && let Some(object) = meta.as_object_mut()
+        {
+            object.insert("task_chain".to_owned(), json!(analysis.program.task_chain));
+        }
         // The declared budget, which `--max-memory` may lower, never raise (ADR 0109 rule 4).
         if let (Some(max_memory), Some(object)) = (manifest.max_memory, meta.as_object_mut()) {
             object.insert("max_memory".to_owned(), json!(max_memory));

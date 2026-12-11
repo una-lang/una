@@ -659,6 +659,10 @@ pub struct Meta {
     /// (`task_stack_bytes`). `None` when the description gives none: the size is then the one
     /// `--max-depth` alone gives.
     pub frame_bound: Option<usize>,
+    /// `D`, the deepest static chain of calls a started task of the program can make (ADR 0117
+    /// amendment of 2026-12-11, C): the run refuses a `--task-depth` below it before `main`
+    /// starts. `None` when the description gives none, as for a program that starts no task.
+    pub task_chain: Option<usize>,
 }
 
 /// The largest frame bound a description may give (`spec/27 §4` rule 1): the guard region
@@ -863,8 +867,18 @@ impl Meta {
             ),
             None => None,
         };
+        // A chain of 0, or one past the default `--task-depth`, which the checker never
+        // writes (C), is no description at all, so the executable refuses to start rather than
+        // refuse its default run.
+        let task_chain = match value.get("task_chain") {
+            Some(chain) => Some(usize::try_from(chain.as_u64()?).ok().filter(|chain| {
+                (1..=una_interp::concurrency::DEFAULT_TASK_DEPTH).contains(chain)
+            })?),
+            None => None,
+        };
         Some(Meta {
             frame_bound,
+            task_chain,
             stops,
             tasks,
             elision,
@@ -1173,6 +1187,12 @@ pub(crate) struct State {
     operations: Vec<usize>,
     /// In a task, the abort that stopped it, U6003, U6004 or U6005, which its block reports.
     pub(crate) stopped: Option<(Code, Location, String)>,
+    /// How many of the task's frames were entered at a call under a raised program counter
+    /// ([`enter_raised`], ADR 0117 amendment of 2026-12-11, D).
+    raised: usize,
+    /// Whether the task ran too deep while `raised` was above 0: it then ends alone with no
+    /// `aborted` event and no line on stderr (D).
+    pub(crate) raised_stop: bool,
     /// Whether the thread's task runs the body of a `for ever`, callees included: its `Http`
     /// operations are interruptible there (ADR 0116 rule 14). A task starts outside one.
     pub(crate) in_ever: bool,
@@ -2366,6 +2386,14 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
         let _ = writeln!(stderr, "error: {message}");
         return USAGE;
     }
+    // ADR 0117 amendment of 2026-12-11 (C): a `--task-depth` below `D`, given or lowered with
+    // `--max-depth`, as in `una run`.
+    if let Some(message) = meta.task_chain.and_then(|chain| {
+        una_interp::concurrency::chain_refused(options.concurrency.task_depth, chain)
+    }) {
+        let _ = writeln!(stderr, "error: {message}");
+        return USAGE;
+    }
     let Some(stack) = una_interp::stack_bytes(options.max_depth) else {
         let _ = writeln!(
             stderr,
@@ -2589,6 +2617,8 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
         shielded: 0,
         operations: Vec::new(),
         stopped: None,
+        raised: 0,
+        raised_stop: false,
         in_ever: false,
         quiet: 0,
         hushed: 0,
@@ -3149,6 +3179,9 @@ pub fn enter(site: usize) -> i64 {
         let depth = HOT.with(|hot| hot.depth.get());
         let used = state.stack_base.abs_diff(position);
         let message = if depth >= state.max_depth || used > state.stack_budget {
+            // ADR 0117 amendment of 2026-12-11 (D): a frame entered under a raised program
+            // counter, or this call, which [`enter_raised`] counted, hushes the task's end.
+            state.raised_stop = state.raised > 0;
             format!(
                 "this call exceeds the maximum call depth of {}",
                 state.max_depth
@@ -3419,6 +3452,8 @@ pub(crate) fn enter_task(template: &TaskTemplate, path: String, entry: Cancel) {
         shielded: template.shielded,
         operations: Vec::new(),
         stopped: None,
+        raised: 0,
+        raised_stop: false,
         in_ever: false,
         quiet: template.quiet,
         hushed: template.hushed,
@@ -3527,6 +3562,8 @@ pub(crate) fn install_test_state_as(path: String, tracing: bool, file: String) {
         shielded: 0,
         operations: Vec::new(),
         stopped: None,
+        raised: 0,
+        raised_stop: false,
         in_ever: false,
         quiet: 0,
         hushed: 0,
@@ -3751,6 +3788,26 @@ pub fn main_failed(failure: i64) {
             }
         });
     }
+}
+
+/// Enters the call at `site`, which stands under a program counter above `public` (ADR 0117
+/// amendment of 2026-12-11, D), as [`enter`] does: the task's count of such frames is raised
+/// first, so that a task too deep at this call, or under it, ends alone with no `aborted` event
+/// and no line on stderr. A call the runtime refuses is not entered, so the count goes back
+/// down. Only the calls the checker marks take this path: O(1), and nothing on the others.
+pub fn enter_raised(site: usize) -> i64 {
+    with_state(|state| state.raised = state.raised.saturating_add(1));
+    let stopping = enter(site);
+    if stopping != 0 {
+        with_state(|state| state.raised = state.raised.saturating_sub(1));
+    }
+    stopping
+}
+
+/// Leaves a call that [`enter_raised`] entered. O(1).
+pub fn leave_raised() {
+    leave();
+    with_state(|state| state.raised = state.raised.saturating_sub(1));
 }
 
 /// Leaves a call.
@@ -4029,6 +4086,22 @@ mod tests {
         );
         for bad in ["0", "8", "120", "65552", "-16", "1.5", "\"128\"", "null"] {
             assert!(meta(&format!(r#","frame_bound":{bad}"#)).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_description_gives_a_task_chain_the_checker_could_write_or_none() {
+        // ADR 0117 amendment of 2026-12-11 (C): `D` from 1 to the default `--task-depth`, or
+        // absent; any other value is no description, so no run is refused or let through on it.
+        let meta = |chain: &str| Meta::parse(&format!(r#"{{"grants":[],"uses":[]{chain}}}"#));
+        assert_eq!(meta("").unwrap().task_chain, None);
+        assert_eq!(meta(r#","task_chain":4"#).unwrap().task_chain, Some(4));
+        assert_eq!(
+            meta(r#","task_chain":1000"#).unwrap().task_chain,
+            Some(una_interp::concurrency::DEFAULT_TASK_DEPTH)
+        );
+        for bad in ["0", "1001", "-4", "1.5", "\"4\"", "null"] {
+            assert!(meta(&format!(r#","task_chain":{bad}"#)).is_none(), "{bad}");
         }
     }
 
