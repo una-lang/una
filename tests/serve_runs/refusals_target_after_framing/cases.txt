@@ -1,0 +1,9 @@
+1	%zz with Content-Length over body 413
+2	%zz with a valid framing 400
+3	# with Content-Length over body 413
+4	asterisk-form with Content-Length over body 413
+5	authority-form with Transfer-Encoding gzip 501
+6	%zz with Content-Encoding gzip 400, the target before the encoding
+7	valid target with Content-Length over body 413
+8	absolute-form on the host, rewritten and answered 200
+9	valid request answered
