@@ -1099,7 +1099,13 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     } else {
         facts::generic_equality(&env, &facts, &findings, &mut report);
     }
-    authority::grants(&env, package.settings, package.run, &mut report);
+    authority::grants(
+        &env,
+        package.settings,
+        package.manifest,
+        package.run,
+        &mut report,
+    );
     authority::drive_failures(&env, package.settings, &mut report);
     authority::drive_state_labels(&env, package.settings, &mut report);
     authority::drive_state_units(&env, package.settings, &mut report);

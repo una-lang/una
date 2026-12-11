@@ -1,0 +1,6 @@
+-- test: an `init` and a `step` that the driven module imports from a dependency are refused at the `drive` section's `module` line even when the grants allow every `uses`: the host runs only the root's own functions with the run's grants by name (spec/30 §12 rule 5), and calls only the functions the driven module declares (#3082)
+-- spec: spec/26 §2
+-- expect: error U7008 at ita.una:15:10
+module game
+
+import util.logic (init, step)
