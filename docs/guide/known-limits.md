@@ -12,6 +12,7 @@ This page lists what this release of Una does not do, or does only with limits, 
 - **A product of two variables is refused in a contract and unproven in code,** in editions up to `0.5`. See [Products of two variables](#products-of-two-variables).
 - **Servers do not serve `https` yet,** and three of their limits have no share per peer. See [Servers](#servers).
 - **A deadline cuts only three kinds of waits,** and the labels of concurrent work are coarser than the design intends. See [Tasks and timing](#tasks-and-timing).
+- **A contract cannot read a field of a variant,** and `when` is not in the refinement language, in editions up to `0.5`. See [Reading a variant's field in a contract](#reading-a-variants-field-in-a-contract).
 - **Una runs on macOS on arm64 and on Linux with glibc 2.28 or later,** on arm64 and x86-64; on Windows only through WSL 2. See [Platforms](#platforms).
 
 ## Editions
@@ -129,6 +130,69 @@ These limits are those of [`spec/26`](../spec/26-long-running-programs.md) and [
 - **Tasks started in quiet code wait for their statement's task.** In the interpreter and under `--virtual-time`, a task started under a raised program counter is held by its `tasks` statement and runs on the turn of the task that runs the statement (#1545, `spec/27 §7` rule 4). A held task that runs longer than a turn, or that waits itself, takes turns of its own, which can still move the order of other tasks' events by how much work it did (#1708).
 - **The depth of a started task can show `internal` data.** A started task that runs past `--task-depth`, or short of its stack, ends alone and the run goes on (`spec/27 §7` rule 4). When `internal` data decide how deep it goes, as the length of a request's body can, what follows the abort follows that data too (#1677). Its later effects no longer can: after a call whose depth `internal` data decide, a `public` effect of the task is U4002, while a `reply`, an `Http` request and a `Files` write stay legal (the depth floor, `spec/27 §8` rule 5). Nor do its `aborted` event in the trace and its line on standard error: a task that ends alone under a call whose depth data above `public` decide writes neither (ADR 0117 amendment of 2026-12-11, D), and `una run` and the executable refuse a `--task-depth` below the longest chain of calls a started task's code shows (C, #1681). What still follows the data is the order of other tasks' effects, since the task frees its place under `at most n at once` (#1708). A server starts one task per request. Above `internal` the recursion is refused with U4002 (`spec/27 §8` rule 5). For a task that holds a reply right, IF6 lets the status code its peer reads depend on `internal` data at most, which a reply may carry anyway (`spec/31 §1`). The report lists the deciding calls as `task switch` entries at `internal` in `information.timing` (`spec/13 §6`).
 - **Coarser labels and missing measurements.** The labels of concurrent work are less precise than the design intends: `L_res` where the reactor removes the residue, the code after a server's hand-offs in `L_srv`, and the task-switch rule. Structural placement on nested constructs is not measured, nor whether a rare 100 ms stall can happen without load.
+
+## Reading a variant's field in a contract
+
+In editions up to `0.5`, a contract reaches the fields of a record, and tests a sum with `is Variant`, without binding the payload; it cannot read a field of one variant of a sum (`spec/03 §3`, `spec/02 §6`). Two limits follow.
+
+- **`result.shortfall` is U1001.** A sum has no field of that name; only a pattern reaches the fields of its variants. The message says that the kind has no such field.
+- **`when` is not in the refinement language.** The body of a `predicate reflect` must be in it, so a `when` that matches a variant and reads its payload there is U2015 (`spec/03 §4`).
+
+A verdict of a covenant check has two variants, and the property that a shortfall is positive cannot be stated on the verdict:
+
+```una
+-- edition 0.5
+-- fails with U1001
+module covenant
+
+pub kind Cents = Int in 0..900000000000000
+
+pub kind Verdict = Meets(headroom: Cents) | BelowFloor(shortfall: Cents)
+
+--- The verdict on `held` assets against a `net` obligation.
+pub assess(net: Cents, held: Cents) -> Verdict
+  ensures result is BelowFloor implies result.shortfall > 0
+=
+  if held >= net
+    Meets(headroom: held - net)
+  else
+    BelowFloor(shortfall: net - held)
+```
+
+```una
+-- edition 0.5
+-- fails with U2015
+module covenant
+
+pub kind Cents = Int in 0..900000000000000
+
+pub kind Verdict = Meets(headroom: Cents) | BelowFloor(shortfall: Cents)
+
+pub predicate reflect short(v: Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall > 0
+    else -> false
+```
+
+The workaround, in editions up to `0.5`, is to state the property on the producer of the payload: a contract on the function that builds the variant, over the arguments it builds it from, which the verifier proves where the variant is made.
+
+```una
+-- edition 0.5
+module covenant
+
+pub kind Cents = Int in 0..900000000000000
+
+pub kind Verdict = Meets(headroom: Cents) | BelowFloor(shortfall: Cents)
+
+--- The verdict of a held amount that falls `gap` short of the obligation.
+pub below_floor(gap: Cents) -> Verdict
+  requires gap > 0
+  ensures result is BelowFloor
+=
+  BelowFloor(shortfall: gap)
+```
+
+A caller reads the property from the contract of the producer, not from the verdict it holds. Edition `0.6` is planned to admit a `when` in a `reflect` predicate, which lets a predicate state the link between a variant and its payload; until a release serves it, the limits above hold.
 
 ## Platforms
 
