@@ -1,4 +1,4 @@
--- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: an assignment `y = attempt h(n)` to a `var` of type `Result[Pos, Oops]` is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2811)
+-- test: the value of an `attempt` is an `Ok` of what the call returns, so each normal return of the callee flows into the `Ok` position of the target: an assignment `y = attempt h(n)` to a `var` of type `Result[Pos, Oops]` is a `refinement` obligation at the `attempt`, refuted; the callee's declared result or `ensures` proves it (#2858)
 -- spec: spec/12 §3
 -- expect: error U5001 at src/assignment.una:29:7
 module assignment

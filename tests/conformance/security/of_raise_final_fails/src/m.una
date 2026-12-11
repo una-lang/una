@@ -1,4 +1,4 @@
--- test: a lambda or a function given for a `fails of` parameter fails under the final label of the type variable that decides its condition, which a later argument raises (#2803): reject
+-- test: a lambda or a function given for a `fails of` parameter fails under the final label of the type variable that decides its condition, which a later argument raises (#2853): reject
 -- spec: spec/07 §7
 -- expect: error U4002 at src/m.una:28:25
 -- expect: error U4002 at src/m.una:35:25

@@ -1,4 +1,4 @@
--- test: the edges of #2803, accepted: the final label of the type variable that decides the condition is not above the label the argument was checked under, or the argument has no effects
+-- test: the edges of #2853, accepted: the final label of the type variable that decides the condition is not above the label the argument was checked under, or the argument has no effects
 -- spec: spec/07 §7
 -- expect: ok
 module m

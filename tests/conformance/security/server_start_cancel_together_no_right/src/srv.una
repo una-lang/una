@@ -1,4 +1,4 @@
--- test: the same `together` on `secret` timing, around a `start` that moves no reply right, is accepted (spec/31 §1 rule 5 item 6, #2809)
+-- test: the same `together` on `secret` timing, around a `start` that moves no reply right, is accepted (spec/31 §1 rule 5 item 6, #2856)
 -- spec: spec/31 §1
 -- expect: ok
 module srv

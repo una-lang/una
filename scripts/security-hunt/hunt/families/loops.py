@@ -20,7 +20,7 @@ correct checker refuses, with its expected code, and the nearest form it accepts
   accepted, and judged by the accounting oracle: `una --json report` lists every site the
   program writes (`Program.sites`), once (#2906).
 - **L5** (ADR 0071 D2, ADR 0116 V3, `spec/26 §4` rule 4): the frames and obligations of tier 1
-  after a `for ever ... on stop` (#2815) and in a `for until` condition (UNA-SA-026). A guardless
+  after a `for ever ... on stop` (#2855) and in a `for until` condition (UNA-SA-026). A guardless
   form the full check must refuse (U5001, U5002), and a guarded twin it must prove, whose run
   must never end with U8001 (`Program.command` `verify`, judged by `hunt/loops.py`).
 

@@ -1,4 +1,4 @@
--- test: a lambda given for a `uses of` parameter runs under the final label of the type variable that decides its condition, which a later argument or its own result raises (#2803): reject
+-- test: a lambda given for a `uses of` parameter runs under the final label of the type variable that decides its condition, which a later argument or its own result raises (#2853): reject
 -- spec: spec/07 §7
 -- expect: error U4003 at src/m.una:31:14
 -- expect: error U4003 at src/m.una:36:19

@@ -394,7 +394,7 @@ fn una_run_refuses_a_state_hand_off_in_other_units() {
     );
 }
 
-/// Issue #2835, `spec/26 §2` rule 2 and `spec/13 §5`: `una run` of a `drive` package that lists
+/// Issue #2861, `spec/26 §2` rule 2 and `spec/13 §5`: `una run` of a `drive` package that lists
 /// no grants checks `init`, `step` and `on_stop` against its final grants, as `main`'s, so with
 /// no `--grant` it stops with U3012 at each ungranted `uses` before `init` runs, where it printed
 /// every step before. The executable of `una build` refuses the same run at its start, so the

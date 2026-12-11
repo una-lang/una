@@ -1,4 +1,4 @@
--- test: a `next` in a body that nothing can cancel is accepted, though the body later works on `secret` data and fails: the right is answered before the work (spec/31 §1 rule 5 item 6, #2809)
+-- test: a `next` in a body that nothing can cancel is accepted, though the body later works on `secret` data and fails: the right is answered before the work (spec/31 §1 rule 5 item 6, #2856)
 -- spec: spec/31 §1
 -- expect: ok
 module srv

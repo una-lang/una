@@ -1,4 +1,4 @@
--- test: a `together` in code that cannot fail cancels none of its branches, so a `secret` branch beside one that starts a task holding a reply right is accepted (spec/31 §1 rule 5 item 6, spec/19 §6 rule 3, #2809)
+-- test: a `together` in code that cannot fail cancels none of its branches, so a `secret` branch beside one that starts a task holding a reply right is accepted (spec/31 §1 rule 5 item 6, spec/19 §6 rule 3, #2856)
 -- spec: spec/31 §1
 -- expect: ok
 module srv

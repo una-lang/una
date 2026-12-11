@@ -532,7 +532,7 @@ mod tests {
 
     #[test]
     fn after_the_loop_on_stop_must_keep_the_length_too() {
-        // `spec/26 §5` rule 6: the loop's value is the state `on stop` returns (#2815).
+        // `spec/26 §5` rule 6: the loop's value is the state `on stop` returns (#2855).
         assert!(after(&through("keeps", "xs"), Some(through("keeps", "s"))));
         assert!(!after(
             &through("keeps", "xs"),

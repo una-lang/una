@@ -403,7 +403,7 @@ pub(crate) struct OfArgument {
     /// For `first_where`, whose calls stop at the first accepted element: the lambda's result
     /// label raises the program counter of its effects too.
     pub(crate) by_result: bool,
-    /// What `raise` was resolved from, resolved again once the declaration ends (#2803).
+    /// What `raise` was resolved from, resolved again once the declaration ends (#2853).
     pub(crate) source: OfRaise,
     /// The call the argument is given to.
     pub(crate) call: Span,
@@ -411,7 +411,7 @@ pub(crate) struct OfArgument {
 
 /// What decides the label an argument for an `of` parameter runs under. A type variable in it
 /// can rise after the argument is checked, by a later argument or by the argument itself, so
-/// the label is resolved again with the declaration's final labels (#2803).
+/// the label is resolved again with the declaration's final labels (#2853).
 #[derive(Clone, Debug)]
 pub(crate) enum OfRaise {
     /// Nothing raises it.
@@ -458,7 +458,7 @@ pub(crate) enum OfSite {
 
 /// An argument for an `of` parameter that ran effects or failures under a label resolved
 /// while a type variable in it could still rise, checked again once the declaration ends
-/// ([`Checker::settle_raises`], #2803).
+/// ([`Checker::settle_raises`], #2853).
 #[derive(Clone, Debug)]
 pub(crate) struct UnsettledRaise {
     span: Span,
@@ -760,7 +760,7 @@ impl<'a> Checker<'_, 'a, '_> {
 
     /// Records that the argument at `span` for an `of` parameter of the call at `call` ran
     /// effects or failures under the program counter `checked`, its raise resolved from
-    /// `source` while a type variable in it could still rise (#2803). A parameter passed on
+    /// `source` while a type variable in it could still rise (#2853). A parameter passed on
     /// is recorded in every pass, `via` bodies included, since its final raise feeds the
     /// function's summary; the other arguments only where labels are checked.
     #[allow(clippy::too_many_arguments)]
@@ -968,7 +968,7 @@ impl<'a> Checker<'_, 'a, '_> {
             self.stops_by_result(span, result, "this function");
         }
         // A variable in the raise, the value's type or its result may rise after this point
-        // (#2803).
+        // (#2853).
         if !effects.is_empty() || fallible || result.is_some() {
             let checked = self.ctx.pc.join(raise);
             let result = result.map(|label| (function.result.clone(), label));
@@ -1056,7 +1056,7 @@ impl<'a> Checker<'_, 'a, '_> {
             self.stops_by_result(span, label, "this lambda");
         }
         // The body was checked under the raise as it was then: a later argument, or the
-        // lambda's own result, may raise a variable in it (#2803).
+        // lambda's own result, may raise a variable in it (#2853).
         if effects || fails.is_some() {
             let checked = self.ctx.pc.join(&argument.raise);
             let stops = stops.map(|label| (body_ty.clone(), label));

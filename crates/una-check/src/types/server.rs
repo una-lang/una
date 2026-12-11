@@ -13,7 +13,7 @@
 //!   A canceled task's rights are answered `503` and an ended one's `500`, so the labels that
 //!   decide whether a construct cancels the task join too: the timing floor around every call
 //!   that reaches the `start`, and `τ_conc` where a failing `together`, `together for` or
-//!   `tasks` statement can cancel it (#2809, [`super::timing::cancels`]). A `next` gives its
+//!   `tasks` statement can cancel it (#2856, [`super::timing::cancels`]). A `next` gives its
 //!   task a reply right as a `start` moves one, so the same label is checked at each `next`.
 //!   And a task that can recurse and can hold data above `internal` is refused, since its
 //!   depth decides whether it ends alone past `--task-depth` and is answered `500` (#1674,
@@ -49,7 +49,7 @@ pub(crate) struct StartSite {
     /// The function whose body holds it.
     pub(crate) function: Option<usize>,
     /// The node of the graph of ADR 0116 P1 whose code holds it, and the innermost construct
-    /// whose part holds it, its `tasks` statement: what can cancel its task (#2809).
+    /// whose part holds it, its `tasks` statement: what can cancel its task (#2856).
     pub(crate) node: Option<super::timing::Caller>,
     /// See `node`.
     pub(crate) construct: Option<usize>,
@@ -240,7 +240,7 @@ impl Checker<'_, '_, '_> {
 
     /// Records an operation of `HttpServer` at `span`, a hand-off site of `L_srv` (IF-S1).
     /// A `next` is also recorded for IF6: the reply right it gives its task is answered by the
-    /// host when the task ends without a reply (#2809).
+    /// host when the task ends without a reply (#2856).
     pub(crate) fn server_site(&mut self, capability: Option<CapId>, op: &str, span: Span) {
         if self.pass != super::authority::Pass::Check || !is_server(self.env, capability) {
             return;
@@ -345,7 +345,7 @@ pub(crate) fn moves_rights(env: &Env<'_>, site: &StartSite) -> bool {
 /// IF6 after pass 2 (ADR 0123, `spec/31 §1`): each `start` that moves reply rights is checked as
 /// a `reply` of the auto-answer its task's end may send, under its program counter, under
 /// `τ(e)` when it has `within`, and under what can cancel its task, around it or around a call
-/// that reaches it (#2809, [`super::timing::Cancels`]), against `internal`: U4003 at the `start`
+/// that reaches it (#2856, [`super::timing::Cancels`]), against `internal`: U4003 at the `start`
 /// otherwise. Each `next` of `HttpServer` gives its task a reply right too, so what can cancel
 /// its task is checked there the same way, U4003 at the `next`.
 ///
@@ -384,7 +384,7 @@ pub(crate) fn start_rights(
     // Built once, at the first `start` that moves reply rights.
     let mut reach = None;
     let mut decided_here: Option<BTreeSet<usize>> = None;
-    // #2809: what can cancel each node's code on timing, built once, at the first `start` that
+    // #2856: what can cancel each node's code on timing, built once, at the first `start` that
     // moves reply rights.
     let mut cancels = None;
     for site in &findings.server_starts {
@@ -418,7 +418,7 @@ pub(crate) fn start_rights(
                     .is_some_and(|f| decided.contains(&f) || findings.unlabeled_checks.contains(&f))
         };
         let deep = found.unbounded.is_some() && by_data;
-        // #2809: a `within` or a `first of` around a call that reaches the `start`, or a
+        // #2856: a `within` or a `first of` around a call that reaches the `start`, or a
         // construct around it whose failure cancels its parts, decides on its timing whether
         // the task is canceled, answered `503`, or ends, answered `500`.
         let cancels =
@@ -511,7 +511,7 @@ pub(crate) fn start_rights(
             report.push(diagnostic);
         }
     }
-    // #2809: a `next` gives its task a reply right as a `start` moves one, so what can cancel
+    // #2856: a `next` gives its task a reply right as a `start` moves one, so what can cancel
     // that task is checked at the `next` too, with the same labels; O(1) joins per `next`.
     let mut seen_next: BTreeSet<Span> = BTreeSet::new();
     for (site, started) in &findings.server_nexts {
@@ -586,7 +586,7 @@ fn depth_reason(
 }
 
 /// Why a construct can cancel a task that holds a reply right on timing above `internal`
-/// (#2809), for the message of U4003.
+/// (#2856), for the message of U4003.
 fn cancel_reason(cancel: &super::timing::CancelBy) -> String {
     let by = match cancel.culprit {
         Some((_, "within")) => "a `within` around a call that reaches it can cut its task",
