@@ -50,6 +50,19 @@ fn repair_title(repair: &Repair) -> String {
     }
 }
 
+/// The diagnostic of a refused root (#2616): an error at the start of the document, with the
+/// text of the usage error of `una check` and no code, since that error has none (`spec/13
+/// §5`). It names no file but its own, and offers no quick fix.
+fn refusal_diagnostic(reason: &str) -> Value {
+    let start = json!({ "line": 0, "character": 0 });
+    json!({
+        "range": { "start": start, "end": start },
+        "severity": 1,
+        "source": "una",
+        "message": reason,
+    })
+}
+
 /// What the server needs from the compiler: the checks and the formatter of the CLI, so the
 /// editor never disagrees with `una check` (ADR 0063 rule 8).
 pub trait Workspace: Send + Sync + 'static {
@@ -101,6 +114,13 @@ pub struct Checked {
     pub symbols: Vec<Symbol>,
     /// A line to show over a function's name: its proof counts, after tier 1.
     pub lenses: Vec<(Location, String)>,
+    /// Why the root was refused, as `una check` of it states the refusal in its usage error,
+    /// which has no code (`spec/13 §5`, #2616): a search for the manifest above a file that
+    /// fails closed, as for a manifest with errors (#2535) or one that others can write
+    /// (#2420). The check checked nothing, under any edition. The server shows it as one
+    /// diagnostic with no code at the start of each open document of the root, so that a
+    /// refused document is never shown as one without problems.
+    pub refused: Option<String>,
 }
 
 /// The Markdown of a hover: ready, or made when the editor asks for it (ADR 0080). A type's
@@ -563,9 +583,13 @@ impl<W: Workspace> Server<W> {
         })
     }
 
-    /// The directory that the file names of a package's diagnostics are relative to.
+    /// The directory that the file names of a package's diagnostics are relative to: the
+    /// root's parent when the root is a file, a `.una` file or a manifest `una.toml` that is
+    /// its own root because the search for a manifest refused it (#2616).
     fn base(root: &Path) -> PathBuf {
-        if root.extension().is_some_and(|e| e == "una") {
+        if root.extension().is_some_and(|e| e == "una")
+            || root.file_name().is_some_and(|name| name == "una.toml")
+        {
             root.parent().map(Path::to_path_buf).unwrap_or_default()
         } else {
             root.to_path_buf()
@@ -645,10 +669,16 @@ impl<W: Workspace> Server<W> {
         self.files.insert(root.to_path_buf(), now);
         let mut out = Vec::new();
         for (file, diagnostics) in by_file {
-            let converted: Vec<Value> = diagnostics
+            let mut converted: Vec<Value> = diagnostics
                 .iter()
                 .map(|d| self.lsp_diagnostic(&base, d))
                 .collect();
+            // A refused root shows its refusal on each of its open documents (#2616).
+            if let Some(reason) = &checked.refused
+                && self.documents.contains_key(&file)
+            {
+                converted.push(refusal_diagnostic(reason));
+            }
             out.push(json!({
                 "jsonrpc": "2.0",
                 "method": "textDocument/publishDiagnostics",

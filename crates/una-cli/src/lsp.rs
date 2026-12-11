@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use una_diag::Diagnostic;
 use una_lsp::{Checked, Workspace};
+use una_syntax::{SourceDb, Span};
 
-use crate::package::{load_in, load_with};
+use crate::package::{LoadError, load_in, load_with};
 use crate::{ExitStatus, analyze, check_files, keyword_set, on_large_stack, verification};
 
 /// The CLI's checks and formatter, as the server needs them.
@@ -46,8 +48,9 @@ impl Workspace for CliWorkspace {
         solve: bool,
         cancel: &Arc<AtomicBool>,
     ) -> Checked {
-        let Ok(package) = load_in(root, overlay, self.solving.itaoca.as_ref()) else {
-            return Checked::default();
+        let package = match load_in(root, overlay, self.solving.itaoca.as_ref()) {
+            Ok(package) => package,
+            Err(error) => return refused(root, overlay, &error),
         };
         let mut analysis = on_large_stack(|| analyze(&package, None));
         let mut diagnostics = std::mem::take(&mut analysis.diagnostics);
@@ -297,6 +300,61 @@ fn index(
 // Tests may unwrap freely (compiler/conventions.md §1); the fixtures set Unix modes (#2536).
 #[allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 #[cfg(unix)]
+/// What the editor shows for a root whose load failed (#2616), where it checks nothing under
+/// any edition, as `una check` of the root checks nothing. A refusal, [`LoadError::Unreadable`]
+/// such as a search for the manifest that fails closed (#2535, #2420), is shown on the root's
+/// open documents with the text of `una check`'s usage error, which has no code. An open
+/// manifest that is its own root, because the search refused at it, shows instead its own
+/// diagnostics when its buffer has any ([`manifest_alone`]), as before #2536. A path that
+/// does not exist, or a directory that is no package, is not a refusal and shows nothing, as
+/// before. O(n) in the size of an open manifest.
+fn refused(root: &Path, overlay: &BTreeMap<PathBuf, String>, error: &LoadError) -> Checked {
+    if !matches!(error, LoadError::Unreadable { .. }) {
+        return Checked::default();
+    }
+    if let Some(checked) = manifest_alone(root, overlay)
+        && !checked.diagnostics.is_empty()
+    {
+        return checked;
+    }
+    Checked {
+        refused: Some(error.to_string()),
+        ..Checked::default()
+    }
+}
+
+/// The diagnostics of the manifest `root`, `ita.una` or `una.toml`, read on its own from its
+/// open buffer in `overlay`, with its text: the errors of the file alone, as `una fmt` reports
+/// a manifest with errors (`spec/13 §5`, #2535), U7008 for `ita.una` and U7002 for `una.toml`.
+/// No module is read and no edition is chosen. `None` when `root` names no manifest or is not
+/// open. O(n) in the size of the buffer.
+fn manifest_alone(root: &Path, overlay: &BTreeMap<PathBuf, String>) -> Option<Checked> {
+    let name = root.file_name()?.to_str()?;
+    if name != "ita.una" && name != "una.toml" {
+        return None;
+    }
+    let text = overlay.get(root)?;
+    let mut sources = SourceDb::new();
+    let id = sources.add(name, text.as_bytes());
+    let errors = if name == "ita.una" {
+        una_project::ita::parse_ita_manifest(sources.file(id)).1
+    } else {
+        una_project::parse_manifest_file(sources.file(id)).1
+    };
+    let diagnostics = errors
+        .into_iter()
+        .map(|error| {
+            let span = Span::new(id, error.range.start, error.range.end);
+            Diagnostic::error(error.code, error.message, sources.location(span))
+        })
+        .collect();
+    Some(Checked {
+        diagnostics,
+        texts: sources.texts(),
+        ..Checked::default()
+    })
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -355,13 +413,22 @@ mod tests {
             &Arc::new(AtomicBool::new(false)),
         );
         match crate::check(&editor_root, crate::Tier::Zero) {
-            Ok(cli) => assert_eq!(
-                format!("{:?}", checked.diagnostics),
-                format!("{:?}", cli.diagnostics),
-                "{}",
-                file.display()
-            ),
-            Err(_) => assert!(checked.diagnostics.is_empty(), "{}", file.display()),
+            Ok(cli) => {
+                assert_eq!(
+                    format!("{:?}", checked.diagnostics),
+                    format!("{:?}", cli.diagnostics),
+                    "{}",
+                    file.display()
+                );
+                assert_eq!(checked.refused, None, "{}", file.display());
+            }
+            // A refusal is shown with the text of `una check`'s usage error (#2616).
+            Err(error) => {
+                assert!(checked.diagnostics.is_empty(), "{}", file.display());
+                let shown =
+                    matches!(error, LoadError::Unreadable { .. }).then(|| error.to_string());
+                assert_eq!(checked.refused, shown, "{}", file.display());
+            }
         }
     }
 
@@ -511,6 +578,141 @@ mod tests {
             "ita outer\n  version 0.1.0\n  edition 0.5\n",
         );
         agree(&app, None, Err("it is a manifest with errors"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The editor's check of `root`, with `overlay` as its open buffers, at tier 0.
+    fn checked_with(root: &Path, overlay: &BTreeMap<PathBuf, String>) -> una_lsp::Checked {
+        workspace().check(root, overlay, false, &Arc::new(AtomicBool::new(false)))
+    }
+
+    /// After a refused search (#2616): before, the editor published nothing, on a module below
+    /// a broken manifest and on the open manifest itself. A module shows the refusal, the text
+    /// of `una check`'s usage error, and is still checked under no edition; the open manifest
+    /// shows its own diagnostics, U7008 or U7002, as before #2536, from its buffer. A manifest
+    /// whose buffer has no error while the file on disk does, and one that others can write,
+    /// show the refusal. The twins: a valid package refuses nothing, and a path that does not
+    /// exist is no refusal.
+    #[test]
+    fn the_editor_shows_a_refused_search_and_the_open_manifest_its_own_errors() {
+        use std::os::unix::fs::PermissionsExt;
+        let none = BTreeMap::new();
+        let dir = crate::package::owner_only_fixture("lsp-refused");
+        let ita = dir.join("ita");
+        let broken = "ita pkg\n  version 0.1.0\n";
+        let app = package_at(&ita, "ita.una", broken);
+        let manifest = ita.join("ita.una");
+        let workspace = workspace();
+
+        // A module below the broken manifest: the refusal, as `una check` of it prints it.
+        assert_eq!(workspace.root(&app), app);
+        let checked = checked_with(&app, &none);
+        let cli = crate::check(&app, crate::Tier::Zero)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(checked.diagnostics.is_empty());
+        assert_eq!(checked.refused, Some(cli.to_string()));
+        let shown = checked.refused.unwrap();
+        assert!(shown.starts_with("cannot read `"), "{shown}");
+        assert!(shown.contains("it is a manifest with errors"), "{shown}");
+        assert!(
+            shown.contains("the head has no `edition` line (U7008)"),
+            "{shown}"
+        );
+
+        // The open manifest is its own root and shows its own diagnostics, from its buffer.
+        assert_eq!(workspace.root(&manifest), manifest);
+        let open = BTreeMap::from([(manifest.clone(), broken.to_owned())]);
+        let checked = checked_with(&manifest, &open);
+        assert_eq!(checked.refused, None);
+        let found: Vec<_> = checked
+            .diagnostics
+            .iter()
+            .map(|d| (d.code, d.message.as_str(), d.primary.file.as_str()))
+            .collect();
+        assert!(
+            found.contains(&(
+                una_diag::Code::U7008,
+                "the head has no `edition` line",
+                "ita.una"
+            )),
+            "{found:?}"
+        );
+        assert_eq!(
+            checked.texts.get("ita.una").map(String::as_str),
+            Some(broken)
+        );
+        // Fixed in the buffer, not yet saved: the file on disk still refuses the search.
+        let fixed = "ita pkg\n  version 0.1.0\n  edition 0.5\n";
+        let open = BTreeMap::from([(manifest.clone(), fixed.to_owned())]);
+        let checked = checked_with(&manifest, &open);
+        assert!(checked.diagnostics.is_empty());
+        assert!(
+            checked
+                .refused
+                .as_deref()
+                .is_some_and(|shown| shown.contains("it is a manifest with errors")),
+            "{:?}",
+            checked.refused
+        );
+        // Not open: the refusal.
+        let checked = checked_with(&manifest, &none);
+        assert!(checked.diagnostics.is_empty());
+        assert!(checked.refused.is_some());
+
+        // A broken `una.toml`, open: its own U7002, named as the file beside its directory.
+        let toml = dir.join("toml");
+        package_at(&toml, "una.toml", "[package\n");
+        let manifest = toml.join("una.toml");
+        assert_eq!(workspace.root(&manifest), manifest);
+        let open = BTreeMap::from([(manifest.clone(), "[package\n".to_owned())]);
+        let checked = checked_with(&manifest, &open);
+        assert_eq!(checked.refused, None);
+        assert!(
+            checked
+                .diagnostics
+                .iter()
+                .any(|d| d.code == una_diag::Code::U7002),
+            "{:?}",
+            checked.diagnostics
+        );
+        for diagnostic in &checked.diagnostics {
+            assert_eq!(diagnostic.primary.file, "una.toml");
+        }
+
+        // A valid manifest that its group can write: open, its buffer has no error, and the
+        // refusal of #2420 is shown; never a check under a guessed edition.
+        let foreign = dir.join("foreign");
+        let good = "ita foreign\n  version 0.1.0\n  edition 0.5\n";
+        let app = package_at(&foreign, "ita.una", good);
+        let manifest = foreign.join("ita.una");
+        std::fs::set_permissions(&manifest, std::fs::Permissions::from_mode(0o664)).unwrap();
+        for file in [&manifest, &app] {
+            assert_eq!(workspace.root(file), *file);
+            let open = BTreeMap::from([(manifest.clone(), good.to_owned())]);
+            let checked = checked_with(file, &open);
+            assert!(checked.diagnostics.is_empty(), "{}", file.display());
+            assert!(
+                checked
+                    .refused
+                    .as_deref()
+                    .is_some_and(|shown| shown.contains("its group or all users can write")),
+                "{}: {:?}",
+                file.display(),
+                checked.refused
+            );
+        }
+
+        // The twins. Once only its owner writes it, the package is checked and refuses nothing.
+        std::fs::set_permissions(&manifest, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(workspace.root(&app), foreign);
+        let checked = checked_with(&foreign, &none);
+        assert_eq!(checked.refused, None);
+        // A file that does not exist is not a refusal: nothing is shown, as before.
+        let gone = foreign.join("gone.una");
+        let checked = checked_with(&gone, &none);
+        assert_eq!(checked.refused, None);
+        assert!(checked.diagnostics.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
