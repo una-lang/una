@@ -43,6 +43,16 @@
    "see_also": [
     "prelude to_int"
    ],
+   "cost": {
+    "time": "O(b)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "b",
+      "meaning": "the length of `t` in UTF-8 bytes"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/is_digits"
   },
   {
@@ -73,6 +83,16 @@
      "from_edition": "0.2"
     }
    ],
+   "cost": {
+    "time": "O(m), m the bytes of prefix",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "m",
+      "meaning": "the length of `prefix` in UTF-8 bytes"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/starts_with"
   },
   {
@@ -101,6 +121,16 @@
      "why": "to keep the Unicode `White_Space` at the start"
     }
    ],
+   "cost": {
+    "time": "O(b)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "b",
+      "meaning": "the length of `t` in UTF-8 bytes"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/trim"
   },
   {
@@ -128,6 +158,16 @@
     "prelude is_digits",
     "prelude trim"
    ],
+   "cost": {
+    "time": "O(b), a text of more than 4300 digits being refused before any conversion (\u00a71)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "b",
+      "meaning": "the length of `t` in UTF-8 bytes"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/to_int"
   },
   {
@@ -159,8 +199,8 @@
     "prelude find"
    ],
    "cost": {
-    "time": "O(b + m), two-way search",
-    "source": "ADR 0070",
+    "time": "O(b + m)",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "b",
@@ -196,12 +236,12 @@
     "prelude split"
    ],
    "cost": {
-    "time": "O(total bytes)",
-    "source": "ADR 0070",
+    "time": "O(result)",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
-      "symbol": "total bytes",
-      "meaning": "the length of the result in UTF-8 bytes: the parts and the separators between them"
+      "symbol": "result",
+      "meaning": "the length of the result in UTF-8 bytes"
      }
     ]
    },
@@ -231,7 +271,7 @@
    ],
    "cost": {
     "time": "O(m)",
-    "source": "ADR 0070",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "m",
@@ -271,7 +311,7 @@
    ],
    "cost": {
     "time": "O(b + m)",
-    "source": "ADR 0070",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "b",
@@ -313,8 +353,8 @@
     "prelude slice"
    ],
    "cost": {
-    "time": "O(b + m), plus O(1) for the scalar index from the checkpoints",
-    "source": "ADR 0070",
+    "time": "O(b + m)",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "b",
@@ -323,10 +363,6 @@
      {
       "symbol": "m",
       "meaning": "the length of `text` in UTF-8 bytes"
-     },
-     {
-      "symbol": "index",
-      "meaning": "on a text that is not all ASCII, the byte offset of every 64th scalar value, its checkpoints: built in O(b) by the first call that needs a position and kept with the value, so at most once per value; an ASCII text needs none (spec/22 \u00a76)"
      }
     ]
    },
@@ -366,7 +402,7 @@
    ],
    "cost": {
     "time": "O(b + m + result)",
-    "source": "ADR 0070",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "b",
@@ -417,16 +453,16 @@
     "prelude chars"
    ],
    "cost": {
-    "time": "O(result), after the index is built once",
-    "source": "ADR 0070",
+    "time": "O(result) once the text has its index of positions (spec/22 \u00a76 rule 1); O(b) for the first call that builds it",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "result",
       "meaning": "the length of the result in UTF-8 bytes"
      },
      {
-      "symbol": "index",
-      "meaning": "on a text that is not all ASCII, the byte offset of every 64th scalar value, its checkpoints: built in O(b) by the first call that needs a position and kept with the value, so at most once per value; an ASCII text needs none (spec/22 \u00a76)"
+      "symbol": "b",
+      "meaning": "the length of `t` in UTF-8 bytes"
      }
     ]
    },
@@ -451,7 +487,7 @@
    ],
    "cost": {
     "time": "O(b)",
-    "source": "ADR 0070",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "b",
@@ -480,7 +516,7 @@
    ],
    "cost": {
     "time": "O(b)",
-    "source": "ADR 0070",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "b",
@@ -510,7 +546,7 @@
    ],
    "cost": {
     "time": "O(b)",
-    "source": "ADR 0070",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "b",
@@ -565,7 +601,7 @@
    ],
    "cost": {
     "time": "O(b)",
-    "source": "ADR 0070",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "b",
@@ -594,8 +630,8 @@
     "prelude trim_end"
    ],
    "cost": {
-    "time": "O(result + trimmed)",
-    "source": "ADR 0070",
+    "time": "O(result + trimmed), trimmed the bytes of white space removed",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "result",
@@ -628,8 +664,8 @@
     "prelude trim_start"
    ],
    "cost": {
-    "time": "O(result + trimmed)",
-    "source": "ADR 0070",
+    "time": "O(result + trimmed), trimmed the bytes of white space removed",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "result",
@@ -662,7 +698,7 @@
    ],
    "cost": {
     "time": "O(b)",
-    "source": "ADR 0070",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "b",
@@ -738,6 +774,16 @@
    "see_also": [
     "prelude Nat"
    ],
+   "cost": {
+    "time": "O(d)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "d",
+      "meaning": "the number of 64-bit limbs of `x`, 1 for one that fits a machine word"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/abs"
   },
   {
@@ -775,6 +821,11 @@
    "see_also": [
     "prelude max"
    ],
+   "cost": {
+    "time": "O(1) comparisons",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/min"
   },
   {
@@ -812,6 +863,11 @@
    "see_also": [
     "prelude min"
    ],
+   "cost": {
+    "time": "O(1) comparisons",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/max"
   },
   {
@@ -840,8 +896,8 @@
    ],
    "example": "docs/std/examples/prelude/append",
    "cost": {
-    "time": "amortized O(1) append, O(n) copy when the list is shared",
-    "source": "ADR 0107",
+    "time": "amortized O(1) when xs is held once or given up at the call, through any number of call levels (ADR 0072, ADR 0107); O(n) otherwise",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "n",
@@ -873,8 +929,8 @@
    ],
    "example": "docs/std/examples/prelude/at",
    "cost": {
-    "time": "O(1) index",
-    "source": "ADR 0107",
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
     "terms": []
    }
   },
@@ -916,6 +972,20 @@
      "why": "to find the element itself, by a condition"
     }
    ],
+   "cost": {
+    "time": "O(size(xs)), stopping at the first element equal to item",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "size",
+      "meaning": "`size(xs)` is the length of `xs` plus the sizes of its elements, the size of a value being 1 for a value of a fixed size, its 64-bit limbs for an `Int`, its UTF-8 bytes for a `Text`, and one plus the sizes of its parts for a value with parts"
+     },
+     {
+      "symbol": "xs",
+      "meaning": "the list"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/contains"
   },
   {
@@ -958,6 +1028,16 @@
     "prelude first_where",
     "prelude map"
    ],
+   "cost": {
+    "time": "O(n) and n calls of keep",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the length of `xs`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/filter"
   },
   {
@@ -986,8 +1066,8 @@
    ],
    "example": "docs/std/examples/prelude/first",
    "cost": {
-    "time": "O(1) index",
-    "source": "ADR 0107",
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
     "terms": []
    }
   },
@@ -1031,6 +1111,16 @@
     "prelude filter",
     "prelude contains"
    ],
+   "cost": {
+    "time": "O(n) and at most n calls of keep, stopping at the first element it accepts",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the length of `xs`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/first_where"
   },
   {
@@ -1082,6 +1172,16 @@
    "see_also": [
     "prelude map"
    ],
+   "cost": {
+    "time": "O(n) and n calls of step",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the length of `xs`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/fold"
   },
   {
@@ -1097,6 +1197,11 @@
    "returns": {
     "type": "Bool",
     "meaning": "`true` exactly when `xs.len == 0`"
+   },
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
    },
    "example": "docs/std/examples/prelude/is_empty"
   },
@@ -1140,6 +1245,16 @@
     "prelude filter",
     "prelude fold"
    ],
+   "cost": {
+    "time": "O(n) and n calls of each",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the length of `xs`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/map"
   },
   {
@@ -1155,6 +1270,16 @@
    "returns": {
     "type": "List[T]",
     "meaning": "the elements of `xs` in ascending order, equal ones in their order in `xs`; as many as `xs`"
+   },
+   "cost": {
+    "time": "O(n log n) comparisons; O(n) comparisons when xs is already in order",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the length of `xs`"
+     }
+    ]
    },
    "example": "docs/std/examples/prelude/sort"
   },
@@ -1189,6 +1314,20 @@
    "see_also": [
     "prelude fold"
    ],
+   "cost": {
+    "time": "O(size(xs))",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "size",
+      "meaning": "`size(xs)` is the length of `xs` plus the sizes of its elements, the size of a value being 1 for a value of a fixed size, its 64-bit limbs for an `Int`, its UTF-8 bytes for a `Text`, and one plus the sizes of its parts for a value with parts"
+     },
+     {
+      "symbol": "xs",
+      "meaning": "the list"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/sum"
   },
   {
@@ -1225,8 +1364,8 @@
    ],
    "example": "docs/std/examples/prelude/set",
    "cost": {
-    "time": "O(1) index and set, O(n) copy when the list is shared",
-    "source": "ADR 0107",
+    "time": "O(1) when xs is held once (ADR 0107); O(n) otherwise",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "n",
@@ -1311,6 +1450,11 @@
     "prelude Option",
     "prelude or_else"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/is_some"
   },
   {
@@ -1330,6 +1474,11 @@
    "see_also": [
     "prelude Result"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/is_ok"
   },
   {
@@ -1354,6 +1503,11 @@
     "prelude Option",
     "prelude first"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/or_else"
   },
   {
@@ -1388,6 +1542,11 @@
     "builtin with",
     "builtin set"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/empty_map"
   },
   {
@@ -1482,12 +1641,12 @@
    ],
    "example": "docs/std/examples/builtin/has",
    "cost": {
-    "time": "O(log n) per lookup",
-    "source": "spec/21 \u00a75",
+    "time": "O(log n) comparisons (ADR 0069)",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "n",
-      "meaning": "the number of entries in `m`"
+      "meaning": "the number of entries of `m`"
      }
     ],
     "on": "Map[K, V]"
@@ -1535,12 +1694,12 @@
    ],
    "example": "docs/std/examples/builtin/get",
    "cost": {
-    "time": "O(log n) per lookup",
-    "source": "spec/21 \u00a75",
+    "time": "O(log n) comparisons (ADR 0069)",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "n",
-      "meaning": "the number of entries in `m`"
+      "meaning": "the number of entries of `m`"
      }
     ],
     "on": "Map[K, V]"
@@ -1598,12 +1757,12 @@
    ],
    "example": "docs/std/examples/builtin/set",
    "cost": {
-    "time": "O(log n) per lookup, insertion and removal",
-    "source": "spec/21 \u00a75",
+    "time": "O(log n) comparisons when m is held once (ADR 0069); O(n) otherwise",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "n",
-      "meaning": "the number of entries in `m`; in the native runtime the update is in place when `m` is uniquely held, and on a copy, in O(n), otherwise"
+      "meaning": "the number of entries of `m`"
      }
     ],
     "on": "Map[K, V]"
@@ -1704,12 +1863,12 @@
    ],
    "example": "docs/std/examples/builtin/remove",
    "cost": {
-    "time": "O(log n) per lookup, insertion and removal",
-    "source": "spec/21 \u00a75",
+    "time": "O(log n) comparisons when m is held once (ADR 0069); O(n) otherwise",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "n",
-      "meaning": "the number of entries in `m`; in the native runtime the update is in place when `m` is uniquely held, and on a copy, in O(n), otherwise"
+      "meaning": "the number of entries of `m`"
      }
     ],
     "on": "Map[K, V]"
@@ -1813,12 +1972,12 @@
    ],
    "example": "docs/std/examples/builtin/with",
    "cost": {
-    "time": "O(log n) per lookup, insertion and removal",
-    "source": "spec/21 \u00a75",
+    "time": "O(log n) comparisons when m is given up at the call; O(n) otherwise",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "n",
-      "meaning": "the number of entries in `m`; the update is in place when the call is the last use of `m` and nothing else holds it, and on a copy, in O(n), otherwise"
+      "meaning": "the number of entries of `m`"
      }
     ],
     "on": "Map[K, V]"
@@ -1914,12 +2073,12 @@
    ],
    "example": "docs/std/examples/builtin/without",
    "cost": {
-    "time": "O(log n) per lookup, insertion and removal",
-    "source": "spec/21 \u00a75",
+    "time": "O(log n) comparisons when m is given up at the call; O(n) otherwise",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "n",
-      "meaning": "the number of entries in `m`; the update is in place when the call is the last use of `m` and nothing else holds it, and on a copy, in O(n), otherwise"
+      "meaning": "the number of entries of `m`"
      }
     ],
     "on": "Map[K, V]"
@@ -1961,6 +2120,17 @@
     "builtin values",
     "builtin entries"
    ],
+   "cost": {
+    "time": "O(n)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of entries of `m`"
+     }
+    ],
+    "on": "Map[K, V]"
+   },
    "example": "docs/std/examples/builtin/keys"
   },
   {
@@ -1999,6 +2169,17 @@
     "builtin keys",
     "builtin entries"
    ],
+   "cost": {
+    "time": "O(n)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of entries of `m`"
+     }
+    ],
+    "on": "Map[K, V]"
+   },
    "example": "docs/std/examples/builtin/values"
   },
   {
@@ -2037,6 +2218,17 @@
     "builtin keys",
     "builtin values"
    ],
+   "cost": {
+    "time": "O(n)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of entries of `m`"
+     }
+    ],
+    "on": "Map[K, V]"
+   },
    "example": "docs/std/examples/builtin/entries"
   },
   {
@@ -2106,7 +2298,7 @@
    ],
    "cost": {
     "time": "O(1)",
-    "source": "ADR 0070",
+    "source": "spec/14 \u00a75",
     "terms": [],
     "on": "Text"
    },
@@ -2134,6 +2326,12 @@
    "see_also": [
     "builtin to_int"
    ],
+   "cost": {
+    "time": "O(1), the overflow obligation bounding x to 64 bits",
+    "source": "spec/14 \u00a75",
+    "terms": [],
+    "on": "Int"
+   },
    "example": "docs/std/examples/builtin/to_i8"
   },
   {
@@ -2158,6 +2356,12 @@
    "see_also": [
     "builtin to_int"
    ],
+   "cost": {
+    "time": "O(1), the overflow obligation bounding x to 64 bits",
+    "source": "spec/14 \u00a75",
+    "terms": [],
+    "on": "Int"
+   },
    "example": "docs/std/examples/builtin/to_i16"
   },
   {
@@ -2182,6 +2386,12 @@
    "see_also": [
     "builtin to_int"
    ],
+   "cost": {
+    "time": "O(1), the overflow obligation bounding x to 64 bits",
+    "source": "spec/14 \u00a75",
+    "terms": [],
+    "on": "Int"
+   },
    "example": "docs/std/examples/builtin/to_i32"
   },
   {
@@ -2206,6 +2416,12 @@
    "see_also": [
     "builtin to_int"
    ],
+   "cost": {
+    "time": "O(1), the overflow obligation bounding x to 64 bits",
+    "source": "spec/14 \u00a75",
+    "terms": [],
+    "on": "Int"
+   },
    "example": "docs/std/examples/builtin/to_i64"
   },
   {
@@ -2230,6 +2446,12 @@
    "see_also": [
     "builtin to_int"
    ],
+   "cost": {
+    "time": "O(1), the overflow obligation bounding x to 64 bits",
+    "source": "spec/14 \u00a75",
+    "terms": [],
+    "on": "Int"
+   },
    "example": "docs/std/examples/builtin/to_u8"
   },
   {
@@ -2254,6 +2476,12 @@
    "see_also": [
     "builtin to_int"
    ],
+   "cost": {
+    "time": "O(1), the overflow obligation bounding x to 64 bits",
+    "source": "spec/14 \u00a75",
+    "terms": [],
+    "on": "Int"
+   },
    "example": "docs/std/examples/builtin/to_u16"
   },
   {
@@ -2278,6 +2506,12 @@
    "see_also": [
     "builtin to_int"
    ],
+   "cost": {
+    "time": "O(1), the overflow obligation bounding x to 64 bits",
+    "source": "spec/14 \u00a75",
+    "terms": [],
+    "on": "Int"
+   },
    "example": "docs/std/examples/builtin/to_u32"
   },
   {
@@ -2302,6 +2536,12 @@
    "see_also": [
     "builtin to_int"
    ],
+   "cost": {
+    "time": "O(1), the overflow obligation bounding x to 64 bits",
+    "source": "spec/14 \u00a75",
+    "terms": [],
+    "on": "Int"
+   },
    "example": "docs/std/examples/builtin/to_u64"
   },
   {
@@ -2327,6 +2567,17 @@
     "prelude to_int",
     "builtin to_i64"
    ],
+   "cost": {
+    "time": "O(d)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "d",
+      "meaning": "the number of 64-bit limbs of `x`, 1 for one that fits a machine word"
+     }
+    ],
+    "on": "Int"
+   },
    "example": "docs/std/examples/builtin/to_int"
   },
   {
@@ -2350,6 +2601,11 @@
    "see_also": [
     "builtin saturating_add"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/wrapping_add"
   },
   {
@@ -2373,6 +2629,11 @@
    "see_also": [
     "builtin saturating_sub"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/wrapping_sub"
   },
   {
@@ -2396,6 +2657,11 @@
    "see_also": [
     "builtin saturating_mul"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/wrapping_mul"
   },
   {
@@ -2419,6 +2685,11 @@
    "see_also": [
     "builtin wrapping_add"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/saturating_add"
   },
   {
@@ -2442,6 +2713,11 @@
    "see_also": [
     "builtin wrapping_sub"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/saturating_sub"
   },
   {
@@ -2465,6 +2741,11 @@
    "see_also": [
     "builtin wrapping_mul"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/saturating_mul"
   },
   {
@@ -2490,6 +2771,11 @@
     "builtin bit_xor",
     "builtin bit_not"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/bit_and"
   },
   {
@@ -2515,6 +2801,11 @@
     "builtin bit_xor",
     "builtin bit_not"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/bit_or"
   },
   {
@@ -2540,6 +2831,11 @@
     "builtin bit_or",
     "builtin bit_not"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/bit_xor"
   },
   {
@@ -2560,6 +2856,11 @@
     "builtin bit_or",
     "builtin bit_xor"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/bit_not"
   },
   {
@@ -2589,6 +2890,11 @@
    "see_also": [
     "builtin wrapping_shift_left"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/shift_right"
   },
   {
@@ -2618,6 +2924,11 @@
    "see_also": [
     "builtin shift_right"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/wrapping_shift_left"
   },
   {
@@ -2729,6 +3040,16 @@
    "see_also": [
     "prelude JsonNumber"
    ],
+   "cost": {
+    "time": "O(b)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "b",
+      "meaning": "the length of `t` in UTF-8 bytes"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/JsonNumber"
   },
   {
@@ -2769,12 +3090,12 @@
     "prelude Json"
    ],
    "cost": {
-    "time": "O(n + \u03a3 k log k)",
-    "source": "spec/23 \u00a76",
+    "time": "O(n + \u03a3 k log k), n the scalar values of t and k the keys of each object; O(n) when the keys of every object are in order",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "n",
-      "meaning": "the length of `t` in scalar values"
+      "meaning": "the number of scalar values of `t`"
      },
      {
       "symbol": "k",
@@ -2854,20 +3175,20 @@
     "prelude quote_json"
    ],
    "cost": {
-    "time": "O(n) time for an output of n scalar values, except that writing a Number of d digits takes O(M(d) log d)",
-    "source": "spec/23 \u00a76",
+    "time": "O(n), n the scalar values of the result, beyond its numbers; O(M(d) log d) for each Number of d digits, M(d) the cost of a product of two d-digit integers",
+    "source": "spec/14 \u00a75",
     "terms": [
      {
       "symbol": "n",
-      "meaning": "the length of the result in scalar values"
-     },
-     {
-      "symbol": "d",
-      "meaning": "the number of digits of a `Number`, which parsing bounds by 4300 but writing does not: a program may make it larger, and its text is then written in full"
+      "meaning": "the number of scalar values of the result, beyond its numbers"
      },
      {
       "symbol": "M",
       "meaning": "M(d) is the cost of a product of two integers of d digits"
+     },
+     {
+      "symbol": "d",
+      "meaning": "the number of digits of a `Number`"
      }
     ]
    },
@@ -2890,6 +3211,16 @@
    "see_also": [
     "prelude to_json"
    ],
+   "cost": {
+    "time": "O(b)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "b",
+      "meaning": "the length of `t` in UTF-8 bytes"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/quote_json"
   },
   {
@@ -3507,6 +3838,16 @@
    "see_also": [
     "prelude Keys"
    ],
+   "cost": {
+    "time": "O(d)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "d",
+      "meaning": "the number of 64-bit limbs of `seed`, 1 for one that fits a machine word"
+     }
+    ]
+   },
    "example": "docs/std/examples/std.testing/fake_hash"
   },
   {
@@ -3521,6 +3862,11 @@
    "see_also": [
     "prelude infinity"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/nan"
   },
   {
@@ -3535,6 +3881,11 @@
    "see_also": [
     "prelude nan"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/infinity"
   },
   {
@@ -3554,6 +3905,11 @@
    "see_also": [
     "prelude nan"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/f64_from_bits"
   },
   {
@@ -3592,6 +3948,16 @@
     "prelude ParseError",
     "prelude parse_int"
    ],
+   "cost": {
+    "time": "O(b)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "b",
+      "meaning": "the length of `t` in UTF-8 bytes"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/parse_f64"
   },
   {
@@ -3612,6 +3978,20 @@
     "prelude json_number",
     "prelude Json"
    ],
+   "cost": {
+    "time": "O(d) for a Number of d limbs; O(b) for a Decimal of b bytes",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "d",
+      "meaning": "the number of 64-bit limbs of a `Number`"
+     },
+     {
+      "symbol": "b",
+      "meaning": "the length in bytes of a `Decimal`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/as_f64"
   },
   {
@@ -3632,6 +4012,11 @@
     "prelude as_f64",
     "prelude to_json"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/json_number"
   },
   {
@@ -3717,6 +4102,17 @@
     "builtin pop",
     "builtin peek"
    ],
+   "cost": {
+    "time": "amortized O(1) when s is held once; O(n) otherwise",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     }
+    ],
+    "on": "Stack[T]"
+   },
    "example": "docs/std/examples/builtin/push"
   },
   {
@@ -3746,6 +4142,17 @@
     "builtin push",
     "builtin peek"
    ],
+   "cost": {
+    "time": "amortized O(1) when s is held once; O(n) otherwise",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     }
+    ],
+    "on": "Stack[T]"
+   },
    "example": "docs/std/examples/builtin/pop"
   },
   {
@@ -3774,6 +4181,12 @@
    "see_also": [
     "builtin pop"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": [],
+    "on": "Stack[T]"
+   },
    "example": "docs/std/examples/builtin/peek"
   },
   {
@@ -3797,6 +4210,16 @@
    "see_also": [
     "builtin pop_back"
    ],
+   "cost": {
+    "time": "amortized O(1) when q is held once; O(n) otherwise",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `q`"
+     }
+    ]
+   },
    "example": "docs/std/examples/builtin/push_front"
   },
   {
@@ -3816,6 +4239,16 @@
     "builtin push_front",
     "builtin peek_back"
    ],
+   "cost": {
+    "time": "amortized O(1) when q is held once; O(n) otherwise",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `q`"
+     }
+    ]
+   },
    "example": "docs/std/examples/builtin/pop_back"
   },
   {
@@ -3834,6 +4267,11 @@
    "see_also": [
     "builtin pop_back"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/peek_back"
   },
   {
@@ -3890,6 +4328,17 @@
      }
     }
    },
+   "cost": {
+    "time": "O(n)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     }
+    ],
+    "on": "Stack[T]"
+   },
    "example": "docs/std/examples/builtin/items"
   },
   {
@@ -3930,6 +4379,17 @@
     "builtin has",
     "builtin items"
    ],
+   "cost": {
+    "time": "O(log n) comparisons when s is held once; O(n) otherwise",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     }
+    ],
+    "on": "Set[T]"
+   },
    "example": "docs/std/examples/builtin/add"
   },
   {
@@ -3957,6 +4417,17 @@
    "see_also": [
     "builtin last"
    ],
+   "cost": {
+    "time": "O(log n)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     }
+    ],
+    "on": "Set[T]"
+   },
    "example": "docs/std/examples/builtin/first"
   },
   {
@@ -3984,6 +4455,17 @@
    "see_also": [
     "builtin first"
    ],
+   "cost": {
+    "time": "O(log n)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     }
+    ],
+    "on": "Set[T]"
+   },
    "example": "docs/std/examples/builtin/last"
   },
   {
@@ -4012,6 +4494,20 @@
     "builtin first",
     "builtin last"
    ],
+   "cost": {
+    "time": "O(log n + l) comparisons, l the items listed",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     },
+     {
+      "symbol": "l",
+      "meaning": "the number of items listed"
+     }
+    ]
+   },
    "example": "docs/std/examples/builtin/between"
   },
   {
@@ -4069,6 +4565,21 @@
     "builtin intersection",
     "builtin difference"
    ],
+   "cost": {
+    "time": "O(n + m) comparisons",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     },
+     {
+      "symbol": "m",
+      "meaning": "the number of items of `other`"
+     }
+    ],
+    "on": "Set[T]"
+   },
    "example": "docs/std/examples/builtin/union"
   },
   {
@@ -4126,6 +4637,21 @@
     "builtin union",
     "builtin difference"
    ],
+   "cost": {
+    "time": "O(n + m) comparisons",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     },
+     {
+      "symbol": "m",
+      "meaning": "the number of items of `other`"
+     }
+    ],
+    "on": "Set[T]"
+   },
    "example": "docs/std/examples/builtin/intersection"
   },
   {
@@ -4183,6 +4709,21 @@
     "builtin union",
     "builtin intersection"
    ],
+   "cost": {
+    "time": "O(n + m) comparisons",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     },
+     {
+      "symbol": "m",
+      "meaning": "the number of items of `other`"
+     }
+    ],
+    "on": "Set[T]"
+   },
    "example": "docs/std/examples/builtin/difference"
   },
   {
@@ -4222,6 +4763,21 @@
    "see_also": [
     "builtin intersection"
    ],
+   "cost": {
+    "time": "O(n + m) comparisons",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     },
+     {
+      "symbol": "m",
+      "meaning": "the number of items of `of`"
+     }
+    ],
+    "on": "Set[T]"
+   },
    "example": "docs/std/examples/builtin/is_subset"
   },
   {
@@ -4242,6 +4798,20 @@
     "type": "Bool",
     "meaning": "whether `s` and `as` hold the same items, whatever the order they were added in; a hash set has no `==`"
    },
+   "cost": {
+    "time": "expected O(n \u00b7 |k|)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `s`"
+     },
+     {
+      "symbol": "k",
+      "meaning": "`|k|` is the size of a key or an item of the hash table (`spec/28 \u00a71`)"
+     }
+    ]
+   },
    "example": "docs/std/examples/builtin/same_items"
   },
   {
@@ -4261,6 +4831,20 @@
    "returns": {
     "type": "Bool",
     "meaning": "whether `m` and `as` have the same keys, each with an equal value, whatever the order they were added in; a hash map has no `==`"
+   },
+   "cost": {
+    "time": "expected O(n \u00b7 |k|)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of entries of `m`"
+     },
+     {
+      "symbol": "k",
+      "meaning": "`|k|` is the size of a key or an item of the hash table (`spec/28 \u00a71`)"
+     }
+    ]
    },
    "example": "docs/std/examples/builtin/same_entries"
   },
@@ -4300,6 +4884,17 @@
     "builtin get",
     "builtin set"
    ],
+   "cost": {
+    "time": "O(log n) comparisons and one call of change when m is held once; O(n) otherwise",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of entries of `m`"
+     }
+    ],
+    "on": "Map[K, V]"
+   },
    "example": "docs/std/examples/builtin/update"
   },
   {
@@ -4319,6 +4914,16 @@
     "builtin pop",
     "builtin peek_priority"
    ],
+   "cost": {
+    "time": "amortized O(log n) comparisons when q is held once; O(n) otherwise",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the number of items of `q`"
+     }
+    ]
+   },
    "example": "docs/std/examples/builtin/pop_ranked"
   },
   {
@@ -4338,6 +4943,11 @@
     "builtin pop_ranked",
     "builtin peek"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/peek_priority"
   },
   {
@@ -4356,6 +4966,11 @@
    "see_also": [
     "builtin len"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/builtin/size"
   },
   {
@@ -4441,6 +5056,20 @@
     "prelude ParseError",
     "prelude as_decimal"
    ],
+   "cost": {
+    "time": "O(b + d\u00b2), d the limbs of the coefficient, a coefficient of more than 4,300 digits being refused in O(b) (spec/29 \u00a716 rule 6)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "b",
+      "meaning": "the length of `t` in UTF-8 bytes"
+     },
+     {
+      "symbol": "d",
+      "meaning": "the number of 64-bit limbs of the coefficient"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/parse_decimal"
   },
   {
@@ -4465,6 +5094,20 @@
     "prelude json_decimal",
     "prelude as_f64"
    ],
+   "cost": {
+    "time": "O(d) for a Number, as widen; O(b + d\u00b2) for a Decimal of b bytes, as parse_decimal",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "d",
+      "meaning": "the number of 64-bit limbs of the coefficient"
+     },
+     {
+      "symbol": "b",
+      "meaning": "the length in bytes of a `Decimal`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/as_decimal"
   },
   {
@@ -4485,6 +5128,16 @@
     "prelude as_decimal",
     "prelude to_json"
    ],
+   "cost": {
+    "time": "O(d\u00b2)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "d",
+      "meaning": "the number of 64-bit limbs of the coefficient of `x`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/json_decimal"
   },
   {
@@ -4504,6 +5157,11 @@
    "see_also": [
     "prelude f64_from_bits"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/prelude/f32_from_bits"
   },
   {
@@ -4542,6 +5200,16 @@
     "prelude parse_f64",
     "prelude ParseError"
    ],
+   "cost": {
+    "time": "O(b)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "b",
+      "meaning": "the length of `t` in UTF-8 bytes"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/parse_f32"
   },
   {
@@ -4588,6 +5256,16 @@
    "see_also": [
     "prelude array_filled"
    ],
+   "cost": {
+    "time": "O(n)",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the length of `xs`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/array"
   },
   {
@@ -4617,6 +5295,16 @@
    "see_also": [
     "prelude array"
    ],
+   "cost": {
+    "time": "O(n), n the length",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the `length`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/array_filled"
   },
   {
@@ -4651,6 +5339,20 @@
     "prelude matrix_filled",
     "prelude matrix_diagonal"
    ],
+   "cost": {
+    "time": "O(r \u00b7 c), r the rows and c the columns",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "r",
+      "meaning": "the number of `rows`"
+     },
+     {
+      "symbol": "c",
+      "meaning": "the number of `columns`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/matrix"
   },
   {
@@ -4684,6 +5386,20 @@
    "see_also": [
     "prelude matrix"
    ],
+   "cost": {
+    "time": "O(r \u00b7 c), r the rows and c the columns",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "r",
+      "meaning": "the number of `rows`"
+     },
+     {
+      "symbol": "c",
+      "meaning": "the number of `columns`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/matrix_filled"
   },
   {
@@ -4703,6 +5419,16 @@
    "see_also": [
     "prelude matrix"
    ],
+   "cost": {
+    "time": "O(n\u00b2), n the length of values",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "n",
+      "meaning": "the length of `values`"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/matrix_diagonal"
   },
   {
@@ -4727,6 +5453,20 @@
     "prelude tensor_filled",
     "prelude matrix"
    ],
+   "cost": {
+    "time": "O(r + n), r the rank and n the elements",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "r",
+      "meaning": "the rank, the length of `shape`"
+     },
+     {
+      "symbol": "n",
+      "meaning": "the number of elements"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/tensor"
   },
   {
@@ -4750,6 +5490,20 @@
    "see_also": [
     "prelude tensor"
    ],
+   "cost": {
+    "time": "O(r + n), r the rank and n the elements",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "r",
+      "meaning": "the rank, the length of `shape`"
+     },
+     {
+      "symbol": "n",
+      "meaning": "the number of elements"
+     }
+    ]
+   },
    "example": "docs/std/examples/prelude/tensor_filled"
   },
   {
@@ -5090,6 +5844,11 @@
    "see_also": [
     "std.time minute"
    ],
+   "cost": {
+    "time": "O(1), a deadline it passes being found by what waits on it",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/std.testing/elapse"
   },
   {
@@ -5124,6 +5883,20 @@
     "std.testing test_exchange",
     "std.testing TestRequestError"
    ],
+   "cost": {
+    "time": "O(t + b), t the bytes of target and b those of body",
+    "source": "spec/14 \u00a75",
+    "terms": [
+     {
+      "symbol": "t",
+      "meaning": "the length of `target` in UTF-8 bytes"
+     },
+     {
+      "symbol": "b",
+      "meaning": "the length of `body` in UTF-8 bytes"
+     }
+    ]
+   },
    "example": "docs/std/examples/std.testing/test_request"
   },
   {
@@ -5144,6 +5917,11 @@
     "std.testing test_request",
     "std.host HttpServer"
    ],
+   "cost": {
+    "time": "O(1)",
+    "source": "spec/14 \u00a75",
+    "terms": []
+   },
    "example": "docs/std/examples/std.testing/test_exchange"
   }
  ]

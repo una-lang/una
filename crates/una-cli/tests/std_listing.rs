@@ -2357,6 +2357,19 @@ fn the_reference_agrees_with_the_listing() {
     // Every source that can state a cost: an item whose row a cost table of one has must carry
     // a cost, and so must an item that `STATED_COSTS` gives a cost, in its source's words.
     let all_sources = cost_sources();
+    // The rows of the fixed-form cost tables (`spec/14 §5`, ADR 0132 rule 23) of every source,
+    // read once: the source, the operation and its cost with the backticks removed.
+    let fixed_rows: Vec<(&str, String, String)> = all_sources
+        .iter()
+        .flat_map(|(source, text)| {
+            cost_rows(text)
+                .0
+                .into_iter()
+                .map(move |(operation, cost, _)| {
+                    (source.as_str(), operation, cost.replace('`', ""))
+                })
+        })
+        .collect();
     for (source, sentence, of) in STATED_COSTS {
         let stated = all_sources
             .iter()
@@ -2996,9 +3009,13 @@ fn the_reference_agrees_with_the_listing() {
                     .map(move |(_, time)| (*source, *time))
             })
             .collect();
+        let operations = entry_operations(entry, module, name, item.kind);
         if entry.get("cost").is_none() {
             for (source, text) in &all_sources {
-                if !cost_cells(text, name, method).is_empty() {
+                let fixed = fixed_rows.iter().any(|(s, operation, _)| {
+                    *s == source.as_str() && operations.contains(operation)
+                });
+                if fixed || !cost_cells(text, name, method).is_empty() {
                     problems.push(format!(
                         "{at}: {source} states its cost in a table, and it has none"
                     ));
@@ -3031,11 +3048,24 @@ fn the_reference_agrees_with_the_listing() {
                     .filter_map(|r| r["type"].as_str())
                     .collect(),
             };
-            let tied = COST_ON
+            // A fixed-form row of `spec/14 §5` names its receiver itself (`Map.has`), so a cost
+            // from one is on the receiver its row names, the entry's only one when it has one.
+            let on = cost.get("on").and_then(|on| on.as_str());
+            let operation = match on {
+                Some(on) => format!("{}.{name}", receiver_base(on)),
+                None => operations.first().cloned().unwrap_or_default(),
+            };
+            let fixed: Vec<String> = fixed_rows
+                .iter()
+                .filter(|(s, o, _)| *s == source && *o == operation)
+                .map(|(_, _, cost)| cost.clone())
+                .collect();
+            let tied: Option<&str> = COST_ON
                 .iter()
                 .find(|(s, n, _)| *s == source && *n == name)
-                .map(|(_, _, on)| *on);
-            match (cost.get("on").and_then(|on| on.as_str()), receivers.is_empty()) {
+                .map(|(_, _, on)| *on)
+                .or(on.filter(|_| !fixed.is_empty()));
+            match (on, receivers.is_empty()) {
                 (None, true) => {}
                 (Some(on), false) if receivers.contains(&on) && tied == Some(on) => {}
                 (on, _) => problems.push(format!(
@@ -3048,6 +3078,9 @@ fn the_reference_agrees_with_the_listing() {
                 )),
                 Some(cited) => {
                     let mut cells = cost_cells(&cited, name, method);
+                    if cells.is_empty() {
+                        cells = fixed;
+                    }
                     cells.dedup();
                     if cells.is_empty() {
                         if !stated.contains(&(source, time)) {
@@ -3578,6 +3611,46 @@ fn cost_rows(text: &str) -> (Vec<(String, String, String)>, Vec<String>) {
     (rows, problems)
 }
 
+/// A receiver type without its type arguments, as a row of `spec/14 §5` names it: `Map` for
+/// `Map[K, V]`, `F` for `F, one of I8, ...`.
+fn receiver_base(receiver: &str) -> &str {
+    receiver.split(['[', ',']).next().unwrap_or("").trim()
+}
+
+/// The operations, named as the rows of `spec/14 §5` name them, that a reference entry of an
+/// item of kind `kind` describes: one for a function or a predicate (`name` in the prelude,
+/// `module.name` elsewhere), and `Receiver.name` for each receiver of a built-in method.
+fn entry_operations(
+    entry: &serde_json::Value,
+    module: &str,
+    name: &str,
+    kind: &str,
+) -> Vec<String> {
+    match kind {
+        "function" | "predicate" if module == "prelude" => vec![name.to_owned()],
+        "function" | "predicate" => vec![format!("{module}.{name}")],
+        "method" => {
+            let mut receivers: Vec<&str> = Vec::new();
+            if let Some(by) = entry.get("by_receiver").and_then(|by| by.as_object()) {
+                receivers.extend(by.keys().map(String::as_str));
+            }
+            receivers.extend(
+                entry["receivers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r["type"].as_str()),
+            );
+            receivers.extend(entry["receiver"]["type"].as_str());
+            receivers
+                .into_iter()
+                .map(|receiver| format!("{}.{name}", receiver_base(receiver)))
+                .collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Every operation of the standard library, named as a row of the cost table of `spec/14 §5`
 /// names it, from the standard modules and the checker's built-in methods themselves: each
 /// function and predicate of the listing (`name` in the prelude, `module.name` elsewhere), each
@@ -3614,6 +3687,39 @@ fn std_operations() -> std::collections::BTreeSet<String> {
         found.insert(format!("{receiver}.{}", builtin.name));
     }
     found
+}
+
+/// A reference entry names the rows of `spec/14 §5` of its operations (#1350): its function or
+/// predicate, by module, and each receiver of a built-in method without its type arguments, so
+/// that a cost from a fixed-form row is on the receiver the row names. A value has none.
+#[test]
+fn a_reference_entry_names_the_cost_rows_of_its_operations() {
+    let none = serde_json::json!({});
+    assert_eq!(
+        entry_operations(&none, "prelude", "trim", "function"),
+        ["trim"]
+    );
+    assert_eq!(
+        entry_operations(&none, "std.testing", "elapse", "function"),
+        ["std.testing.elapse"]
+    );
+    assert!(entry_operations(&none, "prelude", "Nat", "kind").is_empty());
+    let by = serde_json::json!({"by_receiver": {"Map[K, V]": {}, "Set[T]": {}}});
+    assert_eq!(
+        entry_operations(&by, "builtin", "has", "method"),
+        ["Map.has", "Set.has"]
+    );
+    let several = serde_json::json!({"receivers": [{"type": "Text"}, {"type": "List[T]"}]});
+    assert_eq!(
+        entry_operations(&several, "builtin", "len", "method"),
+        ["Text.len", "List.len"]
+    );
+    let one =
+        serde_json::json!({"receiver": {"type": "F, one of I8, I16, I32, I64, U8, U16, U32, U64"}});
+    assert_eq!(
+        entry_operations(&one, "builtin", "bit_and", "method"),
+        ["F.bit_and"]
+    );
 }
 
 /// ADR 0132 (#1352): every public operation of the standard library has exactly one row in the
