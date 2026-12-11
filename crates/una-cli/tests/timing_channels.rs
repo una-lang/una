@@ -1405,16 +1405,6 @@ fn serve_prefix_oracle(label: &str, early: bool, engine: Engine) {
         serve_package(&names[0], port, &prefix_program(0, work, setup), engine),
         serve_package(&names[1], port, &prefix_program(1, work, setup), engine),
     ];
-    // The machine control (#3089), one package per key, each run once per run of the loop
-    // below, in alternating order.
-    let machine_names = [
-        format!("{label}{engine_name}machinekey0"),
-        format!("{label}{engine_name}machinekey1"),
-    ];
-    let machines = [
-        machine_package(&machine_names[0], &machine_program(0, work, setup), engine),
-        machine_package(&machine_names[1], &machine_program(1, work, setup), engine),
-    ];
     // Sample 0 is key 0, samples 1 and 2 are key 1 (sample 2 the control). Run `r` measures
     // them in the order `ORDERS[r % 6]`, the counterbalanced orders of the placement oracle:
     // in the fixed order 0, 1, 2, sample 1 always followed the other package and sample 2 the
@@ -1430,7 +1420,6 @@ fn serve_prefix_oracle(label: &str, early: bool, engine: Engine) {
     ];
     let mut samples: [Vec<f64>; 3] = [Vec::new(), Vec::new(), Vec::new()];
     let mut readies: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
-    let mut machine: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
     let mut bodies = std::collections::BTreeSet::new();
     for run in 0..20 {
         for sample in ORDERS[run % ORDERS.len()] {
@@ -1444,9 +1433,22 @@ fn serve_prefix_oracle(label: &str, early: bool, engine: Engine) {
             samples[sample].push(took);
             bodies.insert(body);
         }
-        // After the run's three serve samples, so that no serve sample's condition changes
-        // with its place in the order: each run's first serve sample follows the machine
-        // control, and the orders give each sample that place 6 or 7 times.
+    }
+    // The machine control (#3089), a phase of its own after every serve sample: its packages
+    // are built and run only once the serve samples are taken, so the sequence of processes
+    // the verdict's samples come from is the one without it, and no serve sample follows a
+    // control. Within the phase, run `r` takes key `r % 2` first, so the keys come as 0 1 1 0
+    // 0 1 1 0 ...: each key follows key 0 and key 1 equally often, 9 or 10 times each.
+    let machine_names = [
+        format!("{label}{engine_name}machinekey0"),
+        format!("{label}{engine_name}machinekey1"),
+    ];
+    let machines = [
+        machine_package(&machine_names[0], &machine_program(0, work, setup), engine),
+        machine_package(&machine_names[1], &machine_program(1, work, setup), engine),
+    ];
+    let mut machine: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+    for run in 0..20 {
         for step in 0..2 {
             let key = (run + step) % 2;
             let work = machine_run(&machines[key], &machine_names[key], engine);
