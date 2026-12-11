@@ -115,6 +115,7 @@ impl Workspace for Stub {
             } else {
                 Vec::new()
             },
+            refused: None,
         }
     }
 
