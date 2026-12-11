@@ -456,6 +456,14 @@ fn a_live_server_answers_over_loopback_and_drains_at_the_host_stop() {
     // machine the answer, and the stop, can come before the driver's next iteration start, and
     // then the third `next` never happens (`spec/26 §6` rule 4: a `for ever` ends at the first
     // iteration start after a host stop request). #2741, as #2678 for the hard stop.
+    //
+    // Across tasks, native code writes its events in the order of real time (`spec/27 §8` rule
+    // 1), and an operation's event is written when the operation ends: the started task's
+    // `reply` is written after its bytes left. The test reads them and sends the stop, so on a
+    // loaded machine the driver can write the stop and the `close` before the started task
+    // writes its `reply` (#2875). That is no reply after the close: the peer had the reply
+    // before the stop. The engines' traces are compared as `spec/27 §8` rule 4 compares a run
+    // whose schedule decides the order across tasks: each task's events in its own order.
     let interpreter = unsequenced(&seen[0]);
     let native = unsequenced(&seen[1]);
     let shorter = without_root_next_before_stop(&interpreter);
@@ -465,7 +473,7 @@ fn a_live_server_answers_over_loopback_and_drains_at_the_host_stop() {
         seen[0]
     );
     assert!(
-        native == interpreter || native == shorter,
+        allowed_under_the_real_clock(&interpreter, &native, without_root_next_before_stop),
         "the engines' traces differ: {} against {}",
         seen[0],
         seen[1]
@@ -504,18 +512,82 @@ fn the_drain_comparison_accepts_both_timings_of_the_last_next() {
     let shorter = without_root_next_before_stop(&interpreter);
     assert_eq!(native, shorter);
     assert_eq!(shorter.len() + 1, interpreter.len());
+    let allowed = |native: &[Value]| {
+        allowed_under_the_real_clock(&interpreter, native, without_root_next_before_stop)
+    };
+    assert!(allowed(&interpreter));
+    assert!(allowed(&native));
     // A trace that lost anything else, an earlier `next`, a `reply` or the `close`, is not
     // accepted, and a trace with no `next` right before its `stop` loses nothing.
     for gone in [3, 4, 6] {
         let mut wrong = native.clone();
         wrong.remove(gone);
         assert!(wrong != interpreter && wrong != shorter);
+        assert!(!allowed(&wrong), "{gone}");
     }
     assert_eq!(without_root_next_before_stop(&native), native);
+    // #2875: the linux-x86-64 order in which the second request's `reply`, written when the
+    // reply ends, comes after the driver's `stop` and `close`, with or without the interrupted
+    // `next`: each task's events are in their own order, so the trace is accepted.
+    let late = vec![
+        print("serving"),
+        next(),
+        reply("s1.1"),
+        next(),
+        stop(),
+        close(),
+        reply("s1.2"),
+        print("stopped"),
+    ];
+    assert!(allowed(&late));
+    let mut late_interrupted = late.clone();
+    late_interrupted.insert(4, next());
+    assert!(allowed(&late_interrupted));
+    // Its must-fail twins: the late `reply` lost, the `reply` of another task, the driver's own
+    // events out of their order, and an extra driver `next` after the stop.
+    let mut lost = late.clone();
+    lost.remove(6);
+    assert!(!allowed(&lost));
+    let mut other = late.clone();
+    other[6] = reply("s1.3");
+    assert!(!allowed(&other));
+    let mut swapped = late.clone();
+    swapped.swap(4, 5);
+    assert!(!allowed(&swapped));
+    let mut extra = late.clone();
+    extra.insert(5, next());
+    assert!(!allowed(&extra));
     // A started task's `next` right before the `stop` is not the driver's, and stays.
     let mut tasked = interpreter.clone();
     tasked[5]["task"] = serde_json::json!("s1.3");
     assert_eq!(without_root_next_before_stop(&tasked), tasked);
+}
+
+/// Whether `native`, the events of a native run under the real clock, is a trace that the
+/// interpreter's events `interpreter` allow: each task's events, the root's under `""`, are
+/// that task's events of `interpreter` in the same order, or those of `interrupted` applied to
+/// `interpreter`, which drops the driver's `next` that the stop may interrupt in one engine and
+/// not the other. Across tasks native code writes in the order of real time, so the order across
+/// tasks is not compared (`spec/27 §8` rules 1 and 4, #2875). O(events · log tasks).
+fn allowed_under_the_real_clock(
+    interpreter: &[Value],
+    native: &[Value],
+    interrupted: fn(&[Value]) -> Vec<Value>,
+) -> bool {
+    let native = per_task(native);
+    native == per_task(interpreter) || native == per_task(&interrupted(interpreter))
+}
+
+/// `events` by the path of the task that wrote them, the root's and the run's own events, as
+/// the `stop`, under `""`, each task's in its own order.
+fn per_task(events: &[Value]) -> std::collections::BTreeMap<String, Vec<Value>> {
+    let mut tasks: std::collections::BTreeMap<String, Vec<Value>> =
+        std::collections::BTreeMap::new();
+    for event in events {
+        let task = event["task"].as_str().unwrap_or_default().to_owned();
+        tasks.entry(task).or_default().push(event.clone());
+    }
+    tasks
 }
 
 /// `events` without the root task's `next` right before the `stop` event, if it has one: the
@@ -668,8 +740,10 @@ fn the_hard_stop_answers_every_held_right_with_503_and_no_event() {
         "the interpreter's trace has a second `next` at the hard stop: {}",
         seen[0]
     );
+    // Across tasks native code writes in the order of real time, so the started task's `print`
+    // may be written after the driver's `stop` (`spec/27 §8` rules 1 and 4, #2875).
     assert!(
-        native == interpreter || native == shorter,
+        allowed_under_the_real_clock(&interpreter, &native, without_second_root_next),
         "the engines' traces differ at the hard stop: {} against {}",
         seen[0],
         seen[1]
@@ -690,12 +764,31 @@ fn the_hard_stop_comparison_accepts_both_timings_of_the_second_next() {
     assert_eq!(unsequenced(&native), shorter);
     assert_eq!(shorter.len() + 1, full.len());
     // A trace that lost anything else, the task's `print` or the `close`, is not accepted.
+    let allowed =
+        |native: &[Value]| allowed_under_the_real_clock(&full, native, without_second_root_next);
+    assert!(allowed(&full));
+    assert!(allowed(&shorter));
     let no_print = Value::Array(vec![next(1), next(2), stop(3), close(4)]);
     let no_close = Value::Array(vec![next(1), print(2), stop(3)]);
     for wrong in [no_print, no_close] {
         let wrong = unsequenced(&wrong);
         assert!(wrong != full && wrong != shorter);
+        assert!(!allowed(&wrong));
     }
+    // The task's `print` written after the driver's `stop` and `close` is accepted (#2875);
+    // the driver's `close` before its `stop` is not.
+    assert!(allowed(&unsequenced(&Value::Array(vec![
+        next(1),
+        stop(2),
+        close(3),
+        print(4)
+    ]))));
+    assert!(!allowed(&unsequenced(&Value::Array(vec![
+        next(1),
+        print(2),
+        close(3),
+        stop(4)
+    ]))));
 }
 
 /// The events of `trace` without their `seq`, which counts the events and so shifts when one is
