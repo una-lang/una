@@ -3854,7 +3854,7 @@ fn module_operations() -> std::collections::BTreeSet<String> {
         let tree: File = una_syntax::parse(&lexed, id, &interner).file;
         let reached = |symbol| {
             let name = interner.resolve(symbol);
-            exported.iter().any(|export| *export == name)
+            exported.contains(&name)
         };
         for decl in &tree.decls {
             match &decl.kind {
