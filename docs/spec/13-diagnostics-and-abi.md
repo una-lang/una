@@ -430,7 +430,7 @@ Package layout: `una.toml` and `verification.lock` at the root, sources under `s
 [package]
 name = "events-example"
 version = "0.1.0"
-edition = "0.1"
+edition = "0.3"
 
 [labels]
 categories = ["PII", "Location"]

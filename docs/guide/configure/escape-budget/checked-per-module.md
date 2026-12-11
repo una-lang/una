@@ -1,6 +1,6 @@
 ---
 construct: "[escape_budget] checked_per_module"
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3"]
 spec: ["spec/13 §7", "spec/06 §6", "spec/13 §3", "spec/13 §6"]
 codes: [U7002, U7003]
 ---
@@ -19,7 +19,7 @@ Learn more: [When no proof can decide: checked and opaque predicates](/learn/fai
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [escape_budget]
 checked_per_module = 1
@@ -59,7 +59,7 @@ A use beyond the budget is rejected, here with the default of 0:
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 ```
 
 `src/shop.una`
@@ -88,7 +88,7 @@ pub shelf(n: Int) -> Shelf
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [escape_budget]
 checked_per_module = -1
@@ -116,7 +116,7 @@ Further rules:
 
 ## Edition
 
-The escape budget is the same in editions `0.1` and `0.2`. From edition `0.4` it is written in the `escapes` section of `ita.una`, as `checked per module <n>` (see [`ita.una`](../ita/manifest.md)).
+The escape budget is the same in editions `0.1` to `0.3`. From edition `0.4` it is written in the `escapes` section of `ita.una`, as `checked per module <n>` (see [`ita.una`](../ita/manifest.md)).
 
 ## Normative source
 

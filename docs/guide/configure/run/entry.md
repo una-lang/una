@@ -1,6 +1,6 @@
 ---
 construct: "[run] entry"
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3"]
 spec: ["spec/13 §7", "spec/13 §5", "spec/04 §8", "spec/05 §7"]
 codes: [U3012, U7002]
 ---
@@ -19,7 +19,7 @@ Learn more: [The host's capabilities and grants](/learn/capabilities/the-hosts-c
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [run]
 entry = "shop"
@@ -56,7 +56,7 @@ An entry that names no module of the package is rejected:
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [run]
 entry = "missing"
@@ -82,7 +82,7 @@ pub price(cents: Int) -> Int = cents
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [run]
 entry = "shop"
@@ -117,7 +117,7 @@ Further rules:
 
 ## Edition
 
-`entry` is the same in editions `0.1` and `0.2`. From edition `0.4` it is written in the `run` section of `ita.una`, as `entry <module>` (see [`ita.una`](../ita/manifest.md)).
+`entry` is the same in editions `0.1` to `0.3`. From edition `0.4` it is written in the `run` section of `ita.una`, as `entry <module>` (see [`ita.una`](../ita/manifest.md)).
 
 ## Normative source
 

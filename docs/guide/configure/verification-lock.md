@@ -1,6 +1,6 @@
 ---
 construct: "verification.lock"
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3"]
 spec: ["spec/13 §7", "spec/12 §9", "spec/12 §5", "spec/12 §10", "spec/13 §5"]
 codes: [U5003, U7004]
 ---
@@ -19,7 +19,7 @@ Learn more: [The manifest and the lock](/learn/packages/the-manifest-and-the-loc
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 ```
 
 `verification.lock`
@@ -66,7 +66,7 @@ A lock that names a Z3 version other than the one built into `una`, or a `una` w
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 ```
 
 `verification.lock`
@@ -101,7 +101,7 @@ pub cap(raw: Int) -> Seats = if raw < 0 then 0 else if raw > 5000 then 5000 else
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 ```
 
 `verification.lock`
@@ -137,7 +137,7 @@ Further rules:
 
 ## Edition
 
-The lock is the same in editions `0.1` and `0.2`. From edition `0.4` a package has no `verification.lock`: `ita.lock` pins the solver in its solver section (see [`ita.lock`](ita/lock.md)), and `una migrate` moves the pin there.
+The lock is the same in editions `0.1` to `0.3`. From edition `0.4` a package has no `verification.lock`: `ita.lock` pins the solver in its solver section (see [`ita.lock`](ita/lock.md)), and `una migrate` moves the pin there.
 
 ## Normative source
 

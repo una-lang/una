@@ -1,6 +1,6 @@
 ---
 construct: "predicate: reflect and opaque"
-editions: ["0.1", "0.2", "0.3"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/03 §3", "spec/03 §4", "spec/02 §3", "spec/06 §6", "spec/05 §2", "spec/13 §7"]
 codes: [U2014, U2015, U2016, U7003]
 ---
@@ -15,6 +15,7 @@ A predicate is a named, pure (it acts on nothing outside the program), total (it
 - **`opaque`:** its body is any pure expression that cannot fail, and the solver sees only a name. A value obtains its fact at run time, through [`checked`](../errors/checked.md), or from a capability operation's `ensures`.
 
 ```una
+-- edition 0.5
 module shop
 
 pub predicate reflect adult(age: Int) -> Bool = age >= 18
@@ -23,6 +24,8 @@ pub kind Adult = Int where adult(it)
 
 pub grow(a: Adult) -> Adult = a + 1
 ```
+
+The samples on this page are of edition `0.5`, each marked by its `ita.una` or by a `-- edition 0.5` line.
 
 Learn more: [Refined kinds and predicates](/learn/contracts/refined-kinds-and-predicates/).
 
@@ -48,16 +51,15 @@ The solver proves `grow`'s result from `adult`'s definition: `a >= 18` implies `
 
 An opaque predicate holds a test the solver cannot reason about, such as `is_digits`. A value gets its fact through [`checked`](../errors/checked.md), which counts against the escape budget, the number of run-time tests each module may use in place of a proof:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[escape_budget]
-checked_per_module = 1
+escapes
+  checked per module 1
 ```
 
 `src/shop.una`
@@ -79,18 +81,17 @@ pub parse_phone(raw: Text) -> Phone
 
 ## A nonlinear relation checked at run time
 
-The refinement language does not let the solver derive a general nonlinear equation such as `area = side * side`. An opaque predicate can express that runtime test; `checked` establishes the refined kind only when the test succeeds. With `checked_per_module = 1`, the package spends one escape for this check.
+The refinement language does not let the solver derive a general nonlinear equation such as `area = side * side`. An opaque predicate can express that runtime test; `checked` establishes the refined kind only when the test succeeds. With `checked per module 1` in `ita.una`, the package spends one escape for this check.
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "demo"
-version = "0.1.0"
-edition = "0.3"
+```una
+ita demo
+  version 0.1.0
+  edition 0.5
 
-[escape_budget]
-checked_per_module = 1
+escapes
+  checked per module 1
 ```
 
 `src/demo.una`
@@ -129,6 +130,7 @@ The solver knows only the predicate's name; it does not prove or learn the squar
 A `reflect` predicate can also be called in code, as an ordinary function:
 
 ```una
+-- edition 0.5
 module shop
 
 pub predicate reflect adult(age: Int) -> Bool = age >= 18
@@ -140,6 +142,7 @@ pub can_vote(age: Int) -> Bool = adult(age)
 
 ```una
 -- fails with U2015
+-- edition 0.5
 module shop
 
 pub predicate reflect digits(t: Text) -> Bool = is_digits(t)
@@ -149,6 +152,7 @@ pub predicate reflect digits(t: Text) -> Bool = is_digits(t)
 
 ```una
 -- fails with U2015
+-- edition 0.5
 module shop
 
 pub predicate reflect even(n: Int) -> Bool = even(n - 2)
@@ -158,6 +162,7 @@ pub predicate reflect even(n: Int) -> Bool = even(n - 2)
 
 ```una
 -- fails with U2015
+-- edition 0.5
 module shop
 
 pub kind StockError = | Unknown
@@ -169,6 +174,7 @@ pub predicate opaque restockable(n: Int) -> Bool = if n > 1 then fail Unknown el
 
 ```una
 -- fails with U2016
+-- edition 0.5
 module shop
 
 pub predicate opaque valid_phone(raw: Text) -> Bool = raw.len == 11 and is_digits(raw)

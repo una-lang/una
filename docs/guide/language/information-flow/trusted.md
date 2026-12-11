@@ -1,6 +1,6 @@
 ---
 construct: trusted modules
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/07 §6", "spec/07 §5", "spec/07 §1", "spec/02 §1", "spec/13 §6", "spec/13 §7"]
 codes: [U4004, U7005]
 ---
@@ -9,23 +9,24 @@ codes: [U4004, U7005]
 
 ## What it does
 
-A trusted module may hold declassification [policies](policy.md): declared releases of data to a lower [label](labels.md), the only code that lowers a label (marks data as less sensitive). A module is trusted only when two places agree: its header says `trusted module`, and the package lists it under [`[trusted] modules`](../../configure/trusted/modules.md) in `una.toml`. The rest of its code is checked as usual. `una report` lists trusted modules and their line counts under `tcb` (the trusted computing base: the parts the guarantees rely on, which people review), so reviewers know exactly what to read.
+A trusted module may hold declassification [policies](policy.md): declared releases of data to a lower [label](labels.md), the only code that lowers a label (marks data as less sensitive). A module is trusted only when two places agree: its header says `trusted module`, and the package's manifest lists it: in the `trusted` section of `ita.una` from edition `0.4` (see [`ita.una`](../../configure/ita/manifest.md)), and under [`[trusted] modules`](../../configure/trusted/modules.md) in `una.toml` before it. The rest of its code is checked as usual. `una report` lists trusted modules and their line counts under `tcb` (the trusted computing base: the parts the guarantees rely on, which people review), so reviewers know exactly what to read.
+
+The samples on this page are of edition `0.5`, each package marked by its `ita.una`.
 
 Learn more: [Releasing data: policies and trusted modules](/learn/information-flow/releasing-data-policies-and-trusted-modules/).
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["Private"]
+labels
+  Private
 
-[trusted]
-modules = ["shop.release"]
+trusted
+  shop.release
 ```
 
 `src/shop/release.una`
@@ -61,22 +62,21 @@ In the grammar below, each rule gives a name, `=`, what the name stands for and 
 module_header   = [ "trusted" ] "module" module_path NEWLINE ;
 ```
 
-In `una.toml`, `[trusted] modules` is an array of module paths, each one of the package whose header says `trusted module`.
+In `ita.una`, the `trusted` section lists module paths, one per line; in `una.toml`, `[trusted] modules` is an array of module paths. Each is a module of the package whose header says `trusted module`.
 
 ## Examples
 
 The header alone does not make a module trusted:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["Private"]
+labels
+  Private
 ```
 
 `src/shop/release.una`
@@ -97,16 +97,15 @@ hundreds(text: confidential[Private] Text) -> public Nat = text.len / 100
 
 Without both, a policy has no place to live:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["Private"]
+labels
+  Private
 ```
 
 `src/shop/release.una`
@@ -147,7 +146,7 @@ A review of the report still compares each policy's purpose and owner with the r
 ## Diagnostics
 
 - [U4004](../../../../crates/una-explain/explain/U4004.md): a policy in a module that is not trusted.
-- [U7005](../../../../crates/una-explain/explain/U7005.md): a module trusted in its header or in `una.toml`, but not in both.
+- [U7005](../../../../crates/una-explain/explain/U7005.md): a module trusted in its header or in the package's manifest, but not in both.
 
 ## Edition
 

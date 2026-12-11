@@ -1,6 +1,6 @@
 ---
 construct: checked
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/06 §6", "spec/02 §7", "spec/02 §8", "spec/03 §3", "spec/03 §4", "spec/13 §3", "spec/13 §6", "spec/13 §7", "spec/07 §3", "spec/10 §7", "spec/10 §13.2", "spec/10 §13.5", "spec/18 §4", "spec/06 §2"]
 codes: [U2013, U2014, U2016, U3009, U4002, U7003]
 ---
@@ -14,20 +14,21 @@ codes: [U2013, U2014, U2016, U3009, U4002, U7003]
 - when `p` holds, the result is `v`, with its type refined by `p` (its type now carries the condition `p`);
 - otherwise the function fails with `V`.
 
-This is how a value obtains an opaque fact, one the solver (the program that `una check` asks to prove each fact) cannot prove. `checked` replaces a proof made before the program runs with a test while it runs, so it is an escape hatch. Each module may use it only as many times as its package's escape budget (a count set in `una.toml`) allows, and every use is listed in the build report (what `una report` prints about a build).
+This is how a value obtains an opaque fact, one the solver (the program that `una check` asks to prove each fact) cannot prove. `checked` replaces a proof made before the program runs with a test while it runs, so it is an escape hatch. Each module may use it only as many times as its package's escape budget (a count set in the package's manifest) allows, and every use is listed in the build report (what `una report` prints about a build).
+
+The samples on this page are of edition `0.5`, each marked by its `ita.una` or by a `-- edition 0.5` line.
 
 Learn more: [When no proof can decide: checked and opaque predicates](/learn/failure/when-no-proof-can-decide-checked-and-opaque-predicates/).
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[escape_budget]
-checked_per_module = 1
+escapes
+  checked per module 1
 ```
 
 `src/shop.una`
@@ -59,22 +60,21 @@ checked_expr    = "checked" "(" line_expr "," line_expr ")" "else" "fail" varian
 - The second is the predicate, with `it` naming the value. It is written in the refinement language (the expressions that a type's condition may use, which the solver can reason about), or is a call of an opaque predicate (one whose body the solver never sees), so that it can run.
 - `else fail V` names the variant the function fails with when the test fails. `V` belongs to the function's error kind.
 
-The budget is the key `checked_per_module` of the `[escape_budget]` table of `una.toml`, an integer of at least 0 that defaults to 0.
+The budget is the line `checked per module <n>` of the `escapes` section of `ita.una`, from edition `0.4`, and the key `checked_per_module` of the `[escape_budget]` table of `una.toml` before it: an integer of at least 0 that defaults to 0.
 
 ## Examples
 
 A predicate in the refinement language refines a plain value. Here `Shelf`'s refinement holds for the result because the test established it:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[escape_budget]
-checked_per_module = 1
+escapes
+  checked per module 1
 ```
 
 `src/shop.una`
@@ -96,6 +96,7 @@ Without a budget, `checked` is rejected. The default is 0, and a file checked on
 
 ```una
 -- fails with U7003
+-- edition 0.5
 module shop
 
 pub kind Phone = Text where valid_phone(it)
@@ -114,16 +115,15 @@ pub parse_phone(raw: Text) -> Phone
 
 **The predicate must run.** A call of a function that is not a predicate is outside the refinement language:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[escape_budget]
-checked_per_module = 1
+escapes
+  checked per module 1
 ```
 
 `src/shop.una`
@@ -144,6 +144,7 @@ pub digits_only(sku: Text) -> Text
 
 ```una
 -- fails with U2016
+-- edition 0.5
 module shop
 
 pub predicate opaque valid_phone(t: Text) -> Bool = t.len == 11 and is_digits(t)
@@ -153,16 +154,15 @@ pub looks_valid(raw: Text) -> Bool = valid_phone(raw)
 
 **The variant belongs to the function's error kind**:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[escape_budget]
-checked_per_module = 1
+escapes
+  checked per module 1
 ```
 
 `src/shop.una`
@@ -183,16 +183,15 @@ pub stock_level(units: Int) -> Int
 
 **No test that depends on labeled data** (data marked with a label above `public`, such as `internal` or `secret`). A failure of `checked` reveals whether the predicate holds. So `checked` is U4002 on a labeled value, on a predicate that reads a labeled value (the labeled result of a predicate it calls included, and, from edition `0.5`, a labeled module constant), or under a raised [Branches and failures: implicit flows](/learn/information-flow/branches-and-failures-implicit-flows/) (the label of the conditions that decided whether this line runs):
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[escape_budget]
-checked_per_module = 1
+escapes
+  checked per module 1
 ```
 
 `src/shop.una`
@@ -211,16 +210,15 @@ pub balance(cents: secret Int) -> secret Int
 
 The same holds when the operand is public but the predicate reads labeled data, here an `internal` bound:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[escape_budget]
-checked_per_module = 1
+escapes
+  checked per module 1
 ```
 
 `src/shop.una`
@@ -244,7 +242,7 @@ Further rules:
 - **Repairs prefer proofs.** When a proof is refuted (the solver finds a case where the fact is false), the repairs list a stronger type, a `requires` clause or a guard before `checked`, which they mark as an escape with a cost.
 - **The predicate's arguments are proven.** The predicate runs, so a value it passes to a predicate whose parameter has a refinement must have that refinement, as at any call: with `share(n: Pos)`, `checked(x, share(it))` on an `x: Int` is refuted (U5001), and `checked(x, it > 0 and share(it))` is proven, since `and` runs its right side only when its left side holds. This holds in every edition with `checked`; releases up to v0.5.5 made no such obligation (#2863).
 - **Reported.** Every use of `checked` is listed in the build report, so reviewers see each run-time test that replaces a proof.
-- **Narrowing integers.** In edition `0.2`, a narrowing conversion of an integer (to a type with fewer values) carries an `overflow` obligation (a fact `una check` must prove), or narrows through `checked` on the same budget.
+- **Narrowing integers.** From edition `0.2`, a narrowing conversion of an integer (to a type with fewer values) carries an `overflow` obligation (a fact `una check` must prove), or narrows through `checked` on the same budget.
 
 ## Diagnostics
 
@@ -257,7 +255,7 @@ Further rules:
 
 ## Edition
 
-`checked` and the escape budget are the same in editions `0.1` and `0.2`. Edition `0.2` keeps them and adds fixed-width integers, whose narrowing conversions may go through `checked`.
+`checked` and the escape budget are the same in editions `0.1` and `0.2`. Edition `0.2` keeps them and adds fixed-width integers, whose narrowing conversions may go through `checked`. Editions `0.3`, `0.4` and `0.5` keep them; from edition `0.4` the budget is written in the `escapes` section of `ita.una` (see [`ita.una`](../../configure/ita/manifest.md)), and from edition `0.5` a predicate that reads a labeled module constant makes `checked` U4002 too.
 
 ## Normative source
 

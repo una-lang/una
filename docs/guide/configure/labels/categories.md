@@ -1,6 +1,6 @@
 ---
 construct: "[labels] categories"
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3"]
 spec: ["spec/13 §7", "spec/07 §2"]
 codes: [U1002, U1005, U4007, U7002]
 ---
@@ -19,7 +19,7 @@ Learn more: [Categories](/learn/information-flow/categories/) and [Labels and ho
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [labels]
 categories = ["PII", "Location"]
@@ -54,7 +54,7 @@ A label may name only declared categories:
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 ```
 
 `src/shop.una`
@@ -76,7 +76,7 @@ pub tagged(birth_year: secret[PII] Int) -> secret[PII] Int = birth_year
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [labels]
 categories = ["pii"]
@@ -99,7 +99,7 @@ pub price(cents: Int) -> Int = cents
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [labels]
 categories = ["PII", "PII"]
@@ -122,7 +122,7 @@ pub price(cents: Int) -> Int = cents
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [labels]
 categories = [1]
@@ -150,7 +150,7 @@ Further rules:
 
 ## Edition
 
-Categories are the same in editions `0.1` and `0.2`. From edition `0.4` they are written in the `labels` section of `ita.una`, one category per line (see [`ita.una`](../ita/manifest.md)).
+Categories are the same in editions `0.1` to `0.3`. From edition `0.4` they are written in the `labels` section of `ita.una`, one category per line (see [`ita.una`](../ita/manifest.md)).
 
 ## Normative source
 

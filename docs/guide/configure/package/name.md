@@ -1,6 +1,6 @@
 ---
 construct: "[package] name"
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3"]
 spec: ["spec/13 §7"]
 codes: [U7002]
 ---
@@ -19,7 +19,7 @@ Learn more: [The manifest and the lock](/learn/packages/the-manifest-and-the-loc
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 ```
 
 `src/shop.una`
@@ -49,7 +49,7 @@ An empty name is rejected, and so is one of spaces only:
 [package]
 name = ""
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 ```
 
 `src/shop.una`
@@ -76,7 +76,7 @@ Further rules:
 
 ## Edition
 
-`name` is the same in editions `0.1` and `0.2`. From edition `0.4` it is the head line of `ita.una`, `ita <name>` or `ita <owner>/<name>` (see [`ita.una`](../ita/manifest.md)).
+`name` is the same in editions `0.1` to `0.3`. From edition `0.4` it is the head line of `ita.una`, `ita <name>` or `ita <owner>/<name>` (see [`ita.una`](../ita/manifest.md)).
 
 ## Normative source
 
