@@ -1,0 +1,23 @@
+-- test: `filter` reserves each growth of its result against the memory budget before it allocates it: the 56,000 bytes of a text, as a list held at the call, fit a budget of 3 MiB, but the 55,999 commas it keeps do not fit beside them, so the run stops with U6003 at the call, when its buffer would grow past the budget, never an abort of the process. The filtered list is held across a call. The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list unchecked, 8 bytes an element, where the interpreter holds a value of 32 or more (#2983)
+-- spec: spec/11 §7
+-- expect: error U6003 at src/main.una:22:18
+module main
+
+--- A text of `b` bytes: `head`, then `fill`, one byte, until it is `b` bytes long.
+long_text(head: Text, fill: Text, b: Int) -> Text
+=
+  var t = head
+  for i in head.len..<b
+    t = "{t}{fill}"
+  t
+
+--- The length of `items`, at a call, where both engines check the memory budget.
+count_of(items: List[U8]) -> Int = items.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const t = long_text("a", fill: ",", b: 56000)
+  const codes = t.bytes()
+  const commas = codes.filter(keep: fn(b) -> b.to_int() == 44)
+  @console.print("filter {count_of(commas)}")

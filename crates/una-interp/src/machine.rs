@@ -274,6 +274,8 @@ mod bitsets;
 
 mod texts;
 
+mod lists;
+
 /// The fault of a `slice` outside the text (#693).
 const SLICE_OUTSIDE: &str = "`slice` outside the text, which its precondition excludes";
 
@@ -4467,11 +4469,8 @@ impl<'p, 'w> Machine<'p, 'w> {
             "quote_json" => return self.quote_json(&text(0)?, span),
             "is_json_number" => Value::Bool(una_core::json::is_json_number(&text(0)?)),
             // Ascending and stable (`spec/20 §6` rule 2).
-            "sort" => {
-                let mut items = list(0)?.as_ref().clone();
-                items.sort_by(compare);
-                Value::List(Rc::new(items))
-            }
+            // Reserved against the memory budget before the copy (`lists.rs`, #3084).
+            "sort" => return self.sort(&list(0)?, span),
             "is_digits" => Value::Bool(text(0)?.chars().all(|c| c.is_ascii_digit())),
             "starts_with" => Value::Bool(text(0)?.starts_with(text(1)?.as_str())),
             "trim" => return self.copied(text(0)?.trim(), span),
@@ -4629,27 +4628,10 @@ impl<'p, 'w> Machine<'p, 'w> {
                 }
                 Value::Bool(found)
             }
-            "map" => {
-                let (items, each) = (list(0)?, arg(1)?);
-                let mut out = Vec::with_capacity(items.len());
-                for item in items.iter() {
-                    out.push(self.apply(&each, vec![item.clone()], span)?);
-                }
-                Value::List(Rc::new(out))
-            }
-            "filter" => {
-                let (items, keep) = (list(0)?, arg(1)?);
-                let mut out = Vec::new();
-                for item in items.iter() {
-                    if matches!(
-                        self.apply(&keep, vec![item.clone()], span)?,
-                        Value::Bool(true)
-                    ) {
-                        out.push(item.clone());
-                    }
-                }
-                Value::List(Rc::new(out))
-            }
+            // Each reserves its list against the memory budget before it allocates it
+            // (`lists.rs`, #3084).
+            "map" => return self.map(&list(0)?, &arg(1)?, span),
+            "filter" => return self.filter(&list(0)?, &arg(1)?, span),
             "first_where" => {
                 let (items, keep) = (list(0)?, arg(1)?);
                 let mut found = none();

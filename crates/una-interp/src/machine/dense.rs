@@ -137,7 +137,7 @@ fn element_bytes(f64s: bool) -> usize {
 /// The heap bytes that a clone of `value` allocates of its own: the limbs of a nonzero integer,
 /// at least the allocator's 16-byte block. Every other value is a word or shares its heap
 /// through a reference count, so its clone allocates nothing (ADR 0120, Security).
-fn clone_heap(value: &Value<'_>) -> usize {
+pub(super) fn clone_heap(value: &Value<'_>) -> usize {
     match value {
         Value::Int(n) => {
             let limbs = usize::try_from(n.bits().div_ceil(64)).unwrap_or(usize::MAX);
@@ -307,7 +307,7 @@ impl<'p> Machine<'p, '_> {
     }
 
     /// The heap bytes that cloning `values` allocates of their own, saturating.
-    fn clones_heap<'v>(values: impl Iterator<Item = &'v Value<'p>>) -> usize
+    pub(super) fn clones_heap<'v>(values: impl Iterator<Item = &'v Value<'p>>) -> usize
     where
         'p: 'v,
     {
