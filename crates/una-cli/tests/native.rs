@@ -6896,6 +6896,179 @@ fn a_started_task_past_task_depth_ends_alone_in_both_engines() {
 }
 
 #[test]
+fn the_default_chain_bound_is_the_default_task_depth() {
+    // ADR 0117 amendment of 2026-12-11 (C): the checker turns a chain longer than the default
+    // `--task-depth` into an unbounded one, so the two must be the same number, within the
+    // default `--max-depth`.
+    assert_eq!(
+        una_check::types::DEFAULT_TASK_CHAIN,
+        una_interp::concurrency::DEFAULT_TASK_DEPTH
+    );
+    assert!(una_check::types::DEFAULT_TASK_CHAIN <= una_interp::DEFAULT_MAX_DEPTH);
+}
+
+#[test]
+fn a_task_depth_below_the_static_chain_of_a_started_task_is_refused_in_both_engines() {
+    // ADR 0117 amendment of 2026-12-11 (C), #1681: the started task's code reaches no cycle,
+    // and its longest chain of calls is `work`, `three`, `two`, `one`: `D` is 4 frames. A
+    // `--task-depth` below it, given or lowered with `--max-depth`, is a usage error, exit code
+    // 2, before `main` starts, in `una run` and in the executable; 4 runs.
+    let program = "module chains
+
+one(n: Int) -> Int = n + 1
+
+two(n: Int) -> Int = one(n) + 1
+
+three(n: Int) -> Int = two(n) + 1
+
+work(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  let d = three(n)
+  @console.print(\"worked\")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start work(1)
+  @console.print(\"done\")
+";
+    let dir = within_package("chains", "chains", program);
+    let refused = "error: --task-depth 3 is below 4, the deepest chain of calls a started task of this program can make";
+    for args in [&["--task-depth", "3"][..], &["--max-depth", "3"]] {
+        let mut run = vec!["run", "."];
+        run.extend_from_slice(args);
+        let interpreted = una(&dir, &run);
+        assert_eq!(
+            interpreted.status.code(),
+            Some(2),
+            "{args:?}: {interpreted:?}"
+        );
+        assert!(interpreted.stdout.is_empty(), "{args:?}: {interpreted:?}");
+        assert!(
+            String::from_utf8_lossy(&interpreted.stderr).contains(refused),
+            "{args:?}: {interpreted:?}"
+        );
+        let native = Command::new(dir.join("target/una/chains"))
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(native.status.code(), Some(2), "{args:?}: {native:?}");
+        assert!(native.stdout.is_empty(), "{args:?}: {native:?}");
+        assert!(
+            String::from_utf8_lossy(&native.stderr).contains(refused),
+            "{args:?}: {native:?}"
+        );
+    }
+    let interpreted = una(&dir, &["run", ".", "--virtual-time", "--task-depth", "4"]);
+    assert_eq!(interpreted.status.code(), Some(0), "{interpreted:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted.stdout),
+        "worked\ndone\n"
+    );
+    let native = Command::new(dir.join("target/una/chains"))
+        .args(["--virtual-time", "--task-depth", "4"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(native.status.code(), Some(0), "{native:?}");
+    assert_eq!(String::from_utf8_lossy(&native.stdout), "worked\ndone\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_started_task_too_deep_under_an_internal_program_counter_ends_with_no_event_and_no_line() {
+    // ADR 0117 amendment of 2026-12-11 (D): the recursion of `deep` stands under a branch on
+    // `internal` data, so its frames are entered under a raised program counter. The task
+    // ends alone past `--task-depth` with no `aborted` event and no line on stderr, in both
+    // engines, and the run goes on. Its `public` twin, the same program with `public` data,
+    // keeps both, as `a_started_task_past_task_depth_ends_alone_in_both_engines` shows.
+    let internal = "module hushed
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+worker(k: Int, key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"started {k}\")
+  let r = deep(key * 3000)
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let key: internal Int = 1
+  tasks
+    start worker(1, key: key)
+  @console.print(\"done\")
+";
+    let public = internal.replace("internal ", "");
+    for (name, program, hushed) in [
+        ("hushed", internal.to_owned(), true),
+        ("heard", public, false),
+    ] {
+        let dir = within_package(name, "hushed", &program);
+        let interpreted = una(&dir, &["--json", "run", ".", "--virtual-time"]);
+        assert_eq!(
+            interpreted.status.code(),
+            Some(0),
+            "{name}: {interpreted:?}"
+        );
+        let document: Value = serde_json::from_slice(&interpreted.stdout).unwrap();
+        assert_eq!(
+            document["output"],
+            serde_json::json!(["started 1", "done"]),
+            "{name}: {document}"
+        );
+        let aborted = |trace: &Value| {
+            trace
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|event| event["outcome"]["kind"] == "aborted")
+                .count()
+        };
+        let line = "the started task s1.1 ended alone";
+        let expected = usize::from(!hushed);
+        assert_eq!(aborted(&document["trace"]), expected, "{name}: {document}");
+        assert_eq!(
+            String::from_utf8_lossy(&interpreted.stderr).contains(line),
+            !hushed,
+            "{name}: {interpreted:?}"
+        );
+        let trace = dir.join("trace.json");
+        let native = Command::new(dir.join(format!("target/una/{name}")))
+            .args(["--virtual-time", "--trace"])
+            .arg(&trace)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(native.status.code(), Some(0), "{name}: {native:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&native.stdout),
+            "started 1\ndone\n",
+            "{name}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&native.stderr).contains(line),
+            !hushed,
+            "{name}: {native:?}"
+        );
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&trace).unwrap()).unwrap();
+        assert_eq!(aborted(&written), expected, "{name}: {written}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
 fn a_host_stop_ends_the_for_ever_of_a_tasks_block_and_its_tasks_drain_in_both_engines() {
     // `spec/27 §7`, ADR 0117 rule 7 and ADR 0116 rule 14: the host stop reaches the `for ever`
     // of the block, whose `on stop` runs; the statement then waits for the tasks it started,
