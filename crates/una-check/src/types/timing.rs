@@ -2580,7 +2580,9 @@ pub(crate) fn residue_of(env: &Env<'_>, findings: &Findings) -> Residue {
 /// **The terms.** `sfx(s) ⊔ Suf*(node(s))`, the code that can run after `s`, is
 /// over-approximated by `τ⁰` of the bodies of every ancestor of the function that holds `s`, that
 /// function included, the rule of `L_lim` ([`ancestor_labels`]), a preview over-approximation
-/// that MAY become more precise and MUST NOT become stricter. `τ_conc` is the precise one of
+/// that MAY become more precise and MUST NOT become stricter; a site in a handler's operation,
+/// which no function holds, takes `⊤` for it, not the handler's node that a request there takes
+/// (ADR 0116 amendment of 2026-12-04, item 3). `τ_conc` is the precise one of
 /// `spec/27 §11` (#1804) ([`beside_label`]): `conc` of the site's function joined with `ctx` at
 /// it, `⊤` for a site in a lambda or a handler's operation (ADR 0116 amendment of 2026-12-01,
 /// item 1), which a request there no longer keeps since #2541. The driver of a `serve` section is engine code outside
@@ -2745,7 +2747,9 @@ pub(crate) fn limit_labels(
 /// each site, of its precise `τ_conc` in a function's body (`⊤` elsewhere), and of `residue`.
 /// Used for `L_clk`, the label of a reading of `Clock` (ADR 0116 amendment of 2026-11-09, #898,
 /// C1), whose code that ran before it lies in the same ancestors. A reading in a handler's
-/// operation keeps `⊤` (C1 item 2, `spec/14 §3`); #2541 made only the requests precise.
+/// operation keeps `⊤` in both terms: the ancestors' term, since no function holds it and
+/// `handler_ops` is off, and `τ_conc` (C1 item 2); ADR 0116 amendment of 2026-12-04, item 3,
+/// `spec/14 §3`. #2541 made only the requests precise.
 pub(crate) fn site_labels(
     env: &Env<'_>,
     graph: &Graph,
@@ -2759,9 +2763,9 @@ pub(crate) fn site_labels(
 
 /// The precise `τ_conc` of a site in a function's body (ADR 0116 amendment of 2026-10-25, C,
 /// `spec/27 §11`, issue #1154), at most the ancestors' `τ⁰` there (see [`limit_labels`]); `None`
-/// when nothing runs beside it. Any other site keeps `⊤`, fail-closed: a reading of `Clock` and
-/// a hand-off site of `L_srv` in a handler's operation (ADR 0116 amendment of 2026-12-01, item
-/// 1). Requests take [`request_beside_label`].
+/// when nothing runs beside it. Any other site keeps `⊤`, fail-closed: a reading of `Clock` in a
+/// handler's operation (ADR 0116 amendment of 2026-11-09, C1 item 2) and a hand-off site of
+/// `L_srv` there (amendment of 2026-12-01, item 1). Requests take [`request_beside_label`].
 pub(crate) fn beside_label(
     env: &Env<'_>,
     concurrency: &Concurrency,
