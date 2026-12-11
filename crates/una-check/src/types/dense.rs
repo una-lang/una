@@ -515,6 +515,19 @@ pub(crate) fn dense_numeric(ty: &Ty) -> bool {
     }
 }
 
+/// Whether `ty`, a written element type with its labels, refinements and unit, is `F32`: an
+/// element type that no dense type takes until its step lands (`spec/29 §17`, "What has
+/// landed"), not even `Array[T]`, which takes every other element type. An `Array[F32]`
+/// accepted now would read its numeric methods as functions of the package (rule 3), and
+/// change meaning when `F32` elements land.
+pub(crate) fn dense_f32(ty: &Ty) -> bool {
+    match ty {
+        Ty::Labeled(_, inner) | Ty::Refined(_, inner) | Ty::Measured(_, inner) => dense_f32(inner),
+        Ty::F32 => true,
+        _ => false,
+    }
+}
+
 /// Whether `ty`, a written element type, is a float element type, `F64` or a refinement of
 /// it: the element types of `Lu[T]` (ADR 0120 rule 38). An error type is one, so one mistake
 /// gives one diagnostic.
@@ -1472,9 +1485,20 @@ impl Checker<'_, '_, '_> {
     }
 
     /// U2002 at `span` when `ty`, the result of a call, is a matrix or a tensor whose element
-    /// type is not numeric (ADR 0120 rule 26), as a constructor or `map` can make one.
+    /// type is not numeric (ADR 0120 rule 26), as a constructor or `map` can make one, or an
+    /// array of `F32` elements, which `spec/29 §17` refuses until they land.
     pub(crate) fn dense_result(&mut self, ty: &Ty, span: Span) {
         if self.module == self.env.prelude {
+            return;
+        }
+        if let Some((Dense::Array, element)) = self.dense_of(ty) {
+            if dense_f32(&self.resolve(&element)) {
+                self.report.error(
+                    Code::U2002,
+                    span,
+                    "`Array` does not take `F32` elements yet, and this call makes an `Array[F32]`: `F32` elements are refused until their step lands (`spec/29 §17`)".to_owned(),
+                );
+            }
             return;
         }
         let Some((dense @ (Dense::Matrix | Dense::Tensor), element)) = self.dense_of(ty) else {

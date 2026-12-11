@@ -18,7 +18,7 @@ use una_syntax::{FileId, Interner, Span, Symbol};
 
 use super::Report;
 use super::closest;
-use super::dense::{dense_float, dense_numeric};
+use super::dense::{dense_f32, dense_float, dense_numeric};
 use super::label::{Accepts, Label};
 use super::ty::{
     AliasId, CapId, Declared, Dense, FnRefinements, FnTy, FnUse, KindId, KindLabels, Names,
@@ -2971,33 +2971,35 @@ impl<'a> Env<'a> {
             }
             let element = bases.into_iter().next().unwrap_or(Ty::error());
             // The prelude declares the methods of `Matrix[T]`, `Tensor[T]` and `Lu[T]` over a
-            // type parameter, whose element types its callers' receivers decide.
+            // type parameter, whose element types its callers' receivers decide. `F32`
+            // elements are refused until they land (`spec/29 §17`, "What has landed"), in an
+            // `Array[T]` too, which takes every other element type.
             let taken = match dense {
-                Dense::Array => true,
+                Dense::Array => !dense_f32(&element),
                 Dense::Matrix | Dense::Tensor => dense_numeric(&element),
                 Dense::Lu => dense_float(&element),
             };
             if !taken && reports && module != self.prelude {
-                let wanted = if dense == Dense::Lu {
-                    "a float element type, `F64`"
-                } else {
-                    "a numeric element type, `F64` or one of `I8` to `U64`"
-                };
-                report.error(
-                    Code::U2002,
-                    span,
-                    format!(
-                        "`{}` takes {wanted}, and `{}` is not one",
-                        dense.as_str(),
-                        Show(
-                            &element,
-                            &LowerNames {
-                                env: self,
-                                type_params,
-                            }
-                        )
-                    ),
+                let shown = Show(
+                    &element,
+                    &LowerNames {
+                        env: self,
+                        type_params,
+                    },
                 );
+                let message = match dense {
+                    Dense::Array => format!(
+                        "`Array` does not take `F32` elements yet, and `{shown}` is one: `F32` elements are refused until their step lands (`spec/29 §17`)"
+                    ),
+                    Dense::Lu => {
+                        format!("`Lu` takes a float element type, `F64`, and `{shown}` is not one")
+                    }
+                    Dense::Matrix | Dense::Tensor => format!(
+                        "`{}` takes a numeric element type, `F64` or one of `I8` to `U64`, and `{shown}` is not one",
+                        dense.as_str()
+                    ),
+                };
+                report.error(Code::U2002, span, message);
                 return Declared::error();
             }
             return Declared::plain(Ty::Dense(dense, Shared::new(element)));

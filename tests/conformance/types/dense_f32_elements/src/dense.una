@@ -1,0 +1,23 @@
+-- test: F32 elements are refused until their step lands, in an Array too, which takes every other element type: an Array[F32] written as a type, or made by array, array_filled, map or a generic function of the package, is U2002, as Matrix[F32] is
+-- spec: spec/29 §17
+-- expect: error U2002 at src/dense.una:11:16
+-- expect: error U2002 at src/dense.una:13:36
+-- expect: error U2002 at src/dense.una:15:29
+-- expect: error U2002 at src/dense.una:17:36
+-- expect: error U2002 at src/dense.una:21:30
+-- expect: error U2002 at src/dense.una:23:13
+module dense
+
+pub written(a: Array[F32]) -> Int = 0
+
+pub listed(xs: List[F32]) -> Int = array(xs).len
+
+pub filled(x: F32) -> Int = array_filled(length: 2, value: x).len
+
+pub mapped(a: Array[F64]) -> Int = a.map(each: fn(x) -> x.to_f32()).len
+
+pub wrap[T](x: T) -> Array[T] = array_filled(length: 1, value: x)
+
+pub wrapped(x: F32) -> Int = wrap(x).len
+
+pub grid(m: Matrix[F32]) -> Int = 0
