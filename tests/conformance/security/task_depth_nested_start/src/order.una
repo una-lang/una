@@ -1,0 +1,38 @@
+-- test: a `start` inside a started task inherits the task's depth floor: whether it runs depends on whether the task ended alone in the recursion before it, which an `internal` key decides, so the started call of a function with `public` effects is U4002 at the call (ADR 0117 amendment of 2026-12-11, B.3; review 3, H1); the twin `security/task_depth_nested_start_bounded` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:30:11
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+bit(k: Int, key: internal Int) -> internal Int
+=
+  let edit x: internal Int = key
+  for i in 0..<k
+    x = x / 2
+  x mod 2
+
+shout(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+
+worker(k: Int, key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  let r = deep(bit(k, key: key) * 3000)
+  tasks
+    start shout(k)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let key: internal Int = 90
+  tasks
+    for k in 0..<8
+      start worker(k, key: key)

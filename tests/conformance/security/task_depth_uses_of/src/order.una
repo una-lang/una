@@ -1,0 +1,42 @@
+-- test: a lambda that a started task passes to a `uses of` parameter is code that task runs: the function it calls recurses on `internal` data, so its `public` print after the recursion is U4002 (ADR 0117 amendment of 2026-12-11, B.1; review 4, N3); the twin `security/task_depth_uses_of_bounded` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:29:3
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+bit(k: Int, key: internal Int) -> internal Int
+=
+  let edit x: internal Int = key
+  for i in 0..<k
+    x = x / 2
+  x mod 2
+
+apply(f: fn(Int) -> Unit, k: Int) -> Unit
+  uses of f
+=
+  f(k)
+
+work(k: Int, key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  let r = deep(bit(k, key: key) * 3000)
+  @console.print("{k}")
+
+worker(k: Int, key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  apply(fn(x) -> work(x, key: key), k)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let key: internal Int = 90
+  tasks
+    for k in 0..<8
+      start worker(k, key: key)

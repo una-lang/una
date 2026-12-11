@@ -1,4 +1,4 @@
--- test: a recursion whose depth a `secret` value decides ends at a branch on it, so its recursive call is a check point under a `secret` program counter: U4002 in a program that starts tasks, with no labeled loop (spec/27 §8 rule 5, #1684); this rule is also what closes the depth channel of started tasks above `internal`, a task that ends alone past `--task-depth` (#1677), so an amendment that withdraws it must keep a depth rule
+-- test: a recursion whose depth a `secret` value decides ends at a branch on it, so its recursive call is a check point under a `secret` program counter: U4002 in a program that starts tasks, with no labeled loop (spec/27 §8 rule 5, #1684); this rule is also what closes the depth channel of started tasks above `internal`, a task that ends alone past `--task-depth` (#1677), so an amendment that withdraws it must keep a depth rule; the print comes before the recursion, so that the case's `internal` twin (`task_switch_report.rs`) stays accepted; the depth floor after the recursion is `security/task_depth_secret` and `security/task_depth_internal`
 -- spec: spec/27 §8
 -- expect: error U4002 at src/order.una:11:9
 module order
@@ -20,8 +20,9 @@ bit(k: Int, key: secret Int) -> secret Int
 worker(k: Int, key: secret Int) -> Unit
   uses @console: Console[print]
 =
-  let r = deep(bit(k, key: key) * 3000)
   @console.print("{k}")
+  let r = deep(bit(k, key: key) * 3000)
+  unit
 
 pub main() -> Unit
   uses @console: Console[print]

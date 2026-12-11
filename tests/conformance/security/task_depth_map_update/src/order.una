@@ -1,0 +1,19 @@
+-- test: `update` of a `Map` (`prelude.map`) calls its `change` once, at the call's own nesting level (docs/security/tcb.md), so a started task that updates a map with `internal` data has no depth floor after it, and its `public` print stays legal (ADR 0117 amendment of 2026-12-11, B.1; review 3, M1)
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "0"
+module order
+
+worker(k: Int, key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  var m: Map[Text, internal Int] = empty_map()
+  edit m.update(key: "k", initial: 0, change: fn(v) -> v + key)
+  @console.print("{k}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start worker(0, key: key)

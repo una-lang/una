@@ -644,6 +644,10 @@ impl Checker<'_, '_, '_> {
                     .related
                     .push(self.report.related(within, format!("the `{words}`")));
                 self.report.push(diagnostic);
+            } else if effects && self.depth_effect(span, &Label::public(), &Label::public()) {
+                // ADR 0117 amendment of 2026-12-11 (B.4): the effects of `p` are not known
+                // here, so their bound is `public`, and the depth floor of a started task above
+                // it was reported.
             } else if !own.is_public() {
                 // A call of a function value labeled `own` is a call under `pc ⊔ own`
                 // (`spec/07 §3` rule 4, #216), and passing it on runs it there too.
@@ -1033,6 +1037,9 @@ impl<'a> Checker<'_, 'a, '_> {
             effects: false,
             fails: None,
         });
+        // A lambda's body runs where it is called: its depth floor is its own (B.3).
+        let depth_floor = self.depth_floor.take();
+        self.depth_lambdas.push(span);
         let body_ty = self.within(ctx, |checker| {
             let found = checker.expr(body, result.as_ref());
             if let Some(result) = &result {
@@ -1041,6 +1048,8 @@ impl<'a> Checker<'_, 'a, '_> {
             }
             found
         });
+        self.depth_lambdas.pop();
+        self.depth_floor = depth_floor;
         let lambda = self.of_lambdas.pop();
         self.inherited -= 1;
         self.lambda_depth -= 1;

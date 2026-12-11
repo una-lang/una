@@ -166,6 +166,9 @@ pub(crate) struct GraphEdge {
     /// `tasks` statement cancels, rather than in the block itself, whose own task it does not;
     /// only the wording of IF6's message reads it (#2856).
     pub(crate) in_start: bool,
+    /// The innermost lambda whose body holds the call, a node of its own in the resolved graph
+    /// of the depth floor (ADR 0117 amendment of 2026-12-11, B.1).
+    pub(crate) lambda: Option<una_syntax::Span>,
 }
 
 /// The task constructs of ADR 0116 P2.
@@ -608,6 +611,7 @@ impl Checker<'_, '_, '_> {
         let home = self.home();
         let floor = self.ctx.timing.clone();
         let in_start = self.in_start;
+        let lambda = self.depth_lambdas.last().copied();
         self.findings.graph_edges.push(GraphEdge {
             from: self.caller(),
             home,
@@ -616,6 +620,7 @@ impl Checker<'_, '_, '_> {
             construct,
             floor,
             in_start,
+            lambda,
         });
     }
 

@@ -666,6 +666,27 @@ impl<'a> Checker<'_, 'a, '_> {
             };
             flows.push((arg.value.span, found, param.clone()));
         }
+        // ADR 0117 amendment of 2026-12-11 (B.1, B.2): the code behind a function value may be
+        // code the checker does not see, whose depth the deep labels of its arguments decide; a
+        // `uses of` parameter is such code.
+        if self.labels() {
+            let inputs = flows
+                .iter()
+                .fold(value_label.clone(), |label, (_, found, _)| {
+                    label.join(&self.labeled(found).every_label(&self.env.kind_labels))
+                });
+            if !inputs.is_public() {
+                let slot = self
+                    .findings
+                    .depth_inputs
+                    .entry(span)
+                    .or_insert_with(Label::public);
+                *slot = slot.join(&inputs);
+            }
+            if of_index.is_some() {
+                self.findings.depth_unresolved.insert(span);
+            }
+        }
         for (arg_span, found, param) in flows {
             self.instantiated_by(arg_span, &param, &found);
             self.flow(arg_span, &found, &param, &format!("the argument of {what}"));

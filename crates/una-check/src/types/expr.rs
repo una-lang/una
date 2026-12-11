@@ -53,6 +53,9 @@ impl<'a> Checker<'_, 'a, '_> {
             argument: std::mem::replace(&mut self.ctx.argument, false),
         };
         let ty = self.infer_kind(expr, expected, site);
+        // ADR 0117 amendment of 2026-12-11 (B.3): after a call whose depth labeled data decide,
+        // the rest of the started task runs under its depth floor.
+        self.depth_after(expr.span);
         self.ctx.rl = rl;
         self.typed(expr.span, &ty);
         self.timing_value(&ty);
@@ -2238,6 +2241,9 @@ impl<'a> Checker<'_, 'a, '_> {
             pc_from: None,
             ..self.ctx.for_lambda()
         };
+        // A lambda's body runs where it is called: its depth floor is its own (B.3).
+        let depth_floor = self.depth_floor.take();
+        self.depth_lambdas.push(span);
         let body_ty = self.within(ctx, |checker| {
             let found = checker.expr(body, result.as_ref());
             if let Some(result) = &result {
@@ -2246,6 +2252,8 @@ impl<'a> Checker<'_, 'a, '_> {
             }
             found
         });
+        self.depth_lambdas.pop();
+        self.depth_floor = depth_floor;
         self.lambda_depth -= 1;
         self.conditional = conditional;
         self.parts = parts;

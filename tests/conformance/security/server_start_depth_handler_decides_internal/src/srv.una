@@ -1,6 +1,6 @@
--- test: the twin of `server_start_depth_handler_decides_secret` with an `internal` key: accepted (spec/31 §1, #1682)
+-- test: the twin of `server_start_depth_handler_decides_secret` with an `internal` key: IF6 accepts the `start` (spec/31 §1, #1682), but after the recursive `deep(n)` on `internal` data the rest of the task runs under the depth floor at `internal`, so the call of `use_depth`, whose operation accepts only `public` data, is U4002, as under a branch on `internal` data; the `reply`, which accepts `internal`, stays legal (ADR 0117 amendment of 2026-12-11, B.4)
 -- spec: spec/31 §1
--- expect: ok
+-- expect: error U4002 at src/srv.una:31:11
 module srv
 
 import std.host (Exchange, HttpServer, Reply)
