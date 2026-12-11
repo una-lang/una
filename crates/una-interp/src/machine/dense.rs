@@ -283,7 +283,7 @@ impl<'p> Machine<'p, '_> {
 
     /// [`Machine::reserve`] with `extra` bytes more: the heap that the elements' clones
     /// allocate of their own ([`clone_heap`]).
-    fn reserve_with(
+    pub(super) fn reserve_with(
         &self,
         elements: usize,
         bytes: usize,

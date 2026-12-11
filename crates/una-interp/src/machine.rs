@@ -272,6 +272,8 @@ mod driver;
 
 mod bitsets;
 
+mod texts;
+
 /// The fault of a `slice` outside the text (#693).
 const SLICE_OUTSIDE: &str = "`slice` outside the text, which its precondition excludes";
 
@@ -4474,25 +4476,13 @@ impl<'p, 'w> Machine<'p, 'w> {
             "starts_with" => Value::Bool(text(0)?.starts_with(text(1)?.as_str())),
             "trim" => Value::text(text(0)?.trim()),
             // The text functions of edition 0.2 (`spec/22 §2`).
-            "split" => {
-                let (t, on) = (text(0)?, text(1)?);
-                Value::List(Rc::new(t.split(on.as_str()).map(Value::text).collect()))
-            }
-            "join" => {
-                let parts = list(0)?;
-                let separator = text(1)?;
-                let mut out = String::new();
-                for (i, part) in parts.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(&separator);
-                    }
-                    match part {
-                        Value::Text(t) => out.push_str(t),
-                        _ => return Err(bad()),
-                    }
-                }
-                Value::text(&out)
-            }
+            // The builders of `texts.rs`: each reserves its result against the memory budget
+            // before it allocates, so over it the run aborts with U6003 here (#3025).
+            "split" => return self.split(&text(0)?, &text(1)?, span),
+            "join" => match self.join(&list(0)?, &text(1)?, span) {
+                Some(joined) => return joined,
+                None => return Err(bad()),
+            },
             "ends_with" => Value::Bool(text(0)?.ends_with(text(1)?.as_str())),
             "contains_text" => Value::Bool(search(&text(0)?, &text(1)?).is_some()),
             "find" => {
@@ -4514,7 +4504,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                         span,
                     ));
                 }
-                Value::text(&t.replace(pattern.as_str(), &by))
+                return self.replace(&t, &pattern, &by, span);
             }
             "slice" => {
                 let t = text(0)?;
@@ -4533,12 +4523,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             }
             "to_upper" => Value::text(&text(0)?.to_ascii_uppercase()),
             "to_lower" => Value::text(&text(0)?.to_ascii_lowercase()),
-            "chars" => Value::List(Rc::new(
-                text(0)?
-                    .chars()
-                    .map(|c| Value::text(c.encode_utf8(&mut [0; 4])))
-                    .collect(),
-            )),
+            "chars" => return self.chars(&text(0)?, span),
             "parse_int" => return parse_int(&text(0)?),
             // The functions of `F64` (`spec/29`, ADR 0114 rule 3.9).
             "nan" => Value::F64(f64::from_bits(una_core::float::CANONICAL_NAN)),
@@ -4607,9 +4592,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             },
             "trim_start" => Value::text(text(0)?.trim_start()),
             "trim_end" => Value::text(text(0)?.trim_end()),
-            "bytes" => Value::List(Rc::new(
-                text(0)?.bytes().map(|b| Value::int(i64::from(b))).collect(),
-            )),
+            "bytes" => return self.bytes(&text(0)?, span),
             "to_int" => {
                 let t = text(0)?;
                 let digits = t.strip_prefix('-').unwrap_or(&t);
