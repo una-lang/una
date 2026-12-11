@@ -194,6 +194,17 @@ The prelude: lists, options and maps (§1, `spec/17 §8`, `spec/20 §6`, `spec/2
 | `or_else` | O(1) | O(1) |
 | `empty_map` | O(1) | O(1) |
 
+**Sources of the rows above.** Each cost is stated by the accepted ADR it names, and §5 adopts it (ADR 0132 rule 10). The cells of the table are the text the standard library reference quotes, so a row carries no citation of its own.
+
+| Operations | Source |
+| --- | --- |
+| `append` | ADR 0072 (amortized O(1) through any number of call levels) and ADR 0107 (a list's index, `set` and append; a copy O(n) when the list is shared) |
+| `set` | ADR 0107 |
+| `empty_map` | ADR 0132 rule 10 (the map's own bounds are `spec/21 §5` rule 2, from ADR 0069) |
+| `contains`, `sum`, `sort`, `min`, `max` | ADR 0132 rule 10; their generic forms of edition `0.2` are ADR 0066's |
+| `map`, `filter`, `first_where`, `fold` | ADR 0132 rule 10; the calls of the function parameter are counted as ADR 0062 defines them |
+| `abs`, `is_empty`, `first`, `at`, `is_some`, `is_ok`, `or_else` | ADR 0132 rule 10 |
+
 The prelude: text (§1, `spec/22 §2`, whose times come from ADR 0070).
 
 | Operation | Cost | Space |
@@ -216,6 +227,8 @@ The prelude: text (§1, `spec/22 §2`, whose times come from ADR 0070).
 | `parse_int` | O(b) | O(b) |
 | `trim_start` | O(result + trimmed), trimmed the bytes of white space removed | O(result) |
 | `trim_end` | O(result + trimmed), trimmed the bytes of white space removed | O(result) |
+
+**Sources of the text rows.** `split`, `join`, `ends_with`, `contains_text`, `find`, `replace`, `slice`, `to_upper`, `to_lower`, `chars`, `bytes`, `parse_int`, `trim_start` and `trim_end`: ADR 0070. `is_digits`, `starts_with`, `trim` and `to_int`: ADR 0132 rule 10; the 4300-digit refusal of `to_int` is §1.
 
 The prelude: JSON and numbers (`spec/23 §6`, `spec/29`).
 

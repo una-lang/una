@@ -1,0 +1,1 @@
+- **`spec/14 §5` names the source of each prelude cost** (#852). The cost tables of the prelude's list, option, map and text functions gain two short tables that name, for each row, the accepted ADR that states the cost (ADR 0070, 0072, 0107, 0132). No cost changes, and no behavior changes.
