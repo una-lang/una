@@ -21,5 +21,14 @@ pub use types::{
     Between, DriveUnits, HandlerHeader, Header, HeaderUse, INTERRUPTIBLE, Index, Interruptible,
     InterruptibleHome, PendingObligation, Rejected, StandardSource, TimingEdge, TimingGraph,
     TimingNode, TimingPlace, TimingSite, TimingTarget, TypeCheck, between_summaries,
-    builtin_methods, check_types, check_types_with_rejected, standard_source,
+    builtin_methods, check_types, check_types_with_rejected, importable_sources, numeric_methods,
+    standard_source,
 };
+
+/// What an import of the standard module `path` reaches in `edition`, as the resolver reads it
+/// (`spec/10 §11` rule 10): its exported names, none when `path` is not a standard module that
+/// a package of `edition` can import. Read-only, for the completeness test of the cost table of
+/// `spec/14 §5` (ADR 0132 rule 24).
+pub fn std_module_names(path: &str, edition: una_project::Edition) -> &'static [&'static str] {
+    names::prelude::exports(path, edition)
+}

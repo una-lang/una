@@ -317,6 +317,36 @@ const RANKED: [(&str, &str); 7] = [
     ("dense_tensor_reshape_", "reshape"),
 ];
 
+/// The shape fields of the dense values that [`Checker::dense_field`] resolves for a program
+/// (ADR 0120 rules 33 and 38): `a.len`, `m.rows`, `m.columns`, `t.rank` and `f.size`. A field
+/// added there is added here, which [`super::numeric_methods`] lists.
+const FIELDS: [(Dense, &str); 5] = [
+    (Dense::Array, "len"),
+    (Dense::Matrix, "rows"),
+    (Dense::Matrix, "columns"),
+    (Dense::Tensor, "rank"),
+    (Dense::Lu, "size"),
+];
+
+/// The methods and shape fields of the dense values (`spec/29 §17`), as `(receiver, name)`: each
+/// method of [`METHODS`], each method of a tensor that [`RANKED`] selects by the length of its
+/// list literal (its constructors `tensor` and `tensor_filled` are functions of the prelude, not
+/// methods), and each field of [`FIELDS`]. A name on several receivers is listed once for each.
+pub(crate) fn methods() -> Vec<(&'static str, &'static str)> {
+    let mut methods: Vec<(&'static str, &'static str)> = METHODS
+        .iter()
+        .map(|(dense, name, ..)| (dense.as_str(), *name))
+        .collect();
+    methods.extend(
+        RANKED
+            .iter()
+            .filter(|(_, name)| !name.starts_with("tensor"))
+            .map(|(_, name)| (Dense::Tensor.as_str(), *name)),
+    );
+    methods.extend(FIELDS.iter().map(|(dense, name)| (dense.as_str(), *name)));
+    methods
+}
+
 /// The most axes a tensor has (ADR 0120 rule 27).
 const MAX_RANK: usize = 8;
 

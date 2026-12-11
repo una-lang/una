@@ -49,6 +49,20 @@ pub(crate) fn float_literal_is_zero(text: &str) -> bool {
     !mantissa.chars().any(|c| matches!(c, '1'..='9'))
 }
 
+/// The conversions into and between the float types that [`Checker::float_method`] resolves
+/// ahead of the methods of `F64` and `F32`, as `(receiver, name)`, `F` for the fixed-width
+/// integer types: `to_f64()` of an integer (ADR 0114 rule 4.1) and `to_f32()` of one (ADR 0120
+/// rule 8), and the conversions between the float types (ADR 0120 rule 8). A conversion added
+/// there is added here, which [`super::numeric_methods`] lists.
+pub(crate) const CONVERSIONS: [(&str, &str); 6] = [
+    ("Int", "to_f64"),
+    ("F", "to_f64"),
+    ("Int", "to_f32"),
+    ("F", "to_f32"),
+    ("F64", "to_f32"),
+    ("F32", "to_f64"),
+];
+
 impl Checker<'_, '_, '_> {
     /// The type of the float literal `text` at `span`: `F32` where `expected` is an `F32`
     /// (ADR 0120 rule 6), `F64` elsewhere, after U2031 when it rounds to an infinity, or is

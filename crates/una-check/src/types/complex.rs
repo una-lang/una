@@ -93,6 +93,15 @@ const NO_PARAMS: &[&str] = &[];
 /// The parameters of `scale(by:)`.
 const SCALE_PARAMS: &[&str] = &["by"];
 
+/// The methods of a complex value (ADR 0120 rule 23), each with its parameters: the one table
+/// that [`Checker::complex_method`] resolves them with, and that [`super::numeric_methods`]
+/// lists.
+pub(crate) const METHODS: [(&str, ComplexMethod, &[&str]); 3] = [
+    ("conj", ComplexMethod::Conj, NO_PARAMS),
+    ("scale", ComplexMethod::Scale, SCALE_PARAMS),
+    ("norm_sqr", ComplexMethod::NormSqr, NO_PARAMS),
+];
+
 impl Checker<'_, '_, '_> {
     /// The width of the kind `id` when it is a complex kind of the prelude.
     pub(crate) fn complex_kind(&self, id: KindId) -> Option<Width> {
@@ -351,12 +360,10 @@ impl Checker<'_, '_, '_> {
         let width = self.complex_width(&self.number_of(target))?;
         let unit = self.unit_of(target);
         let mut by_unit = None;
-        let (op, params) = match method {
-            "conj" => (ComplexMethod::Conj, NO_PARAMS),
-            "scale" => (ComplexMethod::Scale, SCALE_PARAMS),
-            "norm_sqr" => (ComplexMethod::NormSqr, NO_PARAMS),
-            _ => return None,
-        };
+        let (op, params) = METHODS
+            .iter()
+            .find(|(name, ..)| *name == method)
+            .map(|(_, op, params)| (*op, *params))?;
         self.outside_rl(span, || {
             format!("the method `{method}` of `{}`", width.written())
         });

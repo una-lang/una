@@ -64,18 +64,36 @@ fn scale_literal(expr: &Expr) -> Option<u8> {
     }
 }
 
+/// The methods of `Decimal[s]` (ADR 0120 rule 15), each with its parameters in order: the one
+/// table that [`method_params`] resolves them with, and that [`super::numeric_methods`] lists.
+pub(crate) const METHODS: [(&str, &[&str]); 9] = [
+    ("widen", &["scale"]),
+    ("rescale_exact", &["scale"]),
+    ("rescale", &["scale", "rounding"]),
+    ("divide", &["by", "scale", "rounding"]),
+    ("remainder", &["by", "scale"]),
+    ("to_int", &["rounding"]),
+    ("to_f64", &[]),
+    ("abs", &[]),
+    ("coefficient", &[]),
+];
+
+/// The conversions into `Decimal[s]` that [`Checker::decimal_method`] resolves (ADR 0120 rule
+/// 15), as `(receiver, name)`, `F` for the fixed-width integer types: `n.to_decimal()` on an
+/// integer and `x.to_decimal(scale:, rounding:)` on an `F64`.
+pub(crate) const CONVERSIONS: [(&str, &str); 3] = [
+    ("Int", "to_decimal"),
+    ("F", "to_decimal"),
+    ("F64", "to_decimal"),
+];
+
 /// The parameters of a method of `Decimal[s]` (ADR 0120 rule 15), in order, and whether the
 /// method is one.
 fn method_params(method: &str) -> Option<&'static [&'static str]> {
-    Some(match method {
-        "widen" | "rescale_exact" => &["scale"],
-        "rescale" => &["scale", "rounding"],
-        "divide" => &["by", "scale", "rounding"],
-        "remainder" => &["by", "scale"],
-        "to_int" => &["rounding"],
-        "to_f64" | "abs" | "coefficient" => &[],
-        _ => return None,
-    })
+    METHODS
+        .iter()
+        .find(|(name, _)| *name == method)
+        .map(|(_, params)| *params)
 }
 
 impl Checker<'_, '_, '_> {

@@ -301,6 +301,63 @@ pub fn builtin_methods() -> Vec<(&'static str, String)> {
     methods
 }
 
+/// The methods, conversions and shape fields of the numeric types of `spec/29` that the checker
+/// resolves by the type of their receiver, as `(receiver, name)`: the receiver's type without its
+/// type arguments, `F` for every fixed-width integer type. They are the methods of `F64` and of
+/// `F32` (ADR 0114 rule 3, ADR 0120 rule 5), the conversions into and between the float types
+/// (ADR 0114 rule 4, ADR 0120 rule 8), the methods of `Decimal` and the conversions into it (ADR
+/// 0120 rule 15), the methods of `Complex` (ADR 0120 rule 23), and the methods and shape fields
+/// of `Array`, `Matrix`, `Tensor` and `Lu` (ADR 0120 rules 26 to 43). Operators are not methods
+/// and are not listed. Read-only: it is built from the tables the checker resolves them with,
+/// for the completeness test of the cost table of `spec/14 §5` (ADR 0132 rule 24).
+pub fn numeric_methods() -> Vec<(&'static str, String)> {
+    let mut methods = Vec::new();
+    for receiver in ["F64", "F32"] {
+        methods.extend(
+            una_core::FloatOp::METHODS
+                .iter()
+                .filter_map(|op| op.method())
+                .map(|name| (receiver, name.to_owned())),
+        );
+    }
+    methods.extend(
+        float::CONVERSIONS
+            .iter()
+            .chain(decimal::CONVERSIONS.iter())
+            .map(|(receiver, name)| (*receiver, (*name).to_owned())),
+    );
+    methods.extend(
+        decimal::METHODS
+            .iter()
+            .map(|(name, _)| ("Decimal", (*name).to_owned())),
+    );
+    methods.extend(
+        complex::METHODS
+            .iter()
+            .map(|(name, ..)| ("Complex", (*name).to_owned())),
+    );
+    methods.extend(
+        dense::methods()
+            .into_iter()
+            .map(|(receiver, name)| (receiver, name.to_owned())),
+    );
+    methods
+}
+
+/// The standard modules that a package imports beside `std.host` and `std.testing`, in the
+/// newest edition, as `(path, source)`: `std.time`, `std.drive`, `std.limit` and
+/// `std.collections` (`spec/10 §11` rule 10), each the text the checker loads for an import of
+/// it. Read-only, for the completeness test of the cost table of `spec/14 §5` (ADR 0132 rule
+/// 24), which pairs each with what an import of it reaches.
+pub fn importable_sources() -> [(&'static str, &'static str); 4] {
+    [
+        ("std.time", TIME_0_5),
+        ("std.drive", DRIVE),
+        ("std.limit", LIMIT),
+        ("std.collections", COLLECTIONS),
+    ]
+}
+
 /// The standard modules' source in `edition`, as `Standard::load` parses it.
 pub fn standard_source(edition: Edition) -> StandardSource {
     let (prelude, keywords) = if edition >= Edition::V0_5 {
