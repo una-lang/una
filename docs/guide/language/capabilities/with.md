@@ -1,6 +1,6 @@
 ---
 construct: "@ bindings and with"
-editions: ["0.1", "0.2", "0.5"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/05 §4", "spec/05 §5", "spec/05 §6", "spec/05 §9", "spec/02 §6", "spec/02 §8", "spec/10 §6", "spec/10 §10"]
 codes: [U1002, U2001, U3001, U3005, U3006, U3010, U3016, U3020, U3024, U4009]
 ---

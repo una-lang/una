@@ -105,6 +105,26 @@ class CatalogTests(unittest.TestCase):
             features.validate_document_editions(self.root, ['0.1', '0.2', '0.3'])
         features.validate_document_editions(self.root, ['0.1', '0.2', '0.3', '0.4'])
 
+    def test_an_editions_list_with_a_gap_is_refused(self):
+        served = ['0.1', '0.2', '0.3', '0.4', '0.5']
+        page = self.root / 'docs/guide/units.md'
+        for bad in (['0.1', '0.2', '0.5'], ['0.3', '0.5'], ['0.4', '0.3'], ['0.3', '0.3'], []):
+            page.write_text(f'---\neditions: {json.dumps(bad)}\n---\n# Units\n')
+            with self.assertRaisesRegex(ValueError, r'docs/guide/units.md: editions list .* is not a run of the served editions'):
+                features.validate_document_editions(self.root, served)
+        for good in (['0.1', '0.2', '0.3', '0.4', '0.5'], ['0.3', '0.4', '0.5'], ['0.1', '0.2'], ['0.2', '0.3', '0.4'], ['0.5']):
+            page.write_text(f'---\neditions: {json.dumps(good)}\n---\n# Units\n')
+            features.validate_document_editions(self.root, served)
+
+    def test_a_std_editions_list_with_a_gap_is_refused(self):
+        served = ['0.1', '0.2', '0.3', '0.4', '0.5']
+        listing = self.root / 'docs/std/listing.json'
+        listing.write_text('{"items":[{"variants":[{"editions":["0.2","0.4"]}]}]}')
+        with self.assertRaisesRegex(ValueError, r'docs/std/listing.json: editions list .* is not a run'):
+            features.validate_document_editions(self.root, served)
+        listing.write_text('{"items":[{"variants":[{"editions":["0.2","0.3","0.4"]}]}]}')
+        features.validate_document_editions(self.root, served)
+
     def test_stale_table_fails_the_command(self):
         (self.root / 'docs/guide/availability.md').write_text('stale\n')
         result = subprocess.run(['python3', '-B', str(Path(__file__).with_name('site-features.py')), '--root', str(self.root), '--editions', '0.1,0.2,0.3'], capture_output=True, text=True)

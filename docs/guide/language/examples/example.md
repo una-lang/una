@@ -1,6 +1,6 @@
 ---
 construct: example
-editions: ["0.1", "0.2", "0.5"]
+editions: ["0.1", "0.2"]
 spec: ["spec/08 §2", "spec/02 §5", "spec/07 §4", "spec/04 §4", "spec/11 §5", "spec/13 §5", "spec/05 §9"]
 codes: [U1001, U1002, U3001, U3014, U3020, U3021]
 ---

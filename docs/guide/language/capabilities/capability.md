@@ -1,6 +1,6 @@
 ---
 construct: capability and op
-editions: ["0.1", "0.2", "0.5"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/05 §1", "spec/05 §2", "spec/05 §3", "spec/05 §5", "spec/02 §4", "spec/07 §4", "spec/13 §6", "spec/10 §11", "spec/14 §3"]
 codes: [U1002, U3002, U5001]
 ---

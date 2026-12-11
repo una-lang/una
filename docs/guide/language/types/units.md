@@ -1,6 +1,6 @@
 ---
 construct: units of measure
-editions: ["0.3", "0.5"]
+editions: ["0.3", "0.4", "0.5"]
 spec: ["spec/02 §1", "spec/03 §2", "spec/13 §7", "spec/18", "spec/25 §1", "spec/25 §2", "spec/25 §3", "spec/25 §5", "spec/25 §8"]
 codes: [U2028, U2030]
 ---

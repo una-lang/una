@@ -74,7 +74,7 @@ def load_catalog(root, editions):
 
 def validate_document_editions(root, editions):
     paths = sorted(path.relative_to(root).as_posix() for path in (root / 'docs/guide').rglob('*.md'))
-    named = []
+    lists = []
     for name in paths:
         text = (root / name).read_text()
         if not text.startswith('---\n'):
@@ -82,17 +82,25 @@ def validate_document_editions(root, editions):
         front = text.split('---', 2)[1]
         match = re.search(r'^editions:\s*(\[[^\n]*\])\s*$', front, re.M)
         if match:
-            named.extend((name, edition) for edition in json.loads(match[1]))
+            lists.append((name, json.loads(match[1])))
         elif re.search(r'^editions:', front, re.M):
             raise ValueError(f'{name}: malformed inline editions list')
     for name in ('docs/std/listing.json', 'docs/std/builtins.json'):
         doc = json.loads((root / name).read_text())
         for item in doc['items']:
             for variant in item['variants']:
-                named.extend((name, edition) for edition in variant['editions'])
+                lists.append((name, variant['editions']))
+    named = [(name, edition) for name, listed in lists for edition in listed]
     for name, edition in sorted(set(named)):
         if edition not in editions:
             raise ValueError(f'{name} names edition {edition}, absent from UNA_BIN; build una from this commit')
+    # A list is the set of editions in which its construct exists (ADR 0121; #2713): a run of
+    # the served editions, oldest first, with none skipped, repeated or out of order.
+    for name, listed in lists:
+        start = editions.index(listed[0]) if listed else 0
+        if not listed or listed != editions[start:start + len(listed)]:
+            raise ValueError(f'{name}: editions list {json.dumps(listed)} is not a run of the served editions '
+                             f'{json.dumps(editions)}; name every edition in which the construct exists, in order')
 
 
 def render(catalog):

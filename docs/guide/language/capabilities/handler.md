@@ -1,6 +1,6 @@
 ---
 construct: handler
-editions: ["0.1", "0.2", "0.5"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/05 §4", "spec/05 §5", "spec/05 §9", "spec/02 §4", "spec/08 §2", "spec/12 §3", "spec/14 §3"]
 codes: [U2001, U3008, U3009, U3010, U3011, U5001]
 ---
