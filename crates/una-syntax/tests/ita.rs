@@ -347,7 +347,9 @@ fn the_example_lock_reads() {
 #[test]
 fn the_lock_grammar_is_closed() {
     let cases = [
-        ("lock 2\n", "lock format 2"),
+        // Format 2 records what path packages use (#2952); a format past it is refused.
+        ("lock 3\n", "lock format 3"),
+        ("lock 2\n", "no `solver` section"),
         ("solver\n", "starts with `lock 1`"),
         ("lock 1\n", "no `solver` section"),
         (
