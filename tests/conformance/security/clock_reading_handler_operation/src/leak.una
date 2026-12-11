@@ -1,4 +1,4 @@
--- test: a reading of `Clock.now` inside a handler's operation is labeled `⊤`, the preview's `τ_conc` of a site outside a function's body (ADR 0116 amendment of 2026-11-09, C1 item 2): a handler cannot launder the host's clock into an operation of its own whose answer is `public` (U4001 at the answer)
+-- test: a reading of `Clock.now` inside a handler's operation is labeled `⊤`: no function holds it, so its ancestors' term and its `τ_conc` are both `⊤` (ADR 0116 amendment of 2026-11-09, C1 items 1 and 2; amendment of 2026-12-04, item 3): a handler cannot launder the host's clock into an operation of its own whose answer is `public` (U4001 at the answer)
 -- spec: spec/14 §3
 -- expect: error U4001 at src/leak.una:13:5
 module leak
