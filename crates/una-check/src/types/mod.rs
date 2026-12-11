@@ -1965,14 +1965,15 @@ pub(crate) struct Report<'s> {
     /// The names U3013's repairs propose, per file: all of them, and those of each statement
     /// by its start, so that two statements never bind the same name when `una fix` applies
     /// both edits in one round, and a statement checked again keeps its names.
-    hoisted: std::collections::BTreeMap<
-        FileId,
-        (
-            std::collections::BTreeSet<String>,
-            std::collections::BTreeMap<usize, Vec<String>>,
-        ),
-    >,
+    hoisted: std::collections::BTreeMap<FileId, Hoisted>,
 }
+
+/// The names U3013's repairs propose in one file: all of them, and those of each statement by its
+/// start.
+type Hoisted = (
+    std::collections::BTreeSet<String>,
+    std::collections::BTreeMap<usize, Vec<String>>,
+);
 
 impl<'s> Report<'s> {
     fn new(sources: &'s SourceDb) -> Report<'s> {
