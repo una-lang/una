@@ -382,9 +382,10 @@ struct Heap {
     /// copied, and the texts concatenated into a new one: a copy, in time proportional to the
     /// value's size, happens when the value is borrowed or something else holds it (#30).
     copies: usize,
-    /// The words that [`list_items`] copied out of lists so far: a snapshot of a list's items
-    /// in a vector, O(n) extra space, which an operation whose space bound is O(1) must not
-    /// take (#3087, ADR 0132 rule 17). A Rust vector, not a Una value, so not one of `copies`.
+    /// The words that [`list_items`] copied out of lists so far, counted in every build as
+    /// `copies` is: a snapshot of a list's items in a vector, O(n) extra space, which an
+    /// operation whose space bound is O(1) must not take (#3087, ADR 0132 rule 17). A Rust
+    /// vector, not a Una value, so not one of `copies`; nothing prints it.
     snapshot_words: usize,
     /// The records and variants that `reuse` made as a new object because something else held
     /// the dying one (#30). Each is a constant cost, the fields being pushed in any case, so it
@@ -5355,6 +5356,40 @@ mod tests {
             assert_eq!(snapshot.len(), usize::try_from(size).unwrap());
             assert_eq!(snapshot_words(), before.0 + snapshot.len());
             release(xs);
+        }
+    }
+
+    #[test]
+    fn contains_stops_at_the_first_equal_item_at_every_size() {
+        // #3087, `spec/14 §5`: `contains` stops at the first equal item. Each item is a list of
+        // one `Int`, so each comparison with another such list takes one equality step: one in
+        // all when the first item matches, at 1,000 and at 10,000 items, and one per item when
+        // none does.
+        for size in [1_000_i64, 10_000] {
+            let xs = list();
+            for i in 0..size {
+                let item = list();
+                push(item, n(i));
+                push(xs, item);
+                release(item);
+            }
+            let (first, absent) = (list(), list());
+            push(first, n(0));
+            push(absent, n(-1));
+            let counted = |item: i64| {
+                let before = EQUALITY_STEPS.with(std::cell::Cell::get);
+                let found = contains(0, xs, item);
+                (EQUALITY_STEPS.with(std::cell::Cell::get) - before, found)
+            };
+            assert_eq!(
+                counted(first),
+                (1, 1),
+                "contains read past the match at {size}"
+            );
+            assert_eq!(counted(absent), (usize::try_from(size).unwrap(), 0));
+            for word in [first, absent, xs] {
+                release(word);
+            }
         }
     }
 
