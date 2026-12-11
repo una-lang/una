@@ -219,7 +219,9 @@ module shop.notes
 
 import shop.release (length_band)
 
-pub note_size(note: confidential[Private] Text, flag: secret Bool) -> secret Nat = if flag then length_band(note) else 0
+pub note_size(note: confidential[Private] Text,
+  flag: secret Bool
+) -> secret Nat = if flag then length_band(note) else 0
 ```
 
 **The `via` runs on the host's capabilities.** A `via` function runs on its caller's bindings and its labels are not checked, so a handler of a capability it uses would see the released value and could answer any fact about it. A policy call is therefore U4009 when the package names a handler of a capability its `via` uses anywhere but in that handler's declaration and in the package's tests (examples in editions before `0.5`), such as a `with` around the call or around any function that makes it. A handler installed only by `given` in a test is fine:
@@ -275,7 +277,9 @@ handler chooser() for Keys
       if error pass
     if data.len > 20 then yes else no
 
-pub long_email(email: confidential[Private] Text) -> internal Result[internal Hashed, internal KeyError]
+pub long_email(email: confidential[Private] Text) -> internal Result[internal Hashed,
+  internal KeyError
+]
   uses @keys: Keys[hmac]
 =
   attempt customer_key(email) with @keys = chooser()

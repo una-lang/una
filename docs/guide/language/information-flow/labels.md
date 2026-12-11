@@ -109,7 +109,9 @@ pub kind Positive = Int where it > 0
 
 pub kind ValidationError = | NonPositive
 
-pub validate(value: internal Int) -> internal Result[internal Positive, ValidationError] = if value > 0 then Ok(value) else Err(NonPositive)
+pub validate(value: internal Int) -> internal Result[internal Positive,
+  ValidationError
+] = if value > 0 then Ok(value) else Err(NonPositive)
 
 test "valid"
   do validate(3)
