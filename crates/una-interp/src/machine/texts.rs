@@ -1,13 +1,13 @@
 //! The prelude's text functions whose result can be larger than their arguments: `split`,
-//! `chars` and `bytes`, which make a list, and `join` and `replace`, which make a text
-//! (`spec/22 §2`). Each one computes the bytes of its result first, in one pass over its
-//! arguments, and reserves them against the memory budget before it allocates (`spec/11 §7`,
-//! #3025): a result that does not fit aborts the run with U6003, `this call exceeds the memory
-//! limit of N MiB`, at the call, never the process at the allocator's hard ceiling. The sizes
-//! are computed in checked arithmetic, so a size whose computation overflows fails the check,
-//! as a dense buffer's does (`dense.rs`). Each function stays O(b + m) in time, b the bytes of
-//! the text and m those of the other arguments: the pass that sizes the result is one more
-//! pass of the same order.
+//! `chars` and `bytes`, which make a list, and `join`, `replace` and `quote_json`, which make a
+//! text (`spec/22 §2`, `spec/23 §4` rule 2). Each one computes the bytes of its result first,
+//! in one pass over its arguments, and reserves them against the memory budget before it
+//! allocates (`spec/11 §7`, #3025): a result that does not fit aborts the run with U6003, `this
+//! call exceeds the memory limit of N MiB`, at the call, never the process at the allocator's
+//! hard ceiling. The sizes are computed in checked arithmetic, so a size whose computation
+//! overflows fails the check, as a dense buffer's does (`dense.rs`). Each function stays
+//! O(b + m) in time, b the bytes of the text and m those of the other arguments: the pass that
+//! sizes the result is one more pass of the same order.
 
 use std::rc::Rc;
 
@@ -107,6 +107,13 @@ impl<'p> Machine<'p, '_> {
             }
             out.push_str(t.get(last..).unwrap_or_default());
         })
+    }
+
+    /// `quote_json(t)`: up to 6 bytes for each byte of `t`, a control written `\uXXXX`, so its
+    /// size is measured first ([`una_core::json::quoted_len`]).
+    pub(super) fn quote_json(&self, t: &str, span: Span) -> Flow<'p> {
+        let size = una_core::json::quoted_len(t);
+        self.text_within(size, span, |out| una_core::json::push_quoted(out, t))
     }
 
     /// A text of `size` bytes (`None` when its computation overflowed) that `write` writes,

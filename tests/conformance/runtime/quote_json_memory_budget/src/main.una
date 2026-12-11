@@ -1,0 +1,17 @@
+-- test: `quote_json` reserves its result against the memory budget before it allocates: a text of 180,224 control characters, each written `\u0001`, quotes to 1,081,346 bytes, which do not fit 1 MiB, so the run stops with U6003 at the call, never an abort of the process
+-- spec: spec/11 §7
+-- grant: console
+-- expect: error U6003 at src/main.una:16:18
+module main
+
+--- The length of `t`, at a call, where both engines check the memory budget.
+length_of(t: Text) -> Int = t.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var t = "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}"
+  for i in 0..<14
+    t = "{t}{t}"
+  const quoted = t.quote_json()
+  @console.print("quote_json {length_of(quoted)}")

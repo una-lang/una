@@ -4464,7 +4464,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                     None => return Err(over),
                 }
             }
-            "quote_json" => Value::text(&una_core::json::quote(&text(0)?)),
+            "quote_json" => return self.quote_json(&text(0)?, span),
             "is_json_number" => Value::Bool(una_core::json::is_json_number(&text(0)?)),
             // Ascending and stable (`spec/20 §6` rule 2).
             "sort" => {

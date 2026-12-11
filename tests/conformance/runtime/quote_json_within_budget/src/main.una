@@ -1,0 +1,17 @@
+-- test: `quote_json` of a text of 11,264 control characters, each written `\u0001`, fits a memory budget of 1 MiB, and its result is the whole quote: the reservation before the allocation stops only a result that does not fit
+-- spec: spec/11 §7
+-- grant: console
+-- expect: run-output "quote_json 67586"
+module main
+
+--- The length of `t`, at a call, where both engines check the memory budget.
+length_of(t: Text) -> Int = t.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var t = "\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}\u{1}"
+  for i in 0..<10
+    t = "{t}{t}"
+  const quoted = t.quote_json()
+  @console.print("quote_json {length_of(quoted)}")
