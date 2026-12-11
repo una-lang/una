@@ -40,3 +40,7 @@ Decision log entries: D-032 to D-035 (`docs/history/v0.1/open-decisions.md`).
 - **Keep loading `src/` without `una.toml`:** a directory would be checked without its settings, so labels, trusted modules and budgets would silently take defaults.
 - **Accept unknown keys with a warning:** `spec/13 §7` makes them U7002, and v0.1 has no warnings.
 - **Require a lock for single files:** every conformance case would need a directory.
+
+## Note (2026-12-11): the edition of a single file (#2506)
+
+Rule 1's "default settings" of a single file hold with one exception, which the Owner accepted on 2026-12-11 (decision 86, item 2): its edition is that of the nearest `ita.una` or `una.toml` above it that the search of `spec/30 §1` rule 4 finds (#1175), and the file otherwise stays a package of one module with the default settings, lock and grants.

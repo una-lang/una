@@ -7,7 +7,7 @@ Una has mutable value semantics. Values are immutable, and there are no referenc
 **Editions.** The constructs of this chapter exist only in packages of edition `0.2` and later (`edition = "0.2"` in `una.toml`, `spec/13 §7`).
 - In edition `0.1`, the parser keeps the keyword tables of v0.1 (`spec/01 §5`): `old` is an ordinary name, `weak` is not reserved, and `edit`, `take`, `region`, `shared` and `iso` give the U0103 messages of v0.1.
 - `for` stays limited to `handler h for K`, so a `for` loop is a syntax error (U0101).
-- A single file has the default settings, and so edition `0.1`.
+- A single file has the default settings, and so edition `0.1`, unless a manifest above it gives it the edition of the package that encloses it (`spec/30 §1` rule 4): then the constructs of this chapter exist in it exactly when they exist in that package, and the file takes no other setting from the manifest.
 - The benchmark baseline stays on edition `0.1`.
 
 (v0.5, ADR 0137.) **Edition `0.5` writes the binding forms `const` and `var`.** `const x = e` is the plain `let x = e` of edition `0.4` and `var x = e` its `let edit x = e`, with the same typing, desugaring (§4), verification (§5), information flow (§6) and run-time behavior (§7). Every rule of this chapter that names a plain `let` holds of a `const` binding in edition `0.5`, and every rule that names a `let edit` binding holds of a `var` binding. `edit` and `take` stay the markers of parameters, arguments and method receivers, with the meaning of §3; they no longer appear in a binding statement. `let` is U7007 in edition `0.5` (`spec/01 §5`).
