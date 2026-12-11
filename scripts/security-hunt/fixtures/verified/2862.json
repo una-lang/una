@@ -1,0 +1,37 @@
+{
+ "card": "#2862",
+ "check": {
+  "codes": [],
+  "verdict": "accepted"
+ },
+ "command": "una run .",
+ "name": "canary-2862",
+ "package": "2862",
+ "recorded": "reconstructed from the hunt's recorded output of v0.5.5 and main 6ffd48143 (ops/hunt/2026-12-08/morning-run2/TRIAGE.md, d2-F1 (u8)); the 07:00 run re-records it from `una --json check` and `una --json run` of v0.5.5",
+ "run": {
+  "code": 3,
+  "document": {
+   "diagnostics": [
+    {
+     "code": "U8001",
+     "message": "evaluation stopped: `neg` of `U8` gave a result outside `U8`, which an `overflow` obligation excludes",
+     "primary": {
+      "file": "src/m.una",
+      "start": {
+       "col": 5,
+       "line": 7
+      }
+     },
+     "severity": "error"
+    }
+   ],
+   "failure": null,
+   "output": [],
+   "schema": "una.run/1",
+   "status": "aborted",
+   "tier": 1,
+   "trace": []
+  },
+  "stderr": ""
+ }
+}

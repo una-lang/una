@@ -9,6 +9,7 @@
     python3 -B -m hunt servers --una PATH --out DIR [--seed 1011] [--count 40] [--z3 PATH]
     python3 -B -m hunt loops --una PATH --out DIR [--seed 2908] [--count 20] [--workers 2]
     python3 -B -m hunt numerics --una PATH --out DIR [--z3 PATH] [--workers 4]
+    python3 -B -m hunt verified --una PATH --out DIR --z3 PATH [--seed 2811] [--count N] [--workers 4]
 
 `gen --ops W` and `repro --op W1` reach family W (tasks and time, #973), which no default
 selection and no gate includes: `timing` runs it, through must-reject and the oracle under the
@@ -17,12 +18,15 @@ reach family N (servers, #1011), which `servers` runs through scripts of connect
 (`spec/31 §8` rule 6, `hunt/serving.py`) with a test build of `una`. `gen --ops L` and
 `repro --op L1` reach family L (long-running loop forms, #2908), in editions 0.5 and 0.4, which
 `loops` runs through must-reject, the oracle, the accounting oracle and the verified run
-(`hunt/longrun.py`). And `gen --ops M` and `repro --op M1` reach family M (numerics, dense
+(`hunt/longrun.py`). `gen --ops M` and `repro --op M1` reach family M (numerics, dense
 values and the binding words of edition 0.5, #2910), whose fixed slice `numerics` runs through
-must-reject, the oracle and its native sample (`hunt/numerics.py`).
+must-reject, the oracle and its native sample (`hunt/numerics.py`). And `gen --ops V` and
+`repro --op V1 [--twin]` reach family V (the verified-run differential, #2876), whose pairs of a
+proven program and its guardless twin `verified` judges through the full check, the run and the
+native sample (`hunt/verified.py`); its fixed slice is also a section of `gate`.
 
-`gen` and `repro` only write files. `reject`, `keep`, `gate`, `timing`, `servers`, `loops` and
-`numerics` run the compiler, which is heavy work: only in a machine slot. `gate` is the release gate's fixed run
+`gen` and `repro` only write files. `reject`, `keep`, `gate`, `timing`, `servers`, `loops`,
+`numerics` and `verified` run the compiler, which is heavy work: only in a machine slot. `gate` is the release gate's fixed run
 (`hunt/gate.py`).
 """
 
@@ -31,13 +35,14 @@ import os
 import sys
 from collections import Counter
 
-from . import costclock, drivers, gate, longrun, numerics, serving
+from . import costclock, drivers, gate, longrun, numerics, serving, verified
 from .families import (LOOP_OPERATORS, NUMERIC_OPERATORS, OPERATORS, SERVER_OPERATORS,
-                       TIMING_OPERATORS, editions_for, family_of)
+                       TIMING_OPERATORS, VERIFIED_OPERATORS, editions_for, family_of)
 from .families.loops import EDITIONS as LOOP_EDITIONS
 from .families.numerics import EDITIONS as NUMERIC_EDITIONS
 from .families.servers import EDITIONS as SERVER_EDITIONS
 from .families.timing import EDITIONS as TIMING_EDITIONS
+from .families.verified import EDITIONS_BY_OP as VERIFIED_EDITIONS
 from .program import derive_seed, write_manifest
 
 
@@ -46,7 +51,7 @@ def select_ops(spec):
         return sorted(OPERATORS, key=lambda o: (family_of(o), int(o[len(family_of(o)):])))
     out = []
     every = {**OPERATORS, **TIMING_OPERATORS, **SERVER_OPERATORS, **LOOP_OPERATORS,
-             **NUMERIC_OPERATORS}
+             **NUMERIC_OPERATORS, **VERIFIED_OPERATORS}
     for part in spec.split(","):
         part = part.strip()
         if part in every:
@@ -64,6 +69,12 @@ def cmd_gen(a):
     for op in select_ops(a.ops):
         for i in range(a.count):
             seed = derive_seed(a.seed, op, i)
+            if op in VERIFIED_OPERATORS:
+                # Family V: the proven program and its twin, in each edition of the operator.
+                for edition in VERIFIED_EDITIONS[op]:
+                    programs += [verified.build(op, seed, edition, False),
+                                 verified.build(op, seed, edition, True)]
+                continue
             # Families W and N have the constructs of edition 0.4 alone. `--editions gate` writes
             # the i-th program in the editions the gate's fixed run gives it (`editions_for`:
             # the operator's own, and the edition 0.3 sample's first seeds), so a sample of the
@@ -86,7 +97,12 @@ def cmd_gen(a):
 
 
 def cmd_repro(a):
-    p = drivers._build(a.op, a.seed, a.edition)
+    if a.op in VERIFIED_OPERATORS:
+        p = verified.build(a.op, a.seed, a.edition, a.twin)
+    elif a.twin:
+        raise SystemExit("--twin is for the operators of family V")
+    else:
+        p = drivers._build(a.op, a.seed, a.edition)
     path = p.write(drivers.campaign_root(a.out))
     print(path)
     print(p.digest())
@@ -125,6 +141,8 @@ def main(argv=None):
     r.add_argument("--seed", type=int, required=True)
     r.add_argument("--edition", required=True)
     r.add_argument("--out", required=True)
+    r.add_argument("--twin", action="store_true",
+                   help="family V: the guardless twin of the program")
     for name in ("reject", "keep", "differ"):
         c = sub.add_parser(name)
         c.add_argument("--manifest", required=True)
@@ -176,6 +194,16 @@ def main(argv=None):
     nm.add_argument("--z3", help="the pinned solver: its directory goes first on the runs' PATH")
     nm.add_argument("--workers", type=int, default=numerics.WORKERS,
                     help="compiler runs at a time")
+    vf = sub.add_parser("verified")
+    vf.add_argument("--una", required=True)
+    vf.add_argument("--out", required=True)
+    vf.add_argument("--z3", required=True, help="the pinned solver, for the full check")
+    vf.add_argument("--seed", type=int, default=verified.SEED)
+    vf.add_argument("--count", type=int, default=None,
+                    help="seeds per operator and edition of family V (default: the fixed "
+                    "slice's, `verified.COUNTS`)")
+    vf.add_argument("--workers", type=int, default=verified.WORKERS,
+                    help="compiler runs at a time; a shared or loaded machine uses 2")
     a = ap.parse_args(argv)
     if a.cmd == "loops":
         longrun.WORKERS = a.workers
@@ -184,6 +212,9 @@ def main(argv=None):
     if a.cmd == "numerics":
         return numerics.run(os.path.realpath(a.una), a.out,
                             os.path.realpath(a.z3) if a.z3 else None, a.workers)
+    if a.cmd == "verified":
+        return verified.run(os.path.realpath(a.una), a.out, a.seed, a.count,
+                            os.path.realpath(a.z3), a.workers)
     if a.cmd == "gate":
         return gate.run(os.path.realpath(a.una), a.out, a.tip, os.path.realpath(a.core_check),
                         os.path.realpath(a.z3))

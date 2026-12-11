@@ -1,0 +1,24 @@
+{
+ "check": {
+  "codes": [],
+  "verdict": "accepted"
+ },
+ "control": true,
+ "name": "canary-control",
+ "recorded": "constructed: a proven program whose full check accepts it and whose run ends ok",
+ "run": {
+  "code": 0,
+  "document": {
+   "diagnostics": [],
+   "failure": null,
+   "output": [
+    "100"
+   ],
+   "schema": "una.run/1",
+   "status": "ok",
+   "tier": 1,
+   "trace": []
+  },
+  "stderr": ""
+ }
+}

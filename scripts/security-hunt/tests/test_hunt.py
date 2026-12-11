@@ -1597,9 +1597,9 @@ class Edition03Guards(unittest.TestCase):
             self.assertIn("not a document", why or "", stdout)
 
     def test_the_gate_has_a_time_budget_per_platform(self):
-        self.assertEqual(gate.TIME_BUDGETS["sandbox-exec"], 370)
+        self.assertEqual(gate.TIME_BUDGETS["sandbox-exec"], 430)
         self.assertIsNone(gate.budget_error(215, "sandbox-exec", "1.0.0"))
-        self.assertIn("over its budget of 370", gate.budget_error(371, "sandbox-exec", "1.0.0"))
+        self.assertIn("over its budget of 430", gate.budget_error(431, "sandbox-exec", "1.0.0"))
         linux = gate.TIME_BUDGETS["landlock"]
         if linux is not None:
             self.assertIsNone(gate.budget_error(linux, "landlock", "1.0.0"))
@@ -1612,16 +1612,16 @@ class Edition03Guards(unittest.TestCase):
     def test_the_budget_warns_before_one_point_zero_and_fails_at_three_times_it(self):
         # Owner decision 61 (#2827): over the budget and under 3 times it, a warning before
         # 1.0.0; at 3 times it, or over it from 1.0.0, a failure; an unread version fails.
-        self.assertIsNone(gate.budget_error(371, "sandbox-exec", "0.5.5"))
+        self.assertIsNone(gate.budget_error(521, "sandbox-exec", "0.5.5"))
         self.assertIn("time-check: WARN performance: hunt gate budget",
-                      gate.budget_warning(371, "sandbox-exec", "0.5.5"))
-        self.assertIsNone(gate.budget_warning(370, "sandbox-exec", "0.5.5"))
-        self.assertIsNone(gate.budget_error(3 * 370 - 1, "sandbox-exec", "0.9.9"))
-        self.assertIn("over its budget", gate.budget_error(3 * 370, "sandbox-exec", "0.5.5"))
-        self.assertIsNone(gate.budget_warning(3 * 370, "sandbox-exec", "0.5.5"))
-        self.assertIn("over its budget", gate.budget_error(371, "sandbox-exec", "1.0.0"))
-        self.assertIsNone(gate.budget_warning(371, "sandbox-exec", "1.0.0"))
-        self.assertIn("over its budget", gate.budget_error(371, "sandbox-exec", "x"))
+                      gate.budget_warning(521, "sandbox-exec", "0.5.5"))
+        self.assertIsNone(gate.budget_warning(430, "sandbox-exec", "0.5.5"))
+        self.assertIsNone(gate.budget_error(3 * 430 - 1, "sandbox-exec", "0.9.9"))
+        self.assertIn("over its budget", gate.budget_error(3 * 430, "sandbox-exec", "0.5.5"))
+        self.assertIsNone(gate.budget_warning(3 * 430, "sandbox-exec", "0.5.5"))
+        self.assertIn("over its budget", gate.budget_error(521, "sandbox-exec", "1.0.0"))
+        self.assertIsNone(gate.budget_warning(521, "sandbox-exec", "1.0.0"))
+        self.assertIn("over its budget", gate.budget_error(521, "sandbox-exec", "x"))
         self.assertFalse(gate.performance_warns(None))
         self.assertRegex(gate.workspace_version() or "", r"^[0-9]+\.[0-9]+\.[0-9]+")
 

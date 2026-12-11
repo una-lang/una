@@ -1,0 +1,22 @@
+-- probe: the argument of an opaque predicate called as the predicate of `checked` flows into a
+-- refined parameter with no obligation; the predicate body assumes the refinement, so a
+-- division the verifier proved safe divides by zero at run time.
+-- spec: spec/12 §3 (refinement obligation at every argument passing), spec/06 §7
+-- expected: U5001 at `big_share(it)` (refinement `it > 0`), or the call refused
+module m
+
+pub kind Pos = Int where it > 0
+
+pub kind ProbeError = | Rejected
+
+predicate opaque big_share(n: Pos) -> Bool = 100 / n > 1
+
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  const y = checked(x, big_share(it)) else fail Rejected
+  y
+
+test "zero reaches the division"
+  do probe(0)
+  expect fails Rejected

@@ -1,0 +1,32 @@
+module m
+
+--- The body keeps the length of `xs`; `on stop` appends to it, and the loop's value is the
+--- state that `on stop` leaves. Tier 1 assumes the length from before the loop.
+pub grown() -> Int
+  diverges
+=
+  var xs = [1]
+  for ever
+    stop
+  on stop
+    xs = xs.append(item: 2)
+  const n = if xs.len == 1 then 1 else 0
+  100 / n
+
+--- The same with a dense array that `on stop` shortens: the index precondition of `get` is
+--- proven from the length before the loop.
+pub shrunk() -> Int
+  diverges
+=
+  var a = array([1, 2])
+  for ever
+    stop
+  on stop
+    a = array([7])
+  a.get(index: 1)
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  @console.print("{shrunk()}")

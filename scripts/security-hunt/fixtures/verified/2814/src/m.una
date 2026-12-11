@@ -1,0 +1,85 @@
+module m
+
+import std.collections (HashMap, PriorityQueue, Queue, Stack, empty_hash_map, empty_queue,
+  empty_stack, lowest_first
+)
+
+pub kind Pos = Int where it > 0
+
+--- A function whose result is 0, which is no `Pos`.
+zero(x: Int) -> Int = 0
+
+--- `zero` stored by `set` into a map whose values are `fn(Int) -> Pos`.
+pub map_set() -> Int
+=
+  var m: Map[Int, fn(Int) -> Pos] = empty_map()
+  edit m.set(key: 1, value: zero)
+  when m.get(key: 1)
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- The same through a hash map's `set`.
+pub hash_map_set() -> Int
+=
+  var m: HashMap[Int, fn(Int) -> Pos] = empty_hash_map()
+  edit m.set(key: 1, value: zero)
+  when m.get(key: 1)
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- The same through a stack's `push`.
+pub stack_push() -> Int
+=
+  var s: Stack[fn(Int) -> Pos] = empty_stack()
+  edit s.push(item: zero)
+  when s.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- The same through a queue's `push`.
+pub queue_push() -> Int
+=
+  var q: Queue[fn(Int) -> Pos] = empty_queue()
+  edit q.push(item: zero)
+  when q.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- The same through a priority queue's `push`.
+pub priority_push() -> Int
+=
+  var q: PriorityQueue[fn(Int) -> Pos, Int] = lowest_first()
+  edit q.push(item: zero, priority: 1)
+  when q.peek()
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- A function type nested in the stored value: `Option[fn(Int) -> Int]` into `Option[fn(Int) -> Pos]`.
+pub map_set_nested() -> Int
+=
+  var m: Map[Int, Option[fn(Int) -> Pos]] = empty_map()
+  const o: Option[fn(Int) -> Int] = Some(zero)
+  edit m.set(key: 1, value: o)
+  when m.get(key: 1)
+    is Some(inner) -> call_opt(inner)
+    is None -> 0
+
+call_opt(o: Option[fn(Int) -> Pos]) -> Int
+=
+  when o
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+--- A parameter of type `fn(Int) -> Int` stored as `fn(Int) -> Pos`.
+pub stored_param(f: fn(Int) -> Int) -> Int
+=
+  var m: Map[Int, fn(Int) -> Pos] = empty_map()
+  edit m.set(key: 1, value: f)
+  when m.get(key: 1)
+    is Some(g) -> 100 / g(5)
+    is None -> 0
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{map_set()}")

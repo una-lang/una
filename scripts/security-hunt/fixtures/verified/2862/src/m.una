@@ -1,0 +1,15 @@
+module m
+
+pub const step: U8 = 5
+
+--- Tier 1 proves this `ensures`: `-step` gets no `overflow` obligation, since its operand
+--- elaborates to the literal 5, and the binder's range then contradicts its value.
+pub flip() -> U8
+  ensures result == 7
+=
+  -step
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{flip()}")

@@ -50,7 +50,13 @@ It fails closed. The gate passes only when all of these hold:
   loopback port but to no other;
 - the native sample (`native.py`, #792): its size is the pinned one, its compared programs meet
   their floor, the interpreter and the native executable agree on every variant compared, and the
-  programs the native backend does not compile are exactly those pinned by name.
+  programs the native backend does not compile are exactly those pinned by name;
+- family V's fixed slice, the verified-run differential (`verified.py`, HC-1): no guardless twin
+  is accepted by the full check, no accepted program's run ends with U8001 in either engine, and
+  no sampled program diverges between them; every proven program is proven with every obligation
+  decided and every twin rejected with its expected codes; its size is the pinned one; every
+  operator, in each of its editions, has a clean run and a rejected twin, and a native comparison;
+  and its canaries, the recorded reproducers of #2811, #2814, #2815, #2862 and #2863, are caught.
 """
 
 import atexit
@@ -65,7 +71,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from . import drivers, native, oracle, sandbox
+from . import drivers, native, oracle, sandbox, verified
 from .families import (DEFAULT_EDITIONS, OPERATOR_EDITIONS, OPERATORS, SAMPLE_COUNT,
                        SAMPLE_EDITION, editions_for, family_of, sample_forms)
 from .families import conditions, dependencies, registry
@@ -236,7 +242,12 @@ WORKERS = 4
 # measurement of the whole gate: the first gate run of the release measures it, and the budget is
 # pinned again from that run. Y3 (100 programs, the rotated controls and forgeries of the review of
 # #1001) scales those 80 seconds for 500 programs to 96 for 600: 270 plus 96, rounded up to 5, 370.
-TIME_BUDGET_MACOS = 370
+# Family V's fixed slice (#2876, HC-1) adds 230 programs, each through the full check with the
+# solver, the 115 proven ones through a run too, and 12 native builds: run alone (`hunt verified
+# --workers 2`, where the gate shards on four), it took 24.5 and 27.1 seconds on 2026-12-10, under
+# load (1-minute load 46 to 52), and 59.2 seconds on the build of main 6098ae6e7 with its solver
+# linked (load 43): the slowest, rounded up to 5, 60, so 430.
+TIME_BUDGET_MACOS = 430
 # The budget of the gate on Linux (#793), in the hardened container of `scripts/hunt-linux.sh`,
 # where every run also starts the Landlock launcher: set from measured quiet runs on that
 # container, not from the macOS number. On Docker Desktop's VM on the same Apple M1 Max, the gate
@@ -245,7 +256,8 @@ TIME_BUDGET_MACOS = 370
 # With families D and Y (#1001), the macOS increase of 96 seconds scaled by the measured ratio
 # of the two platforms' budgets (390 / 270), 139 seconds, rounded up to 5: 530. An estimate, to be
 # measured on the release's first Linux run of the gate and pinned again.
-TIME_BUDGET_LINUX = 530
+# Family V's 60 seconds, scaled by the same ratio, 86.7, rounded up to 5: 620.
+TIME_BUDGET_LINUX = 620
 # The budget by sandbox backend. A backend with no budget here has none pinned, which is an error
 # of the gate: no platform runs unbudgeted.
 TIME_BUDGETS = {"sandbox-exec": TIME_BUDGET_MACOS, "landlock": TIME_BUDGET_LINUX}
@@ -1207,6 +1219,14 @@ def run(una, out_dir, tip, core_check, z3):
             errors.append(f"differ {r['name']}: tier 0 said {tier0[r['name']]!r} to must-reject "
                           f"and {r['verdict']!r} here")
 
+    # Family V's fixed slice, the verified-run differential (HC-1): the full check, the run and the
+    # native sample on pairs of a proven program and its guardless twin, with its own pins, floors
+    # and recorded canaries (`verified.py`).
+    verified_rows, verified_findings, verified_errors, verified_sizes, verified_tally = \
+        verified.run_slice(una, root, WORKERS, sharded=_sharded)
+    findings += verified_findings
+    errors += verified_errors
+
     # Canaries.
     canaries = {}
     canaries["differ"] = differ_canary(core_check, work)
@@ -1313,6 +1333,8 @@ def run(una, out_dir, tip, core_check, z3):
                    "not_compared": native_not_compared,
                    "skipped": [dict(s, name=r["name"]) for r in native_rows
                                for s in r["native"]["skipped"]]},
+        "verified": dict(verified_sizes, expected=verified.PINNED_PROGRAMS,
+                         seed=verified.SEED, counts=dict(verified.COUNTS)),
     }
     for key in ("reject", "keep", "oracle", "differ"):
         s = sizes[key]
@@ -1374,6 +1396,7 @@ def run(una, out_dir, tip, core_check, z3):
             "keep": {" ".join(map(str, k)): n for k, n in sorted(keep_tally.items())},
             "oracle": dict(sorted(oracle_tally.items())),
             "differ": {" ".join(map(str, k)): n for k, n in sorted(differ_tally.items())},
+            "verified": {" ".join(map(str, k)): n for k, n in sorted(verified_tally.items())},
         },
     }
     with open(os.path.join(root, "summary.json"), "w", encoding="utf-8") as f:
@@ -1392,6 +1415,12 @@ def run(una, out_dir, tip, core_check, z3):
         print(f"    not compared: {item['name']}: {item['why']}")
     for item in sizes["native"]["skipped"]:
         print(f"    variant not compared: {item['variant']}: {item['why']}")
+    v = sizes["verified"]
+    print(f"  verified: {v['programs']} of {v['expected']} programs, {v['proven_clean']} proven "
+          f"and run clean, {v['twins_rejected']} twins rejected, {v['native_compared']} of "
+          f"{v['native_sampled']} compared natively")
+    for item in v["known"]:
+        print(f"    known: {item}")
     print(f"  canaries: " + ", ".join(f"{k} {'caught' if v else 'MISSED'}"
                                       for k, v in sorted(canaries.items())))
     print(f"  termination pairs (outside T6, recorded): {len(termination)}")

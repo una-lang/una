@@ -3,7 +3,7 @@ function `(seed, edition) -> Program`, registered in `OPERATORS` by its id."""
 
 from . import (boundaries, composed, composed2, concurrency, conditions, dependencies, fragment,
                generics, handlers, keys, loops, numerics, ordering, payloads, registry, servers,
-               sums, timing, trusted)
+               sums, timing, trusted, verified)
 
 OPERATORS = {}
 OPERATORS.update(trusted.OPERATORS)
@@ -38,6 +38,12 @@ LOOP_OPERATORS = dict(loops.OPERATORS)
 # its own fixed slice (`hunt/numerics.py`), through must-reject, the oracle and its native sample,
 # so the fixed run of `OPERATORS` and its pins stay unchanged: it is kept apart too.
 NUMERIC_OPERATORS = dict(numerics.OPERATORS)
+
+# Family V, the verified-run differential (#2876, HC-1), is judged by the full check and a run, in
+# pairs of a proven program and its guardless twin (`hunt/verified.py`): its fixed slice is a
+# section of the gate of its own, never the tier-0 drivers' run of `OPERATORS`. Its operators take
+# `twin=False` besides the seed and the edition.
+VERIFIED_OPERATORS = dict(verified.OPERATORS)
 
 # The editions of the fixed run, by operator: 0.1 and 0.2 unless the operator's family says
 # otherwise. An operator of an edition 0.3 rule runs 0.2, as the edition gate's probe, and 0.3;
