@@ -309,6 +309,16 @@ mod tests {
         assert!(names.check_package(Some("acme"), "module").is_err());
         assert!(names.check_package(Some("acme"), "std_").is_err());
         assert!(names.check_package(Some("acme"), "Bad").is_err());
+        // #2742: a new name whose last segment a later edition reserved, or that has its
+        // skeleton, is refused at intake, though an entry logged before stays readable
+        // (`entry::tests::an_entry_about_a_name_reserved_later_still_replays`).
+        for reserved in ["const", "c0nst", "var", "test"] {
+            assert!(
+                names.check_package(Some("acme"), reserved).is_err(),
+                "{reserved}"
+            );
+        }
+        assert!(names.check_package(Some("acme"), "constant").is_ok());
     }
 
     #[test]

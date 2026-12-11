@@ -594,10 +594,11 @@ fn a_yank_or_advisory_comes_from_a_source_name() {
 }
 
 #[test]
-fn a_yank_or_advisory_names_no_reserved_package() {
-    // #2742: the last segment of the name of any package is not a reserved name of ADR 0122
-    // rule 45 and has not the skeleton of one (`spec/30 §3` rule 1). The registry refuses such
-    // names when it logs them; a client refuses a yank or an advisory about one as well.
+fn a_yank_or_advisory_about_a_name_reserved_later_still_reads() {
+    // #2742: these readers also replay a stored log, and the reserved names of ADR 0122 rule 45
+    // grow with editions (`const` and `var` since edition 0.5). A yank or an advisory about a
+    // name logged before its last segment was reserved still reads; rule 45 applies where a
+    // name is new (the registry's intake) or used (the manifest and the mounts, rule 7).
     let yank = |name: &str| {
         format!("ita-yank/1\nsource acme\nname {name}\nversion 0.3.0\nprevious none\n")
     };
@@ -606,54 +607,16 @@ fn a_yank_or_advisory_names_no_reserved_package() {
             "ita-advisory/1\nsource acme\nname {name}\nprevious none\nid ITA-1\nline 0.3\naffected 0.3.0\nfixed none\nseverity high\nsummary An overflow\n"
         )
     };
-    // The accepted twins: near a reserved name, with another skeleton.
-    for good in [
-        "acme/stdx",
-        "acme/stdlib",
-        "acme/tester",
-        "acme/consoles",
-        "acme/una_kit",
-        "acme/http_client",
-        "modules",
-    ] {
+    for logged in ["acme/const", "acme/c0nst", "acme/var", "const"] {
         assert_eq!(
-            parse_yank(&yank(good)).map(|y| y.name),
-            Ok(good.to_owned()),
-            "yank of {good}"
+            parse_yank(&yank(logged)).map(|y| y.name),
+            Ok(logged.to_owned()),
+            "yank of {logged}"
         );
         assert_eq!(
-            parse_advisory(&advisory(good)).map(|a| a.name),
-            Ok(good.to_owned()),
-            "advisory of {good}"
-        );
-    }
-    for bad in [
-        "std",
-        "acme/std",
-        "acme/s7d",
-        "acme/s_t_d",
-        "acme/prelude",
-        "acme/p_r_e_l_u_d_e",
-        "acme/module",
-        "acme/within",
-        "acme/test",
-        "acme/const",
-        "acme/http",
-        "acme/h77p",
-        "acme/c0nsole",
-        "acme/itaty",
-        "acme/una",
-        "acme/vvorkspace",
-    ] {
-        let read = parse_yank(&yank(bad));
-        assert!(
-            read.as_ref().is_err_and(|why| why.contains("reserved")),
-            "yank of `{bad}`: {read:?}"
-        );
-        let read = parse_advisory(&advisory(bad));
-        assert!(
-            read.as_ref().is_err_and(|why| why.contains("reserved")),
-            "advisory of `{bad}`: {read:?}"
+            parse_advisory(&advisory(logged)).map(|a| a.name),
+            Ok(logged.to_owned()),
+            "advisory of {logged}"
         );
     }
 }

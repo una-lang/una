@@ -268,4 +268,37 @@ mod tests {
             assert!(refused.contains("does not log"), "{action}: {refused}");
         }
     }
+
+    #[test]
+    fn an_entry_about_a_name_reserved_later_still_replays() {
+        // #2742: the registry replays its stored log at startup (`Registry::open`) and its
+        // witnesses read each entry they cosign (`Witness::cosign`), both through this reader.
+        // The reserved names of ADR 0122 rule 45 grow with editions (`const` since edition
+        // 0.5), so an entry about a name logged before it was reserved, or a release needing
+        // one, must still read; only the intake of a new name applies rule 45
+        // (`names::Names::check_package`).
+        let a = Signer::from_seed("acme.a", &[7; 32]);
+        let d = digest_string(&[3u8; 32]);
+        let release = |name: &str, needs: &str| {
+            format!(
+                "ita-release/1\nsource itaty\nname {name}\nversion 1.0.0\nprevious none\ndigest {d}\nmanifest {d}\nedition 0.4\n{needs}authority none\ntrust none\n"
+            )
+        };
+        for logged in ["acme/const", "acme/c0nst", "acme/var"] {
+            let entry = parse_entry(note(&release(logged, ""), &[&a]).as_bytes()).unwrap();
+            assert_eq!(entry.chain, logged);
+            let needing = release("acme/ledger", &format!("needs itaty {logged} 1.0.0\n"));
+            let entry = parse_entry(note(&needing, &[&a]).as_bytes()).unwrap();
+            assert_eq!(entry.chain, "acme/ledger");
+            let yank =
+                format!("ita-yank/1\nsource itaty\nname {logged}\nversion 1.0.0\nprevious 4 {d}\n");
+            let entry = parse_entry(note(&yank, &[&a]).as_bytes()).unwrap();
+            assert!(matches!(entry.kind, Kind::Yank(_)));
+            assert_eq!(entry.chain, logged);
+        }
+        // A yank from a source that is not a source name does not read (#2742).
+        let yank =
+            format!("ita-yank/1\nsource path\nname acme/ledger\nversion 1.0.0\nprevious 4 {d}\n");
+        assert!(parse_entry(note(&yank, &[&a]).as_bytes()).is_err());
+    }
 }

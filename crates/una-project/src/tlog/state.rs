@@ -95,11 +95,14 @@ fn expect<'t>(fields: &[(&'t str, &'t str)], at: usize, key: &str) -> Result<&'t
 }
 
 /// `name` when it is a package name, `name` or `owner/name` (ADR 0122 rules 6 and 44), the
-/// rule the manifest applies, whose last segment is not a reserved name of ADR 0122 rule 45 and
-/// does not have the skeleton of one (`spec/30 §3` rule 1: "the last segment of the name of any
-/// package"); a yank, advisory or release statement about any other name, or needing one, is
-/// refused (spec/30 §11 rules 6 and 11, #2674, #2676, #2742). The registry refuses such names
-/// when it logs them, so this is defense in depth. O(r · length) for the r reserved names.
+/// rule the manifest applies; a yank, advisory or release statement about any other name is
+/// refused (spec/30 §11 rules 6 and 11, #2674, #2676). O(length).
+///
+/// It does not apply rule 45's reserved names: these readers also replay a stored log (the
+/// registry at startup, its witnesses, the client's chains), and the reserved set grows with
+/// editions, so an entry logged lawfully before a word was reserved must stay readable. Rule 45
+/// is applied where a name is new or used: the registry's intake of a new name, the manifest's
+/// needs (U7008), and the mount of every package's needs (rule 7) (#2742).
 pub(crate) fn package_name(name: &str) -> Result<String, String> {
     let parsed = match name.split_once('/') {
         Some((owner, short)) => una_syntax::ita::PkgName {
@@ -112,16 +115,6 @@ pub(crate) fn package_name(name: &str) -> Result<String, String> {
         },
     };
     crate::ita::check_package_name(&parsed)?;
-    if let Some(reserved) = crate::names::reserved_like(&parsed.name) {
-        return Err(if parsed.name == reserved {
-            format!("`{name}` is not a package name: `{reserved}` is reserved")
-        } else {
-            format!(
-                "`{name}` is not a package name: `{}` has the skeleton of the reserved name `{reserved}`",
-                parsed.name
-            )
-        });
-    }
     Ok(name.to_owned())
 }
 
