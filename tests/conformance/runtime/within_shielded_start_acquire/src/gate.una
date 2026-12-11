@@ -1,0 +1,78 @@
+-- test: a task started inside a handler's operation, after the deadline of the `within` around that operation has passed, shares that deadline although the operation shields it, so its `acquire` fails at once and takes no token, and a later `acquire` outside the `within` takes it (spec/27 §7 rule 4, §10 rule 3, #3081)
+-- spec: spec/27 §7
+-- grant: console
+-- expect: run-output "after the deadline: took"
+-- The twin `within_shielded_together_acquire` makes the same call in a `together` task.
+-- `Limited` is `internal` (spec/27 §10 rule 4), so the text is released to the console through
+-- the policy `shown` of the trusted module `release`.
+module gate
+
+import release (shown)
+import std.limit (Limit, Limited, limiter)
+import std.time (millisecond)
+
+capability Work
+  op run() -> Unit
+    accepts internal
+
+--- Two calls at one token per 50 ms: the second waits for a refill, which the deadline of the
+--- `within` around the operation cuts at 10 ms, so the clock is past that deadline after it.
+wait_past() -> Unit
+  uses @slow: Limit[acquire]
+=
+  const first = attempt @slow.acquire()
+  const second = attempt @slow.acquire()
+  unit
+
+--- One call at `@gate`, whose outcome is dropped: whether it took the one token shows later.
+take() -> Unit
+  uses @gate: Limit[acquire]
+=
+  const got = attempt @gate.acquire()
+  unit
+
+--- The operation in progress completes whatever deadline passes (spec/27 §5 rule 5), but its
+--- interruptible operations started past the deadline fail at once, and so must those of the
+--- task it starts, which shares the deadline.
+late_run() -> Unit
+  uses @gate: Limit[acquire]
+  uses @slow: Limit[acquire]
+=
+  wait_past()
+  tasks
+    start take()
+  unit
+
+handler late() for Work
+  uses @gate: Limit[acquire]
+  uses @slow: Limit[acquire]
+  op run() = late_run()
+
+bounded() -> Unit
+  uses @work: Work[run]
+=
+  @work.run() within 10 * millisecond
+    if error use unit
+  unit
+
+grab() -> internal Text
+  uses @gate: Limit[acquire]
+=
+  const got = attempt @gate.acquire()
+  when got
+    is Ok(took) -> "took"
+    is Err(failure) -> "cut"
+
+checked_run() -> internal Text
+  uses @gate: Limit[acquire]
+  uses @slow: Limit[acquire]
+=
+  bounded() with @work = late()
+  grab()
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const bit = checked_run() with @gate = limiter(at_most: 1, per: 100000 * millisecond, waiting: 0), @slow = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+  @console.print(shown("after the deadline: {bit}"))
+  unit

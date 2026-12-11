@@ -1233,7 +1233,8 @@ impl<'p, 'w> Machine<'p, 'w> {
 
     /// The machine of the task `part` of the statement `scope`, `k` or, in quiet code, `q`
     /// (S-40), started here by this task: it shares the run, inherits the deadlines and
-    /// cancellations in force, and may make `--task-depth` calls below the `start`, within the
+    /// cancellations in force, the `within`s an operation in progress shields included, under
+    /// the same shield (#3081), and may make `--task-depth` calls below the `start`, within the
     /// maximum in force (`spec/27 §7`, ADR 0117 amendment of 2026-10-19 on S3, point 3).
     fn child(&self, scope: &Rc<TasksScope>, part: String) -> Machine<'p, 'w> {
         let mut task = scope.path.clone();
@@ -1284,13 +1285,13 @@ impl<'p, 'w> Machine<'p, 'w> {
             tasks_runs: vec![crate::concurrency::BlockCounts::default()],
             task_depth: self.task_depth,
             deadline: self.deadline.clone(),
-            withins: self
-                .withins
-                .iter()
-                .skip(self.within_shield)
-                .copied()
-                .collect(),
-            within_shield: 0,
+            // Every `within` in progress, those an operation in progress shields included: the
+            // task shares the deadlines that bound the waits of the code that starts it, and
+            // the same shield keeps the shielded ones from cutting it, as native code keeps
+            // every frame in `deadline::current` and the shield in its template (`spec/27 §7`
+            // rule 4, ADR 0117 amendment of 2026-10-19 on S2, point 5, #3081).
+            withins: self.withins.clone(),
+            within_shield: self.within_shield,
             cancels,
             cancel_shield: 0,
             scopes: Vec::new(),

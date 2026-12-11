@@ -723,3 +723,35 @@ fn an_acquire_past_a_for_ever_within_deadline_takes_no_token_in_both_engines() {
     assert!(fresh[0] > timeout, "{document}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_started_task_in_a_shielded_operation_takes_no_token_past_its_deadline_in_both_engines() {
+    // `spec/27 §7` rule 4 and §10 rule 3, #3081: a handler's operation under `within 10 ms`
+    // waits past the deadline, which shields it, then starts a task whose `acquire` at a fresh
+    // limiter fails at once, so the token stays for the `acquire` after the `within`. The
+    // interpreter once dropped the shielded `within` from the started task, which took the
+    // token, and printed "cut" where native code printed "took". The twin makes the same call
+    // in a `together` task, which both engines always ran so. Both run here under
+    // `--virtual-time`, with their whole traces compared.
+    for name in [
+        "within_shielded_start_acquire",
+        "within_shielded_together_acquire",
+    ] {
+        let case = root().join("tests/conformance/runtime").join(name);
+        let dir = std::env::temp_dir().join(format!("una-shielded-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        for file in ["ita.una", "ita.lock", "src/gate.una", "src/release.una"] {
+            std::fs::copy(case.join(file), dir.join(file)).unwrap();
+        }
+        let document = both_engines(&dir, name);
+        assert_eq!(
+            document["output"],
+            serde_json::json!(["after the deadline: took"]),
+            "{name}: {document}"
+        );
+        // The `within` around the operation times out once, after the operation completes.
+        assert_eq!(outcomes(&document, "timeout"), 1, "{name}: {document}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
