@@ -48,6 +48,18 @@
 //! of the components. Last, each floored call is visited once for each loop that holds it,
 //! O(k · n + L log k), where k is the number of floored calls, n the deepest nesting of loops,
 //! and L the number of loops. In all, O((V + E) log(V + E) + k · n + L log k).
+//!
+//! Section C, static chains: over the same resolved graph, the checker computes `D`, the
+//! longest chain of calls (frames) a started task can make in code rule B does not cover, which
+//! `una run` and the executable refuse a `--task-depth` below ([`Depth::chain`]). A node on a
+//! chain longer than the default `--task-depth` ([`DEFAULT_TASK_DEPTH`]) counts as unbounded
+//! instead, so that rule B applies to its calls and every program keeps a legal default run.
+//! O(V + E) more, in the order of the components.
+//!
+//! Section D, the trace and the line on standard error: each call that stands under a program
+//! counter above `public`, the depth floor included, is recorded ([`Checker::depth_mark`]) and
+//! marked in Core IR (`Program::raised_calls`); the engines count the frames of a task entered
+//! at such a call, and a task that ends alone under one writes no `aborted` event and no line.
 
 use std::collections::BTreeMap;
 
@@ -84,6 +96,26 @@ pub(crate) const BOUNDED_HOST: &[&str] = &[
     "dense_tensor_update",
     "dense_tensor_fold",
 ];
+
+/// The default `--task-depth` (`una_interp::concurrency::DEFAULT_TASK_DEPTH`), within the
+/// default `--max-depth` (`una_interp::DEFAULT_MAX_DEPTH`, 10,000): a chain of calls longer than
+/// this counts as unbounded (ADR 0117 amendment of 2026-12-11, C), so that the default run of
+/// every program is legal. The checker does not depend on the interpreter, so the value is
+/// repeated here, and `una_check::types::DEFAULT_TASK_CHAIN` exports it for the test of
+/// `una-cli` that holds the two equal.
+pub const DEFAULT_TASK_DEPTH: usize = 1000;
+
+/// What the depth analysis of a package finds (ADR 0117 amendment of 2026-12-11, B and C).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Depth {
+    /// The floor after each call of code a started task runs, by the call's span, and from the
+    /// entry of each loop that holds one, by the loop's span (B.3).
+    pub(crate) floors: BTreeMap<Span, Floor>,
+    /// `D`: the longest chain of calls, in frames, that a started task can make in code rule B
+    /// does not cover, at most [`DEFAULT_TASK_DEPTH`]; 0 when the package runs no started task
+    /// (C).
+    pub(crate) chain: usize,
+}
 
 /// A loop of code a started task may run, recorded while checking: the floor of a call in its
 /// body holds from the loop's entry, since the next iteration runs the body's start after it.
@@ -184,13 +216,13 @@ impl Nodes {
 }
 
 /// The floor after each call of code a started task runs, by the call's span, and from the
-/// entry of each loop that holds one, by the loop's span (B.1 to B.3). Empty when the program
-/// of the package runs no started task. O((V + E) log(V + E) + k · n + L log k), as the module
-/// states.
-pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeMap<Span, Floor> {
+/// entry of each loop that holds one, by the loop's span (B.1 to B.3), and the longest static
+/// chain `D` (C). Empty when the program of the package runs no started task. O((V + E) log(V
+/// + E) + k · n + L log k), as the module states.
+pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth {
     let mut out: BTreeMap<Span, Floor> = BTreeMap::new();
     if !super::switch::runs_tasks(env, findings, serves) {
-        return out;
+        return Depth::default();
     }
     let mut lambdas: BTreeMap<Span, usize> = BTreeMap::new();
     let mut lambda_homes: Vec<Option<usize>> = Vec::new();
@@ -375,6 +407,30 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
         out.sort_unstable();
         out.dedup();
     }
+    // The calls each node's code makes, by their position in `calls`, which is that of their
+    // edge in `findings.graph_edges`.
+    let mut by_node: Vec<Vec<usize>> = vec![Vec::new(); count];
+    for (position, (from, _)) in calls.iter().enumerate() {
+        if let Some(list) = from.and_then(|node| by_node.get_mut(node)) {
+            list.push(position);
+        }
+    }
+    // C: the frames a call adds before the code it reaches, beyond that code's own: one for a
+    // call of a standard function, counted whether or not an engine enters a frame for it, so
+    // that `D` stays an upper bound.
+    let host_frame = |position: usize| -> usize {
+        let standard = match findings.graph_edges.get(position).map(|edge| &edge.to) {
+            Some(Target::Function(g)) => env
+                .functions
+                .get(*g)
+                .is_some_and(|def| def.module >= env.prelude),
+            _ => false,
+        };
+        usize::from(standard)
+    };
+    // C: the frame of a node's own code. The hub of function values and the hubs of
+    // capabilities only dispatch to the code they reach, which has its own frame.
+    let frame = |node: usize| usize::from(node < hub);
     // The label of the check points each node's code records; a lambda's are those of its
     // function or handler.
     let mut own = vec![Label::public(); count];
@@ -426,6 +482,9 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
     }
     let mut bad = vec![false; count];
     let mut reach = vec![Label::public(); count];
+    // C: the longest chain of frames from entering each node whose code reaches no cycle and no
+    // unseen code, its own frame included; 0 for the others.
+    let mut longest = vec![0usize; count];
     for (members, cyclic) in &components {
         let mut is_bad = *cyclic || members.contains(&unseen);
         let mut label = Label::public();
@@ -439,12 +498,131 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
                 label = label.join(reach.get(t).unwrap_or(&Label::public()));
             }
         }
+        // A component that reaches no cycle is one node: its chain is its own frame and the
+        // deepest chain of its calls, each in an earlier component.
+        let mut chain = 0usize;
+        if !is_bad {
+            for &m in members {
+                for &position in by_node.get(m).into_iter().flatten() {
+                    let Some((_, to)) = calls.get(position) else {
+                        continue;
+                    };
+                    let deepest = to
+                        .iter()
+                        .map(|t| longest.get(*t).copied().unwrap_or(0))
+                        .max()
+                        .unwrap_or(0);
+                    chain = chain.max(deepest.saturating_add(host_frame(position)));
+                }
+                chain = chain.saturating_add(frame(m));
+            }
+        }
         for &m in members {
             if let Some(slot) = bad.get_mut(m) {
                 *slot = is_bad;
             }
             if let Some(slot) = reach.get_mut(m) {
                 *slot = label.clone();
+            }
+            if let Some(slot) = longest.get_mut(m) {
+                *slot = chain;
+            }
+        }
+    }
+    // C: the frames above each node that reaches no cycle, from the start of a started task
+    // along such nodes, the node's own frame included, callers first: a chain through a node is
+    // `above + longest - frame` frames long. The seeds are what a `start`'s expression calls and
+    // `handle`; with a dependency not checked with the package, also the hub and every
+    // handler, as for the code a started task runs below.
+    let mut above = vec![0usize; count];
+    let mut seeds: Vec<(usize, usize)> = Vec::new();
+    for (position, (edge, (_, to))) in findings.graph_edges.iter().zip(&calls).enumerate() {
+        if edge.in_start {
+            for &t in to {
+                seeds.push((t, host_frame(position).saturating_add(frame(t))));
+            }
+        }
+    }
+    if let Some(handle) = env.serve_handle {
+        seeds.push((handle, frame(handle)));
+    }
+    if foreign {
+        seeds.push((hub, 0));
+        for h in 0..handlers {
+            seeds.push((functions + h, 1));
+        }
+    }
+    for &(seed, frames) in &seeds {
+        if !bad.get(seed).copied().unwrap_or(true)
+            && let Some(slot) = above.get_mut(seed)
+        {
+            *slot = (*slot).max(frames.max(1));
+        }
+    }
+    for (members, _) in components.iter().rev() {
+        for &m in members {
+            let from = above.get(m).copied().unwrap_or(0);
+            if from == 0 {
+                continue;
+            }
+            for &position in by_node.get(m).into_iter().flatten() {
+                let Some((_, to)) = calls.get(position) else {
+                    continue;
+                };
+                for &t in to {
+                    let frames = from
+                        .saturating_add(host_frame(position))
+                        .saturating_add(frame(t));
+                    if !bad.get(t).copied().unwrap_or(true)
+                        && let Some(slot) = above.get_mut(t)
+                    {
+                        *slot = (*slot).max(frames);
+                    }
+                }
+            }
+        }
+    }
+    // The chain through each node: a node that only a cycle reaches has no `above`, and counts
+    // its own chain from its entry.
+    let through = |m: usize, above: &[usize]| -> usize {
+        let deep = longest.get(m).copied().unwrap_or(0);
+        let own = frame(m);
+        above
+            .get(m)
+            .copied()
+            .unwrap_or(0)
+            .max(own)
+            .saturating_add(deep)
+            .saturating_sub(own)
+    };
+    // C: a node on a chain longer than the default `--task-depth` counts as unbounded, and so
+    // does every node that reaches it, callees first: rule B then applies to their calls.
+    let mut long = false;
+    for m in 0..count {
+        if !bad.get(m).copied().unwrap_or(true)
+            && through(m, &above) > DEFAULT_TASK_DEPTH
+            && let Some(slot) = bad.get_mut(m)
+        {
+            *slot = true;
+            long = true;
+        }
+    }
+    if long {
+        for (members, _) in &components {
+            let reaches = members.iter().any(|&m| {
+                bad.get(m).copied().unwrap_or(true)
+                    || succ
+                        .get(m)
+                        .into_iter()
+                        .flatten()
+                        .any(|&t| bad.get(t).copied().unwrap_or(true))
+            });
+            if reaches {
+                for &m in members {
+                    if let Some(slot) = bad.get_mut(m) {
+                        *slot = true;
+                    }
+                }
             }
         }
     }
@@ -482,6 +660,15 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
             seed(t, &mut task, &mut work);
         }
     }
+    // `D`: the deepest chain through code a started task runs that reaches no cycle, no unseen
+    // code and no chain past the default (C). A node that only a cycle reaches counts its own
+    // chain from its entry: a task may enter it at any depth, and the frames above it are then
+    // those of an unbounded call, which rule B covers.
+    let chain = (0..count)
+        .filter(|&m| task.get(m).copied().unwrap_or(false) && !bad.get(m).copied().unwrap_or(true))
+        .map(|m| through(m, &above))
+        .max()
+        .unwrap_or(0);
     // The floor after a call: `δ(c)` when its code reaches a cycle or unseen code, and the
     // join of `δ_out` of its targets otherwise, all in earlier components.
     let floor_of =
@@ -506,12 +693,6 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
                 })
             }
         };
-    let mut by_node: Vec<Vec<usize>> = vec![Vec::new(); count];
-    for (position, (from, _)) in calls.iter().enumerate() {
-        if let Some(list) = from.and_then(|node| by_node.get_mut(node)) {
-            list.push(position);
-        }
-    }
     let mut floors_at = vec![Label::public(); calls.len()];
     let mut delta_out = vec![Label::public(); count];
     // An installation runs none of its handler's code: its edge makes that code code a started
@@ -595,13 +776,13 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> BTreeM
         let slot = out.entry(span).or_insert_with(|| (Label::public(), at));
         slot.0 = slot.0.join(&label);
     }
-    out
+    Depth { floors: out, chain }
 }
 
 /// After pass 2: every floor that pass 2 found was read by its checks, at a label at least as
 /// high; an internal error (U8001) otherwise, never an effect that a missing floor let pass.
 pub(crate) fn confirm(env: &Env<'_>, findings: &Findings, serves: bool, report: &mut Report<'_>) {
-    let found = floors(env, findings, serves);
+    let found = floors(env, findings, serves).floors;
     for (span, (label, _)) in &found {
         let used = env.depth_floor.get(span).map(|(l, _)| l.clone());
         let read = findings.depth_applied.contains(span);
@@ -651,6 +832,28 @@ impl Checker<'_, '_, '_> {
             self.findings.depth_loops.push(looped);
         }
         self.depth_after(span);
+    }
+
+    /// Records the call at `span`, whose choice or count `raise` also decides, when it stands
+    /// under a program counter above `public`: the program counter, the floor of a failure or a
+    /// loop, `raise` and the depth floor of the started task (ADR 0117 amendment of 2026-12-11,
+    /// D). A symbolic label counts as above `public`, since a caller may instantiate it so: a
+    /// call marked that need not be only hushes more aborts, each under a frame whose entry the
+    /// checker cannot show `public`. O(log n).
+    pub(crate) fn depth_mark(&mut self, span: Span, raise: &Label) {
+        if !self.labels() {
+            return;
+        }
+        let mut label = self.ctx.pc.join(raise);
+        if let Some(floor) = &self.ctx.floor {
+            label = label.join(floor);
+        }
+        if let Some((depth, _)) = &self.depth_floor {
+            label = label.join(depth);
+        }
+        if !label.is_public() {
+            self.findings.raised_calls.insert(span);
+        }
     }
 
     /// U4002 for an effect at `span`, named `what`, that accepts at most `bound` and stands

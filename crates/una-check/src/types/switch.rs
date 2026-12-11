@@ -181,18 +181,23 @@ impl Checker<'_, '_, '_> {
         };
         if prelude {
             if !super::timing::applies_function(self.env, def) {
+                // ADR 0117 amendment of 2026-12-11 (D): the engines count the call as a frame.
+                self.depth_mark(span, &Label::public());
                 return;
             }
             let raise = deep(self, name != "first_where");
+            self.depth_mark(span, &raise);
             self.switch_site(span, &raise, || {
                 format!("how many times this call of `{name}` applies its function")
             });
         } else if unseen {
             let raise = deep(self, false);
+            self.depth_mark(span, &raise);
             self.switch_site(span, &raise, || {
                 format!("what this call of `{name}` runs, whose code the label rules do not check,")
             });
         } else {
+            self.depth_mark(span, &Label::public());
             self.switch_site(span, &Label::public(), || {
                 format!("whether this call of `{name}` runs")
             });
