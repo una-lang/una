@@ -1,23 +1,25 @@
--- test: F32 elements are refused until their step lands, in an Array too, at any depth of a type: an Array[F32] written as a type, with a unit or a label on its element, made by array, array_filled or map, by a generic function of the package directly, nested in an Option or an Array, in a field of a generic kind, through a function value or a generic alias, is U2002, as Matrix[F32] is; so is a generic kind written at F32 whose field holds one, in a parameter, in another kind's field, and at the end of a chain of 70 kinds
+-- test: F32 elements are refused until their step lands, in an Array too, at any depth of a type: an Array[F32] written as a type, with a unit or a label on its element, made by array, array_filled or map, by a generic function of the package directly, nested in an Option or an Array, in a field of a generic kind, through a function value or a generic alias, is U2002, as Matrix[F32] is; so is a generic kind written at F32 whose field holds one, in a parameter, in another kind's field, and at the end of a chain of 70 kinds; the key is the whole instantiation, so a Bin[F64] value does not hide a Bin[F32] value after it; and a kind whose field names a later generic kind at F32, not refused at the field, is refused at the first value of it
 -- spec: spec/29 §17
--- expect: error U2002 at src/dense.una:30:16
--- expect: error U2002 at src/dense.una:32:36
--- expect: error U2002 at src/dense.una:34:29
--- expect: error U2002 at src/dense.una:36:36
--- expect: error U2002 at src/dense.una:40:30
--- expect: error U2002 at src/dense.una:42:13
--- expect: error U2002 at src/dense.una:46:29
--- expect: error U2002 at src/dense.una:50:29
--- expect: error U2002 at src/dense.una:54:9
--- expect: error U2002 at src/dense.una:59:29
--- expect: error U2002 at src/dense.una:61:34
--- expect: error U2002 at src/dense.una:63:16
--- expect: error U2002 at src/dense.una:67:29
--- expect: error U2002 at src/dense.una:69:16
--- expect: error U2002 at src/dense.una:71:15
--- expect: error U2002 at src/dense.una:74:6
--- expect: error U2002 at src/dense.una:76:14
--- expect: error U2002 at src/dense.una:288:12
+-- expect: error U2002 at src/dense.una:32:16
+-- expect: error U2002 at src/dense.una:34:36
+-- expect: error U2002 at src/dense.una:36:29
+-- expect: error U2002 at src/dense.una:38:36
+-- expect: error U2002 at src/dense.una:42:30
+-- expect: error U2002 at src/dense.una:44:13
+-- expect: error U2002 at src/dense.una:48:29
+-- expect: error U2002 at src/dense.una:52:29
+-- expect: error U2002 at src/dense.una:56:9
+-- expect: error U2002 at src/dense.una:61:29
+-- expect: error U2002 at src/dense.una:63:34
+-- expect: error U2002 at src/dense.una:65:16
+-- expect: error U2002 at src/dense.una:69:29
+-- expect: error U2002 at src/dense.una:71:16
+-- expect: error U2002 at src/dense.una:73:15
+-- expect: error U2002 at src/dense.una:76:6
+-- expect: error U2002 at src/dense.una:78:14
+-- expect: error U2002 at src/dense.una:290:12
+-- expect: error U2002 at src/dense.una:292:54
+-- expect: error U2002 at src/dense.una:302:28
 module dense
 
 pub measure Meter
@@ -286,3 +288,15 @@ pub kind L70[T]
   items: Array[T]
 
 pub far(c: L1[F32]) -> Int = 0
+
+pub both(x: F64, y: F32) -> Int = bin(x).items.len + bin(y).items.len
+
+pub kind Early
+  b: Late[F32]
+
+pub kind Late[T]
+  items: Array[T]
+
+pub late[T](x: T) -> Late[T] = Late(items: array_filled(length: 1, value: x))
+
+pub early(x: F32) -> Int = Early(b: late(x)).b.items.len

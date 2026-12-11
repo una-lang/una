@@ -18,7 +18,7 @@ use una_syntax::{FileId, Interner, Span, Symbol};
 
 use super::Report;
 use super::closest;
-use super::dense::{dense_f32, dense_float, dense_numeric, holds_f32_array};
+use super::dense::{dense_f32, dense_float, dense_numeric, f32_array_refusal};
 use super::label::{Accepts, Label};
 use super::ty::{
     AliasId, CapId, Declared, Dense, FnRefinements, FnTy, FnUse, KindId, KindLabels, Names,
@@ -3077,13 +3077,15 @@ impl<'a> Env<'a> {
                 // an `Array[F32]` that no written `Array` names (`spec/29 §17`). The fields of
                 // a kind declared later are not lowered yet while kinds are; a value of such a
                 // type is refused where its declaration is checked instead.
-                if expected > 0 && holds_f32_array(self, &kind) {
+                if expected > 0
+                    && let Some(message) = f32_array_refusal(
+                        self,
+                        &kind,
+                        "this type holds an `Array` of `F32` elements at these arguments: `F32` elements are refused until their step lands (`spec/29 §17`)",
+                    )
+                {
                     if reports {
-                        report.error(
-                            Code::U2002,
-                            ident.span,
-                            "this type holds an `Array` of `F32` elements at these arguments: `F32` elements are refused until their step lands (`spec/29 §17`)".to_owned(),
-                        );
+                        report.error(Code::U2002, ident.span, message.to_owned());
                     }
                     return Declared::error();
                 }
@@ -3177,13 +3179,15 @@ impl<'a> Env<'a> {
         let base = alias.base.base.substitute(args);
         // A generic alias at `F32`, as `Vec[F32]` with `kind Vec[T] = Array[T]`, makes an
         // `Array[F32]` that no written `Array` names (`spec/29 §17`).
-        if !args.is_empty() && holds_f32_array(self, &base) {
+        if !args.is_empty()
+            && let Some(message) = f32_array_refusal(
+                self,
+                &base,
+                "this type is an `Array` of `F32` elements, or holds one, at these arguments: `F32` elements are refused until their step lands (`spec/29 §17`)",
+            )
+        {
             if reports {
-                report.error(
-                    Code::U2002,
-                    ident.span,
-                    "this type is an `Array` of `F32` elements, or holds one, at these arguments: `F32` elements are refused until their step lands (`spec/29 §17`)".to_owned(),
-                );
+                report.error(Code::U2002, ident.span, message.to_owned());
             }
             return Declared::error();
         }

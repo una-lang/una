@@ -1255,18 +1255,19 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             // already has one. The types are walked in source order and share the kind
             // instantiations already followed, each followed once for the declaration.
             if module != env.prelude && report.count() == started {
-                let mut seen = super::dense::KindsSeen::new();
+                let mut seen = super::dense::KindsSeen::default();
                 let first = records
                     .types
                     .iter()
                     .find(|(_, ty)| super::dense::holds_f32_array_in(env, ty, &mut seen))
                     .map(|(span, _)| *span);
                 if let Some(span) = first {
-                    report.error(
-                        Code::U2002,
-                        span,
-                        "this value's type is an `Array` of `F32` elements, or holds one: `F32` elements are refused until their step lands (`spec/29 §17`), in an `Array` too".to_owned(),
-                    );
+                    let message = if seen.too_deep {
+                        super::dense::TOO_DEEP
+                    } else {
+                        "this value's type is an `Array` of `F32` elements, or holds one: `F32` elements are refused until their step lands (`spec/29 §17`), in an `Array` too"
+                    };
+                    report.error(Code::U2002, span, message.to_owned());
                 }
             }
             findings

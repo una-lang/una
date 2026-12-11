@@ -1,4 +1,4 @@
--- test: the twin of dense_f32_elements with F64 elements, which have landed: the same written types, constructors, generic functions, nested results, generic kind fields, function values and generic aliases over F64 are accepted, and so are a generic kind at F64 in a parameter, in another kind's field and at the end of a chain of 70 kinds
+-- test: the twin of dense_f32_elements with F64 elements, which have landed: the same written types, constructors, generic functions, nested results, generic kind fields, function values and generic aliases over F64 are accepted, and so are a generic kind at F64 in a parameter, in another kind's field and at the end of a chain of 70 kinds; so are a Bin[F64] value beside another, and a kind whose field names a later generic kind at F64
 -- spec: spec/29 §17
 module dense
 
@@ -268,3 +268,15 @@ pub kind L70[T]
   items: Array[T]
 
 pub far(c: L1[F64]) -> Int = 0
+
+pub both(x: F64, y: F64) -> Int = bin(x).items.len + bin(y).items.len
+
+pub kind Early
+  b: Late[F64]
+
+pub kind Late[T]
+  items: Array[T]
+
+pub late[T](x: T) -> Late[T] = Late(items: array_filled(length: 1, value: x))
+
+pub early(x: F64) -> Int = Early(b: late(x)).b.items.len
