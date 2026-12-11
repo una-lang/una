@@ -371,12 +371,43 @@ fn a_file_with_crlf_line_ends_gets_one_edit_of_the_bytes_una_fix_writes() {
 
     let clean = "module clean\n\npub double(x: Int) -> Int = x + x\n";
     let root = package("crlf_only", &[("clean.una", &crlf(clean))]);
+    // #2666: it parses, so the format step writes it, and its `formatted` line lists it.
+    let human = una_in(&root, &["fix", "--dry-run", "--tier", "0", "."]);
+    assert_eq!(
+        String::from_utf8(human.stdout).unwrap(),
+        "formatted src/clean.una\n"
+    );
     let document = reproduces(&root, "0").unwrap();
     assert_eq!(document["applied"], serde_json::json!([]));
     assert_eq!(edits(&document), [("1:1".to_owned(), clean.to_owned())]);
     assert_eq!(
         std::fs::read_to_string(root.join("src/clean.una")).unwrap(),
         clean
+    );
+}
+
+/// #2666: a module with `\r\n` line ends that does not parse has no canonical form, so no
+/// `formatted` line names it, but `una fix` still writes it with `\n` line ends (`spec/13 §5`):
+/// the human output lists it on a `normalized` line, as the dry run's `edits` hold it.
+#[test]
+fn a_file_with_crlf_line_ends_that_does_not_parse_is_listed_as_normalized() {
+    let broken = "module broken\n\npub half(x: Int) -> Int\n=\n  const y = x / 2\n  y + )\n";
+    let root = package(
+        "crlf_unparsed",
+        &[("broken.una", &broken.replace('\n', "\r\n"))],
+    );
+    let human = una_in(&root, &["fix", "--dry-run", "--tier", "0", "."]);
+    assert_eq!(
+        String::from_utf8(human.stdout).unwrap(),
+        "normalized src/broken.una: \\r\\n line ends written as \\n\n"
+    );
+    let document = reproduces(&root, "0").unwrap();
+    assert_eq!(document["applied"], serde_json::json!([]));
+    assert_eq!(document["formatted"], serde_json::json!([]));
+    assert_eq!(edits(&document), [("1:1".to_owned(), broken.to_owned())]);
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/broken.una")).unwrap(),
+        broken
     );
 }
 

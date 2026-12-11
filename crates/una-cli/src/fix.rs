@@ -147,13 +147,17 @@ enum Stop {
     Manifest(Box<Package>, Vec<Diagnostic>),
 }
 
-/// What the run wrote before a stop: nothing, unless the stop came at the final check.
+/// What the run wrote before a stop: nothing, unless the stop came at the final check or at a
+/// failed write after other files were written (#2666).
 #[derive(Clone, Copy)]
 struct Written<'a> {
     rounds: usize,
     stopped: Stopped,
     applied: &'a [Applied],
     formatted: &'a [String],
+    /// The files written only with `\n` for their `\r\n` line ends, which no `formatted`
+    /// line names (#2666).
+    line_ends: &'a [String],
     /// The composed edits of what was written, against the files as read (#2625).
     edits: &'a [OriginalEdit],
     /// Whether the stop came after the files were written: its output then says what was.
@@ -167,6 +171,7 @@ impl Written<'_> {
         stopped: Stopped::Done,
         applied: &[],
         formatted: &[],
+        line_ends: &[],
         edits: &[],
         after_writes: false,
     };
@@ -179,15 +184,19 @@ pub(crate) fn fix_command(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<ExitStatus> {
-    fix_with(path, options, &mut || {}, stdout, stderr)
+    let root = crate::write_root(path);
+    let mut write = |disk: &Path, text: &str| crate::write_through_rename(&root, disk, text);
+    fix_with(path, options, &mut || {}, &mut write, stdout, stderr)
 }
 
 /// [`fix_command`], which calls `before_load` before each load of the package after the
-/// first: the tests change the manifest there, as an editor saving it during the run would.
+/// first, and writes each changed file with `write`: the tests change the manifest there, as
+/// an editor saving it during the run would, and make a write fail, as a full disk would.
 fn fix_with(
     path: &Path,
     options: FixOptions,
     before_load: &mut dyn FnMut(),
+    write: &mut dyn FnMut(&Path, &str) -> io::Result<()>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<ExitStatus> {
@@ -327,32 +336,34 @@ fn fix_with(
         }
     }
     let edits = original_edits(&original, &modules, &composed);
-    if !options.dry_run {
-        for (name, module) in &modules {
-            if module.invalid || original.get(name) == Some(&module.text) && !module.crlf {
-                continue;
-            }
-            if let Err(error) =
-                crate::write_through_rename(&crate::write_root(path), &module.disk, &module.text)
-            {
-                writeln!(
-                    stderr,
-                    "error: cannot write `{}`: {error}",
-                    module.disk.display()
-                )?;
-                return Ok(ExitStatus::Usage);
-            }
-        }
-    }
+    let line_ends = line_ends_only(&modules, &formatted);
     // The files are written: a stop here reports what was written with the manifest's errors.
     let written = Written {
         rounds,
         stopped,
         applied: &applied,
         formatted: &formatted,
+        line_ends: &line_ends,
         edits: &edits,
         after_writes: true,
     };
+    if !options.dry_run {
+        let mut done: BTreeSet<&str> = BTreeSet::new();
+        for (name, module) in &modules {
+            if module.invalid || original.get(name) == Some(&module.text) && !module.crlf {
+                continue;
+            }
+            if let Err(error) = write(&module.disk, &module.text) {
+                writeln!(
+                    stderr,
+                    "error: cannot write `{}`: {error}; no further file is written",
+                    module.disk.display()
+                )?;
+                return partly_written(written, &done, &options, stdout, stderr);
+            }
+            done.insert(name.as_str());
+        }
+    }
     let package = match reload(path, &modules, &pinned, before_load, stderr)? {
         Ok(package) => package,
         Err(stop) => return end(stop, written, &options, stdout, stderr),
@@ -412,6 +423,7 @@ fn fix_with(
     for file in &formatted {
         writeln!(stdout, "formatted {file}")?;
     }
+    print_line_ends(&line_ends, stdout)?;
     for skip in &skipped {
         writeln!(
             stdout,
@@ -483,9 +495,10 @@ fn refuse(
 }
 
 /// Prints what a stopped run wrote: with `--json`, the `una.fix/1` document with `diagnostics`,
-/// its composed `edits` included (#2625); otherwise its `fixed` and `formatted` lines and, when
-/// the rounds did not finish, its `stopped:` line. No final check ran, so nothing is listed as
-/// skipped. `Some` with the exit status when the document cannot be rendered.
+/// its composed `edits` included (#2625); otherwise its `fixed`, `formatted` and `normalized`
+/// lines (#2666) and, when the rounds did not finish, its `stopped:` line. No final check ran,
+/// so nothing is listed as skipped. `Some` with the exit status when the document cannot be
+/// rendered.
 fn print_written(
     written: Written<'_>,
     diagnostics: &[Diagnostic],
@@ -528,9 +541,81 @@ fn print_written(
     for file in written.formatted {
         writeln!(stdout, "formatted {file}")?;
     }
+    print_line_ends(written.line_ends, stdout)?;
     print_stopped(written.stopped, stdout)?;
     stdout.flush()?;
     Ok(None)
+}
+
+/// The output of a run whose write of a file failed after it wrote the files of `done` (#2666):
+/// what it wrote, as a stop after the writes reports it, restricted to those files, with exit
+/// code 2. A failure at the first file wrote nothing, and prints nothing more, as a usage error
+/// before the writes. O(a + f + e) in the applied edits, files and composed edits.
+fn partly_written(
+    written: Written<'_>,
+    done: &BTreeSet<&str>,
+    options: &FixOptions,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> io::Result<ExitStatus> {
+    if done.is_empty() {
+        return Ok(ExitStatus::Usage);
+    }
+    let applied: Vec<Applied> = written
+        .applied
+        .iter()
+        .filter(|edit| done.contains(edit.file.as_str()))
+        .cloned()
+        .collect();
+    let formatted: Vec<String> = written
+        .formatted
+        .iter()
+        .filter(|file| done.contains(file.as_str()))
+        .cloned()
+        .collect();
+    let line_ends: Vec<String> = written
+        .line_ends
+        .iter()
+        .filter(|file| done.contains(file.as_str()))
+        .cloned()
+        .collect();
+    let edits: Vec<OriginalEdit> = written
+        .edits
+        .iter()
+        .filter(|edit| done.contains(edit.file.as_str()))
+        .cloned()
+        .collect();
+    let written = Written {
+        applied: &applied,
+        formatted: &formatted,
+        line_ends: &line_ends,
+        edits: &edits,
+        ..written
+    };
+    match print_written(written, &[], options, stdout, stderr)? {
+        Some(failed) => Ok(failed),
+        None => Ok(ExitStatus::Usage),
+    }
+}
+
+/// The modules that `una fix` writes, or with `--dry-run` would write, with `\n` for their
+/// `\r\n` line ends (ADR 0015 D2) and that the format step did not change, as a module that
+/// does not parse: no `formatted` line names them, so the human output lists them apart
+/// (#2666). In path order.
+fn line_ends_only(modules: &BTreeMap<String, Module>, formatted: &[String]) -> Vec<String> {
+    modules
+        .iter()
+        .filter(|(name, module)| module.crlf && !module.invalid && !formatted.contains(*name))
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// The `normalized` lines of the files of [`line_ends_only`] (`spec/13 §5`, #2666).
+fn print_line_ends(files: &[String], stdout: &mut dyn Write) -> io::Result<()> {
+    for file in files {
+        writeln!(stdout, "normalized {file}: \\r\\n line ends written as \\n")?;
+    }
+    Ok(())
 }
 
 /// The `stopped:` line of rounds that did not finish (`spec/13 §5`).
@@ -1088,11 +1173,19 @@ mod tests {
     /// A locked package of edition 0.5 whose one module is [`MODULE`], under a directory of its
     /// own named by `name`.
     fn package(name: &str) -> PathBuf {
+        package_of(name, &[("m.una", MODULE)])
+    }
+
+    /// A locked package of edition 0.5 whose modules are `modules`, each a path under `src/`
+    /// and its text, under a directory of its own named by `name`.
+    fn package_of(name: &str, modules: &[(&str, &str)]) -> PathBuf {
         let root = std::env::temp_dir().join(format!("una-2606-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("ita.una"), manifest("0.5")).unwrap();
-        std::fs::write(root.join("src/m.una"), MODULE).unwrap();
+        for (path, text) in modules {
+            std::fs::write(root.join("src").join(path), text).unwrap();
+        }
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let status = crate::run(
             ["una", "ita", "lock", root.to_str().unwrap()],
@@ -1114,16 +1207,18 @@ mod tests {
     /// `una fix --json` of `root` at tier 0, with `change` called before each load after the
     /// first with its count from 1: its exit status, its document and its stderr.
     fn fix(root: &Path, change: &mut dyn FnMut(usize)) -> (ExitStatus, serde_json::Value, String) {
-        let (status, out, err) = fix_in(root, true, change);
+        let (status, out, err) = fix_in(root, true, None, change);
         let document = serde_json::from_slice(out.as_bytes()).unwrap_or(serde_json::Value::Null);
         (status, document, err)
     }
 
     /// `una fix` of `root` at tier 0, with `--json` when `json`, with `change` called before
-    /// each load after the first: its exit status, its stdout and its stderr.
+    /// each load after the first, and with the write of the module `src/<fails>` failing when
+    /// `fails` names one: its exit status, its stdout and its stderr.
     fn fix_in(
         root: &Path,
         json: bool,
+        fails: Option<&str>,
         change: &mut dyn FnMut(usize),
     ) -> (ExitStatus, String, String) {
         let options = FixOptions {
@@ -1138,8 +1233,26 @@ mod tests {
             loads += 1;
             change(loads);
         };
+        let failing = fails.map(|name| Path::new("src").join(name));
+        let mut write = |disk: &Path, text: &str| {
+            if failing
+                .as_deref()
+                .is_some_and(|failing| disk.ends_with(failing))
+            {
+                return Err(std::io::Error::other("no space left on the test's device"));
+            }
+            crate::write_through_rename(root, disk, text)
+        };
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = fix_with(root, options, &mut before_load, &mut out, &mut err).unwrap();
+        let status = fix_with(
+            root,
+            options,
+            &mut before_load,
+            &mut write,
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
         (
             status,
             String::from_utf8_lossy(&out).into_owned(),
@@ -1273,7 +1386,7 @@ mod tests {
         ] {
             let root = package(name);
             let manifest_path = root.join("ita.una");
-            let (status, stdout, stderr) = fix_in(&root, false, &mut |count| {
+            let (status, stdout, stderr) = fix_in(&root, false, None, &mut |count| {
                 if count == 5 {
                     std::fs::write(&manifest_path, &text).unwrap();
                 }
@@ -1287,6 +1400,103 @@ mod tests {
             assert_eq!(fixed.len(), 2, "{name}: {stdout}");
             std::fs::remove_dir_all(&root).unwrap();
         }
+    }
+
+    /// #2666: the modules of [`MODULE`] as `src/a.una` and `src/m.una`, which `una fix` writes
+    /// in path order.
+    fn two_modules(name: &str) -> PathBuf {
+        let a = MODULE.replace("module m", "module a");
+        package_of(name, &[("a.una", a.as_str()), ("m.una", MODULE)])
+    }
+
+    fn module_a(root: &Path) -> String {
+        std::fs::read_to_string(root.join("src/a.una")).unwrap()
+    }
+
+    /// #2666: a write that fails after files were written is a usage error (exit code 2) that
+    /// still reports what was written, as a stop after the writes does: with `--json`, the
+    /// document whose `applied`, `formatted` and `edits` hold only the files written, and in
+    /// human mode their `fixed` and `formatted` lines. The file that failed and every file after
+    /// it are left as they were.
+    #[test]
+    fn a_write_that_fails_after_writes_reports_the_files_written() {
+        let root = two_modules("write-fails-json");
+        let (status, out, stderr) = fix_in(&root, true, Some("m.una"), &mut |_| {});
+        assert_eq!(status, ExitStatus::Usage, "{stderr}");
+        assert!(
+            stderr.contains("cannot write `") && stderr.contains("no further file is written"),
+            "{stderr}"
+        );
+        let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(module_a(&root), FIXED.replace("module m", "module a"));
+        assert_eq!(module(&root), MODULE);
+        assert_eq!(document["rounds"], 2, "{document}");
+        assert_eq!(document["diagnostics"], serde_json::json!([]));
+        assert_eq!(document["skipped"], serde_json::json!([]));
+        let files = |key: &str| -> Vec<String> {
+            document[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["file"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let applied = files("applied");
+        assert_eq!(applied.len(), 2, "{document}");
+        assert!(applied.iter().all(|file| file == "src/a.una"), "{document}");
+        let edits = files("edits");
+        assert!(!edits.is_empty(), "{document}");
+        assert!(edits.iter().all(|file| file == "src/a.una"), "{document}");
+        for file in document["formatted"].as_array().unwrap() {
+            assert_eq!(file, "src/a.una", "{document}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let root = two_modules("write-fails-human");
+        let (status, stdout, stderr) = fix_in(&root, false, Some("m.una"), &mut |_| {});
+        assert_eq!(status, ExitStatus::Usage, "{stderr}");
+        let fixed: Vec<&str> = stdout
+            .lines()
+            .filter(|line| line.starts_with("fixed "))
+            .collect();
+        assert_eq!(fixed.len(), 2, "{stdout}");
+        assert!(
+            fixed
+                .iter()
+                .all(|line| line.starts_with("fixed src/a.una:")),
+            "{stdout}"
+        );
+        assert!(!stdout.contains("src/m.una"), "{stdout}");
+        assert_eq!(module(&root), MODULE);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// #2666: a write that fails at the first file wrote nothing, so it reports no edit: a
+    /// usage error with no document, as a stop before the writes; a run whose writes all
+    /// succeed reports both files.
+    #[test]
+    fn a_write_that_fails_at_the_first_file_reports_nothing_written() {
+        let root = two_modules("write-fails-first");
+        let (status, out, stderr) = fix_in(&root, true, Some("a.una"), &mut |_| {});
+        assert_eq!(status, ExitStatus::Usage, "{stderr}");
+        assert!(stderr.contains("cannot write `"), "{stderr}");
+        assert_eq!(out, "", "nothing was written: no document");
+        assert_eq!(module_a(&root), MODULE.replace("module m", "module a"));
+        assert_eq!(module(&root), MODULE);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let root = two_modules("write-succeeds");
+        let (status, out, stderr) = fix_in(&root, true, None, &mut |_| {});
+        assert_eq!(status, ExitStatus::Success, "{stderr}");
+        let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            document["applied"].as_array().unwrap().len(),
+            4,
+            "{document}"
+        );
+        assert_eq!(module_a(&root), FIXED.replace("module m", "module a"));
+        assert_eq!(module(&root), FIXED);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     fn files(lock: &str) -> Files {
