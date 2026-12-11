@@ -1,7 +1,6 @@
--- test: `chars` reserves its result against the memory budget before it allocates: the 100,000 texts of one scalar value of a text of 100,000 bytes do not fit 1 MiB, so the run stops with U6003 at the call, never an abort of the process
+-- test: `chars` reserves its result against the memory budget before it allocates: the 100,000 texts of one scalar value of a text of 100,000 bytes do not fit 1 MiB, so the run stops with U6003 at the call, never an abort of the process. The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list unchecked and its outcome at this size is the allocator's (#2983)
 -- spec: spec/11 §7
--- grant: console
--- expect: error U6003 at src/main.una:21:21
+-- expect: error U6003 at src/main.una:21:19
 module main
 
 --- A text of `b` bytes: `head`, then `fill`, one byte, until it is `b` bytes long.
@@ -12,16 +11,12 @@ long_text(head: Text, fill: Text, b: Int) -> Text
     t = "{t}{fill}"
   t
 
-row_chars() -> Unit
-  uses @console: Console[print]
-=
-  const t = long_text("a", fill: "x", b: 100000)
-  var total = 0
-  for i in 0..<1
-    total = total + t.chars().len
-  @console.print("chars {total}")
+--- The length of `items`, at a call, where both engines check the memory budget.
+count_of(items: List[Text]) -> Int = items.len
 
 pub main() -> Unit
   uses @console: Console[print]
 =
-  row_chars()
+  const t = long_text("a", fill: "x", b: 100000)
+  const scalars = t.chars()
+  @console.print("chars {count_of(scalars)}")

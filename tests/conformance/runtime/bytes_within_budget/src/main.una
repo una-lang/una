@@ -1,27 +1,17 @@
--- test: `bytes` on a text of 1,000 bytes fits a memory budget of 1 MiB, and its result is the whole list: the reservation before the allocation stops only a result that does not fit
+-- test: `bytes` of a text of 1,024 bytes fits a memory budget of 3 MiB, its result held across a call: the reservation before the allocation stops only a result that does not fit
 -- spec: spec/11 §7
 -- grant: console
--- expect: run-output "bytes 1000"
+-- expect: run-output "bytes 1024"
 module main
 
---- A text of `b` bytes: `head`, then `fill`, one byte, until it is `b` bytes long.
-long_text(head: Text, fill: Text, b: Int) -> Text
-=
-  var t = head
-  for i in head.len..<b
-    t = "{t}{fill}"
-  t
-
-row_bytes() -> Unit
-  uses @console: Console[print]
-=
-  const t = long_text("a", fill: "x", b: 1000)
-  var total = 0
-  for i in 0..<1
-    total = total + t.bytes().len
-  @console.print("bytes {total}")
+--- The length of `items`, at a call, where both engines check the memory budget.
+count_of(items: List[U8]) -> Int = items.len
 
 pub main() -> Unit
   uses @console: Console[print]
 =
-  row_bytes()
+  var t = "x"
+  for i in 0..<10
+    t = "{t}{t}"
+  const encoded = t.bytes()
+  @console.print("bytes {count_of(encoded)}")

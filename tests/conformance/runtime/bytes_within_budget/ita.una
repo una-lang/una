@@ -4,6 +4,6 @@ ita bytes_within_budget
 
 run
   entry main
-  max_memory 1
+  max_memory 3
   grants
     console

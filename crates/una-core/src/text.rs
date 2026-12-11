@@ -40,6 +40,27 @@ impl Text {
         self.scalars
     }
 
+    /// The bytes the text's buffer holds room for, at least its length: what an append in
+    /// place may fill before the buffer grows (#3025).
+    pub fn capacity(&self) -> usize {
+        self.text.capacity()
+    }
+
+    /// The bytes that a copy of the index of positions allocates, 0 until a positional
+    /// operation builds it: what a copy of the text allocates besides its buffer (#3025).
+    pub fn index_bytes(&self) -> usize {
+        self.index
+            .get()
+            .map_or(0, |index| index.len().saturating_mul(std::mem::size_of::<usize>()))
+    }
+
+    /// Makes room for `additional` more bytes in one growth, as `String::reserve` does: to the
+    /// larger of twice the capacity and what is needed, so the appends that follow do not
+    /// grow the buffer again (#3025).
+    pub fn reserve(&mut self, additional: usize) {
+        self.text.reserve(additional);
+    }
+
     /// Appends `part` in place (#261), in O(length of `part`): the count and the flag are
     /// updated, and a built index extended, not recomputed (`spec/22 §6` rule 2).
     pub fn push_str(&mut self, part: &str) {

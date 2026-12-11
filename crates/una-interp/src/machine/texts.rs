@@ -1,20 +1,23 @@
-//! The prelude's text functions whose result can be larger than their arguments: `split`,
-//! `chars` and `bytes`, which make a list, and `join`, `replace` and `quote_json`, which make a
-//! text (`spec/22 §2`, `spec/23 §4` rule 2). Each one computes the bytes of its result first,
-//! in one pass over its arguments, and reserves them against the memory budget before it
-//! allocates (`spec/11 §7`, #3025): a result that does not fit aborts the run with U6003, `this
-//! call exceeds the memory limit of N MiB`, at the call, never the process at the allocator's
-//! hard ceiling. The sizes are computed in checked arithmetic, so a size whose computation
-//! overflows fails the check, as a dense buffer's does (`dense.rs`). Each function stays
-//! O(b + m) in time, b the bytes of the text and m those of the other arguments: the pass that
-//! sizes the result is one more pass of the same order.
+//! The prelude's text functions that make a new text or a list of texts (`spec/22 §2`,
+//! `spec/23 §4` rule 2): `split`, `chars` and `bytes`, which make a list; `join`, `replace` and
+//! `quote_json`, whose result can be larger than their arguments; the copies of `trim`,
+//! `trim_start`, `trim_end`, `slice`, `to_upper` and `to_lower`; and interpolation, a
+//! concatenation made new or appended in place (`spec/22 §6` rule 2). Each one computes the
+//! bytes of its result first, in one pass over its arguments, and reserves them against the
+//! memory budget before it allocates (`spec/11 §7`, #3025): a result that does not fit aborts
+//! the run with U6003, `this call exceeds the memory limit of N MiB`, at the call or the
+//! interpolation, never the process at the allocator's hard ceiling. The sizes are computed in
+//! checked arithmetic, so a size whose computation overflows fails the check, as a dense
+//! buffer's does (`dense.rs`). Each function stays O(b + m) in time, b the bytes of the text
+//! and m those of the other arguments: the pass that sizes the result is one more pass of the
+//! same order, and an append in place stays O(appended part).
 
 use std::rc::Rc;
 
 use una_core::Text;
 use una_syntax::Span;
 
-use super::{Flow, Machine};
+use super::{Flow, Machine, fault};
 use crate::value::Value;
 
 /// The heap bytes of one text value besides its UTF-8 buffer: the reference-counted block of
@@ -24,6 +27,18 @@ const TEXT_BLOCK: usize = std::mem::size_of::<Text>() + 2 * std::mem::size_of::<
 
 /// The bytes of one element of a list.
 const ELEMENT: usize = std::mem::size_of::<Value<'static>>();
+
+/// The fault of a concatenation of a value that is not a text, which checking excludes.
+const NOT_TEXT: &str = "`concat` of a value that is not a `Text`";
+
+/// The bytes of `parts` together: `None` when one is not a text, `Some(None)` when the sum
+/// overflows, which the caller reports as over the budget.
+fn added_bytes(parts: &[Value<'_>]) -> Option<Option<usize>> {
+    parts.iter().try_fold(Some(0usize), |size, part| match part {
+        Value::Text(part) => Some(size.and_then(|size| size.checked_add(part.len()))),
+        _ => None,
+    })
+}
 
 impl<'p> Machine<'p, '_> {
     /// `split(t, on)` (`spec/22 §2` rule 1): the pieces are counted and measured first, then
@@ -114,6 +129,83 @@ impl<'p> Machine<'p, '_> {
     pub(super) fn quote_json(&self, t: &str, span: Span) -> Flow<'p> {
         let size = una_core::json::quoted_len(t);
         self.text_within(size, span, |out| una_core::json::push_quoted(out, t))
+    }
+
+    /// A copy of `part`, a text of its own: `trim`, `trim_start`, `trim_end` and `slice`.
+    pub(super) fn copied(&self, part: &str, span: Span) -> Flow<'p> {
+        self.text_within(Some(part.len()), span, |out| out.push_str(part))
+    }
+
+    /// `to_upper(t)` or `to_lower(t)` (`upper`): ASCII letters mapped in place in the copy, so
+    /// the result, of the bytes of `t`, is allocated once.
+    pub(super) fn ascii_case(&self, t: &str, upper: bool, span: Span) -> Flow<'p> {
+        self.text_within(Some(t.len()), span, |out| {
+            out.push_str(t);
+            if upper {
+                out.make_ascii_uppercase();
+            } else {
+                out.make_ascii_lowercase();
+            }
+        })
+    }
+
+    /// `concat(parts...)`, an interpolation made into a new text: the parts' bytes measured
+    /// first. A part that is not a text is a fault, which checking excludes.
+    pub(super) fn concat(&self, parts: &[Value<'p>], span: Span) -> Flow<'p> {
+        let size = added_bytes(parts).ok_or_else(|| fault(NOT_TEXT))?;
+        self.text_within(size, span, |out| {
+            for part in parts {
+                if let Value::Text(part) = part {
+                    out.push_str(part);
+                }
+            }
+        })
+    }
+
+    /// Appends `parts` to `text` in place, an interpolation `"{t}..."` whose `t` nothing reads
+    /// later (`Machine::appends_in_place`): the growth of its buffer is reserved first, the
+    /// buffer, its block and its index copied when another reference holds the text, which
+    /// `Rc::make_mut` then copies, else only the bytes the buffer grows by. The buffer grows
+    /// once, to the larger of twice its capacity and what is needed, as an append always did.
+    pub(super) fn append_in_place(
+        &self,
+        mut text: Rc<Text>,
+        parts: &[Value<'p>],
+        span: Span,
+    ) -> Flow<'p> {
+        let added = added_bytes(parts)
+            .ok_or_else(|| fault(NOT_TEXT))?
+            .ok_or_else(|| self.over_budget(span))?;
+        let need = text
+            .len()
+            .checked_add(added)
+            .ok_or_else(|| self.over_budget(span))?;
+        let shared = Rc::strong_count(&text) > 1 || Rc::weak_count(&text) > 0;
+        // A copy's buffer has exactly the text's bytes.
+        let capacity = if shared { text.len() } else { text.capacity() };
+        let grown = if need > capacity {
+            need.max(capacity.saturating_mul(2))
+        } else {
+            capacity
+        };
+        let cost = if shared {
+            grown
+                .saturating_add(TEXT_BLOCK)
+                .saturating_add(text.index_bytes())
+        } else {
+            grown - capacity
+        };
+        if !self.fits(cost) {
+            return Err(self.over_budget(span));
+        }
+        let out = Rc::make_mut(&mut text);
+        out.reserve(added);
+        for part in parts {
+            if let Value::Text(part) = part {
+                out.push_str(part);
+            }
+        }
+        Ok(Value::Text(text))
     }
 
     /// A text of `size` bytes (`None` when its computation overflowed) that `write` writes,

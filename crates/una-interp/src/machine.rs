@@ -2041,6 +2041,7 @@ impl<'p, 'w> Machine<'p, 'w> {
         let Rhs::Prim {
             prim: Prim::Concat,
             args,
+            span,
             ..
         } = rhs
         else {
@@ -2054,9 +2055,10 @@ impl<'p, 'w> Machine<'p, 'w> {
             Err(stop) => return Some(Err(stop)),
         };
         let mut parts = parts.into_iter();
-        let Some(Value::Text(mut text)) = parts.next() else {
+        let Some(Value::Text(text)) = parts.next() else {
             return None;
         };
+        let parts: Vec<Value<'p>> = parts.collect();
         if !self.dead_after(first, rest) {
             return None;
         }
@@ -2078,14 +2080,8 @@ impl<'p, 'w> Machine<'p, 'w> {
                 *value = Value::Unit;
             }
         }
-        let grown = Rc::make_mut(&mut text);
-        for part in parts {
-            match part {
-                Value::Text(part) => grown.push_str(&part),
-                _ => return Some(Err(fault("`concat` of a value that is not a `Text`"))),
-            }
-        }
-        Some(Ok(Value::Text(text)))
+        // Its growth is reserved against the memory budget first (#3025).
+        Some(self.append_in_place(text, &parts, *span))
     }
 
     /// `let name = f(x, ...) in rest` where arguments of the call are bindings at their last
@@ -3473,6 +3469,10 @@ impl<'p, 'w> Machine<'p, 'w> {
                     let same = self.equal_at(a, b, *span)?;
                     return Ok(Value::Bool(same == (*prim == Prim::Eq)));
                 }
+                // Interpolation reserves its text against the memory budget first (#3025).
+                if *prim == Prim::Concat {
+                    return self.concat(&args, *span);
+                }
                 // Interpolation writes a structured value in its Una form (ADR 0068).
                 if *prim == Prim::ToText
                     && let Some(value) = args.first()
@@ -4474,7 +4474,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             }
             "is_digits" => Value::Bool(text(0)?.chars().all(|c| c.is_ascii_digit())),
             "starts_with" => Value::Bool(text(0)?.starts_with(text(1)?.as_str())),
-            "trim" => Value::text(text(0)?.trim()),
+            "trim" => return self.copied(text(0)?.trim(), span),
             // The text functions of edition 0.2 (`spec/22 §2`).
             // The builders of `texts.rs`: each reserves its result against the memory budget
             // before it allocates, so over it the run aborts with U6003 here (#3025).
@@ -4519,10 +4519,10 @@ impl<'p, 'w> Machine<'p, 'w> {
                     return Err(precondition(SLICE_OUTSIDE, span));
                 }
                 // O(result) once the text's index is built (`spec/22 §6` rule 1).
-                Value::text(t.slice(start, end))
+                return self.copied(t.slice(start, end), span);
             }
-            "to_upper" => Value::text(&text(0)?.to_ascii_uppercase()),
-            "to_lower" => Value::text(&text(0)?.to_ascii_lowercase()),
+            "to_upper" => return self.ascii_case(&text(0)?, true, span),
+            "to_lower" => return self.ascii_case(&text(0)?, false, span),
             "chars" => return self.chars(&text(0)?, span),
             "parse_int" => return parse_int(&text(0)?),
             // The functions of `F64` (`spec/29`, ADR 0114 rule 3.9).
@@ -4590,8 +4590,8 @@ impl<'p, 'w> Machine<'p, 'w> {
                 Value::F64(_) => none(),
                 _ => return Err(bad()),
             },
-            "trim_start" => Value::text(text(0)?.trim_start()),
-            "trim_end" => Value::text(text(0)?.trim_end()),
+            "trim_start" => return self.copied(text(0)?.trim_start(), span),
+            "trim_end" => return self.copied(text(0)?.trim_end(), span),
             "bytes" => return self.bytes(&text(0)?, span),
             "to_int" => {
                 let t = text(0)?;

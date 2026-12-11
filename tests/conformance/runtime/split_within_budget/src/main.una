@@ -1,4 +1,4 @@
--- test: `split` on a text of 1,000 bytes fits a memory budget of 1 MiB, and its result is the whole list: the reservation before the allocation stops only a result that does not fit
+-- test: `split` on a text of 1,000 bytes fits a memory budget of 1 MiB, its result held across a call: the reservation before the allocation stops only a result that does not fit
 -- spec: spec/11 §7
 -- grant: console
 -- expect: run-output "split 1000"
@@ -12,17 +12,12 @@ long_text(head: Text, fill: Text, b: Int) -> Text
     t = "{t}{fill}"
   t
 
-row_split() -> Unit
-  uses @console: Console[print]
-=
-  const t = long_text("a", fill: ",", b: 1000)
-  const on = ","
-  var total = 0
-  for i in 0..<1
-    total = total + t.split(on: on).len
-  @console.print("split {total}")
+--- The length of `items`, at a call, where both engines check the memory budget.
+count_of(items: List[Text]) -> Int = items.len
 
 pub main() -> Unit
   uses @console: Console[print]
 =
-  row_split()
+  const t = long_text("a", fill: ",", b: 1000)
+  const parts = t.split(on: ",")
+  @console.print("split {count_of(parts)}")
