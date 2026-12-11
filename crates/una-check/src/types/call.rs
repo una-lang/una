@@ -1258,11 +1258,6 @@ impl<'a> Checker<'_, 'a, '_> {
         };
         if !subst.is_empty() {
             self.instantiation(def.name, &def.type_params, subst, values, span);
-            // A generic function of the package can make an `Array[F32]` from its own
-            // `Array[T]` (`spec/29 §17`), as a prelude function can below.
-            if def.module != self.env.prelude {
-                self.dense_result(&result, span);
-            }
         }
         if def.requires {
             self.obligation(ObligationKind::Precondition, span, None);

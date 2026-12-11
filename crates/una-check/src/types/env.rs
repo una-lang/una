@@ -18,7 +18,7 @@ use una_syntax::{FileId, Interner, Span, Symbol};
 
 use super::Report;
 use super::closest;
-use super::dense::{dense_f32, dense_float, dense_numeric};
+use super::dense::{dense_f32, dense_float, dense_numeric, holds_f32_array};
 use super::label::{Accepts, Label};
 use super::ty::{
     AliasId, CapId, Declared, Dense, FnRefinements, FnTy, FnUse, KindId, KindLabels, Names,
@@ -3159,10 +3159,20 @@ impl<'a> Env<'a> {
         if alias.refinement.is_some() {
             refinements.push(Refinement::Alias(id, args.to_vec()));
         }
-        Declared {
-            base: alias.base.base.substitute(args),
-            refinements,
+        let base = alias.base.base.substitute(args);
+        // A generic alias at `F32`, as `Vec[F32]` with `kind Vec[T] = Array[T]`, makes an
+        // `Array[F32]` that no written `Array` names (`spec/29 §17`).
+        if !args.is_empty() && holds_f32_array(self, &base) {
+            if reports {
+                report.error(
+                    Code::U2002,
+                    ident.span,
+                    "this type is an `Array` of `F32` elements, or holds one, at these arguments: `F32` elements are refused until their step lands (`spec/29 §17`)".to_owned(),
+                );
+            }
+            return Declared::error();
         }
+        Declared { base, refinements }
     }
 }
 

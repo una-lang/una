@@ -1,12 +1,28 @@
--- test: F32 elements are refused until their step lands, in an Array too, which takes every other element type: an Array[F32] written as a type, or made by array, array_filled, map or a generic function of the package, is U2002, as Matrix[F32] is
+-- test: F32 elements are refused until their step lands, in an Array too, at any depth of a type: an Array[F32] written as a type, with a unit or a label on its element, made by array, array_filled or map, by a generic function of the package directly, nested in an Option or an Array, in a field of a generic kind, through a function value or a generic alias, is U2002, as Matrix[F32] is
 -- spec: spec/29 §17
--- expect: error U2002 at src/dense.una:11:16
--- expect: error U2002 at src/dense.una:13:36
--- expect: error U2002 at src/dense.una:15:29
--- expect: error U2002 at src/dense.una:17:36
--- expect: error U2002 at src/dense.una:21:30
--- expect: error U2002 at src/dense.una:23:13
+-- expect: error U2002 at src/dense.una:27:16
+-- expect: error U2002 at src/dense.una:29:36
+-- expect: error U2002 at src/dense.una:31:29
+-- expect: error U2002 at src/dense.una:33:36
+-- expect: error U2002 at src/dense.una:37:30
+-- expect: error U2002 at src/dense.una:39:13
+-- expect: error U2002 at src/dense.una:43:29
+-- expect: error U2002 at src/dense.una:47:29
+-- expect: error U2002 at src/dense.una:51:9
+-- expect: error U2002 at src/dense.una:56:29
+-- expect: error U2002 at src/dense.una:58:34
+-- expect: error U2002 at src/dense.una:60:16
+-- expect: error U2002 at src/dense.una:64:29
+-- expect: error U2002 at src/dense.una:66:16
+-- expect: error U2002 at src/dense.una:68:15
 module dense
+
+pub measure Meter
+
+pub kind Vec[T] = Array[T]
+
+pub kind Bin[T]
+  items: Array[T]
 
 pub written(a: Array[F32]) -> Int = 0
 
@@ -21,3 +37,32 @@ pub wrap[T](x: T) -> Array[T] = array_filled(length: 1, value: x)
 pub wrapped(x: F32) -> Int = wrap(x).len
 
 pub grid(m: Matrix[F32]) -> Int = 0
+
+pub some[T](x: T) -> Option[Array[T]] = Some(array_filled(length: 1, value: x))
+
+pub nested(x: F32) -> Int = [some(x)].len
+
+pub grid_of[T](x: T) -> Array[Array[T]] = array_filled(length: 1, value: array_filled(length: 1, value: x))
+
+pub doubly(x: F32) -> Int = grid_of(x).len
+
+pub valued(x: F32) -> Int
+=
+  const w = wrap
+  w(x).len
+
+apply[A, B](f: fn(A) -> B, x: A) -> B = f(x)
+
+pub passed(x: F32) -> Int = apply(wrap, x).len
+
+pub each(xs: List[F32]) -> Int = xs.map(each: wrap).len
+
+pub aliased(a: Vec[F32]) -> Int = 0
+
+pub bin[T](x: T) -> Bin[T] = Bin(items: array_filled(length: 1, value: x))
+
+pub binned(x: F32) -> Int = bin(x).items.len
+
+pub lengths(a: Array[F32 of Meter]) -> Int = 0
+
+pub hidden(a: Array[secret F32]) -> Int = 0

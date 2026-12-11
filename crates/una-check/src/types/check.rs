@@ -1245,6 +1245,29 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             super::generic::second_class(report, &vars, &instantiations, &mut escaped);
             // Each solved variable resolved once, however many types name it (ADR 0077 3a).
             let resolver = vars.resolver();
+            let mut records = records;
+            for ty in records.types.values_mut() {
+                *ty = resolver.resolve_labeled(ty);
+            }
+            // `spec/29 §17`: an `Array[F32]` at any depth of a value's type, which only an
+            // instantiation at `F32` can make once written types are checked, is U2002 at the
+            // first value that has it: one diagnostic for the declaration, and none where it
+            // already has one.
+            if module != env.prelude && report.count() == started {
+                let first = records
+                    .types
+                    .iter()
+                    .filter(|(_, ty)| super::dense::holds_f32_array(env, ty))
+                    .map(|(span, _)| *span)
+                    .min_by_key(|span| (span.start, span.end));
+                if let Some(span) = first {
+                    report.error(
+                        Code::U2002,
+                        span,
+                        "this value's type is an `Array` of `F32` elements, or holds one: `F32` elements are refused until their step lands (`spec/29 §17`), in an `Array` too".to_owned(),
+                    );
+                }
+            }
             findings
                 .records
                 .absorb(records, |ty| resolver.resolve_labeled(ty));

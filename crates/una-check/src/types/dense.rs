@@ -20,9 +20,10 @@ use una_syntax::Span;
 use una_syntax::ast::{Arg, BinaryOp, Convention, Expr, ExprKind, Literal};
 
 use super::check::{Checker, Role, Site};
+use super::env::Env;
 use super::label::Label;
 use super::records::{DenseOp, Res};
-use super::ty::{Dense, Shared, Ty};
+use super::ty::{Dense, KindId, Shared, Ty};
 use super::units::Unit;
 use crate::names::prelude::DENSE_HIDDEN;
 
@@ -524,6 +525,66 @@ pub(crate) fn dense_f32(ty: &Ty) -> bool {
     match ty {
         Ty::Labeled(_, inner) | Ty::Refined(_, inner) | Ty::Measured(_, inner) => dense_f32(inner),
         Ty::F32 => true,
+        _ => false,
+    }
+}
+
+/// The deepest a kind's fields are followed by [`holds_f32_array`], against a kind that
+/// recurses at ever larger arguments.
+const KIND_DEPTH: usize = 64;
+
+/// Whether `ty`, a resolved type, holds an `Array` of `F32` elements at any depth: as itself,
+/// in a type argument, an element, a function type's parameters, result or failure, or a
+/// field of a generic kind at its arguments (`spec/29 §17`, "What has landed"). An
+/// instantiation at `F32` makes such a type where no written type names it, as
+/// `Option[Array[T]]` or a generic alias does at `T = F32`. Linear in the size of `ty` and of
+/// the fields of the generic kinds it names, each kind at each argument list once.
+pub(crate) fn holds_f32_array(env: &Env<'_>, ty: &Ty) -> bool {
+    holds(env, ty, &mut Vec::new())
+}
+
+fn holds(env: &Env<'_>, ty: &Ty, seen: &mut Vec<(KindId, Vec<Ty>)>) -> bool {
+    match ty {
+        Ty::Dense(dense, element) => {
+            (*dense == Dense::Array && dense_f32(element)) || holds(env, element, seen)
+        }
+        Ty::List(inner)
+        | Ty::Labeled(_, inner)
+        | Ty::Refined(_, inner)
+        | Ty::Measured(_, inner) => holds(env, inner, seen),
+        Ty::Map(key, value) => holds(env, key, seen) || holds(env, value, seen),
+        Ty::Coll(_, args) => args.iter().any(|arg| holds(env, arg, seen)),
+        Ty::Fn(function) => {
+            function.params.iter().any(|param| holds(env, param, seen))
+                || holds(env, &function.result, seen)
+                || function
+                    .fails
+                    .as_ref()
+                    .is_some_and(|fails| holds(env, fails, seen))
+        }
+        Ty::Kind(id, args) => {
+            if args.iter().any(|arg| holds(env, arg, seen)) {
+                return true;
+            }
+            // A kind without arguments has only written field types, which lowering checks.
+            let key = (*id, args.to_vec());
+            if args.is_empty() || seen.len() >= KIND_DEPTH || seen.contains(&key) {
+                return false;
+            }
+            seen.push(key);
+            let Some(kind) = env.kinds.get(*id) else {
+                return false;
+            };
+            kind.record
+                .iter()
+                .flatten()
+                .chain(
+                    kind.variants
+                        .iter()
+                        .flat_map(|variant| variant.fields.iter()),
+                )
+                .any(|field| holds(env, &field.ty.base.substitute(args), seen))
+        }
         _ => false,
     }
 }
@@ -1485,20 +1546,11 @@ impl Checker<'_, '_, '_> {
     }
 
     /// U2002 at `span` when `ty`, the result of a call, is a matrix or a tensor whose element
-    /// type is not numeric (ADR 0120 rule 26), as a constructor or `map` can make one, or an
-    /// array of `F32` elements, which `spec/29 §17` refuses until they land.
+    /// type is not numeric (ADR 0120 rule 26), as a constructor or `map` can make one. An
+    /// `Array[F32]` anywhere in a value's type is refused once the declaration's types are
+    /// resolved ([`holds_f32_array`]).
     pub(crate) fn dense_result(&mut self, ty: &Ty, span: Span) {
         if self.module == self.env.prelude {
-            return;
-        }
-        if let Some((Dense::Array, element)) = self.dense_of(ty) {
-            if dense_f32(&self.resolve(&element)) {
-                self.report.error(
-                    Code::U2002,
-                    span,
-                    "`Array` does not take `F32` elements yet, and this call makes an `Array[F32]`: `F32` elements are refused until their step lands (`spec/29 §17`)".to_owned(),
-                );
-            }
             return;
         }
         let Some((dense @ (Dense::Matrix | Dense::Tensor), element)) = self.dense_of(ty) else {

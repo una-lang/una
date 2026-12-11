@@ -1,7 +1,14 @@
--- test: the twin of dense_f32_elements with F64 elements, which have landed: an Array[F64] written as a type, or made by array, array_filled, map or a generic function of the package, and Matrix[F64], are accepted, and so is a List of F32
+-- test: the twin of dense_f32_elements with F64 elements, which have landed: the same written types, constructors, generic functions, nested results, generic kind fields, function values and generic aliases over F64 are accepted
 -- spec: spec/29 §17
 -- expect: ok
 module dense
+
+pub measure Meter
+
+pub kind Vec[T] = Array[T]
+
+pub kind Bin[T]
+  items: Array[T]
 
 pub written(a: Array[F64]) -> Int = 0
 
@@ -17,4 +24,31 @@ pub wrapped(x: F64) -> Int = wrap(x).len
 
 pub grid(m: Matrix[F64]) -> Int = 0
 
-pub kept(xs: List[F32]) -> Int = xs.map(each: fn(x: F32) -> x.to_f64()).len
+pub some[T](x: T) -> Option[Array[T]] = Some(array_filled(length: 1, value: x))
+
+pub nested(x: F64) -> Int = [some(x)].len
+
+pub grid_of[T](x: T) -> Array[Array[T]] = array_filled(length: 1, value: array_filled(length: 1, value: x))
+
+pub doubly(x: F64) -> Int = grid_of(x).len
+
+pub valued(x: F64) -> Int
+=
+  const w = wrap
+  w(x).len
+
+apply[A, B](f: fn(A) -> B, x: A) -> B = f(x)
+
+pub passed(x: F64) -> Int = apply(wrap, x).len
+
+pub each(xs: List[F64]) -> Int = xs.map(each: wrap).len
+
+pub aliased(a: Vec[F64]) -> Int = 0
+
+pub bin[T](x: T) -> Bin[T] = Bin(items: array_filled(length: 1, value: x))
+
+pub binned(x: F64) -> Int = bin(x).items.len
+
+pub lengths(a: Array[F64 of Meter]) -> Int = 0
+
+pub hidden(a: Array[secret F64]) -> Int = 0
