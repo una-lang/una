@@ -1,6 +1,6 @@
 ---
 construct: let edit and edit parameters
-editions: ["0.2", "0.3", "0.4"]
+editions: ["0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/17 §1", "spec/17 §2", "spec/17 §3", "spec/17 §5", "spec/17 §6", "spec/17 §7", "spec/04 §2"]
 codes: [U0103, U2018, U2019, U2020, U2021, U3013, U4001, U7007]
 ---

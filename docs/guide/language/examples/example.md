@@ -188,27 +188,7 @@ Further rules:
 
 Examples are the same in editions `0.1` and `0.2`. In edition `0.3` the declaration is written [`test`](test.md): an `example` declaration there is U0103 with the exact rewrite of the keyword, which `una fix` applies. In editions `0.4` and `0.5` the declaration is `test` and `example` is an ordinary name, with no U0103 and no rewrite. Edition `0.3` also adds boundaries (modules whose authority `una.toml` limits, see [`[boundaries]`](../../configure/boundaries.md)): the `given` handlers of an example of a boundary module count against its ceiling (U3021), and a `do` line that calls into a boundary from outside it grants it nothing by name (U3020). Learn more: [A ceiling for a module: boundaries](/learn/authority/a-ceiling-for-a-module-boundaries/).
 
-The first example of this page, in edition `0.5`:
-
-```una
--- edition 0.5
-module shop
-
-pub kind OrderError = | TooMany
-
-pub add_units(units: Int) -> Int
-  fails OrderError
-=
-  if units > 100 then fail TooMany else units + 1
-
-test "adding a unit"
-  do add_units(1)
-  expect result == 2
-
-test "too many units"
-  do add_units(101)
-  expect fails TooMany
-```
+The first example of this page in edition `0.5`, where it is written `test`, is on the page of [`test`](test.md#edition).
 
 ## Normative source
 
