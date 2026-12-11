@@ -297,9 +297,6 @@ fn index(
     }
 }
 
-// Tests may unwrap freely (compiler/conventions.md §1); the fixtures set Unix modes (#2536).
-#[allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
-#[cfg(unix)]
 /// What the editor shows for a root whose load failed (#2616), where it checks nothing under
 /// any edition, as `una check` of the root checks nothing. A refusal, [`LoadError::Unreadable`]
 /// such as a search for the manifest that fails closed (#2535, #2420), is shown on the root's
@@ -355,6 +352,9 @@ fn manifest_alone(root: &Path, overlay: &BTreeMap<PathBuf, String>) -> Option<Ch
     })
 }
 
+// Tests may unwrap freely (compiler/conventions.md §1); the fixtures set Unix modes (#2536).
+#[allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
 

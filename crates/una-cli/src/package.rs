@@ -975,7 +975,8 @@ fn unresolved(at: &Path, error: &std::io::Error) -> String {
 
 /// Whether the search for an enclosing manifest looks into the directory of `meta`, read with
 /// no link followed: one that neither its group nor all users can write into, whoever owns it;
-/// off Unix, where no mode is read, any directory that is not a symbolic link. A symbolic link is never searched (review 1 of #2615, M1): its own mode,
+/// off Unix, where no mode is read, any directory that is not a symbolic link. A symbolic link
+/// is never searched (review 1 of #2615, M1): its own mode,
 /// 0o755 on macOS, says nothing of the directory it names, as `/tmp` names `/private/tmp`
 /// (1777), so the search stops there with no manifest, as at a directory others can write. A
 /// path made canonical has no link among its ancestors, so this changes nothing for a file
