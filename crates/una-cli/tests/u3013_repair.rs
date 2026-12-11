@@ -216,3 +216,42 @@ fn up_to_edition_0_4_the_edit_binds_with_let() {
     std::fs::write(root.join("src/m.una"), &fixed).unwrap();
     assert_eq!(diagnostics(&root), Vec::<Value>::new());
 }
+
+/// Review 7 of #2644: a `[` in a text literal or a comment frees no later name, so the hoisted
+/// calls never take the name of the module constant `noted2` and shadow it. The fixed source
+/// checks clean and prints what the program means, `Report[112` (`noted(3) * noted(4) + 100`),
+/// never `Report[15`.
+#[test]
+fn a_bracket_in_a_text_or_a_comment_frees_no_later_name() {
+    for (name, opener) in [
+        ("text", "const banner: Text = \"Report[\"\n"),
+        (
+            "comment",
+            "-- see List[\nconst banner: Text = \"Report[\"\n",
+        ),
+    ] {
+        let root = copy_case("runtime/u3013_hoist_fixed", &format!("bracket_{name}"));
+        let path = root.join("src/hoist.una");
+        let source = format!(
+            "module hoist\n\n--- Prints `value` and gives it back.\nnoted(value: Int) -> Int\n  uses @console: Console\n=\n  @console.print(\"noted {{value}}\")\n  value\n\n{opener}\nconst noted2: Int = 100\n\npub main() -> Unit\n  uses @console: Console\n=\n  var count = noted(3) * noted(4) + noted2\n  @console.print(\"{{banner}}{{count}}\")\n"
+        );
+        std::fs::write(&path, &source).unwrap();
+        let found = u3013(&root);
+        assert_eq!(found.len(), 2, "{name}: {found:#?}");
+        let edits = first_edits(&found, &source);
+        assert_eq!(edits.len(), 1, "{name}: {edits:#?}");
+        let mut fixed = source.clone();
+        for (start, end, replacement) in edits.iter().rev() {
+            fixed.replace_range(*start..*end, replacement);
+        }
+        assert!(
+            fixed.contains("  const noted3 = noted(3)\n  const noted4 = noted(4)\n  var count = noted3 * noted4 + noted2\n"),
+            "{name}: {fixed}"
+        );
+        std::fs::write(&path, &fixed).unwrap();
+        assert_eq!(diagnostics(&root), Vec::<Value>::new(), "{name}");
+        let output = una_in(&root, &["run", "."]);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("Report[112"), "{name}: {output:?}");
+    }
+}
