@@ -528,6 +528,32 @@ fn is_hidden(name: &str) -> bool {
     name.starts_with('.')
 }
 
+/// Whether `relative`, a path below a package's directory, names a file that [`discover`]
+/// would list among the package's modules: `src`, then names of which none is hidden, the
+/// last ending in `.una` (ADR 0021 rule 1). Any other file of the package's directory, such
+/// as a module outside `src/` or in a package with no `src/`, is not one of its modules, and
+/// `una check` of it checks it alone (`spec/30`, "Editions"). Lexical: whether the file
+/// exists, and what a link on the way names, are not asked. O(components of `relative`).
+pub fn lists_as_module(relative: &Path) -> bool {
+    use std::path::Component;
+    let mut components = relative.components();
+    if components.next() != Some(Component::Normal(std::ffi::OsStr::new("src"))) {
+        return false;
+    }
+    let mut last = None;
+    for component in components {
+        let Component::Normal(name) = component else {
+            return false;
+        };
+        let name = name.to_string_lossy();
+        if is_hidden(&name) {
+            return false;
+        }
+        last = Some(name.ends_with(".una"));
+    }
+    last == Some(true)
+}
+
 /// A file read whole.
 fn loaded(name: String, path: PathBuf, bytes: Vec<u8>, role: Role) -> LoadedFile {
     LoadedFile {
