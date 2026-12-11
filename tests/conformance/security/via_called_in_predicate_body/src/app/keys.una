@@ -1,0 +1,15 @@
+-- test: a `via` function called directly in the body of an opaque predicate, which `checked` runs, is U4005, as in the body of a function: the policy is its only entry point (spec/07 §5 rule 3, #3080)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/app/keys.una:15:68
+trusted module app.keys
+
+pub policy mask
+  from secret[PII] Text
+  to Text
+  via masked
+  purpose "show the last digits"
+  owner privacy
+
+masked(t: secret[PII] Text) -> Text = t
+
+pub predicate opaque long_unaudited(t: secret[PII] Text) -> Bool = masked(t).len > 3

@@ -6,7 +6,7 @@ use una_diag::{Code, Escape};
 use una_syntax::Span;
 
 use super::Report;
-use super::authority::{Base, Pass};
+use super::authority::Pass;
 use super::check::Checker;
 use super::label::{Accepts, Label};
 use super::ty::{Flagged, FnUse, KindLabels, ShowLabeled, Ty};
@@ -990,7 +990,10 @@ impl Checker<'_, '_, '_> {
     /// policy, which is its only entry point (`spec/07 §5` rule 3); `call` says the use is a
     /// direct call, not the function named as a value.
     pub(crate) fn via_site(&mut self, id: usize, span: Span, call: bool) {
-        if self.pass != Pass::Check || self.base == Base::Quiet {
+        // #3080: whatever the body's base. The body of an opaque predicate is checked under
+        // `Base::Quiet` and runs under `checked` (`spec/06 §6`), so a direct call of a `via`
+        // function there would release without its policy; in a clause the call is also U2014.
+        if self.pass != Pass::Check {
             return;
         }
         // A `via` function may call itself directly: that call runs only once its policy has

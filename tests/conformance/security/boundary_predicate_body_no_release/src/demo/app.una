@@ -1,0 +1,17 @@
+-- test: a call into a boundary module from the body of an opaque predicate, or from a kind's `where` clause, that reaches no release is accepted, though the boundary releases elsewhere (ADR 0093 rule 8, #3080)
+-- spec: spec/07 §6
+-- expect: ok
+module demo.app
+
+import demo.vendor (plain, small)
+
+predicate opaque plain_positive(n: Int) -> Bool = plain(n) > 0
+
+pub kind Small = Int where small(it)
+
+pub kind ProbeError = | NotPositive
+
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, plain_positive(it)) else fail NotPositive
