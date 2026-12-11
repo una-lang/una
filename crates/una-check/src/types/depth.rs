@@ -430,7 +430,11 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
     };
     // C: the frame of a node's own code. The hub of function values and the hubs of
     // capabilities only dispatch to the code they reach, which has its own frame.
-    let frame = |node: usize| usize::from(node < hub);
+    // The hub of function values counts one: a function named as a value is elaborated as a
+    // lambda that calls it, so its call enters the lambda's frame and then the function's
+    // (review 1 of C, H2); a lambda's call is then counted one frame too deep, which keeps `D`
+    // an upper bound.
+    let frame = |node: usize| usize::from(node <= hub);
     // The label of the check points each node's code records; a lambda's are those of its
     // function or handler.
     let mut own = vec![Label::public(); count];
@@ -529,11 +533,62 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
             }
         }
     }
-    // C: the frames above each node that reaches no cycle, from the start of a started task
-    // along such nodes, the node's own frame included, callers first: a chain through a node is
-    // `above + longest - frame` frames long. The seeds are what a `start`'s expression calls and
-    // `handle`; with a dependency not checked with the package, also the hub and every
-    // handler, as for the code a started task runs below.
+    // Which nodes are in a cycle, or are the unseen code: their depth is not bounded.
+    let mut cyclic_node = vec![false; count];
+    for (members, cyclic) in &components {
+        for &m in members {
+            if let Some(slot) = cyclic_node.get_mut(m) {
+                *slot = *cyclic || m == unseen;
+            }
+        }
+    }
+    // B and C: the nodes that a cycle or unseen code reaches, callers first, with the join of
+    // the labels of what those cycles reach (`cycles`). Such a node runs at a depth that the
+    // cycle's decisions choose, so every call its code makes counts as unbounded below, with
+    // these labels in its floor (review 1 of C, H1).
+    let mut under = vec![false; count];
+    let mut cycles = vec![Label::public(); count];
+    for (members, _) in components.iter().rev() {
+        for &m in members {
+            let free = cyclic_node.get(m).copied().unwrap_or(true);
+            if !free && !under.get(m).copied().unwrap_or(false) {
+                continue;
+            }
+            let mut label = cycles.get(m).cloned().unwrap_or_else(Label::public);
+            if free {
+                label = label.join(reach.get(m).unwrap_or(&Label::public()));
+            }
+            for &t in succ.get(m).into_iter().flatten() {
+                if component.get(t) == component.get(m) {
+                    continue;
+                }
+                if let Some(slot) = under.get_mut(t) {
+                    *slot = true;
+                }
+                if let Some(slot) = cycles.get_mut(t) {
+                    *slot = slot.join(&label);
+                }
+            }
+        }
+    }
+    // Whether the code of `m` runs at a depth no chain bounds, and the labels that choose it.
+    let unbounded_at = |m: usize| -> Option<Label> {
+        let free = cyclic_node.get(m).copied().unwrap_or(true);
+        if !free && !under.get(m).copied().unwrap_or(false) {
+            return None;
+        }
+        let mut label = cycles.get(m).cloned().unwrap_or_else(Label::public);
+        if free {
+            label = label.join(reach.get(m).unwrap_or(&Label::public()));
+        }
+        Some(label)
+    };
+    // C: the frames above each node of bounded depth, from the start of a started task along
+    // the nodes in no cycle, the node's own frame included, callers first: a chain through a
+    // node is `above + longest - frame` frames long. A node that reaches a cycle without being
+    // in one still has a frame of its own, counted here (H1). The seeds are what a `start`'s
+    // expression calls and `handle`; with a dependency not checked with the package, also the
+    // hub and every handler, as for the code a started task runs below.
     let mut above = vec![0usize; count];
     let mut seeds: Vec<(usize, usize)> = Vec::new();
     for (position, (edge, (_, to))) in findings.graph_edges.iter().zip(&calls).enumerate() {
@@ -553,7 +608,7 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
         }
     }
     for &(seed, frames) in &seeds {
-        if !bad.get(seed).copied().unwrap_or(true)
+        if unbounded_at(seed).is_none()
             && let Some(slot) = above.get_mut(seed)
         {
             *slot = (*slot).max(frames.max(1));
@@ -573,7 +628,7 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
                     let frames = from
                         .saturating_add(host_frame(position))
                         .saturating_add(frame(t));
-                    if !bad.get(t).copied().unwrap_or(true)
+                    if unbounded_at(t).is_none()
                         && let Some(slot) = above.get_mut(t)
                     {
                         *slot = (*slot).max(frames);
@@ -582,8 +637,7 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
             }
         }
     }
-    // The chain through each node: a node that only a cycle reaches has no `above`, and counts
-    // its own chain from its entry.
+    // The chain through each node of bounded depth.
     let through = |m: usize, above: &[usize]| -> usize {
         let deep = longest.get(m).copied().unwrap_or(0);
         let own = frame(m);
@@ -661,25 +715,32 @@ pub(crate) fn floors(env: &Env<'_>, findings: &Findings, serves: bool) -> Depth 
         }
     }
     // `D`: the deepest chain through code a started task runs that reaches no cycle, no unseen
-    // code and no chain past the default (C). A node that only a cycle reaches counts its own
-    // chain from its entry: a task may enter it at any depth, and the frames above it are then
-    // those of an unbounded call, which rule B covers.
+    // code and no chain past the default, and that no cycle reaches (C). Code that a cycle
+    // reaches runs at a depth no chain bounds, and every call it makes is floored instead.
     let chain = (0..count)
-        .filter(|&m| task.get(m).copied().unwrap_or(false) && !bad.get(m).copied().unwrap_or(true))
+        .filter(|&m| {
+            task.get(m).copied().unwrap_or(false)
+                && !bad.get(m).copied().unwrap_or(true)
+                && unbounded_at(m).is_none()
+        })
         .map(|m| through(m, &above))
         .max()
         .unwrap_or(0);
-    // The floor after a call: `δ(c)` when its code reaches a cycle or unseen code, and the
-    // join of `δ_out` of its targets otherwise, all in earlier components.
+    // The floor after a call: `δ(c)` when its code reaches a cycle or unseen code, or when the
+    // code that makes it runs at a depth that a cycle chooses (H1), with that cycle's labels;
+    // and the join of `δ_out` of its targets otherwise, all in earlier components.
     let floor_of =
         |edge: &super::timing::GraphEdge, to: &[usize], m: Option<usize>, delta_out: &[Label]| {
-            let unbounded = to.iter().any(|t| bad.get(*t).copied().unwrap_or(true));
+            let depth = m.and_then(unbounded_at);
+            let unbounded =
+                depth.is_some() || to.iter().any(|t| bad.get(*t).copied().unwrap_or(true));
             if unbounded {
                 to.iter().fold(
                     at_span
                         .get(&edge.span)
                         .cloned()
-                        .unwrap_or_else(Label::public),
+                        .unwrap_or_else(Label::public)
+                        .join(&depth.unwrap_or_else(Label::public)),
                     |label, t| label.join(reach.get(*t).unwrap_or(&Label::public())),
                 )
             } else {
@@ -841,7 +902,13 @@ impl Checker<'_, '_, '_> {
     /// call marked that need not be only hushes more aborts, each under a frame whose entry the
     /// checker cannot show `public`. O(log n).
     pub(crate) fn depth_mark(&mut self, span: Span, raise: &Label) {
-        if !self.labels() {
+        if self.pass != super::authority::Pass::Check {
+            return;
+        }
+        // A body that no label rule checks, as a `checked` predicate's, counts as `⊤`, as for
+        // the trace (review 1 of C and D, M1).
+        if !self.ctx.labels {
+            self.findings.raised_calls.insert(span);
             return;
         }
         let mut label = self.ctx.pc.join(raise);
@@ -853,6 +920,14 @@ impl Checker<'_, '_, '_> {
         }
         if !label.is_public() {
             self.findings.raised_calls.insert(span);
+        }
+    }
+
+    /// [`Checker::depth_mark`] for each of `spans`, the spans at which the engines enter the
+    /// frames of one call (H3). O(k log n).
+    pub(crate) fn depth_mark_all(&mut self, spans: &[Span], raise: &Label) {
+        for &span in spans {
+            self.depth_mark(span, raise);
         }
     }
 

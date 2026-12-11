@@ -5712,13 +5712,18 @@ pub main() -> Unit
 
 /// A package of edition 0.4, in `ita.una`, whose `run` entry is `module`, built.
 fn within_package(name: &str, module: &str, program: &str) -> PathBuf {
+    within_package_of("0.4", name, module, program)
+}
+
+/// [`within_package`] of edition `edition`.
+fn within_package_of(edition: &str, name: &str, module: &str, program: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("una-native-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("ita.una"),
         format!(
-            "ita {name}\n  version 0.1.0\n  edition 0.4\n\nrun\n  entry {module}\n  grants\n    console\n"
+            "ita {name}\n  version 0.1.0\n  edition {edition}\n\nrun\n  entry {module}\n  grants\n    console\n"
         ),
     )
     .unwrap();
@@ -7054,6 +7059,74 @@ pub main() -> Unit
         assert_eq!(
             String::from_utf8_lossy(&native.stdout),
             "started 1\ndone\n",
+            "{name}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&native.stderr).contains(line),
+            !hushed,
+            "{name}: {native:?}"
+        );
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&trace).unwrap()).unwrap();
+        assert_eq!(aborted(&written), expected, "{name}: {written}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_change_of_update_too_deep_under_an_internal_program_counter_ends_with_no_event_and_no_line() {
+    // ADR 0117 amendment of 2026-12-11 (D), review 1 of C and D, H3: elaboration applies the
+    // `change` of `update` at its argument's span, not the call's, and a function named there
+    // is a lambda that calls it at that span too. The checker marks that span, so a task whose
+    // `change` runs too deep, under a branch on `internal` data, ends alone with no `aborted`
+    // event and no line on stderr, in both engines, though `sink` recurses on `public` data.
+    // Its `public` twin keeps both.
+    let internal = "module updated\n\nsink(n: Int) -> Int\n=\n  if n <= 0\n    0\n  else\n    1 + sink(n - 1)\n\ngrow(v: Int) -> Int = v + sink(100000)\n\nworker(key: internal Int) -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"started\")\n  var m: internal Map[Text, Int] = empty_map()\n  if key > 0\n    edit m.update(key: \"k\", initial: 0, change: grow)\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  const key: internal Int = 1\n  tasks\n    start worker(key)\n  @console.print(\"done\")\n";
+    let public = internal.replace("internal ", "");
+    for (name, program, hushed) in [
+        ("updated", internal.to_owned(), true),
+        ("updated_heard", public, false),
+    ] {
+        let dir = within_package_of("0.5", name, "updated", &program);
+        let interpreted = una(&dir, &["--json", "run", ".", "--virtual-time"]);
+        assert_eq!(
+            interpreted.status.code(),
+            Some(0),
+            "{name}: {interpreted:?}"
+        );
+        let document: Value = serde_json::from_slice(&interpreted.stdout).unwrap();
+        assert_eq!(
+            document["output"],
+            serde_json::json!(["started", "done"]),
+            "{name}: {document}"
+        );
+        let aborted = |trace: &Value| {
+            trace
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|event| event["outcome"]["kind"] == "aborted")
+                .count()
+        };
+        let line = "the started task s1.1 ended alone";
+        let expected = usize::from(!hushed);
+        assert_eq!(aborted(&document["trace"]), expected, "{name}: {document}");
+        assert_eq!(
+            String::from_utf8_lossy(&interpreted.stderr).contains(line),
+            !hushed,
+            "{name}: {interpreted:?}"
+        );
+        let trace = dir.join("trace.json");
+        let native = Command::new(dir.join(format!("target/una/{name}")))
+            .args(["--virtual-time", "--trace"])
+            .arg(&trace)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(native.status.code(), Some(0), "{name}: {native:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&native.stdout),
+            "started\ndone\n",
             "{name}"
         );
         assert_eq!(
