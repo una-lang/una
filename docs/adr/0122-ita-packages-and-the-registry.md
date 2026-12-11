@@ -1649,3 +1649,9 @@ A public function with `uses of p` runs whatever its caller passes for `p`, with
     - The registry and a client count clauses with different engines: the registry parses, and the client checks at tier 0. When they disagree, each refuses the other, which fails closed.
     - The registry compares a release with the nearest lower version of its line. The replay compares it with the highest release in log order. This predates this amendment, and it has its own card.
     - A change that edits a path package's code, updates its digest by hand and keeps lock format 1 passes `una check`. The next `una ita lock` then records the wider use as the baseline. Only the lock diff and `una ita lock --check` catch it, the same reach as editing a `uses` line of format 2 by hand.
+
+## Amendment (2026-12-11, #3000): the schema versions of rules 57 and 58
+
+- Status: Accepted by the Owner on 2026-12-11 (decision 87, una#3000).
+
+Rule 57 names `una.ita/2` and rule 58 names `una.report/3`, because the amendment of 2026-12-10 (#2952) puts the `of` entries in the `authority` array, a change of the array's meaning; the documents of the earlier versions do not hold them.

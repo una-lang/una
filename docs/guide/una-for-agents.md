@@ -1296,11 +1296,11 @@ Every command but `una lsp` takes `--json` and prints one document whose `schema
 | `una build` | `una.build/1`, the native executable's path, or the diagnostics that rejected the package (v0.2, `spec/16`) |
 | `una contract <module.function>` | `una.contract/1`, the header, declared or inferred |
 | `una trace <REQUIREMENT_ID>` | `una.trace/1`, derived functions and their obligations |
-| `una report` | `una.report/2`, proofs, authority, policy calls, escapes, assumptions, host premises, trusted code, requirements, coverage, native target |
+| `una report` | `una.report/3`, proofs, authority, policy calls, escapes, assumptions, host premises, trusted code, requirements, coverage, native target |
 | `una explain <code>` | `una.explain/1` |
 | `una core` | `una.core/1`, the package's Core IR (ADR 0083) |
 | `una migrate` | `una.migrate/1`, the files written for edition `0.4`, or `0.5` when `una.toml` names it, and the diagnostics (`spec/30 §8`) |
-| `una ita <command>` | `una.ita/1`, the command, the files written and the diagnostics (`spec/30 §6`) |
+| `una ita <command>` | `una.ita/2`, the command, the files written and the diagnostics (`spec/30 §6`) |
 
 When the checks reject a package, `contract`, `trace`, `obligations` and `report` print the `una.diagnostics/1` of `una check`. Diagnostics are sorted by file, position and code; outputs are identical from run to run.
 

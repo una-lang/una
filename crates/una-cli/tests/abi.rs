@@ -77,7 +77,7 @@ fn the_report_of_the_events_example() {
         );
     insta::assert_snapshot!("report_events_json", text);
     let report = json(&output);
-    assert_eq!(report["schema"], "una.report/2");
+    assert_eq!(report["schema"], "una.report/3");
     assert_eq!(
         report["package"],
         json!({"name": "events_example", "version": "0.1.0", "profile": "app"})
@@ -741,7 +741,7 @@ fn every_command_prints_one_json_document_with_its_schema() {
         (
             Path::new("."),
             vec!["--json", "report", "examples/events"],
-            "una.report/2",
+            "una.report/3",
         ),
         (
             Path::new("."),

@@ -173,7 +173,7 @@ A test of the language form calls the function that answers an exchange with a h
 - three entries at the end of `out of model`: what a server's peers send in reaction to its timing, and which requests its full queues refuse; what a peer receives when the host's deadlines cut an exchange; and which request a call of `next` receives when several serve threads hold requests;
 - a `warning:` line for each grant that is plain `http` on an address that is not loopback, a wildcard included, and for `hosts=*`, `peer=none`, `peer_buffers=none` and `tls12`.
 
-With `--json`, these are the keys `tcb.host_capabilities`, `tcb.serve_grants`, `tcb.server`, `tcb.tls`, `out_of_model` and `warnings` of `una.report/2`.
+With `--json`, these are the keys `tcb.host_capabilities`, `tcb.serve_grants`, `tcb.server`, `tcb.tls`, `out_of_model` and `warnings` of `una.report/3`.
 
 ## Refusals
 

@@ -104,7 +104,7 @@ una ita unbundle <file> [path]
 - **The review.** Before it writes a changed lock, a command prints one line per package added, changed or dropped: its origin, its versions and digests, the ceiling granted, what its code uses, and its consented trust. `--dry-run` prints it and writes nothing.
 - **Consent.** Each flag names what it accepts. A wider ceiling needs `--accept-authority <package>`, a path dependency whose code uses more than the lock records needs `--accept-use <package>`, and a dependency's trusted modules need `--accept-trust <package>@<digest>` for the content digest of the package as it is now; both repeat, one per package. Without consent the review is printed all the same, with `to accept, after reviewing: una ita lock ...` and the exact flags to copy, and nothing is written. `add` and `remove` take neither flag: `una ita lock` with it is the repair.
 - **`add` and `update`** work on the package in the current directory; the other commands take its directory, `.` by default.
-- **`--json`** prints one `una.ita/1` document; a command that writes the lock gives the review as `changes`, and `error`, why it failed outside its diagnostics, or `null`.
+- **`--json`** prints one `una.ita/2` document; a command that writes the lock gives the review as `changes`, and `error`, why it failed outside its diagnostics, or `null`.
 - **More.** [Registry dependencies](registry.md) shows `sources`, `mirrors.una` and `fetch`; [offline builds](offline.md) shows `vendor`, `verify`, `bundle` and `unbundle`; `publish`, `yank`, `audit` and `watch` are described above.
 
 ## Examples

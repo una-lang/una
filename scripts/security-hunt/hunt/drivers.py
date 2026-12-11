@@ -58,7 +58,7 @@ def check(una, pkg_dir, root, timeout, prog=None):
     """The verdict of the command that judges `prog` (`Program.command`) on its package at
     `pkg_dir`: `una check --tier 0`, or for `lock-check`, `una ita lock --check` with the run's
     own Itaoca listing the program's registries as mirrors. Both print a document with
-    `diagnostics` (`una.diagnostics/1`, `una.ita/1`) and exit 1 on an error."""
+    `diagnostics` (`una.diagnostics/1`, `una.ita/2`) and exit 1 on an error."""
     if prog is not None and prog.command == "lock-check":
         return parse_check(lock_check(una, prog, pkg_dir, root, timeout))
     if prog is not None and prog.command != "check":

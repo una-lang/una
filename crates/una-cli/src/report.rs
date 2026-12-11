@@ -19,8 +19,10 @@ use crate::contract::Modules;
 use crate::verification::{lock_of, problem_diagnostic, report_unverified, settings, tier_one};
 use crate::{Analysis, ExitStatus, Package, analyze, on_large_stack, report};
 
-/// The JSON schema of `una report --json` (`spec/13 §6`).
-const REPORT_SCHEMA: &str = "una.report/2";
+/// The JSON schema of `una report --json` (`spec/13 §6`). Version 3 (#3000): an entry of
+/// `dependencies[].authority` may be a `uses of` clause, `of module.function.p` (#2947, ADR 0122
+/// amendment of 2026-12-10), where version 2 held capability sets only (ADR 0076).
+const REPORT_SCHEMA: &str = "una.report/3";
 
 /// The proof cache of a package, relative to its root. Its entries are authenticated under the
 /// user's key, which is in the Trusted zone instead (ADR 0064).
@@ -113,7 +115,7 @@ fn covers(id: &str, capability: &str, op: &str) -> bool {
     }
 }
 
-/// `una.report/2`, with keys in the order of `spec/13 §6`.
+/// `una.report/3`, with keys in the order of `spec/13 §6`.
 #[derive(Serialize)]
 struct Report {
     schema: &'static str,

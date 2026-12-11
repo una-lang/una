@@ -472,7 +472,7 @@ fn report(dir: &Path) -> (Value, String) {
             String::from_utf8_lossy(&output.stderr)
         )
     });
-    assert_eq!(json["schema"], "una.report/2", "{text}");
+    assert_eq!(json["schema"], "una.report/3", "{text}");
     let human = una_in(dir, &["report", "."]);
     let line = String::from_utf8_lossy(&human.stdout)
         .lines()
