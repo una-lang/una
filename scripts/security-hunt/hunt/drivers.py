@@ -11,7 +11,8 @@ import os
 from collections import Counter
 
 from . import oracle, sandbox
-from .families import LOOP_OPERATORS, OPERATORS, SERVER_OPERATORS, TIMING_OPERATORS
+from .families import (LOOP_OPERATORS, NUMERIC_OPERATORS, OPERATORS, SERVER_OPERATORS,
+                       TIMING_OPERATORS)
 from .program import MUST_ACCEPT, MUST_REJECT, OPEN, RESIDUAL, Program, derive_seed, rng_for
 from .refactor import REFACTORS
 
@@ -112,7 +113,8 @@ def lock_check(una, prog, pkg_dir, root, timeout):
 @functools.lru_cache(maxsize=None)
 def _build(op, seed, edition):
     every = OPERATORS if op in OPERATORS else TIMING_OPERATORS if op in TIMING_OPERATORS \
-        else LOOP_OPERATORS if op in LOOP_OPERATORS else SERVER_OPERATORS
+        else LOOP_OPERATORS if op in LOOP_OPERATORS \
+        else NUMERIC_OPERATORS if op in NUMERIC_OPERATORS else SERVER_OPERATORS
     return every[op](seed, edition)
 
 

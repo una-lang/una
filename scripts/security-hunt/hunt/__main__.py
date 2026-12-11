@@ -8,6 +8,7 @@
     python3 -B -m hunt timing --una PATH --out DIR [--seed 973] [--count 40] [--z3 PATH]
     python3 -B -m hunt servers --una PATH --out DIR [--seed 1011] [--count 40] [--z3 PATH]
     python3 -B -m hunt loops --una PATH --out DIR [--seed 2908] [--count 20] [--workers 2]
+    python3 -B -m hunt numerics --una PATH --out DIR [--z3 PATH] [--workers 4]
 
 `gen --ops W` and `repro --op W1` reach family W (tasks and time, #973), which no default
 selection and no gate includes: `timing` runs it, through must-reject and the oracle under the
@@ -16,10 +17,12 @@ reach family N (servers, #1011), which `servers` runs through scripts of connect
 (`spec/31 §8` rule 6, `hunt/serving.py`) with a test build of `una`. `gen --ops L` and
 `repro --op L1` reach family L (long-running loop forms, #2908), in editions 0.5 and 0.4, which
 `loops` runs through must-reject, the oracle, the accounting oracle and the verified run
-(`hunt/longrun.py`).
+(`hunt/longrun.py`). And `gen --ops M` and `repro --op M1` reach family M (numerics, dense
+values and the binding words of edition 0.5, #2910), whose fixed slice `numerics` runs through
+must-reject, the oracle and its native sample (`hunt/numerics.py`).
 
-`gen` and `repro` only write files. `reject`, `keep`, `gate`, `timing` and `servers` run the compiler,
-which is heavy work: only in a machine slot. `gate` is the release gate's fixed run
+`gen` and `repro` only write files. `reject`, `keep`, `gate`, `timing`, `servers`, `loops` and
+`numerics` run the compiler, which is heavy work: only in a machine slot. `gate` is the release gate's fixed run
 (`hunt/gate.py`).
 """
 
@@ -28,10 +31,11 @@ import os
 import sys
 from collections import Counter
 
-from . import costclock, drivers, gate, longrun, serving
-from .families import (LOOP_OPERATORS, OPERATORS, SERVER_OPERATORS, TIMING_OPERATORS,
-                       editions_for, family_of)
+from . import costclock, drivers, gate, longrun, numerics, serving
+from .families import (LOOP_OPERATORS, NUMERIC_OPERATORS, OPERATORS, SERVER_OPERATORS,
+                       TIMING_OPERATORS, editions_for, family_of)
 from .families.loops import EDITIONS as LOOP_EDITIONS
+from .families.numerics import EDITIONS as NUMERIC_EDITIONS
 from .families.servers import EDITIONS as SERVER_EDITIONS
 from .families.timing import EDITIONS as TIMING_EDITIONS
 from .program import derive_seed, write_manifest
@@ -41,7 +45,8 @@ def select_ops(spec):
     if not spec:
         return sorted(OPERATORS, key=lambda o: (family_of(o), int(o[len(family_of(o)):])))
     out = []
-    every = {**OPERATORS, **TIMING_OPERATORS, **SERVER_OPERATORS, **LOOP_OPERATORS}
+    every = {**OPERATORS, **TIMING_OPERATORS, **SERVER_OPERATORS, **LOOP_OPERATORS,
+             **NUMERIC_OPERATORS}
     for part in spec.split(","):
         part = part.strip()
         if part in every:
@@ -66,6 +71,7 @@ def cmd_gen(a):
             editions = (TIMING_EDITIONS if op in TIMING_OPERATORS else
                         SERVER_EDITIONS if op in SERVER_OPERATORS else
                         LOOP_EDITIONS if op in LOOP_OPERATORS else
+                        NUMERIC_EDITIONS if op in NUMERIC_OPERATORS else
                         editions_for(op, i) if a.editions == "gate" else a.editions.split(","))
             for edition in editions:
                 programs.append(drivers._build(op, seed, edition))
@@ -164,11 +170,20 @@ def main(argv=None):
                     help="programs per form and edition of L1, L2, L3 and L5")
     lp.add_argument("--workers", type=int, default=longrun.WORKERS)
     lp.add_argument("--z3", help="the pinned solver: its directory goes first on the runs' PATH")
+    nm = sub.add_parser("numerics")
+    nm.add_argument("--una", required=True)
+    nm.add_argument("--out", required=True)
+    nm.add_argument("--z3", help="the pinned solver: its directory goes first on the runs' PATH")
+    nm.add_argument("--workers", type=int, default=numerics.WORKERS,
+                    help="compiler runs at a time")
     a = ap.parse_args(argv)
     if a.cmd == "loops":
         longrun.WORKERS = a.workers
         return longrun.run(os.path.realpath(a.una), a.out, a.seed, a.count,
                            os.path.realpath(a.z3) if a.z3 else None, a.per_form)
+    if a.cmd == "numerics":
+        return numerics.run(os.path.realpath(a.una), a.out,
+                            os.path.realpath(a.z3) if a.z3 else None, a.workers)
     if a.cmd == "gate":
         return gate.run(os.path.realpath(a.una), a.out, a.tip, os.path.realpath(a.core_check),
                         os.path.realpath(a.z3))

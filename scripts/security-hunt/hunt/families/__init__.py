@@ -2,8 +2,8 @@
 function `(seed, edition) -> Program`, registered in `OPERATORS` by its id."""
 
 from . import (boundaries, composed, composed2, concurrency, conditions, dependencies, fragment,
-               generics, handlers, keys, loops, ordering, payloads, registry, servers, sums, timing,
-               trusted)
+               generics, handlers, keys, loops, numerics, ordering, payloads, registry, servers,
+               sums, timing, trusted)
 
 OPERATORS = {}
 OPERATORS.update(trusted.OPERATORS)
@@ -33,6 +33,11 @@ SERVER_OPERATORS = dict(servers.OPERATORS)
 # Family L, long-running loop forms (#2908), runs in `hunt loops` alone, in editions 0.5 and 0.4,
 # never in the release gate's fixed run: so it is kept apart too.
 LOOP_OPERATORS = dict(loops.OPERATORS)
+
+# Family M, numerics, dense values and the binding words of edition 0.5 (#2910, HC-7), runs in
+# its own fixed slice (`hunt/numerics.py`), through must-reject, the oracle and its native sample,
+# so the fixed run of `OPERATORS` and its pins stay unchanged: it is kept apart too.
+NUMERIC_OPERATORS = dict(numerics.OPERATORS)
 
 # The editions of the fixed run, by operator: 0.1 and 0.2 unless the operator's family says
 # otherwise. An operator of an edition 0.3 rule runs 0.2, as the edition gate's probe, and 0.3;
