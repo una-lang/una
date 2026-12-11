@@ -757,7 +757,7 @@ expression: first
 (assert (not (and (<= 0 |u!v!%t6|) (<= |u!v!%t6| 3))))
 (check-sat)
 (get-model)
-(get-value (|u!v!_| |u!v!checkout| (u!f!member!u!Kind_toolshelf_tools_Checkout |u!v!checkout|) (u!f!holding!u!Kind_toolshelf_tools_Member (u!f!member!u!Kind_toolshelf_tools_Checkout |u!v!checkout|)) (u!f!tool!u!Kind_toolshelf_tools_Checkout |u!v!checkout|)))
+(get-value (|u!v!_| |u!v!checkout| (u!f!member!u!Kind_toolshelf_tools_Checkout |u!v!checkout|) (u!f!holding!u!Kind_toolshelf_tools_Member (u!f!member!u!Kind_toolshelf_tools_Checkout |u!v!checkout|)) (u!f!name!u!Kind_toolshelf_tools_Member |u!v!%t2|) (u!f!tool!u!Kind_toolshelf_tools_Checkout |u!v!checkout|)))
 (get-info :reason-unknown)
 (exit)
 
