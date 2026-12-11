@@ -13,6 +13,8 @@
 //! In a clause, `a.len`, `m.rows`, `m.columns`, `t.rank`, `t.dim(axis: k)`, `f.size` and `get`
 //! are terms of the refinement language.
 
+use std::collections::BTreeSet;
+
 use una_core::ShapeFun;
 use una_diag::{Code, ObligationKind};
 use una_project::Edition;
@@ -23,7 +25,7 @@ use super::check::{Checker, Role, Site};
 use super::env::Env;
 use super::label::Label;
 use super::records::{DenseOp, Res};
-use super::ty::{Dense, KindId, Shared, Ty};
+use super::ty::{Dense, Shared, Ty};
 use super::units::Unit;
 use crate::names::prelude::DENSE_HIDDEN;
 
@@ -529,49 +531,60 @@ pub(crate) fn dense_f32(ty: &Ty) -> bool {
     }
 }
 
-/// The deepest a kind's fields are followed by [`holds_f32_array`], against a kind that
-/// recurses at ever larger arguments.
-const KIND_DEPTH: usize = 64;
+/// The most distinct kind instantiations one walk of [`holds_f32_array_in`] follows. Each is
+/// followed once, so a walk always ends; the bound only caps its cost, and past it the walk
+/// fails closed: it answers that the type holds an `Array[F32]`, so a type too large to walk
+/// is refused, never accepted.
+const KIND_LIMIT: usize = 1 << 16;
+
+/// The kind instantiations a walk has followed, each by its kind and arguments.
+pub(crate) type KindsSeen = BTreeSet<String>;
 
 /// Whether `ty`, a resolved type, holds an `Array` of `F32` elements at any depth: as itself,
 /// in a type argument, an element, a function type's parameters, result or failure, or a
-/// field of a generic kind at its arguments (`spec/29 §17`, "What has landed"). An
-/// instantiation at `F32` makes such a type where no written type names it, as
-/// `Option[Array[T]]` or a generic alias does at `T = F32`. Linear in the size of `ty` and of
-/// the fields of the generic kinds it names, each kind at each argument list once.
+/// field of a kind at its arguments (`spec/29 §17`, "What has landed"). An instantiation at
+/// `F32` makes such a type where no written type names it, as `Option[Array[T]]` or a
+/// generic alias does at `T = F32`. Linear in the size of `ty` and of the fields of the kinds
+/// it names, each kind at each argument list followed once.
 pub(crate) fn holds_f32_array(env: &Env<'_>, ty: &Ty) -> bool {
-    holds(env, ty, &mut Vec::new())
+    holds_f32_array_in(env, ty, &mut KindsSeen::new())
 }
 
-fn holds(env: &Env<'_>, ty: &Ty, seen: &mut Vec<(KindId, Vec<Ty>)>) -> bool {
+/// [`holds_f32_array`] with the instantiations already followed in `seen`, shared by the walks
+/// over the types of one declaration in source order: an instantiation in `seen` either did
+/// not hold, or is being followed higher up, so it answers `false` here.
+pub(crate) fn holds_f32_array_in(env: &Env<'_>, ty: &Ty, seen: &mut KindsSeen) -> bool {
+    let holds = |ty: &Ty, seen: &mut KindsSeen| holds_f32_array_in(env, ty, seen);
     match ty {
         Ty::Dense(dense, element) => {
-            (*dense == Dense::Array && dense_f32(element)) || holds(env, element, seen)
+            (*dense == Dense::Array && dense_f32(element)) || holds(element, seen)
         }
         Ty::List(inner)
         | Ty::Labeled(_, inner)
         | Ty::Refined(_, inner)
-        | Ty::Measured(_, inner) => holds(env, inner, seen),
-        Ty::Map(key, value) => holds(env, key, seen) || holds(env, value, seen),
-        Ty::Coll(_, args) => args.iter().any(|arg| holds(env, arg, seen)),
+        | Ty::Measured(_, inner) => holds(inner, seen),
+        Ty::Map(key, value) => holds(key, seen) || holds(value, seen),
+        Ty::Coll(_, args) => args.iter().any(|arg| holds(arg, seen)),
         Ty::Fn(function) => {
-            function.params.iter().any(|param| holds(env, param, seen))
-                || holds(env, &function.result, seen)
+            function.params.iter().any(|param| holds(param, seen))
+                || holds(&function.result, seen)
                 || function
                     .fails
                     .as_ref()
-                    .is_some_and(|fails| holds(env, fails, seen))
+                    .is_some_and(|fails| holds(fails, seen))
         }
         Ty::Kind(id, args) => {
-            if args.iter().any(|arg| holds(env, arg, seen)) {
+            if args.iter().any(|arg| holds(arg, seen)) {
                 return true;
             }
-            // A kind without arguments has only written field types, which lowering checks.
-            let key = (*id, args.to_vec());
-            if args.is_empty() || seen.len() >= KIND_DEPTH || seen.contains(&key) {
+            // A kind's written fields can name a generic kind at `F32`, as `b: Bin[F32]`, so
+            // a kind without arguments is followed too.
+            if !seen.insert(format!("{id}{args:?}")) {
                 return false;
             }
-            seen.push(key);
+            if seen.len() > KIND_LIMIT {
+                return true;
+            }
             let Some(kind) = env.kinds.get(*id) else {
                 return false;
             };
@@ -583,7 +596,7 @@ fn holds(env: &Env<'_>, ty: &Ty, seen: &mut Vec<(KindId, Vec<Ty>)>) -> bool {
                         .iter()
                         .flat_map(|variant| variant.fields.iter()),
                 )
-                .any(|field| holds(env, &field.ty.base.substitute(args), seen))
+                .any(|field| holds(&field.ty.base.substitute(args), seen))
         }
         _ => false,
     }

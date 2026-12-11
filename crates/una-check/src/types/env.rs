@@ -3072,7 +3072,22 @@ impl<'a> Env<'a> {
                 if bases.len() != expected {
                     return arity(expected, bases.len());
                 }
-                return Declared::plain(Ty::Kind(id, bases.into()));
+                let kind = Ty::Kind(id, bases.into());
+                // A generic kind at `F32`, as `Bin[F32]` with a field `items: Array[T]`, holds
+                // an `Array[F32]` that no written `Array` names (`spec/29 §17`). The fields of
+                // a kind declared later are not lowered yet while kinds are; a value of such a
+                // type is refused where its declaration is checked instead.
+                if expected > 0 && holds_f32_array(self, &kind) {
+                    if reports {
+                        report.error(
+                            Code::U2002,
+                            ident.span,
+                            "this type holds an `Array` of `F32` elements at these arguments: `F32` elements are refused until their step lands (`spec/29 §17`)".to_owned(),
+                        );
+                    }
+                    return Declared::error();
+                }
+                return Declared::plain(kind);
             }
             Some(Entity::Alias(id)) => {
                 let expected = self.aliases.get(id).map_or(0, |a| a.params.len());

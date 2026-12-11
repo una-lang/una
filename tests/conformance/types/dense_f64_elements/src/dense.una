@@ -1,6 +1,5 @@
--- test: the twin of dense_f32_elements with F64 elements, which have landed: the same written types, constructors, generic functions, nested results, generic kind fields, function values and generic aliases over F64 are accepted
+-- test: the twin of dense_f32_elements with F64 elements, which have landed: the same written types, constructors, generic functions, nested results, generic kind fields, function values and generic aliases over F64 are accepted, and so are a generic kind at F64 in a parameter, in another kind's field and at the end of a chain of 70 kinds
 -- spec: spec/29 §17
--- expect: ok
 module dense
 
 pub measure Meter
@@ -52,3 +51,220 @@ pub binned(x: F64) -> Int = bin(x).items.len
 pub lengths(a: Array[F64 of Meter]) -> Int = 0
 
 pub hidden(a: Array[secret F64]) -> Int = 0
+
+pub kind Holder
+  b: Bin[F64]
+
+pub boxed(b: Bin[F64]) -> Int = 0
+
+pub kind L1[T]
+  next: L2[T]
+
+pub kind L2[T]
+  next: L3[T]
+
+pub kind L3[T]
+  next: L4[T]
+
+pub kind L4[T]
+  next: L5[T]
+
+pub kind L5[T]
+  next: L6[T]
+
+pub kind L6[T]
+  next: L7[T]
+
+pub kind L7[T]
+  next: L8[T]
+
+pub kind L8[T]
+  next: L9[T]
+
+pub kind L9[T]
+  next: L10[T]
+
+pub kind L10[T]
+  next: L11[T]
+
+pub kind L11[T]
+  next: L12[T]
+
+pub kind L12[T]
+  next: L13[T]
+
+pub kind L13[T]
+  next: L14[T]
+
+pub kind L14[T]
+  next: L15[T]
+
+pub kind L15[T]
+  next: L16[T]
+
+pub kind L16[T]
+  next: L17[T]
+
+pub kind L17[T]
+  next: L18[T]
+
+pub kind L18[T]
+  next: L19[T]
+
+pub kind L19[T]
+  next: L20[T]
+
+pub kind L20[T]
+  next: L21[T]
+
+pub kind L21[T]
+  next: L22[T]
+
+pub kind L22[T]
+  next: L23[T]
+
+pub kind L23[T]
+  next: L24[T]
+
+pub kind L24[T]
+  next: L25[T]
+
+pub kind L25[T]
+  next: L26[T]
+
+pub kind L26[T]
+  next: L27[T]
+
+pub kind L27[T]
+  next: L28[T]
+
+pub kind L28[T]
+  next: L29[T]
+
+pub kind L29[T]
+  next: L30[T]
+
+pub kind L30[T]
+  next: L31[T]
+
+pub kind L31[T]
+  next: L32[T]
+
+pub kind L32[T]
+  next: L33[T]
+
+pub kind L33[T]
+  next: L34[T]
+
+pub kind L34[T]
+  next: L35[T]
+
+pub kind L35[T]
+  next: L36[T]
+
+pub kind L36[T]
+  next: L37[T]
+
+pub kind L37[T]
+  next: L38[T]
+
+pub kind L38[T]
+  next: L39[T]
+
+pub kind L39[T]
+  next: L40[T]
+
+pub kind L40[T]
+  next: L41[T]
+
+pub kind L41[T]
+  next: L42[T]
+
+pub kind L42[T]
+  next: L43[T]
+
+pub kind L43[T]
+  next: L44[T]
+
+pub kind L44[T]
+  next: L45[T]
+
+pub kind L45[T]
+  next: L46[T]
+
+pub kind L46[T]
+  next: L47[T]
+
+pub kind L47[T]
+  next: L48[T]
+
+pub kind L48[T]
+  next: L49[T]
+
+pub kind L49[T]
+  next: L50[T]
+
+pub kind L50[T]
+  next: L51[T]
+
+pub kind L51[T]
+  next: L52[T]
+
+pub kind L52[T]
+  next: L53[T]
+
+pub kind L53[T]
+  next: L54[T]
+
+pub kind L54[T]
+  next: L55[T]
+
+pub kind L55[T]
+  next: L56[T]
+
+pub kind L56[T]
+  next: L57[T]
+
+pub kind L57[T]
+  next: L58[T]
+
+pub kind L58[T]
+  next: L59[T]
+
+pub kind L59[T]
+  next: L60[T]
+
+pub kind L60[T]
+  next: L61[T]
+
+pub kind L61[T]
+  next: L62[T]
+
+pub kind L62[T]
+  next: L63[T]
+
+pub kind L63[T]
+  next: L64[T]
+
+pub kind L64[T]
+  next: L65[T]
+
+pub kind L65[T]
+  next: L66[T]
+
+pub kind L66[T]
+  next: L67[T]
+
+pub kind L67[T]
+  next: L68[T]
+
+pub kind L68[T]
+  next: L69[T]
+
+pub kind L69[T]
+  next: L70[T]
+
+pub kind L70[T]
+  items: Array[T]
+
+pub far(c: L1[F64]) -> Int = 0

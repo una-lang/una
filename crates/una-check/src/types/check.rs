@@ -1252,14 +1252,15 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             // `spec/29 §17`: an `Array[F32]` at any depth of a value's type, which only an
             // instantiation at `F32` can make once written types are checked, is U2002 at the
             // first value that has it: one diagnostic for the declaration, and none where it
-            // already has one.
+            // already has one. The types are walked in source order and share the kind
+            // instantiations already followed, each followed once for the declaration.
             if module != env.prelude && report.count() == started {
+                let mut seen = super::dense::KindsSeen::new();
                 let first = records
                     .types
                     .iter()
-                    .filter(|(_, ty)| super::dense::holds_f32_array(env, ty))
-                    .map(|(span, _)| *span)
-                    .min_by_key(|span| (span.start, span.end));
+                    .find(|(_, ty)| super::dense::holds_f32_array_in(env, ty, &mut seen))
+                    .map(|(span, _)| *span);
                 if let Some(span) = first {
                     report.error(
                         Code::U2002,

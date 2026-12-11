@@ -1,20 +1,23 @@
--- test: F32 elements are refused until their step lands, in an Array too, at any depth of a type: an Array[F32] written as a type, with a unit or a label on its element, made by array, array_filled or map, by a generic function of the package directly, nested in an Option or an Array, in a field of a generic kind, through a function value or a generic alias, is U2002, as Matrix[F32] is
+-- test: F32 elements are refused until their step lands, in an Array too, at any depth of a type: an Array[F32] written as a type, with a unit or a label on its element, made by array, array_filled or map, by a generic function of the package directly, nested in an Option or an Array, in a field of a generic kind, through a function value or a generic alias, is U2002, as Matrix[F32] is; so is a generic kind written at F32 whose field holds one, in a parameter, in another kind's field, and at the end of a chain of 70 kinds
 -- spec: spec/29 §17
--- expect: error U2002 at src/dense.una:27:16
--- expect: error U2002 at src/dense.una:29:36
--- expect: error U2002 at src/dense.una:31:29
--- expect: error U2002 at src/dense.una:33:36
--- expect: error U2002 at src/dense.una:37:30
--- expect: error U2002 at src/dense.una:39:13
--- expect: error U2002 at src/dense.una:43:29
--- expect: error U2002 at src/dense.una:47:29
--- expect: error U2002 at src/dense.una:51:9
--- expect: error U2002 at src/dense.una:56:29
--- expect: error U2002 at src/dense.una:58:34
--- expect: error U2002 at src/dense.una:60:16
--- expect: error U2002 at src/dense.una:64:29
--- expect: error U2002 at src/dense.una:66:16
--- expect: error U2002 at src/dense.una:68:15
+-- expect: error U2002 at src/dense.una:30:16
+-- expect: error U2002 at src/dense.una:32:36
+-- expect: error U2002 at src/dense.una:34:29
+-- expect: error U2002 at src/dense.una:36:36
+-- expect: error U2002 at src/dense.una:40:30
+-- expect: error U2002 at src/dense.una:42:13
+-- expect: error U2002 at src/dense.una:46:29
+-- expect: error U2002 at src/dense.una:50:29
+-- expect: error U2002 at src/dense.una:54:9
+-- expect: error U2002 at src/dense.una:59:29
+-- expect: error U2002 at src/dense.una:61:34
+-- expect: error U2002 at src/dense.una:63:16
+-- expect: error U2002 at src/dense.una:67:29
+-- expect: error U2002 at src/dense.una:69:16
+-- expect: error U2002 at src/dense.una:71:15
+-- expect: error U2002 at src/dense.una:74:6
+-- expect: error U2002 at src/dense.una:76:14
+-- expect: error U2002 at src/dense.una:288:12
 module dense
 
 pub measure Meter
@@ -66,3 +69,220 @@ pub binned(x: F32) -> Int = bin(x).items.len
 pub lengths(a: Array[F32 of Meter]) -> Int = 0
 
 pub hidden(a: Array[secret F32]) -> Int = 0
+
+pub kind Holder
+  b: Bin[F32]
+
+pub boxed(b: Bin[F32]) -> Int = 0
+
+pub kind L1[T]
+  next: L2[T]
+
+pub kind L2[T]
+  next: L3[T]
+
+pub kind L3[T]
+  next: L4[T]
+
+pub kind L4[T]
+  next: L5[T]
+
+pub kind L5[T]
+  next: L6[T]
+
+pub kind L6[T]
+  next: L7[T]
+
+pub kind L7[T]
+  next: L8[T]
+
+pub kind L8[T]
+  next: L9[T]
+
+pub kind L9[T]
+  next: L10[T]
+
+pub kind L10[T]
+  next: L11[T]
+
+pub kind L11[T]
+  next: L12[T]
+
+pub kind L12[T]
+  next: L13[T]
+
+pub kind L13[T]
+  next: L14[T]
+
+pub kind L14[T]
+  next: L15[T]
+
+pub kind L15[T]
+  next: L16[T]
+
+pub kind L16[T]
+  next: L17[T]
+
+pub kind L17[T]
+  next: L18[T]
+
+pub kind L18[T]
+  next: L19[T]
+
+pub kind L19[T]
+  next: L20[T]
+
+pub kind L20[T]
+  next: L21[T]
+
+pub kind L21[T]
+  next: L22[T]
+
+pub kind L22[T]
+  next: L23[T]
+
+pub kind L23[T]
+  next: L24[T]
+
+pub kind L24[T]
+  next: L25[T]
+
+pub kind L25[T]
+  next: L26[T]
+
+pub kind L26[T]
+  next: L27[T]
+
+pub kind L27[T]
+  next: L28[T]
+
+pub kind L28[T]
+  next: L29[T]
+
+pub kind L29[T]
+  next: L30[T]
+
+pub kind L30[T]
+  next: L31[T]
+
+pub kind L31[T]
+  next: L32[T]
+
+pub kind L32[T]
+  next: L33[T]
+
+pub kind L33[T]
+  next: L34[T]
+
+pub kind L34[T]
+  next: L35[T]
+
+pub kind L35[T]
+  next: L36[T]
+
+pub kind L36[T]
+  next: L37[T]
+
+pub kind L37[T]
+  next: L38[T]
+
+pub kind L38[T]
+  next: L39[T]
+
+pub kind L39[T]
+  next: L40[T]
+
+pub kind L40[T]
+  next: L41[T]
+
+pub kind L41[T]
+  next: L42[T]
+
+pub kind L42[T]
+  next: L43[T]
+
+pub kind L43[T]
+  next: L44[T]
+
+pub kind L44[T]
+  next: L45[T]
+
+pub kind L45[T]
+  next: L46[T]
+
+pub kind L46[T]
+  next: L47[T]
+
+pub kind L47[T]
+  next: L48[T]
+
+pub kind L48[T]
+  next: L49[T]
+
+pub kind L49[T]
+  next: L50[T]
+
+pub kind L50[T]
+  next: L51[T]
+
+pub kind L51[T]
+  next: L52[T]
+
+pub kind L52[T]
+  next: L53[T]
+
+pub kind L53[T]
+  next: L54[T]
+
+pub kind L54[T]
+  next: L55[T]
+
+pub kind L55[T]
+  next: L56[T]
+
+pub kind L56[T]
+  next: L57[T]
+
+pub kind L57[T]
+  next: L58[T]
+
+pub kind L58[T]
+  next: L59[T]
+
+pub kind L59[T]
+  next: L60[T]
+
+pub kind L60[T]
+  next: L61[T]
+
+pub kind L61[T]
+  next: L62[T]
+
+pub kind L62[T]
+  next: L63[T]
+
+pub kind L63[T]
+  next: L64[T]
+
+pub kind L64[T]
+  next: L65[T]
+
+pub kind L65[T]
+  next: L66[T]
+
+pub kind L66[T]
+  next: L67[T]
+
+pub kind L67[T]
+  next: L68[T]
+
+pub kind L68[T]
+  next: L69[T]
+
+pub kind L69[T]
+  next: L70[T]
+
+pub kind L70[T]
+  items: Array[T]
+
+pub far(c: L1[F32]) -> Int = 0
