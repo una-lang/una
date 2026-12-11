@@ -1,0 +1,34 @@
+-- test: record `==` compares field by field and no more: a pair with its fields swapped is not the pair when they differ, a copy is never different from its source, and a segment with its ends swapped is not the segment; each is refuted with a counterexample of the run (#3036)
+-- spec: spec/03 §1
+-- expect: error U5001 at src/m.una:22:3
+-- expect: error U5001 at src/m.una:28:3
+-- expect: error U5001 at src/m.una:34:3
+module m
+
+--- A pair of numbers.
+pub kind Pair
+  left: Int
+  right: Int
+
+--- A segment between two pairs.
+pub kind Segment
+  start: Pair
+  stop: Pair
+
+--- `p` with its fields swapped, which is `p` only when they are equal.
+pub swapped(p: Pair) -> Pair
+  ensures result == p
+=
+  Pair(left: p.right, right: p.left)
+
+--- A copy of `p`, which is never different from it.
+pub copy(p: Pair) -> Pair
+  ensures result != p
+=
+  Pair(left: p.left, right: p.right)
+
+--- `s` with its ends swapped, which is `s` only when they are equal.
+pub reversed(s: Segment) -> Segment
+  ensures result == s
+=
+  Segment(start: s.stop, stop: s.start)

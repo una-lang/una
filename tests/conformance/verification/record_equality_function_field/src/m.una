@@ -1,0 +1,15 @@
+-- test: a record that holds a function has no `==`, so an `ensures` that compares two of them is U2001 and never reaches the verifier (#3036)
+-- spec: spec/03 §1
+-- expect: error U2001 at src/m.una:13:11
+module m
+
+--- A named step.
+pub kind Step
+  name: Text
+  run: fn(Int) -> Int
+
+--- A copy of `s`, built field by field.
+pub copy(s: Step) -> Step
+  ensures result == s
+=
+  Step(name: s.name, run: s.run)
