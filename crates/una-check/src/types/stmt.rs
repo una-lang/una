@@ -1018,9 +1018,10 @@ impl<'a> Checker<'_, 'a, '_> {
         let saved_mark = self.task_mark.replace(mark);
         let word = std::mem::replace(&mut self.task_word, "started task");
         let in_start = std::mem::replace(&mut self.in_start, true);
-        // The started task's depth floor ends with its expression: the code after the `start`
-        // runs in the task that started it (B.3).
-        let depth_floor = self.depth_floor.take();
+        // Whether a `start` inside a started task runs depends on the same depth as the rest of
+        // that task, so the started expression inherits its floor; what the expression raises
+        // ends with it, since the code after the `start` runs in the task that started it (B.3).
+        let depth_floor = self.depth_floor.clone();
         self.task_depth += 1;
         // ADR 0123 IF6: what the started expression captures.
         self.start_capture_open();

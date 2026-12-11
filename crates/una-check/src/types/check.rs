@@ -287,6 +287,9 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// The depth floor of the rest of the started task that runs the code checked, with the call
     /// that raised it (ADR 0117 amendment of 2026-12-11, B.3): `None` at the start of each body.
     pub(crate) depth_floor: Option<(Label, Span)>,
+    /// The lambdas whose bodies hold the code checked, innermost last: each is a node of the
+    /// resolved graph of the depth floor (B.1).
+    pub(crate) depth_lambdas: Vec<Span>,
     /// What the innermost enclosing task is, for the messages of U2023: a `together` task or
     /// a branch of `first of` (ADR 0117 rule 6).
     pub(crate) task_word: &'static str,
@@ -648,6 +651,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             task_mark: None,
             task_depth: 0,
             depth_floor: None,
+            depth_lambdas: Vec::new(),
             task_word: "`together` task",
             loops: Vec::new(),
             misplaced_exits: Vec::new(),

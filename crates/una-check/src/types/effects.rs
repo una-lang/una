@@ -1039,6 +1039,7 @@ impl<'a> Checker<'_, 'a, '_> {
         });
         // A lambda's body runs where it is called: its depth floor is its own (B.3).
         let depth_floor = self.depth_floor.take();
+        self.depth_lambdas.push(span);
         let body_ty = self.within(ctx, |checker| {
             let found = checker.expr(body, result.as_ref());
             if let Some(result) = &result {
@@ -1047,6 +1048,7 @@ impl<'a> Checker<'_, 'a, '_> {
             }
             found
         });
+        self.depth_lambdas.pop();
         self.depth_floor = depth_floor;
         let lambda = self.of_lambdas.pop();
         self.inherited -= 1;

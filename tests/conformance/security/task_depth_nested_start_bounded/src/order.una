@@ -1,0 +1,38 @@
+-- test: the accepted twin of `security/task_depth_nested_start`: the call before the nested `start` reaches no cycle of the call graph, so it has no depth floor, and the started call of a function with `public` effects stays legal (ADR 0117 amendment of 2026-12-11, B.1)
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "0"
+module order
+
+shallow(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + n
+
+bit(k: Int, key: internal Int) -> internal Int
+=
+  let edit x: internal Int = key
+  for i in 0..<k
+    x = x / 2
+  x mod 2
+
+shout(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+
+worker(k: Int, key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  let r = shallow(bit(k, key: key) * 3000)
+  tasks
+    start shout(k)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let key: internal Int = 90
+  tasks
+    start worker(0, key: key)

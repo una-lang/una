@@ -1,0 +1,24 @@
+-- test: nested `map` and `filter` with lambdas over `internal` data, in a started task, reach no cycle of the call graph: each lambda is a node of its own, and a call of `map` or `filter` goes to the lambda written at it, so the task's `public` log line after them stays legal (ADR 0117 amendment of 2026-12-11, B.1; review 3, M2)
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "handled 0"
+module order
+
+positive(r: List[internal Int]) -> List[internal Int]
+=
+  r.filter(keep: fn(c) -> c > 0)
+
+worker(k: Int, key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  let rows = [[key, 1], [2, key]]
+  let kept = rows.map(each: fn(r) -> r.filter(keep: fn(c) -> c > 0))
+  let sizes = rows.map(each: fn(r) -> positive(r))
+  @console.print("handled {k}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let key: internal Int = 90
+  tasks
+    start worker(0, key: key)

@@ -1576,6 +1576,9 @@ pub(crate) struct Findings {
     pub(crate) depth_inputs: std::collections::BTreeMap<Span, una_core::Label>,
     /// The calls of a `uses of` parameter, which reach code the checker does not see (B.1).
     pub(crate) depth_unresolved: std::collections::BTreeSet<Span>,
+    /// The function arguments of each call of a standard function that applies them, by the
+    /// call's span, which the call goes to in the resolved graph (B.1).
+    pub(crate) depth_host_args: std::collections::BTreeMap<Span, Vec<depth::HostArgument>>,
     /// The calls and loops whose depth floor the checks read (B.3), confirmed after pass 2.
     pub(crate) depth_applied: std::collections::BTreeSet<Span>,
     /// The functions whose body evaluates a `checked` predicate, in the refinement language,

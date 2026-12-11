@@ -128,6 +128,31 @@ impl Checker<'_, '_, '_> {
         def: &FnDef<'_>,
         checked: &[Checked<'_>],
     ) {
+        // ADR 0117 amendment of 2026-12-11 (B.1): a call of a standard function that applies a
+        // function argument goes to that argument in the resolved graph of the depth floor.
+        if self.pass == super::authority::Pass::Check
+            && def.module >= self.env.prelude
+            && super::timing::applies_function(self.env, def)
+        {
+            let args: Vec<super::depth::HostArgument> = checked
+                .iter()
+                .filter(|(_, _, param, _)| matches!(param.unlabeled(), super::ty::Ty::Fn(_)))
+                .map(|(span, _, _, _)| {
+                    let text = self.report.text(*span);
+                    let named = !text.is_empty()
+                        && text
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+                    let lambda = text.starts_with("fn(") || text.starts_with("fn ");
+                    super::depth::HostArgument {
+                        span: *span,
+                        named: named && !lambda,
+                        lambda,
+                    }
+                })
+                .collect();
+            self.findings.depth_host_args.insert(span, args);
+        }
         if !self.labels() {
             return;
         }
