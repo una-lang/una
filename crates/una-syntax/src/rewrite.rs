@@ -1170,6 +1170,95 @@ fn fresh(taken: &Taken<'_>, base: &str) -> String {
         .unwrap_or_else(|| format!("{base}_renamed"))
 }
 
+/// The prelude and `std.testing` of every edition, whose declarations a new local never
+/// takes (ADR 0096 rule 3a, U3013's repair, #2644).
+const LOCAL_PRELUDES: [&str; 6] = [
+    include_str!("../../una-check/src/std/prelude.una"),
+    include_str!("../../una-check/src/std/prelude_0_2.una"),
+    include_str!("../../una-check/src/std/prelude_0_3.una"),
+    include_str!("../../una-check/src/std/prelude_0_4.una"),
+    include_str!("../../una-check/src/std/testing.una"),
+    include_str!("../../una-check/src/std/testing_0_4.una"),
+];
+
+/// The words of `text` that name something a local could hide, added to `words`: every word
+/// but one right after a `.`, a field, method or operation name or the last segment of a
+/// qualified name, and one right after the word `op`, an operation's declaration. Neither is a
+/// name in scope (`spec/10 §11`).
+fn scope_words(text: &str, words: &mut BTreeSet<String>) {
+    let mut start: Option<usize> = None;
+    let mut previous = ' ';
+    let mut before_word = ' ';
+    let mut last_word = "";
+    let mut word_before = "";
+    for (i, c) in text
+        .char_indices()
+        .chain(std::iter::once((text.len(), ' ')))
+    {
+        if is_word_char(c) {
+            if start.is_none() {
+                start = Some(i);
+                before_word = previous;
+                word_before = last_word;
+            }
+        } else if let Some(from) = start.take()
+            && let Some(word) = text.get(from..i)
+        {
+            if before_word != '.' && word_before != "op" {
+                words.insert(word.to_owned());
+            }
+            last_word = word;
+        }
+        previous = c;
+    }
+}
+
+/// The names a new local may not take in a file (ADR 0096 rule 3a, for U3013's repair,
+/// #2644): every word of `text` that does not follow a `.`, so every local, parameter,
+/// pattern binding, declaration and import the file writes, wherever it stands; and every
+/// word of a declaration line of the prelude and `std.testing` (a line at column 0 that is no
+/// comment), so every name they declare. An operation's name, after a `.` or `op`, as `now`
+/// of `Clock`, is no name in scope, so it stays free.
+/// O(n log w) for `n` characters and `w` distinct words.
+pub fn local_words(text: &str) -> BTreeSet<String> {
+    let mut words = BTreeSet::new();
+    scope_words(text, &mut words);
+    for prelude in LOCAL_PRELUDES {
+        for line in prelude.lines() {
+            if !line.starts_with([' ', '-']) {
+                scope_words(line, &mut words);
+            }
+        }
+    }
+    words
+}
+
+/// `base`, or the first of `base2`, `base3`, ... that is in neither `taken` (from
+/// [`local_words`]) nor `also`, and is no keyword or reserved word of any edition (ADR 0096
+/// rule 3a); `None` when none of the first 10,000 is free. O(log w) per name tried.
+pub fn fresh_local(
+    taken: &BTreeSet<String>,
+    also: &BTreeSet<String>,
+    base: &str,
+) -> Option<String> {
+    let free = |name: &str| {
+        !taken.contains(name)
+            && !also.contains(name)
+            && crate::token::Keyword::from_word(name).is_none()
+            && crate::keywords::reserved_for_later(name).is_none()
+            && crate::keywords::reserved_in(name, KeywordSet::V0_2).is_none()
+            && crate::keywords::reserved_in(name, KeywordSet::V0_4).is_none()
+            && !matches!(name, "const" | "var" | "let" | "test" | "example")
+            && !crate::keywords::is_contextual(name)
+    };
+    if free(base) {
+        return Some(base.to_owned());
+    }
+    (2..10_000)
+        .map(|n| format!("{base}{n}"))
+        .find(|name| free(name))
+}
+
 /// Which bytes of `region` are inside a text literal and outside its interpolations.
 fn in_plain_text(region: &str) -> Vec<bool> {
     let mut out = vec![false; region.len() + 1];
@@ -1430,6 +1519,35 @@ fn lone_underscore(text: &str, file: FileId, at: usize) -> Option<SyntaxRepair> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_local_avoids_every_name_the_file_binds_but_not_a_name_after_a_dot() {
+        // #2644, ADR 0096 rule 3a: `now` is only an operation, written after a dot, so it is
+        // free; `traced` is a function and `traced2` a local, so the next is `traced3`.
+        let taken = local_words(
+            "capability Clock\n  op now() -> Int\n\ntraced(value: Int) -> Int = value\nf() -> Int\n=\n  const traced2 = @clock.now()\n  traced2\n",
+        );
+        let none = BTreeSet::new();
+        assert_eq!(fresh_local(&taken, &none, "now"), Some("now".to_owned()));
+        assert_eq!(
+            fresh_local(&taken, &none, "traced"),
+            Some("traced3".to_owned())
+        );
+        let also: BTreeSet<String> = ["traced3".to_owned()].into_iter().collect();
+        assert_eq!(
+            fresh_local(&taken, &also, "traced"),
+            Some("traced4".to_owned())
+        );
+        // A prelude name and a keyword are never taken.
+        assert_eq!(
+            fresh_local(&taken, &none, "print"),
+            Some("print2".to_owned())
+        );
+        assert_eq!(
+            fresh_local(&taken, &none, "const"),
+            Some("const2".to_owned())
+        );
+    }
 
     fn rewrite(source: &str) -> Option<String> {
         let mut sources = SourceDb::new();

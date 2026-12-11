@@ -41,6 +41,7 @@ mod float;
 mod flow;
 mod generic;
 mod hash;
+mod hoist;
 mod hover;
 mod index;
 mod interruptible;
@@ -1958,6 +1959,19 @@ fn summary_fixpoint(
 pub(crate) struct Report<'s> {
     sources: &'s SourceDb,
     diagnostics: Vec<Diagnostic>,
+    /// The names a new local may not take, per file, read once on first use (U3013's repair,
+    /// ADR 0096 rule 3a, #2644).
+    local_words: std::collections::BTreeMap<FileId, std::collections::BTreeSet<String>>,
+    /// The names U3013's repairs propose, per file: all of them, and those of each statement
+    /// by its start, so that two statements never bind the same name when `una fix` applies
+    /// both edits in one round, and a statement checked again keeps its names.
+    hoisted: std::collections::BTreeMap<
+        FileId,
+        (
+            std::collections::BTreeSet<String>,
+            std::collections::BTreeMap<usize, Vec<String>>,
+        ),
+    >,
 }
 
 impl<'s> Report<'s> {
@@ -1965,7 +1979,49 @@ impl<'s> Report<'s> {
         Report {
             sources,
             diagnostics: Vec::new(),
+            local_words: std::collections::BTreeMap::new(),
+            hoisted: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// The whole decoded text of `file`.
+    pub(crate) fn file_text(&self, file: FileId) -> &'s str {
+        self.sources.file(file).text()
+    }
+
+    /// The names of the `const`s that U3013's repair adds before the statement at `start` of
+    /// `file`, one per base in `bases`: each the base, or the first of `base2`, `base3`, ...
+    /// that the file's words ([`una_syntax::local_words`], read once per file, O(n log w)),
+    /// the names proposed for the file's other statements and the earlier names of this one
+    /// leave free (ADR 0096 rule 3a). `None` when one has no free name.
+    pub(crate) fn hoist_names(
+        &mut self,
+        file: FileId,
+        start: usize,
+        bases: &[String],
+    ) -> Option<Vec<String>> {
+        let sources = self.sources;
+        let taken = self
+            .local_words
+            .entry(file)
+            .or_insert_with(|| una_syntax::local_words(sources.file(file).text()));
+        let (proposed, by_statement) = self.hoisted.entry(file).or_default();
+        if let Some(names) = by_statement.get(&start) {
+            return Some(names.clone());
+        }
+        let mut names: Vec<String> = Vec::new();
+        for base in bases {
+            let name = una_syntax::fresh_local(taken, proposed, base)?;
+            proposed.insert(name.clone());
+            names.push(name);
+        }
+        by_statement.insert(start, names.clone());
+        Some(names)
+    }
+
+    /// The diagnostics reported since the first `mark` ones.
+    pub(crate) fn since(&self, mark: usize) -> &[Diagnostic] {
+        self.diagnostics.get(mark..).unwrap_or(&[])
     }
 
     /// The location of `span`, a span of a package module.

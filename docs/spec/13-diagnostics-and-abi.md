@@ -131,6 +131,17 @@ Other diagnostics MAY include repairs (for example, a missing label with its mec
 
 (ADR 0096.) A syntax error (U0001, U0101) whose source has the shape of another language's form stays an error, since Una has one syntax (charter P4). Its first repair names Una's form, and carries an exact edit when rewriting is exact. Exact means four things: the edit changes only the declaration the error is reported in; once it is applied, the file has no syntax error in or before the edited range; the result is the stated reading in Una's form, token for token; and the edit is deterministic. The shapes and the condition of each edit are the table of ADR 0096 rule 3. Among them are an `if … then … else` wrapped across lines, `=` at the end of a function header, a name that starts with `_`, a `when` with its arms on one line, and a guard without `else`. A rename takes a name that is visible nowhere it would be written (ADR 0096 rule 3a).
 
+(#2644; Owner decision of 2026-12-04 on the form-only rules audit, #2567.) **U3013 stays an error**, with its code, message and location, in every edition. Its first repair carries an exact edit only when the edit keeps what the program does: it inserts `const <name> = <call>` (`let` up to edition `0.4`) on a line of its own before the statement, at the statement's indentation, and writes `<name>` in place of the call. Every condition must hold:
+
+1. The call cannot fail; a fallible call needs a handling clause, which is the author's choice.
+2. It runs every time the statement does: it is not in an operand of `and`, `or` or `implies` after the first, a branch of `if` or a one-line `when` arm, a handling clause, a branch of `together` or a lambda.
+3. The statement is a plain statement, a `const`, a `var` or a block's final line, without a `with` clause or `within`.
+4. Every U3013 of the statement meets 1 to 3, no two of the calls nest, none is directly the operand of `attempt`, and nothing the statement evaluates before the last of them, outside the calls and their arguments, can have an effect, fail or fault: only literals, names, record fields, comparisons, `not`, `and`, `or`, `implies`, `is`, `in` and text built from these. The calls are then bound in evaluation order (`spec/11 §3`), one line each, in one edit.
+5. The callee is not generic, so that no type argument depends on the statement's context.
+6. The name is the callee's, or the first of `name2`, `name3`, … that ADR 0096 rule 3a allows and that no other statement of the file is given, so that `una fix`, which applies a file's edits in one round, never binds one name twice.
+
+Otherwise the diagnostic carries no repair, and its message gives the advice. Each U3013 of the statement carries the same edit, which `una fix` merges. The edit has `escape_cost` 0 and widens nothing; `una check` never applies it. It costs O(s) in the statement, plus reading the file's names once.
+
 ## 4. Code registry
 
 (v0.2, ADR 0056.) The codes U2017 to U2021, of the memory model (`spec/17 §10`), are in the table. (v0.2, ADR 0057.) U2022, of fixed-width integers (`spec/18 §8`), is in the table. (v0.2, ADR 0065.) U2023 and U2024, of structured concurrency (`spec/19 §10`), are in the table. (v0.2, ADR 0066.) U2025 to U2027, of constraints on generics (`spec/20 §10`), are in the table. (#2156.) U7016, of `una lsp` (§5), is in the table.

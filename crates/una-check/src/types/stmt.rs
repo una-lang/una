@@ -111,7 +111,13 @@ impl<'a> Checker<'_, 'a, '_> {
             match stmt {
                 Stmt::Let(stmt) => {
                     self.outside_rl(stmt.span, || "`let`".to_owned());
+                    let hoist = self.hoist_open();
                     self.let_stmt(stmt);
+                    let value = match &stmt.value {
+                        LetValue::Handled(handled) => Some(handled),
+                        LetValue::BlockExpr(_) => None,
+                    };
+                    self.hoist_close(hoist, stmt.span.start, value);
                 }
                 // `place = value`; as a block's last line, the block's value is `unit`
                 // (`spec/17 §1`).
@@ -143,11 +149,15 @@ impl<'a> Checker<'_, 'a, '_> {
                     self.together(stmt);
                 }
                 Stmt::Handled(handled) if is_last => {
+                    let hoist = self.hoist_open();
                     ty = self.handled(handled, expected, role, tail);
+                    self.hoist_close(hoist, handled.expr.span.start, Some(handled));
                 }
                 Stmt::Handled(handled) => {
+                    let hoist = self.hoist_open();
                     let value = self.handled(handled, None, Role::Plain, false);
                     self.discarded(handled.expr.span, &value);
+                    self.hoist_close(hoist, handled.expr.span.start, Some(handled));
                 }
                 Stmt::BlockExpr(expr) if is_last => {
                     ty = self.block_expr(expr, expected, role, tail);

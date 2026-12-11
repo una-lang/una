@@ -1,0 +1,93 @@
+-- test: U3013 keeps its advice and gets no edit where binding the call with `const` first would change what runs or fail to check: under the right operand of `and`, in a branch of a one-line `if`, in a lambda, at a call that can fail, in a branch of `together`, at two calls that nest, after arithmetic that runs first, at a generic callee, and in a statement where one call may move and another may not (#2644)
+-- spec: spec/04 §4
+-- expect: error U3013 at src/advice_only.una:45:13
+-- expect: error U3013 at src/advice_only.una:50:17
+-- expect: error U3013 at src/advice_only.una:55:24
+-- expect: error U3013 at src/advice_only.una:61:21
+-- expect: error U3013 at src/advice_only.una:68:19
+-- expect: error U3013 at src/advice_only.una:75:17
+-- expect: error U3013 at src/advice_only.una:75:24
+-- expect: error U3013 at src/advice_only.una:81:21
+-- expect: error U3013 at src/advice_only.una:87:17
+-- expect: error U3013 at src/advice_only.una:93:3
+-- expect: error U3013 at src/advice_only.una:93:21
+module advice_only
+
+kind StoreError = | Timeout
+
+capability Log
+  op flush() -> Unit
+
+capability Store
+  op find(key: Int) -> Int
+    fails StoreError
+
+logged(k: Int) -> Int
+  uses @log: Log
+=
+  @log.flush()
+  k
+
+picked[T](value: T) -> T
+  uses @log: Log
+=
+  @log.flush()
+  value
+
+each(f: fn(Int) -> Int uses @log: Log) -> Int
+  uses @log: Log
+=
+  0
+
+pub under_and(k: Int) -> Bool
+  uses @log: Log
+=
+  k > 0 and logged(k) > 0
+
+pub in_branch(k: Int) -> Int
+  uses @log: Log
+=
+  if k > 0 then logged(k) else 0
+
+pub in_lambda() -> Int
+  uses @log: Log
+=
+  each(f: fn(x) -> x + logged(x))
+
+pub fallible(k: Int) -> Int
+  uses @store: Store
+  fails StoreError
+=
+  const found = 1 + @store.find(k)
+  found
+
+pub in_together(k: Int) -> Int
+  uses @log: Log
+=
+  together
+    const a = 1 + logged(k)
+    const b = 2
+  a + b
+
+pub nested_pair(k: Int) -> Int
+  uses @log: Log
+=
+  const v = 1 + logged(logged(k))
+  v
+
+pub after_arithmetic(k: Int) -> Int
+  uses @log: Log
+=
+  const v = k * 2 + logged(k)
+  v
+
+pub generic(k: Int) -> Int
+  uses @log: Log
+=
+  const v = 1 + picked(k)
+  v
+
+pub one_safe_one_not(k: Int) -> Bool
+  uses @log: Log
+=
+  logged(k) > 0 and logged(k) > 1

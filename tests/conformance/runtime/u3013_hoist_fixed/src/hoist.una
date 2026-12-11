@@ -1,0 +1,50 @@
+-- test: the source that the exact edits of U3013's repair give for `authority/u3013_hoist` checks clean and runs, in both engines, each traced call once and in the order the nested calls ran: the reference the edits must reproduce byte for byte (#2644)
+-- spec: spec/04 §4
+-- grant: console
+-- expect: run-output "traced 2"
+-- expect: run-output "traced 3"
+-- expect: run-output "traced 4"
+-- expect: run-output "traced 5"
+-- expect: run-output "sum 3 count 15 big true"
+-- expect: run-output "traced 6"
+-- expect: run-output "at_least 7"
+-- expect: run-output "traced 1"
+-- expect: run-output "flag true at least 8"
+module hoist
+
+pub kind Point
+  x: Int
+  y: Int
+
+--- Prints `value` and gives it back: a call with an effect that cannot fail.
+traced(value: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("traced {value}")
+  value
+
+--- Prints `value`, then gives it with the traced 1 added, on the block's final line.
+at_least(value: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("at_least {value}")
+  const traced3 = traced(1)
+  value + traced3
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const traced2 = 5
+  const origin = Point(x: 1, y: traced2)
+  const traced4 = traced(2)
+  const sum = origin.x + traced4
+  const traced5 = traced(3)
+  const traced6 = traced(4)
+  var count = traced5 * traced6
+  count = count + sum
+  const traced7 = traced(5)
+  @console.print("sum {sum} count {count} big {traced7 > 4}")
+  const traced8 = traced(6)
+  const flag = traced8 == 6 and sum > 2
+  const at_least2 = at_least(7)
+  @console.print("flag {flag} at least {at_least2}")
