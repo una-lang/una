@@ -6909,7 +6909,7 @@ fn the_default_chain_bound_is_the_default_task_depth() {
         una_check::types::DEFAULT_TASK_CHAIN,
         una_interp::concurrency::DEFAULT_TASK_DEPTH
     );
-    assert!(una_check::types::DEFAULT_TASK_CHAIN <= una_interp::DEFAULT_MAX_DEPTH);
+    const { assert!(una_check::types::DEFAULT_TASK_CHAIN <= una_interp::DEFAULT_MAX_DEPTH) };
 }
 
 #[test]
@@ -7076,12 +7076,36 @@ pub main() -> Unit
 #[test]
 fn a_change_of_update_too_deep_under_an_internal_program_counter_ends_with_no_event_and_no_line() {
     // ADR 0117 amendment of 2026-12-11 (D), review 1 of C and D, H3: elaboration applies the
-    // `change` of `update` at its argument's span, not the call's, and a function named there
-    // is a lambda that calls it at that span too. The checker marks that span, so a task whose
-    // `change` runs too deep, under a branch on `internal` data, ends alone with no `aborted`
-    // event and no line on stderr, in both engines, though `sink` recurses on `public` data.
-    // Its `public` twin keeps both.
-    let internal = "module updated\n\nsink(n: Int) -> Int\n=\n  if n <= 0\n    0\n  else\n    1 + sink(n - 1)\n\ngrow(v: Int) -> Int = v + sink(100000)\n\nworker(key: internal Int) -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"started\")\n  var m: internal Map[Text, Int] = empty_map()\n  if key > 0\n    edit m.update(key: \"k\", initial: 0, change: grow)\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  const key: internal Int = 1\n  tasks\n    start worker(key)\n  @console.print(\"done\")\n";
+    // `change` of `update` at its argument's span, not the call's, and the checker marks that
+    // span. The shape of H3, `update` itself under a branch on `internal` data, is refused
+    // before it runs: `update` takes a `public` map, and a `public` map cannot be edited under
+    // an `internal` condition (U4001), so that marking is defense in depth. The shape that
+    // runs: the `change` of `update` branches on `internal` data and calls `grow`, which runs
+    // too deep in `sink` on `public` data; the task ends alone with no `aborted` event and no
+    // line on stderr, in both engines. Its `public` twin keeps both.
+    let refused = "module updated\n\nsink(n: Int) -> Int\n=\n  if n <= 0\n    0\n  else\n    1 + sink(n - 1)\n\ngrow(v: Int) -> Int = v + sink(100000)\n\nworker(key: internal Int) -> Unit\n=\n  var m: Map[Text, Int] = empty_map()\n  if key > 0\n    edit m.update(key: \"k\", initial: 0, change: grow)\n\npub main() -> Unit\n=\n  const key: internal Int = 1\n  tasks\n    start worker(key)\n";
+    let dir =
+        std::env::temp_dir().join(format!("una-native-updated_refused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("ita.una"),
+        "ita updated_refused\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry updated\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        root().join("tests/conformance/runtime/within_runs/ita.lock"),
+        dir.join("ita.lock"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/updated.una"), refused).unwrap();
+    let checked = una(&dir, &["check", "."]);
+    assert_eq!(checked.status.code(), Some(1), "{checked:?}");
+    let text = String::from_utf8_lossy(&checked.stderr).into_owned()
+        + &String::from_utf8_lossy(&checked.stdout);
+    assert!(text.contains("U4001"), "{checked:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let internal = "module updated\n\nsink(n: Int) -> Int\n=\n  if n <= 0\n    0\n  else\n    1 + sink(n - 1)\n\ngrow(v: internal Int) -> internal Int = v + sink(100000)\n\nworker(key: internal Int) -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"started\")\n  var m: Map[Text, internal Int] = empty_map()\n  edit m.update(key: \"k\", initial: 0, change: fn(v) -> if key > 0 then grow(v) else v)\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  const key: internal Int = 1\n  tasks\n    start worker(key)\n  @console.print(\"done\")\n";
     let public = internal.replace("internal ", "");
     for (name, program, hushed) in [
         ("updated", internal.to_owned(), true),
