@@ -1,6 +1,6 @@
 ---
 construct: "[run] grants"
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3"]
 spec: ["spec/13 §7", "spec/13 §5", "spec/05 §7", "spec/14 §3", "spec/24 §2", "spec/07 §1", "spec/27 §9", "spec/31 §2"]
 codes: [U3012, U7002]
 ---
@@ -19,7 +19,7 @@ Learn more: [The host's capabilities and grants](/learn/capabilities/the-hosts-c
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [run]
 entry = "shop"
@@ -69,7 +69,7 @@ A host operation of `main` that no grant allows is reported before the program r
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [run]
 entry = "shop"
@@ -99,7 +99,7 @@ pub main() -> Unit
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [run]
 entry = "shop"

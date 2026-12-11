@@ -1,6 +1,6 @@
 ---
 construct: "policy: declassification"
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/07 §5", "spec/07 §6", "spec/02 §4", "spec/13 §6", "spec/14 §3", "spec/10 §13.4"]
 codes: [U4002, U4004, U4005, U4009]
 ---
@@ -9,23 +9,24 @@ codes: [U4002, U4004, U4005, U4009]
 
 ## What it does
 
-[Labels](labels.md) only rise, except through a `policy`: a declared, named release of data from one label to a lower one, through a function that the policy names. Lowering a label this way is called declassification. A policy lives in a [trusted module](trusted.md) (a module that `una.toml` lists as allowed to declare policies, and that `una report` lists for review), and every call of it is listed by `una report` with its purpose and owner. So every place where data goes down is visible and reviewed.
+[Labels](labels.md) only rise, except through a `policy`: a declared, named release of data from one label to a lower one, through a function that the policy names. Lowering a label this way is called declassification. A policy lives in a [trusted module](trusted.md) (a module that the package's manifest lists as allowed to declare policies, and that `una report` lists for review), and every call of it is listed by `una report` with its purpose and owner. So every place where data goes down is visible and reviewed.
+
+The samples on this page are of edition `0.5`, each package marked by its `ita.una`.
 
 Learn more: [Releasing data: policies and trusted modules](/learn/information-flow/releasing-data-policies-and-trusted-modules/).
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["Private"]
+labels
+  Private
 
-[trusted]
-modules = ["shop.release"]
+trusted
+  shop.release
 ```
 
 `src/shop/release.una`
@@ -79,16 +80,15 @@ Above, `note_size` hands its caller a `public` number computed from `confidentia
 
 A policy is allowed only in a trusted module:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["Private"]
+labels
+  Private
 ```
 
 `src/shop/release.una`
@@ -111,19 +111,18 @@ hundreds(text: confidential[Private] Text) -> public Nat = text.len / 100
 
 **The `via` function is private.** The policy is its only entry point, so no other code can call it with labeled data:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["Private"]
+labels
+  Private
 
-[trusted]
-modules = ["shop.release"]
+trusted
+  shop.release
 ```
 
 `src/shop/release.una`
@@ -148,19 +147,18 @@ pub hundreds(text: confidential[Private] Text) -> public Nat = text.len / 100
 
 **No `requires` on `via`.** A policy call checks its argument against `from` only, so the `via` body may assume nothing more:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["Private"]
+labels
+  Private
 
-[trusted]
-modules = ["shop.release"]
+trusted
+  shop.release
 ```
 
 `src/shop/release.una`
@@ -184,19 +182,18 @@ hundreds(text: confidential[Private] Text) -> public Nat
 
 **No release under a labeled program counter.** At a call `p(v)`, the program counter (the label of the conditions that decided whether this line runs; see [Branches and failures: implicit flows](/learn/information-flow/branches-and-failures-implicit-flows/)) must be below the `to` label. Choosing whether to release by a `secret` condition would reveal it:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["Private"]
+labels
+  Private
 
-[trusted]
-modules = ["shop.release"]
+trusted
+  shop.release
 ```
 
 `src/shop/release.una`
@@ -222,24 +219,25 @@ module shop.notes
 
 import shop.release (length_band)
 
-pub note_size(note: confidential[Private] Text, flag: secret Bool) -> secret Nat = if flag then length_band(note) else 0
+pub note_size(note: confidential[Private] Text,
+  flag: secret Bool
+) -> secret Nat = if flag then length_band(note) else 0
 ```
 
 **The `via` runs on the host's capabilities.** A `via` function runs on its caller's bindings and its labels are not checked, so a handler of a capability it uses would see the released value and could answer any fact about it. A policy call is therefore U4009 when the package names a handler of a capability its `via` uses anywhere but in that handler's declaration and in the package's tests (examples in editions before `0.5`), such as a `with` around the call or around any function that makes it. A handler installed only by `given` in a test is fine:
 
-`una.toml`
+`ita.una`
 
-```toml
-[package]
-name = "shop"
-version = "0.1.0"
-edition = "0.2"
+```una
+ita shop
+  version 0.1.0
+  edition 0.5
 
-[labels]
-categories = ["Private"]
+labels
+  Private
 
-[trusted]
-modules = ["shop.release"]
+trusted
+  shop.release
 ```
 
 `src/shop/release.una`
@@ -273,13 +271,15 @@ import shop.release (customer_key)
 handler chooser() for Keys
   uses @keys: Keys[hmac]
   op hmac(key_name, data) =
-    let yes = @keys.hmac(key_name: "customer_pepper", data: "yes")
+    const yes = @keys.hmac(key_name: "customer_pepper", data: "yes")
       if error pass
-    let no = @keys.hmac(key_name: "customer_pepper", data: "no")
+    const no = @keys.hmac(key_name: "customer_pepper", data: "no")
       if error pass
     if data.len > 20 then yes else no
 
-pub long_email(email: confidential[Private] Text) -> internal Result[internal Hashed, internal KeyError]
+pub long_email(email: confidential[Private] Text) -> internal Result[internal Hashed,
+  internal KeyError
+]
   uses @keys: Keys[hmac]
 =
   attempt customer_key(email) with @keys = chooser()
@@ -301,7 +301,7 @@ Further rules:
 
 ## Edition
 
-Policies are the same in editions `0.1` and `0.2`.
+Policies are the same in editions `0.1` and `0.2`. Editions `0.3`, `0.4` and `0.5` keep their rules and add rules of their own, among them: from edition `0.3`, a boundary module never releases; from edition `0.4`, a deadline or race outcome reaches the result of a `via` function only when its concurrent label is `public`. From edition `0.4` the trusted modules are listed in the `trusted` section of `ita.una` (see [`ita.una`](../../configure/ita/manifest.md)), in place of `[trusted] modules` of `una.toml`.
 
 ## Normative source
 

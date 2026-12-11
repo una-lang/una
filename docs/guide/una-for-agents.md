@@ -6,7 +6,7 @@ How to read the blocks: every `una` block is a whole module that `una check` acc
 
 ## Editions
 
-`una --version` prints the editions the installed compiler serves and which of them are previews (ADR 0139, ADR 0121). A package names its edition in `ita.una` (`edition 0.4` or `edition 0.5`) or in `una.toml` (`edition = "0.2"`); a single file is edition `0.1`.
+`una --version` prints the editions the installed compiler serves and which of them are previews (ADR 0139, ADR 0121). A package names its edition in `ita.una` (`edition 0.4` or `edition 0.5`) or in `una.toml` (`edition = "0.3"`); a single file is edition `0.1`.
 
 | Edition | Status | Where it is taught |
 | --- | --- | --- |

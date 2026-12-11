@@ -1,6 +1,6 @@
 ---
 construct: "[trusted] modules"
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3"]
 spec: ["spec/13 §7", "spec/07 §5", "spec/07 §6"]
 codes: [U7002, U7005]
 ---
@@ -19,7 +19,7 @@ Learn more: [Releasing data: policies and trusted modules](/learn/information-fl
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [labels]
 categories = ["Customer"]
@@ -62,7 +62,7 @@ Listing a module whose header is not `trusted module` is rejected:
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 
 [trusted]
 modules = ["shop"]
@@ -87,7 +87,7 @@ pub price(cents: Int) -> Int = cents
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.2"
+edition = "0.3"
 ```
 
 `src/shop.una`
@@ -115,7 +115,7 @@ Further rules:
 
 ## Edition
 
-Trusted modules are the same in editions `0.1` and `0.2`. Edition `0.3`, a preview, adds boundaries, and a trusted module may not lie inside one. From edition `0.4` trusted modules are written in the `trusted` section of `ita.una`, one module path per line (see [`ita.una`](../ita/manifest.md)).
+Trusted modules are the same in editions `0.1` to `0.3`, except that edition `0.3`, a preview, adds boundaries, and a trusted module may not lie inside one. From edition `0.4` trusted modules are written in the `trusted` section of `ita.una`, one module path per line (see [`ita.una`](../ita/manifest.md)).
 
 ## Normative source
 
