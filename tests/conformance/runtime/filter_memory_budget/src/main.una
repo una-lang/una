@@ -1,6 +1,6 @@
--- test: `filter` reserves each growth of its result against the memory budget before it allocates it: the 56,000 bytes of a text, as a list held at the call, fit a budget of 3 MiB, but the 55,999 commas it keeps do not fit beside them, so the run stops with U6003 at the call, when its buffer would grow past the budget, never an abort of the process. The filtered list is held across a call. The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list unchecked, 8 bytes an element, where the interpreter holds a value of 32 or more (#2983)
+-- test: `filter` reserves each growth of its result against the memory budget before it allocates it. The text is 32,768 commas, 46,231 letters and one comma, so the list of its 79,000 bytes is held at the call, and the filter keeps 32,769 commas: the last one, the list's last element, needs the buffer of 32,768 elements to grow to 65,536, which does not fit 5 MiB beside the list, so the run stops with U6003 at the call. Without the reservation the buffer grew there unchecked, no application followed, and the run stopped later, at the call of `count_of`. The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list unchecked, 8 bytes an element, where the interpreter holds a value of 40 (#2983)
 -- spec: spec/11 §7
--- expect: error U6003 at src/main.una:22:18
+-- expect: error U6003 at src/main.una:24:16
 module main
 
 --- A text of `b` bytes: `head`, then `fill`, one byte, until it is `b` bytes long.
@@ -17,7 +17,9 @@ count_of(items: List[U8]) -> Int = items.len
 pub main() -> Unit
   uses @console: Console[print]
 =
-  const t = long_text("a", fill: ",", b: 56000)
+  const commas = long_text(",", fill: ",", b: 32768)
+  const letters = long_text("a", fill: "a", b: 46231)
+  const t = "{commas}{letters},"
   const codes = t.bytes()
-  const commas = codes.filter(keep: fn(b) -> b.to_int() == 44)
-  @console.print("filter {count_of(commas)}")
+  const kept = codes.filter(keep: fn(b) -> b.to_int() == 44)
+  @console.print("filter {count_of(kept)}")

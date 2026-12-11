@@ -1,0 +1,32 @@
+-- test: `sort` reserves the heap that its copy of decimals allocates, each coefficient's limbs (`spec/29 §16` rule 1): 1,500 decimals near 10^1000, each coefficient of 52 limbs, are held at the call within a budget of 1 MiB, and their sorted copy, 2 x 1,500 values and 624,000 bytes of limbs, does not fit beside them, so the run stops with U6003 at the call. Counted without the limbs, the copy would have been reserved as fitting and the run would have stopped later, at the call of `count_of`. The interpreter's case: no `grant` directive, as for the other cases over the budget (#2983)
+-- spec: spec/11 §7
+-- expect: error U6003 at src/main.una:31:18
+module main
+
+--- A text of `b` bytes: `head`, then `fill`, one byte, until it is `b` bytes long.
+long_text(head: Text, fill: Text, b: Int) -> Text
+=
+  var t = head
+  for i in head.len..<b
+    t = "{t}{fill}"
+  t
+
+--- 10 to the power `e`, by repeated multiplication.
+power_of_ten(e: Int) -> Int
+=
+  var p = 1
+  for i in 0..<e
+    p = p * 10
+  p
+
+--- The length of `items`, at a call, where both engines check the memory budget.
+count_of(items: List[Decimal[0]]) -> Int = items.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const base = power_of_ten(1000)
+  const t = long_text("a", fill: ",", b: 1500)
+  const amounts = t.bytes().map(each: fn(b) -> (base + b.to_int()).to_decimal())
+  const sorted = amounts.sort()
+  @console.print("sort {count_of(sorted)}")

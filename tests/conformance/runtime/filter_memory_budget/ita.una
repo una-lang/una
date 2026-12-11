@@ -4,6 +4,6 @@ ita filter_memory_budget
 
 run
   entry main
-  max_memory 3
+  max_memory 5
   grants
     console

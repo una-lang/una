@@ -5638,6 +5638,86 @@ mod tests {
         ));
     }
 
+    /// Runs `body` on a machine with a memory budget of 1 MiB whose probe always reports
+    /// `used` bytes beyond the baseline: the allocations of the body do not move it, so only a
+    /// check made before an allocation can stop it (#3084).
+    fn with_fixed_heap(used: usize, body: impl FnOnce(&mut Machine<'_, '_>, Span)) {
+        let program = Program::default();
+        let index = Index::new(&program);
+        let mut world = crate::host::NoWorld;
+        let keys = BTreeMap::new();
+        let mut sources = una_syntax::SourceDb::new();
+        let span = Span::at(sources.add("a.una", b"module a\n"), 0);
+        // The heap held 100 MiB when the run started, which does not count.
+        let baseline: usize = 100 << 20;
+        let held = std::sync::atomic::AtomicUsize::new(baseline);
+        let probe = || held.load(std::sync::atomic::Ordering::Relaxed);
+        let limits = Limits {
+            http: una_http::client::Settings::default(),
+            max_depth: 10,
+            max_memory: 1,
+            held: &probe,
+            stop_after: None,
+            task_depth: 10,
+            stop: None,
+            kernels: &una_core::dense::variants::Kernels::BASELINE,
+            serve: None,
+            http_places: None,
+        };
+        let mut machine = Machine::new(&index, &mut world, &[], &keys, limits, Clock::real());
+        held.store(baseline + used, std::sync::atomic::Ordering::Relaxed);
+        body(&mut machine, span);
+    }
+
+    #[test]
+    fn map_reserves_its_list_before_its_first_application() {
+        // #3084: 100 bytes are left, and 1,000 results do not fit, so `map` stops with U6003
+        // before it applies anything: the callee, not a function, would fault if it were
+        // applied. Without the reservation the list was allocated and the first application
+        // reached first.
+        with_fixed_heap((1 << 20) - 100, |machine, span| {
+            let items = vec![Value::int(1); 1000];
+            assert!(matches!(
+                machine.map(&items, &Value::Unit, span),
+                Err(Stop::Abort(Abort::Memory { limit: 1, .. }))
+            ));
+            // The twin: an empty list fits, and nothing is applied.
+            assert!(matches!(
+                machine.map(&[], &Value::Unit, span),
+                Ok(Value::List(list)) if list.is_empty()
+            ));
+        });
+    }
+
+    #[test]
+    fn sort_reserves_the_coefficients_its_copy_of_decimals_allocates() {
+        // #3084: each coefficient of 2^12800 has 201 limbs, 1,608 bytes that its clone
+        // allocates. 1,000 of them, 1,608,000 bytes, do not fit 1 MiB, though the elements
+        // alone, 2 x 1,000 values, do: without the decimals' heap the copy was not reserved.
+        fn decimals<'p>(wide: &BigInt, n: usize) -> Vec<Value<'p>> {
+            (0..n).rev().map(|k| Value::Decimal(wide + k, 0)).collect()
+        }
+        let wide = BigInt::from(2).pow(64 * 200);
+        with_fixed_heap(0, |machine, span| {
+            assert!(matches!(
+                machine.sort(&decimals(&wide, 1000), span),
+                Err(Stop::Abort(Abort::Memory { limit: 1, .. }))
+            ));
+            // The twin: 100 of them, 160,800 bytes and 200 values, fit, sorted ascending.
+            match machine.sort(&decimals(&wide, 100), span) {
+                Ok(Value::List(sorted)) => {
+                    assert_eq!(sorted.len(), 100);
+                    assert!(
+                        sorted
+                            .windows(2)
+                            .all(|pair| compare(&pair[0], &pair[1]).is_lt())
+                    );
+                }
+                _ => panic!("a sort of 100 wide decimals within the budget did not sort"),
+            }
+        });
+    }
+
     #[test]
     fn division_is_euclidean() {
         let check = |a: i64, b: i64, q: i64, r: i64| {

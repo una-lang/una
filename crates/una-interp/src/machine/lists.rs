@@ -25,17 +25,18 @@ const FIRST_CAPACITY: usize = 4;
 
 impl<'p> Machine<'p, '_> {
     /// `sort(items)`, ascending and stable (`spec/20 §6` rule 2): a copy of the list, sorted in
-    /// place. Reserved before the copy, an upper bound of the peak: the copy's `n` elements,
-    /// the heap their clones allocate of their own ([`Machine::clones_heap`]), and the scratch
-    /// buffer of the standard library's stable sort, at most `n` elements more (the documented
-    /// allocation of `slice::sort_by`: none for a short slice, `n` for a medium one, `n / 2`
-    /// beyond).
+    /// place. Reserved before the copy, an upper bound of the peak: the copy's `n` elements;
+    /// the heap their clones allocate of their own, the limbs of a wide integer or of a wide
+    /// decimal coefficient ([`Machine::clones_heap`]); and the scratch buffer of the standard
+    /// library's stable sort, at most `n` elements more (the documented allocation of
+    /// `slice::sort_by`: none for a short slice, `n` for a medium one, `n / 2` beyond).
     pub(super) fn sort(&self, items: &[Value<'p>], span: Span) -> Flow<'p> {
         let n = items.len();
         let peak = n.checked_mul(2).ok_or_else(|| self.over_budget(span))?;
         self.reserve_with(peak, ELEMENT, Self::clones_heap(items.iter()), span)?;
         let mut out = Vec::new();
-        out.try_reserve_exact(n).map_err(|_| self.over_budget(span))?;
+        out.try_reserve_exact(n)
+            .map_err(|_| self.over_budget(span))?;
         out.extend(items.iter().cloned());
         out.sort_by(compare);
         Ok(Value::List(Rc::new(out)))
@@ -47,7 +48,8 @@ impl<'p> Machine<'p, '_> {
     pub(super) fn map(&mut self, items: &[Value<'p>], each: &Value<'p>, span: Span) -> Flow<'p> {
         self.reserve(items.len(), ELEMENT, span)?;
         let mut out = Vec::new();
-        out.try_reserve_exact(items.len()).map_err(|_| self.over_budget(span))?;
+        out.try_reserve_exact(items.len())
+            .map_err(|_| self.over_budget(span))?;
         for item in items {
             out.push(self.apply(each, vec![item.clone()], span)?);
         }
@@ -62,7 +64,10 @@ impl<'p> Machine<'p, '_> {
     pub(super) fn filter(&mut self, items: &[Value<'p>], keep: &Value<'p>, span: Span) -> Flow<'p> {
         let mut out: Vec<Value<'p>> = Vec::new();
         for item in items {
-            if !matches!(self.apply(keep, vec![item.clone()], span)?, Value::Bool(true)) {
+            if !matches!(
+                self.apply(keep, vec![item.clone()], span)?,
+                Value::Bool(true)
+            ) {
                 continue;
             }
             // `out.len() < items.len()` here, so a full buffer grows by at least one.
@@ -83,9 +88,23 @@ impl<'p> Machine<'p, '_> {
                 Some(cost) if self.fits(cost) => {}
                 _ => return Err(self.over_budget(span)),
             }
-            out.try_reserve_exact(room).map_err(|_| self.over_budget(span))?;
+            out.try_reserve_exact(room)
+                .map_err(|_| self.over_budget(span))?;
             out.push(item.clone());
         }
         Ok(Value::List(Rc::new(out)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_is_the_size_the_conformance_cases_are_sized_for() {
+        // The over-budget cases of #3084 (`filter_memory_budget` above all) derive their
+        // sizes from 40 bytes a list element: a `BigInt` of 32 bytes, and a `Decimal`'s scale
+        // and the tag beside it. If this changes, re-derive those sizes before changing it.
+        assert_eq!(ELEMENT, 40);
     }
 }

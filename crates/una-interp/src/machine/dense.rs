@@ -134,17 +134,20 @@ fn element_bytes(f64s: bool) -> usize {
     }
 }
 
-/// The heap bytes that a clone of `value` allocates of its own: the limbs of a nonzero integer,
-/// at least the allocator's 16-byte block. Every other value is a word or shares its heap
-/// through a reference count, so its clone allocates nothing (ADR 0120, Security).
+/// The heap bytes that a clone of `value` allocates of its own: the limbs of an integer, or of a
+/// decimal's coefficient, which is unbounded as an integer is (`spec/29 §16` rule 1), when it
+/// has two or more. A magnitude below 2^64 is held inline and its clone allocates nothing; a
+/// larger one is a vector of exactly its limbs, which its clone allocates again. Every other
+/// value is a word or shares its heap through a reference count, so its clone allocates
+/// nothing (ADR 0120, Security; #3084).
 pub(super) fn clone_heap(value: &Value<'_>) -> usize {
     match value {
-        Value::Int(n) => {
+        Value::Int(n) | Value::Decimal(n, _) => {
             let limbs = usize::try_from(n.bits().div_ceil(64)).unwrap_or(usize::MAX);
-            if limbs == 0 {
+            if limbs <= 1 {
                 0
             } else {
-                limbs.saturating_mul(8).max(16)
+                limbs.saturating_mul(8)
             }
         }
         _ => 0,
@@ -1531,6 +1534,21 @@ fn ensure_shape<'p>(value: &Value<'p>, shape: &[usize], method: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clone_allocates_the_limbs_of_an_integer_or_a_coefficient_of_two_or_more() {
+        // #3084: a magnitude below 2^64 is inline, so its clone allocates nothing; 2^64 has
+        // two limbs, and a decimal's coefficient is counted as an integer is.
+        let small = BigInt::from(u64::MAX);
+        let two_limbs = BigInt::from(2).pow(64);
+        assert_eq!(clone_heap(&Value::Int(BigInt::from(0))), 0);
+        assert_eq!(clone_heap(&Value::Int(small.clone())), 0);
+        assert_eq!(clone_heap(&Value::Decimal(small, 2)), 0);
+        assert_eq!(clone_heap(&Value::Int(two_limbs.clone())), 16);
+        assert_eq!(clone_heap(&Value::Decimal(two_limbs, 2)), 16);
+        let wide = BigInt::from(2).pow(64 * 200);
+        assert_eq!(clone_heap(&Value::Decimal(wide, 0)), 201 * 8);
+    }
 
     #[test]
     fn every_dense_function_of_the_prelude_is_one_this_engine_runs() {
