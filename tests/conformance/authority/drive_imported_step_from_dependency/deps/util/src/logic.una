@@ -1,0 +1,13 @@
+module logic
+
+import std.drive (Tick)
+
+pub init() -> Int = 0
+
+pub step(edit count: Int, input: Tick) -> Unit
+  uses @console: Console[print]
+  uses @env: Env[get]
+=
+  const home = @env.get("HOME")
+  count = count + 1
+  @console.print("step {count}")

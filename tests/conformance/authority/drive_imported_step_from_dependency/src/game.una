@@ -1,0 +1,6 @@
+-- test: a `step` that the driven module imports from a dependency is checked against the grants as a declared one is, at its own `uses` clause in the dependency's module (spec/26 §2, #2956)
+-- spec: spec/26 §2
+-- expect: error U3012 at deps/util/src/logic.una:9:3
+module game
+
+import util.logic (init, step)
