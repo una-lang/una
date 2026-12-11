@@ -6,7 +6,7 @@ A type parameter of a function may carry one of three built-in **constraints**: 
 
 **Editions.** The constructs of this chapter exist only in packages of edition `0.2` and later (`spec/13 §7`).
 - In edition `0.1`, type parameters stay unconstrained, equality on them keeps the inferred bound of `spec/10 §12` rule 9, and the prelude keeps its v0.1 signatures (`spec/14 §1`).
-- A single file has the default settings, and so edition `0.1`.
+- A single file has the default settings, and so edition `0.1`, unless a manifest above it gives it the edition of the package that encloses it (`spec/30 §1` rule 4): then the constructs of this chapter exist in it exactly when they exist in that package, and the file takes no other setting from the manifest.
 - The benchmark baseline stays on edition `0.1`.
 
 ## 1. The constraints

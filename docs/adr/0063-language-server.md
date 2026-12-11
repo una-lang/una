@@ -88,3 +88,17 @@ Rules that follow:
 ## Amendment (2026-10-02)
 
 `una-lsp` depends only on `una-diag` (and `serde_json`). The CLI's `Workspace` does the checking and formatting and passes the server the function that checks a package, so the server needs no other compiler crate. Rule 1's list of dependencies is superseded by `compiler/architecture.md §2`, which states them as the crates' `Cargo.toml` files declare them. Approved by the coordinator under the owner's decisions L1 to L6.
+
+## Amendment (2026-12-11, Accepted): the edition of a single file (#2506)
+
+- Status: Accepted by the Owner on 2026-12-11 (decision 86, item 2), carrying out the Owner's choice of 2026-12-01 on #2506 that `spec/30 §1` rule 4 stands. The accepted text of this record above this amendment, and its amendment of 2026-10-02, are unchanged; where they differ, this amendment governs.
+- Issue: #2506.
+
+Rule 6 says "a single file as edition `0.1`", and rule 10 "the nearest `una.toml` above it". Since #1175 and #2536 they read:
+
+- **Rule 10.** Each file belongs to the package of the nearest manifest above it, `ita.una` or else `una.toml`, found by the search of `spec/30 §1` rule 4, with its refusals: the search stops at the first directory that its group or all users can write, such as `/tmp`, and a manifest that others can write, or that has errors of its own, is refused (#2410, #2420, #2535). The server checks such a file as a file of that package, with the package's edition and settings, as `una check` of the package directory does.
+- **Rule 6.** A file with no manifest found by that search, or whose search refuses, is checked alone, as `una check` of the file checks it: with the default edition, `0.1` (from the release that ADR 0140 rule 1 names, the edition that ADR 0140 rule 10 names), or not at all when the search refuses.
+
+`una check` and `una fmt` of a file named on the command line differ from the server here: they read it as its own package that takes only the edition of that manifest (`spec/30 §1` rule 4). The two agree on the edition, so the keywords and the rules of the edition are the same in the editor and on the command line.
+
+What does not change: rule 9, the server grants no capability, from the manifest or otherwise; the diagnostics, positions and checks the server runs; a file outside any package.

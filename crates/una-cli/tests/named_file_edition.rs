@@ -355,3 +355,55 @@ fn a_una_toml_with_invalid_utf8_or_a_byte_order_mark_is_invalid_in_both_modes() 
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+/// A program that only edition 0.5 accepts (`const`, `spec/01 §5`), and whose `main` needs the
+/// console.
+const HELLO_0_5: &str = "module hello\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  const greeting = \"Hello, Una\"\n  @console.print(greeting)\n";
+
+/// A loose file takes only the edition from the manifest above it (`spec/30 §1` rule 4, #2506):
+/// below an `ita.una` of edition 0.5 that grants `console`, the file is read in edition 0.5,
+/// but `una run` of it gets no grant from that manifest, so `main`'s `uses` is U3012 until a
+/// `--grant` flag gives it. The control: below an `ita.una` of edition 0.4, `const` is no
+/// keyword and the same file is refused (U0101).
+#[test]
+fn a_loose_file_takes_the_edition_and_no_grant_from_the_manifest_above_it() {
+    let root = scratch("named-file-0-5-grants");
+    std::fs::write(
+        root.join("ita.una"),
+        "ita s\n  version 0.1.0\n  edition 0.5\n\nrun\n  grants\n    console\n",
+    )
+    .unwrap();
+    let file = root.join("src/hello.una");
+    std::fs::write(&file, HELLO_0_5).unwrap();
+    let file_arg = file.to_str().unwrap();
+
+    // Must fail: the manifest's `console` grant does not reach the loose file.
+    let ungranted = una(&root, &["--json", "run", file_arg]);
+    assert_eq!(ungranted.status.code(), Some(1));
+    assert_eq!(codes(&ungranted), ["U3012"]);
+
+    // The accepted twin: the flag grants it, and edition 0.5's `const` is read.
+    let granted = una(&root, &["run", file_arg, "--grant", "console"]);
+    assert_eq!(
+        granted.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&granted.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&granted.stdout), "Hello, Una\n");
+
+    // The control: in edition 0.4 the same file does not parse.
+    std::fs::write(
+        root.join("ita.una"),
+        "ita s\n  version 0.1.0\n  edition 0.4\n\nrun\n  grants\n    console\n",
+    )
+    .unwrap();
+    let earlier = una(&root, &["check", "--json", file_arg]);
+    assert_eq!(earlier.status.code(), Some(1));
+    assert!(
+        codes(&earlier).contains(&"U0101".to_owned()),
+        "{:?}",
+        codes(&earlier)
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}

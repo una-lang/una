@@ -170,3 +170,12 @@ The project decided on 2026-11-05 (issue #1584): from edition `0.4`, `example` i
 - **`una fix`.** The rewrite of `example` to `test` is a candidate only where rule 3 reports its U0103, in packages of edition `0.3`. In editions `0.1` and `0.2` `example` is the declaration, and in edition `0.4` it is an identifier, so `una fix` never offers the rewrite there.
 - **Edition `0.4` terms (ADR 0121).** The change widens what edition `0.4` accepts, as ADR 0120 rule 1 does for `simd`: a name `example` that edition `0.3` rejects is accepted, and an `example` declaration changes from U0103 to U0101. Both are listed in the edition test's `0.3` to `0.4` differences, and the changelog lists the change under the edition `0.4` preview.
 - **Spec.** `spec/01 §5`, `spec/08 §2` and `spec/13 §5` and `§7` state it. Implementation: #1584.
+
+## Amendment (2026-12-11, Accepted): a single file and the edition of the manifest above it (#2506)
+
+- Status: Accepted by the Owner on 2026-12-11 (decision 86, item 2), carrying out the Owner's choice of 2026-12-01 on #2506 that `spec/30 §1` rule 4 stands. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Issue: #2506.
+
+In rule 9 (the language server), "A single file is its own package with the default settings, and so of edition `0.1` (ADR 0021 rule 1, `spec/20`), so a lone file keeps `example`" reads: "A single file is its own package with the default settings, except its edition: that is the edition of the nearest manifest above it that the search of `spec/30 §1` rule 4 finds, and the default edition when that search finds none. So a lone file with no such manifest keeps `example` while the default is `0.1`, and a single file inside a package of edition `0.3` or later gets that edition's keywords, `test` among them, in the editor (ADR 0063, amendment of 2026-12-11) as in `una check` and `una fmt`." The count in the Context, which calls the single files among the 8,203 scanned edition `0.1`, describes the corpus on the date of the record and is unchanged.
+
+What does not change: the keyword tables per edition, the rounds of `una fix`, `una.test/1`, editions `0.1` and `0.2`, the Gate 1 pin.

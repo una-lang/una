@@ -528,3 +528,12 @@ In the Target, Question 3, rule 16, rule 18 and the Glossary, "the promise of ed
    - **Everything else is compared.** Any other difference of an item of an edition that the release still serves fails, as before.
    - **After that release,** the gate does not cover the retired editions.
 3. **Rule 11.** From the release that ADR 0145 rule 1 names, the edition test compares each edition `main` serves with the edition before it, from `0.5` against `0.6`. Until that release, its pairs `0.3`→`0.4` and `0.4`→`0.5` stay, as ADR 0144 G2 and G5 require.
+
+## Amendment (2026-12-11, Accepted): a single file and the edition switch (#2506)
+
+- Status: Accepted by the Owner on 2026-12-11 (decision 86, item 2), carrying out the Owner's choice of 2026-12-01 on #2506 that `spec/30 §1` rule 4 stands. The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs.
+- Issue: #2506.
+
+In rule 2, "The edition is the switch", the last sentence, "A single file keeps edition `0.1`", which this record's amendment of 2026-12-01 reads as "a single file has the edition that ADR 0140 rule 10 names", reads: "A single file with no manifest in the directories that `spec/30 §1` rule 4 searches has the default edition: `0.1`, and from the release that ADR 0140 rule 1 names, the edition that ADR 0140 rule 10 names. A single file named to a command, with a manifest above it that the search finds, is checked in that manifest's edition, so a construct of a preview edition is available to it exactly when it is available to the package that encloses it, and it takes nothing else from that manifest. No preview construct reaches a file by any other route." The same reading applies to every preview edition (amendment of 2026-11-06).
+
+What does not change: the terms of a preview edition; the second opt-in of rule 2 (a), since a single file declares no trusted module and no grant, and reads none from the manifest above it; the stabilizing record; the quiet period.
