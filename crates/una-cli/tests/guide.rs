@@ -2405,7 +2405,8 @@ fn check_notes_package(path: &str, dir: &Path, files: &[&Block]) {
 /// only blank lines between, ```` ```una title="Now (V)" ```` with the same module as this
 /// release `V` writes it. The "Before" block checks as any `una` block does, so code that this
 /// release refuses names its code in a `-- fails with` line; the "Now" block checks clean and
-/// canonical, and `una test` runs its tests. No other block, attribute or fence is accepted.
+/// canonical, declares at least one test (#2619), and `una test` runs its tests. No other block,
+/// attribute or fence is accepted.
 fn check_release_notes(version: &str, base: usize) -> [usize; 4] {
     let path = format!("{RELEASE_NOTES}/{version}.md");
     let root = repository();
@@ -2551,7 +2552,13 @@ fn check_release_notes(version: &str, base: usize) -> [usize; 4] {
                     }
                 }
                 if now {
-                    // The code of this release runs: its tests pass in the interpreter.
+                    // The code of this release runs: it has a test, and its tests pass in the
+                    // interpreter. A `una test` that finds no test passes, so it would prove
+                    // nothing (#2619).
+                    assert!(
+                        declares_a_test(&block.body),
+                        "{path}, block at line {at}: a \"Now\" block declares at least one `test`, which `una test` runs"
+                    );
                     let output = Command::new(pinned_una::una_with_runtime())
                         .env("HOME", env!("CARGO_TARGET_TMPDIR"))
                         .env_remove("UNA_PROOF_KEY")
@@ -2689,6 +2696,34 @@ fn check_release_notes(version: &str, base: usize) -> [usize; 4] {
         before.unwrap_or(0)
     );
     counted
+}
+
+/// Whether `body` declares a test that `una test` runs: a line that starts a `test`
+/// declaration, or an `example` declaration, the word of editions `0.1` and `0.2`
+/// (`spec/08 §2`), at the start of the line, as a top-level declaration is written (#2619). A
+/// comment or a text that names one does not count. O(length of `body`).
+fn declares_a_test(body: &str) -> bool {
+    body.lines()
+        .any(|line| line.starts_with("test \"") || line.starts_with("example \""))
+}
+
+#[test]
+fn a_now_block_without_a_test_is_refused() {
+    // #2619: the accepted twin declares a test; each must-fail case declares none, though it
+    // names one in a comment, in a text or in an indented line.
+    let with = "-- edition 0.5\nmodule m\n\npub f() -> Int = 1\n\ntest \"one\"\n  do f()\n  expect result == 1\n";
+    assert!(declares_a_test(with));
+    let older =
+        "module m\n\npub f() -> Int = 1\n\nexample \"one\"\n  do f()\n  expect result == 1\n";
+    assert!(declares_a_test(older));
+    for without in [
+        "-- edition 0.5\nmodule m\n\npub f() -> Int = 1\n",
+        "-- edition 0.5\nmodule m\n\n--- test \"one\" calls `f`.\npub f() -> Int = 1\n",
+        "-- edition 0.5\nmodule m\n\npub f() -> Text = \"test \\\"one\\\"\"\n",
+        "-- edition 0.5\nmodule m\n\npub f() -> Text\n=\n  \"one\"\n  -- test \"one\"\n",
+    ] {
+        assert!(!declares_a_test(without), "{without}");
+    }
 }
 
 /// The line of `body` that declares its module.
