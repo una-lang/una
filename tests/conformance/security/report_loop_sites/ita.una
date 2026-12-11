@@ -1,0 +1,9 @@
+ita report_loop_sites
+  version 0.1.0
+  edition 0.5
+
+trusted
+  app.keys
+
+escapes
+  checked per module 1

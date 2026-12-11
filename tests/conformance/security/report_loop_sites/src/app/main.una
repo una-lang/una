@@ -1,0 +1,39 @@
+-- test: a policy call or a `checked` in the `on stop` block of a `for ever`, or in the condition of a `for until`, is a site of the build report like one in a plain body (spec/07 §5 rule 5, spec/06 §6, #2906)
+-- spec: spec/07 §5
+-- expect: ok
+module app.main
+
+import app.keys (reveal)
+
+pub kind Fault = | Unbounded
+
+pub in_body(s: secret Int) -> Int = reveal(s)
+
+pub in_on_stop(s: secret Int) -> Int
+  diverges
+=
+  var total = 0
+  for ever
+    stop
+  on stop
+    total = reveal(s)
+  total
+
+pub in_until(s: secret Int) -> Int
+=
+  var n: Int in 0..10 = 0
+  for until n >= reveal(s) decreases 10 - n
+    if n >= 10
+      stop
+    n = n + 1
+  n
+
+pub checked_in_until(limit: Int) -> Int
+  fails Fault
+=
+  var n: Int in 0..10 = 0
+  for until checked(n >= limit, it or n < 10) else fail Unbounded decreases 10 - n
+    if n >= 10
+      stop
+    n = n + 1
+  n

@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use una_core::{Bound, Decl, Expr, Rhs};
+use una_core::{Bound, Decl, Expr, LoopSource, Rhs};
 use una_diag::{ObligationStatus, Position};
 use una_syntax::Span;
 use una_syntax::ast::{ClauseKind, DeclKind, TextPart};
@@ -1316,13 +1316,30 @@ impl Sites {
                 }
                 self.expr(body);
             }
-            Expr::LetTuple { body, .. } | Expr::Loop { body, .. } => self.expr(body),
+            Expr::LetTuple { body, .. } => self.expr(body),
+            // The `until` condition and the `on stop` block are evaluated code too (`spec/26
+            // §4-§5`): their policy calls and `checked` are sites like the body's (#2906).
+            Expr::Loop {
+                source,
+                body,
+                on_stop,
+                ..
+            } => {
+                self.source(source);
+                self.expr(body);
+                if let Some(on_stop) = on_stop {
+                    self.expr(&on_stop.body);
+                }
+            }
             Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
                 for task in tasks {
                     self.expr(task);
                 }
             }
-            Expr::TogetherFor { task, .. } => self.expr(task),
+            Expr::TogetherFor { source, task, .. } => {
+                self.source(source);
+                self.expr(task);
+            }
             Expr::If {
                 then, otherwise, ..
             } => {
@@ -1354,6 +1371,15 @@ impl Sites {
             | Expr::Fail { .. }
             | Expr::Exit { .. }
             | Expr::Unreachable { .. } => {}
+        }
+    }
+
+    /// The expressions of a loop's source: only the condition of `until`; the others are
+    /// atoms.
+    fn source(&mut self, source: &LoopSource) {
+        match source {
+            LoopSource::Until { cond, .. } => self.expr(cond),
+            LoopSource::List(_) | LoopSource::Range { .. } | LoopSource::Ever { .. } => {}
         }
     }
 
