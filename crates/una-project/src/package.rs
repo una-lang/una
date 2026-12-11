@@ -534,6 +534,8 @@ fn is_hidden(name: &str) -> bool {
 /// as a module outside `src/` or in a package with no `src/`, is not one of its modules, and
 /// `una check` of it checks it alone (`spec/30`, "Editions"). Lexical: whether the file
 /// exists, and what a link on the way names, are not asked. O(components of `relative`).
+/// Being lexical, it treats `SRC` on a case-insensitive volume, or a path with `..`, as
+/// outside `src/`: such a file is checked alone, as `una check` of that path checks it.
 pub fn lists_as_module(relative: &Path) -> bool {
     use std::path::Component;
     let mut components = relative.components();

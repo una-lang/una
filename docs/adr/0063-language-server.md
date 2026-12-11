@@ -102,3 +102,15 @@ Rule 6 says "a single file as edition `0.1`", and rule 10 "the nearest `una.toml
 `una check` and `una fmt` of a file named on the command line differ from the server here: they read it as its own package that takes only the edition of that manifest (`spec/30 §1` rule 4). The two agree on the edition, so the keywords and the rules of the edition are the same in the editor and on the command line.
 
 What does not change: rule 9, the server grants no capability, from the manifest or otherwise; the diagnostics, positions and checks the server runs; a file outside any package.
+
+## Amendment (2026-12-11): a file the package does not list is checked alone
+
+- Status: Decided on 2026-12-11 on the recommended default, under process v5, for the Owner's look-back. The accepted text of this record above this amendment, and its amendment of 2026-10-02, are unchanged; where they differ, this amendment governs.
+- Issue: #2617.
+- Concerns: rule 10 ("Each file belongs to the package of the nearest `una.toml` above it").
+
+Rule 10 reads:
+
+10. **Several packages.** A file belongs to the package of the nearest manifest above it only when that package's module tree under `src/` lists it (ADR 0021 rule 1: `src/**/*.una`, hidden entries skipped). Otherwise the editor checks the file alone, in the edition of that manifest, as `una check` of that path does. A file below a manifest that the search refuses (one with errors, or one that others can write) is not grouped under it either: the editor checks nothing for it, as `una check` of it checks nothing (#2536).
+
+Why: rule 8 says that no check exists only in the editor, and `spec/30`, "Editions", says that a file named to `una check` with a manifest above it is checked in that manifest's edition and is otherwise still its own package. The check of a package holds only the modules under `src/`, so under the old text a `.una` file outside `src/`, hidden in `src/`, or in a package with no `src/` got the package as its root and no diagnostics in the editor, while `una check <file>` reported them. The refined rule makes the editor agree with `una check` for every file. No check, capability, label or obligation changes.
