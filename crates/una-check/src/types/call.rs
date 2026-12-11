@@ -2558,7 +2558,9 @@ impl<'a> Checker<'_, 'a, '_> {
         );
         let binding = matches!(place.kind, ExprKind::Name(_));
         if alone && (convention == Convention::Edit || binding) {
-            let repair = self.report.edit(format!("write `{written}`"), span, written);
+            let repair = self
+                .report
+                .edit(format!("write `{written}`"), span, written);
             diagnostic.repairs.push(repair);
         }
         self.report.push(diagnostic);
