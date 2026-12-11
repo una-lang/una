@@ -621,7 +621,10 @@ impl Checker<'_, '_, '_> {
         };
         self.findings.depth_applied.insert(span);
         self.depth_floor = Some(match self.depth_floor.take() {
-            Some((before, at)) => (before.join(&label), at),
+            // The diagnostic names the call whose depth the floor's label is from: a call that
+            // raises it names itself.
+            Some((before, at)) if label.flows_to(&before) => (before, at),
+            Some((before, _)) => (before.join(&label), call),
             None => (label, call),
         });
     }

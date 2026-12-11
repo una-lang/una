@@ -4,9 +4,7 @@
 -- expect: run-output "handled 0"
 module order
 
-positive(r: List[internal Int]) -> List[internal Int]
-=
-  r.filter(keep: fn(c) -> c > 0)
+positive(r: internal List[internal Int]) -> internal List[internal Int] = r.filter(keep: fn(c) -> c > 0)
 
 worker(k: Int, key: internal Int) -> Unit
   uses @console: Console[print]

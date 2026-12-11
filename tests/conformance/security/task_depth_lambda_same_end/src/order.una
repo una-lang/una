@@ -1,6 +1,6 @@
 -- test: a lambda argument of `map` is found by its exact span, not by where it ends: the lambda written at the call recurses on `internal` data through `deep`, and an inner lambda that ends at the same byte does not stand for it, so the `public` print after the `map` is U4002 (ADR 0117 amendment of 2026-12-11, B.1; review 4, N2)
 -- spec: spec/27 §8
--- expect: error U4002 at src/order.una:28:3
+-- expect: error U4002 at src/order.una:27:3
 module order
 
 deep(n: internal Int) -> internal Int
@@ -17,14 +17,13 @@ bit(k: Int, key: internal Int) -> internal Int
     x = x / 2
   x mod 2
 
-inc(y: Int) -> Int
-=
-  y + 1
+inc(y: Int) -> Int = y + 1
 
 worker(k: Int, key: internal Int) -> Unit
   uses @console: Console[print]
 =
-  let fs = [bit(k, key: key) * 3000].map(each: fn(n) -> if deep(n) > 0 then fn(y: Int) -> y else fn(y: Int) -> inc(y))
+  let base = bit(k, key: key) * 3000
+  let fs = [base].map(each: fn(n) -> if deep(n) > 0 then fn(y: Int) -> y else fn(y: Int) -> inc(y))
   @console.print("{k}")
 
 pub main() -> Unit

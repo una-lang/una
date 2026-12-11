@@ -1061,6 +1061,11 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 };
                 // Its effects run under the program counter of the statement.
                 self.call_under_pc(call.span, &callee, &uses, false, true, &Label::public());
+                // ADR 0117 amendment of 2026-12-11 (B.1, B.3): an installation has an edge to
+                // its handler's code, so the rest of a started task runs under its depth floor,
+                // as after a call. An installation is not an expression, so `infer` does not
+                // raise it.
+                self.depth_after(call.span);
                 (capability, Some(id), install)
             }
             other => {
