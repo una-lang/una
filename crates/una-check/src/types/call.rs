@@ -16,7 +16,7 @@ use super::expr::count;
 use super::label::Label;
 use super::records::Res;
 use super::shared::Flagged as _;
-use super::ty::{FnTy, FnUse, KindId, KindLabels, Refinement, Shared, Ty};
+use super::ty::{Declared, FnTy, FnUse, KindId, KindLabels, Refinement, Shared, Ty};
 use super::unify::{Origin, Vars};
 
 /// A checked argument: where it is, its type, the type of its parameter, and the parameter.
@@ -1107,6 +1107,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let checked = self.arguments(
             &callee,
             &def.params,
+            &def.type_params,
             &subst,
             receiver,
             args,
@@ -1837,6 +1838,7 @@ impl<'a> Checker<'_, 'a, '_> {
             &callee,
             &def.params,
             &[],
+            &[],
             None,
             args,
             span,
@@ -2127,6 +2129,7 @@ impl<'a> Checker<'_, 'a, '_> {
         &mut self,
         callee: &str,
         params: &[ParamDef<'a>],
+        type_params: &[&'a str],
         subst: &[Ty],
         receiver: Option<(Span, Ty)>,
         args: &[Arg],
@@ -2277,7 +2280,8 @@ impl<'a> Checker<'_, 'a, '_> {
             } else if let Some(target) = self.punned(arg, &names) {
                 Some(target)
             } else {
-                self.missing_label(callee, &names, arg, position);
+                let signature = (Slots::Params(params), type_params);
+                self.missing_label(callee, &names, arg, position, Some(signature));
                 None
             };
             let target = match target {
@@ -2483,13 +2487,15 @@ impl<'a> Checker<'_, 'a, '_> {
     }
 
     /// U2004: an argument after the first without a label, with an edit that labels it with
-    /// the parameter at its position.
+    /// the parameter at its position. With the callee's `signature`, the edit's description
+    /// also shows the callee's parameters and the parameters of the same type (#2643).
     pub(crate) fn missing_label(
         &mut self,
         callee: &str,
         names: &[&str],
         arg: &Arg,
         position: usize,
+        signature: Option<(Slots<'_, 'a>, &[&'a str])>,
     ) {
         let mut diagnostic = self.report.make(
             Code::U2004,
@@ -2501,13 +2507,76 @@ impl<'a> Checker<'_, 'a, '_> {
         );
         if let Some(name) = names.get(position) {
             let text = self.report.text(arg.span);
+            let description = match signature {
+                Some((slots, type_params)) => format!(
+                    "label it `{name}`; {}",
+                    self.takes(callee, names, slots, type_params, position)
+                ),
+                None => format!("label it `{name}`"),
+            };
             diagnostic.repairs.push(self.report.edit(
-                format!("label it `{name}`"),
+                description,
                 arg.span,
                 format!("{name}: {text}"),
             ));
         }
         self.report.push(diagnostic);
+    }
+
+    /// The part of a U2004 repair that shows the callee (#2643): its parameters or fields in
+    /// declaration order, as its header writes them, "`max` takes `(a: Int, b: Int)`". When
+    /// the one at `position` has the declared type of another one (after alias resolution and
+    /// without refinements, labels included), a swap of the two arguments would type-check,
+    /// which is what the label guards; the text then names them all. O(p) type comparisons
+    /// for p parameters, run only when the diagnostic is made.
+    fn takes(
+        &self,
+        callee: &str,
+        names: &[&str],
+        slots: Slots<'_, 'a>,
+        type_params: &[&'a str],
+        position: usize,
+    ) -> String {
+        let declared: Vec<(Option<Convention>, &Declared)> = match slots {
+            Slots::Params(params) => params.iter().map(|p| (p.convention, &p.ty)).collect(),
+            Slots::Fields(fields) => fields.iter().map(|f| (None, &f.ty)).collect(),
+        };
+        let listed: Vec<String> = names
+            .iter()
+            .zip(&declared)
+            .map(|(name, (convention, ty))| {
+                let shown = self.env.show_header(ty, type_params);
+                match convention {
+                    Some(convention) => format!("{} {name}: {shown}", convention.as_str()),
+                    None => format!("{name}: {shown}"),
+                }
+            })
+            .collect();
+        let text = format!("{callee} takes `({})`", listed.join(", "));
+        let Some((_, own)) = declared.get(position) else {
+            return text;
+        };
+        let base = own.base.without_refinements();
+        if matches!(base.unlabeled(), Ty::Error(_)) {
+            return text;
+        }
+        let alike: Vec<String> = names
+            .iter()
+            .zip(&declared)
+            .filter(|(_, (_, ty))| ty.base.without_refinements() == base)
+            .map(|(name, _)| format!("`{name}`"))
+            .collect();
+        if let [init @ .., last] = alike.as_slice()
+            && !init.is_empty()
+        {
+            let shown = self.env.show_header(&Declared::plain(base), type_params);
+            let quantity = if init.len() == 1 { "both" } else { "all" };
+            return format!(
+                "{text}; {} and {last} are {quantity} `{shown}`, so check which one this argument is",
+                init.join(", ")
+            );
+        }
+        text
     }
 
     /// `Name(args)`: a variant or record constructor.
@@ -2907,8 +2976,22 @@ impl<'a> Checker<'_, 'a, '_> {
                 );
                 if let Some(field) = names.get(position) {
                     let text = self.report.text(arg.span);
+                    // #2643: the fields in declaration order, with the kind's type parameters.
+                    let type_params = self
+                        .env
+                        .kinds
+                        .get(kind)
+                        .map(|def| def.params.clone())
+                        .unwrap_or_default();
+                    let takes = self.takes(
+                        &format!("`{constructor}`"),
+                        &names,
+                        Slots::Fields(&fields),
+                        &type_params,
+                        position,
+                    );
                     diagnostic.repairs.push(self.report.edit(
-                        format!("label it `{field}`"),
+                        format!("label it `{field}`; {takes}"),
                         arg.span,
                         format!("{field}: {text}"),
                     ));
@@ -3565,4 +3648,13 @@ fn given(n: usize) -> String {
     } else {
         format!("{n} are")
     }
+}
+
+/// The parameters or fields that a U2004 repair shows of its callee (#2643).
+#[derive(Clone, Copy)]
+pub(crate) enum Slots<'s, 'a> {
+    /// The parameters of a function, an operation or a handler.
+    Params(&'s [ParamDef<'a>]),
+    /// The fields of a record or a variant.
+    Fields(&'s [FieldDef<'a>]),
 }
