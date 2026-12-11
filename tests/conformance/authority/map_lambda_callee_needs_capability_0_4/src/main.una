@@ -1,0 +1,18 @@
+-- test: a `map` lambda calls a public function that declares `uses @log`, in a body that holds the same capability only as `@journal`: `map`'s `uses of each` (ADR 0062) checks the lambda in its caller's context, where no binding holds `@log`, so the call is U3001; the callee declares its `uses`, so no inference applies (edition 0.4)
+-- spec: spec/05 §4, §9
+-- expect: error U3001 at src/main.una:18:25
+module main
+
+capability Log
+  op write(line: Text) -> Unit
+
+pub note(x: Int) -> Int
+  uses @log: Log[write]
+=
+  @log.write("x")
+  x
+
+pub run(xs: List[Int]) -> List[Int]
+  uses @journal: Log[write]
+=
+  xs.map(each: fn(x) -> note(x))

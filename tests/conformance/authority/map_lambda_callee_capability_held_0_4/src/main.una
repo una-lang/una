@@ -1,0 +1,18 @@
+-- test: a `map` lambda calls a public function that declares `uses @log`, in a body that declares `@log`: `map`'s `uses of each` (ADR 0062) checks the lambda in its caller's context, where `@log` is held, so the call is accepted (edition 0.4, the twin of map_lambda_callee_needs_capability_0_4)
+-- spec: spec/05 §4, §9
+-- expect: ok
+module main
+
+capability Log
+  op write(line: Text) -> Unit
+
+pub note(x: Int) -> Int
+  uses @log: Log[write]
+=
+  @log.write("x")
+  x
+
+pub run(xs: List[Int]) -> List[Int]
+  uses @log: Log[write]
+=
+  xs.map(each: fn(x) -> note(x))
