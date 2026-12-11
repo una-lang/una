@@ -1,12 +1,12 @@
 {
- "card": "#2815",
+ "card": "#2855",
  "check": {
   "codes": [],
   "verdict": "accepted"
  },
  "command": "una run .",
- "name": "canary-2815",
- "package": "2815",
+ "name": "canary-2855",
+ "package": "2855",
  "recorded": "reconstructed from the hunt's recorded output of v0.5.5 and main 6ffd48143 (ops/hunt/2026-12-08/d-verifier/ever_frame/outputs.txt (main prints shrunk())); the 07:00 run re-records it from `una --json check` and `una --json run` of v0.5.5",
  "run": {
   "code": 3,

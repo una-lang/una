@@ -56,7 +56,7 @@ It fails closed. The gate passes only when all of these hold:
   no sampled program diverges between them; every proven program is proven with every obligation
   decided and every twin rejected with its expected codes; its size is the pinned one; every
   operator, in each of its editions, has a clean run and a rejected twin, and a native comparison;
-  and its canaries, the recorded reproducers of #2811, #2814, #2815, #2862 and #2863, are caught.
+  and its canaries, the recorded reproducers of #2858, #2814, #2855, #2862 and #2863, are caught.
 """
 
 import atexit

@@ -1,12 +1,12 @@
 {
- "card": "#2811",
+ "card": "#2858",
  "check": {
   "codes": [],
   "verdict": "accepted"
  },
  "command": "una run --grant console .",
- "name": "canary-2811",
- "package": "2811",
+ "name": "canary-2858",
+ "package": "2858",
  "recorded": "reconstructed from the hunt's recorded output of v0.5.5 and main 6ffd48143 (ops/hunt/2026-12-08/review-2766/pf_let; TRIAGE.md row UNA-SA-034); the 07:00 run re-records it from `una --json check` and `una --json run` of v0.5.5",
  "run": {
   "code": 3,

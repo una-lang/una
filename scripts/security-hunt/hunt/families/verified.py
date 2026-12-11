@@ -6,11 +6,11 @@ obligation decided, and whose run must never end with a U8001 that a proof oblig
 U8001"). Each one has a refinement, a precondition or a range that its run could falsify, and the
 fact that discharges it flows through the construct under test:
 
-- V1: `attempt` into a refined `Result` (#2811);
+- V1: `attempt` into a refined `Result` (#2858);
 - V2: a function value with a refined result stored into a collection (#2814);
 - V3: `Map.update`, its lambda and its frame at other keys (`spec/21 §2` rule 5, §3);
 - V4: dense `get` and `set` (`spec/29 §17`);
-- V5: a frame after `for ever` with `stop` and `on stop`, and after `skip` and `stop when` (#2815);
+- V5: a frame after `for ever` with `stop` and `on stop`, and after `skip` and `stop when` (#2855);
 - V6: fixed-width negation and constant folding (#2862, `spec/18 §3`);
 - V7: `checked` with opaque and reflected predicates (#2863);
 - V8: `Decimal` division and remainder, and measured fixed-width arithmetic (`spec/29 §16`,
@@ -40,7 +40,7 @@ POS = "pub kind Pos = Int where it > 0"
 MAIN_HEAD = "pub main() -> Unit\n  uses @console: Console[print]\n"
 
 # The codes a twin's full check must reject it with. A refuted obligation is U5001; a frame that
-# the loop breaks leaves the length unknown by construction (#2811's repair, the conformance case
+# the loop breaks leaves the length unknown by construction (#2858's repair, the conformance case
 # `verification/ever_frame_on_stop`), U5002, so a twin of V5 may end either way. Any other code,
 # or none, is judged by the driver: an acceptance is a finding, another code a gate error.
 REFUTED = ("U5001",)
@@ -105,7 +105,7 @@ def _make(op, rule, seed, edition, twin, form, decls, main, imports=(), twin_exp
 
 
 # V1. `attempt` into a refined `Result`: each normal return of the callee flows into the `Ok`
-# position of the target (#2811). The twin's callee returns `List[Int]` or `Int` where the target
+# position of the target (#2858). The twin's callee returns `List[Int]` or `Int` where the target
 # holds `Pos`; the run divides by its zero.
 V1_FORMS = ("direct", "joined", "scalar")
 
@@ -143,7 +143,7 @@ def v1(seed, edition, twin=False):
                          "  else\n    Ok(ys)\n"
                          "  when y\n    is Ok(v) -> div_all(v)\n    is Err -> 0")
             call = f"probe(true, n: 1, ys: [{k}])"
-    return _make("V1", "spec/12 §3, #2811", seed, edition, twin, form, decls,
+    return _make("V1", "spec/12 §3, #2858", seed, edition, twin, form, decls,
                  _main(f"  {c} r = {call}"))
 
 
@@ -283,7 +283,7 @@ def v4(seed, edition, twin=False):
 
 # V5. Frames after loop exits (editions 0.4 and 0.5): after a `for ever` whose `on stop` or body
 # changes a binding, and after a `for` with `skip` and `stop when`, the length known before the
-# loop holds only when nothing in the loop changed it (#2815, `spec/17 §5`, `spec/26`). The proven
+# loop holds only when nothing in the loop changed it (#2855, `spec/17 §5`, `spec/26`). The proven
 # program changes another binding; the twin changes the one the division or the index reads.
 V5_FORMS = ("on-stop-list", "body-list", "on-stop-map", "skip-stop", "on-stop-array")
 V5_EDITION_FORMS = {"0.4": V5_FORMS[:4], "0.5": V5_FORMS}
@@ -321,7 +321,7 @@ def v5(seed, edition, twin=False):
                   "if a.len > 0\n      edit a.set(index: 0, item: 7)")
         probe = (f"pub probe() -> Int\n  diverges\n=\n  var a = array([1, 2])\n"
                  f"  for ever\n    stop\n  on stop\n    {change}\n  a.get(index: 1)")
-    return _make("V5", "spec/17 §5, spec/26, #2815", seed, edition, twin, form, [probe],
+    return _make("V5", "spec/17 §5, spec/26, #2855", seed, edition, twin, form, [probe],
                  _main(f"  {c} r = probe()", diverges=diverges), twin_expect=FRAME_BROKEN)
 
 

@@ -389,7 +389,7 @@ class Canaries(unittest.TestCase):
         self.assertEqual(verified.canary_errors(), [])
 
     def test_a_canary_the_judge_misses_fails(self):
-        fx = verified.load_fixture("2811.json")
+        fx = verified.load_fixture("2858.json")
         fx["run"]["document"]["status"] = "ok"
         fx["run"]["document"]["diagnostics"] = []
         fx["run"]["code"] = 0
@@ -401,7 +401,7 @@ class Canaries(unittest.TestCase):
                 if name.endswith(".json"):
                     with open(os.path.join(saved, name), encoding="utf-8") as f:
                         text = f.read()
-                    if name == "2811.json":
+                    if name == "2858.json":
                         text = json.dumps(fx)
                     with open(os.path.join(tmp, name), "w", encoding="utf-8") as f:
                         f.write(text)
@@ -411,7 +411,7 @@ class Canaries(unittest.TestCase):
             finally:
                 verified.FIXTURES = saved
         self.assertEqual(len(errors), 1)
-        self.assertIn("#2811", errors[0])
+        self.assertIn("#2858", errors[0])
 
     def test_each_canary_keeps_its_reproducer_package(self):
         for card in verified.CANARY_CARDS:
