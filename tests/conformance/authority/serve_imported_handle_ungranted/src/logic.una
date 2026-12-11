@@ -1,0 +1,9 @@
+module logic
+
+import std.host (Reply, Request)
+
+pub handle(request: internal Request) -> internal Reply
+  uses @console: Console[print]
+=
+  @console.print("a request")
+  Reply(status: 200, headers: [], body: "ok")

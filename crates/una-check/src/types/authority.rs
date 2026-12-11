@@ -2502,32 +2502,67 @@ pub(crate) fn grants(
         None => settings.grants.iter().map(|g| g.value.clone()).collect(),
     };
     let granted = granted(&strings);
+    let Some(entry) = env.modules.get(module) else {
+        return;
+    };
     for &name in names {
-        let Some(Entity::Function(id)) = env
-            .modules
-            .get(module)
-            .and_then(|m| m.lower.get(name).copied())
-        else {
+        // A function the host calls may be declared in the module or imported into it (#2956):
+        // an imported one is checked exactly as a declared one, so a package that `una check`
+        // passes does not hide an ungranted `uses` behind an import. A declaration of the
+        // module wins over an import of the same name, as in name resolution.
+        let (entity, imported) = match entry.lower.get(name) {
+            Some(&entity) => (entity, None),
+            None => match entry.imports.get(name) {
+                Some(&entity) => (entity, import_span(entry, name)),
+                None => continue,
+            },
+        };
+        let Entity::Function(id) = entity else {
             continue;
         };
-        if let Some(def) = env.functions.get(id) {
-            function_grants(env, settings, run, name, def, &granted, report);
-        }
+        let Some(def) = env.functions.get(id) else {
+            continue;
+        };
+        // A function of a package module reports at its own `uses` clauses; one of a
+        // dependency, whose spans this package cannot show, at the name the entry module
+        // imports.
+        let at = match imported {
+            Some(span) if !env.reports(def.module) => Some(span),
+            _ => None,
+        };
+        function_grants(env, settings, run, name, def, at, &granted, report);
     }
 }
 
+/// Where `module` imports the lower-case `name`, the first import that names it.
+///
+/// O(imported names) of the module.
+fn import_span(module: &super::env::Module<'_>, name: &str) -> Option<Span> {
+    module
+        .tree
+        .imports
+        .iter()
+        .flat_map(|import| import.names.iter())
+        .find(|ident| module.interner.resolve(ident.name) == name)
+        .map(|ident| ident.span)
+}
+
 /// U3012 for each `uses` of `name`, a function the host calls: `main`, or a function of a
-/// `[drive]` module.
+/// `[drive]` or `serve` module. Each diagnostic is at its `uses` clause, or at `at` when it is
+/// given: the import of a dependency's function, whose clauses this package cannot show.
+#[allow(clippy::too_many_arguments)]
 fn function_grants(
     env: &Env<'_>,
     settings: &Manifest,
     run: Option<RunInput<'_>>,
     name: &str,
     def: &super::env::FnDef<'_>,
+    at: Option<Span>,
     granted: &BTreeMap<&str, BTreeSet<&str>>,
     report: &mut Report<'_>,
 ) {
     for need in &def.uses {
+        let span = at.unwrap_or(need.span);
         let Some(capability) = need.usage.capability.and_then(|c| env.capabilities.get(c)) else {
             continue;
         };
@@ -2535,7 +2570,7 @@ fn function_grants(
             // ADR 0097 rule 6: a handler keeps authority, and it is the route.
             let mut diagnostic = report.make(
                 Code::U3012,
-                need.span,
+                span,
                 format!(
                     "`{name}` uses `@{}: {}`, which is not a host capability, so no grant can provide it",
                     need.usage.name, capability.name
@@ -2576,7 +2611,7 @@ fn function_grants(
             };
             let mut diagnostic = report.make(
                 Code::U3012,
-                need.span,
+                span,
                 format!(
                     "`{name}` uses {} of `{}`, which {granter}",
                     missing.join(", "),

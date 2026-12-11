@@ -1,0 +1,7 @@
+ita entry_imported_main_ungranted
+  version 0.1.0
+  edition 0.5
+
+run
+  entry app
+  grants none
