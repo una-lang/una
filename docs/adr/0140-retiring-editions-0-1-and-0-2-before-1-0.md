@@ -205,3 +205,15 @@ Each amendment below is appended, with the same text, to the record it amends, d
 **ADR 0121, Amendment: editions `0.1` and `0.2` leave `main` (ADR 0140).** In the Target, Question 3, rule 16, rule 18 and the Glossary, "the promise of editions `0.1` and `0.2`" is the promise of a stable edition as rule 16 states it, which a later stable edition gains; for editions `0.1` and `0.2` themselves, from the release that ADR 0140 rule 1 names, it binds the releases that served them, which stay published and unchanged, and no later release serves them (this record's amendment of 2026-11-30, item 2; ADR 0140 rule 4). The Glossary's "Today `0.1` and `0.2`" reads: until the release that ADR 0140 rule 1 names; from it, no supported release serves a stable edition until a release declares one stable (ADR 0140 rule 7). In rule 2, "A single file keeps edition `0.1`" reads: a single file has the edition that ADR 0140 rule 10 names. Rule 11's edition test compares each edition `main` serves with the edition before it, from `0.3` against `0.4` (ADR 0140 rule 20). The benchmark baseline, pinned to edition `0.1`, does not move.
 
 **ADR 0139, Amendment: the plan of issue #1585 is accepted (ADR 0140).** Rule 4's plan for editions `0.1` and `0.2` is ADR 0140. In the Target, "Editions `0.1` to `0.3` keep their names, their terms and their promise" holds on `main` until the release that ADR 0140 rule 1 names; after it, editions `0.1` and `0.2` are served by no supported release (the amendment of 2026-11-30, item 2), the releases that served them stay published and unchanged, and their users move to an edition `main` serves (ADR 0140 rule 3). Edition `0.3` keeps its name, terms and promise. Rules 5 and 8 are unchanged; the benchmark baseline stays on the frozen `release/v0.1` (the amendment of 2026-11-30, item 3).
+
+## Amendment (2026-12-10, Accepted): the defaults after editions `0.3` and `0.4` leave `main` (ADR 0145)
+
+- Status: Accepted by the Owner on 2026-12-10, with ADR 0145 (decision 80), and in its revised text after review (decision 83, item 2: option 3 for question A, yes for question B, and the seven stricter fixes). The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs. The text is ADR 0145's Appendix A, unchanged.
+- Issue: #2935.
+
+- From the release that ADR 0145 rule 1 names, a `una.toml` that is not a TOML document falls back to edition `0.5` in place of `0.3` (rule 11), and `Edition`'s `#[default]` follows it (rule 12).
+- The loose-file default of rule 10 stays `0.5`.
+- Rule 7's "or a plan of ADR 0139 rule 4 retires `0.3` as well" is that plan.
+- Rule 21's keyword set for the standard library and the prelude becomes edition `0.5`'s with ADR 0145's card R10.
+- `KeywordSet::V0_3`, the oldest set `main` keeps after rule 25, stays as data for `una migrate` until `una migrate` retires.
+- The other rules are unchanged.
