@@ -1340,7 +1340,7 @@ fn report_prints_uses_conditions_as_written_864() {
             {"handler": "cond.plain", "capability": "cond.Printer", "public": true, "uses": ["@inner: Printer[print_label, feed]"]}
         ])
     );
-    assert_eq!(document["schema"], "una.report/2");
+    assert_eq!(document["schema"], "una.report/3");
     let human = una_in(&root, &["report", "."]);
     assert!(
         stdout(&human).contains(

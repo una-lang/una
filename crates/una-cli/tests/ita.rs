@@ -202,7 +202,7 @@ fn lock_refuses_a_registry_need_it_cannot_resolve_offline() {
     let (code, out, _) = una(&["una", "--json", "ita", "lock", path(&dir)]);
     assert_eq!(code, 1);
     let document: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(document["schema"], "una.ita/1");
+    assert_eq!(document["schema"], "una.ita/2");
     assert_eq!(document["command"], "lock");
     assert_eq!(document["written"], serde_json::json!([]));
     assert_eq!(document["changes"], serde_json::json!([]));
@@ -216,7 +216,7 @@ fn lock_refuses_a_registry_need_it_cannot_resolve_offline() {
     );
     assert!(!dir.join("ita.lock").exists());
     // The schema comes first.
-    assert!(out.starts_with("{\"schema\":\"una.ita/1\""), "{out}");
+    assert!(out.starts_with("{\"schema\":\"una.ita/2\""), "{out}");
 }
 
 #[test]
@@ -825,7 +825,7 @@ fn tree_prints_each_dependency_with_its_ceiling_and_authority() {
     );
     let (_, out, _) = una(&["una", "--json", "ita", "tree", path(&dir)]);
     let document: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(document["schema"], "una.ita/1");
+    assert_eq!(document["schema"], "una.ita/2");
     let util = &document["packages"][0];
     assert_eq!(util["package"], "util");
     assert_eq!(
@@ -1387,7 +1387,7 @@ fn a_write_that_fails_exits_1_and_changes_nothing() {
         // With `--json`, one document with the error.
         assert_eq!(json_code, 1);
         let document: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(document["schema"], "una.ita/1");
+        assert_eq!(document["schema"], "una.ita/2");
         assert_eq!(document["command"], "remove");
         assert_eq!(document["written"], serde_json::json!([]));
         assert!(
@@ -2190,7 +2190,7 @@ fn a_changed_dependency_is_reviewed_and_dry_run_writes_nothing() {
     let (code, out, _) = una(&["una", "--json", "ita", "lock", "--dry-run", path(&dir)]);
     assert_eq!(code, 0);
     let document: serde_json::Value = serde_json::from_str(&out).unwrap();
-    assert!(out.starts_with("{\"schema\":\"una.ita/1\""), "{out}");
+    assert!(out.starts_with("{\"schema\":\"una.ita/2\""), "{out}");
     assert_eq!(document["written"], serde_json::json!([]));
     let change = &document["changes"][0];
     assert_eq!(change["change"], "change");
@@ -2253,7 +2253,7 @@ fn update_locks_path_packages_again_and_refuses_registry_needs() {
     assert!(!registry.join("ita.lock").exists());
 }
 
-/// The line of the first U7013 of a `una.ita/1` document.
+/// The line of the first U7013 of a `una.ita/2` document.
 fn u7013_line(out: &str) -> u64 {
     let document: serde_json::Value = serde_json::from_str(out).unwrap();
     document["diagnostics"]
@@ -2477,6 +2477,82 @@ fn a_dependency_granted_a_binding_lists_the_capability() {
         "parcels 1.2.0 (path deps/parcels): may Console[print] (by store); uses Console[print]; trust none"
     );
     assert_eq!(entry["authority"], serde_json::json!(["Console[print]"]));
+}
+
+// --- #3000: an `of` entry changes what an `authority` array means, so both schemas bump --------
+
+/// A consumer pinned to one schema version (`spec/13` line 3, ADR 0076 rule 2): it reads the
+/// `authority` array of `entry` only when the document's `schema` is the version it was written
+/// for, and refuses any other, so it never reads an `of` entry as a capability set.
+fn authority_as_read_by(
+    consumer: &str,
+    document: &serde_json::Value,
+    entry: &serde_json::Value,
+) -> Result<Vec<String>, String> {
+    if document["schema"] != consumer {
+        return Err(format!(
+            "a {consumer} consumer refuses {}",
+            document["schema"]
+        ));
+    }
+    Ok(entry["authority"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_owned())
+        .collect())
+}
+
+/// Version 2 of `una.report` and version 1 of `una.ita` listed only capability sets in an
+/// `authority` array. From #2947 and #2952 an entry may be `of module.function.p`, a change of
+/// what a value means, so the report is `una.report/3` and every `una ita` document `una.ita/2`.
+/// The must-reject case: a consumer of the old version refuses each document by its version and
+/// never misreads the clause; the accepted twin: a consumer of the new version reads it.
+#[test]
+fn a_consumer_of_the_old_schemas_refuses_an_authority_array_with_an_of_entry() {
+    let dir = store_with("schema-bump", PARCELS_OF, ROOT_OF);
+    // The lock review, before any lock: `parcels` is an add, which needs consent.
+    let (code, out, _) = una(&["una", "--json", "ita", "lock", "--dry-run", path(&dir)]);
+    assert_eq!(code, 1);
+    let review: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let change = &review["changes"][0];
+    assert_eq!(change["change"], "add");
+    assert_eq!(
+        authority_as_read_by("una.ita/1", &review, change),
+        Err("a una.ita/1 consumer refuses \"una.ita/2\"".to_owned())
+    );
+    assert_eq!(
+        authority_as_read_by("una.ita/2", &review, change),
+        Ok(vec!["of label.repeat.action".to_owned()])
+    );
+    accept_parcels(&dir);
+    // The report.
+    let (code, out, err) = una(&["una", "--json", "report", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let dependency = &report["dependencies"][0];
+    assert_eq!(
+        authority_as_read_by("una.report/2", &report, dependency),
+        Err("a una.report/2 consumer refuses \"una.report/3\"".to_owned())
+    );
+    assert_eq!(
+        authority_as_read_by("una.report/3", &report, dependency),
+        Ok(vec!["of label.repeat.action".to_owned()])
+    );
+    // `una ita tree`.
+    let (code, out, err) = una(&["una", "--json", "ita", "tree", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    let tree: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let package = &tree["packages"][0];
+    assert_eq!(package["package"], "parcels");
+    assert_eq!(
+        authority_as_read_by("una.ita/1", &tree, package),
+        Err("a una.ita/1 consumer refuses \"una.ita/2\"".to_owned())
+    );
+    assert_eq!(
+        authority_as_read_by("una.ita/2", &tree, package),
+        Ok(vec!["of label.repeat.action".to_owned()])
+    );
 }
 
 // --- #2952: the lock records the use; a wider use needs `--accept-use` -----------------------

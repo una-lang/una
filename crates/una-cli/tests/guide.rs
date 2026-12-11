@@ -53,7 +53,7 @@ const SCHEMAS: [&str; 13] = [
     "una.run/1",
     "una.contract/1",
     "una.trace/1",
-    "una.report/2",
+    "una.report/3",
     "una.build/1",
     "una.explain/1",
     "una.version/1",

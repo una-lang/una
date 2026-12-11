@@ -26,7 +26,14 @@ use una_syntax::{FileId, SourceDb, SourceFile, Span};
 
 use crate::ExitStatus;
 
-/// `una.ita/1`, with `schema` first (ADR 0122 rule 57).
+/// The JSON schema of every `una ita` command (ADR 0122 rule 57, `spec/30 §6`). Version 2
+/// (#3000): an entry of `changes[].authority` and of `una ita tree`'s `packages[].authority` may
+/// be a `uses of` clause, `of module.function.p` (#2947, ADR 0122 amendment of 2026-12-10), where
+/// version 1 held capability sets only; a change of a value's meaning bumps the version (ADR
+/// 0076).
+const ITA_SCHEMA: &str = "una.ita/2";
+
+/// `una.ita/2`, with `schema` first (ADR 0122 rule 57).
 #[derive(Serialize)]
 struct ItaDocument<'a> {
     schema: &'static str,
@@ -61,7 +68,7 @@ pub(crate) fn located(
         .collect()
 }
 
-/// Prints the result of a command: one `una.ita/1` document with `--json`, with `schema`
+/// Prints the result of a command: one `una.ita/2` document with `--json`, with `schema`
 /// first; otherwise the diagnostics on stderr and `lines` on stdout. Exit code 1 when a
 /// diagnostic is an error (`spec/13 §5`).
 pub(crate) fn finish(
@@ -81,7 +88,7 @@ pub(crate) fn finish(
     };
     if out.json {
         let document = ItaDocument {
-            schema: "una.ita/1",
+            schema: ITA_SCHEMA,
             command,
             written,
             diagnostics,
@@ -110,7 +117,7 @@ pub(crate) fn finish(
 
 /// What `una ita lock`, `update`, `add` and `remove` ask of a resolution (ADR 0122 rule 25).
 pub(crate) struct LockOptions<'a> {
-    /// The command, as `una.ita/1` names it.
+    /// The command, as `una.ita/2` names it.
     pub(crate) command: &'static str,
     /// `--check`: write nothing, and report where the lock is not the one written (U7009), and
     /// each registry package whose provenance does not verify against the root version the
@@ -286,7 +293,7 @@ impl ChangeDoc {
     }
 }
 
-/// `una.ita/1` of a command that resolves: [`ItaDocument`] with the review's changes.
+/// `una.ita/2` of a command that resolves: [`ItaDocument`] with the review's changes.
 #[derive(Serialize)]
 struct ResolveDocument<'a> {
     schema: &'static str,
@@ -2478,7 +2485,7 @@ fn review(
     changes
 }
 
-/// [`finish`] for a command that resolves: its `una.ita/1` document has `changes` too.
+/// [`finish`] for a command that resolves: its `una.ita/2` document has `changes` too.
 fn finish_resolved(
     command: &str,
     written: &[&str],
@@ -2497,7 +2504,7 @@ fn finish_resolved(
     };
     if out.json {
         let document = ResolveDocument {
-            schema: "una.ita/1",
+            schema: ITA_SCHEMA,
             command,
             written,
             changes,
@@ -2528,7 +2535,7 @@ fn finish_resolved(
 
 /// Ends a command that resolves with a failure outside its diagnostics: a file it could not
 /// write, or an internal error (`message` then starts with `internal compiler error (U8001)`).
-/// With `--json`, one `una.ita/1` document with the message as `error` and the files left
+/// With `--json`, one `una.ita/2` document with the message as `error` and the files left
 /// written as `written`; otherwise the message on stderr. Exit code `status`: 1 for a write,
 /// 3 for an internal error (`spec/13 §5`).
 fn fail_resolved(
@@ -2540,7 +2547,7 @@ fn fail_resolved(
 ) -> io::Result<ExitStatus> {
     if out.json {
         let document = ResolveDocument {
-            schema: "una.ita/1",
+            schema: ITA_SCHEMA,
             command,
             written,
             changes: &[],
@@ -2684,7 +2691,7 @@ pub(crate) fn fmt_command(path: &Path, check: bool, out: Output<'_>) -> io::Resu
     )
 }
 
-/// `una.ita/1` of `una ita tree`, with `schema` first.
+/// `una.ita/2` of `una ita tree`, with `schema` first.
 #[derive(Serialize)]
 struct TreeDocument<'a> {
     schema: &'static str,
@@ -2696,7 +2703,7 @@ struct TreeDocument<'a> {
 
 /// `una ita tree [path]` (ADR 0122 rule 57): the program's packages, each with its source,
 /// version, the ceilings its dependents write, its effective ceiling, the authority it uses and
-/// the trust it adds, after checking the program at tier 0. With `--json`, one `una.ita/1`
+/// the trust it adds, after checking the program at tier 0. With `--json`, one `una.ita/2`
 /// document whose `packages` are the report's `dependencies`. No network.
 pub(crate) fn tree_command(path: &Path, out: Output<'_>) -> io::Result<ExitStatus> {
     let package = match crate::package::load(path) {
@@ -2727,7 +2734,7 @@ pub(crate) fn tree_command(path: &Path, out: Output<'_>) -> io::Result<ExitStatu
     };
     if out.json {
         let document = TreeDocument {
-            schema: "una.ita/1",
+            schema: ITA_SCHEMA,
             command: "tree",
             root: &root,
             packages: &packages,

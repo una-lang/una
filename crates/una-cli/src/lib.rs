@@ -2392,7 +2392,7 @@ mod tests {
     fn a_panic_after_part_of_a_document_still_leaves_exactly_one_document() {
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         let status = guard(true, "una.toml").run(&mut stdout, &mut stderr, |stdout, _| {
-            let _ = write!(stdout, "{{\"schema\":\"una.report/2\",\"package\":");
+            let _ = write!(stdout, "{{\"schema\":\"una.report/3\",\"package\":");
             panic!("a forced panic in the middle of a document")
         });
         assert_eq!(status.code(), 3);
