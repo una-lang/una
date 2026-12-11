@@ -1,0 +1,11 @@
+{
+ "description": "macOS evidence missing and the run's jobs not read: nothing is classified as the environment's",
+ "evidence": {"linux-x86-64": {}, "linux-arm64": {}},
+ "jobs": null,
+ "expect": {
+  "result": "FAIL",
+  "contains": ["- CODE: macos-arm64: no checked build evidence", "- CODE: macos-arm64 1: no checked evidence", "The run's jobs were not read"],
+  "lacks": ["ENV:"],
+  "requeue": false
+ }
+}

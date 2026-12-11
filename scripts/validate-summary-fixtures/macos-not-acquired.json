@@ -1,0 +1,39 @@
+{
+ "description": "runs 48606336145 and 48596689082: GitHub never acquired a macOS arm64 runner for the build; its test matrix was skipped before it expanded, listed once under its unexpanded name; the Linux builds and tests passed",
+ "evidence": {
+  "linux-x86-64": {},
+  "linux-arm64": {}
+ },
+ "jobs": {
+  "Build macos-arm64": {
+   "conclusion": "cancelled",
+   "runner_id": 0,
+   "steps": 0,
+   "annotations": [
+    "The job was not acquired by Runner of type hosted even after multiple attempts",
+    "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+   ]
+  },
+  "Test macos-arm64 1": null,
+  "Test macos-arm64 2": null,
+  "Test macos-arm64 q": null,
+  "Test ${{ matrix.platform }} ${{ matrix.shard }}": {
+   "conclusion": "skipped",
+   "runner_id": 0,
+   "steps": 0
+  }
+ },
+ "expect": {
+  "result": "ENV",
+  "contains": [
+   "- ENV: macos-arm64 runner not acquired (no complete evidence from Build macos-arm64, Test macos-arm64 1, Test macos-arm64 2)",
+   "| linux-x86-64 | class-f | 4 | 0 | 0 |",
+   "| linux-arm64 | class-f | 4 | 0 | 0 |"
+  ],
+  "lacks": [
+   "CODE:",
+   "PASS\n"
+  ],
+  "requeue": true
+ }
+}

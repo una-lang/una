@@ -1,0 +1,13 @@
+{
+ "description": "run 48578392318: the macOS build passed but GitHub acquired no runner for its test partition 1",
+ "evidence": {"linux-x86-64": {}, "linux-arm64": {}, "macos-arm64": {"shards": {"2": "pass", "q": "pass"}}},
+ "jobs": {
+  "Test macos-arm64 1": {"conclusion": "cancelled", "runner_id": 0, "steps": 0, "annotations": ["The job was not acquired by Runner of type hosted even after multiple attempts"]}
+ },
+ "expect": {
+  "result": "ENV",
+  "contains": ["- ENV: macos-arm64 runner not acquired (no complete evidence from Test macos-arm64 1)", "| macos-arm64 | class-f | 2 | 0 | 0 |"],
+  "lacks": ["CODE:"],
+  "requeue": true
+ }
+}

@@ -1,0 +1,11 @@
+{
+ "description": "a test job cancelled after a test had already failed: the failed test is a code failure, whatever ended the job",
+ "evidence": {"linux-x86-64": {}, "linux-arm64": {}, "macos-arm64": {"shards": {"1": "pass", "2": "fail", "q": "pass"}}},
+ "jobs": {"Test macos-arm64 2": {"conclusion": "cancelled", "runner_id": 5, "steps": 7}},
+ "expect": {
+  "result": "FAIL",
+  "contains": ["- CODE: macos-arm64 shard 2: una-cli::cli a_failing_test failed", "- ENV: Test macos-arm64 2 cancelled"],
+  "lacks": [],
+  "requeue": false
+ }
+}

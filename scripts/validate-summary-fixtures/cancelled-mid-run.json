@@ -1,0 +1,11 @@
+{
+ "description": "a test job cancelled after it started (a newer push superseded the run): its partial evidence says FAIL with no failed test; an environment failure",
+ "evidence": {"linux-x86-64": {"shards": {"1": "cancelled", "2": "pass", "q": "pass"}}, "linux-arm64": {}, "macos-arm64": {}},
+ "jobs": {"Test linux-x86-64 1": {"conclusion": "cancelled", "runner_id": 5, "steps": 6}},
+ "expect": {
+  "result": "ENV",
+  "contains": ["- ENV: Test linux-x86-64 1 cancelled (no complete evidence from Test linux-x86-64 1)"],
+  "lacks": ["CODE:"],
+  "requeue": false
+ }
+}

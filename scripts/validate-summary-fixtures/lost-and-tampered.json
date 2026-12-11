@@ -1,0 +1,35 @@
+{
+ "description": "macOS lost, and a Linux artifact whose digest differs from its SHA256SUMS: the integrity problem stays a code failure",
+ "evidence": {
+  "linux-x86-64": {
+   "tamper": "1"
+  },
+  "linux-arm64": {}
+ },
+ "jobs": {
+  "Build macos-arm64": {
+   "conclusion": "cancelled",
+   "runner_id": 0,
+   "steps": 0,
+   "annotations": [
+    "The job was not acquired by Runner of type hosted even after multiple attempts"
+   ]
+  },
+  "Test macos-arm64 1": null,
+  "Test macos-arm64 2": null,
+  "Test macos-arm64 q": null,
+  "Test ${{ matrix.platform }} ${{ matrix.shard }}": {
+   "conclusion": "skipped"
+  }
+ },
+ "expect": {
+  "result": "FAIL",
+  "contains": [
+   "junit.xml: digest differs",
+   "- CODE: linux-x86-64 1: no checked evidence",
+   "- ENV: macos-arm64 runner not acquired"
+  ],
+  "lacks": [],
+  "requeue": false
+ }
+}

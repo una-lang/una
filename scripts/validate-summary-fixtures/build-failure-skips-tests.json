@@ -1,0 +1,14 @@
+{
+ "description": "the macOS build failed for real and its tests were skipped: a code failure, not the environment's",
+ "evidence": {"linux-x86-64": {}, "linux-arm64": {}, "macos-arm64": {"build": "FAIL", "shards": {}}},
+ "jobs": {
+  "Build macos-arm64": {"conclusion": "failure", "runner_id": 9, "steps": 14},
+  "Test macos-arm64 1": {"conclusion": "skipped"}, "Test macos-arm64 2": {"conclusion": "skipped"}, "Test macos-arm64 q": {"conclusion": "skipped"}
+ },
+ "expect": {
+  "result": "FAIL",
+  "contains": ["- CODE: macos-arm64: build FAIL on", "- CODE: macos-arm64 1: no checked evidence"],
+  "lacks": ["ENV:"],
+  "requeue": false
+ }
+}
