@@ -541,6 +541,88 @@ fn a_published_release_is_locked_fetched_yanked_and_audited() {
     assert!(out.contains("audit reports nothing as clean"), "{out}");
 }
 
+/// A locked and fetched release, then a log grown by one entry and a fresh checkpoint written
+/// to the mirror, and `una ita lock` again: the lock's resolution point moves to the new size,
+/// where Itaoca holds the files and no provenance yet. Returns the package, the mirror, Itaoca
+/// and the new size.
+fn relocked(name: &str) -> (PathBuf, PathBuf, PathBuf, u64) {
+    let (mut registry, _, _) = published_registry(name);
+    let (dir, mirror, itaoca) = project(name, &registry);
+    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    let (status, out, err) = una_in(&["una", "ita", "fetch", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    assert!(out.contains("fetched acme/ledger 0.3.1"), "{out}");
+    let before = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    registry.append("other", "filler after the lock");
+    let size = registry.checkpoint(now() - 30);
+    registry.write(&mirror);
+    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    let after = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    assert_ne!(before, after, "the point did not move");
+    assert!(after.contains(&format!("checkpoint {size} ")), "{after}");
+    (dir, mirror, itaoca, size)
+}
+
+/// The provenance a fetch stored of `acme/ledger 0.3.1` at the checkpoint of `size`.
+fn ledger_provenance(itaoca: &Path, size: u64) -> PathBuf {
+    itaoca
+        .join("registry/acme/releases/acme+ledger-0.3.1")
+        .join(format!("checkpoint-{size}-2.provenance"))
+}
+
+/// `spec/30 §14` rule 9 (#3013): after `una ita lock` moves the resolution point, Itaoca holds
+/// the release's files but not its provenance at the new point, so the release is not held
+/// with its provenance: `una ita fetch` fetches and stores the provenance at the new point, and
+/// every command then loads the release.
+#[test]
+fn fetch_after_a_relock_stores_the_provenance_at_the_new_point() {
+    let (dir, _, itaoca, size) = relocked("relock-fetch");
+    assert!(!ledger_provenance(&itaoca, size).exists());
+    let (status, out, err) = una_in(&["una", "ita", "fetch", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    assert!(out.contains("fetched acme/ledger 0.3.1"), "{out}");
+    assert!(ledger_provenance(&itaoca, size).is_file());
+    // Held with its provenance now.
+    let (status, out, err) = una_in(&["una", "ita", "fetch", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    assert!(out.contains("acme/ledger 0.3.1 is in Itaoca"), "{out}");
+    let (status, out, err) = una_in(&["una", "--json", "check", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+}
+
+/// The must-reject twin of [`fetch_after_a_relock_stores_the_provenance_at_the_new_point`]:
+/// Itaoca's files of the release were changed after the first fetch, so they do not verify
+/// against the lock's digest. The fetch after the re-lock refuses them (U7010), as every load
+/// does, and stores no provenance for them at the new point; the files are left as they are.
+#[test]
+fn fetch_after_a_relock_refuses_tampered_files_and_stores_nothing() {
+    let (dir, _, itaoca, size) = relocked("relock-tampered");
+    let packages = itaoca.join("packages/sha256");
+    let held: Vec<_> = std::fs::read_dir(&packages).unwrap().collect();
+    assert_eq!(held.len(), 1);
+    let module = held[0].as_ref().unwrap().path().join("src/ledger.una");
+    let mut permissions = std::fs::metadata(&module).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&module, permissions).unwrap();
+    std::fs::write(&module, "module ledger\n\npub total() -> Int = 4\n").unwrap();
+    let (status, out, _) = una_in(&["una", "--json", "ita", "fetch", path(&dir)], &itaoca);
+    assert_eq!(status, 1, "{out}");
+    assert_eq!(codes_of(&out), ["U7010"], "{out}");
+    assert!(!out.contains("fetched acme/ledger"), "{out}");
+    assert!(!ledger_provenance(&itaoca, size).exists());
+    assert_eq!(
+        std::fs::read_to_string(&module).unwrap(),
+        "module ledger\n\npub total() -> Int = 4\n"
+    );
+    // Every load refuses it too.
+    let (status, out, _) = una_in(&["una", "--json", "check", path(&dir)], &itaoca);
+    assert_eq!(status, 1, "{out}");
+    assert_eq!(codes_of(&out), ["U7010"], "{out}");
+}
+
 /// The registry then logs an owner-chain entry it must not log, a revocation that leaves the
 /// owner below the key floor (two keys at threshold 2), though the owner's threshold signs it:
 /// the audit refuses the package (U7010) and reports, apart, the evidence against the registry

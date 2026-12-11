@@ -296,6 +296,34 @@ pub fn stored_at(
     expected: &Expected,
     floor: &Floor,
 ) -> Result<Option<Loaded>, Problem> {
+    held(itaoca, expected, floor, false)
+}
+
+/// [`stored`] as `una ita fetch` reads it (`spec/30 §14` rule 9): a release Itaoca does not
+/// hold with its provenance at the lock's resolution point is `None`, to be fetched. That is
+/// the case of files held, and verified against the lock's digest, with no provenance at the
+/// point, as after `una ita lock` moved it to a newer checkpoint: the provenance is not
+/// repaired from what Itaoca holds, it is fetched and verified as for a release not held.
+/// Files that do not verify are refused (U7010), as [`stored`] refuses them, so a store that
+/// was changed is never fetched over.
+pub fn stored_to_fetch(itaoca: &Itaoca, expected: &Expected) -> Result<Option<Loaded>, Problem> {
+    held(
+        itaoca,
+        expected,
+        &Floor::of(Some(itaoca), &expected.root),
+        true,
+    )
+}
+
+/// The release from Itaoca, verified against `floor`, or `None` when Itaoca lacks its files.
+/// Files held with no provenance at the lock's resolution point, once they verify, are `None`
+/// when `missing_is_absent`, and otherwise an inconsistent store (U7010).
+fn held(
+    itaoca: &Itaoca,
+    expected: &Expected,
+    floor: &Floor,
+    missing_is_absent: bool,
+) -> Result<Option<Loaded>, Problem> {
     if !itaoca
         .contains(&expected.digest)
         .map_err(Problem::Refused)?
@@ -312,6 +340,9 @@ pub fn stored_at(
         )
         .map_err(Problem::Refused)?
     else {
+        if missing_is_absent {
+            return Ok(None);
+        }
         return Err(Problem::Refused(format!(
             "Itaoca holds the files of `{} {}` but not its provenance at the checkpoint of size {}: the store is inconsistent; fetch it again",
             expected.name, expected.version, expected.checkpoint_size
