@@ -191,7 +191,7 @@ impl Checker<'_, '_, '_> {
             } else if let Some(target) = self.punned(arg, &PARAMS) {
                 Some(target)
             } else {
-                self.missing_label(callee, &PARAMS, arg, position);
+                self.missing_label(callee, &PARAMS, arg, position, None);
                 None
             };
             let target = match target {

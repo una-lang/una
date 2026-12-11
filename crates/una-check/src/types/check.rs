@@ -995,8 +995,16 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                 let crossing = self.crossing(module);
                 let granting = self.granting_here(call.span);
                 self.granting.push(granting);
-                let checked =
-                    self.arguments(&callee, &params, &[], None, &call.args, call.span, module);
+                let checked = self.arguments(
+                    &callee,
+                    &params,
+                    &[],
+                    &[],
+                    None,
+                    &call.args,
+                    call.span,
+                    module,
+                );
                 self.argument_flows(&callee, checked);
                 // ADR 0117 rule 9: installing `limiter` carries `at_most >= 1`, `per >= 1` and
                 // `waiting >= 0`, a `refinement` obligation at each argument (`spec/27 §10`).

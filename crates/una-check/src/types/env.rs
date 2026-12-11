@@ -22,7 +22,7 @@ use super::dense::{dense_float, dense_numeric};
 use super::label::{Accepts, Label};
 use super::ty::{
     AliasId, CapId, Declared, Dense, FnRefinements, FnTy, FnUse, KindId, KindLabels, Names,
-    Refinement, Shared, Show, Ty,
+    Refinement, Shared, Show, ShowLabeled, Ty,
 };
 use crate::names::prelude;
 
@@ -3163,7 +3163,7 @@ impl Names for LowerNames<'_, '_> {
     }
 }
 
-impl Env<'_> {
+impl<'a> Env<'a> {
     /// `ty` as messages print it, outside any declaration with type parameters: for the
     /// shapes of a driven module, which declare none (`spec/26 §2` rule 2).
     pub(crate) fn show_plain(&self, ty: &Ty) -> String {
@@ -3175,6 +3175,32 @@ impl Env<'_> {
             },
         )
         .to_string()
+    }
+
+    /// A declared parameter or field type as its header writes it, for the repair of U2004
+    /// (#2643): with its labels, its refined kind or range, and the type parameters of the
+    /// declaration (`type_params`) by name.
+    pub(crate) fn show_header(&self, declared: &Declared, type_params: &[&'a str]) -> String {
+        let names = LowerNames {
+            env: self,
+            type_params,
+        };
+        let base = ShowLabeled(&declared.base, &names);
+        match declared.refinements.last() {
+            Some(Refinement::Alias(id, _)) => match self.aliases.get(*id) {
+                Some(alias) => {
+                    let label = declared.base.top_label();
+                    if label.is_public() {
+                        alias.name.to_owned()
+                    } else {
+                        format!("{label} {}", alias.name)
+                    }
+                }
+                None => base.to_string(),
+            },
+            Some(Refinement::Range(range, _)) => format!("{base} {range}"),
+            None => base.to_string(),
+        }
     }
 }
 

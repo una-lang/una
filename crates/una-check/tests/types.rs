@@ -494,8 +494,54 @@ fn calls_label_every_argument_after_the_first() {
     assert_eq!(
         repairs("a(x: Int) -> Int = max(x, 1)\n\nb(x: Int) -> Int = max(x, bb: 1)\n"),
         [
-            "U2004: label it `b` [3:27 -> \"b: 1\"]",
+            "U2004: label it `b`; `max` takes `(a: Int, b: Int)`; `a` and `b` are both `Int`, so check which one this argument is [3:27 -> \"b: 1\"]",
             "U2005: write `b` [5:27 -> \"b\"]",
+        ]
+    );
+}
+
+#[test]
+fn missing_label_repairs_show_the_callee() {
+    // #2643: the repair of U2004 lists the callee's parameters, or the constructor's fields, in
+    // declaration order, and names the parameters that share the argument's type, where a swap
+    // would still type-check. The edit is the same as before: the parameter at the position.
+    assert_eq!(
+        repairs(
+            "kind Account\n  id: Int\n\
+             \n\
+             kind Point\n  x: Int\n  y: Int\n\
+             \n\
+             kind Tag\n  name: Text\n  weight: Int\n\
+             \n\
+             transfer(source: Account, target: Account, amount: Int) -> Int = amount\n\
+             \n\
+             indent_by(t: Text, width: Int) -> Text = t\n\
+             \n\
+             squeeze(x: Int, low: Int, high: Int) -> Int = x\n\
+             \n\
+             a(s: Account, t: Account) -> Int = transfer(s, t, amount: 1)\n\
+             \n\
+             b(t: Text) -> Text = indent_by(t, 3)\n\
+             \n\
+             c(x: Int) -> Int = squeeze(x, 0, 9)\n\
+             \n\
+             d() -> Point = Point(1, 2)\n\
+             \n\
+             e() -> Tag = Tag(\"a\", 1)\n"
+        ),
+        [
+            // Two parameters of the same type: the hint.
+            "U2004: label it `target`; `transfer` takes `(source: Account, target: Account, amount: Int)`; `source` and `target` are both `Account`, so check which one this argument is [20:48 -> \"target: t\"]",
+            // Mixed types: the parameter list only.
+            "U2004: label it `width`; `indent_by` takes `(t: Text, width: Int)` [22:35 -> \"width: 3\"]",
+            // Three of one type.
+            "U2004: label it `low`; `squeeze` takes `(x: Int, low: Int, high: Int)`; `x`, `low` and `high` are all `Int`, so check which one this argument is [24:31 -> \"low: 0\"]",
+            "U2004: label it `high`; `squeeze` takes `(x: Int, low: Int, high: Int)`; `x`, `low` and `high` are all `Int`, so check which one this argument is [24:34 -> \"high: 9\"]",
+            // Constructors list their fields the same way.
+            "U2004: label it `x`; `Point` takes `(x: Int, y: Int)`; `x` and `y` are both `Int`, so check which one this argument is [26:22 -> \"x: 1\"]",
+            "U2004: label it `y`; `Point` takes `(x: Int, y: Int)`; `x` and `y` are both `Int`, so check which one this argument is [26:25 -> \"y: 2\"]",
+            "U2004: label it `name`; `Tag` takes `(name: Text, weight: Int)` [28:18 -> \"name: \\\"a\\\"\"]",
+            "U2004: label it `weight`; `Tag` takes `(name: Text, weight: Int)` [28:23 -> \"weight: 1\"]",
         ]
     );
 }
