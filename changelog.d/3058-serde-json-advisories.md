@@ -1,1 +1,0 @@
-- **serde_json moves to 1.0.157** (#3058): RUSTSEC-2026-0649 (a `RawValue` deserialized from a `Map` skips JSON validation) and RUSTSEC-2026-0650 (a crafted `RawValue` input bypasses the nesting limit) were published against 1.0.151. No crate of Una enables the `raw_value` feature; the upgrade is taken anyway, and the workspace minimum is 1.0.157.

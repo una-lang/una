@@ -1,1 +1,0 @@
-- **The hunt evidence scan test runs in a checkout with a long path** (#2763, test only): its socket fixture lives under a short system path, since a Unix socket path is limited to 104 bytes on macOS.
