@@ -40,7 +40,7 @@ POS = "pub kind Pos = Int where it > 0"
 MAIN_HEAD = "pub main() -> Unit\n  uses @console: Console[print]\n"
 
 # The codes a twin's full check must reject it with. A refuted obligation is U5001; a frame that
-# the loop breaks leaves the length unknown by construction (#2858's repair, the conformance case
+# the loop breaks leaves the length unknown by construction (#2855's repair, the conformance case
 # `verification/ever_frame_on_stop`), U5002, so a twin of V5 may end either way. Any other code,
 # or none, is judged by the driver: an acceptance is a finding, another code a gate error.
 REFUTED = ("U5001",)
