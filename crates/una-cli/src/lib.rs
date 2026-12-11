@@ -676,19 +676,25 @@ fn check_files(
         .map(|(id, lexed, tree, syntax, broken, partial)| {
             // A file with syntax errors has no canonical form as a whole.
             let mut canonical = syntax.is_empty().then(|| {
-                una_fmt::format_with(sources.file(id), &lexed, &tree, interner, &constructors)
+                unparsable_hook(una_fmt::format_with(
+                    sources.file(id),
+                    &lexed,
+                    &tree,
+                    interner,
+                    &constructors,
+                ))
             });
             let mut unparsed = canonical
                 .as_ref()
                 .is_some_and(|canonical| !una_fmt::parses(canonical, lexed.keywords));
             let mut partial_canonical = partial.map_or_else(Vec::new, |partial| {
-                let canonical = una_fmt::format_with(
+                let canonical = unparsable_hook(una_fmt::format_with(
                     partial.sources.file(partial.id),
                     &partial.lexed,
                     &partial.tree,
                     interner,
                     &constructors,
-                );
+                ));
                 if !una_fmt::parses(&canonical, partial.lexed.keywords) {
                     unparsed = true;
                     return Vec::new();
@@ -722,8 +728,8 @@ fn check_files(
 
 /// The internal error (U8001) of the file `id`, whose canonical form does not parse
 /// (`una_fmt::parses`): a bug of the formatter, so the form is neither written nor offered as
-/// an edit (#2661).
-fn unparsed_canonical(sources: &SourceDb, id: FileId) -> Diagnostic {
+/// an edit (#2661). `una fmt ita.una` and `una fmt itaty.una` refuse alike (#2669).
+pub(crate) fn unparsed_canonical(sources: &SourceDb, id: FileId) -> Diagnostic {
     Diagnostic::error(
         Code::U8001,
         "internal error: the canonical form of this file does not parse, so it is not written; \
@@ -731,6 +737,23 @@ fn unparsed_canonical(sources: &SourceDb, id: FileId) -> Diagnostic {
             .to_owned(),
         sources.location(Span::at(id, 0)),
     )
+}
+
+/// `canonical`, a canonical form the formatter printed, as the commands check and write it. In
+/// the toolchain's own test builds (the feature `test-hooks`, never in a shipped `una`), when
+/// `UNA_TEST_UNPARSABLE_CANONICAL` is set, a line `)` is appended, which no module, `ita.una`
+/// or `itaty.una` grammar accepts: the tests then reach the guard of #2661, which must refuse
+/// the form with U8001 and write nothing (#2669). Every other build returns it unchanged.
+pub(crate) fn unparsable_hook(canonical: String) -> String {
+    #[cfg(feature = "test-hooks")]
+    {
+        #[allow(clippy::disallowed_methods)]
+        let unparsable = std::env::var_os("UNA_TEST_UNPARSABLE_CANONICAL").is_some();
+        if unparsable {
+            return canonical + ")\n";
+        }
+    }
+    canonical
 }
 
 /// The text of a file without its broken declarations, parsed; `None` when it does not parse,
