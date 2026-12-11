@@ -603,6 +603,37 @@ fn fields_and_methods_resolve_by_type() {
     );
 }
 
+/// `e.f` on a sum, where `f` is a field of some of its variants, stays U1001; the message
+/// names the variants and the `when` form (Owner decision 84, item 3, #3053). A call `e.f()` and a
+/// name that no variant declares keep the general message.
+#[test]
+fn a_variant_field_on_a_sum_names_the_variant() {
+    assert_eq!(
+        types(
+            "kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)\n\
+             \n\
+             kind Shape = Circle(r: Int) | Square(side: Int, r: Int) | Dot\n\
+             \n\
+             short(v: Verdict) -> Int = v.shortfall\n\
+             \n\
+             radius(s: Shape) -> Int = s.r\n\
+             \n\
+             nothing(v: Verdict) -> Int = v.depth\n\
+             \n\
+             called(v: Verdict) -> Int = v.shortfall()\n\
+             \n\
+             boxed(o: Option[Int]) -> Int = o.value\n"
+        ),
+        [
+            "U1001 t.una:7:30 `shortfall` is a field of the variant `BelowFloor` of `Verdict`; read it with `when`",
+            "U1001 t.una:9:29 `r` is a field of the variants `Circle` and `Square` of `Shape`; read it with `when`",
+            "U1001 t.una:11:32 `Verdict` has no field `depth`, and no function `depth` in scope applies",
+            "U1001 t.una:13:31 `Verdict` has no field or function `shortfall`, and no function `shortfall` in scope applies",
+            "U1001 t.una:15:34 `value` is a field of the variant `Some` of `Option`; read it with `when`",
+        ]
+    );
+}
+
 #[test]
 fn policies_take_one_argument_and_check_their_via_function() {
     assert_eq!(

@@ -1,0 +1,20 @@
+-- test: a field of a sum kind's variant is not a field of the sum: `e.f` on a sum is U1001 in code and in a clause, and the message names the variant and `when`; the same field read through a `when` pattern is accepted (#3053)
+-- spec: spec/02 §6
+-- expect: error U1001 at src/m.una:10:18
+-- expect: error U1001 at src/m.una:14:36
+module m
+
+pub kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)
+
+pub assess(balance: Int, floor: Int) -> Verdict
+  ensures result.shortfall > 0
+=
+  if balance >= floor then Meets(headroom: balance - floor) else BelowFloor(shortfall: floor - balance)
+
+pub missing(v: Verdict) -> Int = v.shortfall
+
+pub shortfall_of(v: Verdict) -> Int
+=
+  when v
+    is BelowFloor(shortfall) -> shortfall
+    is Meets(headroom) -> 0
