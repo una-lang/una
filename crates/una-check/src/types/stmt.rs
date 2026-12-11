@@ -1286,6 +1286,15 @@ impl<'a> Checker<'_, 'a, '_> {
         self.restore_pc(saved_pc);
         // How many elements there are depends on the label of what the tasks visit.
         let ty = Ty::List(Shared::new(element)).with_label(&label);
+        // The list is the value, so it meets the expected type as a plain expression's value
+        // does (`spec/19 §2` rule 2): a `List[T]` where a `Unit` result is declared is U2001,
+        // never a list dropped (#2966).
+        let ty = match expected {
+            Some(expected) if !self.unify_at(together.span, expected, &ty, role) => {
+                expected.clone()
+            }
+            _ => ty,
+        };
         if tail {
             self.returned_value(together.span, &ty, expected, role);
         }

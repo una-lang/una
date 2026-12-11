@@ -1,0 +1,33 @@
+-- test: the twin of together_for_tail_unit_0_4: the same `together for`s in tail position, with the list their result declares, are accepted (edition 0.4, #2966)
+-- spec: spec/19 §2
+-- expect: ok
+module m
+
+pub kind Oops = Bad | Worse
+
+half(n: Int) -> Int
+  fails Oops
+=
+  if n < 0 then fail Bad else n / 2
+
+pub plain(xs: List[Int]) -> List[Int]
+=
+  together for x in xs
+    x * 2
+
+pub labeled(xs: List[Int], key: secret Int) -> List[secret Int]
+=
+  together for x in xs
+    x + key
+
+pub failures(xs: List[Int]) -> List[Oops]
+=
+  together for x in xs
+    if x < 0 then Bad else Worse
+
+pub failing(xs: List[Int]) -> List[Int]
+  fails Oops
+=
+  together for x in xs
+    half(x)
+      if error pass

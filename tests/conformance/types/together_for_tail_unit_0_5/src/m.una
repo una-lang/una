@@ -1,0 +1,36 @@
+-- test: a `together for` in tail position is checked against the declared result, as a plain expression is: its `List[T]` where `Unit` is declared is U2001, never a list dropped, with plain elements, labeled elements, elements of a failure kind and elements of a call that can fail (edition 0.5, #2966)
+-- spec: spec/19 §2
+-- expect: error U2001 at src/m.una:18:3
+-- expect: error U2001 at src/m.una:23:3
+-- expect: error U2001 at src/m.una:28:3
+-- expect: error U2001 at src/m.una:34:3
+module m
+
+pub kind Oops = Bad | Worse
+
+half(n: Int) -> Int
+  fails Oops
+=
+  if n < 0 then fail Bad else n / 2
+
+pub plain(xs: List[Int]) -> Unit
+=
+  together for x in xs
+    x * 2
+
+pub labeled(xs: List[Int], key: secret Int) -> Unit
+=
+  together for x in xs
+    x + key
+
+pub failures(xs: List[Int]) -> Unit
+=
+  together for x in xs
+    if x < 0 then Bad else Worse
+
+pub failing(xs: List[Int]) -> Unit
+  fails Oops
+=
+  together for x in xs
+    half(x)
+      if error pass
