@@ -5,7 +5,12 @@
 //! keys is tested in `una-http`. Ports come from the kernel.
 
 // Tests may unwrap freely (compiler/conventions.md §1).
-#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unwrap_used
+)]
 
 #[path = "common/hermetic.rs"]
 mod hermetic;
@@ -494,7 +499,8 @@ fn una_run_and_the_executable_una_build_makes_serve_a_program_whose_main_uses_ht
 }
 
 /// The first `count` lines of stderr of `command`, a run that serves, then SIGTERM and its exit
-/// code.
+/// code. A run that ends before it writes `count` lines gives the lines it wrote and its own
+/// exit code.
 fn notices(mut command: Command, count: usize) -> (Vec<String>, Option<i32>) {
     use std::io::BufRead as _;
     let mut served = Served(Some(
@@ -513,22 +519,72 @@ fn notices(mut command: Command, count: usize) -> (Vec<String>, Option<i32>) {
             }
         }
     });
-    let seen: Vec<String> = (0..count)
-        .map(|_| {
-            lines
-                .recv_timeout(std::time::Duration::from_secs(60))
-                .expect("a notice")
-        })
-        .collect();
+    let mut seen = Vec::new();
+    while seen.len() < count {
+        match lines.recv_timeout(std::time::Duration::from_secs(60)) {
+            Ok(line) => seen.push(line),
+            // Its stderr closed: the run ended, and SIGTERM would find no process.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                let status = served.0.take().unwrap().wait().unwrap();
+                return (seen, status.code());
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("no notice within 60 s after {seen:?}")
+            }
+        }
+    }
     (seen, served.terminate().code())
+}
+
+/// A loopback port held for one test until it drops, below the ports the kernel hands out on
+/// its own: 32768 and up on Linux, 49152 and up on macOS. [`free_port`] reads a port that the
+/// kernel had free a moment ago, and until a run binds it any socket of a test running in
+/// parallel may take it, a listener's at port 0 or the local end of a connection (#3090).
+/// Neither ever takes a port of this range, which no other test of the repository names, and
+/// two processes running this test at once take different ports: each port has a lock file in
+/// the system's temporary directory, held with `try_lock` for as long as the port is. A port
+/// that some other program holds is skipped. O(ports tried).
+struct HeldPort {
+    port: u16,
+    _lock: std::fs::File,
+}
+
+/// The ports of [`HeldPort`]: 1000 ports from 21000, that no test binds by number.
+const HELD_PORTS: std::ops::Range<u16> = 21000..22000;
+
+/// The next port of [`HELD_PORTS`] after `after` that this process can hold.
+fn held_port(after: Option<u16>) -> HeldPort {
+    let first = after.map_or(HELD_PORTS.start, |port| port + 1);
+    for port in first..HELD_PORTS.end {
+        let path = std::env::temp_dir().join(format!("una-test-port-{port}.lock"));
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        // Held by a program outside the tests: skipped, not waited for.
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return HeldPort { port, _lock: lock };
+        }
+    }
+    panic!("no port of {HELD_PORTS:?} is free to hold")
 }
 
 #[test]
 fn a_run_that_serves_names_each_grant_in_order_in_both_engines() {
     // `spec/31 §6` rule 14: one line per `serve:` grant, the package's before the flags', the
-    // same in `una run` and in an executable of the language form.
+    // same in `una run` and in an executable of the language form. The run binds its ports
+    // seconds after they are chosen, after the build, so they are held ports, which no other
+    // socket of the test run can take in between.
     runtime();
-    let (own, flag) = (free_port(), free_port());
+    // Both stay held to the end of the test.
+    let held_own = held_port(None);
+    let held_flag = held_port(Some(held_own.port));
+    let (own, flag) = (held_own.port, held_flag.port);
     let dir = package(
         "notices",
         &format!("    serve \"http://127.0.0.1:{own}\"\n"),
@@ -556,7 +612,7 @@ fn a_run_that_serves_names_each_grant_in_order_in_both_engines() {
     ];
     for (engine, command) in [("interpreter", interpreted), ("native", native)] {
         let (seen, code) = notices(command, 2);
-        assert_eq!(seen, wanted, "{engine}");
+        assert_eq!(seen, wanted, "{engine}, exit code {code:?}");
         assert_eq!(code, Some(0), "{engine}");
     }
     let _ = std::fs::remove_dir_all(&dir);

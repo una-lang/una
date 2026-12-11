@@ -431,11 +431,13 @@ fn a_serve_thread_that_ends_gives_back_its_connections_and_accepting_goes_on() {
         idle.push(client);
     }
     let opened = idle.len() as u64;
-    let end = Instant::now() + Duration::from_secs(5);
-    while shared.grants[0].counters().connections < opened && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(shared.grants[0].counters().connections, opened);
+    // A burst takes a slot before each `accept` and gives it back when `accept` finds no
+    // connection, so while the accepting thread tries for one more the count reads one above
+    // the connections accepted. The count is read once settled at exactly the clients opened.
+    let accepted = settled(Duration::from_secs(5), &opened, || {
+        shared.grants[0].counters().connections
+    });
+    assert_eq!(accepted, opened);
     shared.kill_for_test(0);
     let end = Instant::now() + Duration::from_secs(5);
     while !shared.is_ended(0) && Instant::now() < end {
@@ -452,7 +454,11 @@ fn a_serve_thread_that_ends_gives_back_its_connections_and_accepting_goes_on() {
         assert_eq!(ended, mine, "a connection closed iff thread 0 owned it");
         closed += u64::from(ended);
     }
-    let open = shared.grants[0].counters().connections;
+    // The ended thread gives back each slot after it closes the connection, so the count is
+    // read once settled.
+    let open = settled(Duration::from_secs(5), &(opened - closed), || {
+        shared.grants[0].counters().connections
+    });
     assert_eq!(open, opened - closed, "slots of the ended thread were kept");
     let mut clients = Vec::new();
     for n in 0..24 {
