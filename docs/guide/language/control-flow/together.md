@@ -1,6 +1,6 @@
 ---
 construct: together
-editions: ["0.2", "0.5"]
+editions: ["0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/19 §1", "spec/19 §2", "spec/19 §3", "spec/19 §4", "spec/19 §6", "spec/19 §7", "spec/17 §5"]
 codes: [U0101, U0103, U2023, U2024, U4002]
 ---

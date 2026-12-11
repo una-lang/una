@@ -1,6 +1,6 @@
 ---
 construct: Host capabilities and grants
-editions: ["0.1", "0.2", "0.5"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/05 §7", "spec/14 §3", "spec/13 §5", "spec/13 §7", "spec/07 §4", "spec/07 §7", "spec/24 §1", "spec/24 §2", "spec/24 §5", "spec/31 §1", "spec/31 §2"]
 codes: [U3012, U4003, U6005]
 ---

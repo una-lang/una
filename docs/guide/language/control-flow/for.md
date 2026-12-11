@@ -1,6 +1,6 @@
 ---
 construct: for
-editions: ["0.2", "0.5"]
+editions: ["0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/17 §1", "spec/17 §2", "spec/17 §4", "spec/17 §5", "spec/17 §6", "spec/17 §7", "spec/01 §5", "spec/12 §6", "spec/17 §3", "spec/11 §7"]
 codes: [U0101, U0103, U2017, U2019, U4002, U5002]
 ---

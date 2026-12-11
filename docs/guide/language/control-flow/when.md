@@ -1,6 +1,6 @@
 ---
 construct: when
-editions: ["0.1", "0.2", "0.5"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/01 §5", "spec/02 §6", "spec/02 §8", "spec/10 §4", "spec/10 §12", "spec/12 §3", "spec/12 §4", "spec/07 §3", "spec/07 §7", "spec/18 §2"]
 codes: [U0101, U2001, U2007, U2008, U2022, U4002, U4008, U5001]
 ---
