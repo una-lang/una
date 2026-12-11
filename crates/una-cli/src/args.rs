@@ -394,6 +394,11 @@ pub(crate) enum ItaCommand {
         #[arg(long, value_name = "PACKAGE")]
         accept_authority: Vec<String>,
 
+        /// Record what this path package's code uses wider than the use the lock records: a
+        /// use change within its ceiling; repeat it for each package
+        #[arg(long, value_name = "PACKAGE")]
+        accept_use: Vec<String>,
+
         /// Record consent to the trusted modules of this package for the content of this
         /// digest, which the review prints; repeat it for each package
         #[arg(long, value_name = "PACKAGE@DIGEST")]
@@ -426,6 +431,11 @@ pub(crate) enum ItaCommand {
         /// authority change; repeat it for each package
         #[arg(long, value_name = "PACKAGE")]
         accept_authority: Vec<String>,
+
+        /// Record what this path package's code uses wider than the use the lock records: a
+        /// use change within its ceiling; repeat it for each package
+        #[arg(long, value_name = "PACKAGE")]
+        accept_use: Vec<String>,
 
         /// Record consent to the trusted modules of this package for the content of this
         /// digest, which the review prints; repeat it for each package

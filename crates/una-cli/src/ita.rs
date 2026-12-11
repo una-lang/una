@@ -124,6 +124,9 @@ pub(crate) struct LockOptions<'a> {
     /// `--accept-authority <package>`, repeated: the packages whose ceiling may be recorded wider
     /// than the lock records it.
     pub(crate) accept_authority: &'a [String],
+    /// `--accept-use <package>`, repeated: the path packages whose use may be recorded wider
+    /// than the `uses` line the lock records (#2952).
+    pub(crate) accept_use: &'a [String],
     /// `--accept-trust <package>@sha256:<hex>`, repeated: consent to the trust of a package for
     /// exactly the content of that digest.
     pub(crate) accept_trust: &'a [String],
@@ -160,6 +163,7 @@ impl<'a> LockOptions<'a> {
             fresh: false,
             dry_run,
             accept_authority,
+            accept_use: &[],
             accept_trust,
             cooldown: una_project::resolve::COOLDOWN,
             only: None,
@@ -194,6 +198,9 @@ struct ChangeDoc {
     /// The content digest that consent is pinned to, before and after.
     consented_from: Option<String>,
     consented_to: Option<String>,
+    /// What the lock it replaces records that a path package's code uses (#2947): `None` for a
+    /// registry release, whose statement gives it, and for an add or a drop.
+    authority_from: Option<Vec<String>>,
     /// What its code uses in the new graph, checked at tier 0: the union of the `uses` of its
     /// functions and handlers, each `uses of p` clause of a public function as
     /// `of module.function.p` (#2947).
@@ -235,10 +242,18 @@ impl ChangeDoc {
         } else {
             none(&self.ceiling_to)
         };
-        let uses = if self.authority.is_empty() {
-            "nothing".to_owned()
-        } else {
-            self.authority.join(", ")
+        let list = |authority: &[String]| {
+            if authority.is_empty() {
+                "nothing".to_owned()
+            } else {
+                authority.join(", ")
+            }
+        };
+        let uses = match &self.authority_from {
+            Some(from) if self.change == "change" && *from != self.authority => {
+                format!("{} -> {}", list(from), list(&self.authority))
+            }
+            _ => list(&self.authority),
         };
         line.push_str(&format!(": digest {digest}; may {ceiling}; uses {uses}"));
         if !self.trusted_from.is_empty() || !self.trusted_to.is_empty() {
@@ -300,6 +315,10 @@ struct Locked {
     /// What a registry release's statement says its code needs; a path package's comes from
     /// checking the new graph.
     authority: Option<Vec<String>>,
+    /// What a path package's code uses, as its `uses` line records it (#2947): kept from the
+    /// lock it replaces while its content digest is the same, otherwise from checking the new
+    /// graph. `None` when it uses nothing.
+    uses: Option<String>,
 }
 
 impl Locked {
@@ -314,6 +333,9 @@ impl Locked {
         );
         if !self.ceiling.is_empty() {
             block.push_str(&format!("  granted by {root} may {}\n", self.ceiling));
+        }
+        if let Some(uses) = &self.uses {
+            block.push_str(&format!("  uses {}\n", text(uses)));
         }
         if let Some(consented) = &self.consented {
             block.push_str(&format!(
@@ -371,6 +393,7 @@ fn kept_entry(
         consented: package.consented.as_ref().map(|c| c.value.clone()),
         block: String::new(),
         authority: None,
+        uses: package.uses.as_ref().map(|u| u.value.clone()),
     };
     entry.block = entry.path_block(dir, root);
     Some(entry)
@@ -517,6 +540,15 @@ fn resolve_and_lock(
             return Ok(ExitStatus::Usage);
         }
     }
+    for name in options.accept_use {
+        if name.is_empty() || name.starts_with('-') {
+            writeln!(
+                out.stderr,
+                "error: `--accept-use` names the package whose wider use it accepts, as `--accept-use util`, which the review prints"
+            )?;
+            return Ok(ExitStatus::Usage);
+        }
+    }
     let mut trust_consents: Vec<(&str, &str)> = Vec::new();
     for flag in options.accept_trust {
         let Some(consent) = trust_consent(flag) else {
@@ -600,6 +632,15 @@ fn resolve_and_lock(
             writeln!(
                 out.stderr,
                 "error: `--accept-authority {name}` names no need of ita.una"
+            )?;
+            return Ok(ExitStatus::Usage);
+        }
+    }
+    for name in options.accept_use {
+        if !needed.contains(name) {
+            writeln!(
+                out.stderr,
+                "error: `--accept-use {name}` names no need of ita.una"
             )?;
             return Ok(ExitStatus::Usage);
         }
@@ -885,6 +926,7 @@ fn resolve_and_lock(
                 consented,
                 block: String::new(),
                 authority: None,
+                uses: None,
             };
             entry.block = entry.path_block(&dependency.dir, &root);
             entry
@@ -1335,10 +1377,35 @@ fn resolve_and_lock(
             {
                 match registry.release(&identity.name, &old_version) {
                     Ok(old_release) => {
-                        if let Err(why) = una_project::tlog::release::within(
-                            &release.statement,
-                            &old_release.statement,
-                        ) {
+                        // A statement with no `of` key predates the clauses: they are the ones
+                        // its archive computes, or rule 26 is not checked and nothing is locked.
+                        // The new statement's are filled the same way when both have no key; a
+                        // new one with no key after an earlier one with it is refused by `within`.
+                        let both_legacy = !release
+                            .statement
+                            .authority
+                            .contains_key(crate::report::OF_CLAUSE)
+                            && !old_release
+                                .statement
+                                .authority
+                                .contains_key(crate::report::OF_CLAUSE);
+                        let filled = with_archive_clauses(&mut registry, &old_release.statement)
+                            .and_then(|earlier| {
+                                let new = if both_legacy {
+                                    with_archive_clauses(&mut registry, &release.statement)?
+                                } else {
+                                    release.statement.clone()
+                                };
+                                Ok((new, earlier))
+                            });
+                        let (new, earlier) = match filled {
+                            Ok(pair) => pair,
+                            Err((code, message)) => {
+                                found.push(problem(code, message));
+                                continue;
+                            }
+                        };
+                        if let Err(why) = una_project::tlog::release::within(&new, &earlier) {
                             found.push(problem(
                                 Code::U7010,
                                 format!("{why}: the registry logged a release that breaks rule 26"),
@@ -1521,6 +1588,7 @@ fn resolve_and_lock(
             consented,
             block,
             authority: Some(crate::registry::authority_of(&release)),
+            uses: None,
         });
     }
     diagnostics.extend(located(sources, manifest_id, found));
@@ -1559,6 +1627,25 @@ fn resolve_and_lock(
         text.push_str(&crate::registry::registry_block(
             source, pin, &registry, recorded, &accepted, &effects,
         ));
+    }
+    record_uses(&package, &mut entries, &root);
+    let (problems, flags, recorded) = use_consent(
+        &entries,
+        &entry_ranges,
+        existing_lock,
+        options.accept_use,
+        repair,
+    );
+    consent.extend(problems);
+    accept.extend(flags);
+    notes.extend(recorded);
+    // A lock that records the use of a path package is of format 2 (#2952).
+    if entries.iter().any(|e| e.uses.is_some()) {
+        text = text.replacen(
+            &format!("\nlock {}\n", ita::LOCK_FORMAT),
+            &format!("\nlock {}\n", ita::LOCK_FORMAT_USES),
+            1,
+        );
     }
     for entry in &entries {
         text.push_str(&entry.block);
@@ -1918,6 +2005,308 @@ fn ceiling_consent(
     problems
 }
 
+/// What loading checks of each mounted path package against the lock (#2952): its content is the content the lock records by digest, so code changed
+/// since the lock was written needs `una ita lock`, and its consent with it; and, in a lock of
+/// format 2, its use as computed now is the `uses` line the lock records, so a line edited by
+/// hand, or computed otherwise by an earlier release, is refused. U7009 at the need. A lock
+/// that does not parse, or holds no package for a need, has its own diagnostics. O(p) for p
+/// packages, after the check.
+pub(crate) fn load_problems(
+    package: &crate::package::Package,
+    manifest: &una_project::Manifest,
+    analysis: &crate::Analysis,
+) -> Vec<Diagnostic> {
+    let (Some(read), Some(lock_id), Some(manifest_id)) =
+        (manifest.ita.as_deref(), package.lock, package.manifest)
+    else {
+        return Vec::new();
+    };
+    let (lock, errors) = una_project::ita::parse_ita_lock(package.sources.file(lock_id));
+    if !errors.is_empty() {
+        return Vec::new();
+    }
+    let records_uses = lock
+        .read
+        .format
+        .as_ref()
+        .is_some_and(|f| f.value == ita::LOCK_FORMAT_USES);
+    let mut problems = Vec::new();
+    // A stored or vendored release's code is within its statement's `authority` at every
+    // load, as `una ita fetch` checks it, so a release fetched before a rule changed, or copied
+    // into `vendor/ita`, is held to it too. A statement that states no `uses of` clause predates
+    // them (#2952): its clauses are not compared, and the review shows them from the code.
+    for dependency in &package.dependencies {
+        let Some(origin) = dependency.registry.as_ref() else {
+            continue;
+        };
+        let (Some(mount), Some(need)) = (
+            manifest
+                .mounts
+                .iter()
+                .find(|mount| mount.src == format!("{}/src/", dependency.dir)),
+            read.needs.get(dependency.need),
+        ) else {
+            continue;
+        };
+        // A statement that does not read is never a skip: its authority bounds the code.
+        let Some(stated) = origin.stated.as_ref() else {
+            problems.push(ProjectError {
+                code: Code::U7010,
+                range: need.range.clone(),
+                message: format!(
+                    "the release statement of `{}` in its provenance does not read, so what its code needs cannot be checked against it",
+                    need.name.value
+                ),
+            });
+            continue;
+        };
+        let used = crate::report::authority_under(analysis, &format!("{}.", mount.local));
+        let beyond = used
+            .iter()
+            .find(|(capability, op)| match stated.get(capability) {
+                Some(ops) => !ops.contains(op),
+                None => {
+                    capability != crate::report::OF_CLAUSE
+                        || stated.contains_key(crate::report::OF_CLAUSE)
+                }
+            });
+        if let Some((capability, op)) = beyond {
+            problems.push(ProjectError {
+                code: Code::U7010,
+                range: need.range.clone(),
+                message: format!(
+                    "the code of `{}` needs `{capability}[{op}]`, which its release statement's authority does not give",
+                    need.name.value
+                ),
+            });
+        }
+    }
+    for dependency in package.dependencies.iter().filter(|d| d.registry.is_none()) {
+        let Some(mount) = manifest
+            .mounts
+            .iter()
+            .find(|mount| mount.src == format!("{}/src/", dependency.dir))
+        else {
+            continue;
+        };
+        let Some(need) = read.needs.get(dependency.need) else {
+            continue;
+        };
+        let Some(locked) = locked_path(&lock, need, &dependency.dir) else {
+            continue;
+        };
+        let name = need.name.value.to_string();
+        // A package that did not load has its own diagnostic; one that did is always compared.
+        if dependency.manifest.is_none() || dependency.files.is_empty() {
+            continue;
+        }
+        let now = match crate::package::dependency_digest(dependency) {
+            Ok(now) => now,
+            Err(why) => {
+                problems.push(ProjectError {
+                    code: Code::U7009,
+                    range: need.range.clone(),
+                    message: format!(
+                        "the content of `{name}` cannot be read to compare with ita.lock: {why}"
+                    ),
+                });
+                continue;
+            }
+        };
+        if let Some(recorded) = locked.digest.as_ref()
+            && recorded.value != now
+        {
+            problems.push(ProjectError {
+                code: Code::U7009,
+                range: need.range.clone(),
+                message: format!(
+                    "the code of `{name}` is not the content ita.lock records ({}, now {now}); review what changed and run `una ita lock`",
+                    recorded.value
+                ),
+            });
+            continue;
+        }
+        if !records_uses {
+            continue;
+        }
+        let used = crate::report::render_authority(crate::report::authority_under(
+            analysis,
+            &format!("{}.", mount.local),
+        ));
+        let now = uses_text(&used);
+        if let Some(recorded) = &locked.uses
+            && use_atoms(&recorded.value) != use_atoms(&now)
+        {
+            problems.push(ProjectError {
+                code: Code::U7009,
+                range: need.range.clone(),
+                message: format!(
+                    "ita.lock records that `{name}` uses {}, but its code uses {now}; run `una ita lock`",
+                    recorded.value
+                ),
+            });
+        }
+    }
+    located(&package.sources, manifest_id, problems)
+}
+
+/// The `uses` line of each path package of `entries` (#2952): what its code uses, the union of
+/// the `uses` of its functions and handlers and each `uses of p` clause of a public function,
+/// `nothing` when it uses nothing. It is computed from the new graph, checked at tier 0 once, on
+/// every lock and every `--check`, never kept from the lock it replaces: a line edited by hand,
+/// or one an earlier release computed otherwise, is then a difference. O(p) for p packages,
+/// plus the check when there is a path package.
+fn record_uses(package: &crate::package::Package, entries: &mut [Locked], root: &str) {
+    if !entries.iter().any(|e| e.origin.starts_with("path ")) {
+        return;
+    }
+    let analysis = crate::on_large_stack(|| crate::analyze(package, None));
+    let (manifest, _) = crate::package::project(package);
+    let dependencies = crate::report::dependencies(package, &manifest, &analysis);
+    for entry in entries.iter_mut() {
+        let Some(dir) = entry.origin.strip_prefix("path ").map(str::to_owned) else {
+            continue;
+        };
+        let used = dependencies.iter().find_map(|d| {
+            let (name, path, authority) = d.uses();
+            (name == entry.name && path == Some(dir.as_str())).then(|| authority.to_vec())
+        });
+        if let Some(used) = used {
+            entry.uses = Some(uses_text(&used));
+            entry.authority = Some(used);
+            entry.block = entry.path_block(&dir, root);
+        }
+    }
+}
+
+/// A use as the lock's `uses` line writes it: its entries joined, or `nothing`.
+pub(crate) fn uses_text(authority: &[String]) -> String {
+    if authority.is_empty() {
+        "nothing".to_owned()
+    } else {
+        authority.join(", ")
+    }
+}
+
+/// The atoms of a use, each capability operation as `Cap[op]` and each clause as `of x`, so
+/// that one use is within another exactly when its atoms are a subset. O(n log n).
+pub(crate) fn use_atoms(text: &str) -> BTreeSet<String> {
+    let mut atoms = BTreeSet::new();
+    if text == "nothing" {
+        return atoms;
+    }
+    for entry in split_authority(text) {
+        match entry.split_once('[') {
+            Some((capability, ops)) if ops.ends_with(']') => {
+                for op in ops.trim_end_matches(']').split(", ") {
+                    atoms.insert(format!("{capability}[{op}]"));
+                }
+            }
+            _ => {
+                atoms.insert(entry);
+            }
+        }
+    }
+    atoms
+}
+
+/// Consent to use (#2952): for each path package the lock it
+/// replaces records, by name and origin, a use wider than its recorded `uses` line needs
+/// `--accept-use <package>` (U7009 at its need). A package the lock records with no `uses`
+/// line, in a lock of format 1, is the baseline state: when its content digest is the one
+/// recorded, its use is recorded without a flag and a note says so; when its code changed, the
+/// earlier use is not known, so any use needs the flag. A package the lock does not record is
+/// an add, whose consent is its ceiling's (`--accept-authority`), and a use never exceeds its
+/// ceiling (U3021). `entries` and `ranges` share their indices for path packages. O(p log p).
+fn use_consent(
+    entries: &[Locked],
+    ranges: &[std::ops::Range<usize>],
+    existing: Option<&una_project::ita::ItaLock>,
+    accept: &[String],
+    repair: &str,
+) -> (Vec<ProjectError>, Vec<String>, Vec<String>) {
+    let (mut problems, mut flags, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    let Some(lock) = existing else {
+        return (problems, flags, notes);
+    };
+    let baseline_format = lock
+        .read
+        .format
+        .as_ref()
+        .is_none_or(|f| f.value == ita::LOCK_FORMAT);
+    for (entry, range) in entries.iter().zip(ranges) {
+        let (Some(dir), Some(now)) = (entry.origin.strip_prefix("path "), entry.uses.as_deref())
+        else {
+            continue;
+        };
+        let Some(old) = lock.read.packages.iter().find(|p| {
+            p.name.value.to_string() == entry.name
+                && matches!(
+                    p.from.as_ref().map(|f| &f.value),
+                    Some(ita::LockOrigin::Path(locked)) if locked.trim_end_matches('/') == dir
+                )
+        }) else {
+            continue;
+        };
+        let same_code = old.digest.as_ref().is_some_and(|d| d.value == entry.digest);
+        let wider: Vec<String> = match &old.uses {
+            Some(recorded) => use_atoms(now)
+                .difference(&use_atoms(&recorded.value))
+                .cloned()
+                .collect(),
+            None if baseline_format && same_code => {
+                notes.push(format!(
+                    "the lock recorded no use of `{}`; recorded it as {now}, from its code, which the lock's digest still pins",
+                    entry.name
+                ));
+                Vec::new()
+            }
+            None => use_atoms(now).into_iter().collect(),
+        };
+        if wider.is_empty() || accept.contains(&entry.name) {
+            continue;
+        }
+        let was = old
+            .uses
+            .as_ref()
+            .map_or("no recorded use".to_owned(), |u| format!("`{}`", u.value));
+        problems.push(ProjectError {
+            code: Code::U7009,
+            range: range.clone(),
+            message: format!(
+                "`{}` now uses {}, beyond {was} in ita.lock; review what its code uses and run `una ita {repair} --accept-use {}`",
+                entry.name,
+                wider.join(", "),
+                entry.name
+            ),
+        });
+        flags.push(format!("--accept-use {}", entry.name));
+    }
+    (problems, flags, notes)
+}
+
+/// A `uses` line of the lock as its entries: split at each `, ` outside brackets.
+fn split_authority(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut depth, mut start) = (0usize, 0usize);
+    for (at, c) in line.char_indices() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(line[start..at].trim().to_owned());
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = line[start..].trim();
+    if !last.is_empty() {
+        out.push(last.to_owned());
+    }
+    out
+}
+
 /// The review of rule 25: each package the new lock adds, changes or drops against the lock it
 /// replaces, compared by name and origin, a change of its version, digest, ceiling, trusted
 /// modules or consented digest included. What a path package's code uses comes from the new
@@ -1936,6 +2325,7 @@ fn review(
         ceiling: String,
         trusted: Vec<String>,
         consented: Option<String>,
+        uses: Option<String>,
     }
     // The packages of the lock it replaces, by name and origin.
     let mut old: BTreeMap<(String, String), Old> = BTreeMap::new();
@@ -1963,6 +2353,7 @@ fn review(
                 ceiling,
                 trusted,
                 consented: locked.consented.as_ref().map(|c| c.value.clone()),
+                uses: locked.uses.as_ref().map(|u| u.value.clone()),
             },
         );
     }
@@ -1986,6 +2377,7 @@ fn review(
                 trusted_to: entry.trusted.clone(),
                 consented_from: None,
                 consented_to: entry.consented.clone(),
+                authority_from: None,
                 authority: entry.authority.clone().unwrap_or_default(),
             },
             Some(before) => {
@@ -1993,7 +2385,8 @@ fn review(
                     && before.digest.as_deref() == Some(entry.digest.as_str())
                     && before.ceiling == entry.ceiling
                     && before.trusted == entry.trusted
-                    && before.consented == entry.consented;
+                    && before.consented == entry.consented
+                    && before.uses == entry.uses;
                 if same {
                     continue;
                 }
@@ -2011,6 +2404,18 @@ fn review(
                     trusted_to: entry.trusted.clone(),
                     consented_from: before.consented,
                     consented_to: entry.consented.clone(),
+                    // A lock with no `uses` line recorded no use: no `old -> new` (#2952).
+                    authority_from: before
+                        .uses
+                        .as_deref()
+                        .filter(|_| entry.origin.starts_with("path "))
+                        .map(|text| {
+                            if text == "nothing" {
+                                Vec::new()
+                            } else {
+                                split_authority(text)
+                            }
+                        }),
                     authority: entry.authority.clone().unwrap_or_default(),
                 }
             }
@@ -2032,10 +2437,20 @@ fn review(
             trusted_to: Vec::new(),
             consented_from: before.consented,
             consented_to: None,
+            authority_from: None,
             authority: Vec::new(),
         });
     }
-    if changes.iter().any(|c| c.change != "drop") {
+    // A path package whose `uses` line was taken from the new graph has its authority already.
+    let computed = |change: &ChangeDoc| {
+        entries
+            .iter()
+            .any(|e| e.name == change.package && e.origin == change.origin && e.authority.is_some())
+    };
+    if changes
+        .iter()
+        .any(|c| c.change != "drop" && c.origin.starts_with("path ") && !computed(c))
+    {
         let analysis = crate::on_large_stack(|| crate::analyze(package, None));
         let (manifest, _) = crate::package::project(package);
         let dependencies = crate::report::dependencies(package, &manifest, &analysis);
@@ -3390,6 +3805,50 @@ fn fetch_one(
     }
 }
 
+/// `earlier`, with the `uses of` clauses the code of its archive computes when its statement
+/// has no `of` key, as one logged before the clauses were stated has none (#2952): the set,
+/// empty included, so a first clause of the release that replaces it in the same major is
+/// growth under rule 26. An archive that is not served, does not read, or whose code cannot be
+/// counted is a refusal, never a skip. O(B) for B bytes of the archive, and one check at tier 0.
+fn with_archive_clauses(
+    registry: &mut una_project::client::Registry<'_>,
+    earlier: &una_project::tlog::release::Statement,
+) -> Result<una_project::tlog::release::Statement, (Code, String)> {
+    let mut out = earlier.clone();
+    if out.authority.contains_key(crate::report::OF_CLAUSE) {
+        return Ok(out);
+    }
+    let refused = |why: String| {
+        (
+            Code::U7010,
+            format!(
+                "{} {} states no `uses of` clause and its archive {why}, so rule 26 cannot be checked against it",
+                earlier.name, earlier.version
+            ),
+        )
+    };
+    let bytes = registry
+        .archive(&earlier.digest)
+        .map_err(|message| (crate::registry::code_of(registry), message))?;
+    let tree = una_project::tree::VerifiedTree::from_archive(&bytes)
+        .map_err(|why| refused(format!("does not read: {why}")))?;
+    if tree.digest() != earlier.digest {
+        return Err(refused(format!(
+            "has the digest {}, not the statement's",
+            tree.digest()
+        )));
+    }
+    let used = archive_authority(&tree).map_err(|why| refused(format!("is not counted: {why}")))?;
+    let clauses = used
+        .into_iter()
+        .filter(|(capability, _)| capability == crate::report::OF_CLAUSE)
+        .map(|(_, clause)| clause)
+        .collect();
+    out.authority
+        .insert(crate::report::OF_CLAUSE.to_owned(), clauses);
+    Ok(out)
+}
+
 /// What the code of a verified archive uses, checked at tier 0 from the archive's own bytes
 /// (ADR 0122 rule 37): the package is read from the verified bytes in memory, so no byte of it
 /// is read from a file that could have changed since it was verified. Its own needs are not
@@ -3476,11 +3935,7 @@ fn archive_authority(
             una_project::client::shown(&diagnostic.message)
         ));
     }
-    // A release statement's `authority` states capabilities only (ADR 0122 rule 37), so the
-    // `uses of` clauses the report lists (#2947) are not compared here; stating them is #2952.
-    let mut used = crate::report::authority_under(&analysis, "");
-    used.retain(|(capability, _)| capability != crate::report::OF_CLAUSE);
-    Ok(used)
+    Ok(crate::report::authority_under(&analysis, ""))
 }
 
 /// A pending key change of an owner's chain as U7014 names it: what it is, where it was

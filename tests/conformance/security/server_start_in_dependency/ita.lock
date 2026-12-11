@@ -1,5 +1,5 @@
 -- Written by `una ita`; do not edit.
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -12,3 +12,4 @@ solver
 package lib 0.1.0
   from path "deps/lib"
   digest "sha256:6f29e2ba8dc9aaf7fc9f6ae4136e6b75d5dad790840b6408d93435d46cf19f6d"
+  uses "nothing"

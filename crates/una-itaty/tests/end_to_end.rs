@@ -488,17 +488,45 @@ fn a_client_publishes_and_verifies_every_proof() {
     let (status, why) = post(addr, "publish", &body);
     assert_eq!(status, 400, "{why}");
     assert!(why.contains("next major version"), "{why}");
+    // Rule 26 for a first `uses of` clause (#2952): 1.0.0 states `of[]`, so a minor release
+    // whose public function starts running its caller's callback is refused as well.
+    let body_callback = format!(
+        "{body_1}\npub each(action: fn(Int) -> Unit) -> Unit\n  uses of action\n=\n  action(1)\n"
+    );
+    let callback = package("1.1.0", "", &body_callback);
+    let (_, body) = publication(
+        &callback,
+        Some((1, &leaf_1_text)),
+        &authority(&[
+            ("Console", &["print"]),
+            ("of", &["ledger.book.each.action"]),
+        ]),
+        &[&acme, &acme_b],
+    );
+    let (status, why) = post(addr, "publish", &body);
+    assert_eq!(status, 400, "{why}");
+    assert!(
+        why.contains("of ledger.book.each.action") && why.contains("next major version"),
+        "{why}"
+    );
     // A `previous` that is not the name's head is refused.
     let v11 = package("1.1.0", "", body_1);
     let (_, stale) = publication(&v11, None, &console, &[&acme, &acme_b]);
     let (status, why) = post(addr, "publish", &stale);
     assert_eq!(status, 400, "{why}");
-    // As the next major version, the wider release is logged.
-    let major = package("2.0.0", "", body_wider);
+    // As the next major version, the wider release is logged, its new clause with it.
+    let body_major = format!(
+        "{body_wider}\npub each(action: fn(Int) -> Unit) -> Unit\n  uses of action\n=\n  action(1)\n"
+    );
+    let major = package("2.0.0", "", &body_major);
     let (document_2, body) = publication(
         &major,
         Some((1, &leaf_1_text)),
-        &authority(&[("Console", &["print"]), ("Http", &["get"])]),
+        &authority(&[
+            ("Console", &["print"]),
+            ("Http", &["get"]),
+            ("of", &["ledger.book.each.action"]),
+        ]),
         &[&acme, &acme_b],
     );
     let (status, why) = post(addr, "publish", &body);

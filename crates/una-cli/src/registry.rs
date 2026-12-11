@@ -415,11 +415,21 @@ pub(crate) fn package_block(release: &LoggedRelease, signed: &str) -> String {
 }
 
 /// The authority a statement gives, as `Cap[op, op]` entries.
+/// A `uses of p` clause, under the reserved key `of`, is listed as `of module.function.p`, as the
+/// report lists a path package's (#2947).
 pub(crate) fn authority_of(release: &LoggedRelease) -> Vec<String> {
+    let clauses = release
+        .statement
+        .authority
+        .get(crate::report::OF_CLAUSE)
+        .into_iter()
+        .flatten()
+        .map(|clause| format!("{} {clause}", crate::report::OF_CLAUSE));
     release
         .statement
         .authority
         .iter()
+        .filter(|(capability, _)| capability.as_str() != crate::report::OF_CLAUSE)
         .map(|(capability, ops)| {
             format!(
                 "{capability}[{}]",
@@ -429,6 +439,7 @@ pub(crate) fn authority_of(release: &LoggedRelease) -> Vec<String> {
                     .join(", ")
             )
         })
+        .chain(clauses)
         .collect()
 }
 

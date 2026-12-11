@@ -710,3 +710,51 @@ fn root_metadata_is_pinned_and_walked_by_thresholds() {
         "a version skipped"
     );
 }
+
+/// #2952: a release that starts running its callers' callbacks through a new `uses of` clause
+/// needs authority its earlier release did not, as a new capability would (rule 26), the first
+/// clause of an identity included.
+#[test]
+fn a_new_of_clause_is_wider_authority() {
+    use una_project::tlog::release::{parse_statement, within};
+    let with = |clauses: &str| {
+        parse_statement(&STATEMENT.replacen(
+            "authority Http[get], ledger.store.Store[find, put]",
+            &format!("authority Http[get], ledger.store.Store[find, put], of[{clauses}]"),
+            1,
+        ))
+        .unwrap()
+    };
+    let one = with("ledger.book.walk.step");
+    let two = with("ledger.book.each.action, ledger.book.walk.step");
+    assert!(within(&one, &two).is_ok());
+    assert_eq!(
+        within(&two, &one).unwrap_err(),
+        "acme/ledger 0.3.1 runs what its callers pass through `of ledger.book.each.action`, which 0.3.1 did not"
+    );
+    // The first clause of an identity is growth too: `of[]` states that there is none, so a
+    // minor release that adds one is refused, where `of[x]` on both sides is not.
+    let empty = with("");
+    assert_eq!(empty.authority.get("of"), Some(&Default::default()));
+    assert!(
+        within(&one, &empty)
+            .unwrap_err()
+            .contains("`of ledger.book.walk.step`")
+    );
+    assert!(within(&one, &one).is_ok());
+    assert!(within(&empty, &one).is_ok());
+    // A statement with no `of` key predates the clauses: it parses with no key, which a caller
+    // fills from its archive before it compares (`spec/30 §14` rule 9, §16 rule 3).
+    let legacy = parse_statement(STATEMENT).unwrap();
+    assert!(!legacy.authority.contains_key("of"));
+    // A statement with no `of` key after one with it hides its clauses: refused. The twin: two
+    // statements with no key are compared as before.
+    assert!(
+        within(&legacy, &empty)
+            .unwrap_err()
+            .contains("states no `uses of` clause")
+    );
+    assert!(within(&legacy, &legacy).is_ok());
+    // Only `of` may be empty.
+    assert!(parse_statement(&STATEMENT.replacen("Http[get]", "Http[]", 1)).is_err());
+}

@@ -413,6 +413,139 @@ fn a_registry_that_logged_a_breach_of_rule_26_is_refused() {
     assert!(!dir.join("ita.lock").exists());
 }
 
+// --- #2952: rule 26 for `uses of` clauses ----------------------------------------------------
+
+/// `acme/ledger`'s module with a public function that runs its caller's callback.
+const LEDGER_EACH: &str = "module ledger\n\npub answer() -> Int = 42\n\npub each(action: fn(Int) -> Unit) -> Unit\n  uses of action\n=\n  action(1)\n";
+
+/// A registry whose `acme/ledger` holds `first` at 0.3.1 (authority and module) and `second` at
+/// `version`, logged long enough ago.
+fn with_releases(first: (&str, &str), version: &str, second: (&str, &str)) -> TestRegistry {
+    let mut registry = TestRegistry::new("acme");
+    let key = keypair(60, "acme.laptop");
+    registry.register("acme", &key);
+    registry.release_with("acme/ledger", "0.3.1", first.0, "none", first.1, &[&key]);
+    registry.release_with("acme/ledger", version, second.0, "none", second.1, &[&key]);
+    registry.checkpoint(now() - 20 * DAY);
+    registry.checkpoint(now() - 60);
+    registry
+}
+
+/// A first `uses of` clause in a minor release breaks rule 26, as a new capability does: 0.3.1
+/// states `of[]`, so 0.3.2 with a clause is refused and nothing is locked. The accepted twins:
+/// the same clause on both releases, and the clause first stated in a new major version.
+#[test]
+fn a_first_of_clause_in_a_minor_release_is_refused() {
+    let plain = "module ledger\n\npub answer() -> Int = 42\n";
+    let registry = with_releases(
+        ("of[]", plain),
+        "0.3.2",
+        ("of[ledger.each.action]", LEDGER_EACH),
+    );
+    let (dir, _, itaoca) = project("of-first-minor", &registry);
+    let (code, _, err) = una_in(&["una", "ita", "lock", arg(&dir)], &itaoca);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("U7010") && err.contains("of ledger.each.action") && err.contains("rule 26"),
+        "{err}"
+    );
+    assert!(!dir.join("ita.lock").exists());
+    let registry = with_releases(
+        ("of[ledger.each.action]", LEDGER_EACH),
+        "0.3.2",
+        ("of[ledger.each.action]", LEDGER_EACH),
+    );
+    let (dir, _, itaoca) = project("of-same-minor", &registry);
+    let (code, _, err) = una_in(&["una", "ita", "lock", arg(&dir)], &itaoca);
+    assert_eq!(code, 0, "{err}");
+    let registry = with_releases(
+        ("of[]", plain),
+        "1.0.0",
+        ("of[ledger.each.action]", LEDGER_EACH),
+    );
+    let (dir, _, itaoca) = project("of-first-major", &registry);
+    let (code, _, err) = una_in(&["una", "ita", "lock", arg(&dir)], &itaoca);
+    assert_eq!(code, 0, "{err}");
+}
+
+/// A statement with no `of` key logged after one of its identity with it cannot predate the
+/// clauses: it hides them, and a client's replay refuses the name, as a misbehaving registry
+/// could log it. The twin: two statements with no key still lock.
+#[test]
+fn a_statement_with_no_of_key_after_one_with_it_is_refused() {
+    let plain = "module ledger\n\npub answer() -> Int = 42\n";
+    let registry = with_releases(("of[]", plain), "0.3.2", ("none", LEDGER_EACH));
+    let (dir, _, itaoca) = project("of-dropped", &registry);
+    let (code, _, err) = una_in(&["una", "ita", "lock", arg(&dir)], &itaoca);
+    assert_eq!(code, 1, "{err}");
+    assert!(
+        err.contains("U7010")
+            && err.contains("states no `uses of` clause")
+            && err.contains("rule 26"),
+        "{err}"
+    );
+    assert!(!dir.join("ita.lock").exists());
+    let registry = with_releases(("none", plain), "0.3.2", ("none", plain));
+    let (dir, _, itaoca) = project("of-legacy-twice", &registry);
+    let (code, _, err) = una_in(&["una", "ita", "lock", arg(&dir)], &itaoca);
+    assert_eq!(code, 0, "{err}");
+}
+
+/// A locked release whose statement has no `of` key predates the clauses: an update compares
+/// the next release with the clauses its archive computes. Code with no callback, then a minor
+/// release that takes one, is refused; the twin, whose earlier code took it already, updates.
+#[test]
+fn an_update_from_a_statement_that_predates_of_clauses_compares_its_code() {
+    let plain = "module ledger\n\npub answer() -> Int = 42\n";
+    // The third case: both statements have no `of` key, and the later one's code takes a
+    // callback its earlier code did not; both are counted from their archives.
+    for (name, earlier, later, refused) in [
+        ("of-legacy-new", plain, "of[ledger.each.action]", true),
+        (
+            "of-legacy-same",
+            LEDGER_EACH,
+            "of[ledger.each.action]",
+            false,
+        ),
+        ("of-legacy-hidden", plain, "none", true),
+        ("of-legacy-both", LEDGER_EACH, "none", false),
+    ] {
+        let mut registry = TestRegistry::new("acme");
+        let key = keypair(60, "acme.laptop");
+        registry.register("acme", &key);
+        registry.release_with("acme/ledger", "0.3.1", "none", "none", earlier, &[&key]);
+        registry.checkpoint(now() - 20 * DAY);
+        registry.append("other", "filler");
+        registry.checkpoint(now() - 60);
+        let (dir, mirror, itaoca) = project(name, &registry);
+        let (code, _, err) = una_in(&["una", "ita", "lock", arg(&dir)], &itaoca);
+        assert_eq!(code, 0, "{name}: {err}");
+        // Fetched as it was logged: its clauses, if any, are its code's.
+        let (code, _, err) = una_in(&["una", "ita", "fetch", arg(&dir)], &itaoca);
+        assert_eq!(code, 0, "{name}: {err}");
+        registry.release_with("acme/ledger", "0.3.2", later, "none", LEDGER_EACH, &[&key]);
+        registry.checkpoint(now() - 30);
+        registry.write(&mirror);
+        let before = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+        let (code, _, err) = una_at(&dir, &["ita", "update", "--now"], &itaoca);
+        let after = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+        if refused {
+            assert_eq!(code, 1, "{name}: {err}");
+            assert!(
+                err.contains("U7010") && err.contains("of ledger.each.action"),
+                "{name}: {err}"
+            );
+            assert_eq!(before, after, "{name}");
+        } else {
+            assert_eq!(code, 0, "{name}: {err}");
+            assert!(
+                after.contains("\npackage acme/ledger 0.3.2\n"),
+                "{name}: {after}"
+            );
+        }
+    }
+}
+
 /// An owner chain that holds `kind` at `index`, an entry this release does not replay, leaves
 /// the owner's names unavailable (U7013), never refused: no lock is written, with or without
 /// `--accept-key`.

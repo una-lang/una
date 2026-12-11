@@ -231,6 +231,74 @@ pub fn read_roots(store: &dyn Store, pin: &str, now: u64) -> Result<Vec<Root>, S
     walk_all(&first, &rest, now)
 }
 
+/// Rule 26 for `statement` against the nearest lower release of its line that `package` holds
+/// (#2952 for the clauses): a statement logged before `uses of` clauses were stated has no `of`
+/// key, and its clauses are those its archive computes, which the store holds, so its next
+/// release in the same major is compared with its code: neither refused for stating what it
+/// always had, nor let through with a first new clause. O(log r) for r releases, and the
+/// archive's O(B) when the earlier statement has no `of` key.
+fn rule_26(store: &dyn Store, package: &Package, statement: &Statement) -> Result<(), Refusal> {
+    let line = statement.version.line();
+    let Some(earlier) = package
+        .releases
+        .range(..statement.version.clone())
+        .rev()
+        .map(|(_, s)| s)
+        .find(|s| s.version.line() == line)
+    else {
+        return Ok(());
+    };
+    let earlier = with_archive_clauses(store, earlier)?;
+    within(statement, &earlier)
+        .map_err(|e| invalid(format!("{e}: publish it as the next major version")))
+}
+
+/// `earlier`, with the `uses of` clauses its archive computes when its statement has no `of`
+/// key, as a statement logged before the clauses were stated has none (#2952): the set it
+/// computes, empty included, so a first clause of a later release in the same major counts
+/// as new. An archive the store does not hold, or that does not read or compute, is a
+/// refusal: rule 26 is never skipped. O(B) for B bytes of the archive.
+fn with_archive_clauses(store: &dyn Store, earlier: &Statement) -> Result<Statement, Refusal> {
+    let mut out = earlier.clone();
+    if out.authority.contains_key(crate::authority::OF_CLAUSE) {
+        return Ok(out);
+    }
+    let unread = |why: &str| {
+        invalid(format!(
+            "{} {} states no `uses of` clause and its archive {why}, so rule 26 cannot be checked against it",
+            earlier.name, earlier.version
+        ))
+    };
+    let hex = earlier
+        .digest
+        .strip_prefix("sha256:")
+        .ok_or_else(|| unread("has no digest"))?;
+    let archive = match store.get(&blob_path(hex), MAX_ARCHIVE) {
+        Ok(Some(archive)) => archive,
+        _ => return Err(unread("is not in the store")),
+    };
+    let read = read_archive(&archive).map_err(|_| unread("does not read"))?;
+    let files: Vec<(String, Vec<u8>)> = read
+        .files
+        .iter()
+        .map(|(path, range)| {
+            (
+                path.clone(),
+                archive.get(range.clone()).unwrap_or_default().to_vec(),
+            )
+        })
+        .collect();
+    let computed = interface(&[], &files).map_err(|_| unread("does not compute"))?;
+    let clauses = computed
+        .authority
+        .get(crate::authority::OF_CLAUSE)
+        .cloned()
+        .unwrap_or_default();
+    out.authority
+        .insert(crate::authority::OF_CLAUSE.to_owned(), clauses);
+    Ok(out)
+}
+
 impl Registry {
     /// Opens the registry in `store`: reads and verifies its root metadata, checks that the
     /// log's key is the one it names, and replays the log from the store, checking it against
@@ -724,17 +792,7 @@ impl Registry {
                     statement.name
                 )));
             }
-            let line = statement.version.line();
-            if let Some(earlier) = package
-                .releases
-                .range(..statement.version.clone())
-                .rev()
-                .map(|(_, s)| s)
-                .find(|s| s.version.line() == line)
-            {
-                within(&statement, earlier)
-                    .map_err(|e| invalid(format!("{e}: publish it as the next major version")))?;
-            }
+            rule_26(self.store.as_ref(), package, &statement)?;
         }
         for (_, name, version) in &statement.needs {
             let logged = self
@@ -1127,4 +1185,93 @@ pub fn map_root_of(checkpoint: &una_project::tlog::note::Checkpoint) -> Option<H
         return None;
     }
     una_project::tlog::note::base64(line).and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::store::MemoryStore;
+    use una_project::content::{File, archive, digest_of};
+    use una_project::tlog::release::parse_statement;
+
+    const PLAIN: &str = "module ledger.book\n\npub one() -> Int = 1\n";
+    const EACH: &str = "module ledger.book\n\npub one() -> Int = 1\n\npub each(action: fn(Int) -> Unit) -> Unit\n  uses of action\n=\n  action(1)\n";
+
+    /// The archive of `acme/ledger` at `version` with `module`, stored in `store` unless
+    /// `stored` is false, and its statement with `authority` as written.
+    fn release(
+        store: &MemoryStore,
+        version: &str,
+        module: &str,
+        authority: &str,
+        stored: bool,
+    ) -> Statement {
+        let mut files = vec![
+            File {
+                path: "ita.una".to_owned(),
+                bytes: format!("ita acme/ledger\n  version {version}\n  edition 0.4\n")
+                    .into_bytes(),
+            },
+            File {
+                path: "src/book.una".to_owned(),
+                bytes: module.as_bytes().to_vec(),
+            },
+        ];
+        let digest = digest_of(&mut files).unwrap();
+        let bytes = archive(&mut files).unwrap();
+        if stored {
+            store
+                .put(&blob_path(digest.strip_prefix("sha256:").unwrap()), &bytes)
+                .unwrap();
+        }
+        let manifest = format!("sha256:{}", "ab".repeat(32));
+        parse_statement(&format!(
+            "ita-release/1\nsource itaty\nname acme/ledger\nversion {version}\nprevious none\ndigest {digest}\nmanifest {manifest}\nedition 0.4\nauthority {authority}\ntrust none\n"
+        ))
+        .unwrap()
+    }
+
+    fn package(earlier: Statement) -> Package {
+        Package {
+            releases: BTreeMap::from([(earlier.version.clone(), earlier)]),
+            yanked: BTreeSet::new(),
+        }
+    }
+
+    /// #2952: a statement logged before `uses of` clauses were stated (no `of` key) is held to
+    /// the clauses of its archive under rule 26. Its code had none, so a minor release with a
+    /// first clause is refused; an archive the store does not hold is a refusal, never a skip.
+    /// The twins: its code had the clause already, or the release is a new major version.
+    #[test]
+    fn a_legacy_earlier_release_is_compared_with_its_archive() {
+        let store = MemoryStore::new();
+        let next = release(&store, "1.1.0", EACH, "of[ledger.book.each.action]", true);
+        let legacy = package(release(&store, "1.0.0", PLAIN, "none", true));
+        let why = rule_26(&store, &legacy, &next).unwrap_err();
+        assert!(
+            format!("{why:?}").contains("of ledger.book.each.action"),
+            "{why:?}"
+        );
+        let unstored = package(release(
+            &store,
+            "1.0.0",
+            "module ledger.book\n\npub two() -> Int = 2\n",
+            "none",
+            false,
+        ));
+        let why = rule_26(&store, &unstored, &next).unwrap_err();
+        assert!(
+            format!("{why:?}").contains("is not in the store"),
+            "{why:?}"
+        );
+        // Twins.
+        let had_it = package(release(&store, "1.0.0", EACH, "none", true));
+        assert!(rule_26(&store, &had_it, &next).is_ok());
+        let major = release(&store, "2.0.0", EACH, "of[ledger.book.each.action]", true);
+        assert!(rule_26(&store, &legacy, &major).is_ok());
+        // An earlier statement with the key is compared as stated, with no archive read.
+        let stated = package(release(&store, "1.0.0", PLAIN, "of[]", false));
+        assert!(rule_26(&store, &stated, &next).is_err());
+    }
 }

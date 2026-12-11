@@ -948,20 +948,45 @@ fn unbundle_refuses_a_link_to_a_large_file() {
 const LEDGER_OF: &[u8] =
     b"module ledger\n\npub each(action: fn(Int) -> Unit) -> Unit\n  uses of action\n=\n  action(1)\n  action(2)\n";
 
-/// The release statement is not changed by #2947: its `authority` states capabilities, so a
-/// package whose public function takes a callback publishes `authority none`, is fetched, and
-/// its review line lists the capabilities its statement gives. Stating the clause is #2952.
+/// A statement this version writes always has the `of` key, so one whose code has a clause
+/// it does not state, `of[]` or another clause, is refused at fetch (rule 37). A statement
+/// with no `of` key predates the clauses and is fetched as it was (`tests/registry.rs`).
 #[test]
-fn a_statement_of_a_package_with_an_of_clause_is_unchanged_and_fetched() {
-    let (registry, _, _) = published_registry_with(
-        "of-unchanged",
-        LEDGER_OF,
-        &std::collections::BTreeMap::new(),
-    );
-    let (dir, _, itaoca) = project("of-unchanged", &registry);
+fn a_statement_that_leaves_out_a_clause_of_its_code_is_refused() {
+    let wrong = std::collections::BTreeMap::from([(
+        "of".to_owned(),
+        std::collections::BTreeSet::from(["ledger.walk.step".to_owned()]),
+    )]);
+    for (name, authority) in [
+        ("of-empty", std::collections::BTreeMap::new()),
+        ("of-wrong", wrong),
+    ] {
+        let (registry, _, _) = published_registry_with(name, LEDGER_OF, &authority);
+        let (dir, _, itaoca) = project(name, &registry);
+        let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+        assert_eq!(status, 0, "{name}: {out}{err}");
+        let (status, out, err) = una_in(&["una", "--json", "ita", "fetch", path(&dir)], &itaoca);
+        assert_eq!(status, 1, "{name}: {out}{err}");
+        assert_eq!(codes_of(&out), ["U7010"], "{name}: {out}");
+        assert!(out.contains("of[ledger.each.action]"), "{name}: {out}");
+    }
+}
+
+/// A statement that states it is fetched, and the review lists the clause in the spec's form.
+#[test]
+fn a_statement_with_the_of_clause_of_its_code_is_fetched_and_reviewed() {
+    let authority = std::collections::BTreeMap::from([(
+        "of".to_owned(),
+        std::collections::BTreeSet::from(["ledger.each.action".to_owned()]),
+    )]);
+    let (registry, _, _) = published_registry_with("of-stated", LEDGER_OF, &authority);
+    let (dir, _, itaoca) = project("of-stated", &registry);
     let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
     assert_eq!(status, 0, "{out}{err}");
-    assert!(out.contains("; may nothing; uses nothing\n"), "{out}");
+    assert!(
+        out.contains("; may nothing; uses of ledger.each.action\n"),
+        "{out}"
+    );
     let (status, out, err) = una_in(&["una", "ita", "fetch", path(&dir)], &itaoca);
     assert_eq!(status, 0, "{out}{err}");
 }

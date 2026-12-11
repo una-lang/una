@@ -1,4 +1,4 @@
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -10,5 +10,6 @@ solver
 
 package util 0.1.0
   from path "deps/util"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:d6459e0c74d031fdcff321f5691528f3892c1f62603b7a3f03196b4672af7009"
   granted by case may Console[print]
+  uses "Console[print]"

@@ -1,4 +1,4 @@
-lock 1
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -11,5 +11,6 @@ solver
 package util 0.1.0
   from path "deps/util"
   digest "sha256:d62ff8433f0714c356006087d9de55fa2a35aa8636a3cf424861b8b6813e04ea"
+  uses "nothing"
   consented "sha256:d62ff8433f0714c356006087d9de55fa2a35aa8636a3cf424861b8b6813e04ea"
   trusted modules keys

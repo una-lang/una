@@ -1591,3 +1591,61 @@ Options compared:
 **Questions for the Owner, and the answers (2026-12-07, decision 52).**
 1. Accept option A, `run grants none`, with the meaning of `[run] grants = []`? **Accepted.**
 2. Confirm that `--grant` at `una run` still adds to a listed empty set, as it does for `una.toml` today. A stricter "no grant at all, flags included" would be a separate decision, for `una.toml` and `ita.una` alike. **Confirmed:** `--grant` still adds to a listed empty set, unchanged from today.
+
+## Amendment (2026-12-10, #2952): a wider use needs consent, and the lock records it
+
+- Status: Accepted by the Owner on 2026-12-10 (decision 83, una#2952).
+
+A public function with `uses of p` runs whatever its caller passes for `p`, within the caller's ceiling (`spec/05 §4` rule 5). So in rules 25, 26, 37 and 58, "the union of the `uses`" includes every `uses of p` clause of a public function, listed as `of <module>.<function>.<p>` (#2947). A private function's clause is reached only through a public one, so it adds nothing. Rule 25 asks the review to show "the change in its authority"; this amendment also makes a wider use of a path package an explicit consent.
+
+1. **The lock records the use (rule 16).**
+   - A path package's section gains `[ "uses" text_lit NEWLINE ]`, after its `granted` lines. The text is what its code uses, as the review prints it, or `nothing`.
+   - A lock that holds a path package is written in **format 2**. Every path package of a lock of format 2 has the line; a lock of format 1 has none. Either difference is U7009.
+   - A release that does not read format 2 refuses the lock and never rewrites it.
+   - The line is computed from the code at every lock and every `una ita lock --check`, never copied from the lock it replaces. A line edited by hand, or one that an earlier release computed otherwise, is a difference.
+
+2. **Consent to use (rule 25).**
+   - A path package whose use is wider than its recorded `uses` line needs `--accept-use <package>` (U7009 at its need). Wider means any capability operation or `uses of` clause the line does not hold, reached through a `uses` clause or through a callback.
+   - A narrower use needs no flag.
+   - `--accept-use` follows the rules of `--accept-authority`: bare, or naming no need of `ita.una`, it is a usage error. The refusal prints the review, then `to accept, after reviewing: una ita <command> --accept-use <package>`, and writes nothing.
+   - The review prints `uses old -> new`, and `--json` gains `authority_from`.
+
+3. **The baseline.** A package that a lock of format 1 records has no `uses` line. This is the baseline state, not `nothing`.
+   - When its content digest is the one the lock records, the first lock records its use with no flag, and a line before the review says so.
+   - When its code changed since, the earlier use is not known, so any use needs `--accept-use`.
+   - In a lock of format 2, a missing line is U7009, so the baseline happens once per lock.
+
+4. **Loading checks.**
+   - Loading compares a path package's content digest with the lock (U7009 at its need). Code changed since the lock was written is checked, built and run only after `una ita lock` and its consent.
+   - In a lock of format 2, loading also compares the use computed from the code with the `uses` line (U7009).
+   - Every load of a stored or vendored registry release checks its code against its statement's `authority` (U7010 at the need). A statement that does not read is U7010, never a skip.
+   - This replaces the sentence of `spec/30 §12` rule 6 that loading does not compare a path digest.
+
+5. **A new package.** A package the lock does not record is an add. Its consent is the ceiling's (`--accept-authority`, needed for any non-empty ceiling), since what it uses never exceeds that ceiling (U3021). Moving a package to another directory is a drop plus an add, so it needs that ceiling consent again.
+
+6. **Release statements (rule 37).**
+   - `authority` states the `uses of p` clauses of public functions under the reserved key `of`, as `of[label.repeat.action]`. `of` is a keyword, so no capability has that name, and the format stays `ita-release/1`.
+   - A statement this version writes always has the `of` key: `of[]` when there is no clause. `of` is the one key whose list may be empty. `authority none` is no longer written.
+   - `una ita publish` writes the clauses. The registry refuses a statement whose `authority`, the `of` key included, is not exactly the archive's.
+
+7. **Statements logged before this amendment.**
+   - A statement with no `of` key was logged before the clauses were stated. Because a statement of this format always has the key, "no key" never means "no clause".
+   - Such a statement is fetched and loaded as it was. Its capabilities are compared with the code; its clauses are the code's.
+   - A statement with an `of` key, `of[]` included, must state the code's clauses, at fetch and at every load of a stored or vendored release (U7010 at the need).
+   - When rule 26 compares a new release with an earlier statement that has no `of` key, the earlier clauses are the ones its archive computes, the empty set included. The registry reads the archive from its store before it logs. A client reads it from the registry when it updates past the release its lock holds, and reads the new release's archive too when that statement has no `of` key either. An archive that is missing, does not read, or cannot be counted is a refusal (U7013 to a publisher, U7010 to a client), never a skip.
+   - A statement with no `of` key, logged after one of the same identity with the key, cannot predate the clauses. It breaks rule 26 and refuses the name (U7010) on every path that compares the two, the replay of the log included.
+
+8. **Rule 26.** A release that adds a `uses of` clause needs authority that the highest earlier release did not, the first clause of an identity included, so it is a new major version.
+
+9. **Compatibility: a security exemption from the format freeze.**
+   - Lock format 2 and the `of[]` list change Itá formats that decisions 77 (item 2) and 79 freeze for the stabilization. Both are taken under the security-fix exemption of decision 77. The exemption is the recommended option of the decision record, taken under the rule that open decisions do not block, for the Owner's batch review. The alternative was to derive every clause from archives and never write `of[]`. It was not taken: the replay of a log could then not enforce this rule against a registry that logs what it should refuse.
+   - v0.5.5 and earlier cannot read `of[]`. A v0.5.5 client refuses the whole name once its owner publishes with this version. A v0.5.5 witness refuses the first `of[]` entry it replays, which halts new threshold checkpoints for every name. Every failure is a refusal, never an acceptance.
+   - Deploy order, as a gate: witnesses first, then the registry, then clients. The release note tells owners that their next publication is unreadable to v0.5.5 and earlier, and tells users to upgrade.
+
+10. **Open points, stated and not fixed here.**
+    - Other routes to caller code were not audited. Can a handler, a `policy` with `via`, or another public declaration take a function-typed argument and run it without a `uses of` clause? The ceiling bounds every lambda (U3021). An audit with a test for each declaration form is a follow-up card.
+    - Renaming a parameter or a function changes the `of` text. In the lock that is a removal plus an addition, and the addition needs `--accept-use`, which fails safe. On the registry it forces a new major version.
+    - The replay of a log holds no archives. After a statement with no `of` key, a first clause that a registry logged anyway is seen only by `una ita update` from that release, not by a fresh lock. From this version on, the registry refuses such a release.
+    - The registry and a client count clauses with different engines: the registry parses, and the client checks at tier 0. When they disagree, each refuses the other, which fails closed.
+    - The registry compares a release with the nearest lower version of its line. The replay compares it with the highest release in log order. This predates this amendment, and it has its own card.
+    - A change that edits a path package's code, updates its digest by hand and keeps lock format 1 passes `una check`. The next `una ita lock` then records the wider use as the baseline. Only the lock diff and `una ita lock --check` catch it, the same reach as editing a `uses` line of format 2 by hand.
