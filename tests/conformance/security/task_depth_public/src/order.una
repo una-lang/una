@@ -1,0 +1,36 @@
+-- test: the `public` twin of `security/task_depth_internal` and `security/task_switch_recursion`: the same program with a `public` key is accepted, and the same tasks end alone past `--task-depth` (90 is 0b1011010: the tasks of the bits that are 0 print), which shows nothing a reader of the program could not compute; at `internal` it is the known residual of #1677, above `internal` it is U4002 (spec/27 §7, §8 rule 5)
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "0"
+-- expect: run-output "2"
+-- expect: run-output "5"
+-- expect: run-output "7"
+module order
+
+deep(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+bit(k: Int, key: Int) -> Int
+=
+  let edit x: Int = key
+  for i in 0..<k
+    x = x / 2
+  x mod 2
+
+worker(k: Int, key: Int) -> Unit
+  uses @console: Console[print]
+=
+  let r = deep(bit(k, key: key) * 3000)
+  @console.print("{k}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let key: Int = 90
+  tasks
+    for k in 0..<8
+      start worker(k, key: key)
