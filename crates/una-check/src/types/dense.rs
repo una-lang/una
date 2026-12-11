@@ -25,7 +25,7 @@ use super::check::{Checker, Role, Site};
 use super::env::Env;
 use super::label::Label;
 use super::records::{DenseOp, Res};
-use super::ty::{Dense, Shared, Ty};
+use super::ty::{Dense, KindId, Shared, Ty};
 use super::units::Unit;
 use crate::names::prelude::DENSE_HIDDEN;
 
@@ -531,24 +531,23 @@ pub(crate) fn dense_f32(ty: &Ty) -> bool {
     }
 }
 
-/// The deepest nesting of kinds, along one path, that a walk of [`holds_f32_array_in`]
-/// follows at arguments holding `F32`. Only a kind that recurses at ever larger arguments
-/// (polymorphic recursion, which ADR 0060 refuses) reaches it; past it the walk fails closed.
-const KIND_DEPTH: usize = 128;
+/// The most abstract kind instantiations one walk of [`holds_f32_array_in`] follows. Their
+/// number is at most the kinds times 2 to the power of their arity, so only a kind with many
+/// parameters, instantiated at many patterns of them, comes near it; past it the walk fails
+/// closed, with [`TOO_MANY`].
+const KEY_LIMIT: usize = 1 << 16;
 
-/// The message of the refusal when a walk passed [`KIND_DEPTH`].
-pub(crate) const TOO_DEEP: &str = "this type's kinds recurse at ever larger arguments (polymorphic recursion, ADR 0060), so whether it holds an `Array` of `F32` elements cannot be decided by following them; it is refused (`spec/29 §17`)";
+/// The message of the refusal when a walk passed [`KEY_LIMIT`].
+pub(crate) const TOO_MANY: &str = "this type's kinds are instantiated at too many patterns of `F32` arguments to follow, so it is refused rather than checked for an `Array` of `F32` elements (`spec/29 §17`)";
 
 /// The state of the walks of [`holds_f32_array_in`] over the types of one declaration.
 #[derive(Default)]
 pub(crate) struct KindsSeen {
-    /// The kind instantiations followed, by kind and arguments, or by kind alone where it is
-    /// followed at its own parameters.
-    seen: BTreeSet<String>,
-    /// The kinds being followed on the current path.
-    depth: usize,
-    /// Whether a walk passed [`KIND_DEPTH`] and answered `true` for that reason.
-    pub(crate) too_deep: bool,
+    /// The abstract kind instantiations followed or being followed: the kind, and for each
+    /// argument whether it is a refused element type ([`dense_f32`]).
+    seen: BTreeSet<(KindId, Vec<bool>)>,
+    /// Whether a walk passed [`KEY_LIMIT`] and answered `true` for that reason.
+    pub(crate) too_many: bool,
 }
 
 /// Whether `ty`, a resolved type, holds an `Array` of `F32` elements at any depth: as itself,
@@ -556,48 +555,31 @@ pub(crate) struct KindsSeen {
 /// field of a kind at its arguments (`spec/29 §17`, "What has landed"). An instantiation at
 /// `F32` makes such a type where no written type names it, as `Option[Array[T]]` or a
 /// generic alias does at `T = F32`. `None` when it does not; otherwise the message of the
-/// refusal, `what` or [`TOO_DEEP`].
+/// refusal, `what` or [`TOO_MANY`].
 pub(crate) fn f32_array_refusal(
     env: &Env<'_>,
     ty: &Ty,
     what: &'static str,
 ) -> Option<&'static str> {
     let mut seen = KindsSeen::default();
-    holds_f32_array_in(env, ty, &mut seen).then_some(if seen.too_deep { TOO_DEEP } else { what })
+    holds_f32_array_in(env, ty, &mut seen).then_some(if seen.too_many { TOO_MANY } else { what })
 }
 
-/// Whether `ty` names `F32` anywhere in its structure, below labels, units and refinements
-/// too, without following the fields of the kinds it names.
-fn mentions_f32(ty: &Ty) -> bool {
-    match ty {
-        Ty::F32 => true,
-        Ty::Dense(_, inner)
-        | Ty::List(inner)
-        | Ty::Labeled(_, inner)
-        | Ty::Refined(_, inner)
-        | Ty::Measured(_, inner) => mentions_f32(inner),
-        Ty::Map(key, value) => mentions_f32(key) || mentions_f32(value),
-        Ty::Coll(_, args) | Ty::Kind(_, args) => args.iter().any(mentions_f32),
-        Ty::Fn(function) => {
-            function.params.iter().any(mentions_f32)
-                || mentions_f32(&function.result)
-                || function.fails.as_ref().is_some_and(mentions_f32)
-        }
-        _ => false,
-    }
-}
-
-/// [`f32_array_refusal`]'s walk, with the instantiations already followed in `seen`, shared by
-/// the walks over the types of one declaration in source order: an instantiation in `seen`
-/// either did not hold, or is being followed higher up, so it answers `false` here.
+/// [`f32_array_refusal`]'s walk, with the abstract instantiations already followed in `seen`,
+/// shared by the walks over the types of one declaration in source order: one in `seen` either
+/// did not hold, or is being followed higher up, so it answers `false` here.
 ///
-/// At arguments that name no `F32`, substituting them into a field cannot make an
-/// `Array[F32]`, so such a kind is followed once, at its own parameters, whatever its
-/// arguments: the walk then ends after each kind once, polymorphic recursion included. At
-/// arguments that name `F32`, the fields are followed at the arguments, each instantiation
-/// once; only polymorphic recursion makes new ones without end, and past [`KIND_DEPTH`] kinds
-/// on one path the walk fails closed. Linear in the size of the types walked, each kind at
-/// each argument list naming `F32` followed once.
+/// A kind's arguments fall in three classes: (b) one that holds an `Array[F32]` itself, so the
+/// type holds one; (a) a refused element type, `F32` under labels, units and refinements; (c)
+/// any other. Substitution only places arguments inside the structure of a field, so a field
+/// at the arguments makes an `Array[F32]` only from an `F32` it writes, from an argument of
+/// class (a) in an element position, or inside an argument of class (b); and the class of
+/// each argument of a nested kind follows from the classes of the arguments the same way. So
+/// once (b) is ruled out, whether the kind holds one depends only on which arguments are of
+/// class (a): the fields are followed once per kind and pattern, at `F32` for those arguments
+/// and at the kind's own parameters, which are of class (c), for the others. The patterns
+/// are finite, so the walk ends, polymorphic recursion included, with no bound on depth.
+/// Linear in the size of the types walked plus the fields of each abstract instantiation.
 pub(crate) fn holds_f32_array_in(env: &Env<'_>, ty: &Ty, seen: &mut KindsSeen) -> bool {
     let holds = |ty: &Ty, seen: &mut KindsSeen| holds_f32_array_in(env, ty, seen);
     match ty {
@@ -619,30 +601,29 @@ pub(crate) fn holds_f32_array_in(env: &Env<'_>, ty: &Ty, seen: &mut KindsSeen) -
                     .is_some_and(|fails| holds(fails, seen))
         }
         Ty::Kind(id, args) => {
+            // Class (b).
             if args.iter().any(|arg| holds(arg, seen)) {
                 return true;
             }
-            // A kind's written fields can name a generic kind at `F32`, as `b: Bin[F32]`, so
-            // a kind without arguments is followed too.
-            let generic = !args.iter().any(mentions_f32);
-            let key = if generic {
-                format!("{id}")
-            } else {
-                format!("{id}{args:?}")
-            };
-            if !seen.seen.insert(key) {
+            // Classes (a) and (c). A kind without arguments is followed too: its written
+            // fields can name a generic kind at `F32`, as `b: Bin[F32]`.
+            let refused: Vec<bool> = args.iter().map(dense_f32).collect();
+            let abstracted: Vec<Ty> = refused
+                .iter()
+                .enumerate()
+                .map(|(index, refused)| if *refused { Ty::F32 } else { Ty::Param(index) })
+                .collect();
+            if !seen.seen.insert((*id, refused)) {
                 return false;
             }
-            if seen.depth >= KIND_DEPTH {
-                seen.too_deep = true;
+            if seen.seen.len() > KEY_LIMIT {
+                seen.too_many = true;
                 return true;
             }
             let Some(kind) = env.kinds.get(*id) else {
                 return false;
             };
-            seen.depth += 1;
-            let found = kind
-                .record
+            kind.record
                 .iter()
                 .flatten()
                 .chain(
@@ -650,15 +631,7 @@ pub(crate) fn holds_f32_array_in(env: &Env<'_>, ty: &Ty, seen: &mut KindsSeen) -
                         .iter()
                         .flat_map(|variant| variant.fields.iter()),
                 )
-                .any(|field| {
-                    if generic {
-                        holds(&field.ty.base, seen)
-                    } else {
-                        holds(&field.ty.base.substitute(args), seen)
-                    }
-                });
-            seen.depth -= 1;
-            found
+                .any(|field| holds(&field.ty.base.substitute(&abstracted), seen))
         }
         _ => false,
     }

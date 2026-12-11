@@ -1,4 +1,4 @@
--- test: the walk that looks for an Array of F32 elements ends on a kind with polymorphic recursion, which grows its arguments at each level: at arguments that name no F32, a kind is followed once at its own parameters, so Nest[Int] holds no Array[F32] and only ADR 0060's U2002 at the field is reported
+-- test: the walk that looks for an Array of F32 elements ends on a kind with polymorphic recursion, which grows its arguments at each level: a kind is followed once per pattern of arguments that are F32, so Nest[Int] holds no Array[F32]; at F32, Nest[List[F32]] is followed as Nest at a parameter that is not F32, which ends too; so only ADR 0060's U2002 at the field is reported
 -- spec: spec/29 §17
 -- expect: error U2002 at src/dense.una:6:39
 module dense
@@ -6,3 +6,5 @@ module dense
 pub kind Nest[T] = Flat | Deep(inner: Nest[List[T]])
 
 pub ints(x: Nest[Int]) -> Int = 0
+
+pub floats(x: Nest[F32]) -> Int = 0
