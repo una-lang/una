@@ -70,7 +70,8 @@ pub trait Workspace: Send + Sync + 'static {
     /// manifest above it, `ita.una` or `una.toml`, or the file itself when there is none
     /// (ADR 0063 rule 10). The manifest is found by the search and the rules of `una check`
     /// (rule 8), so a manifest that `una check` does not take, or refuses, makes no package
-    /// here either (#2536).
+    /// here either (#2536). A module that the package does not hold, such as one outside its
+    /// `src/`, is its own root, as `una check` of it checks it alone (#2617).
     fn root(&self, file: &Path) -> PathBuf;
 
     /// Checks the package at `root`, with the open buffers of `overlay` in place of their
@@ -235,6 +236,10 @@ pub struct Server<W: Workspace> {
     encoding: Encoding,
     /// The open documents, by absolute path.
     documents: BTreeMap<PathBuf, String>,
+    /// The root of each open document at its last schedule: a package's check publishes for
+    /// the open documents it holds, not for one below its directory that is its own root, as
+    /// a file outside `src/` is (#2617).
+    roots: BTreeMap<PathBuf, PathBuf>,
     /// The packages to check, by root, and whether at tier 1.
     pending: BTreeMap<PathBuf, bool>,
     /// The diagnostics last published, by absolute file.
@@ -263,6 +268,7 @@ impl<W: Workspace> Server<W> {
             threads: Vec::new(),
             encoding: Encoding::Utf16,
             documents: BTreeMap::new(),
+            roots: BTreeMap::new(),
             pending: BTreeMap::new(),
             published: BTreeMap::new(),
             texts: BTreeMap::new(),
@@ -481,6 +487,11 @@ impl<W: Workspace> Server<W> {
     /// check in flight (ADR 0063 rule 4).
     fn schedule(&mut self, file: &Path, solve: bool) {
         let root = self.workspace.root(file);
+        if self.documents.contains_key(file) {
+            self.roots.insert(file.to_path_buf(), root.clone());
+        } else {
+            self.roots.remove(file);
+        }
         if let Some(running) = self.running.remove(&root) {
             running.cancel.store(true, Ordering::Relaxed);
         }
@@ -661,8 +672,8 @@ impl<W: Workspace> Server<W> {
         for gone in before.difference(&now) {
             by_file.entry(gone.clone()).or_default();
         }
-        for open in self.documents.keys() {
-            if open.starts_with(root) || open == root {
+        for (open, at) in &self.roots {
+            if at == root {
                 by_file.entry(open.clone()).or_default();
             }
         }
