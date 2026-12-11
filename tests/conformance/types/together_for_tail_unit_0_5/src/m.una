@@ -1,9 +1,14 @@
--- test: a `together for` in tail position is checked against the declared result, as a plain expression is: its `List[T]` where `Unit` is declared is U2001, never a list dropped, with plain elements, labeled elements, elements of a failure kind and elements of a call that can fail (edition 0.5, #2966)
+-- test: a `together for` is checked against the type its position expects, as a plain expression is: its `List[T]` is U2001 where `Unit` is declared (never a list dropped: plain, labeled, failure-kind and failing-call elements), where `Int` or `T` is declared, as the value of a binding or an assignment of type `Int`, and as a branch of an `if` (edition 0.5, #2966)
 -- spec: spec/19 §2
--- expect: error U2001 at src/m.una:18:3
 -- expect: error U2001 at src/m.una:23:3
 -- expect: error U2001 at src/m.una:28:3
--- expect: error U2001 at src/m.una:34:3
+-- expect: error U2001 at src/m.una:33:3
+-- expect: error U2001 at src/m.una:39:3
+-- expect: error U2001 at src/m.una:45:3
+-- expect: error U2001 at src/m.una:50:3
+-- expect: error U2001 at src/m.una:55:18
+-- expect: error U2001 at src/m.una:62:7
+-- expect: error U2001 at src/m.una:71:5
 module m
 
 pub kind Oops = Bad | Worse
@@ -34,3 +39,34 @@ pub failing(xs: List[Int]) -> Unit
   together for x in xs
     half(x)
       if error pass
+
+pub counted(xs: List[Int]) -> Int
+=
+  together for x in xs
+    x
+
+pub generic[T](xs: List[T]) -> T
+=
+  together for x in xs
+    x
+
+pub bound(xs: List[Int]) -> Int
+=
+  const n: Int = together for x in xs
+    x
+  n
+
+pub assigned(xs: List[Int]) -> Int
+=
+  var n = 0
+  n = together for x in xs
+    x
+  n
+
+pub branched(xs: List[Int], c: Bool) -> Int
+=
+  if c
+    0
+  else
+    together for x in xs
+      x

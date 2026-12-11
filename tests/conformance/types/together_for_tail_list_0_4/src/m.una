@@ -1,4 +1,4 @@
--- test: the twin of together_for_tail_unit_0_4: the same `together for`s in tail position, with the list their result declares, are accepted (edition 0.4, #2966)
+-- test: the twin of together_for_tail_unit_0_4: the same `together for`s, where their position expects the list they make, are accepted (edition 0.4, #2966)
 -- spec: spec/19 §2
 -- expect: ok
 module m
@@ -31,3 +31,34 @@ pub failing(xs: List[Int]) -> List[Int]
   together for x in xs
     half(x)
       if error pass
+
+pub counted(xs: List[Int]) -> List[Int]
+=
+  together for x in xs
+    x
+
+pub generic[T](xs: List[T]) -> List[T]
+=
+  together for x in xs
+    x
+
+pub bound(xs: List[Int]) -> List[Int]
+=
+  let n: List[Int] = together for x in xs
+    x
+  n
+
+pub assigned(xs: List[Int]) -> List[Int]
+=
+  let edit n: List[Int] = []
+  n = together for x in xs
+    x
+  n
+
+pub branched(xs: List[Int], c: Bool) -> List[Int]
+=
+  if c
+    []
+  else
+    together for x in xs
+      x
