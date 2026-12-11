@@ -41,7 +41,7 @@ A guarantee of this release is proven, tested, trusted, assumed or human-reviewe
 These limits are those of [`spec/28`](../spec/28-collections.md) and [`spec/29`](../spec/29-numerics.md), in edition `0.5`.
 
 - **No range with float or decimal bounds.** `x in 0.5..1.0` is a syntax error (U0101, "expected an integer"), and so is `Decimal[2] in 0.00..100.00`; a range with integer bounds over an `F64` is U2001. Write the bound as a refinement with `where` (`spec/29`, "What has landed", and §16 rule 14).
-- **Steps not landed yet.** `spec/29` lists, in each section, what is still refused until a later step: `simd required`, `to_finite`, and some element types of dense values (§17, "What has landed"); the conversions between `Decimal[s]` and `F32` (§16 rule 14, §18 rule 15); and the hash of a complex value and complex elements of dense values (§19 rule 10).
+- **Steps not landed yet.** `spec/29` lists, in each section, what is still refused until a later step: `simd required`, `to_finite`, and the `F32` and complex element types of dense values (§17, "What has landed"); the conversions between `Decimal[s]` and `F32` (§16 rule 14, §18 rule 15); and the hash of a complex value and complex elements of dense values (§19 rule 10).
 - **Few methods in contracts.** In a contract, a `where` clause or a predicate, a `HashMap` or a `HashSet` offers only `.len` and `has`: its other methods there are U2014 (`spec/28 §7` rule 8).
 
 ## Servers
