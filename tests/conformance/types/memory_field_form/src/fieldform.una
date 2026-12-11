@@ -1,0 +1,47 @@
+-- test: the field form `x.f` of a function whose one parameter is declared `take` or `edit` is U2020 at the receiver, as `f(x)` and `x.f()` are: the field form carries no marker, directly, in a chain or inside an expression (spec/04 §3, spec/17 §3 rule 2, #3083)
+-- spec: spec/17 §3
+-- expect: error U2020 at src/fieldform.una:27:13
+-- expect: error U2020 at src/fieldform.una:34:3
+-- expect: error U2020 at src/fieldform.una:41:3
+-- expect: error U2020 at src/fieldform.una:47:3
+module fieldform
+
+pub kind Tally
+  count: Int
+
+pub kind Wrap
+  tally: Tally
+
+--- Consumes its list.
+eat(take xs: List[Int]) -> Int = xs.len
+
+--- Counts one more.
+bump(edit t: Tally) -> Unit
+=
+  t.count = t.count + 1
+
+--- `xs.eat` is `eat(xs)`, with no `take`.
+pub field_take() -> Int
+=
+  const xs = [1, 2]
+  const n = xs.eat
+  n + xs.len
+
+--- `t.bump` is `bump(t)`, with no `edit`.
+pub field_edit() -> Int
+=
+  var t = Tally(count: 0)
+  t.bump
+  t.count
+
+--- In a chain, `w.tally.bump` passes the place `w.tally` with no `edit`.
+pub chain_edit() -> Int
+=
+  var w = Wrap(tally: Tally(count: 0))
+  w.tally.bump
+  w.tally.count
+
+--- Inside an expression, `[3].eat` passes a list with no `take`.
+pub nested_take() -> Int
+=
+  [3].eat + 1
