@@ -6587,13 +6587,11 @@ impl<'p, 'i> Walker<'p, 'i> {
             if x.f.sort() != y.f.sort() {
                 return None;
             }
-            parts.push(
-                if depth < MAX_RECORD_NESTING && self.extensional(&x.ty) {
-                    self.fields_equal(&x, &y, depth + 1)?
-                } else {
-                    self.equal(&x, &y)?
-                },
-            );
+            parts.push(if depth < MAX_RECORD_NESTING && self.extensional(&x.ty) {
+                self.fields_equal(&x, &y, depth + 1)?
+            } else {
+                self.equal(&x, &y)?
+            });
         }
         Some(F::and(parts))
     }
