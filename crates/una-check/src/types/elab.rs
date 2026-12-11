@@ -152,6 +152,10 @@ pub(crate) fn program(
         condition_edits: condition_edits(findings),
         // ADR 0069, amendment of 2026-10-19: the frames of a map, in edition `0.5`.
         map_frames: env.edition >= una_project::Edition::V0_5,
+        // ADR 0117 amendment of 2026-12-11 (C, D): `D`, and the calls under a raised program
+        // counter whose frames hush a started task that ends alone.
+        task_chain: env.task_chain,
+        raised_calls: findings.raised_calls.clone(),
     };
     gaps.missing = missing(env, &program);
     (program, gaps)

@@ -441,6 +441,9 @@ pub(crate) struct Env<'a> {
     /// loop that holds one, with the call that raises it (ADR 0117 amendment of 2026-12-11,
     /// B.3): what the probe of pass 2 found, read by the checks of pass 2.
     pub(crate) depth_floor: BTreeMap<Span, (Label, Span)>,
+    /// `D`, the longest static chain of calls of a started task (ADR 0117 amendment of
+    /// 2026-12-11, C): 0 when the package runs no started task.
+    pub(crate) task_chain: usize,
     /// `L_clk` of each reading of the host's `Clock`, by its span (ADR 0116 amendment of
     /// 2026-11-09, #898, C1): what the probe of pass 2 found, read by the checks of pass 2; a
     /// site absent here is `public` (the first probe).
@@ -667,6 +670,7 @@ impl<'a> Env<'a> {
             file_state: Label::public(),
             within_timing: BTreeMap::new(),
             depth_floor: BTreeMap::new(),
+            task_chain: 0,
             clock_timing: BTreeMap::new(),
             residue: super::timing::Residue::none(),
             file_writes: Vec::new(),

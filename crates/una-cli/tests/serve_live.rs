@@ -1432,7 +1432,9 @@ fn a_task_whose_depth_depends_on_internal_data_answers_500_past_its_depth() {
 }
 
 /// Serves the `internal` twin `program` in `engine`: `200` for a body of `long` bytes, whose
-/// task stays below `--task-depth`, `500` for an empty one, whose task ends alone.
+/// task stays below `--task-depth`, `500` for an empty one, whose task ends alone. Its
+/// recursion stands under a branch on `internal` data, so the task ends alone with no line on
+/// stderr and no `aborted` event (ADR 0117 amendment of 2026-12-11, D); the `500` is IF6's.
 fn internal_twin(name: &str, program: &str, long: usize, engine: Engine) {
     {
         let port = free_port();
@@ -1453,7 +1455,7 @@ fn internal_twin(name: &str, program: &str, long: usize, engine: Engine) {
         let (code, lines, stderr) = run.end();
         assert_eq!(code, Some(0), "{engine:?}: {stderr}");
         assert_eq!(output(&lines), ["serving", "stopped"], "{engine:?}");
-        assert!(stderr.contains("ended alone"), "{engine:?}: {stderr}");
+        assert!(!stderr.contains("ended alone"), "{engine:?}: {stderr}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

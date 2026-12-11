@@ -374,6 +374,10 @@ pub(crate) struct Index<'p> {
     /// Whether the program has a `tasks` statement: its runs run their root task as a
     /// coroutine (ADR 0117 rule 11).
     pub(crate) tasks: bool,
+    /// The calls that stand under a program counter above `public` (ADR 0117 amendment of
+    /// 2026-12-11, D): a started task that ends alone with a frame entered at one on its stack,
+    /// or at one, writes no `aborted` event and no line on stderr.
+    raised: &'p BTreeSet<Span>,
 }
 
 impl<'p> Index<'p> {
@@ -386,6 +390,7 @@ impl<'p> Index<'p> {
             capabilities: BTreeMap::new(),
             data: BTreeMap::new(),
             tasks: una_core::has_tasks(program),
+            raised: &program.raised_calls,
         };
         for module in &program.modules {
             let path = module.path.as_str();
@@ -1048,6 +1053,14 @@ pub(crate) struct Machine<'p, 'w> {
     /// How many of those are not quiet by a timing floor alone, counted the same way: while
     /// one is, an operation appends no event (S-42, #1515, `spec/26 §6` rule 4).
     hushed: u32,
+    /// The depths of the task's frames entered at a call under a raised program counter,
+    /// innermost last (ADR 0117 amendment of 2026-12-11, D): pushed by [`Machine::enter`] and
+    /// popped by [`Machine::leave`], O(1) per call.
+    raised_frames: Vec<usize>,
+    /// Whether the task ran too deep with a frame of `raised_frames` on its stack, or at a call
+    /// under a raised program counter: it then ends alone with no `aborted` event and no line
+    /// on stderr (D).
+    raised_abort: bool,
     /// The thread's attention word, and its value at the last check point (rule 18).
     word: una_sys::attention::Word,
     seen: Cell<u64>,
@@ -1183,6 +1196,8 @@ impl<'p, 'w> Machine<'p, 'w> {
             in_ever: false,
             quiet: 0,
             hushed: 0,
+            raised_frames: Vec::new(),
+            raised_abort: false,
             word,
             seen: Cell::new(seen),
             max_memory: limits.max_memory,
@@ -1245,6 +1260,10 @@ impl<'p, 'w> Machine<'p, 'w> {
             // A task started under a raised program counter runs under it (`spec/27 §7` rule 3).
             quiet: self.quiet,
             hushed: self.hushed,
+            // A task's frames start at its `start`: those of the task that started it are not
+            // on its stack (D).
+            raised_frames: Vec::new(),
+            raised_abort: false,
             word: self.word,
             seen: Cell::new(self.seen.get()),
             max_memory: self.max_memory,
@@ -1488,7 +1507,11 @@ impl<'p, 'w> Machine<'p, 'w> {
             return Err(Stop::Abort(abort));
         }
         let used = self.stack_base.abs_diff(stack_position(&span));
+        // ADR 0117 amendment of 2026-12-11 (D): whether this call stands under a raised
+        // program counter. O(log n) in the marked calls, and nothing for a program with none.
+        let raised = !self.index.raised.is_empty() && self.index.raised.contains(&span);
         if self.depth >= self.max_depth || used > self.stack_budget {
+            self.raised_abort = raised || !self.raised_frames.is_empty();
             return Err(Stop::Abort(Abort::Depth {
                 span,
                 limit: self.max_depth,
@@ -1496,6 +1519,9 @@ impl<'p, 'w> Machine<'p, 'w> {
         }
         self.within_budget(span)?;
         self.depth += 1;
+        if raised {
+            self.raised_frames.push(self.depth);
+        }
         // A function starts with an environment of its own: what its caller evaluates later
         // reads none of its bindings.
         self.callers.push(std::mem::take(&mut self.later));
@@ -1890,6 +1916,9 @@ impl<'p, 'w> Machine<'p, 'w> {
     }
 
     fn leave(&mut self, result: Flow<'p>) -> Flow<'p> {
+        if self.raised_frames.last() == Some(&self.depth) {
+            self.raised_frames.pop();
+        }
         self.depth = self.depth.saturating_sub(1);
         self.later = self.callers.pop().unwrap_or_default();
         result
@@ -3296,6 +3325,10 @@ impl<'p, 'w> Machine<'p, 'w> {
         self.answer_held(&result, true);
         match result {
             Ok(_) => {}
+            // ADR 0117 amendment of 2026-12-11 (D): under a raised program counter the task
+            // ends alone with no event and no line, as a task cancelled in quiet code has no
+            // `cancelled` event (S-42).
+            Err(Stop::Abort(Abort::Depth { .. })) if self.raised_abort => {}
             Err(Stop::Abort(abort @ Abort::Depth { .. })) => {
                 self.run.world.borrow_mut().task_aborted(&task, &abort);
                 self.emit(ended(task, EventOutcome::TaskAborted));
