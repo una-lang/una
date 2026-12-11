@@ -577,6 +577,31 @@ pub(crate) fn with_texts<R>(a: i64, b: i64, f: impl FnOnce(&str, &str) -> R) -> 
     })
 }
 
+/// `f` of the text of `word`, read in place: borrowed from the heap with no copy, so a scan
+/// holds O(1) extra space (#2537). A word that is not a text reads as the empty text, and a
+/// handle whose slot holds no object counts a fault, as in [`text_value`]. `f` runs under the
+/// heap's borrow and must not call back into the heap.
+pub(crate) fn with_text<R>(word: i64, f: impl FnOnce(&str) -> R) -> R {
+    HEAP.with(|heap| {
+        let mut heap = heap.borrow_mut();
+        let index = slot(word);
+        let live = index
+            .and_then(|index| heap.slots.get(index))
+            .is_some_and(|slot| slot.object.is_some());
+        // A handle whose slot holds no object is a use of a freed value: a fault, as in `with`.
+        heap.faults += usize::from(index.is_some() && !live);
+        let heap = &*heap;
+        let text = match index
+            .and_then(|index| heap.slots.get(index))
+            .and_then(|slot| slot.object.as_ref())
+        {
+            Some(Object::Text(text)) => text.as_str(),
+            _ => "",
+        };
+        f(text)
+    })
+}
+
 /// Adds a reference to `word`. Immediates have none.
 ///
 /// A count at its limit is never incremented: the retain ends the process instead, after the
@@ -3106,7 +3131,10 @@ pub fn max(a: i64, b: i64) -> i64 {
 
 /// `is_digits(t)` of the prelude.
 pub fn is_digits(t: i64) -> i64 {
-    bool_word(text_value(t).chars().all(|c| c.is_ascii_digit()))
+    // Read in place, byte by byte: O(b) time and O(1) extra space (ADR 0132 rule 10). A
+    // non-ASCII scalar value's bytes are all at least 0x80, so no byte of one is a digit, and the
+    // bytes are all digits exactly when the scalar values are.
+    bool_word(with_text(t, |x| x.bytes().all(|b| b.is_ascii_digit())))
 }
 
 /// `starts_with(t, prefix)` of the prelude.
@@ -5712,5 +5740,66 @@ mod tests {
             large < small * 64,
             "{small:?} for 5,000 rights, {large:?} for 80,000"
         );
+    }
+
+    /// #2537, ADR 0132 rules 10 and 17: the native `is_digits` and `is_json_number` read the
+    /// text in place, in O(1) extra space. The counter is the bytes this thread allocates during
+    /// one call, at texts of 1,000 and 10,000 bytes: a scan in place allocates nothing, the same
+    /// at both sizes, where a copy of the text allocates at least its bytes.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn native_is_digits_and_is_json_number_read_the_text_in_place() {
+        let call = |text: String, scan: fn(i64) -> i64| -> (i64, usize) {
+            let word = text_word(text);
+            let before = crate::ffi::thread_allocated();
+            let result = scan(word);
+            let allocated = crate::ffi::thread_allocated() - before;
+            release(word);
+            (result, allocated)
+        };
+        let is_json_number = crate::json::is_json_number;
+        let mut counts = Vec::new();
+        for size in [1_000, 10_000] {
+            let digits = "7".repeat(size);
+            let number = format!("1.{}", "5".repeat(size - 2));
+            // Accepted, and the must-fail twin of each, one byte off at the end.
+            let cases: [(String, fn(i64) -> i64, i64); 6] = [
+                (digits.clone(), is_digits, 1),
+                (format!("{}x", &digits[1..]), is_digits, 0),
+                // A digit of another script is not an ASCII digit (`spec/14 §1`).
+                (format!("{}\u{663}", &digits[2..]), is_digits, 0),
+                (number.clone(), is_json_number, 1),
+                (format!("{number}e"), is_json_number, 0),
+                // An integer is a `Number`, never a `Decimal`: no fraction, no exponent.
+                (digits.clone(), is_json_number, 0),
+            ];
+            let mut most = 0;
+            for (text, scan, expected) in cases {
+                let (result, allocated) = call(text, scan);
+                assert_eq!(result, expected, "at {size} bytes");
+                most = most.max(allocated);
+            }
+            assert!(
+                most < 64,
+                "{most} bytes allocated by one scan of {size} bytes"
+            );
+            counts.push(most);
+        }
+        // The bound is O(1): the larger text costs no more than the smaller (rule 19's ratio 1).
+        assert!(
+            counts[1] <= counts[0],
+            "{counts:?} bytes at 1,000 and 10,000"
+        );
+        // A word that is not a text reads as the empty text, with no fault; a freed handle reads
+        // as the empty text and counts one fault, as `text_value` did.
+        let before = faults();
+        let int = int_word(&BigInt::from(5));
+        assert_eq!((is_digits(int), is_json_number(int)), (1, 0));
+        assert_eq!(faults(), before);
+        let freed = text_word("12".to_owned());
+        release(freed);
+        assert_eq!(is_digits(freed), 1);
+        assert_eq!(is_json_number(freed), 0);
+        assert_eq!(faults(), before + 2);
     }
 }

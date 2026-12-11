@@ -9,7 +9,7 @@ use crate::host;
 use crate::runtime;
 use crate::values::{
     data, field, int_word, list, list_items, map_from_sorted, map_words, push, release, tag,
-    text_value, text_word,
+    text_value, text_word, with_text,
 };
 
 /// The variants of `Json`, in declaration order (`spec/23 §1`).
@@ -323,5 +323,6 @@ pub fn quote_json(t: i64) -> i64 {
 
 /// `is_json_number(t)`: 1 when `t` is one JSON number, else 0 (`spec/23 §1`).
 pub fn is_json_number(t: i64) -> i64 {
-    i64::from(json::is_json_number(&text_value(t)))
+    // Read in place, with no copy: O(b) time and O(1) extra space (ADR 0132 rule 10, #2537).
+    i64::from(with_text(t, json::is_json_number))
 }
