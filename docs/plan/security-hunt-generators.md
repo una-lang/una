@@ -219,7 +219,7 @@ Editions 0.5 and 0.4 (edition 0.4 writes `let` and `let edit` where 0.5 writes `
 
 **The verified run.** The full check (`una check`) must refuse each guardless L5 form with U5001 or U5002 and prove its twin; the twin's `una run` must end with exit 0, never with U8001, the abort of a check that a proof excluded.
 
-The run takes, per edition, the first two seeds of each form of L1, L2, L3 and L5 and 20 seeds of L4 (208 programs). The findings of open cards (#2844, #2847, #2848, #2852) are pinned by form in `KNOWN`: reported apart, and an error once they no longer reproduce. Each judge has a canary and a floor.
+The run takes, per edition, the first two seeds of each form of L1, L2, L3 and L5 and 20 seeds of L4 (208 programs). The findings of open cards (#2890, #2893, #2894, #2906) are pinned by form in `KNOWN`: reported apart, and an error once they no longer reproduce. Each judge has a canary and a floor.
 
 ### M. Numerics, dense values and the binding words of edition 0.5 (#2910)
 
