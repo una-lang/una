@@ -1,0 +1,23 @@
+-- test: in edition 0.5, a refuted obligation over a field read through `when letter.fate`, a sum inside a record, whose arm binder the match defines through an internal temporary: the refusal stands, and the counterexample names the field by its path, `letter.fate.tries` (#2610)
+-- spec: spec/12 §7
+-- expect: error U5001 at src/letters.una:22:26
+module letters
+
+const max_tries: Nat = 3
+
+pub kind Tries = Int where it >= 1 and it <= max_tries
+
+pub kind Failure = Transient | Malformed
+
+pub kind Fate = Handled(tries: Tries) | DeadLettered(reason: Failure, tries: Tries)
+
+pub kind Letter
+  id: Text
+  fate: Fate
+
+pub tries_of(letter: Letter) -> Int
+  ensures result <= 2
+=
+  when letter.fate
+    is Handled(tries) -> tries
+    is DeadLettered(reason, tries) -> tries

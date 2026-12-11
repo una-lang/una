@@ -7799,6 +7799,8 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// The terms a counterexample shows: named binders, `result`, and the fields and lengths
     /// over them, by name.
     fn shown(&self, query: &Query, ctx: &Ctx) -> Vec<Shown> {
+        // The query's assertions, by which a temporary's definition names it (#2610).
+        let asserted: BTreeSet<&F> = query.assertions.iter().collect();
         // By source name and the variants that guard the term: the fields of two variants
         // that share a name are two terms, and the model's tag picks the one that shows.
         let mut out: BTreeMap<(String, Vec<usize>), Shown> = BTreeMap::new();
@@ -7856,7 +7858,8 @@ impl<'p, 'i> Walker<'p, 'i> {
                 F::App { fun, args }
                     if matches!(fun.role, FunRole::Field { .. } | FunRole::Len) =>
                 {
-                    let Some(owner) = args.first().and_then(|a| self.term_name(a)) else {
+                    let Some(owner) = args.first().and_then(|a| self.term_name(a, &asserted))
+                    else {
                         continue;
                     };
                     let (name, ty) = match &fun.role {
@@ -7886,6 +7889,11 @@ impl<'p, 'i> Walker<'p, 'i> {
                     };
                     let guards = variant_guards(&term);
                     let key = (name.clone(), guards.iter().map(|(_, v)| *v).collect());
+                    // A term read through a temporary has the value of the direct read of the
+                    // same path, which shows in its place when the query has both (#2610).
+                    if through_temporary(&term) && out.contains_key(&key) {
+                        continue;
+                    }
                     out.insert(
                         key,
                         Shown {
@@ -7907,10 +7915,20 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// length, its owner's label joined with the field's declared type, deeply.
     fn term_label(&self, f: &F, ctx: &Ctx) -> una_core::Label {
         match f {
-            F::Const(Const { name, .. }) => ctx
-                .types
-                .get(name)
-                .map_or_else(una_core::Label::public, Type::deep_label),
+            F::Const(Const { name, .. }) => {
+                let declared = ctx
+                    .types
+                    .get(name)
+                    .map_or_else(una_core::Label::public, Type::deep_label);
+                // A temporary bound to a field read carries the label of the path it reads
+                // (#2610), so its fields show with their owner's label.
+                match self.defs.get(name) {
+                    Some(def) if name.starts_with('%') && is_field_read(def) => {
+                        declared.join(&self.term_label(def, ctx))
+                    }
+                    _ => declared,
+                }
+            }
             F::App { fun, args } => {
                 let owner = args
                     .first()
@@ -7936,16 +7954,30 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
     }
 
-    /// The source name of a shown term: a named binder or a field of one.
-    fn term_name(&self, f: &F) -> Option<String> {
+    /// The source name of a shown term: a named binder or a field of one. A temporary that a
+    /// field read defines, as the scrutinee of `when letter.fate`, names the path it reads,
+    /// when the query asserts that definition (#2610): the field read through the match then
+    /// shows as `letter.fate.tries`. Linear in the depth of the path.
+    fn term_name(&self, f: &F, asserted: &BTreeSet<&F>) -> Option<String> {
         match f {
             F::Const(Const {
                 name,
                 role: ConstRole::Plain,
                 ..
             }) if !name.starts_with('%') => Some(source_name(name)),
+            F::Const(Const {
+                name,
+                role: ConstRole::Plain,
+                ..
+            }) => {
+                let def = self.defs.get(name).filter(|def| is_field_read(def))?;
+                if !asserted.contains(&F::eq(f.clone(), def.clone())) {
+                    return None;
+                }
+                self.term_name(def, asserted)
+            }
             F::App { fun, args } if matches!(fun.role, FunRole::Field { .. }) => {
-                let owner = self.term_name(args.first()?)?;
+                let owner = self.term_name(args.first()?, asserted)?;
                 Some(format!("{owner}.{}", source_symbol(fun)))
             }
             _ => None,
@@ -9341,6 +9373,39 @@ fn show_type(ty: &Type) -> String {
                 Some(refinement) => refinement.name.clone(),
                 None => plain,
             }
+        }
+    }
+}
+
+/// Whether `f` is the read of a record's field, the definition of a temporary such as the
+/// scrutinee of `when letter.fate` (#2610).
+fn is_field_read(f: &F) -> bool {
+    matches!(
+        f,
+        F::App {
+            fun: SmtFun {
+                role: FunRole::Field { .. },
+                ..
+            },
+            ..
+        }
+    )
+}
+
+/// Whether a field or length term is read through a temporary: the binder at the base of its
+/// path is internal (#2610). Linear in the depth of the term.
+fn through_temporary(term: &F) -> bool {
+    let mut current = term;
+    loop {
+        match current {
+            F::App { fun, args } if matches!(fun.role, FunRole::Field { .. } | FunRole::Len) => {
+                let Some(owner) = args.first() else {
+                    return false;
+                };
+                current = owner;
+            }
+            F::Const(Const { name, .. }) => return name.starts_with('%'),
+            _ => return false,
         }
     }
 }

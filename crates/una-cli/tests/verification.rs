@@ -1415,6 +1415,79 @@ pub parts(x: Nat) -> Int
 }
 
 #[test]
+fn a_counterexample_shows_a_field_read_through_a_match_on_a_record_field_2610() {
+    // #2610: `when letter.fate` binds the scrutinee to an internal temporary, so the payload
+    // field the arm reads is a field of that temporary, which had no source name, and the
+    // counterexample left it out. It now names the field by the path the temporary reads.
+    let source = "module letters
+
+const max_tries: Nat = 3
+
+pub kind Tries = Int where it >= 1 and it <= max_tries
+
+pub kind Failure = Transient | Malformed
+
+pub kind Fate = Handled(tries: Tries) | DeadLettered(reason: Failure, tries: Tries)
+
+pub kind Letter
+  id: Text
+  fate: Fate
+
+pub tries_of(letter: Letter) -> Int
+  ensures result <= 2
+=
+  when letter.fate
+    is Handled(tries) -> tries
+    is DeadLettered(reason, tries) -> tries
+";
+    let root = facts_package_0_5("counterexample_match_on_record_field", source);
+    let output = una(&["--json", "check", root.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let document: Value = serde_json::from_str(stdout(&output)).unwrap();
+    let diagnostics = document["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 1, "{document}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic["code"], "U5001", "{diagnostic}");
+    let bindings: Vec<(String, Value)> = diagnostic["counterexample"]["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| (b["name"].as_str().unwrap().to_owned(), b["value"].clone()))
+        .collect();
+    let value = |name: &str| {
+        bindings
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(
+        bindings
+            .iter()
+            .filter(|(n, _)| n == "letter.fate.tries")
+            .count(),
+        1,
+        "{bindings:?}"
+    );
+    // Only `tries = 3` refutes `result <= 2` inside the refinement `1..3`; the binder, the
+    // field and `result` are one value.
+    assert_eq!(value("letter.fate.tries"), Some(json!(3)), "{bindings:?}");
+    assert_eq!(value("tries"), Some(json!(3)), "{bindings:?}");
+    assert_eq!(value("result"), Some(json!(3)), "{bindings:?}");
+    assert!(
+        matches!(
+            value("letter.fate").as_ref().and_then(Value::as_str),
+            Some("Handled" | "DeadLettered")
+        ),
+        "{bindings:?}"
+    );
+    // The temporary itself never shows.
+    assert!(
+        bindings.iter().all(|(n, _)| !n.contains('%')),
+        "{bindings:?}"
+    );
+}
+
+#[test]
 fn a_sum_value_through_a_record_field_shows_in_the_counterexample() {
     // #902: a sum kind's value reached through a record field and passed to a function with no
     // `ensures` is shown by its tag, which no assertion of the query used. The model query
