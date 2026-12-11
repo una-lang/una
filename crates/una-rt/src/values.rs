@@ -382,6 +382,10 @@ struct Heap {
     /// copied, and the texts concatenated into a new one: a copy, in time proportional to the
     /// value's size, happens when the value is borrowed or something else holds it (#30).
     copies: usize,
+    /// The words that [`list_items`] copied out of lists so far: a snapshot of a list's items
+    /// in a vector, O(n) extra space, which an operation whose space bound is O(1) must not
+    /// take (#3087, ADR 0132 rule 17). A Rust vector, not a Una value, so not one of `copies`.
+    snapshot_words: usize,
     /// The records and variants that `reuse` made as a new object because something else held
     /// the dying one (#30). Each is a constant cost, the fields being pushed in any case, so it
     /// is counted apart from the copies, which scaling tests bound (#292).
@@ -718,6 +722,12 @@ pub fn copies() -> usize {
 
 fn copied() {
     HEAP.with(|heap| heap.borrow_mut().copies += 1);
+}
+
+/// The number of words that `list_items` copied out of lists so far (#3087): the counter
+/// a scaling test reads to check that an operation reads a list in place.
+pub fn snapshot_words() -> usize {
+    HEAP.with(|heap| heap.borrow().snapshot_words)
 }
 
 /// The number of records and variants made anew so far because another value held the one
@@ -2759,7 +2769,17 @@ pub fn some_owned(value: i64) -> i64 {
 }
 
 fn items(list: i64) -> Vec<i64> {
-    with(list, |object| object.cells().to_vec()).unwrap_or_default()
+    let items = with(list, |object| object.cells().to_vec()).unwrap_or_default();
+    HEAP.with(|heap| heap.borrow_mut().snapshot_words += items.len());
+    items
+}
+
+/// Item `index` of a list, borrowed and read in place, with no copy of the list: `None` past
+/// its end, and for a word that is not a live handle, which counts a fault as [`with`] does.
+/// O(1). The heap is borrowed only for the read, so the caller may call back into the heap,
+/// or stop the task, between two items (#3087).
+pub(crate) fn list_item(list: i64, index: usize) -> Option<i64> {
+    with(list, |object| object.cells().get(index).copied()).flatten()
 }
 
 /// The items of a list, borrowed.
@@ -3507,22 +3527,31 @@ pub fn reuse(old: i64, tag: i64) -> i64 {
     data(tag)
 }
 
-/// `contains(xs, item)` of the prelude.
+/// `contains(xs, item)` of the prelude. The list is read in place, item by item, and the search
+/// stops at the first equal item: time O(size(xs)), extra space O(1) (`spec/14 §5`, #3087).
 pub fn contains(site: i64, xs: i64, item: i64) -> i64 {
-    for x in items(xs) {
+    let mut index = 0;
+    while let Some(x) = list_item(xs, index) {
         // Each comparison within the budget; past it, the run or the task stopped at `site`.
         match equal_at(site, x, item) {
             Some(true) => return bool_word(true),
             Some(false) => {}
             None => return bool_word(false),
         }
+        index += 1;
     }
     bool_word(false)
 }
 
-/// `sum(xs)` of the prelude.
+/// `sum(xs)` of the prelude. The list is read in place, item by item: time O(size(xs)), extra
+/// space O(d), d the limbs of the result (`spec/14 §5`, #3087).
 pub fn sum(xs: i64) -> i64 {
-    let total: BigInt = items(xs).into_iter().map(int_value).sum();
+    let mut total = BigInt::default();
+    let mut index = 0;
+    while let Some(x) = list_item(xs, index) {
+        total += int_value(x);
+        index += 1;
+    }
     int_word(&total)
 }
 
@@ -5295,6 +5324,62 @@ mod tests {
         release(text);
         release(big);
         assert_eq!(unbalanced_literals(), 0);
+    }
+
+    #[test]
+    fn contains_and_sum_read_the_list_in_place_at_every_size() {
+        // #3087, ADR 0132 rule 17: `contains` (extra space O(1)) and `sum` (O(d)) read the list
+        // in place, so the words copied out of lists stay the same at 1,000 and 10,000 items,
+        // where a snapshot copied n of them. The twin: the counter sees a snapshot of n words.
+        for size in [1_000_i64, 10_000] {
+            let xs = list();
+            for i in 0..size {
+                let word = n(i);
+                push(xs, word);
+                release(word);
+            }
+            let before = (snapshot_words(), copies(), faults());
+            // The first item matches: the search stops there.
+            assert_eq!(contains(0, xs, n(0)), 1);
+            assert_eq!(contains(0, xs, n(size - 1)), 1);
+            assert_eq!(contains(0, xs, n(-1)), 0);
+            let total = sum(xs);
+            assert_eq!(int(total), (size * (size - 1) / 2).to_string());
+            release(total);
+            assert_eq!(
+                (snapshot_words(), copies(), faults()),
+                before,
+                "contains or sum copied a list of {size} items"
+            );
+            let snapshot = list_items(xs);
+            assert_eq!(snapshot.len(), usize::try_from(size).unwrap());
+            assert_eq!(snapshot_words(), before.0 + snapshot.len());
+            release(xs);
+        }
+    }
+
+    #[test]
+    fn sum_adds_large_items_and_a_freed_list_is_a_fault() {
+        // Items outside the tagged range are handles, read in place as well.
+        let xs = list();
+        for _ in 0..2 {
+            let word = n(i64::MAX);
+            push(xs, word);
+            release(word);
+        }
+        let total = sum(xs);
+        assert_eq!(int(total), "18446744073709551614");
+        release(total);
+        let large = n(i64::MAX);
+        assert_eq!(contains(0, xs, large), 1);
+        release(large);
+        // A freed list reads as empty and counts one fault, as the snapshot did.
+        release(xs);
+        let before = faults();
+        assert_eq!(contains(0, xs, n(1)), 0);
+        assert_eq!(faults(), before + 1);
+        assert_eq!(int(sum(xs)), "0");
+        assert_eq!(faults(), before + 2);
     }
 
     #[test]

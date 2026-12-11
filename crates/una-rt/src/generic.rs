@@ -218,24 +218,32 @@ pub fn max(desc: i64, a: i64, b: i64) -> i64 {
 }
 
 /// `contains(xs, item)` of the prelude of edition 0.2, at `site` within the memory budget.
+/// The list is read in place, item by item, and the search stops at the first equal item:
+/// time O(size(xs)), extra space O(1) (`spec/14 §5`, #3087).
 pub fn contains(site: i64, desc: i64, xs: i64, item: i64) -> i64 {
-    for x in values::list_items(xs) {
+    let mut index = 0;
+    while let Some(x) = values::list_item(xs, index) {
         match equal_at(site, desc, x, item) {
             Some(true) => return 1,
             Some(false) => {}
             None => return 0,
         }
+        index += 1;
     }
     0
 }
 
-/// `sum(xs)` of the prelude of edition 0.2: the values of the elements added as `Int`.
+/// `sum(xs)` of the prelude of edition 0.2: the values of the elements added as `Int`. The
+/// list is read in place, item by item: time O(size(xs)), extra space O(d), d the limbs of the
+/// result (`spec/14 §5`, #3087).
 pub fn sum(desc: i64, xs: i64) -> i64 {
     let mut total = BigInt::default();
-    for x in values::list_items(xs) {
+    let mut index = 0;
+    while let Some(x) = values::list_item(xs, index) {
         let value = to_int(desc, x);
         total += int_value(value);
         values::release(value);
+        index += 1;
     }
     int_word(&total)
 }
@@ -260,6 +268,42 @@ mod tests {
 
     fn ints(values: &[i64]) -> Vec<i64> {
         values.iter().map(|v| int_word(&BigInt::from(*v))).collect()
+    }
+
+    #[test]
+    fn generic_contains_and_sum_read_the_list_in_place_at_every_size() {
+        // #3087, ADR 0132 rule 17: the generic `contains` (extra space O(1)) and `sum` (O(d))
+        // of edition 0.2 read the list in place, so the words copied out of lists stay the same
+        // at 1,000 and 10,000 items, where a snapshot copied n. The twin: `sort`, whose space
+        // is O(n), copies the n words.
+        let int = Descriptor::Int.word();
+        for size in [1_000_i64, 10_000] {
+            let xs = values::list();
+            for value in ints(&(0..size).rev().collect::<Vec<_>>()) {
+                values::push(xs, value);
+                values::release(value);
+            }
+            let before = (values::snapshot_words(), values::copies(), values::faults());
+            let (last, absent) = (int_word(&BigInt::from(0)), int_word(&BigInt::from(size)));
+            assert_eq!(contains(0, int, xs, int_word(&BigInt::from(size - 1))), 1);
+            assert_eq!(contains(0, int, xs, last), 1);
+            assert_eq!(contains(0, int, xs, absent), 0);
+            let total = sum(int, xs);
+            assert_eq!(int_value(total), BigInt::from(size * (size - 1) / 2));
+            values::release(total);
+            assert_eq!(
+                (values::snapshot_words(), values::copies(), values::faults()),
+                before,
+                "the generic contains or sum copied a list of {size} items"
+            );
+            let sorted = sort(int, xs);
+            assert_eq!(
+                values::snapshot_words(),
+                before.0 + usize::try_from(size).unwrap()
+            );
+            values::release(sorted);
+            values::release(xs);
+        }
     }
 
     #[test]
