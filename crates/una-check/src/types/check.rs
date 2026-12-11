@@ -471,6 +471,9 @@ pub(crate) struct Checker<'c, 'a, 's> {
     pub(crate) unsettled_raises: Vec<super::effects::UnsettledRaise>,
     /// The statement whose expression is checked, for repairs that add a `with` binding.
     pub(crate) statement: Option<Statement>,
+    /// The nested calls of the statement being checked that U3013 reports, and whether each
+    /// stands where binding it with `const` first keeps its meaning (#2644).
+    pub(crate) hoist: super::hoist::Hoist,
     /// In a `do` line, the operands of `attempt` and the lambdas, whose failures do not reach
     /// the `do` expression's error kind (D-170).
     pub(crate) absorbed: Vec<Span>,
@@ -706,6 +709,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             unsettled_reads: Vec::new(),
             unsettled_raises: Vec::new(),
             statement: None,
+            hoist: super::hoist::Hoist::default(),
             absorbed: Vec::new(),
             started,
         }

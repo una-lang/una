@@ -1602,6 +1602,13 @@ impl<'a> Checker<'_, 'a, '_> {
             if self.marked_nested == Some(span) {
                 return;
             }
+            // #2644: whether a `const` before the statement keeps what the call means here:
+            // it cannot fail, and it runs every time the statement does, outside a lambda.
+            let safe = fails.is_none()
+                && self.lambda_depth == 0
+                && self.conditional.is_none()
+                && !self.in_start;
+            self.hoist.note(span, safe);
             self.report.error(
                 Code::U3013,
                 span,

@@ -20,7 +20,7 @@ use crate::intern::Interner;
 use crate::lexer::{lex_in, starts_declaration};
 use crate::parser::parse_plain;
 use crate::source::{FileId, SourceDb, Span};
-use crate::token::KeywordSet;
+use crate::token::{Keyword, KeywordSet, TokenKind};
 
 const HEADER: &str = "put `=` on a line of its own: a function whose body is a block has the long form, the header, `=`, then the indented body";
 const IF_BLOCK: &str = "write the `if` with blocks: `if` and its condition, the indented branch, `else`, then the indented branch";
@@ -1170,6 +1170,160 @@ fn fresh(taken: &Taken<'_>, base: &str) -> String {
         .unwrap_or_else(|| format!("{base}_renamed"))
 }
 
+/// The prelude and `std.testing` of every edition, whose declarations a new local never
+/// takes (ADR 0096 rule 3a, U3013's repair, #2644).
+const LOCAL_PRELUDES: [&str; 6] = [
+    include_str!("../../una-check/src/std/prelude.una"),
+    include_str!("../../una-check/src/std/prelude_0_2.una"),
+    include_str!("../../una-check/src/std/prelude_0_3.una"),
+    include_str!("../../una-check/src/std/prelude_0_4.una"),
+    include_str!("../../una-check/src/std/testing.una"),
+    include_str!("../../una-check/src/std/testing_0_4.una"),
+];
+
+/// The words of `text` that name something a local could hide, added to `words`: every word
+/// but one right after a `.`, a field, method or operation name or the last segment of a
+/// qualified name; one right after the word `op`, an operation's declaration; and one that
+/// starts at an offset of `operations`, an operation of a capability's restriction
+/// ([`restriction_operations`]). None is a name in scope (`spec/10 §11`). Every other word
+/// counts, those of text literals and comments too, which only takes a name more.
+fn scope_words(text: &str, operations: &BTreeSet<usize>, words: &mut BTreeSet<String>) {
+    let mut start: Option<usize> = None;
+    let mut previous = ' ';
+    let mut before_word = ' ';
+    let mut last_word = "";
+    let mut word_before = "";
+    for (i, c) in text
+        .char_indices()
+        .chain(std::iter::once((text.len(), ' ')))
+    {
+        if is_word_char(c) {
+            if start.is_none() {
+                start = Some(i);
+                before_word = previous;
+                word_before = last_word;
+            }
+        } else if let Some(from) = start.take()
+            && let Some(word) = text.get(from..i)
+        {
+            if before_word != '.' && word_before != "op" && !operations.contains(&from) {
+                words.insert(word.to_owned());
+            }
+            last_word = word;
+        }
+        previous = c;
+    }
+}
+
+/// The byte offsets of the operation names of the capability restrictions of `text`, read
+/// from its tokens, so never from a text literal or a comment: a lower-case name in the
+/// brackets right after a capitalized name, on a line after `uses`, as `now` of
+/// `uses @clock: Clock[now]`, where the brackets hold only names and commas and the name stands
+/// between `[` or `,` and `,` or `]`. An operation is reached only after a dot (`@clock.now`),
+/// so it is no name in scope. Anything else in the brackets (a `where` condition, a nested
+/// bracket) frees no further name of them, and a file that lexes cleanly under no edition's
+/// keywords frees none: in doubt, a name is taken. O(e n) for `e` editions and `n` bytes.
+fn restriction_operations(text: &str) -> BTreeSet<usize> {
+    let mut out = BTreeSet::new();
+    let mut sources = SourceDb::new();
+    let id = sources.add("words.una", text.as_bytes());
+    // The file's edition is not known here: the newest set it lexes under with no error is
+    // used. The sets differ only in which words are keywords, never in where a text literal
+    // or a comment starts or ends.
+    let sets = [
+        KeywordSet::V0_5,
+        KeywordSet::V0_4,
+        KeywordSet::V0_3,
+        KeywordSet::V0_2,
+        KeywordSet::V0_1,
+    ];
+    let Some(lexed) = sets.into_iter().find_map(|set| {
+        let mut interner = Interner::new();
+        let lexed = lex_in(sources.file(id), id, &mut interner, set);
+        (lexed.errors.is_empty() && lexed.text == text).then_some(lexed)
+    }) else {
+        return out;
+    };
+    let tokens = &lexed.tokens;
+    let mut after_uses = false;
+    let mut open = false;
+    for (i, token) in tokens.iter().enumerate() {
+        let before = i
+            .checked_sub(1)
+            .and_then(|j| tokens.get(j))
+            .map(|t| &t.kind);
+        let after = tokens.get(i + 1).map(|t| &t.kind);
+        match &token.kind {
+            TokenKind::Newline | TokenKind::Indent | TokenKind::Dedent => {
+                after_uses = false;
+                open = false;
+            }
+            TokenKind::Keyword(Keyword::Uses) => after_uses = true,
+            TokenKind::LBracket => {
+                open = after_uses && matches!(before, Some(TokenKind::UpperIdent(_)));
+            }
+            TokenKind::RBracket => open = false,
+            TokenKind::Comma => {}
+            TokenKind::LowerIdent(_) if open => {
+                if matches!(before, Some(TokenKind::LBracket | TokenKind::Comma))
+                    && matches!(after, Some(TokenKind::Comma | TokenKind::RBracket))
+                {
+                    out.insert(token.span.start);
+                }
+            }
+            _ => open = false,
+        }
+    }
+    out
+}
+
+/// The names a new local may not take in a file (ADR 0096 rule 3a, for U3013's repair,
+/// #2644): every word of `text` that does not follow a `.`, so every local, parameter,
+/// pattern binding, declaration and import the file writes, wherever it stands; and every
+/// word of a declaration line of the prelude and `std.testing` (a line at column 0 that is no
+/// comment), so every name they declare. An operation's name, after a `.` or `op`, as `now`
+/// of `Clock`, is no name in scope, so it stays free.
+/// O(n log w) for `n` characters and `w` distinct words.
+pub fn local_words(text: &str) -> BTreeSet<String> {
+    let mut words = BTreeSet::new();
+    scope_words(text, &restriction_operations(text), &mut words);
+    let none = BTreeSet::new();
+    for prelude in LOCAL_PRELUDES {
+        for line in prelude.lines() {
+            if !line.starts_with([' ', '-']) {
+                scope_words(line, &none, &mut words);
+            }
+        }
+    }
+    words
+}
+
+/// `base`, or the first of `base2`, `base3`, ... that is in neither `taken` (from
+/// [`local_words`]) nor `also`, and is no keyword or reserved word of any edition (ADR 0096
+/// rule 3a); `None` when none of the first 10,000 is free. O(log w) per name tried.
+pub fn fresh_local(
+    taken: &BTreeSet<String>,
+    also: &BTreeSet<String>,
+    base: &str,
+) -> Option<String> {
+    let free = |name: &str| {
+        !taken.contains(name)
+            && !also.contains(name)
+            && crate::token::Keyword::from_word(name).is_none()
+            && crate::keywords::reserved_for_later(name).is_none()
+            && crate::keywords::reserved_in(name, KeywordSet::V0_2).is_none()
+            && crate::keywords::reserved_in(name, KeywordSet::V0_4).is_none()
+            && !matches!(name, "const" | "var" | "let" | "test" | "example")
+            && !crate::keywords::is_contextual(name)
+    };
+    if free(base) {
+        return Some(base.to_owned());
+    }
+    (2..10_000)
+        .map(|n| format!("{base}{n}"))
+        .find(|name| free(name))
+}
+
 /// Which bytes of `region` are inside a text literal and outside its interpolations.
 fn in_plain_text(region: &str) -> Vec<bool> {
     let mut out = vec![false; region.len() + 1];
@@ -1430,6 +1584,80 @@ fn lone_underscore(text: &str, file: FileId, at: usize) -> Option<SyntaxRepair> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_local_avoids_every_name_the_file_binds_but_not_a_name_after_a_dot() {
+        // #2644, ADR 0096 rule 3a: `now` is only an operation, written after a dot, so it is
+        // free; `noted` is a function and `noted2` a local, so the next is `noted3`.
+        let taken = local_words(
+            "capability Clock\n  op now() -> Int\n\nnoted(value: Int) -> Int = value\nf() -> Int\n=\n  const noted2 = @clock.now()\n  noted2\n",
+        );
+        let none = BTreeSet::new();
+        assert_eq!(fresh_local(&taken, &none, "now"), Some("now".to_owned()));
+        // An operation of a capability's restriction is no name in scope either, but a
+        // lowercase word in brackets after a lowercase word, as an index, is one.
+        let restricted = local_words(
+            "f(xs: List[Int], i: Int) -> Int\n  uses @clock: Clock[now, tick]\n=\n  xs[i] + @clock.now()\n",
+        );
+        for free in ["now", "tick"] {
+            assert_eq!(fresh_local(&restricted, &none, free), Some(free.to_owned()));
+        }
+        assert_eq!(
+            fresh_local(&restricted, &none, "xs"),
+            Some("xs2".to_owned())
+        );
+        assert_eq!(fresh_local(&restricted, &none, "i"), Some("i2".to_owned()));
+        // Review 7 of #2644: brackets in a text literal or a comment open nothing, so an
+        // unclosed `Report[` or `List[` leaves every later name taken; and a word in brackets
+        // after a capitalized word outside `uses` stays taken.
+        for opener in [
+            "const banner = \"Report[\"\n",
+            "-- see List[\n",
+            "const banner = \"Clock[\"\nf() -> Int\n  uses @c: Console\n=\n  1\n",
+        ] {
+            let taken = local_words(&format!(
+                "module m\n\n{opener}const noted2 = 100\nnow(x: Int) -> Int = x\n"
+            ));
+            for name in ["noted2", "now", "x"] {
+                assert_ne!(
+                    fresh_local(&taken, &none, name),
+                    Some(name.to_owned()),
+                    "{opener:?} frees {name}"
+                );
+            }
+        }
+        let outside = local_words("const k = Grid[n]\nn = 3\n");
+        assert_eq!(fresh_local(&outside, &none, "n"), Some("n2".to_owned()));
+        // A restriction with a condition frees nothing after it.
+        let conditioned = local_words(
+            "f(lim: Int) -> Int\n  uses @clock: Clock[now where lim > 0, tick]\n=\n  lim\n",
+        );
+        assert_eq!(
+            fresh_local(&conditioned, &none, "tick"),
+            Some("tick2".to_owned())
+        );
+        assert_eq!(
+            fresh_local(&taken, &none, "noted"),
+            Some("noted3".to_owned())
+        );
+        let also: BTreeSet<String> = ["noted3".to_owned()].into_iter().collect();
+        assert_eq!(
+            fresh_local(&taken, &also, "noted"),
+            Some("noted4".to_owned())
+        );
+        // A function the prelude declares and a keyword are never taken. `print` is only an
+        // operation of the prelude's `Console`, declared after `op` on an indented line, which
+        // is no name in scope (`spec/10 §11` rule 2), so it stays free.
+        assert_eq!(fresh_local(&taken, &none, "trim"), Some("trim2".to_owned()));
+        assert_eq!(
+            fresh_local(&taken, &none, "print"),
+            Some("print".to_owned())
+        );
+        assert_eq!(
+            fresh_local(&taken, &none, "const"),
+            Some("const2".to_owned())
+        );
+    }
 
     fn rewrite(source: &str) -> Option<String> {
         let mut sources = SourceDb::new();
