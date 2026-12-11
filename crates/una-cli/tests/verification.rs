@@ -1331,6 +1331,53 @@ pub taken(n: Int, fate: Fate) -> Int
 }
 
 #[test]
+fn a_counterexample_shows_the_binder_of_the_path_the_model_takes_3075() {
+    // #3075: both branches bind `rest`, two binders that share the source name `rest.weight`.
+    // On the path the model takes, the other branch's binder is unconstrained, and the
+    // counterexample showed whichever of the two came last. `lightest` fails on its first
+    // branch, where `rest` is `small()`, and `heaviest` on its second, where it is `large()`.
+    let output = una(&[
+        "--json",
+        "check",
+        "tests/conformance/verification/path_binder_counterexample",
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let document: Value = serde_json::from_str(stdout(&output)).unwrap();
+    let diagnostics = document["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 2, "{document}");
+    let mut seen = Vec::new();
+    for diagnostic in diagnostics {
+        assert_eq!(diagnostic["code"], "U5001", "{diagnostic}");
+        let bindings: Vec<(String, Value)> = diagnostic["counterexample"]["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["name"].as_str().unwrap().to_owned(), b["value"].clone()))
+            .collect();
+        let values = |name: &str| -> Vec<Value> {
+            bindings
+                .iter()
+                .filter(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+                .collect()
+        };
+        let line = diagnostic["primary"]["start"]["line"].as_u64().unwrap();
+        let (weight, value, compact) = match line {
+            30 => (1, 10, true),
+            44 => (5, 20, false),
+            other => panic!("a diagnostic at line {other}: {diagnostic}"),
+        };
+        assert_eq!(values("rest.weight"), [json!(weight)], "{bindings:?}");
+        assert_eq!(values("rest.value"), [json!(value)], "{bindings:?}");
+        assert_eq!(values("compact"), [json!(compact)], "{bindings:?}");
+        assert_eq!(values("result"), [json!(weight)], "{bindings:?}");
+        seen.push(line);
+    }
+    seen.sort_unstable();
+    assert_eq!(seen, [30, 44]);
+}
+
+#[test]
 fn a_scalar_constant_factor_is_its_literal_in_the_query_2581() {
     // #2581, `spec/10 §8` T-Const rule 5 and `spec/12 §2`, `§3`: a module constant of a scalar
     // type is a literal of the refinement language, and the query holds its value. A product,

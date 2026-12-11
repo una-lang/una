@@ -221,6 +221,10 @@ pub(crate) struct Shown {
     /// unconstrained, so such a term shows only when the model's tags name its variants
     /// (#2582).
     pub(crate) guards: Vec<(F, usize)>,
+    /// For a term of a binder that only some paths of a return obligation bind: the numbers
+    /// of those paths, from 0. The binder is unconstrained on the others, so it shows only
+    /// when the model takes one of them (#3075). Empty: it shows on every path.
+    pub(crate) paths: Vec<usize>,
 }
 
 /// How a value shows.
@@ -1545,6 +1549,9 @@ struct Walker<'p, 'i> {
     returned_unpinned: bool,
     /// The loop-fresh values that the paths of the return obligation being pushed return.
     returned_forgotten: Vec<(String, Collection)>,
+    /// For the return obligation being pushed: each binder that some of its paths mention and
+    /// others do not, with the numbers of the paths that mention it, from 0 (#3075).
+    returned_paths: BTreeMap<String, Vec<usize>>,
     /// The conditions on the operations of the bindings of the declaration walked, by binding
     /// and operation (ADR 0092).
     conditions: BTreeMap<(Name, String), &'p Clause>,
@@ -1607,6 +1614,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             loop_collections: BTreeMap::new(),
             loop_results: BTreeMap::new(),
             returned_forgotten: Vec::new(),
+            returned_paths: BTreeMap::new(),
             conditions: BTreeMap::new(),
             uses_of: BTreeSet::new(),
             lambda_binders: BTreeSet::new(),
@@ -7399,6 +7407,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             paths_f.push(path);
         }
         assertions.push(F::or(selectors));
+        self.returned_paths = path_binders(entry, &paths_f);
         // A single path with an `F64` term is also asserted on its own: its selector is true,
         // so this adds nothing a model does not already satisfy, and the solver bit-blasts
         // the float facts of the path once instead of under the selector's equivalence,
@@ -7446,6 +7455,8 @@ impl<'p, 'i> Walker<'p, 'i> {
         site: Site,
         divisions: Vec<Vec<(F, Span)>>,
     ) {
+        // Taken first, so that an obligation not pushed leaves nothing for the next one.
+        let returned_paths = std::mem::take(&mut self.returned_paths);
         // ADR 0126 rule 8: a reference to a constant elaborates its value as the constant's
         // check does, with the same types, so an obligation at a position of the value is the
         // check's, which has no hypothesis; generating it again at each reference would only
@@ -7511,7 +7522,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             SourceLayout::Wrapped => shown_facts.iter().map(|text| unwrap_layout(text)).collect(),
         };
         self.add_definitions(&mut query);
-        let shown = self.shown(&query, ctx);
+        let shown = self.shown(&query, ctx, &returned_paths);
         // A shown value of a sum is read through its tag. When no assertion uses that tag, the
         // query would not declare it, and the model could not be read (#902): it is declared
         // here with its range, a fact every model of the query already satisfies.
@@ -7988,10 +7999,24 @@ impl<'p, 'i> Walker<'p, 'i> {
 
     /// The terms a counterexample shows: named binders, `result`, and the fields and lengths
     /// over them, by name.
-    fn shown(&self, query: &Query, ctx: &Ctx) -> Vec<Shown> {
-        // By source name and the variants that guard the term: the fields of two variants
-        // that share a name are two terms, and the model's tag picks the one that shows.
-        let mut out: BTreeMap<(String, Vec<usize>), Shown> = BTreeMap::new();
+    fn shown(
+        &self,
+        query: &Query,
+        ctx: &Ctx,
+        returned_paths: &BTreeMap<String, Vec<usize>>,
+    ) -> Vec<Shown> {
+        // By source name, the variants that guard the term and the paths that bind its
+        // binder: the fields of two variants that share a name are two terms, and the model's
+        // tag picks the one that shows; two binders of one name on different paths of a
+        // return obligation are two terms, and the model's path picks the one that shows
+        // (#3075).
+        let mut out: BTreeMap<(String, Vec<usize>, Vec<usize>), Shown> = BTreeMap::new();
+        let paths_of = |term: &F| {
+            root_binder(term)
+                .and_then(|name| returned_paths.get(name))
+                .cloned()
+                .unwrap_or_default()
+        };
         for term in query.applications() {
             match &term {
                 F::Const(Const {
@@ -8019,9 +8044,11 @@ impl<'p, 'i> Walker<'p, 'i> {
                     } else {
                         source_name(name)
                     };
-                    // Of the binders of one name, the latest rebind shows: the value before
-                    // the assignment, when the obligation is about the assigned one.
-                    let key = (source.clone(), Vec::new());
+                    // Of the binders of one name on the same paths, the latest rebind shows:
+                    // the value before the assignment, when the obligation is about the
+                    // assigned one.
+                    let paths = paths_of(&term);
+                    let key = (source.clone(), Vec::new(), paths.clone());
                     if out
                         .get(&key)
                         .is_some_and(|shown| rebind_number(&shown.term) > rebind_number(&term))
@@ -8040,6 +8067,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                             show: self.show_kind(&value),
                             label: ty.deep_label(),
                             guards: Vec::new(),
+                            paths,
                         },
                     );
                 }
@@ -8075,7 +8103,12 @@ impl<'p, 'i> Walker<'p, 'i> {
                         ty,
                     };
                     let guards = variant_guards(&term);
-                    let key = (name.clone(), guards.iter().map(|(_, v)| *v).collect());
+                    let paths = paths_of(&term);
+                    let key = (
+                        name.clone(),
+                        guards.iter().map(|(_, v)| *v).collect(),
+                        paths.clone(),
+                    );
                     out.insert(
                         key,
                         Shown {
@@ -8084,13 +8117,25 @@ impl<'p, 'i> Walker<'p, 'i> {
                             show: self.show_kind(&value),
                             label,
                             guards,
+                            paths,
                         },
                     );
                 }
                 _ => {}
             }
         }
-        out.into_values().collect()
+        // The first shown term of a name that the model holds is the one that shows: of a name
+        // and its variants, a binder of some paths comes before one of every path, as it binds
+        // later on the path the model takes. Stable, so the order is otherwise the keys'.
+        let mut shown: Vec<((String, Vec<usize>), Shown)> = out
+            .into_iter()
+            .map(|((name, variants, _), item)| ((name, variants), item))
+            .collect();
+        shown.sort_by(|(a, x), (b, y)| {
+            a.cmp(b)
+                .then_with(|| x.paths.is_empty().cmp(&y.paths.is_empty()))
+        });
+        shown.into_iter().map(|(_, item)| item).collect()
     }
 
     /// The label of a shown term: its binder's declared type, deeply, and for a field or a
@@ -8587,6 +8632,67 @@ fn variant_guards(term: &F) -> Vec<(F, usize)> {
         current = owner;
     }
     guards
+}
+
+/// The binder a shown term reads: the term itself, or the owner at the root of a field or a
+/// length.
+fn root_binder(term: &F) -> Option<&str> {
+    let mut current = term;
+    loop {
+        match current {
+            F::Const(Const {
+                name,
+                role: ConstRole::Plain,
+                ..
+            }) => return Some(name),
+            F::App { fun, args } if matches!(fun.role, FunRole::Field { .. } | FunRole::Len) => {
+                current = args.first()?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The binders that some paths of a return obligation mention and others do not, with the
+/// numbers of the paths that mention each, from 0 (#3075). A binder of the context before the
+/// paths, a parameter among them, is bound on every path and never one of them. The query
+/// asserts each path only under its selector, so on the path the model takes, a binder of
+/// another path is unconstrained and its value is no value of the run. Linear in the size of
+/// the formulas, with a logarithmic factor for the maps.
+fn path_binders(entry: &Ctx, paths: &[F]) -> BTreeMap<String, Vec<usize>> {
+    let mut terms = Vec::new();
+    for hyp in entry.hyps.iter() {
+        hyp.f.visit(&mut terms);
+    }
+    let before: BTreeSet<&str> = terms
+        .iter()
+        .filter_map(|term| match term {
+            F::Const(Const { name, .. }) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut out: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (number, path) in paths.iter().enumerate() {
+        let mut terms = Vec::new();
+        path.visit(&mut terms);
+        for term in terms {
+            if let F::Const(Const {
+                name,
+                role: ConstRole::Plain,
+                ..
+            }) = term
+                && !before.contains(name.as_str())
+                && !entry.types.contains_key(name.as_str())
+            {
+                let numbers = out.entry(name.clone()).or_default();
+                if numbers.last() != Some(&number) {
+                    numbers.push(number);
+                }
+            }
+        }
+    }
+    out.retain(|_, numbers| numbers.len() < paths.len());
+    out
 }
 
 fn tag_of(value: &F, module: &str, kind: &str, variants: usize) -> F {
@@ -9784,6 +9890,53 @@ mod tests {
         assert!(!fits("-340282366920938463463374607431768211457", -128, 127));
         assert!(fits_word(&negated("-4611686018427387903")));
         assert!(!fits_word(&negated("-4611686018427387904")));
+    }
+
+    #[test]
+    fn a_binder_of_some_paths_is_tied_to_them_and_one_bound_before_them_to_none() {
+        // #3075: two branches bind `rest`, as `rest` and `rest%2`. Each is tied to the path
+        // that binds it; a parameter, a binder of the hypotheses before the paths and
+        // `result`, which every path mentions, are tied to none and show on every path.
+        let load = "u!Kind_m_Load";
+        let weight = |owner: F| F::App {
+            fun: SmtFun {
+                name: "u!f!m!Load!weight".to_owned(),
+                args: vec![load.to_owned()],
+                result: "Int".to_owned(),
+                role: FunRole::Field {
+                    module: "m".to_owned(),
+                    kind: "Load".to_owned(),
+                    variant: 0,
+                    index: 0,
+                    variants: 1,
+                },
+            },
+            args: vec![owner],
+        };
+        let n = var("n", "Int");
+        let limit = var("limit", "Int");
+        let result = var("result", "Int");
+        let mut entry = Ctx::default();
+        std::rc::Rc::make_mut(&mut entry.types).insert("n".to_owned(), base(Base::Int));
+        entry.assume(F::op(">=", vec![limit.clone(), int("0")]));
+        let paths = [
+            F::and(vec![
+                F::op(">", vec![n.clone(), limit.clone()]),
+                F::eq(result.clone(), weight(var("rest", load))),
+            ]),
+            F::and(vec![
+                F::op("<=", vec![n, limit]),
+                F::eq(result, weight(var("rest%2", load))),
+            ]),
+        ];
+        assert_eq!(
+            path_binders(&entry, &paths),
+            BTreeMap::from([("rest".to_owned(), vec![0]), ("rest%2".to_owned(), vec![1])])
+        );
+        assert_eq!(root_binder(&weight(var("rest%2", load))), Some("rest%2"));
+        assert_eq!(root_binder(&int("1")), None);
+        // One path ties nothing: its binders are on the only path there is.
+        assert!(path_binders(&entry, &paths[..1]).is_empty());
     }
 
     #[test]
