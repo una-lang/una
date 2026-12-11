@@ -211,7 +211,7 @@ Further rules:
 
 ## Edition
 
-`profile` exists from edition `0.3`, which is a preview, as a key of `una.toml`, and in edition `0.4`, also a preview, as a line of `ita.una`. In editions `0.1` and `0.2` it is an unknown key.
+`profile` exists from edition `0.3`, which is a preview, as a key of `una.toml`, and from edition `0.4`, also a preview, as a line of `ita.una`, which edition `0.5` keeps. In editions `0.1` and `0.2` it is an unknown key.
 
 ## Normative source
 

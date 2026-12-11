@@ -95,14 +95,14 @@ una build .  # copy examples/hello
 ./target/una/hello
 ```
 
-Exit codes: `0` success; `1` errors in the program, an unproven obligation or a failed test; `2` a usage error, a problem of the invocation reported on stderr without a diagnostic document; `3` an internal compiler error (U8001), which is a bug to report. Problems of `ita.una` and `ita.lock` (U7002, U7004 and the other U70xx codes of `spec/30`), as of an older package's `una.toml` and `verification.lock`, are diagnostics and exit with `1`. With `--json`, stdout holds exactly one JSON document and stderr stays empty.
+Exit codes: `0` success; `1` errors in the program, an unproven obligation or a failed test; `2` a usage error, a problem of the invocation reported on stderr without a diagnostic document; `3` an internal compiler error (U8001), which is a bug to report. Problems of `ita.una` and `ita.lock` (U7008, U7009 and the other U70xx codes of `spec/30`), as those of an older package's `una.toml` and `verification.lock` (U7002, U7004), are diagnostics and exit with `1`. With `--json`, stdout holds exactly one JSON document and stderr stays empty.
 
 ## 2. Files and packages
 
 - A package is a directory with `ita.una`, `ita.lock` and sources under `src/`. Module `shop.cart` lives in `src/shop/cart.una`, and a file holds exactly one module.
 - **Imports** name a module of the same package by its path and list what they take from it: `import shop.prices (Item, total)`. Only `pub` declarations can be imported (U1004, with an edit that adds `pub`). Importing a sum kind brings its variants too. The only other modules are the standard ones, `std.host` and `std.testing` (§8). The prelude is always in scope and is never imported. Editions `0.4` and `0.5` also have the standard modules `std.time`, `std.drive` and `std.limit`, edition `0.5` `std.collections`, and both may depend on other packages through `ita.una` (§22).
 - A single `.una` file is also a package, of edition `0.1`, with default settings and the default lock.
-- `ita.una` starts with `ita <name>` and its `version` and `edition 0.5` lines, then the sections the package needs, one entry per line: `labels` (categories), `trusted` (module paths), `escapes` (`checked per module <n>`, default 0) and `run` (`entry <module>`, `grants`). An unknown section or line is U7002. See the [Itá reference](configure/ita/manifest.md).
+- `ita.una` starts with `ita <name>` and its `version` and `edition 0.5` lines, then the sections the package needs, one entry per line: `labels` (categories), `trusted` (module paths), `escapes` (`checked per module <n>`, default 0) and `run` (`entry <module>`, `grants`). An unknown section or line is U7008. See the [Itá reference](configure/ita/manifest.md).
 - **Editions.** Edition `0.5` has the constructs of edition `0.2`: editable values and `for` loops (§11), fixed-width integers (§12), recursive kinds (§4), `uses of` and `fails of` (§8), constraints on generics (§13), maps (§14), JSON (§15), text functions (§16), HTTP (§17) and `together` (§18); those of editions `0.3` and `0.4`, such as `test`, tasks, time and dependencies; and its own, collections, numerics, module constants and the binding words `const` and `var`. A package of an older edition keeps its language in every later compiler, and a single `.una` file outside a package is edition `0.1`. [Older editions](#older-editions) and §21 list what changes between them.
 - `ita.lock` pins the solver, and an older package's `verification.lock` does the same: tier 1 runs the Z3 built into `una`, which must be the exact version the lock names, or it reports U5003. `una` never looks for a `z3` on the path, and installs no separate Z3; `una --version` prints the version it has. U5003 also reports a development build with no solver built in and a solver that could not be confined, such as one run as root (`una explain U5003`).
 
@@ -115,7 +115,7 @@ Exit codes: `0` success; `1` errors in the program, an unproven obligation or a 
 - Operators, tightest first: calls and `.field`; unary `-`; `*` `/` `mod`; `+` `-`; comparisons `==` `!=` `<` `<=` `>` `>=`, `is Variant` and `in 0..5`, which do not chain; `not`; `and`; `or`; `implies`.
 - Bindings are `const x = e`, and `var x = e` for one that assignments may rebind (§11). `let` is reserved: each `let` is U7007, with the rewrite to `const` or `var` that `una fix` applies.
 - Keywords added since edition `0.1`: `edit`, `take`, `old` and `together`, `for`, which also starts a loop, `test`, `const` and `var`; `diverges` and `within` are reserved.
-- Words that are keywords in other languages are errors with a hint (U0103): `match` (use `when`), `return` (the last expression is the result), `while` and `loop` (use `for` or recursion), `type` (use `kind`), `async` and `await` (use `together`). Reserved for later versions: `shared`, `iso`, `weak`, `all`, `table`, `query` and others.
+- Words that are keywords in other languages are errors with a hint (U0103): `match` (use `when`), `return` (the last expression is the result), `while` and `loop` (use `for` or recursion), `type` (use `kind`), `async` and `await` (use `tasks` and `start`, or `together`). Reserved for later versions: `shared`, `iso`, `weak`, `all`, `table`, `query` and others.
 - A reserved word cannot name a binding: `const result = ...` is U0101, since `result` names a function's result in `ensures`. Pick another name, such as `outcome`.
 - A handling clause (`if error ...`, `if none ...`) stands on its own line, indented under the expression it handles, never on the same line.
 
@@ -1299,7 +1299,7 @@ Every command but `una lsp` takes `--json` and prints one document whose `schema
 | `una report` | `una.report/2`, proofs, authority, policy calls, escapes, assumptions, host premises, trusted code, requirements, coverage, native target |
 | `una explain <code>` | `una.explain/1` |
 | `una core` | `una.core/1`, the package's Core IR (ADR 0083) |
-| `una migrate` | `una.migrate/1`, the files written for edition `0.4` and the diagnostics (`spec/30 §8`) |
+| `una migrate` | `una.migrate/1`, the files written for edition `0.4`, or `0.5` when `una.toml` names it, and the diagnostics (`spec/30 §8`) |
 | `una ita <command>` | `una.ita/1`, the command, the files written and the diagnostics (`spec/30 §6`) |
 
 When the checks reject a package, `contract`, `trace`, `obligations` and `report` print the `una.diagnostics/1` of `una check`. Diagnostics are sorted by file, position and code; outputs are identical from run to run.
@@ -1348,7 +1348,7 @@ pub change(edit: Int) -> Int = edit
 
 ## 22. Migrating to editions 0.4 and 0.5
 
-From edition `0.4`, a package is described by `ita.una` and pinned by `ita.lock`, in Una's own syntax, in place of `una.toml` and `verification.lock` (`spec/30`). Editions `0.4` and `0.5` are previews. Collections, the numeric types after `F64` and the binding words `const` and `var` are in edition `0.5`, also named in `ita.una`, as `edition 0.5` (ADR 0139, ADR 0137); `una migrate` writes edition `0.4`. The steps, in the package's directory:
+From edition `0.4`, a package is described by `ita.una` and pinned by `ita.lock`, in Una's own syntax, in place of `una.toml` and `verification.lock` (`spec/30`). Editions `0.4` and `0.5` are previews. Collections, the numeric types after `F64` and the binding words `const` and `var` are in edition `0.5`, also named in `ita.una`, as `edition 0.5` (ADR 0139, ADR 0137); `una migrate` writes edition `0.4`, or keeps `0.5` when `una.toml` names it (`spec/30 §8`). The steps, in the package's directory:
 
 1. `una migrate --dry-run` prints the two files it would write and every diagnostic the new edition causes, and writes nothing.
 2. `una migrate` writes `ita.una` and `ita.lock`, rewrites each module in the canonical form of edition `0.4`, removes `una.toml` and `verification.lock`, and prints the same diagnostics, such as a function named `within`, a word edition `0.4` reserves (U0103). It exits with code 0: the diagnostics are the next steps. A `[package] name` that is not a package name, such as `events-example`, becomes `events_example`; `--name` gives another.
@@ -1432,7 +1432,7 @@ This guide writes edition `0.5`. Code of editions `0.1` to `0.4` uses other word
 
 To move a package to edition `0.5`: from `una.toml`, run `una migrate` (§22), which writes `ita.una`, `ita.lock` and edition `0.4`; then write `edition 0.5` in `ita.una` and run `una fix`, which rewrites each `let` to `const`, or `var` for `let edit`, the repair of U7007. In edition `0.3`, `una fix` also rewrites `example` to `test`; in edition `0.4` `example` is an ordinary name, so move the tests while the package is on `0.3`, or rename them by hand.
 
-The same function in edition `0.2`, which `una fix` turns into the first block of this guide once the package names edition `0.5`:
+The first function of this guide in edition `0.2`. The steps above, with its `example` moved to `test` while the package is on edition `0.3`, turn it into the edition `0.5` form of the first block:
 
 ```una
 -- edition 0.2

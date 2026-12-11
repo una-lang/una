@@ -114,7 +114,7 @@ pub convert_without_target(distance: Int of Kilometer) -> Bool
 
 ## Edition
 
-Edition `0.3`, a preview. In editions `0.1` and `0.2`, a `measure` declaration and `of` after a type are syntax errors (U0101). Edition `0.4` has every construct of edition `0.3`.
+Edition `0.3`, a preview. In editions `0.1` and `0.2`, a `measure` declaration and `of` after a type are syntax errors (U0101). Editions `0.4` and `0.5` have every construct of edition `0.3`.
 
 ## Normative source
 
