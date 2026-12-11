@@ -539,6 +539,88 @@ fn a_yank_or_advisory_names_a_package() {
     assert!(parse_yank(found).is_err());
 }
 
+#[test]
+fn a_yank_or_advisory_comes_from_a_source_name() {
+    // #2742: a release statement's `source` is a name that `publish to` could write (#2733), but
+    // a yank or an advisory took any text. Both now apply the same rule: `itaty`, or a lowercase
+    // word of 1 to 64 bytes that is not `path`, `git` or `workspace` (`spec/30 §2`, §3 rule 2).
+    let yank = |source: &str| {
+        format!("ita-yank/1\nsource {source}\nname acme/ledger\nversion 0.3.0\nprevious none\n")
+    };
+    let advisory = |source: &str| {
+        format!(
+            "ita-advisory/1\nsource {source}\nname acme/ledger\nprevious none\nid ITA-1\nline 0.3\naffected 0.3.0\nfixed none\nseverity high\nsummary An overflow\n"
+        )
+    };
+    let longest = "s".repeat(64);
+    for good in ["itaty", "acme", "a", "test", "corp_2", longest.as_str()] {
+        assert_eq!(
+            parse_yank(&yank(good)).map(|y| y.source),
+            Ok(good.to_owned()),
+            "yank from {good}"
+        );
+        assert_eq!(
+            parse_advisory(&advisory(good)).map(|a| a.source),
+            Ok(good.to_owned()),
+            "advisory from {good}"
+        );
+    }
+    let too_long = "s".repeat(65);
+    for bad in [
+        "",
+        "path",
+        "git",
+        "workspace",
+        "Itaty",
+        "acme_",
+        "ac__me",
+        "9acme",
+        "_acme",
+        "q.c[me",
+        "owner:acme",
+        "acme/corp",
+        "..",
+        "https://acme.example",
+        "ac\u{e9}me",
+        "acme\r",
+        too_long.as_str(),
+    ] {
+        assert!(parse_yank(&yank(bad)).is_err(), "yank from `{bad}`");
+        assert!(
+            parse_advisory(&advisory(bad)).is_err(),
+            "advisory from `{bad}`"
+        );
+    }
+}
+
+#[test]
+fn a_yank_or_advisory_about_a_name_reserved_later_still_reads() {
+    // #2742: these readers also replay a stored log, and the reserved names of ADR 0122 rule 45
+    // grow with editions (`const` and `var` since edition 0.5). A yank or an advisory about a
+    // name logged before its last segment was reserved still reads; rule 45 applies where a
+    // name is new (the registry's intake) or used (the manifest and the mounts, rule 7).
+    let yank = |name: &str| {
+        format!("ita-yank/1\nsource acme\nname {name}\nversion 0.3.0\nprevious none\n")
+    };
+    let advisory = |name: &str| {
+        format!(
+            "ita-advisory/1\nsource acme\nname {name}\nprevious none\nid ITA-1\nline 0.3\naffected 0.3.0\nfixed none\nseverity high\nsummary An overflow\n"
+        )
+    };
+    for logged in ["acme/const", "acme/c0nst", "acme/var", "const"] {
+        assert_eq!(
+            parse_yank(&yank(logged)).map(|y| y.name),
+            Ok(logged.to_owned()),
+            "yank of {logged}"
+        );
+        assert_eq!(
+            parse_advisory(&advisory(logged)).map(|a| a.name),
+            Ok(logged.to_owned()),
+            "advisory of {logged}"
+        );
+    }
+}
+
 // --- Audit and watch (rules 36, 36.2, 38, 41; U7014) ----------------------------------------
 
 fn locked(name: &str, version: &str) -> Locked {

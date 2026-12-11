@@ -97,6 +97,12 @@ fn expect<'t>(fields: &[(&'t str, &'t str)], at: usize, key: &str) -> Result<&'t
 /// `name` when it is a package name, `name` or `owner/name` (ADR 0122 rules 6 and 44), the
 /// rule the manifest applies; a yank, advisory or release statement about any other name is
 /// refused (spec/30 §11 rules 6 and 11, #2674, #2676). O(length).
+///
+/// It does not apply rule 45's reserved names: these readers also replay a stored log (the
+/// registry at startup, its witnesses, the client's chains), and the reserved set grows with
+/// editions, so an entry logged lawfully before a word was reserved must stay readable. Rule 45
+/// is applied where a name is new or used: the registry's intake of a new name, the manifest's
+/// needs (U7008), and the mount of every package's needs (rule 7) (#2742).
 pub(crate) fn package_name(name: &str) -> Result<String, String> {
     let parsed = match name.split_once('/') {
         Some((owner, short)) => una_syntax::ita::PkgName {
@@ -118,7 +124,10 @@ pub fn parse_yank(text: &str) -> Result<Yank, String> {
     if f.len() != 4 {
         return Err("a yank has `source`, `name`, `version` and `previous`".to_owned());
     }
+    // The source is a name that `publish to` could write, as a release statement's is
+    // (`spec/30 §2`, §3 rule 2, #2733, #2742).
     let source = expect(&f, 0, "source")?.to_owned();
+    crate::ita::check_source_name(&source)?;
     let name = package_name(expect(&f, 1, "name")?)?;
     let version = Version::parse_full(expect(&f, 2, "version")?)?;
     let previous = parse_previous(expect(&f, 3, "previous")?)?;
@@ -136,7 +145,10 @@ pub fn parse_advisory(text: &str) -> Result<Advisory, String> {
     if f.len() != 9 {
         return Err("an advisory has `source`, `name`, `previous`, `id`, `line`, `affected`, `fixed`, `severity` and `summary`".to_owned());
     }
+    // The source is a name that `publish to` could write, as a release statement's is
+    // (`spec/30 §2`, §3 rule 2, #2733, #2742).
     let source = expect(&f, 0, "source")?.to_owned();
+    crate::ita::check_source_name(&source)?;
     let name = package_name(expect(&f, 1, "name")?)?;
     let previous = parse_previous(expect(&f, 2, "previous")?)?;
     let id = expect(&f, 3, "id")?.to_owned();

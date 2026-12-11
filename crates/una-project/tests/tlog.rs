@@ -649,6 +649,31 @@ fn a_release_statement_needs_packages_of_a_source() {
     }
 }
 
+#[test]
+fn a_release_statement_about_a_name_reserved_later_still_reads() {
+    // #2742: the reader also replays a stored log, and the reserved names of ADR 0122 rule 45
+    // grow with editions (`const` and `var` since edition 0.5). A release of a name, or needing
+    // a name, logged before its last segment was reserved still reads; rule 45 applies where a
+    // name is new (the registry's intake) or used (the manifest and the mounts, rule 7).
+    use una_project::tlog::release::parse_statement;
+    let named = |name: &str| STATEMENT.replacen("name acme/ledger", &format!("name {name}"), 1);
+    let base = STATEMENT.replacen("needs itaty text_utf8 1.0.3\n", "", 1);
+    let needing =
+        |name: &str| base.replacen("needs itaty json ", &format!("needs itaty {name} "), 1);
+    for logged in ["acme/const", "acme/c0nst", "acme/var", "const"] {
+        assert_eq!(
+            parse_statement(&named(logged)).map(|s| s.name),
+            Ok(logged.to_owned()),
+            "release of {logged}"
+        );
+        assert_eq!(
+            parse_statement(&needing(logged)).map(|s| s.needs[0].1.clone()),
+            Ok(logged.to_owned()),
+            "needs {logged}"
+        );
+    }
+}
+
 /// Root metadata of `version`, its root keys `roots` (seeds), signed by the seeds `signers`.
 fn root_document(version: u64, expires: u64, roots: &[u8], signers: &[u8]) -> String {
     let key = |seed: u8, name: &str| {
