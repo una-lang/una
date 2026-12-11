@@ -5763,7 +5763,9 @@ mod tests {
             let digits = "7".repeat(size);
             let number = format!("1.{}", "5".repeat(size - 2));
             // Accepted, and the must-fail twin of each, one byte off at the end.
-            let cases: [(String, fn(i64) -> i64, i64); 6] = [
+            // A text, the scan, and the word it must return.
+            type Case = (String, fn(i64) -> i64, i64);
+            let cases: [Case; 6] = [
                 (digits.clone(), is_digits, 1),
                 (format!("{}x", &digits[1..]), is_digits, 0),
                 // A digit of another script is not an ASCII digit (`spec/14 §1`).
