@@ -18,7 +18,7 @@ use una_syntax::{FileId, Interner, Span, Symbol};
 
 use super::Report;
 use super::closest;
-use super::dense::{dense_f32, dense_float, dense_numeric, f32_array_refusal};
+use super::dense::{array_refused, dense_float, dense_numeric, refused_array_refusal};
 use super::label::{Accepts, Label};
 use super::ty::{
     AliasId, CapId, Declared, Dense, FnRefinements, FnTy, FnUse, KindId, KindLabels, Names,
@@ -2971,11 +2971,11 @@ impl<'a> Env<'a> {
             }
             let element = bases.into_iter().next().unwrap_or(Ty::error());
             // The prelude declares the methods of `Matrix[T]`, `Tensor[T]` and `Lu[T]` over a
-            // type parameter, whose element types its callers' receivers decide. `F32`
-            // elements are refused until they land (`spec/29 §17`, "What has landed"), in an
-            // `Array[T]` too, which takes every other element type.
+            // type parameter, whose element types its callers' receivers decide. `F32` and
+            // complex elements are refused until they land (`spec/29 §17`, "What has landed"),
+            // in an `Array[T]` too, which takes every other element type.
             let taken = match dense {
-                Dense::Array => !dense_f32(&element),
+                Dense::Array => !array_refused(self, &element),
                 Dense::Matrix | Dense::Tensor => dense_numeric(&element),
                 Dense::Lu => dense_float(&element),
             };
@@ -2989,7 +2989,7 @@ impl<'a> Env<'a> {
                 );
                 let message = match dense {
                     Dense::Array => format!(
-                        "`Array` does not take `F32` elements yet, and `{shown}` is one: `F32` elements are refused until their step lands (`spec/29 §17`)"
+                        "`Array` does not take `{shown}` elements yet: `F32` and complex elements are refused until their step lands (`spec/29 §17`)"
                     ),
                     Dense::Lu => {
                         format!("`Lu` takes a float element type, `F64`, and `{shown}` is not one")
@@ -3073,15 +3073,15 @@ impl<'a> Env<'a> {
                     return arity(expected, bases.len());
                 }
                 let kind = Ty::Kind(id, bases.into());
-                // A generic kind at `F32`, as `Bin[F32]` with a field `items: Array[T]`, holds
-                // an `Array[F32]` that no written `Array` names (`spec/29 §17`). The fields of
-                // a kind declared later are not lowered yet while kinds are; a value of such a
-                // type is refused where its declaration is checked instead.
+                // A generic kind at `F32` or a complex type, as `Bin[F32]` with a field `items:
+                // Array[T]`, holds an `Array[F32]` that no written `Array` names (`spec/29 §17`).
+                // The fields of a kind declared later are not lowered yet while kinds are; a value
+                // of such a type is refused where its declaration is checked instead.
                 if expected > 0
-                    && let Some(message) = f32_array_refusal(
+                    && let Some(message) = refused_array_refusal(
                         self,
                         &kind,
-                        "this type holds an `Array` of `F32` elements at these arguments: `F32` elements are refused until their step lands (`spec/29 §17`)",
+                        "this type holds an `Array` of `F32` or complex elements at these arguments: those elements are refused until their step lands (`spec/29 §17`)",
                     )
                 {
                     if reports {
@@ -3177,13 +3177,13 @@ impl<'a> Env<'a> {
             refinements.push(Refinement::Alias(id, args.to_vec()));
         }
         let base = alias.base.base.substitute(args);
-        // A generic alias at `F32`, as `Vec[F32]` with `kind Vec[T] = Array[T]`, makes an
-        // `Array[F32]` that no written `Array` names (`spec/29 §17`).
+        // A generic alias at `F32` or a complex type, as `Vec[F32]` with `kind Vec[T] = Array[T]`,
+        // makes an `Array[F32]` that no written `Array` names (`spec/29 §17`).
         if !args.is_empty()
-            && let Some(message) = f32_array_refusal(
+            && let Some(message) = refused_array_refusal(
                 self,
                 &base,
-                "this type is an `Array` of `F32` elements, or holds one, at these arguments: `F32` elements are refused until their step lands (`spec/29 §17`)",
+                "this type is an `Array` of `F32` or complex elements, or holds one, at these arguments: those elements are refused until their step lands (`spec/29 §17`)",
             )
         {
             if reports {
