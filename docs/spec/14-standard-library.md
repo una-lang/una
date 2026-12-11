@@ -165,9 +165,9 @@ Usable only in test code (ADR 0028, ADR 0043):
 7. **Amortized and expected.** A bound is for the worst case of one call unless it says otherwise. An **amortized** bound holds for the total of any sequence of k calls on one value, divided by k. An **expected** bound holds on average over the hashing key of a table (`spec/28 §1`), for every input, and applies to `HashMap` and `HashSet` only.
 8. **Host calls.** An operation of a host capability is counted in the time and space it spends on the program's side, and in host calls (a request to the operating system or the network). The time the host takes for a call is outside the model. Each operation also records one trace event (`spec/11 §5`), in O(the size of its arguments and outcome). An operation that a user handler serves costs what the handler's body costs.
 
-**The cost table.** Every public operation of the standard library has exactly one row in the tables of this section headed `| Operation | Cost | Space |`, and every row names one. The operations are the functions and predicates of the prelude and of `std.testing`, the operations of the host capabilities, and the built-in methods on each receiver type: the items that `docs/std/listing.json` and `docs/std/builtins.json` list from the checker's own sources. A kind, its constructors and a constant are values, not operations. The rows have a fixed form, so that a tool can read them (ADR 0132 rule 23):
+**The cost table.** Every public operation of the standard library has exactly one row in the tables of this section headed `| Operation | Cost | Space |`, and every row names one. The operations are the functions and predicates of the prelude and of `std.testing`, the operations of the host capabilities, and the built-in methods on each receiver type: the items that `docs/std/listing.json` and `docs/std/builtins.json` list from the checker's own sources. They are also the functions, handlers and capability operations that an import of `std.time`, `std.drive`, `std.limit` or `std.collections` reaches, and the methods, conversions and shape fields of the numeric types of `spec/29`, as the checker resolves them by their receiver (ADR 0132 rule 13). A kind, its constructors and a constant are values, not operations. The rows have a fixed form, so that a tool can read them (ADR 0132 rule 23):
 
-- The first cell is one code span, the operation's name: `name` for a function of the prelude, `module.name` for one of another module (`std.testing.elapse`), `Capability.op` for an operation of a host capability (`Files.read`), and `Receiver.name` for a built-in method, `Receiver` being the receiver's type without its type arguments (`Map.has`), `F` for every fixed-width integer type (`spec/18`).
+- The first cell is one code span, the operation's name: `name` for a function of the prelude, `module.name` for a function or a handler of another module (`std.testing.elapse`, `std.limit.limiter`), `Capability.op` for an operation of a host capability (`Files.read`), and `Receiver.name` for a built-in method or a method, conversion or shape field of a numeric type, `Receiver` being the receiver's type without its type arguments (`Map.has`, `Decimal.rescale`), `F` for every fixed-width integer type (`spec/18`).
 - The cost and the space are each one or more clauses separated by `; `. Each clause starts with a bound, `O(...)`, `amortized O(...)`, `expected O(...)` or `expected amortized O(...)`, and what follows the bound in the clause says when it holds or what it counts (`comparisons`, `when xs is held once`). A `|` inside a cell is written `\|`.
 
 The prelude: lists, options and maps (§1, `spec/17 §8`, `spec/20 §6`, `spec/21 §2`).
@@ -388,4 +388,194 @@ The built-in methods (§2, `spec/18 §4` and `§5`, `spec/21 §2`, `spec/28`).
 | `F.shift_right` | O(1) | O(1) |
 | `F.wrapping_shift_left` | O(1) | O(1) |
 
-The tables of `spec/21 §2`, `spec/22 §2` and `spec/28`, and the cost rules of `spec/23 §6` and `spec/29`, state the same bounds in their chapters' words. The operators, methods and conversions of the numeric types of `spec/29`, and the functions of the standard modules `std.time`, `std.drive`, `std.limit` and `std.collections`, cost what their chapters state.
+The standard modules `std.limit` and `std.collections` (`spec/27 §10`, `spec/28`), with n the length of the list a conversion takes. `std.time` and `std.drive` declare measures, kinds and constants only, which are values.
+
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `Limit.acquire` | O(1) under the bucket's lock when a token is left and no call waits; amortized O(1) to join and leave the bucket's queue when the call waits | O(1), one queue entry for a call that waits |
+| `std.limit.limiter` | O(1) to install, one bucket of `at_most` tokens | O(1) |
+| `std.collections.empty_stack` | O(1) | O(1) |
+| `std.collections.empty_queue` | O(1) | O(1) |
+| `std.collections.empty_set` | O(1) | O(1) |
+| `std.collections.empty_hash_map` | O(1) | O(1) |
+| `std.collections.empty_hash_set` | O(1) | O(1) |
+| `std.collections.lowest_first` | O(1) | O(1) |
+| `std.collections.highest_first` | O(1) | O(1) |
+| `std.collections.empty_bit_set` | O(n / 64), n the `size` | O(n / 64) |
+| `std.collections.to_stack` | O(n) | O(n) |
+| `std.collections.to_queue` | O(n) | O(n) |
+| `std.collections.to_set` | O(n log n) comparisons; O(n) comparisons when `xs` is sorted | O(n) |
+| `std.collections.to_hash_set` | expected O(n · \|k\|) | O(n) |
+| `std.collections.to_hash_map` | expected O(n · \|k\|) | O(n) |
+
+The methods of `F64` and `F32` and the conversions into the float types (`spec/29 §14`, `§18`), `F` being every fixed-width integer type.
+
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `F64.abs` | O(1) | O(1) |
+| `F64.sqrt` | O(1) | O(1) |
+| `F64.fma` | O(1) | O(1) |
+| `F64.rem` | O(1) | O(1) |
+| `F64.floor` | O(1) | O(1) |
+| `F64.ceil` | O(1) | O(1) |
+| `F64.trunc` | O(1) | O(1) |
+| `F64.round_half_even` | O(1) | O(1) |
+| `F64.round_half_away` | O(1) | O(1) |
+| `F64.copy_sign` | O(1) | O(1) |
+| `F64.ieee_min` | O(1) | O(1) |
+| `F64.ieee_max` | O(1) | O(1) |
+| `F64.clamp` | O(1) | O(1) |
+| `F64.ieee_eq` | O(1) | O(1) |
+| `F64.ieee_ne` | O(1) | O(1) |
+| `F64.ieee_lt` | O(1) | O(1) |
+| `F64.ieee_le` | O(1) | O(1) |
+| `F64.ieee_gt` | O(1) | O(1) |
+| `F64.ieee_ge` | O(1) | O(1) |
+| `F64.is_nan` | O(1) | O(1) |
+| `F64.is_finite` | O(1) | O(1) |
+| `F64.is_infinite` | O(1) | O(1) |
+| `F64.is_sign_negative` | O(1) | O(1) |
+| `F64.is_zero` | O(1) | O(1) |
+| `F64.is_positive_zero` | O(1) | O(1) |
+| `F64.is_negative_zero` | O(1) | O(1) |
+| `F64.to_bits` | O(1) | O(1) |
+| `F64.to_int_exact` | O(1) | O(1), an `Int` of at most 1024 bits |
+| `F32.abs` | O(1) | O(1) |
+| `F32.sqrt` | O(1) | O(1) |
+| `F32.fma` | O(1) | O(1) |
+| `F32.rem` | O(1) | O(1) |
+| `F32.floor` | O(1) | O(1) |
+| `F32.ceil` | O(1) | O(1) |
+| `F32.trunc` | O(1) | O(1) |
+| `F32.round_half_even` | O(1) | O(1) |
+| `F32.round_half_away` | O(1) | O(1) |
+| `F32.copy_sign` | O(1) | O(1) |
+| `F32.ieee_min` | O(1) | O(1) |
+| `F32.ieee_max` | O(1) | O(1) |
+| `F32.clamp` | O(1) | O(1) |
+| `F32.ieee_eq` | O(1) | O(1) |
+| `F32.ieee_ne` | O(1) | O(1) |
+| `F32.ieee_lt` | O(1) | O(1) |
+| `F32.ieee_le` | O(1) | O(1) |
+| `F32.ieee_gt` | O(1) | O(1) |
+| `F32.ieee_ge` | O(1) | O(1) |
+| `F32.is_nan` | O(1) | O(1) |
+| `F32.is_finite` | O(1) | O(1) |
+| `F32.is_infinite` | O(1) | O(1) |
+| `F32.is_sign_negative` | O(1) | O(1) |
+| `F32.is_zero` | O(1) | O(1) |
+| `F32.is_positive_zero` | O(1) | O(1) |
+| `F32.is_negative_zero` | O(1) | O(1) |
+| `F32.to_bits` | O(1) | O(1) |
+| `F32.to_int_exact` | O(1) | O(1), an `Int` of at most 128 bits |
+| `Int.to_f64` | O(d) | O(1) |
+| `F.to_f64` | O(1) | O(1) |
+| `Int.to_f32` | O(d) | O(1) |
+| `F.to_f32` | O(1) | O(1) |
+| `F64.to_f32` | O(1) | O(1) |
+| `F32.to_f64` | O(1) | O(1) |
+
+The methods of `Decimal` and the conversions into it (`spec/29 §16`), with d the limbs of the receiver's coefficient, or of the integer converted, and the methods of `Complex` (`spec/29 §19`).
+
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `Decimal.widen` | O(d), a multiplication by a constant power of ten | O(d) |
+| `Decimal.rescale_exact` | O(d²), one division | O(d) |
+| `Decimal.rescale` | O(d²), one division | O(d) |
+| `Decimal.divide` | O(d²), one division, d the limbs of the larger coefficient | O(d) |
+| `Decimal.remainder` | O(d²), one division, d the limbs of the larger coefficient | O(d) |
+| `Decimal.to_int` | O(d²), one division | O(d) |
+| `Decimal.to_f64` | O(1) when \|c\| < 2^53 and s ≤ 22, c the coefficient and s the scale; O(d²) otherwise | O(1) |
+| `Decimal.abs` | O(d) | O(d) |
+| `Decimal.coefficient` | O(d) | O(d) |
+| `Int.to_decimal` | O(d) | O(d) |
+| `F.to_decimal` | O(1) | O(1) |
+| `F64.to_decimal` | O(1), the coefficient at a scale of at most 38 having at most 347 digits | O(1) |
+| `Complex.conj` | O(1) | O(1) |
+| `Complex.scale` | O(1) | O(1) |
+| `Complex.norm_sqr` | O(1) | O(1) |
+
+The methods and shape fields of the dense values (`spec/29 §17`), with n the elements of the receiver. Every kernel runs in O(1) space beyond its result, or beyond the matrix it factors or the right-hand side it solves, except that an operand that is a view of another layout than row-major is first copied, within the memory budget.
+
+| Operation | Cost | Space |
+| --- | --- | --- |
+| `Array.len` | O(1) | O(1) |
+| `Array.get` | O(1) | O(1) |
+| `Array.set` | O(1) when `a` and its storage are held once; O(n) otherwise | O(1) when `a` and its storage are held once; O(n) otherwise |
+| `Array.at` | O(1) | O(1) |
+| `Array.slice` | O(1), a view | O(1) |
+| `Array.compact` | O(n) | O(n) |
+| `Array.map` | O(n) and n calls of `each` | O(n) |
+| `Array.zip_map` | O(n) and n calls of `each` | O(n) |
+| `Array.update` | O(n) and n calls of `each` | O(1) when `a` and its storage are held once; O(n) otherwise |
+| `Array.fold` | O(n) and n calls of `step` | O(1) beyond the accumulator |
+| `Array.multiply_elements` | O(n) | O(n) |
+| `Array.divide_elements` | O(n) | O(n) |
+| `Array.to_list` | O(n) | O(n) |
+| `Array.to_tensor` | O(1), a view | O(1) |
+| `Array.sum` | O(n) | O(1); O(n) when an operand is a view of another layout than row-major |
+| `Array.dot` | O(n) | O(1); O(n) when an operand is a view of another layout than row-major |
+| `Array.norm2` | O(n) | O(1); O(n) when an operand is a view of another layout than row-major |
+| `Array.all_finite` | O(n) | O(1) |
+| `Array.add_scaled` | O(n) | O(1) when `y` and its storage are held once; O(n) otherwise |
+| `Array.scale` | O(n) | O(1) when `x` and its storage are held once; O(n) otherwise |
+| `Array.sum_exact` | O(n) | O(1) |
+| `Array.dot_exact` | O(n) | O(1) |
+| `Matrix.rows` | O(1) | O(1) |
+| `Matrix.columns` | O(1) | O(1) |
+| `Matrix.get` | O(1) | O(1) |
+| `Matrix.set` | O(1) when `m` and its storage are held once; O(n) otherwise | O(1) when `m` and its storage are held once; O(n) otherwise |
+| `Matrix.at` | O(1) | O(1) |
+| `Matrix.row` | O(1), a view | O(1) |
+| `Matrix.column` | O(1), a view | O(1) |
+| `Matrix.block` | O(1), a view | O(1) |
+| `Matrix.transpose` | O(1), a view | O(1) |
+| `Matrix.compact` | O(n) | O(n) |
+| `Matrix.map` | O(n) and n calls of `each` | O(n) |
+| `Matrix.zip_map` | O(n) and n calls of `each` | O(n) |
+| `Matrix.update` | O(n) and n calls of `each` | O(1) when `m` and its storage are held once; O(n) otherwise |
+| `Matrix.fold` | O(n) and n calls of `step` | O(1) beyond the accumulator |
+| `Matrix.multiply_elements` | O(n) | O(n) |
+| `Matrix.divide_elements` | O(n) | O(n) |
+| `Matrix.to_tensor` | O(1), a view | O(1) |
+| `Matrix.sum` | O(n) | O(1); O(n) when an operand is a view of another layout than row-major |
+| `Matrix.row_sums` | O(n) | O(r), r the rows; O(n) when the receiver is a view of another layout than row-major |
+| `Matrix.column_sums` | O(n) | O(c), c the columns; O(n) when the receiver is a view of another layout than row-major |
+| `Matrix.all_finite` | O(n) | O(1) |
+| `Matrix.multiply` | O(r · c · q), r and c the rows and columns of the receiver and q the columns of `by` | O(r · q); O(n) more when an operand is a view of another layout than row-major |
+| `Matrix.multiply_array` | O(r · c), r and c the rows and columns of the receiver | O(r); O(n) more when the receiver is a view of another layout than row-major |
+| `Matrix.add_product` | O(r · k · q), r and q the rows and columns of the receiver and k the columns of `of` | O(1) when the receiver and its storage are held once; O(r · q) otherwise; O(r · k + k · q) more when an operand is a view of another layout than row-major |
+| `Matrix.scale` | O(n) | O(1) when `x` and its storage are held once; O(n) otherwise |
+| `Matrix.sum_exact` | O(n) | O(1) |
+| `Matrix.lu` | O(r³), r the rows, also when it finds no factorization | O(r²) |
+| `Matrix.cholesky` | O(r³), r the rows, also when it finds no factorization | O(r²) |
+| `Matrix.solve` | O(r³ + r² · q), r the rows and q the columns of `rhs` | O(r² + r · q) |
+| `Matrix.solve_array` | O(r³), r the rows | O(r²) |
+| `Matrix.solve_lower` | O(r² · q), r the rows and q the columns of `rhs` | O(r · q) |
+| `Matrix.solve_upper` | O(r² · q), r the rows and q the columns of `rhs` | O(r · q) |
+| `Tensor.rank` | O(1) | O(1) |
+| `Tensor.dim` | O(1) | O(1) |
+| `Tensor.get` | O(1) | O(1) |
+| `Tensor.set` | O(1) when `t` and its storage are held once; O(n) otherwise | O(1) when `t` and its storage are held once; O(n) otherwise |
+| `Tensor.at` | O(1) | O(1) |
+| `Tensor.permute` | O(rank), a view | O(rank) |
+| `Tensor.reshape` | O(rank) for a contiguous tensor, a view; O(n) otherwise, a compacting copy | O(rank) for a contiguous tensor; O(n) otherwise |
+| `Tensor.to_array` | O(1), a view | O(1) |
+| `Tensor.to_matrix` | O(1), a view | O(1) |
+| `Tensor.compact` | O(n) | O(n) |
+| `Tensor.map` | O(n) and n calls of `each` | O(n) |
+| `Tensor.zip_map` | O(n) and n calls of `each` | O(n) |
+| `Tensor.update` | O(n) and n calls of `each` | O(1) when `t` and its storage are held once; O(n) otherwise |
+| `Tensor.fold` | O(n) and n calls of `step` | O(1) beyond the accumulator |
+| `Tensor.multiply_elements` | O(n) | O(n) |
+| `Tensor.divide_elements` | O(n) | O(n) |
+| `Tensor.sum` | O(n) | O(1) for `t.sum()`; O(n / l) for `t.sum(axis: k)`, l the length along `k`; O(n) more when the receiver is a view of another layout than row-major |
+| `Tensor.all_finite` | O(n) | O(1) |
+| `Tensor.sum_exact` | O(n) | O(1) |
+| `Tensor.contract` | O(p · l · q), l the length of the contracted axis, p the elements of the receiver over l, and q those of `with` over l | O(p · q); O(n) more when an operand is a view of another layout than row-major |
+| `Lu.size` | O(1) | O(1) |
+| `Lu.solve` | O(s² · q), s the `size` and q the columns of `rhs` | O(s · q) |
+| `Lu.factors` | O(1), a view | O(1) |
+| `Lu.pivots` | O(s), s the `size` | O(s) |
+
+The tables of `spec/21 §2`, `spec/22 §2` and `spec/28`, and the cost rules of `spec/23 §6`, `spec/27 §10` and `spec/29`, state the same bounds in their chapters' words. The operators of the numeric types are not operations of these tables: a first cell names a function, a capability's operation or a method, and an operator has no such name. Each costs what its chapter states: every operator of `F64`, `F32` and `Complex` is O(1) (`spec/29 §14`, `§18`, `§19`), those of `Decimal` are as `spec/29 §16` rule 13 says, and the element-wise operators of a dense value are O(n) (`spec/29 §17`).

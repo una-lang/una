@@ -233,6 +233,24 @@ pub(crate) fn importable(edition: Edition) -> &'static [&'static str] {
     }
 }
 
+/// What an import of the standard module `path` reaches in `edition`: the names it exports,
+/// none when `path` is not a standard module that a package of `edition` can import (`spec/10
+/// §11` rule 10). The one table the resolver reads an import of a standard module with.
+pub(crate) fn exports(path: &str, edition: Edition) -> &'static [&'static str] {
+    if !importable(edition).contains(&path) {
+        return &[];
+    }
+    match path {
+        STD_TESTING => std_testing_names(edition),
+        STD_HOST => std_host_names(edition),
+        STD_TIME => &STD_TIME_NAMES,
+        STD_DRIVE => &STD_DRIVE_NAMES,
+        STD_COLLECTIONS => &STD_COLLECTIONS_NAMES,
+        STD_LIMIT => &STD_LIMIT_NAMES,
+        _ => &[],
+    }
+}
+
 /// The path of the standard module of the collections, edition 0.5 (ADR 0119 rule 0, ADR 0139
 /// rule 6).
 pub(crate) const STD_COLLECTIONS: &str = una_core::COLLECTIONS_MODULE;

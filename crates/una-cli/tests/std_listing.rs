@@ -17,7 +17,9 @@
 //!   gives the operation, and is the narrowest grant spec that does.
 //! - every operation of the standard library (#1352, ADR 0132 rules 23 and 24), as the standard
 //!   modules and the checker's built-in methods give them, has exactly one row in the cost table
-//!   of `spec/14 §5`, in its fixed form, and every row names one.
+//!   of `spec/14 §5`, in its fixed form, and every row names one. The operations include those
+//!   that an import of `std.limit` or `std.collections` reaches and the methods of the numeric
+//!   types of `spec/29` (#2538, ADR 0132 rule 13), which the listings do not hold.
 
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(
@@ -3735,23 +3737,10 @@ fn every_std_operation_has_exactly_one_stated_cost() {
         !rows.is_empty(),
         "spec/14 §5 has no table headed `| Operation | Cost | Space |`"
     );
-    let operations = std_operations();
-    let mut stated = std::collections::BTreeSet::new();
-    for (name, _, _) in &rows {
-        if !stated.insert(name.clone()) {
-            problems.push(format!("`{name}`: more than one row"));
-        }
-        if !operations.contains(name) {
-            problems.push(format!(
-                "`{name}`: a row of spec/14 §5 for an operation the standard library does not have"
-            ));
-        }
-    }
-    for name in operations.difference(&stated) {
-        problems.push(format!(
-            "`{name}`: an operation of the standard library with no row in spec/14 §5"
-        ));
-    }
+    let mut operations = std_operations();
+    operations.extend(module_operations());
+    operations.extend(numeric_operations());
+    problems.extend(completeness(&rows, &operations));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -3808,4 +3797,194 @@ fn the_cost_table_is_read_in_its_fixed_form_and_refuses_each_case() {
     ]) {
         assert!(problem.contains(wanted), "{problem} does not say {wanted}");
     }
+}
+
+/// The problems of the cost table's `rows` against the `operations` of the standard library: an
+/// operation with more than one row, a row for an operation that does not exist, and an
+/// operation with no row (ADR 0132 rule 24).
+fn completeness(
+    rows: &[(String, String, String)],
+    operations: &std::collections::BTreeSet<String>,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut stated = std::collections::BTreeSet::new();
+    for (name, _, _) in rows {
+        if !stated.insert(name.clone()) {
+            problems.push(format!("`{name}`: more than one row"));
+        }
+        if !operations.contains(name) {
+            problems.push(format!(
+                "`{name}`: a row of spec/14 §5 for an operation the standard library does not have"
+            ));
+        }
+    }
+    for name in operations.difference(&stated) {
+        problems.push(format!(
+            "`{name}`: an operation of the standard library with no row in spec/14 §5"
+        ));
+    }
+    problems
+}
+
+/// The operations of the standard modules that a package imports beside `std.host` and
+/// `std.testing` (#2538, ADR 0132 rule 13), from the sources the checker loads for an import of
+/// each: every public function, predicate and handler that an import of its module reaches, as
+/// `module.name`, and every operation of a capability it exports, as `Capability.op`. `std.time`
+/// and `std.drive` declare measures, kinds and constants only, which are values; the `update` of
+/// `std.collections` is reached only by method syntax on a hash map, as `HashMap.update`, never
+/// by an import.
+fn module_operations() -> std::collections::BTreeSet<String> {
+    use una_syntax::ast::{DeclKind, File};
+    let mut found = std::collections::BTreeSet::new();
+    for (path, text) in una_check::importable_sources() {
+        let exported = una_check::std_module_names(path, Edition::V0_5);
+        assert!(
+            !exported.is_empty(),
+            "`{path}` is not a standard module that a package of edition 0.5 imports"
+        );
+        let mut sources = una_syntax::SourceDb::new();
+        let mut interner = una_syntax::Interner::new();
+        let id = sources.add(path, text.as_bytes());
+        let lexed = una_syntax::lex_in(
+            sources.file(id),
+            id,
+            &mut interner,
+            una_syntax::KeywordSet::V0_5,
+        );
+        let tree: File = una_syntax::parse(&lexed, id, &interner).file;
+        let reached = |symbol| {
+            let name = interner.resolve(symbol);
+            exported.contains(&name)
+        };
+        for decl in &tree.decls {
+            match &decl.kind {
+                DeclKind::Function(function) if function.public && reached(function.name.name) => {
+                    found.insert(format!("{path}.{}", interner.resolve(function.name.name)));
+                }
+                DeclKind::Predicate(predicate)
+                    if predicate.public && reached(predicate.name.name) =>
+                {
+                    found.insert(format!("{path}.{}", interner.resolve(predicate.name.name)));
+                }
+                DeclKind::Handler(handler) if handler.public && reached(handler.name.name) => {
+                    found.insert(format!("{path}.{}", interner.resolve(handler.name.name)));
+                }
+                DeclKind::Capability(capability)
+                    if capability.public && reached(capability.name.name) =>
+                {
+                    let capability_name = interner.resolve(capability.name.name);
+                    for op in &capability.ops {
+                        found.insert(format!(
+                            "{capability_name}.{}",
+                            interner.resolve(op.name.name)
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+/// The methods, conversions and shape fields of the numeric types of `spec/29` (#2538, ADR 0132
+/// rule 13), as `Receiver.name`, from the tables the checker resolves them with
+/// (`una_check::numeric_methods`). Their operators are not operations of the cost table.
+fn numeric_operations() -> std::collections::BTreeSet<String> {
+    una_check::numeric_methods()
+        .into_iter()
+        .map(|(receiver, name)| format!("{receiver}.{name}"))
+        .collect()
+}
+
+/// The operations of `std.limit` and `std.collections` are exactly those an import reaches, read
+/// from their sources: no value of `std.time` or `std.drive`, and not the `update` that only a
+/// hash map's method syntax reaches. The numeric types give their methods, conversions and shape
+/// fields on each receiver, and neither an operator nor a constructor of the prelude (#2538).
+#[test]
+fn the_operations_of_the_importable_modules_and_the_numeric_types_come_from_the_checker() {
+    let modules = module_operations();
+    let wanted: std::collections::BTreeSet<String> = [
+        "Limit.acquire",
+        "std.limit.limiter",
+        "std.collections.empty_stack",
+        "std.collections.empty_queue",
+        "std.collections.empty_set",
+        "std.collections.empty_hash_map",
+        "std.collections.empty_hash_set",
+        "std.collections.lowest_first",
+        "std.collections.highest_first",
+        "std.collections.empty_bit_set",
+        "std.collections.to_stack",
+        "std.collections.to_queue",
+        "std.collections.to_set",
+        "std.collections.to_hash_set",
+        "std.collections.to_hash_map",
+    ]
+    .map(String::from)
+    .into();
+    assert_eq!(modules, wanted);
+    let numeric = numeric_operations();
+    for name in [
+        "F64.sqrt",
+        "F32.to_int_exact",
+        "Int.to_f64",
+        "F.to_f32",
+        "F64.to_f32",
+        "F32.to_f64",
+        "Decimal.rescale_exact",
+        "Decimal.coefficient",
+        "F64.to_decimal",
+        "Complex.norm_sqr",
+        "Array.len",
+        "Matrix.solve_lower",
+        "Tensor.permute",
+        "Tensor.reshape",
+        "Lu.size",
+    ] {
+        assert!(numeric.contains(name), "{name} is not among {numeric:?}");
+    }
+    for name in [
+        "F64.add",
+        "F64.to_f64",
+        "Tensor.tensor",
+        "Tensor.tensor_filled",
+        "Tensor.count",
+    ] {
+        assert!(!numeric.contains(name), "{name} is among {numeric:?}");
+    }
+}
+
+/// The completeness check refuses an operation of an importable module or of a numeric type
+/// with two rows or with none, and a row for a method that does not exist; with one row each,
+/// the same operations pass (#2538).
+#[test]
+fn completeness_refuses_a_doubled_a_missing_and_an_unknown_row() {
+    let operations: std::collections::BTreeSet<String> = [
+        "Limit.acquire",
+        "std.collections.to_set",
+        "Decimal.rescale_exact",
+        "Tensor.permute",
+    ]
+    .map(String::from)
+    .into();
+    let row = |name: &str| (name.to_owned(), "O(1)".to_owned(), "O(1)".to_owned());
+    let each: Vec<(String, String, String)> =
+        operations.iter().map(|name| row(name.as_str())).collect();
+    assert!(completeness(&each, &operations).is_empty());
+    let rows = [
+        row("Limit.acquire"),
+        row("Limit.acquire"),
+        row("std.collections.to_set"),
+        row("Decimal.rescale_exact"),
+        row("F64.cube"),
+    ];
+    assert_eq!(
+        completeness(&rows, &operations),
+        [
+            "`Limit.acquire`: more than one row",
+            "`F64.cube`: a row of spec/14 §5 for an operation the standard library does not have",
+            "`Tensor.permute`: an operation of the standard library with no row in spec/14 §5",
+        ]
+    );
 }
