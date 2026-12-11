@@ -34,10 +34,12 @@ const NOT_TEXT: &str = "`concat` of a value that is not a `Text`";
 /// The bytes of `parts` together: `None` when one is not a text, `Some(None)` when the sum
 /// overflows, which the caller reports as over the budget.
 fn added_bytes(parts: &[Value<'_>]) -> Option<Option<usize>> {
-    parts.iter().try_fold(Some(0usize), |size, part| match part {
-        Value::Text(part) => Some(size.and_then(|size| size.checked_add(part.len()))),
-        _ => None,
-    })
+    parts
+        .iter()
+        .try_fold(Some(0usize), |size, part| match part {
+            Value::Text(part) => Some(size.and_then(|size| size.checked_add(part.len()))),
+            _ => None,
+        })
 }
 
 impl<'p> Machine<'p, '_> {
@@ -49,7 +51,8 @@ impl<'p> Machine<'p, '_> {
         });
         self.reserve_with(count, ELEMENT + TEXT_BLOCK, bytes, span)?;
         let mut out = Vec::new();
-        out.try_reserve_exact(count).map_err(|_| self.over_budget(span))?;
+        out.try_reserve_exact(count)
+            .map_err(|_| self.over_budget(span))?;
         out.extend(t.split(on).map(Value::text));
         Ok(Value::List(Rc::new(out)))
     }
@@ -60,7 +63,8 @@ impl<'p> Machine<'p, '_> {
         let count = t.scalars();
         self.reserve_with(count, ELEMENT + TEXT_BLOCK, t.len(), span)?;
         let mut out = Vec::new();
-        out.try_reserve_exact(count).map_err(|_| self.over_budget(span))?;
+        out.try_reserve_exact(count)
+            .map_err(|_| self.over_budget(span))?;
         out.extend(t.chars().map(|c| Value::text(c.encode_utf8(&mut buffer))));
         Ok(Value::List(Rc::new(out)))
     }
@@ -69,7 +73,8 @@ impl<'p> Machine<'p, '_> {
     pub(super) fn bytes(&self, t: &str, span: Span) -> Flow<'p> {
         self.reserve(t.len(), ELEMENT, span)?;
         let mut out = Vec::new();
-        out.try_reserve_exact(t.len()).map_err(|_| self.over_budget(span))?;
+        out.try_reserve_exact(t.len())
+            .map_err(|_| self.over_budget(span))?;
         out.extend(t.bytes().map(|b| Value::int(i64::from(b))));
         Ok(Value::List(Rc::new(out)))
     }
@@ -112,7 +117,9 @@ impl<'p> Machine<'p, '_> {
             .checked_mul(pattern.len())
             .and_then(|removed| t.len().checked_sub(removed));
         let added = found.checked_mul(by.len());
-        let size = kept.zip(added).and_then(|(kept, added)| kept.checked_add(added));
+        let size = kept
+            .zip(added)
+            .and_then(|(kept, added)| kept.checked_add(added));
         self.text_within(size, span, |out| {
             let mut last = 0;
             for (at, matched) in t.match_indices(pattern) {
@@ -220,7 +227,8 @@ impl<'p> Machine<'p, '_> {
         let size = size.ok_or_else(|| self.over_budget(span))?;
         self.reserve_with(1, TEXT_BLOCK, size, span)?;
         let mut out = String::new();
-        out.try_reserve_exact(size).map_err(|_| self.over_budget(span))?;
+        out.try_reserve_exact(size)
+            .map_err(|_| self.over_budget(span))?;
         write(&mut out);
         Ok(Value::Text(Rc::new(Text::new(out))))
     }

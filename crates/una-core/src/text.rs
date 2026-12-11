@@ -49,9 +49,9 @@ impl Text {
     /// The bytes that a copy of the index of positions allocates, 0 until a positional
     /// operation builds it: what a copy of the text allocates besides its buffer (#3025).
     pub fn index_bytes(&self) -> usize {
-        self.index
-            .get()
-            .map_or(0, |index| index.len().saturating_mul(std::mem::size_of::<usize>()))
+        self.index.get().map_or(0, |index| {
+            index.len().saturating_mul(std::mem::size_of::<usize>())
+        })
     }
 
     /// Makes room for `additional` more bytes in one growth, as `String::reserve` does: to the
