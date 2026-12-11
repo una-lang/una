@@ -3,7 +3,7 @@
 -- expect: error U3013 at src/hoist.una:28:11
 -- expect: error U3013 at src/hoist.una:35:26
 -- expect: error U3013 at src/hoist.una:36:15
--- expect: error U3013 at src/hoist.una:36:27
+-- expect: error U3013 at src/hoist.una:36:26
 -- expect: error U3013 at src/hoist.una:38:24
 -- expect: error U3013 at src/hoist.una:39:16
 -- expect: error U3013 at src/hoist.una:40:29
@@ -14,27 +14,27 @@ pub kind Point
   y: Int
 
 --- Prints `value` and gives it back: a call with an effect that cannot fail.
-traced(value: Int) -> Int
+noted(value: Int) -> Int
   uses @console: Console[print]
 =
-  @console.print("traced {value}")
+  @console.print("noted {value}")
   value
 
---- Prints `value`, then gives it with the traced 1 added, on the block's final line.
+--- Prints `value`, then gives it with the noted 1 added, on the block's final line.
 at_least(value: Int) -> Int
   uses @console: Console[print]
 =
   @console.print("at_least {value}")
-  value + traced(1)
+  value + noted(1)
 
 pub main() -> Unit
   uses @console: Console[print]
 =
-  const traced2 = 5
-  const origin = Point(x: 1, y: traced2)
-  const sum = origin.x + traced(2)
-  var count = traced(3) * traced(4)
+  const noted2 = 5
+  const origin = Point(x: 1, y: noted2)
+  const sum = origin.x + noted(2)
+  var count = noted(3) * noted(4)
   count = count + sum
-  @console.print("big {traced(5) > 4} sum {sum} count {count}")
-  const flag = traced(6) == 6 and sum > 2
+  @console.print("big {noted(5) > 4} sum {sum} count {count}")
+  const flag = noted(6) == 6 and sum > 2
   @console.print("at least {at_least(7)} flag {flag}")

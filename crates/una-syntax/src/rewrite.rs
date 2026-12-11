@@ -1183,14 +1183,18 @@ const LOCAL_PRELUDES: [&str; 6] = [
 
 /// The words of `text` that name something a local could hide, added to `words`: every word
 /// but one right after a `.`, a field, method or operation name or the last segment of a
-/// qualified name, and one right after the word `op`, an operation's declaration. Neither is a
-/// name in scope (`spec/10 §11`).
+/// qualified name; one right after the word `op`, an operation's declaration; and a lowercase
+/// one in brackets right after a capitalized word, as `now` of `Clock[now]`, an operation of a
+/// capability's restriction (a type argument there is capitalized). None is a name in scope
+/// (`spec/10 §11`). Brackets do not nest in that test: a word after an inner `]` is kept, which
+/// only takes a name more.
 fn scope_words(text: &str, words: &mut BTreeSet<String>) {
     let mut start: Option<usize> = None;
     let mut previous = ' ';
     let mut before_word = ' ';
     let mut last_word = "";
     let mut word_before = "";
+    let mut in_restriction = false;
     for (i, c) in text
         .char_indices()
         .chain(std::iter::once((text.len(), ' ')))
@@ -1201,13 +1205,24 @@ fn scope_words(text: &str, words: &mut BTreeSet<String>) {
                 before_word = previous;
                 word_before = last_word;
             }
-        } else if let Some(from) = start.take()
+            previous = c;
+            continue;
+        }
+        if let Some(from) = start.take()
             && let Some(word) = text.get(from..i)
         {
-            if before_word != '.' && word_before != "op" {
+            let restricted_op =
+                in_restriction && word.starts_with(|w: char| w.is_ascii_lowercase());
+            if before_word != '.' && word_before != "op" && !restricted_op {
                 words.insert(word.to_owned());
             }
             last_word = word;
+        }
+        if c == '[' {
+            in_restriction = previous.is_ascii_alphanumeric()
+                && last_word.starts_with(|w: char| w.is_ascii_uppercase());
+        } else if c == ']' {
+            in_restriction = false;
         }
         previous = c;
     }
@@ -1523,20 +1538,38 @@ mod tests {
     #[test]
     fn a_new_local_avoids_every_name_the_file_binds_but_not_a_name_after_a_dot() {
         // #2644, ADR 0096 rule 3a: `now` is only an operation, written after a dot, so it is
-        // free; `traced` is a function and `traced2` a local, so the next is `traced3`.
+        // free; `noted` is a function and `noted2` a local, so the next is `noted3`.
         let taken = local_words(
-            "capability Clock\n  op now() -> Int\n\ntraced(value: Int) -> Int = value\nf() -> Int\n=\n  const traced2 = @clock.now()\n  traced2\n",
+            "capability Clock\n  op now() -> Int\n\nnoted(value: Int) -> Int = value\nf() -> Int\n=\n  const noted2 = @clock.now()\n  noted2\n",
         );
         let none = BTreeSet::new();
         assert_eq!(fresh_local(&taken, &none, "now"), Some("now".to_owned()));
-        assert_eq!(
-            fresh_local(&taken, &none, "traced"),
-            Some("traced3".to_owned())
+        // An operation of a capability's restriction is no name in scope either, but a
+        // lowercase word in brackets after a lowercase word, as an index, is one.
+        let restricted = local_words(
+            "f(xs: List[Int], i: Int) -> Int\n  uses @clock: Clock[now, tick]\n=\n  xs[i] + @clock.now()\n",
         );
-        let also: BTreeSet<String> = ["traced3".to_owned()].into_iter().collect();
         assert_eq!(
-            fresh_local(&taken, &also, "traced"),
-            Some("traced4".to_owned())
+            fresh_local(&restricted, &none, "now"),
+            Some("now".to_owned())
+        );
+        assert_eq!(
+            fresh_local(&restricted, &none, "tick"),
+            Some("tick".to_owned())
+        );
+        assert_eq!(
+            fresh_local(&restricted, &none, "xs"),
+            Some("xs2".to_owned())
+        );
+        assert_eq!(fresh_local(&restricted, &none, "i"), Some("i2".to_owned()));
+        assert_eq!(
+            fresh_local(&taken, &none, "noted"),
+            Some("noted3".to_owned())
+        );
+        let also: BTreeSet<String> = ["noted3".to_owned()].into_iter().collect();
+        assert_eq!(
+            fresh_local(&taken, &also, "noted"),
+            Some("noted4".to_owned())
         );
         // A function the prelude declares and a keyword are never taken. `print` is only an
         // operation of the prelude's `Console`, declared after `op` on an indented line, which
