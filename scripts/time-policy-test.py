@@ -3,7 +3,10 @@
 and on outputs that libtest printed: the audit fails closed on an unclassified time-based check;
 the noisy runner's downgrade applies only on a GitHub-hosted runner, only to tests classed
 timing-channel, only when each failure is an oracle's verdict, and only when each such test
-passes both of its runs again alone (2 of 3); the quiet Mac's log confirms,
+passes both of its runs again alone (2 of 3); otherwise, from Owner decision 92, a test of the
+allowlist scripts/time-channel-record.tsv whose every failure is its verdict alone is recorded and
+the run passes, and anything else (a functional failure, a signal, an `error` line, a test off the
+allowlist, a run off a hosted runner) still fails; the quiet Mac's log confirms,
 clears or misses a warned test, scoped to its own test binary; and the phase follows the workspace
 version. Prints `time-policy-test: PASS`.
 
@@ -84,9 +87,11 @@ mod tests {
 TABLE = ("timing-channel\tcrates/a/tests/oracles.rs\t*\toracles\n"
          + "hard-timeout\tcrates/a/tests/oracles.rs\tguarded_oracle\ta guard\n"
          + "performance\tcrates/a/tests/scaling.rs\t*\tscaling\n")
+# The allowlist of Owner decision 92 of the fixture: secret_oracle, not printing_oracle.
+RECORD = "crates/a/tests/oracles.rs\tsecret_oracle\tthe fixture's oracle\n"
 
 
-def fixture(tmp, table=TABLE, files=None, version="0.5.5"):
+def fixture(tmp, table=TABLE, files=None, version="0.5.5", record=RECORD):
     root = os.path.join(tmp, "repo")
     os.makedirs(os.path.join(root, "scripts"))
     for directory in ("crates/a/tests", "crates/a/src"):
@@ -103,6 +108,9 @@ def fixture(tmp, table=TABLE, files=None, version="0.5.5"):
             f.write(text)
     with open(os.path.join(root, "scripts/time-checks.tsv"), "w", encoding="utf-8") as f:
         f.write("# a comment\n" + table)
+    if record is not None:
+        with open(os.path.join(root, "scripts/time-channel-record.tsv"), "w", encoding="utf-8") as f:
+            f.write("# a comment\n" + record)
     with open(os.path.join(root, "Cargo.toml"), "w", encoding="utf-8") as f:
         f.write(f'[workspace]\nmembers = []\n\n[workspace.package]\nversion = "{version}"\nedition = "2024"\n')
     for args in (["init", "-q"], ["add", "-A"]):
@@ -117,16 +125,21 @@ def fake(tmp, output, status, reruns=None):
     """A stand-in cargo that prints `output` and exits with `status`; a run with `--exact NAME`
     (a test run again alone) prints, in turn, the real output of NAME alone passing or failing as
     `reruns[NAME]` lists (`pass` or `fail`, or another test's `printing-pass`; every run passing
-    when NAME is not there)."""
+    when NAME is not there; or a pair (output, status) of its own)."""
     path = os.path.join(tmp, "fake-cargo.sh")
     with open(os.path.join(tmp, "out.txt"), "w", encoding="utf-8") as f:
         f.write(output)
     for name, short in RERUN_FIXTURES.items():
         for n, outcome in enumerate((reruns or {}).get(name, ["pass", "pass"]), 1):
+            if isinstance(outcome, tuple):
+                text, code = outcome
+            else:
+                text = fixture_text(f"rerun-{outcome if '-' in outcome else short + '-' + outcome}.log")
+                code = 0 if outcome.endswith("pass") else 101
             with open(os.path.join(tmp, f"rerun.{name}.{n}"), "w", encoding="utf-8") as f:
-                f.write(fixture_text(f"rerun-{outcome if '-' in outcome else short + '-' + outcome}.log"))
+                f.write(text)
             with open(os.path.join(tmp, f"rerun.{name}.{n}.status"), "w", encoding="utf-8") as f:
-                f.write("0" if outcome.endswith("pass") else "101")
+                f.write(str(code))
     with open(path, "w", encoding="utf-8") as f:
         f.write(f"""#!/bin/sh
 for a; do last=$a; done
@@ -145,12 +158,15 @@ exit {status}
 
 
 def noisy_case(name, output, warned, path=ORACLES, env=HOSTED, noisy=True, status=101, reruns=None,
-               runs=None, arguments=("test", "--", "--ignored")):
+               runs=None, arguments=("test", "--", "--ignored"), recorded=None, record=RECORD):
     """Runs noisy-run over `output`, the tests that failed run again as `reruns` says; `warned`
     is the tests it must warn of, or None when the failure must stay one; `runs` the `RUNS`
-    lines' outcomes it must print, by test."""
+    lines' outcomes it must print, by test; `recorded` the tests it must record (Owner decision
+    92), by test, with their outcomes, which also makes it pass."""
+    if recorded and warned is None:
+        warned = []
     with tempfile.TemporaryDirectory() as tmp:
-        root = fixture(tmp)
+        root = fixture(tmp, record=record)
         command = fake(tmp, output, status, reruns)
         out = run(root, ["noisy-run", "--file", path, "--", command, *arguments], env=env, noisy=noisy)
         check(name, output in out.stdout, "the command's output is not passed through")
@@ -158,6 +174,10 @@ def noisy_case(name, output, warned, path=ORACLES, env=HOSTED, noisy=True, statu
         want_runs = [f"time-policy: RUNS timing-channel {path}::{test}={outcomes} (#2827)"
                      for test, outcomes in (runs or {}).items()]
         check(name, got == want_runs, f"{got} != {want_runs}")
+        records = [line for line in out.stdout.splitlines() if line.startswith("time-policy: RECORD")]
+        want_records = [f"time-policy: RECORD timing-channel {path}::{test}={outcomes} (hosted runner: the quiet Mac "
+                        "decides, Owner decision 92)" for test, outcomes in (recorded or {}).items()]
+        check(name, records == want_records, f"{records} != {want_records}")
         if warned is not None:
             check(name, out.returncode == 0, f"exit {out.returncode}: {out.stdout[-600:]}{out.stderr}")
             lines = [line for line in out.stdout.splitlines() if line.startswith("time-policy: WARN")]
@@ -213,6 +233,19 @@ def audit_cases():
         ("malformed row", {}, TABLE + "hard-timeout\tcrates/a/tests/scaling.rs\n", "not class<TAB>path"),
         ("no clock", {}, TABLE + "hard-timeout\tcrates/a/tests/plain.rs\t*\tx\n", "reads no clock"),
     ]
+    # The allowlist of Owner decision 92: each row a timing-channel test of a test file, by name.
+    for name, record, words in [
+        ("record of a missing test", RECORD + f"{ORACLES}\tno_such\tx\n", "defines no function no_such"),
+        ("record of a hard-timeout test", RECORD + f"{ORACLES}\tguarded_oracle\tx\n",
+         "guarded_oracle is not classed timing-channel"),
+        ("record of an unclassed file", RECORD + f"{OTHER}\tsecret_oracle\tx\n", "is not classed timing-channel"),
+        ("record pattern", RECORD + f"{ORACLES}\t*\tx\n", "not path<TAB>test<TAB>note"),
+        ("record of a file outside tests", RECORD + "crates/a/src/lib.rs\tuntimed\tx\n", "not path<TAB>test<TAB>note"),
+        ("no record table", None, "cannot read scripts/time-channel-record.tsv"),
+    ]:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run(fixture(tmp, record=record), ["audit"])
+            check(name, out.returncode == 1 and words in out.stdout, out.stdout + out.stderr)
     for name, files, table, words in cases:
         with tempfile.TemporaryDirectory() as tmp:
             out = run(fixture(tmp, table=table, files=files), ["audit"])
@@ -255,12 +288,83 @@ def noisy_cases():
                ["printing_oracle", "secret_oracle"], runs={"printing_oracle": two, "secret_oracle": two})
     noisy_case("a captured verdict warns", fixture_text("hosted-captured.log"), ["secret_oracle"],
                runs={"secret_oracle": two})
-    # A verdict that fails again in either run alone: 1 of 3 at best, it stays a failure, and the
-    # three outcomes are still printed.
-    noisy_case("a second failure alone blocks", verdict, None, reruns={"secret_oracle": ["fail", "pass"]},
-               runs={"secret_oracle": "failed,failed,passed"})
-    noisy_case("a third failure alone blocks", verdict, None, reruns={"secret_oracle": ["pass", "fail"]},
-               runs={"secret_oracle": "failed,passed,failed"})
+    # A verdict that fails again in either run alone: 1 of 3 at best, no warning, and the three
+    # outcomes are still printed. Off the allowlist of Owner decision 92 it stays a failure.
+    noisy_case("a second failure alone off the allowlist blocks", verdict, None,
+               reruns={"secret_oracle": ["fail", "pass"]}, runs={"secret_oracle": "failed,failed,passed"}, record="")
+    noisy_case("a third failure alone off the allowlist blocks", verdict, None,
+               reruns={"secret_oracle": ["pass", "fail"]}, runs={"secret_oracle": "failed,passed,failed"}, record="")
+    noisy_case("no allowlist blocks", verdict, None,
+               reruns={"secret_oracle": ["fail", "fail"]}, runs={"secret_oracle": "failed,failed,failed"}, record=None)
+    noisy_case("a malformed allowlist blocks", verdict, None,
+               reruns={"secret_oracle": ["fail", "fail"]}, runs={"secret_oracle": "failed,failed,failed"},
+               record=RECORD + "crates/a/tests/oracles.rs\tsecret_*\ta pattern\n")
+    # Owner decision 92: on the allowlist, every failure its verdict alone: recorded, and it passes.
+    three = "failed,failed,failed"
+    out = noisy_case("a verdict failing 3 of 3 is recorded", verdict, None,
+                     reruns={"secret_oracle": ["fail", "fail"]}, runs={"secret_oracle": three},
+                     recorded={"secret_oracle": three})
+    check("the record keeps the verdict lines", "timing-channel verdict: key 0 and key 1 differ" in out.stdout,
+          out.stdout[-600:])
+    noisy_case("a second failure alone is recorded", verdict, None, reruns={"secret_oracle": ["fail", "pass"]},
+               runs={"secret_oracle": "failed,failed,passed"}, recorded={"secret_oracle": "failed,failed,passed"})
+    noisy_case("a third failure alone is recorded", verdict, None, reruns={"secret_oracle": ["pass", "fail"]},
+               runs={"secret_oracle": "failed,passed,failed"}, recorded={"secret_oracle": "failed,passed,failed"})
+    noisy_case("a captured verdict failing 3 of 3 is recorded", fixture_text("hosted-captured.log"), None,
+               reruns={"secret_oracle": ["fail", "fail"]}, runs={"secret_oracle": three},
+               recorded={"secret_oracle": three})
+    # Two tests: the one that passed 2 of 3 warns, the one that did not is recorded.
+    noisy_case("a warning beside a record", fixture_text("hosted-two-verdicts.log"), ["printing_oracle"],
+               reruns={"secret_oracle": ["fail", "fail"]},
+               runs={"printing_oracle": two, "secret_oracle": three}, recorded={"secret_oracle": three})
+    # An oracle that is not on the allowlist, beside one that is: a failure.
+    out = noisy_case("an oracle off the allowlist blocks", fixture_text("hosted-two-verdicts.log"), None,
+                     reruns={"printing_oracle": ["fail", "fail"], "secret_oracle": ["fail", "fail"]},
+                     runs={"printing_oracle": three, "secret_oracle": three})
+    check("the refusal is named", f"not recorded: {ORACLES}::printing_oracle is not a row of "
+          "scripts/time-channel-record.tsv" in out.stdout, out.stdout[-600:])
+    # The same verdict with a functional failure beside it: a failure, whatever the allowlist.
+    noisy_case("a verdict with a functional failure is not recorded",
+               fixture_text("hosted-verdict-and-functional.log"), None,
+               reruns={"secret_oracle": ["fail", "fail"]},
+               record=RECORD + "crates/a/tests/oracles.rs\tfunctional_oracle\tlisted, still functional\n")
+    # A crash (a signal) of the binary, in the first run or in a run alone: a failure.
+    noisy_case("a SIGSEGV is not recorded", verdict + "error: test failed, process didn't exit successfully: `x` "
+               "(signal: 11, SIGSEGV: invalid memory reference)\n", None, reruns={"secret_oracle": ["fail", "fail"]})
+    rerun_fail = fixture_text("rerun-secret-fail.log")
+    crash = rerun_fail.replace("error: test failed, to rerun pass `--test oracles`",
+                               "error: test failed, to rerun pass `--test oracles`\n\nCaused by:\n  process didn't exit "
+                               "successfully: `x --exact secret_oracle` (signal: 11, SIGSEGV: invalid memory reference)")
+    noisy_case("a SIGSEGV of a run alone is not recorded", verdict, None,
+               reruns={"secret_oracle": ["fail", (crash, 101)]}, runs={"secret_oracle": three})
+    # A run alone that fails on something else than its verdict, or prints `error`: a failure.
+    functional = rerun_fail.replace("timing-channel verdict: key 0", "assertion failed: the server answered key 0")
+    noisy_case("a run alone failing functionally is not recorded", verdict, None,
+               reruns={"secret_oracle": [(functional, 101), "fail"]}, runs={"secret_oracle": three})
+    erring = rerun_fail.replace("probe 0ns\n", "probe 0ns\nerror: the server closed the connection\n")
+    noisy_case("a run alone printing an error is not recorded", verdict, None,
+               reruns={"secret_oracle": ["fail", (erring, 101)]}, runs={"secret_oracle": three})
+    noisy_case("a first run printing an error is not recorded",
+               verdict.replace("probe 0ns\n", "probe 0ns\nError: the server closed the connection\n"), None,
+               reruns={"secret_oracle": ["fail", "fail"]}, runs={"secret_oracle": three})
+    # A run alone that exits non-zero with no failure in its output: a failure.
+    noisy_case("a run alone that exits 1 and passed is not recorded", verdict, None,
+               reruns={"secret_oracle": ["fail", (fixture_text("rerun-secret-pass.log"), 1)]},
+               runs={"secret_oracle": three})
+    # Off a hosted runner, or not marked: the command exactly, its output alone, and its status.
+    for label, env, noisy in [("off a hosted runner", {}, True), ("a self-hosted runner",
+                              {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"}, True),
+                              ("not marked", HOSTED, False)]:
+        out = noisy_case(f"{label}: no record", verdict, None, env=env, noisy=noisy,
+                         reruns={"secret_oracle": ["fail", "fail"]})
+        ignored = [line for line in out.stdout.splitlines() if line.startswith("time-policy:")]
+        # Exactly the command's output, after the one line that says the mark is ignored, if marked.
+        mark = ignored[0] + "\n" if noisy and ignored else ""
+        check(f"{label}: nothing of the policy but the ignored mark",
+              len(ignored) == (1 if noisy else 0)
+              and (not noisy or "UNA_TIME_CHANNEL_NOISY=1 ignored: not a GitHub-hosted runner" in ignored[0]),
+              f"{ignored}")
+        check(f"{label}: the output is the command's", out.stdout == mark + verdict, out.stdout[-300:])
     noisy_case("one of two tests failing again blocks", fixture_text("hosted-two-verdicts.log"), None,
                reruns={"printing_oracle": ["pass", "fail"]},
                runs={"printing_oracle": "failed,passed,failed", "secret_oracle": two})

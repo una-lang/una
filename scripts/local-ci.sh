@@ -414,6 +414,9 @@ else
     # alone, and is a warning only when each passes both, 2 of 3 on x86-64 (Owner decisions 61
     # and 67, #2827; scripts/time-policy.py noisy-run): the step passes, and its log names each
     # test on a `time-policy: WARN` line and its three outcomes on a `time-policy: RUNS` line.
+    # From Owner decision 92 (2026-12-12) a test of scripts/time-channel-record.tsv that failed
+    # on its verdict alone and did not pass 2 of 3 is recorded on a `time-policy: RECORD` line
+    # instead, and the step passes: the quiet Mac decides.
     # Anywhere else the command runs as is. The tests themselves, and what they prove, do not
     # change.
     step timing-oracles "Timing channels (security oracles)" \

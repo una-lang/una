@@ -17,6 +17,9 @@ Every check whose verdict reads a clock has one class in scripts/time-checks.tsv
                   warning only when the `timing-channels` gate of the same run passed that test,
                   fails when it failed it (confirmed, red, a security card), and could not run
                   otherwise. Neither confirmation alone is a PASS.
+                  From 2026-12-12 (Owner decision 92) a test of scripts/time-channel-record.tsv
+                  that fails on its verdict alone on a hosted runner and does not pass 2 of 3 is
+                  recorded (RECORD), not failed: the quiet Mac's timing-channels gate decides.
   hard-timeout    a guard against a hang or a runaway (a watchdog, a deadline that only a hang
                   reaches, a job's time limit): it always fails.
 
@@ -58,8 +61,19 @@ product code with unit tests in it: its rows name a test, never `*`.
                        that test alone, finished whole and failed nothing). When every one is
                        `failed,passed,passed` it prints one line `time-policy: WARN timing-channel
                        PATH::NAME (noisy runner: failed, then passed 2 runs alone, 2 of 3 on
-                       x86-64, #2827)` a test and exits 0; otherwise it exits with COMMAND's first
-                       status (at least 1). Without the mark it is COMMAND, exactly.
+                       x86-64, #2827)` a test and exits 0. Otherwise (Owner decision 92, 2026-12-12:
+                       on a hosted runner the quiet Mac's verdict decides) each failing test that
+                       did not pass both runs alone is recorded, not failed, when it is a row of
+                       scripts/time-channel-record.tsv (an explicit allowlist, `path<TAB>test<TAB>
+                       note`, never a pattern), and each of its failed runs, the first and any run
+                       alone, failed on its verdict alone (for a run alone: one binary, PATH's,
+                       finished whole, that test alone started and failed, every panic a verdict)
+                       and printed no line that says `error` outside its verdict lines: a line
+                       `time-policy: RECORD timing-channel PATH::NAME=failed,R2,R3 (hosted runner:
+                       the quiet Mac decides, Owner decision 92)` a test, a WARN line for a test
+                       that did pass both, and exit 0. Anything else exits with COMMAND's first
+                       status (at least 1), a `not recorded:` line naming each reason. Without the
+                       mark, or off a hosted runner, it is COMMAND, exactly.
   confirm --log LOG PATH::TEST...
                        Reads LOG, the log of the quiet Mac's `timing-channels` gate, and prints
                        one line a test: `confirmed PATH::TEST` when TEST is in the `failures:` list
@@ -85,6 +99,9 @@ import sys
 
 CLASSES = ("performance", "timing-channel", "hard-timeout")
 TABLE = "scripts/time-checks.tsv"
+# The timing-channel oracles whose verdicts a GitHub-hosted runner records instead of failing
+# (Owner decision 92): one row `path<TAB>test<TAB>note` a test, never a pattern.
+RECORD_TABLE = "scripts/time-channel-record.tsv"
 
 # What makes a check time-based: it reads a clock (the processor clock of
 # crates/una-cli/tests/common/cpu.rs included), or bounds a wait by a time.
@@ -101,6 +118,8 @@ SOURCE_FILES = re.compile(r"^crates/[^/]+/src/(.+\.rs)$")
 # A file of crates/*/src that is test code throughout: `tests.rs`, or a file under a `tests/`.
 SOURCE_TESTS = re.compile(r"(^|/)tests(\.rs$|/)")
 VERDICT = "timing-channel verdict:"
+# A line of a failing test's output that says `error`, outside its verdict lines: not only a verdict.
+ERROR_WORD = re.compile(r"\berror\b", re.IGNORECASE)
 
 
 def root():
@@ -130,6 +149,27 @@ def read_table(base):
             continue
         rows.append((fields[0], fields[1], fields[2], fields[3], number))
     return rows, errors
+
+
+def read_record(base):
+    """The allowlist of Owner decision 92 as a set of (path, test), and its errors: a malformed
+    row, or a missing table, is an error, never skipped (the allowlist is then empty)."""
+    allowed, errors = set(), []
+    try:
+        with open(os.path.join(base, RECORD_TABLE), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError as e:
+        return set(), [f"cannot read {RECORD_TABLE}: {e}"]
+    for number, line in enumerate(lines, 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        fields = line.split("\t")
+        if len(fields) != 3 or not all(fields) or not TEST_FILES.match(fields[0]) \
+                or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", fields[1]):
+            errors.append(f"{RECORD_TABLE}:{number}: not path<TAB>test<TAB>note of a test of crates/*/tests")
+            continue
+        allowed.add((fields[0], fields[1]))
+    return (set() if errors else allowed), errors
 
 
 def classes_of(rows, path, test=None):
@@ -313,6 +353,17 @@ def cmd_audit(base):
                           "failure into a warning before 1.0.0)")
         elif "performance" not in classes_of(rows, p):
             errors.append(f"{p}: calls a performance helper (it warns before 1.0.0) but is not classed performance")
+    # The allowlist of Owner decision 92: each row a test function of a tracked test file, which
+    # the table classes timing-channel.
+    allowed, record_errors = read_record(base)
+    errors.extend(f"audit of {RECORD_TABLE}: {e}" for e in record_errors)
+    for p, s in sorted(allowed):
+        if p not in every:
+            errors.append(f"{RECORD_TABLE}: {p} is not a tracked file")
+        elif s not in test_functions(code_of(p)):
+            errors.append(f"{RECORD_TABLE}: {p} defines no function {s}")
+        elif classes_of(rows, p, s) != ["timing-channel"]:
+            errors.append(f"{RECORD_TABLE}: {p}::{s} is not classed timing-channel alone in {TABLE}")
     if errors:
         for e in errors:
             print(f"time-policy: audit: {e}")
@@ -364,6 +415,13 @@ class Binary:
         lines = self.text.get(name, [])
         panics = [i for i, line in enumerate(lines) if PANIC.search(line)]
         return bool(panics) and all(i + 1 < len(lines) and lines[i + 1].startswith(VERDICT) for i in panics)
+
+    def only_verdicts_strictly(self, name):
+        """As `only_verdicts`, and no line of the test's output says `error` outside its verdict
+        lines (Owner decision 92: what a hosted runner records is a verdict and nothing else)."""
+        lines = self.text.get(name, [])
+        return self.only_verdicts(name) and not any(
+            ERROR_WORD.search(line) and not line.startswith(VERDICT) for line in lines)
 
 
 def binaries(output):
@@ -478,18 +536,41 @@ def cmd_noisy_run(base, path, command):
               "the failure stays a failure")
         return status if status > 0 else 1
     cleared = True
+    runs, verdicts_only = {}, {}
     for name in names:
         outcomes = ["failed"]
+        alone_verdicts = True
         for attempt in (2, 3):
             print(f"time-policy: run {attempt} of 3 of {path}::{name}, alone (#2827)", flush=True)
             again, output = run_through(command + ["--exact", name])
-            outcomes.append("passed" if passed_alone(again, "\n".join(output), path, name) else "failed")
+            if passed_alone(again, "\n".join(output), path, name):
+                outcomes.append("passed")
+            else:
+                outcomes.append("failed")
+                alone_verdicts = alone_verdicts and failed_alone_on_verdict(again, "\n".join(output), path, name)
         print(f"time-policy: RUNS timing-channel {path}::{name}={','.join(outcomes)} (#2827)")
+        runs[name], verdicts_only[name] = ",".join(outcomes), alone_verdicts
         cleared = cleared and outcomes == ["failed", "passed", "passed"]
     if not cleared:
-        print(f"time-policy: a timing-channel test of {path} failed again when it ran alone on this runner: "
-              "the failure stays a failure (Owner decision 67, #2827)")
-        return status if status > 0 else 1
+        # Owner decision 92: on a GitHub-hosted runner (only there is `noisy` set) a test that
+        # did not pass 2 of 3 is recorded, not failed, when it is on the allowlist and every
+        # failure of its three runs was its oracle's verdict alone; the quiet Mac decides.
+        recorded = [name for name in names if runs[name] != "failed,passed,passed"]
+        refusals = record_refusals(base, path, "\n".join(lines), recorded, verdicts_only)
+        if refusals:
+            for refusal in refusals:
+                print(f"time-policy: not recorded: {refusal} (Owner decision 92)")
+            print(f"time-policy: a timing-channel test of {path} failed again when it ran alone on this runner: "
+                  "the failure stays a failure (Owner decision 67, #2827)")
+            return status if status > 0 else 1
+        for name in names:
+            if name not in recorded:
+                print(f"time-policy: WARN timing-channel {path}::{name} (noisy runner: failed, then passed 2 runs "
+                      "alone, 2 of 3 on x86-64, #2827)")
+        for name in recorded:
+            print(f"time-policy: RECORD timing-channel {path}::{name}={runs[name]} (hosted runner: the quiet Mac "
+                  "decides, Owner decision 92)")
+        return 0
     for name in names:
         print(f"time-policy: WARN timing-channel {path}::{name} (noisy runner: failed, then passed 2 runs alone, "
               "2 of 3 on x86-64, #2827)")
@@ -515,6 +596,37 @@ def passed_alone(status, output, path, name):
     found = binaries(output)
     return (len(found) == 1 and runs(found[0].source, path) and found[0].whole()
             and found[0].started == [name] and not found[0].failures)
+
+
+def failed_alone_on_verdict(status, output, path, name):
+    """Whether a run of `name` alone failed on its oracle's verdict and nothing else: a non-zero
+    exit, no signal, one binary (the file's) that finished whole, ran that test alone and failed
+    it, every panic of it a verdict, and no line of it saying `error` outside its verdict lines."""
+    if status == 0 or any(SIGNAL.search(line) for line in output.splitlines()):
+        return False
+    found = binaries(output)
+    return (len(found) == 1 and runs(found[0].source, path) and found[0].whole()
+            and found[0].started == [name] and found[0].failures == [name]
+            and found[0].only_verdicts_strictly(name))
+
+
+def record_refusals(base, path, output, recorded, verdicts_only):
+    """Why the tests `recorded` of `path` cannot be recorded under Owner decision 92, one reason
+    each, or nothing when all can: each must be a row of the allowlist (no pattern), its failure
+    in the first run (`output`, already judged by `judge_noisy`) its verdict alone with no
+    `error` line, and each failed run alone the same (`verdicts_only`)."""
+    allowed, errors = read_record(base)
+    refusals = list(errors)
+    found = binaries(output)
+    binary = found[0] if len(found) == 1 else None
+    for name in recorded:
+        if (path, name) not in allowed:
+            refusals.append(f"{path}::{name} is not a row of {RECORD_TABLE}")
+        elif binary is None or not binary.only_verdicts_strictly(name):
+            refusals.append(f"{path}::{name} printed a line with `error` outside its verdict lines")
+        elif not verdicts_only[name]:
+            refusals.append(f"{path}::{name} failed a run alone on something other than its verdict")
+    return refusals
 
 
 def cmd_failed(log):

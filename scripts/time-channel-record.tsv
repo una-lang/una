@@ -1,0 +1,22 @@
+# The timing-channel oracles whose verdict a GitHub-hosted runner records instead of failing
+# (Owner decision 92, 2026-12-12; docs/release-gates.md §2 "Time-based checks"; scripts/time-policy.py
+# noisy-run). One row a test: path<TAB>test<TAB>note. No pattern: a new oracle is added here by an
+# edit. Each row is a test that asserts a statistical verdict (`timing-channel verdict:`), classed
+# timing-channel in scripts/time-checks.tsv (the audit checks both the test and its class). The
+# quiet Mac's timing-channels gate runs every one of them and decides the release.
+crates/una-cli/tests/timing_channels.rs	a_public_block_s_timing_never_depends_on_how_many_tasks_secret_code_started	Mann-Whitney U oracle and its control
+crates/una-cli/tests/timing_channels.rs	a_public_within_s_timing_never_depends_on_whether_secret_code_ran_a_within	Mann-Whitney U oracle and its control
+crates/una-cli/tests/timing_channels.rs	a_cancelled_task_s_request_never_changes_a_later_deadline_s_outcome	Mann-Whitney U oracle and its control
+crates/una-cli/tests/timing_channels.rs	serve_prefix_secret_native	serve prefix oracle (Mann-Whitney U) and its control
+crates/una-cli/tests/timing_channels.rs	serve_prefix_secret_interpreter	serve prefix oracle (Mann-Whitney U) and its control
+crates/una-cli/tests/timing_channels.rs	serve_prefix_early_peers_native	serve prefix oracle (Mann-Whitney U) and its control
+crates/una-cli/tests/timing_channels.rs	serve_prefix_early_peers_interpreter	serve prefix oracle (Mann-Whitney U) and its control
+crates/una-cli/tests/timing_channels.rs	serve_handoff_residue_native	serve positive control: the labeled channel must show on this machine
+crates/una-cli/tests/timing_channels.rs	serve_handoff_residue_interpreter	serve positive control: the labeled channel must show on this machine
+crates/una-cli/tests/timing_channels.rs	serve_delivery_history_native	serve positive control: the labeled channel must show on this machine
+crates/una-cli/tests/timing_channels.rs	serve_delivery_history_interpreter	serve positive control: the labeled channel must show on this machine
+crates/una-crypto/tests/timing.rs	comparison_time_does_not_depend_on_the_first_difference	Welch's t, |t| < 10 (ADR 0133 rule 9)
+crates/una-crypto/tests/timing.rs	aead_rejection_time_does_not_depend_on_the_tag_byte_that_differs	Welch's t, |t| < 10 (ADR 0133 rule 9)
+crates/una-crypto/tests/timing.rs	x25519_time_does_not_depend_on_the_scalar	Welch's t, |t| < 10 (ADR 0133 rule 9)
+crates/una-crypto/tests/timing.rs	aes_gcm_time_does_not_depend_on_the_key_or_the_plaintext	Welch's t, |t| < 10 (ADR 0133 rule 9)
+crates/una-crypto/tests/timing.rs	aes_gcm_rejection_time_does_not_depend_on_the_tag_byte_that_differs	Welch's t, |t| < 10 (ADR 0133 rule 9)

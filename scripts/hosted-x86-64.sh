@@ -28,7 +28,10 @@
 # timing_channel_warn, the timing-channel tests that failed on the runner as a warning (#2827),
 # space-separated, empty when none did, and timing_channel_runs, each such test's three outcomes
 # on the runner, `PATH::TEST=failed,R2,R3` (R2 and R3 its runs again alone, passed or failed;
-# Owner decision 67): a warning is only a test that passed both.
+# Owner decision 67): a warning is only a test that passed both; and timing_channel_record, each
+# timing-channel test whose verdict failed on the runner without 2 of 3 and was recorded instead of
+# failing the leg, `PATH::TEST=failed,R2,R3` (Owner decision 92: on a hosted runner the quiet Mac's
+# verdict decides; scripts/time-channel-record.tsv lists the oracles this may apply to).
 # scripts/hosted-evidence.sh reads it on the gate machine.
 #
 # Before any leg, and again after it, the checkout is refused when an entry of it or a
@@ -234,7 +237,10 @@ rerun_alone() {
 # with UNA_TIME_CHANNEL_NOISY=1 a failure of the timing steps made only of tests that
 # scripts/time-checks.tsv classes timing-channel is a warning (scripts/time-policy.py noisy-run),
 # named in the manifest as timing_channel_warn, and the gate machine's `linux` gate passes on it
-# only when its quiet Mac's `timing-channels` gate of the same run passes.
+# only when its quiet Mac's `timing-channels` gate of the same run passes. Since Owner decision 92
+# (2026-12-12) a verdict of an oracle of scripts/time-channel-record.tsv that fails without 2 of 3
+# is recorded, not failed (`time-policy: RECORD`, timing_channel_record): the quiet Mac's
+# `timing-channels` gate decides it. A functional failure, a crash or a build error still fails.
 linux() {
     UNA_TIME_CHANNEL_NOISY=1 scripts/local-ci.sh --linux || { rerun_alone; return 1; }
 }
@@ -310,8 +316,13 @@ else
             warned=$(sed -n 's/^time-policy: WARN timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*\) (noisy runner: failed, then passed 2 runs alone, 2 of 3 on x86-64, #2827)$/\1/p' "$log" \
                 | LC_ALL=C sort -u | tr '\n' ' ')
         fi
+        # Owner decision 92: the verdicts recorded, not failed, on this hosted runner, whatever
+        # the leg's result, for the nightly record.
+        recorded=$(sed -n 's/^time-policy: RECORD timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*=failed,[a-z]*,[a-z]*\) (hosted runner: the quiet Mac decides, Owner decision 92)$/\1/p' "$log" \
+            | LC_ALL=C sort -u | tr '\n' ' ')
         extra="timing_channel_warn=${warned% }
-timing_channel_runs=${runs% }"
+timing_channel_runs=${runs% }
+timing_channel_record=${recorded% }"
     fi
     if [ "$result" = PASS ] && [ "$leg" = z3-library ]; then
         library=$(sed -n 's/^library: x86_64-unknown-linux-gnu \([0-9a-f]\{64\}\)$/\1/p' "$log" | head -n 1)
