@@ -1012,6 +1012,10 @@ fn a_manifest_past_its_bound_in_bytes_only_is_refused_everywhere() {
     let (code, _, err) = una_at(&dir, &["ita", "update", "util"]);
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("does not parse"), "{err}");
+    // With no names the refusal is the same usage error (spec/30 §10 rule 9).
+    let (code, _, err) = una_at(&dir, &["ita", "update"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("does not parse"), "{err}");
     let (code, _, err) = una_at(&dir, &["ita", "add", "json", "2.1"]);
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("does not parse"), "{err}");

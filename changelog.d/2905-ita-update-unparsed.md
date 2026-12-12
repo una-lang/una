@@ -1,0 +1,1 @@
+- **`una ita update` with no names on an `ita.una` that does not parse is a usage error** (#2905, spec/30 §10 rule 9): it exits 2 with the parse refusal, as the form with names already did, instead of exit 1 with diagnostics.
