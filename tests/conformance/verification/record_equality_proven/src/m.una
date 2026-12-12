@@ -1,0 +1,72 @@
+-- test: record `==` compares field by field, so a copy of a record built field by field equals it: a plain record, a nested one, a generic one at a type argument and under a type parameter, one that holds a list and a map, and one with a labeled field; a caller knows the copy equals its argument (#3036)
+-- spec: spec/03 §1
+-- expect: ok
+module m
+
+--- A pair of numbers.
+pub kind Pair
+  left: Int
+  right: Int
+
+--- A segment between two pairs.
+pub kind Segment
+  start: Pair
+  stop: Pair
+
+--- A value and how many of it.
+pub kind Box[T]
+  value: T
+  count: Int
+
+--- Entries and their totals by name.
+pub kind Ledger
+  entries: List[Int]
+  totals: Map[Text, Int]
+
+--- A contact whose phone number is secret.
+pub kind Contact
+  name: Text
+  phone: secret Text
+
+--- A copy of `p`, built field by field.
+pub copy(p: Pair) -> Pair
+  ensures result == p
+=
+  Pair(left: p.left, right: p.right)
+
+--- A copy of `s`, whose start is rebuilt field by field.
+pub copy_segment(s: Segment) -> Segment
+  ensures result == s
+=
+  Segment(start: Pair(left: s.start.left, right: s.start.right), stop: s.stop)
+
+--- A copy of a box of text.
+pub copy_box(b: Box[Text]) -> Box[Text]
+  ensures result == b
+=
+  Box(value: b.value, count: b.count)
+
+--- A copy of a box of any comparable value.
+pub copy_any[T: Eq](b: Box[T]) -> Box[T]
+  ensures result == b
+=
+  Box(value: b.value, count: b.count)
+
+--- A copy of a ledger.
+pub copy_ledger(l: Ledger) -> Ledger
+  ensures result == l
+=
+  Ledger(entries: l.entries, totals: l.totals)
+
+--- A copy of a contact.
+pub copy_contact(c: Contact) -> Contact
+  ensures result == c
+=
+  Contact(name: c.name, phone: c.phone)
+
+--- Whether the copy of `p` equals `p`: always.
+pub same_after_copy(p: Pair) -> Bool
+  ensures result
+=
+  const q = copy(p)
+  q == p

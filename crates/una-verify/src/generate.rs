@@ -479,6 +479,11 @@ fn is_prelude(module: &str) -> bool {
     module == una_core::PRELUDE_MODULE
 }
 
+/// How deep [`Walker::fields_equal`] looks into nested records before it compares a nested
+/// record by `==`, whose own instance then needs the pair in the query (#3036). Records nest
+/// records only finitely (`spec/03 §2` rule 5), so the bound only caps the size of a fact.
+const MAX_RECORD_NESTING: usize = 8;
+
 /// The prefix of the sorts of `Stack[T]`, `i!Stack_<T>` (ADR 0119 V1).
 const STACK: &str = "i!Stack_";
 
@@ -1550,6 +1555,10 @@ struct Walker<'p, 'i> {
     /// The selfified `let`s whose value has an `F64` term, each `y = t`: the definitions of
     /// ADR 0114 rule 8.3, which the cone may drop and a refutation survives.
     let_defs: BTreeSet<F>,
+    /// The record kinds whose values `==` has compared in this walk, by sort, at the type of
+    /// the first comparison: each `=` of two terms of one of these sorts in a query gets its
+    /// instance of the kind's extensionality (`spec/03 §1`, #3036).
+    records: RefCell<BTreeMap<Sort, Type>>,
 }
 
 /// How the obligations of a function value flowing into a function type name the value and
@@ -1604,6 +1613,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             unpinned: BTreeSet::new(),
             returned_unpinned: false,
             let_defs: BTreeSet::new(),
+            records: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -6398,6 +6408,14 @@ impl<'p, 'i> Walker<'p, 'i> {
         if a.f.sort() != b.f.sort() {
             return None;
         }
+        // A record is equal to another when each field is (`spec/03 §1`): the identity of the
+        // sort, with the kind's extensionality at the query's pairs ([`Walker::extensionality`]).
+        if self.extensional(&a.ty) {
+            self.records
+                .borrow_mut()
+                .entry(a.f.sort())
+                .or_insert_with(|| a.ty.clone());
+        }
         // `Complex[F64]` and `Complex[F32]` are equal when both components are, by identity
         // (ADR 0120 rule 23, V3), whichever elements of the sort they are.
         if let Type::Base {
@@ -6422,6 +6440,160 @@ impl<'p, 'i> Walker<'p, 'i> {
             return Some(F::eq(self.tag(a)?, self.tag(b)?));
         }
         Some(F::eq(a.f.clone(), b.f.clone()))
+    }
+
+    /// Whether `ty` is a record kind of the program whose `==` compares fields that all have
+    /// one (`spec/03 §1`): at least one field, and no function, `HashMap`, `HashSet` or
+    /// `PriorityQueue` held at any depth, which the type checker refuses to compare (U2001,
+    /// ADR 0119 rule 2). The complex kinds have their own equality, by components.
+    fn extensional(&self, ty: &Type) -> bool {
+        let Type::Base {
+            base: Base::Named { module, name, .. },
+            ..
+        } = ty
+        else {
+            return false;
+        };
+        if una_core::complex::is_kind(module, name) {
+            return false;
+        }
+        let Some(kind) = self.index.kinds.get(&(module.as_str(), name.as_str())) else {
+            return false;
+        };
+        if !kind.record
+            || kind.variants.len() != 1
+            || kind.variants.iter().all(|v| v.fields.is_empty())
+        {
+            return false;
+        }
+        self.comparable(ty, &mut BTreeSet::new())
+    }
+
+    /// Whether `==` is defined on values of `ty`: it holds no function and no collection
+    /// without `==`, at its top, in a type argument or in a field of a kind of the program,
+    /// at the kind's type arguments. Each instantiated kind is looked into once, by its sort,
+    /// so a recursive kind ends; a kind that resolves to nothing is not comparable. Linear in
+    /// the size of the types reached.
+    fn comparable(&self, ty: &Type, seen: &mut BTreeSet<Sort>) -> bool {
+        let Type::Base { base, .. } = ty else {
+            return false;
+        };
+        match base {
+            Base::Named { module, name, args } => {
+                if !seen.insert(sort(ty)) {
+                    return true;
+                }
+                if !args.iter().all(|arg| self.comparable(arg, seen)) {
+                    return false;
+                }
+                if let Some(kind) = self.index.kinds.get(&(module.as_str(), name.as_str())) {
+                    for (variant, declared) in kind.variants.iter().enumerate() {
+                        for index in 0..declared.fields.len() {
+                            match self.index.field_type(ty, variant, index) {
+                                Some(field) if self.comparable(&field, seen) => {}
+                                _ => return false,
+                            }
+                        }
+                    }
+                    return true;
+                }
+                if module == una_core::COLLECTIONS_MODULE {
+                    return una_core::Coll::from_name(name).is_some_and(una_core::Coll::has_eq);
+                }
+                is_prelude(module)
+            }
+            Base::Tuple(types) => types.iter().all(|t| self.comparable(t, seen)),
+            Base::Unknown => false,
+            _ => true,
+        }
+    }
+
+    /// The instances of extensionality that a query needs (`spec/03 §1`, #3036): for each
+    /// `(= a b)` in its assertions whose sort is a record kind that `==` compared in this walk
+    /// ([`Walker::records`]), `fields_equal(a, b) => a = b`. A record is its fields: values
+    /// are immutable and have no identity (`spec/17`), and no other observation of a record
+    /// exists, so every run makes each instance true, and no quantifier enters the query (the
+    /// logic stays QF_UFLIA). The converse holds by congruence. A query with e such equalities
+    /// gains e facts of O(f) terms each, f the fields reached.
+    fn extensionality(&self, query: &Query) -> Vec<F> {
+        // A copy: [`Walker::equal`] of a nested field writes into the map.
+        let records = self.records.borrow().clone();
+        if records.is_empty() {
+            return Vec::new();
+        }
+        let mut terms = Vec::new();
+        for assertion in &query.assertions {
+            assertion.visit(&mut terms);
+        }
+        let mut pairs: BTreeSet<(F, F)> = BTreeSet::new();
+        for term in terms {
+            if let F::Op { op: "=", args } = term
+                && let [a, b] = args.as_slice()
+                && a != b
+                && records.contains_key(&a.sort())
+            {
+                pairs.insert(if a < b {
+                    (a.clone(), b.clone())
+                } else {
+                    (b.clone(), a.clone())
+                });
+            }
+        }
+        let mut facts = Vec::new();
+        for (a, b) in pairs {
+            let Some(ty) = records.get(&a.sort()) else {
+                continue;
+            };
+            let (x, y) = (
+                Tv {
+                    f: a.clone(),
+                    ty: ty.clone(),
+                },
+                Tv {
+                    f: b.clone(),
+                    ty: ty.clone(),
+                },
+            );
+            if let Some(fields) = self.fields_equal(&x, &y, 0) {
+                facts.push(F::op("=>", vec![fields, F::eq(a, b)]));
+            }
+        }
+        facts
+    }
+
+    /// The conjunction of `==` on each field of two records of one kind (`spec/03 §1`): a
+    /// nested record by its own fields, to [`MAX_RECORD_NESTING`] levels, and any other field
+    /// by [`Walker::equal`], so a list, a map or a payload-free sum compares as its `==`
+    /// does. `None` when a field has no term.
+    fn fields_equal(&self, a: &Tv, b: &Tv, depth: usize) -> Option<F> {
+        let Type::Base {
+            base: Base::Named { module, name, .. },
+            ..
+        } = &a.ty
+        else {
+            return None;
+        };
+        let count = self
+            .index
+            .kinds
+            .get(&(module.as_str(), name.as_str()))?
+            .variants
+            .first()?
+            .fields
+            .len();
+        let mut parts = Vec::new();
+        for index in 0..count {
+            let (x, y) = (self.field(a, 0, index)?, self.field(b, 0, index)?);
+            if x.f.sort() != y.f.sort() {
+                return None;
+            }
+            parts.push(if depth < MAX_RECORD_NESTING && self.extensional(&x.ty) {
+                self.fields_equal(&x, &y, depth + 1)?
+            } else {
+                self.equal(&x, &y)?
+            });
+        }
+        Some(F::and(parts))
     }
 
     /// `left == right` where one side is `complex(re: a, im: b)` (ADR 0120 V3): each component
@@ -7599,6 +7771,24 @@ impl<'p, 'i> Walker<'p, 'i> {
             pending.extend(probe.applications());
             facts.push(fact);
         }
+        // The extensionality of the record kinds that `==` compares (#3036): the field terms
+        // it adds get their own ground facts below, which a diagnostic does not list, as they
+        // are terms of no hypothesis.
+        let mut unlisted: BTreeSet<F> = BTreeSet::new();
+        let known = query.applications();
+        for fact in self.extensionality(query) {
+            let probe = Query {
+                assertions: vec![fact.clone()],
+                definitions: BTreeMap::new(),
+            };
+            for term in probe.applications() {
+                if !known.contains(&term) {
+                    unlisted.insert(term.clone());
+                }
+                pending.push(term);
+            }
+            facts.push(fact);
+        }
         let mut rounds = 0;
         while !pending.is_empty() && rounds < 6 {
             rounds += 1;
@@ -7696,7 +7886,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                                     else {
                                         continue;
                                     };
-                                    if *variants <= 1 {
+                                    if *variants <= 1 && !unlisted.contains(&term) {
                                         listed.push(fact.f.clone());
                                     }
                                     let fact = match (&owner, *variants > 1) {
