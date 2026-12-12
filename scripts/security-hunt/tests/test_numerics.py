@@ -22,6 +22,20 @@ def _read(*parts):
         return f.read()
 
 
+def _method_table(src):
+    """The method names of the checker's `pub(crate) const METHODS: [(...); N] = [...]` table:
+    the first string of each row. The count must equal the table's declared length `N`, so a
+    row the pattern misses fails here instead of leaving a method without coverage."""
+    start = src.index("pub(crate) const METHODS: [")
+    size = int(re.match(r"pub\(crate\) const METHODS: \[.*?; (\d+)\] = \[", src[start:], re.S).group(1))
+    body = src[start:]
+    body = body[body.index("= [") + 3:body.index("\n];")]
+    names = re.findall(r'^\s*\("([a-z_0-9]+)",', body, re.M)
+    if len(names) != size:
+        raise AssertionError(f"read {len(names)} rows of METHODS, the table declares {size}")
+    return set(names)
+
+
 def _rows(*receivers):
     return {(r["method"], r["note"]) for r in numerics.METHODS if r["receiver"] in receivers}
 
@@ -35,12 +49,9 @@ class MethodTable(unittest.TestCase):
     method fails here until family M covers it."""
 
     def test_decimal(self):
-        src = _read(CHECK, "types", "decimal.rs")
-        body = src[src.index("fn method_params"):]
-        body = body[:body.index("_ => return None")]
-        # The method names are the patterns before `=>`; the strings after it are parameters.
-        names = {n for arm in re.findall(r"^\s*(.+?) =>", body, re.M)
-                 for n in re.findall(r'"([a-z_0-9]+)"', arm)}
+        # Since #2538 the methods of `Decimal[s]` are one table, `METHODS`, that
+        # `method_params` resolves them with.
+        names = _method_table(_read(CHECK, "types", "decimal.rs"))
         self.assertIn("divide", names)
         self.assertEqual(names - _names("Decimal"), set())
 
@@ -57,11 +68,10 @@ class MethodTable(unittest.TestCase):
         self.assertEqual(names - {"to_f32"} - _names("Finite32"), set())
 
     def test_complex(self):
-        src = _read(CHECK, "types", "complex.rs")
-        body = src[src.index("pub(crate) fn complex_method"):]
-        body = body[:body.index("_ => return None")]
-        names = set(re.findall(r'"([a-z_0-9]+)" => \(ComplexMethod', body))
-        self.assertEqual(names, {"conj", "scale", "norm_sqr"} & names)
+        # Since #2538 the methods of a complex value are one table, `METHODS`, that
+        # `complex_method` resolves them with.
+        names = _method_table(_read(CHECK, "types", "complex.rs"))
+        self.assertEqual(names, {"conj", "scale", "norm_sqr"})
         self.assertEqual(names - _names("Complex"), set())
         self.assertEqual(names - _names("Complex32"), set())
 
