@@ -11,10 +11,6 @@ crates/una-cli/tests/timing_channels.rs	serve_prefix_secret_native	serve prefix 
 crates/una-cli/tests/timing_channels.rs	serve_prefix_secret_interpreter	serve prefix oracle (Mann-Whitney U) and its control
 crates/una-cli/tests/timing_channels.rs	serve_prefix_early_peers_native	serve prefix oracle (Mann-Whitney U) and its control
 crates/una-cli/tests/timing_channels.rs	serve_prefix_early_peers_interpreter	serve prefix oracle (Mann-Whitney U) and its control
-crates/una-cli/tests/timing_channels.rs	serve_handoff_residue_native	serve positive control: the labeled channel must show on this machine
-crates/una-cli/tests/timing_channels.rs	serve_handoff_residue_interpreter	serve positive control: the labeled channel must show on this machine
-crates/una-cli/tests/timing_channels.rs	serve_delivery_history_native	serve positive control: the labeled channel must show on this machine
-crates/una-cli/tests/timing_channels.rs	serve_delivery_history_interpreter	serve positive control: the labeled channel must show on this machine
 crates/una-crypto/tests/timing.rs	comparison_time_does_not_depend_on_the_first_difference	Welch's t, |t| < 10 (ADR 0133 rule 9)
 crates/una-crypto/tests/timing.rs	aead_rejection_time_does_not_depend_on_the_tag_byte_that_differs	Welch's t, |t| < 10 (ADR 0133 rule 9)
 crates/una-crypto/tests/timing.rs	x25519_time_does_not_depend_on_the_scalar	Welch's t, |t| < 10 (ADR 0133 rule 9)
