@@ -1,8 +1,8 @@
 ---
 construct: when
 editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
-spec: ["spec/01 §5", "spec/02 §6", "spec/02 §8", "spec/10 §4", "spec/10 §12", "spec/12 §3", "spec/12 §4", "spec/07 §3", "spec/07 §7", "spec/18 §2"]
-codes: [U0101, U2001, U2007, U2008, U2022, U4002, U4008, U5001]
+spec: ["spec/01 §5", "spec/02 §6", "spec/02 §8", "spec/10 §4", "spec/10 §11", "spec/10 §12", "spec/12 §3", "spec/12 §4", "spec/07 §3", "spec/07 §7", "spec/18 §2"]
+codes: [U0101, U1002, U2001, U2007, U2008, U2022, U4002, U4008, U5001]
 ---
 
 # `when`
@@ -67,6 +67,9 @@ bind            = lower_ident [ ":" lower_ident ] ;       (* field, or field: lo
 ```
 
 - **`is V`** or **`is V(field)`**: a variant, binding its fields by name, or under another name with `field: name`.
+
+  **Pattern names are declarations.** Each name in `is V(...)` declares a new local, visible in that arm only. `is Node(left, right)` is short for `is Node(left: left, right: right)`: each field bound to a local of the same name. Write `field: name` to bind a field under another name. You must rename when the field's name is already a local of an enclosing scope, such as a parameter: a local cannot rebind an enclosing local (U1002), so in a function with a parameter `key`, `is Node(key)` is refused and `is Node(key: here)` binds the node's key as `here`. An example is under [Edge cases](#edge-cases).
+
 - **`is 200`**: a literal of the value's type. A pattern's literal is a constant, so a text literal there cannot interpolate a value: `is "{s}"` is U4008. Compare with `==` instead.
 - **`in a..b`** or **`in a..<b`**: a range, inclusive or excluding its upper bound.
 - **`else`**: every value no earlier arm matched. It is the last arm.
@@ -172,6 +175,37 @@ pub tube_length(parcel: Option[Parcel]) -> Int
     else -> 0
 ```
 
+**A pattern name cannot rebind a parameter.** `is Slot(key, count)` would declare a local `key` while the parameter `key` is in scope:
+
+```una
+-- edition 0.5
+-- fails with U1002
+module shop
+
+pub kind Shelf = Slot(key: Text, count: Int) | Empty
+
+pub count_for(shelf: Shelf, key: Text) -> Int
+=
+  when shelf
+    is Slot(key, count) -> count
+    is Empty -> 0
+```
+
+Bind the field under another name, and both values stay in reach:
+
+```una
+-- edition 0.5
+module shop
+
+pub kind Shelf = Slot(key: Text, count: Int) | Empty
+
+pub count_for(shelf: Shelf, key: Text) -> Int
+=
+  when shelf
+    is Slot(key: here, count) -> if here == key then count else 0
+    is Empty -> 0
+```
+
 **Variant arms need a sum.** A record has no variants to match:
 
 ```una
@@ -214,6 +248,7 @@ Further rules:
 ## Diagnostics
 
 - [U0101](../../../../crates/una-explain/explain/U0101.md): a nested pattern.
+- [U1002](../../../../crates/una-explain/explain/U1002.md): a pattern name that rebinds a local of an enclosing scope, such as a parameter.
 - [U2001](../../../../crates/una-explain/explain/U2001.md): variant arms on a value that is not of a sum kind.
 - [U2007](../../../../crates/una-explain/explain/U2007.md): variant arms that miss a variant, without `else`.
 - [U2008](../../../../crates/una-explain/explain/U2008.md): an unreachable arm, or an `else` that is not last.
@@ -229,7 +264,7 @@ Further rules:
 ## Normative source
 
 - `spec/01 §5`: keywords; `spec/02 §6`: the grammar; `spec/02 §8`: the place of `else`.
-- `spec/10 §4`: T-Case and exhaustiveness over variants; `spec/10 §12` rule 1: variant arms on a value that is not of a sum kind (U2001), and rule 3: unreachable and repeated arms (U2008).
+- `spec/10 §4`: T-Case and exhaustiveness over variants; `spec/10 §11` rule 2: pattern bindings and parameters are locals, and rule 5: a local that rebinds a local of an enclosing scope (U1002); `spec/10 §12` rule 1: variant arms on a value that is not of a sum kind (U2001), and rule 3: unreachable and repeated arms (U2008).
 - `spec/12 §3`: hypotheses in arms and the `exhaustive` obligation; `spec/12 §4`: its encoding.
 - `spec/07 §3` rule 3: failures under the program counter; `spec/07 §7` rule 3: a text literal with interpolation in a pattern (U4008).
 - `spec/18 §2`: literals of fixed-width types.
