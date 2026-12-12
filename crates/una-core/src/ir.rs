@@ -2650,17 +2650,6 @@ pub struct Program {
     /// ADR 0119 V3 on `Map`, in edition `0.5` and later only, the root package's (ADR 0069, amendment of
     /// 2026-10-19). Not exported: `una core` derives nothing from it.
     pub map_frames: bool,
-    /// `D`, the longest static chain of calls, in frames, that a started task can make in code
-    /// the depth floor does not cover (ADR 0117 amendment of 2026-12-11, C): `una run` and the
-    /// executable refuse a `--task-depth` below it. 0 when the package runs no started task.
-    /// Not exported.
-    pub task_chain: usize,
-    /// The calls that stand under a program counter above `public`, the depth floor of a
-    /// started task included, by their spans (ADR 0117 amendment of 2026-12-11, D): the
-    /// engines count the frames a task enters at them, and a task that ends alone past
-    /// `--task-depth` with one on its stack, or at one, writes no `aborted` event and no line on
-    /// standard error. Not exported.
-    pub raised_calls: std::collections::BTreeSet<Span>,
 }
 
 /// The condition that a call or a `with` asks of its callee or handler, written on the callee's

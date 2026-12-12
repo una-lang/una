@@ -912,20 +912,6 @@ pub extern "C" fn una_rt_leave() {
     runtime::leave();
 }
 
-/// Enters the call at `site`, which stands under a raised program counter, as
-/// [`una_rt_enter`] does, counting its frame ([`runtime::enter_raised`], ADR 0117 amendment of
-/// 2026-12-11, D).
-#[unsafe(no_mangle)]
-pub extern "C" fn una_rt_enter_raised(site: i64) -> i64 {
-    runtime::enter_raised(usize::try_from(site).unwrap_or(usize::MAX))
-}
-
-/// Leaves a call that [`una_rt_enter_raised`] entered ([`runtime::leave_raised`]).
-#[unsafe(no_mangle)]
-pub extern "C" fn una_rt_leave_raised() {
-    runtime::leave_raised();
-}
-
 /// The text of `len` bytes at `pointer`; `None` for a null pointer or bytes that are not
 /// UTF-8.
 ///

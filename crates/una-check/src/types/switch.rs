@@ -151,22 +151,7 @@ impl Checker<'_, '_, '_> {
                 .collect();
             self.findings.depth_host_args.insert(span, args);
         }
-        // ADR 0117 amendment of 2026-12-11 (D): the spans at which the engines enter a frame for
-        // this call: its own, and for a standard function that applies a function argument,
-        // that argument's too, since elaboration may apply it there (`update`'s `change`,
-        // review 1 of C and D, H3).
-        let mut marks = vec![span];
-        if def.module >= self.env.prelude && super::timing::applies_function(self.env, def) {
-            marks.extend(
-                checked
-                    .iter()
-                    .filter(|(_, _, param, _)| matches!(param.unlabeled(), super::ty::Ty::Fn(_)))
-                    .map(|(arg, _, _, _)| *arg),
-            );
-        }
         if !self.labels() {
-            // A body no label rule checks, as a `checked` predicate's, counts as `⊤` (M1).
-            self.depth_mark_all(&marks, &Label::public());
             return;
         }
         let prelude = self
@@ -196,23 +181,18 @@ impl Checker<'_, '_, '_> {
         };
         if prelude {
             if !super::timing::applies_function(self.env, def) {
-                // ADR 0117 amendment of 2026-12-11 (D): the engines count the call as a frame.
-                self.depth_mark_all(&marks, &Label::public());
                 return;
             }
             let raise = deep(self, name != "first_where");
-            self.depth_mark_all(&marks, &raise);
             self.switch_site(span, &raise, || {
                 format!("how many times this call of `{name}` applies its function")
             });
         } else if unseen {
             let raise = deep(self, false);
-            self.depth_mark_all(&marks, &raise);
             self.switch_site(span, &raise, || {
                 format!("what this call of `{name}` runs, whose code the label rules do not check,")
             });
         } else {
-            self.depth_mark_all(&marks, &Label::public());
             self.switch_site(span, &Label::public(), || {
                 format!("whether this call of `{name}` runs")
             });

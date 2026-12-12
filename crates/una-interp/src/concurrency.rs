@@ -78,19 +78,6 @@ impl Concurrency {
     }
 }
 
-/// The usage error of a run whose `--task-depth`, `task_depth` as the run applies it, is below
-/// `chain`, the deepest static chain of calls a started task of the program can make (`D`,
-/// ADR 0117 amendment of 2026-12-11, C): such a task would end alone at a depth that the
-/// branches choosing its chain decide. `None` when the run may start; a program that starts no
-/// task has `chain` 0. Both engines refuse it before `main` starts, exit code 2. O(1).
-pub fn chain_refused(task_depth: usize, chain: usize) -> Option<String> {
-    (task_depth < chain).then(|| {
-        format!(
-            "--task-depth {task_depth} is below {chain}, the deepest chain of calls a started task of this program can make"
-        )
-    })
-}
-
 /// The serve threads of a run that serves (ADR 0123 rule 20): `--serve-threads` from 1 to
 /// [`MAX_SERVE_THREADS`], or by default the number of the machine's cores within that range. A
 /// run that does not serve accepts the flag and uses none.
@@ -238,21 +225,6 @@ pub fn number(flag: &str, text: &str) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_task_depth_below_the_static_chain_is_refused() {
-        // ADR 0117 amendment of 2026-12-11 (C): `--task-depth` at `D` and above is legal, one
-        // below it is a usage error that names both, and a program with no chain refuses none.
-        assert_eq!(chain_refused(1000, 1000), None);
-        assert_eq!(chain_refused(1000, 0), None);
-        assert_eq!(chain_refused(1, 0), None);
-        assert_eq!(
-            chain_refused(3, 4).as_deref(),
-            Some(
-                "--task-depth 3 is below 4, the deepest chain of calls a started task of this program can make"
-            )
-        );
-    }
 
     #[test]
     fn quiet_blocks_and_starts_take_no_number() {

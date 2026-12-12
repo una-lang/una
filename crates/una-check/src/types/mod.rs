@@ -27,9 +27,6 @@ mod dead;
 mod decimal;
 mod dense;
 mod depth;
-/// The default `--task-depth` that bounds the static chain `D` of a started task (ADR 0117
-/// amendment of 2026-12-11, C), exported for the test that holds it equal to the interpreter's.
-pub use depth::DEFAULT_TASK_DEPTH as DEFAULT_TASK_CHAIN;
 mod edit_labels;
 mod effects;
 mod elab;
@@ -989,11 +986,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         env.file_writes.clear();
         env.file_calls.clear();
         env.file_escaped.clear();
-        let found = depth::floors(&env, &probe, package.settings.serve.is_some());
-        env.depth_floor = found.floors;
-        // ADR 0117 amendment of 2026-12-11 (C): `D`, which Core IR carries to `una run` and to
-        // the executable's description.
-        env.task_chain = found.chain;
+        env.depth_floor = depth::floors(&env, &probe, package.settings.serve.is_some());
     }
     let mut findings = Findings::default();
     let mut unused = authority::Collected::default();
@@ -1589,10 +1582,6 @@ pub(crate) struct Findings {
     pub(crate) depth_host_args: std::collections::BTreeMap<Span, Vec<depth::HostArgument>>,
     /// The calls and loops whose depth floor the checks read (B.3), confirmed after pass 2.
     pub(crate) depth_applied: std::collections::BTreeSet<Span>,
-    /// The calls that stand under a program counter above `public`, the depth floor included,
-    /// whose frames make a started task that ends alone under them write no `aborted` event
-    /// and no line on standard error (ADR 0117 amendment of 2026-12-11, D).
-    pub(crate) raised_calls: std::collections::BTreeSet<Span>,
     /// The functions whose body evaluates a `checked` predicate, in the refinement language,
     /// whose decisions record no check point with its label (#1682).
     pub(crate) unlabeled_checks: std::collections::BTreeSet<usize>,

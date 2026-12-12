@@ -732,8 +732,6 @@ impl<'a> Checker<'_, 'a, '_> {
         // the call stands under `pc ⊔ l_f` with the decisions of its arguments (T-App below),
         // and is quiet when that is above `public`, at a `public` program counter too (round 4).
         self.quiet_site_under(span, &value_label);
-        // ADR 0117 amendment of 2026-12-11 (D): a frame entered under `pc ⊔ l_f`.
-        self.depth_mark(span, &value_label);
         // `spec/27 §8` rule 5: which code runs, and so how many check points, `l_f` decides.
         self.switch_site(span, &value_label, || {
             format!("which code this call of {what} runs, and whether it runs,")
@@ -1659,8 +1657,6 @@ impl<'a> Checker<'_, 'a, '_> {
         // `spec/27 §8` rule 5: the call runs the policy's `via`, whose code the label rules do
         // not check, so the deep label of the `from` value decides its check points, as for
         // any call of unchecked code (#2214).
-        // ADR 0117 amendment of 2026-12-11 (D): the policy's frame, whatever its value.
-        self.depth_mark(span, &Label::public());
         if let (Some(value), Some(found)) = (value, &found) {
             let checked = [(value, found.clone(), expected.clone(), "")];
             self.switch_call(span, id, def, &checked);
@@ -1823,8 +1819,6 @@ impl<'a> Checker<'_, 'a, '_> {
         // S-39, S-42: the operation's event, and those of a handler that serves it, would show
         // that it ran.
         self.quiet_op_site(span);
-        // ADR 0117 amendment of 2026-12-11 (D): a handler's operation is a frame, as a call is.
-        self.depth_mark(span, &Label::public());
         self.switch_site(span, &Label::public(), || {
             format!("whether this operation `@{cap_name}.{op_name}` runs")
         });
