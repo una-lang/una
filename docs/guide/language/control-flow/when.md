@@ -68,7 +68,7 @@ bind            = lower_ident [ ":" lower_ident ] ;       (* field, or field: lo
 
 - **`is V`** or **`is V(field)`**: a variant, binding its fields by name, or under another name with `field: name`.
 
-  **Pattern names are declarations.** Each name in `is V(...)` declares a new local, visible in that arm only. `is Node(left, right)` is short for `is Node(left: left, right: right)`: each field bound to a local of the same name. Write `field: name` to bind a field under another name. You must rename when the field's name is already a local of an enclosing scope, such as a parameter: a local cannot rebind an enclosing local (U1002), so in a function with a parameter `key`, `is Node(key)` is refused and `is Node(key: here)` binds the node's key as `here`. An example is under [Edge cases](#edge-cases).
+  **A bound name is new.** Each name in `is V(...)` declares a new local, visible in that arm only. `is Node(left, right)` is short for `is Node(left: left, right: right)`: each field bound to a local of the same name. Write `field: name` to bind a field under another name. You must rename when the field's name is already a local of an enclosing scope, such as a parameter: a local cannot rebind an enclosing local (U1002), so in a function with a parameter `key`, `is Node(key)` is refused and `is Node(key: here)` binds the node's key as `here`. An example is under [Edge cases](#edge-cases).
 
 - **`is 200`**: a literal of the value's type. A pattern's literal is a constant, so a text literal there cannot interpolate a value: `is "{s}"` is U4008. Compare with `==` instead.
 - **`in a..b`** or **`in a..<b`**: a range, inclusive or excluding its upper bound.
