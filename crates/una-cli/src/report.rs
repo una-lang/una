@@ -2115,3 +2115,33 @@ pub(crate) fn dependency_line(dependency: &DependencyDoc) -> String {
         granted.join("; ")
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{PreviewConstructDoc, preview_constructs_line};
+
+    #[test]
+    fn the_human_line_names_unsettled_points_when_an_entry_has_some() {
+        // ADR 0121 rule 8. Since ADR 0120's amendment of 2026-12-10 no ledger entry has an
+        // unsettled point, so the form with one is checked here, on a constructed entry.
+        let constructs = [
+            PreviewConstructDoc {
+                construct: "for ever",
+                record: "ADR 0116",
+                sites: 1,
+                unsettled: Vec::new(),
+            },
+            PreviewConstructDoc {
+                construct: "sum",
+                record: "ADR 0120",
+                sites: 3,
+                unsettled: vec!["a point", "another point"],
+            },
+        ];
+        assert_eq!(
+            preview_constructs_line(&constructs),
+            ": for ever (ADR 0116, 1 site), sum (ADR 0120, 3 sites; unsettled: a point, another point)"
+        );
+        assert_eq!(preview_constructs_line(&[]), "");
+    }
+}

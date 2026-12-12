@@ -1,0 +1,56 @@
+-- test: the accumulation order settled by ADR 0120's amendment of 2026-12-10: an F64 sum adds in 32 lanes and an inner product in blocks of 64 terms. Each input is built so that every other power-of-two lane width from 1 to 256 (sum), and every other block size from 1 to 256 or one unbounded block (dot), gives other bits: S sums to 3.0 (1.0 for L up to 16, 2.0 for L from 64); D is 1.0 (0.0, 2.0, 3.0 or 4.0 for every other KB); D with an accumulator of 8.0 is 9.0 (8.0, 10.0, 11.0 or 12.0 for every other KB); and the fused chain gives -2^-60 where an unfused one gives 0.0
+-- spec: spec/29 §17
+-- grant: console
+-- expect: run-output "sum 4613937818241073152 4613937818241073152 4613937818241073152 4613937818241073152"
+-- expect: run-output "dot 4607182418800017408 4607182418800017408 4607182418800017408 4621256167635550208"
+-- expect: run-output "fused 13560338478012563456"
+module order
+
+-- Fixture S: 2^53, 2^54, 2.0, -2^53, -2^54 and 1.0 at 0, 1, 17, 32, 33 and 64, of 65 elements.
+lanes() -> Array[F64]
+  ensures result.len == 65
+=
+  const zero = 0.0
+  var x = array_filled(length: 65, value: zero)
+  edit x.set(index: 0, item: 9007199254740992.0)
+  edit x.set(index: 1, item: 18014398509481984.0)
+  edit x.set(index: 17, item: 2.0)
+  edit x.set(index: 32, item: -9007199254740992.0)
+  edit x.set(index: 33, item: -18014398509481984.0)
+  edit x.set(index: 64, item: 1.0)
+  x
+
+-- Fixture D: -2^53, -1.0, 1.0, 2.0, 2^54 and -2^53 at 31, 62, 63, 64, 65 and 66, of 67 terms.
+blocks() -> Array[F64]
+  ensures result.len == 67
+=
+  const zero = 0.0
+  var x = array_filled(length: 67, value: zero)
+  edit x.set(index: 31, item: -9007199254740992.0)
+  edit x.set(index: 62, item: -1.0)
+  edit x.set(index: 63, item: 1.0)
+  edit x.set(index: 64, item: 2.0)
+  edit x.set(index: 65, item: 18014398509481984.0)
+  edit x.set(index: 66, item: -9007199254740992.0)
+  x
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const s = lanes()
+  const whole = matrix(rows: 5, columns: 13, elements: s.to_list()).sum()
+  const row = matrix(rows: 1, columns: 65, elements: s.to_list()).row_sums().get(index: 0)
+  const column = matrix(rows: 65, columns: 1, elements: s.to_list()).column_sums().get(index: 0)
+  @console.print("sum {s.sum().to_bits()} {whole.to_bits()} {row.to_bits()} {column.to_bits()}")
+  const d = blocks()
+  const ones = array_filled(length: 67, value: 1.0)
+  const a = matrix(rows: 1, columns: 67, elements: d.to_list())
+  const b = matrix(rows: 67, columns: 1, elements: ones.to_list())
+  const product = a.multiply(by: b).get(row: 0, column: 0)
+  const applied = a.multiply_array(by: ones).get(index: 0)
+  var c = matrix_filled(rows: 1, columns: 1, value: 8.0)
+  edit c.add_product(of: a, and: b)
+  @console.print("dot {d.dot(with: ones).to_bits()} {product.to_bits()} {applied.to_bits()} {c.get(row: 0, column: 0).to_bits()}")
+  const fx: Array[F64] = array([-1.0, 1.0 + 0.000000000931322574615478515625])
+  const fy: Array[F64] = array([1.0, 1.0 - 0.000000000931322574615478515625])
+  @console.print("fused {fx.dot(with: fy).to_bits()}")
