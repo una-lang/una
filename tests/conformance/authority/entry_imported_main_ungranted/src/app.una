@@ -1,0 +1,6 @@
+-- test: an imported `main` of the entry module is checked against the grants as a declared one is, at its own `uses` clause (spec/05 §7 rule 2, #2956)
+-- spec: spec/05 §7
+-- expect: error U3012 at src/inner.una:4:3
+module app
+
+import inner (main)

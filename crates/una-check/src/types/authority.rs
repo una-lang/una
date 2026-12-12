@@ -2502,12 +2502,24 @@ pub(crate) fn grants(
         None => settings.grants.iter().map(|g| g.value.clone()).collect(),
     };
     let granted = granted(&strings);
+    let Some(entry) = env.modules.get(module) else {
+        return;
+    };
     for &name in names {
-        let Some(Entity::Function(id)) = env
-            .modules
-            .get(module)
-            .and_then(|m| m.lower.get(name).copied())
-        else {
+        // A function the host calls may be declared in the module or imported into it (#2956):
+        // an imported one is checked exactly as a declared one, at its own `uses` clauses, a
+        // dependency's included, whose modules report as the package's own do. So a package
+        // that `una check` passes does not hide an ungranted `uses` behind an import. A
+        // declaration of the module wins over an import of the same name, as in name
+        // resolution.
+        let entity = match entry.lower.get(name) {
+            Some(&entity) => entity,
+            None => match entry.imports.get(name) {
+                Some(&entity) => entity,
+                None => continue,
+            },
+        };
+        let Entity::Function(id) = entity else {
             continue;
         };
         if let Some(def) = env.functions.get(id) {
@@ -2517,7 +2529,7 @@ pub(crate) fn grants(
 }
 
 /// U3012 for each `uses` of `name`, a function the host calls: `main`, or a function of a
-/// `[drive]` module.
+/// `[drive]` or `serve` module, declared or imported, each at its `uses` clause.
 fn function_grants(
     env: &Env<'_>,
     settings: &Manifest,

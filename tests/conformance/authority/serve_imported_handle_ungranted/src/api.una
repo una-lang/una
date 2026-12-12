@@ -1,0 +1,6 @@
+-- test: an imported `handle` of the served module is checked against the grants as a declared one is, at its own `uses` clause (spec/31 §7, #2956)
+-- spec: spec/31 §7
+-- expect: error U3012 at src/logic.una:6:3
+module api
+
+import logic (handle)
