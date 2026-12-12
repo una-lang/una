@@ -30,6 +30,7 @@ on:
       - scripts/hosted-evidence.sh
       - scripts/time-policy.py
       - scripts/time-checks.tsv
+      - scripts/time-channel-record.tsv
       - scripts/time-policy-fixtures/**
       - scripts/local-ci.sh
       - scripts/local-ci/**
@@ -148,6 +149,10 @@ jobs:
         if: always() && matrix.leg == 'linux'
         run: |
           sed -n 's/^time-policy: WARN timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*\) (noisy runner: failed, then passed 2 runs alone, 2 of 3 on x86-64, #2827)$/::warning title=timing-channel warning (not a pass)::\1 failed its oracle on this noisy runner, then passed 2 runs alone (2 of 3; Owner decision 67, #2827)/p' \
+            "$RUNNER_TEMP/evidence/linux.log" || true
+          # Owner decision 92 (2026-12-12): a verdict that failed without 2 of 3 is recorded, not
+          # failed; the quiet Mac's timing-channels gate decides. Each is an annotation too.
+          sed -n 's/^time-policy: RECORD timing-channel \(crates\/[A-Za-z0-9_./-]*::[A-Za-z0-9_]*\)=\(failed,[a-z]*,[a-z]*\) (hosted runner: the quiet Mac decides, Owner decision 92)$/::warning title=timing-channel verdict recorded (not a pass)::\1 failed its oracle on this hosted runner (\2); recorded, the quiet Mac decides (Owner decision 92)/p' \
             "$RUNNER_TEMP/evidence/linux.log" || true
       - name: Keep the evidence
         if: always()

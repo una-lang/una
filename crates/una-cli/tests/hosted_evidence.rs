@@ -269,6 +269,76 @@ fn the_runner_s_timing_channel_warnings_need_two_of_three_on_the_runner() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// Owner decision 92 (2026-12-12): a timing-channel verdict that failed on the hosted runner
+/// without 2 of 3 is recorded, not failed. The linux leg's manifest names it as
+/// `timing_channel_record`, `PATH::TEST=failed,R2,R3`, the same entry as in
+/// `timing_channel_runs`; the evidence passes and prints it for the nightly record, and a value
+/// that is not such an entry, or that the runs do not hold, fails the evidence.
+#[test]
+fn the_runner_s_recorded_timing_verdicts_are_printed_and_never_fail_the_evidence() {
+    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hosted-evidence-record");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let served = tmp.join("served");
+    let test = "crates/una-cli/tests/timing_channels.rs::serve_prefix_secret_interpreter";
+    let three = format!("{test}=failed,failed,failed");
+    let run = |record: &str, runs: &str| {
+        artifact(
+            &served,
+            "linux",
+            SHA,
+            &[
+                ("timing_channel_warn", ""),
+                ("timing_channel_runs", runs),
+                ("timing_channel_record", record),
+            ],
+            "",
+        );
+        let output = evidence(&tmp, "linux", &one_run(), &hosted_jobs(), &served);
+        (output.status.code(), stdout(&output))
+    };
+    let (code, out) = run(&three, &three);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(
+        out.lines().any(|line| line
+            == format!(
+                "hosted: timing-channel RECORD {three} (hosted runner: the quiet Mac decides, Owner decision 92)"
+            )),
+        "{out}"
+    );
+    assert!(!out.contains("hosted: timing-channel WARN"), "{out}");
+    // None recorded, or a manifest of before the key: no such line.
+    for record in ["", "<none>"] {
+        let (code, out) = run(record, "");
+        assert_eq!(code, Some(0), "{record}: {out}");
+        assert!(!out.contains("hosted: timing-channel RECORD"), "{out}");
+    }
+    // A record that the runs do not hold, or that is not PATH::TEST=failed,R2,R3: a failure.
+    for (record, runs, words) in [
+        (three.as_str(), "", "its timing_channel_runs does not"),
+        (
+            three.as_str(),
+            &*format!("{test}=failed,failed,passed"),
+            "its timing_channel_runs does not",
+        ),
+        (
+            &*format!("{test}=passed,failed,failed"),
+            &*format!("{test}=passed,failed,failed"),
+            "not PATH::TEST=failed,R2,R3",
+        ),
+        (
+            "serve_prefix_secret_native;rm",
+            "",
+            "not PATH::TEST=failed,R2,R3",
+        ),
+    ] {
+        let (code, out) = run(record, runs);
+        assert_eq!(code, Some(1), "{record}: {out}");
+        assert!(out.contains(words), "{record}: {out}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 #[test]
 fn any_other_commit_machine_result_or_digest_fails() {
     let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hosted-evidence-fail");

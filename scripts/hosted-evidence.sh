@@ -183,7 +183,8 @@ fi
 # of its runs again alone: 2 of 3). The evidence then passes with the warning; the `linux` gate
 # of scripts/release-gates.sh still needs its quiet Mac's `timing-channels` gate to have passed
 # the same test: it fails when the Mac failed it (confirmed), and could not run without a Mac
-# result. A warning without that record fails the evidence.
+# result. A warning without that record fails the evidence. A verdict recorded on the runner
+# (timing_channel_record, Owner decision 92) is printed and does not fail the evidence.
 if [ "$leg" = linux ]; then
     warned=$(value timing_channel_warn)
     runs=" $(value timing_channel_runs) "
@@ -197,6 +198,21 @@ if [ "$leg" = linux ]; then
     done
     if [ -n "$warned" ]; then
         echo "hosted: timing-channel WARN $warned (failed, then passed 2 runs alone on the runner: 2 of 3 on x86-64, #2827)"
+    fi
+    # The verdicts recorded on the runner instead of failing the leg (Owner decision 92): each
+    # `PATH::TEST=failed,R2,R3`, the same entry as in timing_channel_runs. They never hold the
+    # release: the quiet Mac's `timing-channels` gate decides; this line keeps them in the record.
+    recorded=$(value timing_channel_record)
+    for entry in $recorded; do
+        printf '%s' "$entry" | grep -Eqx 'crates/[A-Za-z0-9_./-]+::[A-Za-z0-9_]+=failed,(passed|failed),(passed|failed)' \
+            || fail "the manifest's timing_channel_record names $entry, not PATH::TEST=failed,R2,R3"
+        case $runs in
+            *" $entry "*) ;;
+            *) fail "the manifest's timing_channel_record names $entry, and its timing_channel_runs does not (Owner decision 92)" ;;
+        esac
+    done
+    if [ -n "$recorded" ]; then
+        echo "hosted: timing-channel RECORD $recorded (hosted runner: the quiet Mac decides, Owner decision 92)"
     fi
 fi
 # The runner's log, every line after `| `, so that no line of it can read as one of this
