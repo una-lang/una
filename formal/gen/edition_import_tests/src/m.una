@@ -1,0 +1,81 @@
+module m
+
+import std.time (Deadline, millisecond)
+
+--- The control: no construct of edition 0.4 or 0.5 that F1 lacks, so the model reads it.
+pub plain(x: Int) -> Int = x + 1
+
+--- A module constant of type `Int` (ADR 0126): elaboration substitutes its value at each reference.
+pub const limit: Int = 10
+
+--- A module constant of type `F64`.
+pub const rate: F64 = 0.5
+
+--- `const` and `var` (ADR 0137), which elaborate as `let` and `let edit` do in edition 0.4.
+pub clamped(xs: List[Int]) -> Int
+=
+  var total = 0
+  for x in xs
+    const step = if x > limit then limit else x
+    total = total + step
+  total
+
+--- `simd` as a name, no longer reserved in edition 0.5 (ADR 0120).
+pub simd(x: Int) -> Int = x * 2
+
+--- A reference to the `F64` constant.
+pub scaled(x: F64) -> F64 = x * rate
+
+--- `Decimal[s]` (ADR 0120).
+pub cents(t: Text) -> Result[Decimal[2], ParseError] = attempt parse_decimal(t, scale: 2)
+
+--- `F32` (ADR 0120).
+pub halved(x: F32) -> F32 = x / 2.0
+
+--- `Complex[F64]` (ADR 0120).
+pub unit_circle() -> Complex[F64] = complex(re: 1.0, im: 0.0)
+
+--- A dense value, its lane-blocked sum and its inner product (ADR 0120).
+pub norm_like(xs: List[F64]) -> F64
+=
+  const a: Array[F64] = array(xs)
+  a.sum() + a.dot(with: a)
+
+--- `e within d`, a deadline (ADR 0117).
+pub bounded(n: Int) -> Result[Int, Deadline] = attempt plain(n) within 20 * millisecond
+
+--- `first of`, a race (ADR 0117).
+pub raced(i: Int) -> Int
+=
+  first of
+    plain(i)
+    plain(i)
+
+--- A task's work.
+noop() -> Unit = unit
+
+--- `tasks` and `start` (ADR 0117).
+pub started() -> Unit
+=
+  tasks
+    start noop()
+  unit
+
+--- `for ever within d` (ADR 0116), whose deadline is timing.
+pub polled() -> Unit
+  diverges
+=
+  for ever within 20 * millisecond
+    stop
+  unit
+
+--- `diverges` (ADR 0116), with a `for ever` the model reads.
+pub spin() -> Unit
+  diverges
+=
+  var k = 0
+  for ever
+    k = k + 1
+
+--- What reaches a construct F1 lacks: a call of `raced`.
+pub caller(i: Int) -> Int = raced(i) + 1
