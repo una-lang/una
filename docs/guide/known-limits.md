@@ -9,6 +9,7 @@ This page lists what this release of Una does not do, or does only with limits, 
 - **The formal model covers a fragment.** No server, collection, task or deadline is proven by it: their information flow is decided by the checker's rules and tested. See [Assurance in this release](#assurance-in-this-release).
 - **Much is tested, not proven:** the native executable against the interpreter, the security hunts and the timing oracles. See [Assurance in this release](#assurance-in-this-release).
 - **Some numeric forms of edition `0.5` are not implemented yet,** such as ranges with float bounds and `simd required`. See [Numerics and collections](#numerics-and-collections).
+- **A product of two variables is refused in a contract and unproven in code,** in editions up to `0.5`. See [Products of two variables](#products-of-two-variables).
 - **Servers do not serve `https` yet,** and three of their limits have no share per peer. See [Servers](#servers).
 - **A deadline cuts only three kinds of waits,** and the labels of concurrent work are coarser than the design intends. See [Tasks and timing](#tasks-and-timing).
 - **Una runs on macOS on arm64 and on Linux with glibc 2.28 or later,** on arm64 and x86-64; on Windows only through WSL 2. See [Platforms](#platforms).
@@ -43,6 +44,64 @@ These limits are those of [`spec/28`](../spec/28-collections.md) and [`spec/29`]
 - **No range with float or decimal bounds.** `x in 0.5..1.0` is a syntax error (U0101, "expected an integer"), and so is `Decimal[2] in 0.00..100.00`; a range with integer bounds over an `F64` is U2001. Write the bound as a refinement with `where` (`spec/29`, "What has landed", and §16 rule 14).
 - **Steps not landed yet.** `spec/29` lists, in each section, what is still refused until a later step: `simd required`, `to_finite`, and the `F32` and complex element types of dense values (§17, "What has landed"); the conversions between `Decimal[s]` and `F32` (§16 rule 14, §18 rule 15); and the hash of a complex value and complex elements of dense values (§19 rule 10).
 - **Few methods in contracts.** In a contract, a `where` clause or a predicate, a `HashMap` or a `HashSet` offers only `.len` and `has`: its other methods there are U2014 (`spec/28 §7` rule 8).
+
+### Products of two variables
+
+In editions up to `0.5`, the solver treats the product of two values that are not literals as an unknown function: it knows that the product of two non-negative values is non-negative, and nothing else, no upper bound included (`spec/12 §2`, ADR 0033 rule 5). Two things follow.
+
+- **In a clause, `a * b` of two non-literals is U2014.** A `where`, `requires` or `ensures` admits `*` only where at least one operand is a literal (`spec/03 §3`). A module constant of edition `0.5` counts as a literal there since v0.5.5 (#2581).
+- **In code, the `overflow` obligation of such a product on a fixed-width type is U5002.** The product has no upper bound for the solver, so the obligation is `unknown`, and `unknown` is an error, even when the declared ranges of the factors keep the product within the type (`spec/18 §3` rule 1).
+
+A covenant that compares a holder's assets with a floor in basis points, where the floor is an input, meets both:
+
+```una
+-- edition 0.5
+-- fails with U2014
+module covenant
+
+pub kind Bps = I64 in 0..10000
+
+pub kind Cents = I64 in 0..900000000000000
+
+--- Whether `held` covers `floor` basis points of `net`.
+pub covered(floor: Bps, net: Cents, held: Cents) -> Bool
+  requires held * 10000 >= floor * net
+=
+  true
+```
+
+```una
+-- edition 0.5
+-- fails with U5002
+module covenant
+
+pub kind Bps = I64 in 0..10000
+
+pub kind Cents = I64 in 0..900000000000000
+
+--- The product of the floor and the net assets, before it is scaled down by 10000.
+pub required(floor: Bps, net: Cents) -> I64 = floor * net
+```
+
+The workaround is to make one factor a module constant, which is a literal in a contract and in code, so the product is linear and its `overflow` obligation is proven from the range of the other factor:
+
+```una
+-- edition 0.5
+module covenant
+
+pub kind Cents = I64 in 0..900000000000000
+
+--- The floor of the covenant, in basis points of the net assets.
+const floor_bps: I64 = 2500
+
+--- Whether `held` covers the floor of the covenant.
+pub covered(net: Cents, held: Cents) -> Bool
+  ensures result == (held * 10000 >= floor_bps * net)
+=
+  held * 10000 >= floor_bps * net
+```
+
+When the floor is an input, the other workaround is a guard in code that bounds the product before it is computed. Edition `0.6` is planned to admit the product of two variables in a contract and to bound it from the factors' declared types; until it lands and a release serves it, the limit above holds in every edition that this release serves.
 
 ## Servers
 
