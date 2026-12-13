@@ -1,0 +1,11 @@
+ita drive_declared_step_granted
+  version 0.1.0
+  edition 0.5
+
+run
+  grants
+    console
+
+drive
+  module game
+  ticks 1

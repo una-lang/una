@@ -1,5 +1,6 @@
--- test: an imported `step` of the driven module is checked against the grants as a declared one is, at its own `uses` clause (spec/26 §2, #2956)
+-- test: an imported `init` and `step` of the driven module are refused at the `drive` section's `module` line, since the host calls only the functions the module declares (#3082), and the imported `step` is still checked against the grants as a declared one is, at its own `uses` clause (spec/26 §2, #2956)
 -- spec: spec/26 §2
+-- expect: error U7008 at ita.una:10:10
 -- expect: error U3012 at src/logic.una:9:3
 module game
 

@@ -1,0 +1,14 @@
+-- test: a driven module that declares its `init` and `step` itself, whose `uses` the grants allow, checks clean: the accepted twin of `drive_imported_step_granted`, with only `Console[print]` of `public` values, which the tick-timing rule allows in `step` (spec/26 §2, #3082)
+-- spec: spec/26 §2
+-- expect: ok
+module game
+
+import std.drive (Tick)
+
+pub init() -> Int = 0
+
+pub step(edit count: Int, input: Tick) -> Unit
+  uses @console: Console[print]
+=
+  count = count + 1
+  @console.print("step {count}")
