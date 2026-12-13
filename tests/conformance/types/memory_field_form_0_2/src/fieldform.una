@@ -1,15 +1,13 @@
 -- test: edition 0.2: the field form `x.f` of a function whose one parameter is declared `take` or `edit` is U2020 at the receiver, as in every edition with conventions (spec/04 §3, spec/17 §3 rule 2, #3083)
 -- spec: spec/17 §3
--- expect: error U2020 at src/fieldform.una:21:11
--- expect: error U2020 at src/fieldform.una:27:3
+-- expect: error U2020 at src/fieldform.una:19:11
+-- expect: error U2020 at src/fieldform.una:25:3
 module fieldform
 
 pub kind Tally
   count: Int
 
-eat(take xs: List[Int]) -> Int
-=
-  xs.len
+eat(take xs: List[Int]) -> Int = xs.len
 
 bump(edit t: Tally) -> Unit
 =

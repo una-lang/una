@@ -3,7 +3,7 @@
 -- expect: error U2020 at src/fieldform.una:27:13
 -- expect: error U2020 at src/fieldform.una:34:3
 -- expect: error U2020 at src/fieldform.una:41:3
--- expect: error U2020 at src/fieldform.una:47:3
+-- expect: error U2020 at src/fieldform.una:45:28
 module fieldform
 
 pub kind Tally
@@ -42,6 +42,4 @@ pub chain_edit() -> Int
   w.tally.count
 
 --- Inside an expression, `[3].eat` passes a list with no `take`.
-pub nested_take() -> Int
-=
-  [3].eat + 1
+pub nested_take() -> Int = [3].eat + 1
