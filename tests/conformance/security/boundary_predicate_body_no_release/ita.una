@@ -5,8 +5,8 @@ ita case
 trusted
   demo.release
 
-boundaries
-  demo.vendor
-
 escapes
   checked per module 1
+
+boundaries
+  demo.vendor
