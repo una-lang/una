@@ -742,7 +742,7 @@ pub shout(names: List[Text]) -> Unit
 
 Constructors follow related rules:
 
-- Records and variants with two or more fields need every field labeled (punning allowed). An unlabeled field is U2004 ("`P` has 2 fields, so every argument needs its field's label"); missing or unknown fields are U2009. A `when` pattern puns the same way, `is V(f)` for `is V(f: f)`, and the names it binds are new locals (§5.3).
+- Records and variants with two or more fields need every field labeled (punning allowed). An unlabeled field is U2004 ("`P` has 2 fields, so every argument needs its field's label"); missing or unknown fields are U2009. A `when` pattern on such a variant puns the same way, `is V(f)` for `is V(f: f)`, and the names it binds are new locals (§5.3); on a single-field variant, `is Some(a)` binds the field under any name.
 - Any order of labeled fields type-checks, but the canonical form is declaration order (§13): `una check` reports another order as U7001, and `una fmt` rewrites it.
 - A single-field constructor may omit the label: `Some(r)`, `Ok(v)`. Extra arguments to a single-field constructor, and parentheses after a variant without fields, are U2009.
 - A variant with fields is not a value on its own: `e == Found` is U2009, with the repair `e is Found`.
