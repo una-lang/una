@@ -7666,13 +7666,19 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
         // The number in `join_paths` of each path that ties a binder, stored once.
         let mut numbers: BTreeMap<usize, usize> = BTreeMap::new();
-        for (binder, on) in path_binders(ctx, &[], paths) {
+        'binders: for (binder, on) in path_binders(ctx, &[], paths) {
             let mut level = Vec::with_capacity(on.len());
             for path in on {
                 let number = match numbers.get(&path) {
                     Some(number) => *number,
                     None => {
-                        self.join_paths.push(paths[path].clone());
+                        // INVARIANT: `path_binders` numbers the entries of `paths`, so `get`
+                        // finds each one; were it to refuse, the binder stays tied to no join,
+                        // as a binder of a path the model cannot be asked about does.
+                        let Some(formula) = paths.get(path) else {
+                            continue 'binders;
+                        };
+                        self.join_paths.push(formula.clone());
                         let number = self.join_paths.len() - 1;
                         numbers.insert(path, number);
                         number
@@ -8124,25 +8130,37 @@ impl<'p, 'i> Walker<'p, 'i> {
                 return Vec::new();
             };
             // A path the model cannot be asked about leaves the term as it was before #3088:
-            // tied to no join, and none of its paths is asked for.
-            let all = levels.iter().flatten().all(|number| {
-                *declared.entry(*number).or_insert_with(|| {
-                    self.join_paths
-                        .get(*number)
-                        .is_some_and(|path| declares(path, &constants, &functions))
-                })
-            });
-            if !all {
-                return Vec::new();
-            }
-            levels
+            // tied to no join, and none of its paths is asked for. `tie_join` records a number
+            // only after it pushes its path, so every number names one; a number that did not
+            // would leave the term untied too.
+            let Some(found) = levels
                 .iter()
                 .map(|level| {
                     level
                         .iter()
-                        .map(|number| {
+                        .map(|number| self.join_paths.get(*number).map(|path| (*number, path)))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Vec::new();
+            };
+            let all = found.iter().flatten().all(|(number, path)| {
+                *declared
+                    .entry(*number)
+                    .or_insert_with(|| declares(path, &constants, &functions))
+            });
+            if !all {
+                return Vec::new();
+            }
+            found
+                .iter()
+                .map(|level| {
+                    level
+                        .iter()
+                        .map(|(number, path)| {
                             *asked.entry(*number).or_insert_with(|| {
-                                join_paths.push(self.join_paths[*number].clone());
+                                join_paths.push((*path).clone());
                                 join_paths.len() - 1
                             })
                         })
@@ -8150,8 +8168,8 @@ impl<'p, 'i> Walker<'p, 'i> {
                 })
                 .collect()
         };
-        for term in applications.iter().cloned() {
-            match &term {
+        for term in &applications {
+            match term {
                 F::Const(Const {
                     name,
                     role: ConstRole::Plain,
@@ -8180,12 +8198,12 @@ impl<'p, 'i> Walker<'p, 'i> {
                     // Of the binders of one name on the same paths, the latest rebind shows:
                     // the value before the assignment, when the obligation is about the
                     // assigned one.
-                    let paths = paths_of(&term);
-                    let joins = joins_of(&term);
+                    let paths = paths_of(term);
+                    let joins = joins_of(term);
                     let key = (source.clone(), Vec::new(), paths.clone(), joins.clone());
                     if out
                         .get(&key)
-                        .is_some_and(|shown| rebind_number(&shown.term) > rebind_number(&term))
+                        .is_some_and(|shown| rebind_number(&shown.term) > rebind_number(term))
                     {
                         continue;
                     }
@@ -8232,14 +8250,14 @@ impl<'p, 'i> Walker<'p, 'i> {
                         }
                         _ => (format!("{owner}.len"), base_type(Base::Int)),
                     };
-                    let label = self.term_label(&term, ctx);
+                    let label = self.term_label(term, ctx);
                     let value = Tv {
                         f: term.clone(),
                         ty,
                     };
-                    let guards = variant_guards(&term);
-                    let paths = paths_of(&term);
-                    let joins = joins_of(&term);
+                    let guards = variant_guards(term);
+                    let paths = paths_of(term);
+                    let joins = joins_of(term);
                     let key = (
                         name.clone(),
                         guards.iter().map(|(_, v)| *v).collect(),
