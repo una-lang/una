@@ -88,6 +88,9 @@ pub struct Obligation {
     /// hypothesis dropped, when a refutation of the cone query is not final: the refutation is
     /// then decided by this one (ADR 0114 rule 8.3, "Order").
     pub(crate) full: Option<Query>,
+    /// The paths of the joins that tie a shown term (`Shown::joins`), each a formula of the
+    /// query whose value the model gives (#3088).
+    pub(crate) join_paths: Vec<F>,
 }
 
 /// What a binding that a loop updates holds, for the reason of an obligation the loop leaves
@@ -225,6 +228,13 @@ pub(crate) struct Shown {
     /// of those paths, from 0. The binder is unconstrained on the others, so it shows only
     /// when the model takes one of them (#3075). Empty: it shows on every path.
     pub(crate) paths: Vec<usize>,
+    /// For a term of a binder that only some paths of a join bind (a branch that is not in
+    /// tail position, or a task of `together`): for each join that ties it, the indices into
+    /// the obligation's `join_paths` of the paths that bind it. The join asserts its paths
+    /// only as a disjunction, so the binder is unconstrained unless the model makes one of
+    /// those paths true; it shows only when the model does, at every join (#3088). Empty: no
+    /// join ties it.
+    pub(crate) joins: Vec<Vec<usize>>,
 }
 
 /// How a value shows.
@@ -280,6 +290,10 @@ pub fn obligations(
                         walker.lambdas.clear();
                         // Each operation's definitions are its own (ADR 0114 rule 8.3).
                         walker.let_defs.clear();
+                        // And its binders: a name of another operation's join is not one of
+                        // its own (#3088).
+                        walker.join_paths.clear();
+                        walker.join_binders.clear();
                         walker.handler_op(params, uses, capability_path, op);
                     }
                 }
@@ -329,15 +343,21 @@ pub fn obligations(
             for expectation in &example.expectations {
                 if let una_core::Expectation::Holds { result, check, .. } = expectation {
                     let mut ctx = Ctx::default();
+                    let join_binders = walker.join_binders.clone();
                     if let Some(ty) = leaves.iter().find_map(|l| l.value.as_ref().map(|v| &v.ty)) {
                         std::rc::Rc::make_mut(&mut ctx.types).insert(result.clone(), ty.clone());
                         let x = own(&ctx, result);
                         let paths: Vec<F> =
                             leaves.iter().map(|leaf| walker.path(leaf, 0, &x)).collect();
+                        // A binder of some of the paths is tied to them (#3088), for this
+                        // expectation only: the next one joins the paths under its own
+                        // `result`.
+                        walker.tie_join(&ctx, &paths);
                         ctx.define(F::or(paths));
                     }
                     let mut discarded = Vec::new();
                     walker.walk(check, &ctx, &mut discarded);
+                    walker.join_binders = join_binders;
                 }
             }
             all.extend(walker.obligations);
@@ -1552,6 +1572,11 @@ struct Walker<'p, 'i> {
     /// For the return obligation being pushed: each binder that some of its paths mention and
     /// others do not, with the numbers of the paths that mention it, from 0 (#3075).
     returned_paths: BTreeMap<String, Vec<usize>>,
+    /// The paths of the joins of the declaration walked that tie a binder, by number (#3088).
+    join_paths: Vec<F>,
+    /// For each binder that only some paths of a join bind: at each join that ties it, the
+    /// numbers in `join_paths` of the paths that bind it (#3088).
+    join_binders: BTreeMap<String, Vec<Vec<usize>>>,
     /// The conditions on the operations of the bindings of the declaration walked, by binding
     /// and operation (ADR 0092).
     conditions: BTreeMap<(Name, String), &'p Clause>,
@@ -1615,6 +1640,8 @@ impl<'p, 'i> Walker<'p, 'i> {
             loop_results: BTreeMap::new(),
             returned_forgotten: Vec::new(),
             returned_paths: BTreeMap::new(),
+            join_paths: Vec::new(),
+            join_binders: BTreeMap::new(),
             conditions: BTreeMap::new(),
             uses_of: BTreeSet::new(),
             lambda_binders: BTreeSet::new(),
@@ -2439,6 +2466,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                                         .iter()
                                         .map(|leaf| self.path(leaf, base, &component))
                                         .collect();
+                                    self.tie_join(&ctx, &options);
                                     paths.push(F::or(options));
                                 }
                             }
@@ -2487,6 +2515,9 @@ impl<'p, 'i> Walker<'p, 'i> {
                                     .iter()
                                     .map(|leaf| self.path(leaf, base, &x))
                                     .collect();
+                                // A branch that is not in tail position: a binder of some of
+                                // its paths is tied to them (#3088).
+                                self.tie_join(&ctx, &paths);
                                 ctx.define(F::or(paths));
                             }
                             // ADR 0071 D2: after a loop, a length-preserving binding has its
@@ -3493,8 +3524,13 @@ impl<'p, 'i> Walker<'p, 'i> {
                     predicate_ctx.define(F::eq(bound.f, checked.f.clone()));
                 }
                 let exact = std::mem::replace(&mut self.exact, true);
+                // The joins of the predicate's body tie its own binders, for its own
+                // obligations, and none of its facts reaches the code after it; the caller's
+                // ties stay out of it, so that no name of either can reach the other (#3088).
+                let join_binders = std::mem::take(&mut self.join_binders);
                 let mut predicate_leaves = Vec::new();
                 self.walk(predicate, &predicate_ctx, &mut predicate_leaves);
+                self.join_binders = join_binders;
                 self.exact = exact;
                 let env = Env {
                     vars: &|name| Some(own(ctx, name)),
@@ -7529,7 +7565,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             SourceLayout::Wrapped => shown_facts.iter().map(|text| unwrap_layout(text)).collect(),
         };
         self.add_definitions(&mut query);
-        let shown = self.shown(&query, ctx, &returned_paths);
+        let (shown, join_paths) = self.shown(&query, ctx, &returned_paths);
         // A shown value of a sum is read through its tag. When no assertion uses that tag, the
         // query would not declare it, and the model could not be read (#902): it is declared
         // here with its range, a fact every model of the query already satisfies.
@@ -7611,7 +7647,47 @@ impl<'p, 'i> Walker<'p, 'i> {
             divisions,
             unencodable: None,
             full,
+            join_paths,
         });
+    }
+
+    /// Ties each binder that only some `paths` of a join mention to those paths, as
+    /// [`path_binders`] ties a binder to the paths of a return obligation (#3088). A join is a
+    /// branch that is not in tail position, or a task of `together`: the context `ctx` before
+    /// it holds its paths only as their disjunction, so a binder of a path the model does not
+    /// make true is unconstrained, and its value is no value of the run. The binders of a join
+    /// inside a path of this one are tied by the inner join first; this one adds a level, so
+    /// such a binder shows only when the model makes both paths true. Linear in the size of
+    /// the hypotheses of `ctx` and of `paths`, with a logarithmic factor for the maps, as one
+    /// query over `ctx` is.
+    fn tie_join(&mut self, ctx: &Ctx, paths: &[F]) {
+        if paths.len() < 2 {
+            return;
+        }
+        // The number in `join_paths` of each path that ties a binder, stored once.
+        let mut numbers: BTreeMap<usize, usize> = BTreeMap::new();
+        'binders: for (binder, on) in path_binders(ctx, &[], paths) {
+            let mut level = Vec::with_capacity(on.len());
+            for path in on {
+                let number = match numbers.get(&path) {
+                    Some(number) => *number,
+                    None => {
+                        // INVARIANT: `path_binders` numbers the entries of `paths`, so `get`
+                        // finds each one; were it to refuse, the binder stays tied to no join,
+                        // as a binder of a path the model cannot be asked about does.
+                        let Some(formula) = paths.get(path) else {
+                            continue 'binders;
+                        };
+                        self.join_paths.push(formula.clone());
+                        let number = self.join_paths.len() - 1;
+                        numbers.insert(path, number);
+                        number
+                    }
+                };
+                level.push(number);
+            }
+            self.join_binders.entry(binder).or_default().push(level);
+        }
     }
 
     /// Starts a body: the loops of another one made nothing fresh here (ADR 0071 D3).
@@ -8005,27 +8081,95 @@ impl<'p, 'i> Walker<'p, 'i> {
     }
 
     /// The terms a counterexample shows: named binders, `result`, and the fields and lengths
-    /// over them, by name.
+    /// over them, by name; and the paths of the joins that tie them (`Shown::joins`).
     fn shown(
         &self,
         query: &Query,
         ctx: &Ctx,
         returned_paths: &BTreeMap<String, Vec<usize>>,
-    ) -> Vec<Shown> {
+    ) -> (Vec<Shown>, Vec<F>) {
         // By source name, the variants that guard the term and the paths that bind its
         // binder: the fields of two variants that share a name are two terms, and the model's
         // tag picks the one that shows; two binders of one name on different paths of a
-        // return obligation are two terms, and the model's path picks the one that shows
-        // (#3075).
-        let mut out: BTreeMap<(String, Vec<usize>, Vec<usize>), Shown> = BTreeMap::new();
+        // return obligation, or of a join, are two terms, and the model's path picks the one
+        // that shows (#3075, #3088).
+        type Key = (String, Vec<usize>, Vec<usize>, Vec<Vec<usize>>);
+        let mut out: BTreeMap<Key, Shown> = BTreeMap::new();
         let paths_of = |term: &F| {
             root_binder(term)
                 .and_then(|name| returned_paths.get(name))
                 .cloned()
                 .unwrap_or_default()
         };
-        for term in query.applications() {
-            match &term {
+        let applications = query.applications();
+        // The constants and functions the query declares. The model gives the value of a
+        // join's path only when the query declares every name in it, so that asking for it
+        // declares nothing new and the query the solver decides is the same (#3088).
+        let constants: BTreeSet<&Const> = applications
+            .iter()
+            .filter_map(|term| match term {
+                F::Const(constant) => Some(constant),
+                _ => None,
+            })
+            .collect();
+        let functions: BTreeSet<&str> = applications
+            .iter()
+            .filter_map(|term| match term {
+                F::App { fun, .. } => Some(fun.name.as_str()),
+                _ => None,
+            })
+            .collect();
+        // Whether the query declares each path, by its number in `join_paths`; and the paths
+        // asked for, with their index in the obligation's paths.
+        let mut declared: BTreeMap<usize, bool> = BTreeMap::new();
+        let mut asked: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut join_paths: Vec<F> = Vec::new();
+        let mut joins_of = |term: &F| -> Vec<Vec<usize>> {
+            let Some(levels) = root_binder(term).and_then(|name| self.join_binders.get(name))
+            else {
+                return Vec::new();
+            };
+            // A path the model cannot be asked about leaves the term as it was before #3088:
+            // tied to no join, and none of its paths is asked for. `tie_join` records a number
+            // only after it pushes its path, so every number names one; a number that did not
+            // would leave the term untied too.
+            let Some(found) = levels
+                .iter()
+                .map(|level| {
+                    level
+                        .iter()
+                        .map(|number| self.join_paths.get(*number).map(|path| (*number, path)))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Vec::new();
+            };
+            let all = found.iter().flatten().all(|(number, path)| {
+                *declared
+                    .entry(*number)
+                    .or_insert_with(|| declares(path, &constants, &functions))
+            });
+            if !all {
+                return Vec::new();
+            }
+            found
+                .iter()
+                .map(|level| {
+                    level
+                        .iter()
+                        .map(|(number, path)| {
+                            *asked.entry(*number).or_insert_with(|| {
+                                join_paths.push((*path).clone());
+                                join_paths.len() - 1
+                            })
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        for term in &applications {
+            match term {
                 F::Const(Const {
                     name,
                     role: ConstRole::Plain,
@@ -8054,11 +8198,12 @@ impl<'p, 'i> Walker<'p, 'i> {
                     // Of the binders of one name on the same paths, the latest rebind shows:
                     // the value before the assignment, when the obligation is about the
                     // assigned one.
-                    let paths = paths_of(&term);
-                    let key = (source.clone(), Vec::new(), paths.clone());
+                    let paths = paths_of(term);
+                    let joins = joins_of(term);
+                    let key = (source.clone(), Vec::new(), paths.clone(), joins.clone());
                     if out
                         .get(&key)
-                        .is_some_and(|shown| rebind_number(&shown.term) > rebind_number(&term))
+                        .is_some_and(|shown| rebind_number(&shown.term) > rebind_number(term))
                     {
                         continue;
                     }
@@ -8075,6 +8220,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                             label: ty.deep_label(),
                             guards: Vec::new(),
                             paths,
+                            joins,
                         },
                     );
                 }
@@ -8104,17 +8250,19 @@ impl<'p, 'i> Walker<'p, 'i> {
                         }
                         _ => (format!("{owner}.len"), base_type(Base::Int)),
                     };
-                    let label = self.term_label(&term, ctx);
+                    let label = self.term_label(term, ctx);
                     let value = Tv {
                         f: term.clone(),
                         ty,
                     };
-                    let guards = variant_guards(&term);
-                    let paths = paths_of(&term);
+                    let guards = variant_guards(term);
+                    let paths = paths_of(term);
+                    let joins = joins_of(term);
                     let key = (
                         name.clone(),
                         guards.iter().map(|(_, v)| *v).collect(),
                         paths.clone(),
+                        joins.clone(),
                     );
                     out.insert(
                         key,
@@ -8125,6 +8273,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                             label,
                             guards,
                             paths,
+                            joins,
                         },
                     );
                 }
@@ -8133,7 +8282,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
         // Of the terms of one name that the model holds, the run shows the latest binder's
         // ([`binder_number`]).
-        out.into_values().collect()
+        (out.into_values().collect(), join_paths)
     }
 
     /// The label of a shown term: its binder's declared type, deeply, and for a field or a
@@ -8636,10 +8785,12 @@ fn variant_guards(term: &F) -> Vec<(F, usize)> {
 /// binders of one name in source order, so along one path the latest binding has the highest
 /// number (`spec/12 §7`: a rebound binding shows its latest value).
 pub(crate) fn binder_number(term: &F) -> usize {
-    root_binder(term)
-        .and_then(|name| name.split_once('%'))
-        .and_then(|(_, number)| number.parse().ok())
-        .unwrap_or(0)
+    match term {
+        F::App { fun, args } if matches!(fun.role, FunRole::Field { .. } | FunRole::Len) => {
+            args.first().map_or(0, binder_number)
+        }
+        _ => rebind_number(term),
+    }
 }
 
 /// The binder a shown term reads: the term itself, or the owner at the root of a field or a
@@ -8659,6 +8810,18 @@ fn root_binder(term: &F) -> Option<&str> {
             _ => return None,
         }
     }
+}
+
+/// Whether the query whose constants and functions are these declares every name in `f`, so
+/// that asking the model for the value of `f` declares nothing new (#3088).
+fn declares(f: &F, constants: &BTreeSet<&Const>, functions: &BTreeSet<&str>) -> bool {
+    let mut terms = Vec::new();
+    f.visit(&mut terms);
+    terms.iter().all(|term| match term {
+        F::Const(constant) => constants.contains(constant),
+        F::App { fun, .. } => functions.contains(fun.name.as_str()),
+        _ => true,
+    })
 }
 
 /// The binders that some paths of a return obligation mention and others do not, with the
@@ -9967,6 +10130,125 @@ mod tests {
         );
         assert_eq!(binder_number(&weight(var("rest%2", load))), 2);
         assert_eq!(binder_number(&var("rest", load)), 0);
+    }
+
+    #[test]
+    fn a_binder_of_some_paths_of_a_join_is_tied_to_them_at_each_join() {
+        // #3088: `const weight = if compact` with `1`, else `const inner = if fragile` with
+        // `const rest = large()` and `rest.weight`, else `4`, then `inner`. Neither branch is
+        // in tail position: the joins hold their paths only as a disjunction. `rest` is tied
+        // to the inner join's first path and to the outer join's second; `inner` to the outer
+        // join's second; a binder in scope before a join, to none.
+        let program = Program::default();
+        let index = Index::new(&program);
+        let sources = SourceDb::new();
+        let mut walker = Walker::new(&index, &sources, "m", SourceLayout::Joined);
+        let load = "u!Kind_m_Load";
+        let rest_weight = F::App {
+            fun: SmtFun {
+                name: "u!f!m!Load!weight".to_owned(),
+                args: vec![load.to_owned()],
+                result: "Int".to_owned(),
+                role: FunRole::Field {
+                    module: "m".to_owned(),
+                    kind: "Load".to_owned(),
+                    variant: 0,
+                    index: 0,
+                    variants: 1,
+                },
+            },
+            args: vec![var("rest", load)],
+        };
+        let compact = var("compact", "Bool");
+        let fragile = var("fragile", "Bool");
+        let inner = var("inner", "Int");
+        let weight = var("weight", "Int");
+        let mut ctx = Ctx::default();
+        for name in ["compact", "fragile"] {
+            std::rc::Rc::make_mut(&mut ctx.types).insert(name.to_owned(), base(Base::Bool));
+        }
+        // The inner join, in the outer join's second branch, once `inner` is bound.
+        let mut inner_ctx = ctx.clone();
+        inner_ctx.assume(F::not(compact.clone()));
+        std::rc::Rc::make_mut(&mut inner_ctx.types).insert("inner".to_owned(), base(Base::Int));
+        let inner_paths = vec![
+            F::and(vec![
+                fragile.clone(),
+                F::eq(rest_weight.clone(), int("5")),
+                F::eq(inner.clone(), rest_weight.clone()),
+            ]),
+            F::and(vec![F::not(fragile), F::eq(inner.clone(), int("4"))]),
+        ];
+        walker.tie_join(&inner_ctx, &inner_paths);
+        assert_eq!(
+            walker.join_binders,
+            BTreeMap::from([("rest".to_owned(), vec![vec![0]])])
+        );
+        assert_eq!(walker.join_paths, [inner_paths[0].clone()]);
+        // The outer join. Its second path holds the inner join, so it mentions `rest` too.
+        let mut outer_ctx = ctx.clone();
+        std::rc::Rc::make_mut(&mut outer_ctx.types).insert("weight".to_owned(), base(Base::Int));
+        let outer_paths = vec![
+            F::and(vec![compact.clone(), F::eq(weight.clone(), int("1"))]),
+            F::and(vec![
+                F::not(compact.clone()),
+                F::or(inner_paths.clone()),
+                F::eq(weight.clone(), inner.clone()),
+            ]),
+        ];
+        walker.tie_join(&outer_ctx, &outer_paths);
+        assert_eq!(
+            walker.join_binders,
+            BTreeMap::from([
+                ("inner".to_owned(), vec![vec![1]]),
+                ("rest".to_owned(), vec![vec![0], vec![1]]),
+            ])
+        );
+        assert_eq!(
+            walker.join_paths,
+            [inner_paths[0].clone(), outer_paths[1].clone()]
+        );
+        // A join of one path ties nothing.
+        walker.tie_join(&outer_ctx, &outer_paths[..1]);
+        assert_eq!(walker.join_paths.len(), 2);
+        // The shown `rest.weight` carries both levels, and the obligation asks for both paths,
+        // which its query declares.
+        let query = Query {
+            assertions: vec![
+                F::or(outer_paths.clone()),
+                F::not(F::op(">=", vec![weight.clone(), int("3")])),
+            ],
+            ..Query::default()
+        };
+        let (shown, join_paths) = walker.shown(&query, &outer_ctx, &BTreeMap::new());
+        let joins_of = |term: &F| {
+            shown
+                .iter()
+                .find(|shown| &shown.term == term)
+                .map(|shown| shown.joins.clone())
+        };
+        assert_eq!(joins_of(&rest_weight), Some(vec![vec![0], vec![1]]));
+        assert_eq!(joins_of(&compact), Some(Vec::new()));
+        assert_eq!(joins_of(&weight), Some(Vec::new()));
+        assert_eq!(join_paths, [inner_paths[0].clone(), outer_paths[1].clone()]);
+        // A query that does not declare every name of a path does not ask for it: the term is
+        // tied to no join, as before #3088, and the query's declarations stay the same.
+        let query = Query {
+            assertions: vec![F::not(F::op(">=", vec![rest_weight.clone(), int("3")]))],
+            ..Query::default()
+        };
+        let (shown, join_paths) = walker.shown(&query, &outer_ctx, &BTreeMap::new());
+        assert!(join_paths.is_empty());
+        assert!(shown.iter().all(|shown| shown.joins.is_empty()));
+        assert!(!declares(
+            &inner_paths[0],
+            &BTreeSet::from([&Const {
+                name: "rest".to_owned(),
+                sort: load.to_owned(),
+                role: ConstRole::Plain,
+            }]),
+            &BTreeSet::from(["u!f!m!Load!weight"]),
+        ));
     }
 
     #[test]

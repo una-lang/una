@@ -1,0 +1,74 @@
+-- test: in edition 0.5, a refuted postcondition whose path goes through a branch that is not in tail position shows the fields of the `rest` that branch binds, never those of a `rest` the other branch binds, which that path leaves unconstrained: `packed_lightest` fails through the first branch, `packed_heaviest` through the second, `packed_lonely` through a first branch that binds no `rest`, and `nested_lonely` through an outer first branch, outside the inner `if` that binds `rest`, so no `rest` shows in the last two (#3088)
+-- spec: spec/12 §7
+-- expect: error U5001 at src/trips.una:36:3
+-- expect: error U5001 at src/trips.una:48:3
+-- expect: error U5001 at src/trips.una:59:3
+-- expect: error U5001 at src/trips.una:74:3
+module trips
+
+--- What a parcel adds to a trip: its weight in kilograms and its value in cents.
+pub kind Load
+  weight: Int
+  value: Int
+
+--- The load of a small parcel.
+pub small() -> Load
+  ensures result.weight == 1 and result.value == 10
+=
+  Load(weight: 1, value: 10)
+
+--- The load of a large parcel.
+pub large() -> Load
+  ensures result.weight == 5 and result.value == 20
+=
+  Load(weight: 5, value: 20)
+
+--- The weight of a trip, bound before it returns, refuted through the first branch: `rest.weight` is 1.
+pub packed_lightest(compact: Bool) -> Int
+  ensures result >= 3
+=
+  const weight = if compact
+    const rest = small()
+    rest.weight
+  else
+    const rest = large()
+    rest.weight
+  weight
+
+--- The weight of a trip, bound before it returns, refuted through the second branch: `rest.weight` is 5.
+pub packed_heaviest(compact: Bool) -> Int
+  ensures result <= 3
+=
+  const weight = if compact
+    const rest = small()
+    rest.weight
+  else
+    const rest = large()
+    rest.weight
+  weight
+
+--- The weight of a trip, bound before it returns, refuted through a first branch that binds no `rest`.
+pub packed_lonely(compact: Bool) -> Int
+  ensures result >= 3
+=
+  const weight = if compact
+    1
+  else
+    const rest = large()
+    rest.weight
+  weight
+
+--- The weight of a trip, refuted through the outer first branch, outside the inner `if` that binds `rest`.
+pub nested_lonely(compact: Bool, fragile: Bool) -> Int
+  ensures result >= 3
+=
+  const weight = if compact
+    1
+  else
+    const inner = if fragile
+      const rest = large()
+      rest.weight
+    else
+      4
+    inner
+  weight
