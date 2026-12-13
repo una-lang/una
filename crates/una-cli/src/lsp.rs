@@ -34,10 +34,16 @@ impl Workspace for CliWorkspace {
     /// the search refuses, as for a manifest with errors (#2535) or one that others can write
     /// (#2420), the root is the file itself too: loading it repeats the refusal, and the
     /// editor checks nothing under any edition, as `una check` of the file checks nothing.
+    ///
+    /// A `.una` file below the manifest that the package does not list among its modules, one
+    /// outside `src/`, in a hidden entry of `src/`, or in a package with no `src/`, is its own
+    /// root too (#2617): `una check` of it checks it alone, in the edition of that manifest
+    /// (`spec/30`, "Editions"), and the check of the package would hold none of its text.
+    /// Loading it repeats the search, so its refusals hold as above.
     fn root(&self, file: &Path) -> PathBuf {
         match crate::package::enclosing_root(file) {
-            Ok(Some(dir)) => dir,
-            Ok(None) | Err(_) => file.to_path_buf(),
+            Ok(Some(dir)) if in_package(file, &dir) => dir,
+            Ok(_) | Err(_) => file.to_path_buf(),
         }
     }
 
@@ -108,6 +114,36 @@ impl Workspace for CliWorkspace {
         .into_iter()
         .find(|checked| checked.id == id)
         .and_then(|checked| checked.canonical)
+    }
+}
+
+/// Whether the package at `dir`, the root that [`crate::package::enclosing_root`] found for
+/// `file`, checks `file` (#2617): a file that is not a module, such as the manifest, the lock
+/// or the workspace file, belongs to it as before, and a `.una` file does when the package
+/// lists it among its modules ([`una_project::lists_as_module`]). The path below `dir` is
+/// taken as the editor names both, or else in their canonical forms, as the search found
+/// `dir`; when neither form puts `file` below `dir`, the file belongs to the package, as
+/// before #2617. O(depth of the path).
+fn in_package(file: &Path, dir: &Path) -> bool {
+    let Some(name) = file.file_name().and_then(|name| name.to_str()) else {
+        return true;
+    };
+    if !name.ends_with(".una") || name == "ita.una" || name == "itaty.una" {
+        return true;
+    }
+    if let Ok(relative) = file.strip_prefix(dir) {
+        return una_project::lists_as_module(relative);
+    }
+    let real = std::fs::canonicalize(file).ok().or_else(|| {
+        let parent = std::fs::canonicalize(file.parent()?).ok()?;
+        Some(parent.join(file.file_name()?))
+    });
+    match (real, std::fs::canonicalize(dir)) {
+        (Some(real), Ok(dir)) => match real.strip_prefix(&dir) {
+            Ok(relative) => una_project::lists_as_module(relative),
+            Err(_) => true,
+        },
+        _ => true,
     }
 }
 
@@ -491,9 +527,10 @@ mod tests {
             agree(&app, None, Ok(Edition::V0_1));
             agree(&beside, None, Ok(Edition::V0_1));
             std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
-            // Once only its owner writes it, both take its manifest.
+            // Once only its owner writes it, both take its manifest; the file beside it,
+            // outside `src/`, is still checked alone, in that manifest's edition (#2617).
             agree(&app, Some(&shared), Ok(Edition::V0_5));
-            agree(&beside, Some(&shared), Ok(Edition::V0_5));
+            agree(&beside, None, Ok(Edition::V0_5));
         }
         // A manifest that its group can write, in a directory only its owner writes: both refuse
         // it (#2420).
@@ -553,10 +590,75 @@ mod tests {
         );
         let link = dir.join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        for unsaved in [link.join("src/new.una"), link.join("new.una")] {
-            assert_eq!(workspace.root(&unsaved), link, "{}", unsaved.display());
-        }
+        let unsaved = link.join("src/new.una");
+        assert_eq!(workspace.root(&unsaved), link, "{}", unsaved.display());
+        // Outside `src/`, the package does not hold it, so it is its own root (#2617).
+        let unsaved = link.join("new.una");
+        assert_eq!(workspace.root(&unsaved), unsaved, "{}", unsaved.display());
         agree(&link.join("src/app.una"), Some(&link), Ok(Edition::V0_5));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A `.una` file that the package does not hold among its modules (#2617): one outside
+    /// `src/`, one hidden in `src/`, and one in a package with no `src/`. `una check` of each
+    /// checks it alone in the manifest's edition, and the editor now checks it so too, with
+    /// the same diagnostics; before #2617 its root was the package, whose check holds none of
+    /// its text, and the editor published nothing for it. The manifest and the modules under
+    /// `src/` keep the package as their root, and a broken manifest above a file outside
+    /// `src/` is still refused alike, never skipped (#2535).
+    #[test]
+    fn the_editor_checks_a_file_the_package_does_not_hold_alone_as_una_check_does() {
+        use std::os::unix::fs::PermissionsExt;
+        let unknown = "module gen\n\npub four() -> Int = y\n";
+        let reports = |file: &Path| {
+            let checked = workspace().check(
+                file,
+                &BTreeMap::new(),
+                false,
+                &Arc::new(AtomicBool::new(false)),
+            );
+            assert!(!checked.diagnostics.is_empty(), "{}", file.display());
+        };
+        let dir = crate::package::owner_only_fixture("lsp-root-outside");
+        let pkg = dir.join("pkg");
+        let app = package_at(&pkg, "ita.una", "ita pkg\n  version 0.1.0\n  edition 0.5\n");
+        let tools = pkg.join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::set_permissions(&tools, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let outside = tools.join("gen.una");
+        crate::package::manifest_at(&outside, unknown);
+        let top = pkg.join("gen.una");
+        crate::package::manifest_at(&top, unknown);
+        let hidden = pkg.join("src/.gen.una");
+        crate::package::manifest_at(&hidden, unknown);
+        for file in [&outside, &top, &hidden] {
+            agree(file, None, Ok(Edition::V0_5));
+            reports(file);
+        }
+        // The accepted twins: the module and the manifest keep the package as their root.
+        agree(&app, Some(&pkg), Ok(Edition::V0_5));
+        assert_eq!(workspace().root(&pkg.join("ita.una")), pkg);
+
+        // A package with no `src/`: each of its `.una` files is checked alone.
+        let bare = dir.join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        std::fs::set_permissions(&bare, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::package::manifest_at(
+            &bare.join("ita.una"),
+            "ita bare\n  version 0.1.0\n  edition 0.5\n",
+        );
+        let alone = bare.join("gen.una");
+        crate::package::manifest_at(&alone, unknown);
+        agree(&alone, None, Ok(Edition::V0_5));
+        reports(&alone);
+
+        // Fail-closed: a manifest with errors above a file outside `src/` refuses it alike.
+        crate::package::manifest_at(&pkg.join("ita.una"), "ita pkg\n  version 0.1.0\n");
+        agree(
+            &outside,
+            None,
+            Err("the head has no `edition` line (U7008)"),
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
