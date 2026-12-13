@@ -4,6 +4,6 @@ ita map_memory_budget
 
 run
   entry main
-  max_memory 3
+  max_memory 1
   grants
     console
