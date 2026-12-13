@@ -78,7 +78,7 @@ The wait, in `scripts/release-gates-quiet.sh`:
 - A reading is quiet when the CPU is at least 60% idle (`top` on macOS, `/proc/stat` on Linux), the 1-minute load average is under half the CPUs, and no build or check of ours runs outside the run's own processes. A reading that cannot be read is not quiet.
 - A process is "ours" by what it runs, never by a word among its arguments:
   - its executable is `cargo`, `rustc`, `cargo-nextest` or `una-bench`, or a `una` under a `target/` or `targets/` directory (`.una-harness/targets/<run>/` included);
-  - or it is a shell, Python or Perl running `ops/pr-check.sh`, `ops/merge.sh`, `scripts/check.py`, `release-gates.sh`, or the una-bench harness (`-m harness.bench.*`).
+  - or it is a shell, Python or Perl running `ops/pr-check.sh`, `ops/merge.sh`, `scripts/check.py`, `release-gates.sh`, the una-bench harness (`-m harness` or `-m harness.*`), or una-bench's Levenshtein measurement (`levenshtein/run.py` or `levenshtein/weekly.py`, under `benchmarks/compute/` in una-bench's layout v2).
   - A pull-request check queued in `ops/tools/sem.py` behind the nightly run waits for a slot and runs nothing, so it is not counted; once it holds the slot, its `pr-check.sh` is.
   - A process that left the run's own tree (one that daemonized) is counted. The log line names it, and the run's deadline (below) bounds what it can cost.
 - The gate starts after two consecutive quiet readings, 2 minutes apart, so at least 2 minutes after the previous gate.
