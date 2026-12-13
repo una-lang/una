@@ -1,0 +1,15 @@
+ita drive_imported_step_from_dependency
+  version 0.1.0
+  edition 0.5
+
+needs
+  util from path "deps/util"
+    accept name
+
+run
+  grants
+    console
+
+drive
+  module game
+  ticks 1
