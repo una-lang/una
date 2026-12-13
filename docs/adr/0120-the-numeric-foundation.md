@@ -996,3 +996,39 @@ The Target line reads: edition `0.5`. Editions `0.1` to `0.4` do not change, exc
 ## Note (2026-12-01): `abs` and `arg` of `Complex[F64]` with ADR 0141 (#1061)
 
 ADR 0141, accepted by the Owner on 2026-12-01: with its `hypot` and `atan2`, `abs` and `arg` of `Complex[F64]` are `re.hypot(with: im)` and `im.atan2(x: re)`, correctly rounded; the complex `exp` is not added by ADR 0141. The accepted text of this record above is unchanged.
+
+## Amendment (2026-12-10, Accepted): the accumulation order is settled (ADR 0121 rule 15; #2911)
+
+- Status: Accepted by the Owner on 2026-12-10. The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
+- Issue: #2911. Related: #992 (the benchmark plan), #2899 (the measurement of L and KB).
+
+**Why.** The section "Edition `0.4`", which the amendment of 2026-11-06 reads as edition `0.5`, declared one unsettled point in the ledger entries of `sum`, `dot` and the matrix kernels: the lane width L of rule 45 and the block size KB of rule 46. ADR 0121 rule 15 requires every unsettled point to be settled by a stated meaning before the edition becomes stable. This amendment settles it at the values every release since `v0.4.0` has implemented, so no result changes.
+
+1. **The values.** L is 256 bytes divided by the size of the element: 32 for `F64`, 64 for `F32`, 16 for `Complex[F64]` and 32 for `Complex[F32]`. KB is 64 terms for every element type, and it is the panel width of rules 48, 49 and 50. They are constants of the language, as rule 44 makes every other part of the chains.
+2. **The dense element types that have not landed.** `F32`, `Complex[F64]` and `Complex[F32]` are not yet dense element types (`spec/29 §17`, "What has landed"), so no kernel implements L for them and no release has a value to confirm. The values of item 1 are theirs in whichever edition they land: a dense kernel for one of them uses them from its first release.
+3. **Not measured.** None of these values was measured before this settlement. They rest on the derivations of rules 45 and 46 (latency × ports and the register files of the primary targets for L; the span of a long inner product against the flushes of a product's tile for KB) and on the costs of question 2. The benchmark plan (#992) is scheduled after the stabilization date, and the current `dot` kernel does not yet run its blocks side by side, so a measurement now would measure the kernel, not the order. The benchmark plan and #2899 now measure the kernels at these values; they no longer choose them. A value they show to be better on a target is a matter for a later record and a later edition, together with the other structures section J defers.
+4. **The readings.**
+   - In question 2, "While edition `0.4` is a preview, the two sizes (64 and 32 lanes) may still be tuned by the benchmarks, announced in the changelog (ADR 0121 rule 5); after that they are fixed." reads "The two sizes are fixed (amendment of 2026-12-10)."
+   - In rule 45, "(L is an unsettled point while edition `0.4` is a preview, section "Edition `0.4`", and fixed when it leaves preview)" reads "(L is a constant of the language, amendment of 2026-12-10)".
+   - In rule 46, the last bullet reads "KB is a constant of the language. Changing it changes results, so it needs a new record and a new edition (ADR 0121 rule 16)."
+   - In the section "Edition `0.4`", the bullet "Unsettled points" reads "Unsettled points: none. The lane width L of rule 45 and the block size KB of rule 46 were declared unsettled during the preview, and the amendment of 2026-12-10 settles them at the values every release implemented, so the settlement changes no result."
+5. **What does not change.**
+   - No result changes, and no form changes. Nothing is listed under the heading of ADR 0121 rule 6, so the quiet period of rule 15 is not restarted.
+   - The ledger entries `sum`, `dot` and `matrix kernels` lose their unsettled point, and the report's `unsettled` lists for them become empty (`spec/13 §6`). This is a change of values, not of keys.
+   - A program that needs the left-to-right order writes `fold`, as question 2 says.
+6. **Conformance.** The case `tests/conformance/runtime/accumulation_order` pins L and KB for `F64`: its sum input gives other bits for every other power-of-two lane width from 1 to 256, and its inner-product inputs give other bits for every other block size from 1 to 256 and for one unbounded block, through `sum`, `Matrix.sum`, `row_sums`, `column_sums`, `dot`, `multiply`, `multiply_array` and `add_product`. It runs in the interpreter and, through the differential native test, as a native executable on the target variant chosen at start.
+7. **Alternatives considered.**
+   - Left to right (L = 1, one block): as reproducible, but with a larger worst-case error bound and an estimated 10 to 30 times slower in-cache `sum` or `dot` (not measured). Not chosen; `fold` gives that order.
+   - An unspecified order with an error bound: it gives up reproducibility, and the only bound it can promise is the left-to-right one. It would change a settled point.
+   - Correctly rounded, pairwise or two-level orders: they change the structure of the chains, not L or KB, so they would be new forms. A correctly rounded `sum` and `dot` is deferred to a later record for a later edition.
+
+**Questions for the Owner, answered on 2026-12-10** (the recommended answer each time):
+- **Q1. Settle at the current values?** Yes: L = 256 bytes divided by the element's size, and KB = 64.
+- **Q2. Settle now by analysis, or wait for a measurement?** Now, by analysis, stated as not measured (item 3).
+- **Q3. Left to right for `sum`?** No.
+- **Q4. Fix the values for the dense types `F32`, `Complex[F64]` and `Complex[F32]` too?** Yes (items 1 and 2).
+- **Q5. State the bounds that follow from the chains in `spec/29`, as documentation the verifier does not use, after an independent check of the two formulas?** Yes, on that condition. The check of 2026-12-10 confirmed the sum's bound but not the inner product's as drafted: its hypothesis must also exclude an `fma` whose result falls below the normal range, and complex elements need a larger count. So this amendment states no bound, and `spec/29` states none yet; a later amendment states them after a second check.
+- **Q6. Correctly rounded `sum` and `dot` as additional methods?** Deferred to a later record.
+- **Q7. Cards for the two gaps found while reading?** Yes: `norm2` depends on KB through rule 47 but no ledger entry lists it, and the cost row "`column_sums` keeps L partial sums per column" does not match the code, which sums each column by the reference chain over strided reads (the same bits, another access pattern). Each gets its own card.
+
+**Cost.** None at run time. The ledger and the report lose three strings.

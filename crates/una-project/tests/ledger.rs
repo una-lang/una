@@ -133,10 +133,16 @@ fn a_package_sees_the_constructs_of_its_preview_and_those_before() {
         "{four:?}"
     );
     assert_eq!(in_edition(Edition::V0_5).count(), LEDGER.len());
-    assert_eq!(
-        Construct::Sum.entry().unsettled[0].name,
-        "the accumulation order of 0120's kernels (L, KB)"
-    );
+    // ADR 0120's amendment of 2026-12-10 settled the accumulation order (L, KB), the ledger's
+    // last unsettled point, as ADR 0121 rule 15 requires before the edition becomes stable.
+    for construct in [Construct::Sum, Construct::Dot, Construct::MatrixKernels] {
+        assert!(construct.entry().unsettled.is_empty(), "{construct:?}");
+    }
+    let unsettled: Vec<&str> = LEDGER
+        .iter()
+        .flat_map(|entry| entry.unsettled.iter().map(|point| point.name))
+        .collect();
+    assert_eq!(unsettled, Vec::<&str>::new());
 }
 
 /// A row of the guide's list: edition, construct, record and unsettled points.

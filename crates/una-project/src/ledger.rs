@@ -188,15 +188,6 @@ const NO_TRUST: Trust = Trust {
     toolchain: "",
 };
 
-/// The accumulation order of ADR 0120's kernels, declared unsettled in the entries of `sum`,
-/// `dot` and the matrix kernels (ADR 0120, section "Edition `0.4`", moved to edition `0.5` by
-/// ADR 0139).
-const ACCUMULATION_ORDER: &[Unsettled] = &[Unsettled {
-    name: "the accumulation order of 0120's kernels (L, KB)",
-    reason: "the lane width L of rule 45 and the block size KB of rule 46: the benchmark plan, \
-             run before the edition leaves preview, may show a better value",
-}];
-
 /// The trust of ADR 0120's kernels, under ADR 0121 rule 2 (b).
 const KERNEL_TRUST: Trust = Trust {
     package: "",
@@ -841,7 +832,7 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
         codes: &[],
         clashes: &[],
         trust: KERNEL_TRUST,
-        unsettled: ACCUMULATION_ORDER,
+        unsettled: &[],
         landed: "v0.4.0",
         changed: &[],
     },
@@ -862,7 +853,7 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
         codes: &[],
         clashes: &[],
         trust: KERNEL_TRUST,
-        unsettled: ACCUMULATION_ORDER,
+        unsettled: &[],
         landed: "v0.4.0",
         changed: &[],
     },
@@ -895,7 +886,7 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
         codes: &[],
         clashes: &[],
         trust: KERNEL_TRUST,
-        unsettled: ACCUMULATION_ORDER,
+        unsettled: &[],
         landed: "v0.4.0",
         changed: &[],
     },

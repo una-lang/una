@@ -150,9 +150,9 @@ The constructs of editions `0.4` and `0.5` are the entries of the compiler's edi
 | `0.5` | `Map.update` | ADR 0119 | none |
 | `0.5` | `Decimal` | ADR 0120 | none |
 | `0.5` | `Array, Matrix and Tensor` | ADR 0120 | none |
-| `0.5` | `sum` | ADR 0120 | the accumulation order of 0120's kernels (L, KB) |
-| `0.5` | `dot` | ADR 0120 | the accumulation order of 0120's kernels (L, KB) |
-| `0.5` | `matrix kernels` | ADR 0120 | the accumulation order of 0120's kernels (L, KB) |
+| `0.5` | `sum` | ADR 0120 | none |
+| `0.5` | `dot` | ADR 0120 | none |
+| `0.5` | `matrix kernels` | ADR 0120 | none |
 | `0.5` | `simd as a name` | ADR 0120 | none |
 | `0.5` | `with: and and: labels` | ADR 0120 | none |
 | `0.5` | `F32` | ADR 0120 | none |
