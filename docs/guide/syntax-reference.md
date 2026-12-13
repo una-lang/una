@@ -742,7 +742,7 @@ pub shout(names: List[Text]) -> Unit
 
 Constructors follow related rules:
 
-- Records and variants with two or more fields need every field labeled (punning allowed). An unlabeled field is U2004 ("`P` has 2 fields, so every argument needs its field's label"); missing or unknown fields are U2009.
+- Records and variants with two or more fields need every field labeled (punning allowed). An unlabeled field is U2004 ("`P` has 2 fields, so every argument needs its field's label"); missing or unknown fields are U2009. A `when` pattern on such a variant puns the same way, `is V(f)` for `is V(f: f)`, and the names it binds are new locals (§5.3); on a single-field variant, `is Some(a)` binds the field under any name.
 - Any order of labeled fields type-checks, but the canonical form is declaration order (§13): `una check` reports another order as U7001, and `una fmt` rewrites it.
 - A single-field constructor may omit the label: `Some(r)`, `Ok(v)`. Extra arguments to a single-field constructor, and parentheses after a variant without fields, are U2009.
 - A variant with fields is not a value on its own: `e == Found` is U2009, with the repair `e is Found`.
@@ -801,6 +801,7 @@ pub next() -> fn(Int) -> Int = fn(x: Int) -> x + 1
 ```
 
 - A lambda's parameter types come from the expected type, as in `map`'s `each`; without one, annotate them (`fn(x: Int) -> x + 1`), or it is U2010.
+- A lambda's parameters are locals: a parameter cannot take the name of a local of an enclosing scope, such as a parameter of the function around it (U1002). In `pub scale(xs: List[Int], x: Int)`, write `xs.map(each: fn(y) -> y * x)`, not `fn(x) -> ...`.
 - Function types are written `fn(A, B) -> C`, optionally with `uses` and `fails`: `fn(Text) -> Unit uses @log: Log[write]`.
 - A lambda is **pure** unless its expected type declares `uses` or `fails`, or is a parameter named by a `uses of` or `fails of` clause.
 - An effectful or fallible lambda is **second-class**: it may be passed as an argument, but not returned, stored or bound with `const` or `var` (U3006).
@@ -937,6 +938,7 @@ Rules:
 - **Range and literal arms** without `else` create an obligation: the compiler must prove the arms cover every value the subject can take. With `Seats = Int in 0..5000`, the three ranges above are proven exhaustive. Arms over a fixed-width value take its type, and a bound that does not fit is U2022.
 - **`else` must be the last arm,** and unreachable arms are rejected (U2008).
 - **Single-field variants** bind their field under any name: `is Some(r)`.
+- **A bound name is new.** `is Found(registration)` is short for `is Found(registration: registration)`, and each name an arm binds is a new local of that arm. It cannot rebind a local of an enclosing scope, such as a parameter (U1002): bind the field under another name, as `is Found(registration: r)`.
 - **Results of `attempt`** are matched with `is Ok(value)` and `is Err(failure)` (§6.4).
 
 ### 5.4 One effect per line
