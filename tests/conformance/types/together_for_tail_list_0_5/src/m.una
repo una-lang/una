@@ -1,0 +1,64 @@
+-- test: the twin of together_for_tail_unit_0_5: the same `together for`s, where their position expects the list they make, are accepted (edition 0.5, #2966)
+-- spec: spec/19 §2
+-- expect: ok
+module m
+
+pub kind Oops = Bad | Worse
+
+half(n: Int) -> Int
+  fails Oops
+=
+  if n < 0 then fail Bad else n / 2
+
+pub plain(xs: List[Int]) -> List[Int]
+=
+  together for x in xs
+    x * 2
+
+pub labeled(xs: List[Int], key: secret Int) -> List[secret Int]
+=
+  together for x in xs
+    x + key
+
+pub failures(xs: List[Int]) -> List[Oops]
+=
+  together for x in xs
+    if x < 0 then Bad else Worse
+
+pub failing(xs: List[Int]) -> List[Int]
+  fails Oops
+=
+  together for x in xs
+    half(x)
+      if error pass
+
+pub counted(xs: List[Int]) -> List[Int]
+=
+  together for x in xs
+    x
+
+pub generic[T](xs: List[T]) -> List[T]
+=
+  together for x in xs
+    x
+
+pub bound(xs: List[Int]) -> List[Int]
+=
+  const n: List[Int] = together for x in xs
+    x
+  n
+
+pub assigned(xs: List[Int]) -> List[Int]
+=
+  var n: List[Int] = []
+  n = together for x in xs
+    x
+  n
+
+pub branched(xs: List[Int], c: Bool) -> List[Int]
+=
+  if c
+    []
+  else
+    together for x in xs
+      x
