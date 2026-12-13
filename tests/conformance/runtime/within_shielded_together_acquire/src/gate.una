@@ -24,7 +24,7 @@ wait_past() -> Unit
   unit
 
 --- One call at `@gate`, whose outcome is dropped: whether it took the one token shows later.
-take() -> Unit
+try_gate() -> Unit
   uses @gate: Limit[acquire]
 =
   const got = attempt @gate.acquire()
@@ -39,7 +39,7 @@ late_run() -> Unit
 =
   wait_past()
   together
-    const a = take()
+    const a = try_gate()
     const b = idle()
   unit
 
@@ -75,6 +75,8 @@ checked_run() -> internal Text
 pub main() -> Unit
   uses @console: Console[print]
 =
-  const bit = checked_run() with @gate = limiter(at_most: 1, per: 100000 * millisecond, waiting: 0), @slow = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
+  const bit = checked_run() with @gate = limiter(at_most: 1, per: 100000 * millisecond,
+    waiting: 0
+  ), @slow = limiter(at_most: 1, per: 50 * millisecond, waiting: 4)
   @console.print(shown("after the deadline: {bit}"))
   unit
