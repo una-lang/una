@@ -13,6 +13,8 @@
 //! In a clause, `a.len`, `m.rows`, `m.columns`, `t.rank`, `t.dim(axis: k)`, `f.size` and `get`
 //! are terms of the refinement language.
 
+use std::collections::BTreeSet;
+
 use una_core::ShapeFun;
 use una_diag::{Code, ObligationKind};
 use una_project::Edition;
@@ -20,9 +22,10 @@ use una_syntax::Span;
 use una_syntax::ast::{Arg, BinaryOp, Convention, Expr, ExprKind, Literal};
 
 use super::check::{Checker, Role, Site};
+use super::env::Env;
 use super::label::Label;
 use super::records::{DenseOp, Res};
-use super::ty::{Dense, Shared, Ty};
+use super::ty::{Dense, KindId, Shared, Ty};
 use super::units::Unit;
 use crate::names::prelude::DENSE_HIDDEN;
 
@@ -511,6 +514,136 @@ pub(crate) fn dense_numeric(ty: &Ty) -> bool {
             dense_numeric(inner)
         }
         Ty::F64 | Ty::Fixed(_) | Ty::Error(_) => true,
+        _ => false,
+    }
+}
+
+/// Whether `ty`, a written element type with its labels, refinements and unit, is `F32`,
+/// `Complex[F64]` or `Complex[F32]`: element types that no dense type takes until their step
+/// lands (`spec/29 §17`, "What has landed"; `spec/29 §19` rule 10), not even `Array[T]`,
+/// which takes every other element type. An `Array` of them accepted now would change
+/// meaning when they land: its numeric methods would read as functions of the package
+/// (rule 3) until the complex elements of ADR 0120 rules 25 and 46, or `F32`, land.
+pub(crate) fn array_refused(env: &Env<'_>, ty: &Ty) -> bool {
+    match ty {
+        Ty::Labeled(_, inner) | Ty::Refined(_, inner) | Ty::Measured(_, inner) => {
+            array_refused(env, inner)
+        }
+        Ty::F32 => true,
+        Ty::Kind(id, _) => env.complex_written(*id).is_some(),
+        _ => false,
+    }
+}
+
+/// The most abstract kind instantiations one walk of [`holds_refused_array_in`] follows. Their
+/// number is at most the kinds times 2 to the power of their arity, so only a kind with many
+/// parameters, instantiated at many patterns of them, comes near it; past it the walk fails
+/// closed, with [`TOO_MANY`].
+const KEY_LIMIT: usize = 1 << 16;
+
+/// The message of the refusal when a walk passed [`KEY_LIMIT`].
+pub(crate) const TOO_MANY: &str = "this type's kinds are instantiated at too many patterns of `F32` or complex arguments to follow, so it is refused rather than checked for an `Array` of `F32` or complex elements (`spec/29 §17`)";
+
+/// The state of the walks of [`holds_refused_array_in`] over the types of one declaration.
+#[derive(Default)]
+pub(crate) struct KindsSeen {
+    /// The abstract kind instantiations followed or being followed: the kind, and for each
+    /// argument whether it is a refused element type ([`array_refused`]).
+    seen: BTreeSet<(KindId, Vec<bool>)>,
+    /// Whether a walk passed [`KEY_LIMIT`] and answered `true` for that reason.
+    pub(crate) too_many: bool,
+}
+
+/// Whether `ty`, a resolved type, holds an `Array` of refused elements ([`array_refused`]: `F32`,
+/// `Complex[F64]` or `Complex[F32]`) at any depth: as itself, in a type argument, an element, a
+/// function type's parameters, result or failure, or a field of a kind at its arguments (`spec/29
+/// §17`, "What has landed"). An instantiation at `F32` or a complex type makes such a type where no
+/// written type names it, as `Option[Array[T]]` or a generic alias does at `T = F32` or `T =
+/// Complex[F64]`. `None` when it does not; otherwise the message of the refusal, `what` or
+/// [`TOO_MANY`].
+pub(crate) fn refused_array_refusal(
+    env: &Env<'_>,
+    ty: &Ty,
+    what: &'static str,
+) -> Option<&'static str> {
+    let mut seen = KindsSeen::default();
+    holds_refused_array_in(env, ty, &mut seen).then_some(if seen.too_many {
+        TOO_MANY
+    } else {
+        what
+    })
+}
+
+/// [`refused_array_refusal`]'s walk, with the abstract instantiations already followed in `seen`,
+/// shared by the walks over the types of one declaration in source order: one in `seen` either
+/// did not hold, or is being followed higher up, so it answers `false` here.
+///
+/// A kind's arguments fall in three classes: (b) one that holds an `Array[F32]` itself, so the type
+/// holds one; (a) a refused element type, `F32` under labels, units and refinements; (c) any other;
+/// complex types are of class (a) too. Substitution only places arguments inside the structure of a
+/// field, so a field at the arguments makes an `Array[F32]` only from an `F32` it writes, from an
+/// argument of class (a) in an element position, or inside an argument of class (b); and the class
+/// of each argument of a nested kind follows from the classes of the arguments the same way. So
+/// once (b) is ruled out, whether the kind holds one depends only on which arguments are of class
+/// (a): the fields are followed once per kind and pattern, at `F32`, which every refused element
+/// type stands for alike, for those arguments and at the kind's own parameters, which are of class
+/// (c), for the others. The patterns are finite, so the walk ends, polymorphic recursion included,
+/// with no bound on depth. Linear in the size of the types walked plus the fields of each abstract
+/// instantiation.
+pub(crate) fn holds_refused_array_in(env: &Env<'_>, ty: &Ty, seen: &mut KindsSeen) -> bool {
+    let holds = |ty: &Ty, seen: &mut KindsSeen| holds_refused_array_in(env, ty, seen);
+    match ty {
+        Ty::Dense(dense, element) => {
+            (*dense == Dense::Array && array_refused(env, element)) || holds(element, seen)
+        }
+        Ty::List(inner)
+        | Ty::Labeled(_, inner)
+        | Ty::Refined(_, inner)
+        | Ty::Measured(_, inner) => holds(inner, seen),
+        Ty::Map(key, value) => holds(key, seen) || holds(value, seen),
+        Ty::Coll(_, args) => args.iter().any(|arg| holds(arg, seen)),
+        Ty::Fn(function) => {
+            function.params.iter().any(|param| holds(param, seen))
+                || holds(&function.result, seen)
+                || function
+                    .fails
+                    .as_ref()
+                    .is_some_and(|fails| holds(fails, seen))
+        }
+        Ty::Kind(id, args) => {
+            // Class (b).
+            if args.iter().any(|arg| holds(arg, seen)) {
+                return true;
+            }
+            // Classes (a) and (c). A kind without arguments is followed too: its written
+            // fields can name a generic kind at `F32`, as `b: Bin[F32]`.
+            let refused: Vec<bool> = args.iter().map(|arg| array_refused(env, arg)).collect();
+            let abstracted: Vec<Ty> = refused
+                .iter()
+                .enumerate()
+                // Every refused element type answers alike here, so `F32` stands for each.
+                .map(|(index, refused)| if *refused { Ty::F32 } else { Ty::Param(index) })
+                .collect();
+            if !seen.seen.insert((*id, refused)) {
+                return false;
+            }
+            if seen.seen.len() > KEY_LIMIT {
+                seen.too_many = true;
+                return true;
+            }
+            let Some(kind) = env.kinds.get(*id) else {
+                return false;
+            };
+            kind.record
+                .iter()
+                .flatten()
+                .chain(
+                    kind.variants
+                        .iter()
+                        .flat_map(|variant| variant.fields.iter()),
+                )
+                .any(|field| holds(&field.ty.base.substitute(&abstracted), seen))
+        }
         _ => false,
     }
 }
@@ -1472,7 +1605,9 @@ impl Checker<'_, '_, '_> {
     }
 
     /// U2002 at `span` when `ty`, the result of a call, is a matrix or a tensor whose element
-    /// type is not numeric (ADR 0120 rule 26), as a constructor or `map` can make one.
+    /// type is not numeric (ADR 0120 rule 26), as a constructor or `map` can make one. An
+    /// `Array` of `F32` or complex elements anywhere in a value's type is refused once the
+    /// declaration's types are resolved ([`holds_refused_array_in`]).
     pub(crate) fn dense_result(&mut self, ty: &Ty, span: Span) {
         if self.module == self.env.prelude {
             return;

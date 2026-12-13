@@ -1,0 +1,84 @@
+-- test: complex elements are refused until their step lands, in an Array too, as F32 elements are, in the same shapes: an Array of Complex[F64] or Complex[F32] written as a type, in a kind's field, with a unit or a label on its element, made by array, array_filled or map, by a generic function of the package directly, nested in an Option or an Array, in a field of a generic kind, through a function value or a generic alias, and a generic kind written at a complex type whose field holds one, is U2002, as Matrix[Complex[F64]] is
+-- spec: spec/29 §17
+-- expect: error U2002 at src/dense.una:32:10
+-- expect: error U2002 at src/dense.una:34:16
+-- expect: error U2002 at src/dense.una:36:15
+-- expect: error U2002 at src/dense.una:38:45
+-- expect: error U2002 at src/dense.una:40:38
+-- expect: error U2002 at src/dense.una:42:36
+-- expect: error U2002 at src/dense.una:46:39
+-- expect: error U2002 at src/dense.una:48:13
+-- expect: error U2002 at src/dense.una:52:38
+-- expect: error U2002 at src/dense.una:58:38
+-- expect: error U2002 at src/dense.una:62:9
+-- expect: error U2002 at src/dense.una:67:38
+-- expect: error U2002 at src/dense.una:69:43
+-- expect: error U2002 at src/dense.una:71:16
+-- expect: error U2002 at src/dense.una:75:38
+-- expect: error U2002 at src/dense.una:77:16
+-- expect: error U2002 at src/dense.una:79:15
+-- expect: error U2002 at src/dense.una:82:6
+-- expect: error U2002 at src/dense.una:84:14
+module dense
+
+pub measure Meter
+
+pub kind Vec[T] = Array[T]
+
+pub kind Bin[T]
+  items: Array[T]
+
+pub kind Field
+  items: Array[Complex[F64]]
+
+pub written(a: Array[Complex[F64]]) -> Int = 0
+
+pub narrow(a: Array[Complex[F32]]) -> Int = 0
+
+pub listed(xs: List[Complex[F64]]) -> Int = array(xs).len
+
+pub filled(z: Complex[F64]) -> Int = array_filled(length: 2, value: z).len
+
+pub mapped(a: Array[F64]) -> Int = a.map(each: fn(x) -> complex(re: x, im: 0.0)).len
+
+pub wrap[T](x: T) -> Array[T] = array_filled(length: 1, value: x)
+
+pub wrapped(z: Complex[F64]) -> Int = wrap(z).len
+
+pub grid(m: Matrix[Complex[F64]]) -> Int = 0
+
+pub some[T](x: T) -> Option[Array[T]] = Some(array_filled(length: 1, value: x))
+
+pub nested(z: Complex[F64]) -> Int = [some(z)].len
+
+pub grid_of[T](x: T) -> Array[Array[T]] = array_filled(length: 1,
+  value: array_filled(length: 1, value: x)
+)
+
+pub doubly(z: Complex[F32]) -> Int = grid_of(z).len
+
+pub valued(z: Complex[F64]) -> Int
+=
+  const w = wrap
+  w(z).len
+
+apply[A, B](f: fn(A) -> B, x: A) -> B = f(x)
+
+pub passed(z: Complex[F64]) -> Int = apply(wrap, x: z).len
+
+pub each(zs: List[Complex[F64]]) -> Int = zs.map(each: wrap).len
+
+pub aliased(a: Vec[Complex[F64]]) -> Int = 0
+
+pub bin[T](x: T) -> Bin[T] = Bin(items: array_filled(length: 1, value: x))
+
+pub binned(z: Complex[F64]) -> Int = bin(z).items.len
+
+pub lengths(a: Array[Complex[F64] of Meter]) -> Int = 0
+
+pub hidden(a: Array[secret Complex[F64]]) -> Int = 0
+
+pub kind Holder
+  b: Bin[Complex[F64]]
+
+pub boxed(b: Bin[Complex[F32]]) -> Int = 0

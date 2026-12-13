@@ -1,0 +1,874 @@
+-- test: the twin of dense_f32_elements with F64 elements, which have landed: the same written types, constructors, generic functions, nested results, generic kind fields, function values and generic aliases over F64 are accepted, and so are a generic kind at F64 in a parameter, in another kind's field and at the end of a chain of 70 kinds; so are a Bin[F64] value beside another, and a kind whose field names a later generic kind at F64; so are the kind of 40 levels whose arguments double at each level, at F64, and a chain of 129 kinds without parameters, which no bound on depth refuses
+-- spec: spec/29 §17
+-- expect: ok
+module dense
+
+pub measure Meter
+
+pub kind Vec[T] = Array[T]
+
+pub kind Bin[T]
+  items: Array[T]
+
+pub written(a: Array[F64]) -> Int = 0
+
+pub listed(xs: List[F64]) -> Int = array(xs).len
+
+pub filled(x: F64) -> Int = array_filled(length: 2, value: x).len
+
+pub mapped(a: Array[F64]) -> Int = a.map(each: fn(x) -> x * 2.0).len
+
+pub wrap[T](x: T) -> Array[T] = array_filled(length: 1, value: x)
+
+pub wrapped(x: F64) -> Int = wrap(x).len
+
+pub grid(m: Matrix[F64]) -> Int = 0
+
+pub some[T](x: T) -> Option[Array[T]] = Some(array_filled(length: 1, value: x))
+
+pub nested(x: F64) -> Int = [some(x)].len
+
+pub grid_of[T](x: T) -> Array[Array[T]] = array_filled(length: 1,
+  value: array_filled(length: 1, value: x)
+)
+
+pub doubly(x: F64) -> Int = grid_of(x).len
+
+pub valued(x: F64) -> Int
+=
+  const w = wrap
+  w(x).len
+
+apply[A, B](f: fn(A) -> B, x: A) -> B = f(x)
+
+pub passed(x: F64) -> Int = apply(wrap, x: x).len
+
+pub each(xs: List[F64]) -> Int = xs.map(each: wrap).len
+
+pub aliased(a: Vec[F64]) -> Int = 0
+
+pub bin[T](x: T) -> Bin[T] = Bin(items: array_filled(length: 1, value: x))
+
+pub binned(x: F64) -> Int = bin(x).items.len
+
+pub lengths(a: Array[F64 of Meter]) -> Int = 0
+
+pub hidden(a: Array[secret F64]) -> Int = 0
+
+pub kind Holder
+  b: Bin[F64]
+
+pub boxed(b: Bin[F64]) -> Int = 0
+
+pub kind L1[T]
+  next: L2[T]
+
+pub kind L2[T]
+  next: L3[T]
+
+pub kind L3[T]
+  next: L4[T]
+
+pub kind L4[T]
+  next: L5[T]
+
+pub kind L5[T]
+  next: L6[T]
+
+pub kind L6[T]
+  next: L7[T]
+
+pub kind L7[T]
+  next: L8[T]
+
+pub kind L8[T]
+  next: L9[T]
+
+pub kind L9[T]
+  next: L10[T]
+
+pub kind L10[T]
+  next: L11[T]
+
+pub kind L11[T]
+  next: L12[T]
+
+pub kind L12[T]
+  next: L13[T]
+
+pub kind L13[T]
+  next: L14[T]
+
+pub kind L14[T]
+  next: L15[T]
+
+pub kind L15[T]
+  next: L16[T]
+
+pub kind L16[T]
+  next: L17[T]
+
+pub kind L17[T]
+  next: L18[T]
+
+pub kind L18[T]
+  next: L19[T]
+
+pub kind L19[T]
+  next: L20[T]
+
+pub kind L20[T]
+  next: L21[T]
+
+pub kind L21[T]
+  next: L22[T]
+
+pub kind L22[T]
+  next: L23[T]
+
+pub kind L23[T]
+  next: L24[T]
+
+pub kind L24[T]
+  next: L25[T]
+
+pub kind L25[T]
+  next: L26[T]
+
+pub kind L26[T]
+  next: L27[T]
+
+pub kind L27[T]
+  next: L28[T]
+
+pub kind L28[T]
+  next: L29[T]
+
+pub kind L29[T]
+  next: L30[T]
+
+pub kind L30[T]
+  next: L31[T]
+
+pub kind L31[T]
+  next: L32[T]
+
+pub kind L32[T]
+  next: L33[T]
+
+pub kind L33[T]
+  next: L34[T]
+
+pub kind L34[T]
+  next: L35[T]
+
+pub kind L35[T]
+  next: L36[T]
+
+pub kind L36[T]
+  next: L37[T]
+
+pub kind L37[T]
+  next: L38[T]
+
+pub kind L38[T]
+  next: L39[T]
+
+pub kind L39[T]
+  next: L40[T]
+
+pub kind L40[T]
+  next: L41[T]
+
+pub kind L41[T]
+  next: L42[T]
+
+pub kind L42[T]
+  next: L43[T]
+
+pub kind L43[T]
+  next: L44[T]
+
+pub kind L44[T]
+  next: L45[T]
+
+pub kind L45[T]
+  next: L46[T]
+
+pub kind L46[T]
+  next: L47[T]
+
+pub kind L47[T]
+  next: L48[T]
+
+pub kind L48[T]
+  next: L49[T]
+
+pub kind L49[T]
+  next: L50[T]
+
+pub kind L50[T]
+  next: L51[T]
+
+pub kind L51[T]
+  next: L52[T]
+
+pub kind L52[T]
+  next: L53[T]
+
+pub kind L53[T]
+  next: L54[T]
+
+pub kind L54[T]
+  next: L55[T]
+
+pub kind L55[T]
+  next: L56[T]
+
+pub kind L56[T]
+  next: L57[T]
+
+pub kind L57[T]
+  next: L58[T]
+
+pub kind L58[T]
+  next: L59[T]
+
+pub kind L59[T]
+  next: L60[T]
+
+pub kind L60[T]
+  next: L61[T]
+
+pub kind L61[T]
+  next: L62[T]
+
+pub kind L62[T]
+  next: L63[T]
+
+pub kind L63[T]
+  next: L64[T]
+
+pub kind L64[T]
+  next: L65[T]
+
+pub kind L65[T]
+  next: L66[T]
+
+pub kind L66[T]
+  next: L67[T]
+
+pub kind L67[T]
+  next: L68[T]
+
+pub kind L68[T]
+  next: L69[T]
+
+pub kind L69[T]
+  next: L70[T]
+
+pub kind L70[T]
+  items: Array[T]
+
+pub far(c: L1[F64]) -> Int = 0
+
+pub both(x: F64, y: F64) -> Int = bin(x).items.len + bin(y).items.len
+
+pub kind Early
+  b: Late[F64]
+
+pub kind Late[T]
+  items: Array[T]
+
+pub late[T](x: T) -> Late[T] = Late(items: array_filled(length: 1, value: x))
+
+pub early(x: F64) -> Int = Early(b: late(x)).b.items.len
+
+pub kind X1[T]
+  a: X2[List[T]]
+  b: X2[Option[T]]
+  c: X2[T]
+
+pub kind X2[T]
+  a: X3[List[T]]
+  b: X3[Option[T]]
+  c: X3[T]
+
+pub kind X3[T]
+  a: X4[List[T]]
+  b: X4[Option[T]]
+  c: X4[T]
+
+pub kind X4[T]
+  a: X5[List[T]]
+  b: X5[Option[T]]
+  c: X5[T]
+
+pub kind X5[T]
+  a: X6[List[T]]
+  b: X6[Option[T]]
+  c: X6[T]
+
+pub kind X6[T]
+  a: X7[List[T]]
+  b: X7[Option[T]]
+  c: X7[T]
+
+pub kind X7[T]
+  a: X8[List[T]]
+  b: X8[Option[T]]
+  c: X8[T]
+
+pub kind X8[T]
+  a: X9[List[T]]
+  b: X9[Option[T]]
+  c: X9[T]
+
+pub kind X9[T]
+  a: X10[List[T]]
+  b: X10[Option[T]]
+  c: X10[T]
+
+pub kind X10[T]
+  a: X11[List[T]]
+  b: X11[Option[T]]
+  c: X11[T]
+
+pub kind X11[T]
+  a: X12[List[T]]
+  b: X12[Option[T]]
+  c: X12[T]
+
+pub kind X12[T]
+  a: X13[List[T]]
+  b: X13[Option[T]]
+  c: X13[T]
+
+pub kind X13[T]
+  a: X14[List[T]]
+  b: X14[Option[T]]
+  c: X14[T]
+
+pub kind X14[T]
+  a: X15[List[T]]
+  b: X15[Option[T]]
+  c: X15[T]
+
+pub kind X15[T]
+  a: X16[List[T]]
+  b: X16[Option[T]]
+  c: X16[T]
+
+pub kind X16[T]
+  a: X17[List[T]]
+  b: X17[Option[T]]
+  c: X17[T]
+
+pub kind X17[T]
+  a: X18[List[T]]
+  b: X18[Option[T]]
+  c: X18[T]
+
+pub kind X18[T]
+  a: X19[List[T]]
+  b: X19[Option[T]]
+  c: X19[T]
+
+pub kind X19[T]
+  a: X20[List[T]]
+  b: X20[Option[T]]
+  c: X20[T]
+
+pub kind X20[T]
+  a: X21[List[T]]
+  b: X21[Option[T]]
+  c: X21[T]
+
+pub kind X21[T]
+  a: X22[List[T]]
+  b: X22[Option[T]]
+  c: X22[T]
+
+pub kind X22[T]
+  a: X23[List[T]]
+  b: X23[Option[T]]
+  c: X23[T]
+
+pub kind X23[T]
+  a: X24[List[T]]
+  b: X24[Option[T]]
+  c: X24[T]
+
+pub kind X24[T]
+  a: X25[List[T]]
+  b: X25[Option[T]]
+  c: X25[T]
+
+pub kind X25[T]
+  a: X26[List[T]]
+  b: X26[Option[T]]
+  c: X26[T]
+
+pub kind X26[T]
+  a: X27[List[T]]
+  b: X27[Option[T]]
+  c: X27[T]
+
+pub kind X27[T]
+  a: X28[List[T]]
+  b: X28[Option[T]]
+  c: X28[T]
+
+pub kind X28[T]
+  a: X29[List[T]]
+  b: X29[Option[T]]
+  c: X29[T]
+
+pub kind X29[T]
+  a: X30[List[T]]
+  b: X30[Option[T]]
+  c: X30[T]
+
+pub kind X30[T]
+  a: X31[List[T]]
+  b: X31[Option[T]]
+  c: X31[T]
+
+pub kind X31[T]
+  a: X32[List[T]]
+  b: X32[Option[T]]
+  c: X32[T]
+
+pub kind X32[T]
+  a: X33[List[T]]
+  b: X33[Option[T]]
+  c: X33[T]
+
+pub kind X33[T]
+  a: X34[List[T]]
+  b: X34[Option[T]]
+  c: X34[T]
+
+pub kind X34[T]
+  a: X35[List[T]]
+  b: X35[Option[T]]
+  c: X35[T]
+
+pub kind X35[T]
+  a: X36[List[T]]
+  b: X36[Option[T]]
+  c: X36[T]
+
+pub kind X36[T]
+  a: X37[List[T]]
+  b: X37[Option[T]]
+  c: X37[T]
+
+pub kind X37[T]
+  a: X38[List[T]]
+  b: X38[Option[T]]
+  c: X38[T]
+
+pub kind X38[T]
+  a: X39[List[T]]
+  b: X39[Option[T]]
+  c: X39[T]
+
+pub kind X39[T]
+  a: X40[List[T]]
+  b: X40[Option[T]]
+  c: X40[T]
+
+pub kind X40[T]
+  v: Array[T]
+
+pub exponential(x: X1[F64]) -> Int = 0
+
+pub kind P1
+  next: P2
+
+pub kind P2
+  next: P3
+
+pub kind P3
+  next: P4
+
+pub kind P4
+  next: P5
+
+pub kind P5
+  next: P6
+
+pub kind P6
+  next: P7
+
+pub kind P7
+  next: P8
+
+pub kind P8
+  next: P9
+
+pub kind P9
+  next: P10
+
+pub kind P10
+  next: P11
+
+pub kind P11
+  next: P12
+
+pub kind P12
+  next: P13
+
+pub kind P13
+  next: P14
+
+pub kind P14
+  next: P15
+
+pub kind P15
+  next: P16
+
+pub kind P16
+  next: P17
+
+pub kind P17
+  next: P18
+
+pub kind P18
+  next: P19
+
+pub kind P19
+  next: P20
+
+pub kind P20
+  next: P21
+
+pub kind P21
+  next: P22
+
+pub kind P22
+  next: P23
+
+pub kind P23
+  next: P24
+
+pub kind P24
+  next: P25
+
+pub kind P25
+  next: P26
+
+pub kind P26
+  next: P27
+
+pub kind P27
+  next: P28
+
+pub kind P28
+  next: P29
+
+pub kind P29
+  next: P30
+
+pub kind P30
+  next: P31
+
+pub kind P31
+  next: P32
+
+pub kind P32
+  next: P33
+
+pub kind P33
+  next: P34
+
+pub kind P34
+  next: P35
+
+pub kind P35
+  next: P36
+
+pub kind P36
+  next: P37
+
+pub kind P37
+  next: P38
+
+pub kind P38
+  next: P39
+
+pub kind P39
+  next: P40
+
+pub kind P40
+  next: P41
+
+pub kind P41
+  next: P42
+
+pub kind P42
+  next: P43
+
+pub kind P43
+  next: P44
+
+pub kind P44
+  next: P45
+
+pub kind P45
+  next: P46
+
+pub kind P46
+  next: P47
+
+pub kind P47
+  next: P48
+
+pub kind P48
+  next: P49
+
+pub kind P49
+  next: P50
+
+pub kind P50
+  next: P51
+
+pub kind P51
+  next: P52
+
+pub kind P52
+  next: P53
+
+pub kind P53
+  next: P54
+
+pub kind P54
+  next: P55
+
+pub kind P55
+  next: P56
+
+pub kind P56
+  next: P57
+
+pub kind P57
+  next: P58
+
+pub kind P58
+  next: P59
+
+pub kind P59
+  next: P60
+
+pub kind P60
+  next: P61
+
+pub kind P61
+  next: P62
+
+pub kind P62
+  next: P63
+
+pub kind P63
+  next: P64
+
+pub kind P64
+  next: P65
+
+pub kind P65
+  next: P66
+
+pub kind P66
+  next: P67
+
+pub kind P67
+  next: P68
+
+pub kind P68
+  next: P69
+
+pub kind P69
+  next: P70
+
+pub kind P70
+  next: P71
+
+pub kind P71
+  next: P72
+
+pub kind P72
+  next: P73
+
+pub kind P73
+  next: P74
+
+pub kind P74
+  next: P75
+
+pub kind P75
+  next: P76
+
+pub kind P76
+  next: P77
+
+pub kind P77
+  next: P78
+
+pub kind P78
+  next: P79
+
+pub kind P79
+  next: P80
+
+pub kind P80
+  next: P81
+
+pub kind P81
+  next: P82
+
+pub kind P82
+  next: P83
+
+pub kind P83
+  next: P84
+
+pub kind P84
+  next: P85
+
+pub kind P85
+  next: P86
+
+pub kind P86
+  next: P87
+
+pub kind P87
+  next: P88
+
+pub kind P88
+  next: P89
+
+pub kind P89
+  next: P90
+
+pub kind P90
+  next: P91
+
+pub kind P91
+  next: P92
+
+pub kind P92
+  next: P93
+
+pub kind P93
+  next: P94
+
+pub kind P94
+  next: P95
+
+pub kind P95
+  next: P96
+
+pub kind P96
+  next: P97
+
+pub kind P97
+  next: P98
+
+pub kind P98
+  next: P99
+
+pub kind P99
+  next: P100
+
+pub kind P100
+  next: P101
+
+pub kind P101
+  next: P102
+
+pub kind P102
+  next: P103
+
+pub kind P103
+  next: P104
+
+pub kind P104
+  next: P105
+
+pub kind P105
+  next: P106
+
+pub kind P106
+  next: P107
+
+pub kind P107
+  next: P108
+
+pub kind P108
+  next: P109
+
+pub kind P109
+  next: P110
+
+pub kind P110
+  next: P111
+
+pub kind P111
+  next: P112
+
+pub kind P112
+  next: P113
+
+pub kind P113
+  next: P114
+
+pub kind P114
+  next: P115
+
+pub kind P115
+  next: P116
+
+pub kind P116
+  next: P117
+
+pub kind P117
+  next: P118
+
+pub kind P118
+  next: P119
+
+pub kind P119
+  next: P120
+
+pub kind P120
+  next: P121
+
+pub kind P121
+  next: P122
+
+pub kind P122
+  next: P123
+
+pub kind P123
+  next: P124
+
+pub kind P124
+  next: P125
+
+pub kind P125
+  next: P126
+
+pub kind P126
+  next: P127
+
+pub kind P127
+  next: P128
+
+pub kind P128
+  next: P129
+
+pub kind P129
+  v: Int
+
+pub plain_chain(x: P1) -> P1 = x

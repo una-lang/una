@@ -1,0 +1,65 @@
+-- test: the twin of dense_complex_elements: complex values in a List, an Option, a kind's field, a generic function's result, a function value, a generic alias and a generic kind, with a unit or a label, are accepted, and so is an Array of their F64 components, made by array, array_filled, map or a generic function
+-- spec: spec/29 §17
+-- expect: ok
+module dense
+
+pub measure Meter
+
+pub kind Seq[T] = List[T]
+
+pub kind Bag[T]
+  items: List[T]
+
+pub kind Field
+  items: List[Complex[F64]]
+  parts: Array[F64]
+
+pub written(a: List[Complex[F64]]) -> Int = 0
+
+pub narrow(a: List[Complex[F32]]) -> Int = 0
+
+real_part(z: Complex[F64]) -> F64 = z.re
+
+pub listed(xs: List[Complex[F64]]) -> Int = array(xs.map(each: real_part)).len
+
+pub filled(z: Complex[F64]) -> Int = array_filled(length: 2, value: z.re).len
+
+pub mapped(a: Array[F64]) -> Int = a.map(each: fn(x) -> x * 2.0).len
+
+pub wrap[T](x: T) -> List[T] = [x]
+
+pub wrapped(z: Complex[F64]) -> Int = wrap(z).len
+
+pub packed[T](x: T) -> Array[T] = array_filled(length: 1, value: x)
+
+pub packed_parts(z: Complex[F64]) -> Int = packed(z.im).len
+
+pub some[T](x: T) -> Option[List[T]] = Some([x])
+
+pub nested(z: Complex[F64]) -> Int = [some(z)].len
+
+pub valued(z: Complex[F64]) -> Int
+=
+  const w = wrap
+  w(z).len
+
+apply[A, B](f: fn(A) -> B, x: A) -> B = f(x)
+
+pub passed(z: Complex[F64]) -> Int = apply(wrap, x: z).len
+
+pub each(zs: List[Complex[F64]]) -> Int = zs.map(each: wrap).len
+
+pub aliased(a: Seq[Complex[F64]]) -> Int = 0
+
+pub bag[T](x: T) -> Bag[T] = Bag(items: [x])
+
+pub bagged(z: Complex[F32]) -> Int = bag(z).items.len
+
+pub lengths(a: List[Complex[F64] of Meter]) -> Int = 0
+
+pub hidden(a: List[secret Complex[F64]]) -> Int = 0
+
+pub kind Holder
+  b: Bag[Complex[F64]]
+
+pub boxed(b: Bag[Complex[F32]]) -> Int = 0
