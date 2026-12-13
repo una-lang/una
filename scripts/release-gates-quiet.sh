@@ -138,13 +138,15 @@ function ours(command,    w, n, exe, i, script) {
     if (tolower(base(exe)) !~ /^(bash|sh|zsh|dash|perl|python|python3(\.[0-9]+)?)$/) return 0
     for (i = 2; i <= n; i++) {
         if (w[i] == "-c") return 0
-        if (w[i] == "-m") return (i < n && w[i + 1] ~ /^harness\.bench\./)
+        # The una-bench harness: `-m harness` or a module under it (`-m harness.bench.run`).
+        if (w[i] == "-m") return (i < n && w[i + 1] ~ /^harness(\.|$)/)
         if (w[i] !~ /^-/) break
     }
     if (i > n) return 0
     script = w[i]
     return script ~ /(^|\/)ops\/(pr-check|merge)\.sh$/ || script ~ /(^|\/)scripts\/check\.py$/ \
-        || base(script) ~ /^(pr-check\.sh|release-gates\.sh)$/
+        || base(script) ~ /^(pr-check\.sh|release-gates\.sh)$/ \
+        || script ~ /(^|\/)(benchmarks\/compute\/)?levenshtein\/(run|weekly)\.py$/
 }
 AWK
 }

@@ -184,14 +184,23 @@ for c in "cargo build --release" "/u/.rustup/toolchains/x/bin/rustc --crate-name
     "/bin/bash /W/ops/pr-check.sh --rebase /W/una/wt" "/bin/bash /W/ops/merge.sh 12" \
     "python3 -B scripts/check.py" "/bin/bash scripts/release-gates.sh 0123 out" \
     "/opt/x/Python.app/Contents/MacOS/Python -I -m harness.bench.run execute" \
-    "python3.12 -I /W/una/scripts/check.py --all"; do
+    "python3.12 -I /W/una/scripts/check.py --all" \
+    "python3 -m harness" "python3 -I -m harness.analysis.perf report" \
+    "python3 levenshtein/run.py measure --runs 5" "python3 -I /W/una-bench/levenshtein/weekly.py" \
+    "python3 /W/una-bench/benchmarks/compute/levenshtein/weekly.py" \
+    "/opt/x/Python.app/Contents/MacOS/Python -B benchmarks/compute/levenshtein/run.py measure"; do
     check "ours: $c" is_ours "$c"
 done
 for c in "/opt/x/Python.app/Contents/MacOS/Python -I /W/ops/tools/sem.py 1 prcheck -- /W/ops/pr-check.sh --rebase /W/una/wt" \
     "python3 -I /W/ops/tools/sem.py 1 prcheck -- /W/ops/pr-check.sh /W/una/wt" \
     "/bin/zsh -c cargo build" "/bin/sh -c scripts/release-gates.sh 0123 out" "vim scripts/release-gates.sh" "grep -E cargo|pr-check.sh" \
     "/usr/local/bin/una lsp" "/u/.una/bin/una check x" "caffeinate -i scripts/release-gates.sh" \
-    "python3 -m http.server" "tail -f /W/ops/merge.sh" "/bin/bash -x" ""; do
+    "python3 -m http.server" "tail -f /W/ops/merge.sh" "/bin/bash -x" \
+    "python3 -m harnessfoo" "python3 -m harness_bench" "python3 -m" \
+    "python3 -c import runpy; runpy.run_path('levenshtein/run.py')" "python3 -c levenshtein/run.py" \
+    "vim levenshtein/run.py" "grep -n measure /W/una-bench/benchmarks/compute/levenshtein/run.py" \
+    "python3 /W/una-bench/scripts/report.py levenshtein/run.py" "python3 levenshtein/runner.py" \
+    "python3 /W/una-bench/levenshtein/run.pyc" ""; do
     check "not ours: '$c'" eval '! is_ours "$c"'
 done
 
