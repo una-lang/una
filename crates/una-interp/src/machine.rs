@@ -4522,7 +4522,12 @@ impl<'p, 'w> Machine<'p, 'w> {
             }
             "to_upper" => return self.ascii_case(&text(0)?, true, span),
             "to_lower" => return self.ascii_case(&text(0)?, false, span),
-            "chars" => return self.chars(&text(0)?, span),
+            "chars" => {
+                // `chars` reads the text's scalar index, so it takes the `Text` behind the `Rc`;
+                // binding it first lets the reference coerce without copying the text.
+                let t = text(0)?;
+                return self.chars(&t, span);
+            }
             "parse_int" => return parse_int(&text(0)?),
             // The functions of `F64` (`spec/29`, ADR 0114 rule 3.9).
             "nan" => Value::F64(f64::from_bits(una_core::float::CANONICAL_NAN)),
