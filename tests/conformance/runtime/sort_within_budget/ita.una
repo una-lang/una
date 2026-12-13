@@ -1,0 +1,9 @@
+ita sort_within_budget
+  version 0.1.0
+  edition 0.5
+
+run
+  entry main
+  max_memory 3
+  grants
+    console

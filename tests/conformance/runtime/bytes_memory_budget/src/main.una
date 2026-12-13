@@ -1,0 +1,17 @@
+-- test: `bytes` reserves its result against the memory budget before it allocates: the list of the 524,288 bytes of a text does not fit 3 MiB, so the run stops with U6003 at the call, never an abort of the process. The list is held across a call, where native code, which builds it unchecked, holds about 4.5 MiB, past the budget and under the hard ceiling of 6 MiB, and stops with U6003 too
+-- spec: spec/11 §7
+-- grant: console
+-- expect: error U6003 at src/main.una:16:19
+module main
+
+--- The length of `items`, at a call, where both engines check the memory budget.
+count_of(items: List[U8]) -> Int = items.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var t = "x"
+  for i in 0..<19
+    t = "{t}{t}"
+  const encoded = t.bytes()
+  @console.print("bytes {count_of(encoded)}")

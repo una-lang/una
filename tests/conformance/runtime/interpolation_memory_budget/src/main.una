@@ -1,0 +1,16 @@
+-- test: interpolation reserves its text against the memory budget before it allocates: six copies of a text of 360,448 bytes, 2,162,688 bytes, do not fit 1 MiB, so the run stops with U6003 at the interpolation, never an abort of the process at the hard ceiling of 2 MiB. The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the text unchecked and its outcome past the ceiling is the allocator's (#2983)
+-- spec: spec/11 §7
+-- expect: error U6003 at src/main.una:15:16
+module main
+
+--- The length of `t`, at a call, where both engines check the memory budget.
+length_of(t: Text) -> Int = t.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var t = "aaaaaaaaaaa"
+  for i in 0..<15
+    t = "{t}{t}"
+  const wide = "{t}{t}{t}{t}{t}{t}"
+  @console.print("wide {length_of(wide)}")

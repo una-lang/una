@@ -1,0 +1,22 @@
+-- test: `map` reserves its list of results against the memory budget before its first application: the list of 50,000 results, at least 24 bytes an element in the interpreter, is more than 1 MiB on its own, so the run stops with U6003 at the call, never an abort of the process. The list it maps is built by `append`, which grows a list without a reservation of this size, so the reservation of `map` alone exceeds the budget. The conformance runner counts no heap besides these reservations; `una run`, which also counts the heap the process holds, stops earlier, at an `append` of `numbers`, since the list it maps is itself more than 1 MiB. Without the reservation the run printed "map 50000". The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list unchecked, 8 bytes an element (#2983)
+-- spec: spec/11 §7
+-- expect: error U6003 at src/main.una:21:19
+module main
+
+--- The integers from 0 below `n`, grown one `append` at a time.
+numbers(n: Int) -> List[Int]
+=
+  var out: List[Int] = []
+  for i in 0..<n
+    out = out.append(item: i)
+  out
+
+--- The length of `items`, at a call, where both engines check the memory budget.
+count_of(items: List[Int]) -> Int = items.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const items = numbers(50000)
+  const doubled = items.map(each: fn(i) -> i * 2)
+  @console.print("map {count_of(doubled)}")

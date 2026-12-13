@@ -1,0 +1,17 @@
+-- test: interpolation of six copies of a text of 11,264 bytes, 67,584 bytes, fits a memory budget of 1 MiB, as does each doubling in place before it: the reservation before the allocation stops only a text that does not fit
+-- spec: spec/11 §7
+-- grant: console
+-- expect: run-output "wide 67584"
+module main
+
+--- The length of `t`, at a call, where both engines check the memory budget.
+length_of(t: Text) -> Int = t.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var t = "aaaaaaaaaaa"
+  for i in 0..<10
+    t = "{t}{t}"
+  const wide = "{t}{t}{t}{t}{t}{t}"
+  @console.print("wide {length_of(wide)}")

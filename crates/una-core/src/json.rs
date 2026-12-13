@@ -521,7 +521,16 @@ pub fn quote(text: &str) -> String {
     out
 }
 
-fn push_quoted(out: &mut String, text: &str) {
+/// The bytes of [`quote()`] of `text`, without making it, in O(b): what a caller reserves
+/// against the memory budget before it allocates (`spec/11 §7`, #3025). `None` when the count
+/// overflows.
+pub fn quoted_len(text: &str) -> Option<usize> {
+    text.chars()
+        .try_fold(2usize, |bytes, c| bytes.checked_add(quoted_bytes(c)))
+}
+
+/// Appends [`quote()`] of `text` to `out`, which may hold [`quoted_len`] bytes already reserved.
+pub fn push_quoted(out: &mut String, text: &str) {
     out.push('"');
     for c in text.chars() {
         match c {
@@ -532,19 +541,34 @@ fn push_quoted(out: &mut String, text: &str) {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20
-                || c == '\u{7f}'
-                || c == '\u{2028}'
-                || c == '\u{2029}'
-                || ('\u{202a}'..='\u{202e}').contains(&c)
-                || ('\u{2066}'..='\u{2069}').contains(&c) =>
-            {
+            c if escaped_as_unicode(c) => {
                 out.push_str(&format!("\\u{:04x}", c as u32));
             }
             c => out.push(c),
         }
     }
     out.push('"');
+}
+
+/// Whether `c` is written `\uXXXX` in a JSON string literal: the controls that have no short
+/// escape, U+007F, the line and paragraph separators and the bidirectional controls, all below
+/// U+10000, so four hex digits.
+fn escaped_as_unicode(c: char) -> bool {
+    (c as u32) < 0x20
+        || c == '\u{7f}'
+        || c == '\u{2028}'
+        || c == '\u{2029}'
+        || ('\u{202a}'..='\u{202e}').contains(&c)
+        || ('\u{2066}'..='\u{2069}').contains(&c)
+}
+
+/// The bytes `c` takes in a JSON string literal, as [`push_quoted`] writes it.
+fn quoted_bytes(c: char) -> usize {
+    match c {
+        '"' | '\\' | '\u{8}' | '\u{c}' | '\n' | '\r' | '\t' => 2,
+        c if escaped_as_unicode(c) => 6,
+        c => c.len_utf8(),
+    }
 }
 
 /// The canonical JSON text of `tree` (`spec/23 §4` rule 1).
@@ -719,6 +743,22 @@ mod tests {
             quote("tab\there \"q\" \\ \u{7f} é"),
             "\"tab\\there \\\"q\\\" \\\\ \\u007f é\""
         );
+    }
+
+    #[test]
+    fn the_quoted_length_is_the_length_of_the_quote() {
+        // #3025: the bytes reserved before `quote_json` allocates are exactly those it writes,
+        // for every kind of escape and for scalar values of 1 to 4 bytes.
+        for text in [
+            "",
+            "plain",
+            "tab\there \"q\" \\ \u{7f} é",
+            "\u{1}\u{8}\u{c}\n\r\u{1f}",
+            "\u{2028}\u{2029}\u{202a}\u{202e}\u{2066}\u{2069}",
+            "€ 𝄞 \u{10ffff}",
+        ] {
+            assert_eq!(quoted_len(text), Some(quote(text).len()), "{text:?}");
+        }
     }
 
     #[test]

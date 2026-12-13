@@ -272,6 +272,10 @@ mod driver;
 
 mod bitsets;
 
+mod texts;
+
+mod lists;
+
 /// The fault of a `slice` outside the text (#693).
 const SLICE_OUTSIDE: &str = "`slice` outside the text, which its precondition excludes";
 
@@ -2039,6 +2043,7 @@ impl<'p, 'w> Machine<'p, 'w> {
         let Rhs::Prim {
             prim: Prim::Concat,
             args,
+            span,
             ..
         } = rhs
         else {
@@ -2052,9 +2057,10 @@ impl<'p, 'w> Machine<'p, 'w> {
             Err(stop) => return Some(Err(stop)),
         };
         let mut parts = parts.into_iter();
-        let Some(Value::Text(mut text)) = parts.next() else {
+        let Some(Value::Text(text)) = parts.next() else {
             return None;
         };
+        let parts: Vec<Value<'p>> = parts.collect();
         if !self.dead_after(first, rest) {
             return None;
         }
@@ -2076,14 +2082,8 @@ impl<'p, 'w> Machine<'p, 'w> {
                 *value = Value::Unit;
             }
         }
-        let grown = Rc::make_mut(&mut text);
-        for part in parts {
-            match part {
-                Value::Text(part) => grown.push_str(&part),
-                _ => return Some(Err(fault("`concat` of a value that is not a `Text`"))),
-            }
-        }
-        Some(Ok(Value::Text(text)))
+        // Its growth is reserved against the memory budget first (#3025).
+        Some(self.append_in_place(text, &parts, *span))
     }
 
     /// `let name = f(x, ...) in rest` where arguments of the call are bindings at their last
@@ -3471,6 +3471,10 @@ impl<'p, 'w> Machine<'p, 'w> {
                     let same = self.equal_at(a, b, *span)?;
                     return Ok(Value::Bool(same == (*prim == Prim::Eq)));
                 }
+                // Interpolation reserves its text against the memory budget first (#3025).
+                if *prim == Prim::Concat {
+                    return self.concat(&args, *span);
+                }
                 // Interpolation writes a structured value in its Una form (ADR 0068).
                 if *prim == Prim::ToText
                     && let Some(value) = args.first()
@@ -4462,37 +4466,22 @@ impl<'p, 'w> Machine<'p, 'w> {
                     None => return Err(over),
                 }
             }
-            "quote_json" => Value::text(&una_core::json::quote(&text(0)?)),
+            "quote_json" => return self.quote_json(&text(0)?, span),
             "is_json_number" => Value::Bool(una_core::json::is_json_number(&text(0)?)),
             // Ascending and stable (`spec/20 §6` rule 2).
-            "sort" => {
-                let mut items = list(0)?.as_ref().clone();
-                items.sort_by(compare);
-                Value::List(Rc::new(items))
-            }
+            // Reserved against the memory budget before the copy (`lists.rs`, #3084).
+            "sort" => return self.sort(&list(0)?, span),
             "is_digits" => Value::Bool(text(0)?.chars().all(|c| c.is_ascii_digit())),
             "starts_with" => Value::Bool(text(0)?.starts_with(text(1)?.as_str())),
-            "trim" => Value::text(text(0)?.trim()),
+            "trim" => return self.copied(text(0)?.trim(), span),
             // The text functions of edition 0.2 (`spec/22 §2`).
-            "split" => {
-                let (t, on) = (text(0)?, text(1)?);
-                Value::List(Rc::new(t.split(on.as_str()).map(Value::text).collect()))
-            }
-            "join" => {
-                let parts = list(0)?;
-                let separator = text(1)?;
-                let mut out = String::new();
-                for (i, part) in parts.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(&separator);
-                    }
-                    match part {
-                        Value::Text(t) => out.push_str(t),
-                        _ => return Err(bad()),
-                    }
-                }
-                Value::text(&out)
-            }
+            // The builders of `texts.rs`: each reserves its result against the memory budget
+            // before it allocates, so over it the run aborts with U6003 here (#3025).
+            "split" => return self.split(&text(0)?, &text(1)?, span),
+            "join" => match self.join(&list(0)?, &text(1)?, span) {
+                Some(joined) => return joined,
+                None => return Err(bad()),
+            },
             "ends_with" => Value::Bool(text(0)?.ends_with(text(1)?.as_str())),
             "contains_text" => Value::Bool(search(&text(0)?, &text(1)?).is_some()),
             "find" => {
@@ -4514,7 +4503,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                         span,
                     ));
                 }
-                Value::text(&t.replace(pattern.as_str(), &by))
+                return self.replace(&t, &pattern, &by, span);
             }
             "slice" => {
                 let t = text(0)?;
@@ -4529,16 +4518,16 @@ impl<'p, 'w> Machine<'p, 'w> {
                     return Err(precondition(SLICE_OUTSIDE, span));
                 }
                 // O(result) once the text's index is built (`spec/22 §6` rule 1).
-                Value::text(t.slice(start, end))
+                return self.copied(t.slice(start, end), span);
             }
-            "to_upper" => Value::text(&text(0)?.to_ascii_uppercase()),
-            "to_lower" => Value::text(&text(0)?.to_ascii_lowercase()),
-            "chars" => Value::List(Rc::new(
-                text(0)?
-                    .chars()
-                    .map(|c| Value::text(c.encode_utf8(&mut [0; 4])))
-                    .collect(),
-            )),
+            "to_upper" => return self.ascii_case(&text(0)?, true, span),
+            "to_lower" => return self.ascii_case(&text(0)?, false, span),
+            "chars" => {
+                // `chars` reads the text's scalar index, so it takes the `Text` behind the `Rc`;
+                // binding it first lets the reference coerce without copying the text.
+                let t = text(0)?;
+                return self.chars(&t, span);
+            }
             "parse_int" => return parse_int(&text(0)?),
             // The functions of `F64` (`spec/29`, ADR 0114 rule 3.9).
             "nan" => Value::F64(f64::from_bits(una_core::float::CANONICAL_NAN)),
@@ -4605,11 +4594,9 @@ impl<'p, 'w> Machine<'p, 'w> {
                 Value::F64(_) => none(),
                 _ => return Err(bad()),
             },
-            "trim_start" => Value::text(text(0)?.trim_start()),
-            "trim_end" => Value::text(text(0)?.trim_end()),
-            "bytes" => Value::List(Rc::new(
-                text(0)?.bytes().map(|b| Value::int(i64::from(b))).collect(),
-            )),
+            "trim_start" => return self.copied(text(0)?.trim_start(), span),
+            "trim_end" => return self.copied(text(0)?.trim_end(), span),
+            "bytes" => return self.bytes(&text(0)?, span),
             "to_int" => {
                 let t = text(0)?;
                 let digits = t.strip_prefix('-').unwrap_or(&t);
@@ -4646,27 +4633,10 @@ impl<'p, 'w> Machine<'p, 'w> {
                 }
                 Value::Bool(found)
             }
-            "map" => {
-                let (items, each) = (list(0)?, arg(1)?);
-                let mut out = Vec::with_capacity(items.len());
-                for item in items.iter() {
-                    out.push(self.apply(&each, vec![item.clone()], span)?);
-                }
-                Value::List(Rc::new(out))
-            }
-            "filter" => {
-                let (items, keep) = (list(0)?, arg(1)?);
-                let mut out = Vec::new();
-                for item in items.iter() {
-                    if matches!(
-                        self.apply(&keep, vec![item.clone()], span)?,
-                        Value::Bool(true)
-                    ) {
-                        out.push(item.clone());
-                    }
-                }
-                Value::List(Rc::new(out))
-            }
+            // Each reserves its list against the memory budget before it allocates it
+            // (`lists.rs`, #3084).
+            "map" => return self.map(&list(0)?, &arg(1)?, span),
+            "filter" => return self.filter(&list(0)?, &arg(1)?, span),
             "first_where" => {
                 let (items, keep) = (list(0)?, arg(1)?);
                 let mut found = none();
@@ -5671,6 +5641,86 @@ mod tests {
             machine.enter(span),
             Err(Stop::Abort(Abort::Memory { limit: 2, .. }))
         ));
+    }
+
+    /// Runs `body` on a machine with a memory budget of 1 MiB whose probe always reports
+    /// `used` bytes beyond the baseline: the allocations of the body do not move it, so only a
+    /// check made before an allocation can stop it (#3084).
+    fn with_fixed_heap(used: usize, body: impl FnOnce(&mut Machine<'_, '_>, Span)) {
+        let program = Program::default();
+        let index = Index::new(&program);
+        let mut world = crate::host::NoWorld;
+        let keys = BTreeMap::new();
+        let mut sources = una_syntax::SourceDb::new();
+        let span = Span::at(sources.add("a.una", b"module a\n"), 0);
+        // The heap held 100 MiB when the run started, which does not count.
+        let baseline: usize = 100 << 20;
+        let held = std::sync::atomic::AtomicUsize::new(baseline);
+        let probe = || held.load(std::sync::atomic::Ordering::Relaxed);
+        let limits = Limits {
+            http: una_http::client::Settings::default(),
+            max_depth: 10,
+            max_memory: 1,
+            held: &probe,
+            stop_after: None,
+            task_depth: 10,
+            stop: None,
+            kernels: &una_core::dense::variants::Kernels::BASELINE,
+            serve: None,
+            http_places: None,
+        };
+        let mut machine = Machine::new(&index, &mut world, &[], &keys, limits, Clock::real());
+        held.store(baseline + used, std::sync::atomic::Ordering::Relaxed);
+        body(&mut machine, span);
+    }
+
+    #[test]
+    fn map_reserves_its_list_before_its_first_application() {
+        // #3084: 100 bytes are left, and 1,000 results do not fit, so `map` stops with U6003
+        // before it applies anything: the callee, not a function, would fault if it were
+        // applied. Without the reservation the list was allocated and the first application
+        // reached first.
+        with_fixed_heap((1 << 20) - 100, |machine, span| {
+            let items = vec![Value::int(1); 1000];
+            assert!(matches!(
+                machine.map(&items, &Value::Unit, span),
+                Err(Stop::Abort(Abort::Memory { limit: 1, .. }))
+            ));
+            // The twin: an empty list fits, and nothing is applied.
+            assert!(matches!(
+                machine.map(&[], &Value::Unit, span),
+                Ok(Value::List(list)) if list.is_empty()
+            ));
+        });
+    }
+
+    #[test]
+    fn sort_reserves_the_coefficients_its_copy_of_decimals_allocates() {
+        // #3084: each coefficient of 2^12800 has 201 limbs, 1,608 bytes that its clone
+        // allocates. 1,000 of them, 1,608,000 bytes, do not fit 1 MiB, though the elements
+        // alone, 2 x 1,000 values, do: without the decimals' heap the copy was not reserved.
+        fn decimals<'p>(wide: &BigInt, n: usize) -> Vec<Value<'p>> {
+            (0..n).rev().map(|k| Value::Decimal(wide + k, 0)).collect()
+        }
+        let wide = BigInt::from(2).pow(64 * 200);
+        with_fixed_heap(0, |machine, span| {
+            assert!(matches!(
+                machine.sort(&decimals(&wide, 1000), span),
+                Err(Stop::Abort(Abort::Memory { limit: 1, .. }))
+            ));
+            // The twin: 100 of them, 160,800 bytes and 200 values, fit, sorted ascending.
+            match machine.sort(&decimals(&wide, 100), span) {
+                Ok(Value::List(sorted)) => {
+                    assert_eq!(sorted.len(), 100);
+                    assert!(
+                        sorted
+                            .windows(2)
+                            .all(|pair| compare(&pair[0], &pair[1]).is_lt())
+                    );
+                }
+                _ => panic!("a sort of 100 wide decimals within the budget did not sort"),
+            }
+        });
     }
 
     #[test]
