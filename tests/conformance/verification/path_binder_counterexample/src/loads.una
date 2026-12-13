@@ -1,0 +1,55 @@
+-- test: in edition 0.5, a refuted return obligation whose two branches each bind `rest` shows the fields of the `rest` on the path the model takes, never those of the other branch's `rest`, which that path leaves unconstrained: `lightest` fails on its first branch, `heaviest` on its second, and `lonely` on a first branch that binds no `rest`, so no `rest` shows (#3075)
+-- spec: spec/12 §7
+-- expect: error U5001 at src/loads.una:31:5
+-- expect: error U5001 at src/loads.una:45:5
+-- expect: error U5001 at src/loads.una:52:5
+module loads
+
+--- What a parcel adds to a trip: its weight in kilograms and its value in cents.
+pub kind Load
+  weight: Int
+  value: Int
+
+--- The load of a small parcel.
+pub small() -> Load
+  ensures result.weight == 1 and result.value == 10
+=
+  Load(weight: 1, value: 10)
+
+--- The load of a large parcel.
+pub large() -> Load
+  ensures result.weight == 5 and result.value == 20
+=
+  Load(weight: 5, value: 20)
+
+--- The weight of the parcel a trip takes, refuted on the first branch: `rest.weight` is 1.
+pub lightest(compact: Bool) -> Int
+  ensures result >= 3
+=
+  if compact
+    const rest = small()
+    rest.weight
+  else
+    const rest = large()
+    rest.weight
+
+--- The weight of the parcel a trip takes, refuted on the second branch: `rest.weight` is 5.
+pub heaviest(compact: Bool) -> Int
+  ensures result <= 3
+=
+  if compact
+    const rest = small()
+    rest.weight
+  else
+    const rest = large()
+    rest.weight
+
+--- The weight of a trip, refuted on the first branch, which binds no `rest`: no `rest` shows.
+pub lonely(compact: Bool) -> Int
+  ensures result >= 3
+=
+  if compact
+    1
+  else
+    const rest = large()
+    rest.weight

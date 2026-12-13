@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use una_diag::{Binding, ObligationKind, ObligationStatus};
 
 use crate::cache;
-use crate::generate::{Collection, Obligation, Show, Shown};
+use crate::generate::{Collection, Obligation, Show, Shown, binder_number};
 use crate::smt::{Const, ConstRole, F, path_selector};
 use crate::solver::{self, Answer, Status};
 
@@ -1048,7 +1048,6 @@ fn outcome(
     // One index of a refuted answer serves its path and its division (#2608).
     let value = (answer.status == Status::Refuted).then(|| values(requested, answer));
     if let Some(value) = &value {
-        bindings = shown_bindings(&obligation.shown, requested, answer);
         for number in 1..=obligation.paths.len() {
             let selector = path_selector(number);
             if value(&selector) == "true" {
@@ -1056,6 +1055,7 @@ fn outcome(
                 break;
             }
         }
+        bindings = shown_bindings(&obligation.shown, requested, answer, path);
     }
     // ADR 0054, amendment of 2026-10-08: a model whose path divides by zero is no run.
     let division = value.as_ref().and_then(|value| {
@@ -1087,8 +1087,14 @@ fn outcome(
 }
 
 /// The counterexample of a refuted `answer`: each shown term with its value. A term the
-/// solver gave no value, or an empty one, is left out, never shown empty (#668).
-fn shown_bindings(shown: &[Shown], requested: &[F], answer: &Answer) -> Vec<Binding> {
+/// solver gave no value, or an empty one, is left out, never shown empty (#668). `path` is
+/// the number of the path the model takes, from 0, for a return obligation.
+fn shown_bindings(
+    shown: &[Shown],
+    requested: &[F],
+    answer: &Answer,
+    path: Option<usize>,
+) -> Vec<Binding> {
     let index = model(requested, answer);
     let value = |term: &F| {
         index
@@ -1109,16 +1115,37 @@ fn shown_bindings(shown: &[Shown], requested: &[F], answer: &Answer) -> Vec<Bind
             texts.entry(raw).or_insert(text.as_str());
         }
     }
+    // A field of a variant shows only when the model's tags name that variant, at every level
+    // above it: the field function of another variant is unconstrained, and its value is no
+    // value of the run (#2582). A tag the solver gave no value hides it. A binder of other
+    // paths than the model's is unconstrained too, so its value is no value of the run either
+    // (#3075).
+    let mut held: Vec<&Shown> = shown
+        .iter()
+        .filter(|shown| {
+            shown.guards.iter().all(|(tag, variant)| {
+                value(tag).and_then(|raw| raw.parse::<usize>().ok()) == Some(*variant)
+            }) && (shown.paths.is_empty() || path.is_some_and(|path| shown.paths.contains(&path)))
+        })
+        .collect();
+    // Of the held terms of one name, the latest binder's shows (`spec/12 §7`), then one of the
+    // model's path before one of every path; the names keep the order of their first term.
+    // Stable, O(n log n) for n shown terms.
+    let mut first: BTreeMap<&str, usize> = BTreeMap::new();
+    for (position, shown) in held.iter().copied().enumerate() {
+        first.entry(shown.name.as_str()).or_insert(position);
+    }
+    held.sort_by_key(|shown| {
+        (
+            first.get(shown.name.as_str()).copied().unwrap_or(0),
+            std::cmp::Reverse(binder_number(&shown.term)),
+            shown.paths.is_empty(),
+        )
+    });
     let mut bindings: Vec<Binding> = Vec::new();
     let mut names: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-    for shown in shown {
-        // A field of a variant shows only when the model's tags name that variant, at every
-        // level above it: the field function of another variant is unconstrained, and its
-        // value is no value of the run (#2582). A tag the solver gave no value hides it.
-        let held = shown.guards.iter().all(|(tag, variant)| {
-            value(tag).and_then(|raw| raw.parse::<usize>().ok()) == Some(*variant)
-        });
-        if !held || names.contains(shown.name.as_str()) {
+    for shown in held {
+        if names.contains(shown.name.as_str()) {
             continue;
         }
         let json = match &shown.show {
@@ -1471,6 +1498,7 @@ mod missing_values_tests {
             show,
             label: una_core::Label::public(),
             guards: Vec::new(),
+            paths: Vec::new(),
         }
     }
 
@@ -1500,7 +1528,7 @@ mod missing_values_tests {
         };
         let shown = vec![guarded(&handled, 0), guarded(&dead, 1)];
         let names = |answer: &Answer| -> Vec<(String, serde_json::Value)> {
-            shown_bindings(&shown, &terms, answer)
+            shown_bindings(&shown, &terms, answer, None)
                 .into_iter()
                 .map(|b| (b.name, b.value))
                 .collect()
@@ -1514,6 +1542,77 @@ mod missing_values_tests {
             [("fate.tries".to_owned(), serde_json::json!(3))]
         );
         assert_eq!(names(&refuted(&["", "3", "0"], None)), []);
+    }
+
+    #[test]
+    fn a_binder_of_another_path_never_shows_in_place_of_the_one_on_the_path() {
+        // #3075: two branches bind `rest`, as `rest` and `rest%2`, so `rest.weight` names two
+        // terms. On the path the model takes, the other branch's binder is unconstrained: only
+        // the one of the model's path shows, and before a binder of every path of that name.
+        let first = constant("first_weight", "Int");
+        let second = constant("second_weight", "Int");
+        let every = constant("every_weight", "Int");
+        let terms = vec![first.clone(), second.clone(), every.clone()];
+        let on = |term: &F, paths: Vec<usize>| Shown {
+            paths,
+            ..shown("rest.weight", term, Show::Value)
+        };
+        let shown = vec![
+            on(&first, vec![0]),
+            on(&second, vec![1]),
+            on(&every, Vec::new()),
+        ];
+        let answer = refuted(&["3", "1", "7"], None);
+        let names = |path: Option<usize>| -> Vec<(String, serde_json::Value)> {
+            shown_bindings(&shown, &terms, &answer, path)
+                .into_iter()
+                .map(|b| (b.name, b.value))
+                .collect()
+        };
+        assert_eq!(
+            names(Some(1)),
+            [("rest.weight".to_owned(), serde_json::json!(1))]
+        );
+        assert_eq!(
+            names(Some(0)),
+            [("rest.weight".to_owned(), serde_json::json!(3))]
+        );
+        assert_eq!(
+            names(Some(2)),
+            [("rest.weight".to_owned(), serde_json::json!(7))]
+        );
+        assert_eq!(
+            names(None),
+            [("rest.weight".to_owned(), serde_json::json!(7))]
+        );
+    }
+
+    #[test]
+    fn of_overlapping_paths_the_latest_binder_held_shows() {
+        // Review F2 of #3075: `var x = 0`, then `x = x + 1` (`x%2`) before a branch whose
+        // second path assigns again (`x%3`). On path 1 both `x%2` and `x%3` are held, and
+        // `spec/12 §7` shows the latest value; on path 0 only `x%2` is; on a path that
+        // assigns neither, `x` shows.
+        let x = constant("x", "Int");
+        let x2 = constant("x%2", "Int");
+        let x3 = constant("x%3", "Int");
+        let terms = vec![x.clone(), x2.clone(), x3.clone()];
+        let on = |term: &F, paths: Vec<usize>| Shown {
+            paths,
+            ..shown("x", term, Show::Value)
+        };
+        // The order of `shown()`'s keys: no paths first, then the paths' vectors.
+        let shown = vec![on(&x, Vec::new()), on(&x2, vec![0, 1]), on(&x3, vec![1])];
+        let answer = refuted(&["0", "1", "2"], None);
+        let names = |path: Option<usize>| -> Vec<(String, serde_json::Value)> {
+            shown_bindings(&shown, &terms, &answer, path)
+                .into_iter()
+                .map(|b| (b.name, b.value))
+                .collect()
+        };
+        assert_eq!(names(Some(1)), [("x".to_owned(), serde_json::json!(2))]);
+        assert_eq!(names(Some(0)), [("x".to_owned(), serde_json::json!(1))]);
+        assert_eq!(names(Some(2)), [("x".to_owned(), serde_json::json!(0))]);
     }
 
     #[test]
@@ -1538,7 +1637,7 @@ mod missing_values_tests {
             shown("s", &s, Show::Opaque("S".to_owned())),
         ];
         let names = |answer: &Answer| -> Vec<(String, serde_json::Value)> {
-            shown_bindings(&shown, &terms, answer)
+            shown_bindings(&shown, &terms, answer, None)
                 .into_iter()
                 .map(|b| (b.name, b.value))
                 .collect()
@@ -1658,7 +1757,7 @@ mod missing_values_tests {
         terms.push(late.clone());
         shown_terms.push(shown("late", &late, Show::Value));
         let values: Vec<&str> = values.iter().map(String::as_str).collect();
-        let bindings = shown_bindings(&shown_terms, &terms, &refuted(&values, None));
+        let bindings = shown_bindings(&shown_terms, &terms, &refuted(&values, None), None);
         assert_eq!(expected.len(), N / 16 * 9);
         assert_eq!(bindings, expected);
     }
@@ -1689,6 +1788,7 @@ mod missing_values_tests {
                 std::hint::black_box(&shown_terms),
                 std::hint::black_box(&terms),
                 std::hint::black_box(&answer),
+                None,
             );
             let elapsed = started.elapsed().as_secs_f64();
             assert_eq!(bindings.len(), n);
