@@ -45,7 +45,7 @@ pub valued(z: Complex[F64]) -> Int
 
 apply[A, B](f: fn(A) -> B, x: A) -> B = f(x)
 
-pub passed(z: Complex[F64]) -> Int = apply(wrap, z).len
+pub passed(z: Complex[F64]) -> Int = apply(wrap, x: z).len
 
 pub each(zs: List[Complex[F64]]) -> Int = zs.map(each: wrap).len
 

@@ -9,16 +9,16 @@
 -- expect: error U2002 at src/dense.una:46:39
 -- expect: error U2002 at src/dense.una:48:13
 -- expect: error U2002 at src/dense.una:52:38
--- expect: error U2002 at src/dense.una:56:38
--- expect: error U2002 at src/dense.una:60:9
--- expect: error U2002 at src/dense.una:65:38
--- expect: error U2002 at src/dense.una:67:43
--- expect: error U2002 at src/dense.una:69:16
--- expect: error U2002 at src/dense.una:73:38
--- expect: error U2002 at src/dense.una:75:16
--- expect: error U2002 at src/dense.una:77:15
--- expect: error U2002 at src/dense.una:80:6
--- expect: error U2002 at src/dense.una:82:14
+-- expect: error U2002 at src/dense.una:58:38
+-- expect: error U2002 at src/dense.una:62:9
+-- expect: error U2002 at src/dense.una:67:38
+-- expect: error U2002 at src/dense.una:69:43
+-- expect: error U2002 at src/dense.una:71:16
+-- expect: error U2002 at src/dense.una:75:38
+-- expect: error U2002 at src/dense.una:77:16
+-- expect: error U2002 at src/dense.una:79:15
+-- expect: error U2002 at src/dense.una:82:6
+-- expect: error U2002 at src/dense.una:84:14
 module dense
 
 pub measure Meter
@@ -51,7 +51,9 @@ pub some[T](x: T) -> Option[Array[T]] = Some(array_filled(length: 1, value: x))
 
 pub nested(z: Complex[F64]) -> Int = [some(z)].len
 
-pub grid_of[T](x: T) -> Array[Array[T]] = array_filled(length: 1, value: array_filled(length: 1, value: x))
+pub grid_of[T](x: T) -> Array[Array[T]] = array_filled(length: 1,
+  value: array_filled(length: 1, value: x)
+)
 
 pub doubly(z: Complex[F32]) -> Int = grid_of(z).len
 
@@ -62,7 +64,7 @@ pub valued(z: Complex[F64]) -> Int
 
 apply[A, B](f: fn(A) -> B, x: A) -> B = f(x)
 
-pub passed(z: Complex[F64]) -> Int = apply(wrap, z).len
+pub passed(z: Complex[F64]) -> Int = apply(wrap, x: z).len
 
 pub each(zs: List[Complex[F64]]) -> Int = zs.map(each: wrap).len
 

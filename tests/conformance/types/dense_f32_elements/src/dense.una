@@ -7,20 +7,20 @@
 -- expect: error U2002 at src/dense.una:43:30
 -- expect: error U2002 at src/dense.una:45:13
 -- expect: error U2002 at src/dense.una:49:29
--- expect: error U2002 at src/dense.una:53:29
--- expect: error U2002 at src/dense.una:57:9
--- expect: error U2002 at src/dense.una:62:29
--- expect: error U2002 at src/dense.una:64:34
--- expect: error U2002 at src/dense.una:66:16
--- expect: error U2002 at src/dense.una:70:29
--- expect: error U2002 at src/dense.una:72:16
--- expect: error U2002 at src/dense.una:74:15
--- expect: error U2002 at src/dense.una:77:6
--- expect: error U2002 at src/dense.una:79:14
--- expect: error U2002 at src/dense.una:291:12
--- expect: error U2002 at src/dense.una:293:54
--- expect: error U2002 at src/dense.una:303:28
--- expect: error U2002 at src/dense.una:503:20
+-- expect: error U2002 at src/dense.una:55:29
+-- expect: error U2002 at src/dense.una:59:9
+-- expect: error U2002 at src/dense.una:64:29
+-- expect: error U2002 at src/dense.una:66:34
+-- expect: error U2002 at src/dense.una:68:16
+-- expect: error U2002 at src/dense.una:72:29
+-- expect: error U2002 at src/dense.una:74:16
+-- expect: error U2002 at src/dense.una:76:15
+-- expect: error U2002 at src/dense.una:79:6
+-- expect: error U2002 at src/dense.una:81:14
+-- expect: error U2002 at src/dense.una:293:12
+-- expect: error U2002 at src/dense.una:295:54
+-- expect: error U2002 at src/dense.una:305:28
+-- expect: error U2002 at src/dense.una:505:20
 module dense
 
 pub measure Meter
@@ -48,7 +48,9 @@ pub some[T](x: T) -> Option[Array[T]] = Some(array_filled(length: 1, value: x))
 
 pub nested(x: F32) -> Int = [some(x)].len
 
-pub grid_of[T](x: T) -> Array[Array[T]] = array_filled(length: 1, value: array_filled(length: 1, value: x))
+pub grid_of[T](x: T) -> Array[Array[T]] = array_filled(length: 1,
+  value: array_filled(length: 1, value: x)
+)
 
 pub doubly(x: F32) -> Int = grid_of(x).len
 
@@ -59,7 +61,7 @@ pub valued(x: F32) -> Int
 
 apply[A, B](f: fn(A) -> B, x: A) -> B = f(x)
 
-pub passed(x: F32) -> Int = apply(wrap, x).len
+pub passed(x: F32) -> Int = apply(wrap, x: x).len
 
 pub each(xs: List[F32]) -> Int = xs.map(each: wrap).len
 
