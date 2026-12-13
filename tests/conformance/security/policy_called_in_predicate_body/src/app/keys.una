@@ -1,0 +1,15 @@
+-- test: a policy called in the body of an opaque predicate, its only entry point, is accepted (spec/07 §5 rule 3, #3080)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module app.keys
+
+pub policy mask
+  from secret[PII] Text
+  to Text
+  via masked
+  purpose "show the last digits"
+  owner privacy
+
+masked(t: secret[PII] Text) -> Text = t
+
+pub predicate opaque long_masked(t: secret[PII] Text) -> Bool = mask(t).len > 3

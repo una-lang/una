@@ -1,0 +1,18 @@
+-- test: a call into a boundary module from which a release is reachable is U3024 wherever it is written, also in the body of an opaque predicate, which `checked` runs, and in a kind's `where` clause, as in a function body (ADR 0093 rule 8, #3080)
+-- spec: spec/07 §6
+-- expect: error U3024 at src/demo/app.una:9:54
+-- expect: error U3024 at src/demo/app.una:11:31
+module demo.app
+
+import demo.vendor (shown_positive, sign)
+
+predicate opaque revealed_positive(n: Int) -> Bool = sign(n) > 0
+
+pub kind Revealed = Int where shown_positive(it)
+
+pub kind ProbeError = | NotPositive
+
+pub probe(x: Int) -> Int
+  fails ProbeError
+=
+  checked(x, revealed_positive(it)) else fail NotPositive

@@ -816,7 +816,11 @@ impl Checker<'_, '_, '_> {
         granting: Granting,
         span: Span,
     ) {
-        if !self.reports_authority() {
+        // #3080: recorded wherever the call is written, a body checked under `Base::Quiet`
+        // included: the body of a predicate, which `checked` runs (`spec/06 §6`), a lambda in
+        // it, a `requires` or `ensures` clause, an operation's condition and a kind's `where`
+        // clause. A boundary never releases, whoever calls it (rule 8).
+        if !self.records_crossings() {
             return;
         }
         let mut grants = granting.uses;
@@ -1035,7 +1039,12 @@ impl Checker<'_, '_, '_> {
         holder_level: usize,
         span: Span,
     ) {
-        if !self.reports_authority() {
+        // #3080: as for the crossing itself, a body checked under `Base::Quiet` is not exempt:
+        // what the arguments grant there, its lambdas and function values, lies within the
+        // ceiling too. The callee's own requirements are never granted there, since no `with`
+        // is written in a predicate or a clause, and U2014 or U2015 already refuses a call
+        // that needs a capability, so U3020 stays with the bodies that may grant.
+        if !self.records_crossings() {
             return;
         }
         for (capability, message) in excess(&*self.env, boundary, grants) {
@@ -1073,10 +1082,19 @@ impl Checker<'_, '_, '_> {
             .map_or_else(String::new, |b| b.key.clone())
     }
 
-    /// Whether this milestone's diagnostics are reported here: the second pass, outside the
-    /// standard modules.
+    /// Whether this milestone's diagnostics that depend on a body's own context are reported
+    /// here: the second pass, outside the bodies checked under `Base::Quiet`, where U2014 and
+    /// U2015 report effects. The crossing itself is [`Self::records_crossings`].
     fn reports_authority(&self) -> bool {
         self.pass == Pass::Check && self.base != super::authority::Base::Quiet
+    }
+
+    /// Whether a call into a boundary is recorded and checked against its ceiling and for
+    /// releases (U3021, U3024): in the second pass, whatever the body's base (#3080). A body
+    /// checked under `Base::Quiet`, a predicate's or a clause's, still calls into the
+    /// boundary, and an opaque predicate's body runs under `checked` (`spec/06 §6`).
+    fn records_crossings(&self) -> bool {
+        self.pass == Pass::Check
     }
 
     /// A handler of a boundary installed outside it with `with` (rule 3): its `uses` are granted

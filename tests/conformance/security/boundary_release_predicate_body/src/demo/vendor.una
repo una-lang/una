@@ -1,0 +1,7 @@
+module demo.vendor
+
+import demo.release (reveal)
+
+pub sign(n: secret Int) -> Int = reveal(n)
+
+pub predicate opaque shown_positive(n: Int) -> Bool = reveal(n) > 0
