@@ -1,0 +1,38 @@
+-- test: the field form `x.f` of a function whose one parameter is plain is `f(x)`, and the marked calls `eat(take xs)` and `edit t.bump()` of the functions whose field form is U2020 are accepted (twin of memory_field_form, #3083)
+-- spec: spec/17 §3
+-- expect: ok
+module fieldok
+
+pub kind Tally
+  count: Int
+
+--- Consumes its list.
+eat(take xs: List[Int]) -> Int = xs.len
+
+--- Counts one more.
+bump(edit t: Tally) -> Unit
+=
+  t.count = t.count + 1
+
+--- Reads its list, taking nothing.
+length_of(xs: List[Int]) -> Int = xs.len
+
+--- `xs.length_of` is `length_of(xs)`, and `xs` stays readable.
+pub field_plain() -> Int
+=
+  const xs = [1, 2]
+  const n = xs.length_of
+  n + xs.length_of
+
+--- The marked call of a `take` parameter.
+pub marked_take() -> Int
+=
+  const xs = [1, 2]
+  eat(take xs)
+
+--- The marked call of an `edit` receiver.
+pub marked_edit() -> Int
+=
+  var t = Tally(count: 0)
+  edit t.bump()
+  t.count

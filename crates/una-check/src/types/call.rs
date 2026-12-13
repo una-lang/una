@@ -105,7 +105,15 @@ impl<'a> Checker<'_, 'a, '_> {
             Some(Entity::Function(id)) => {
                 let params = self.env.functions.get(id).map_or(0, |f| f.params.len());
                 if params == 1 {
-                    return self.call_function(id, Some((target.span, target_ty)), &[], span, site);
+                    // The field form is a call with `target` as its receiver, so the receiver
+                    // meets the parameter's convention as in `target.f()` (`spec/17 §3` rule 2,
+                    // #3083). It never carries a marker: `edit` before it is U0101 and `take`
+                    // marks only an argument, so a parameter declared `edit` or `take` is U2020.
+                    self.receiver_marker = Some((None, target.clone()));
+                    let ty =
+                        self.call_function(id, Some((target.span, target_ty)), &[], span, site);
+                    self.receiver_marker = None;
+                    return ty;
                 }
                 self.report.error(
                     Code::U2001,
@@ -2252,18 +2260,17 @@ impl<'a> Checker<'_, 'a, '_> {
                             span: *receiver_span,
                         });
                     }
-                    (Some(convention), None) => self.report.error(
-                        Code::U2020,
-                        *receiver_span,
-                        format!(
-                            "parameter `{}` of {callee} is declared `{}`, so the call is written `{} {}.{}`",
+                    (Some(convention), None) => {
+                        self.unmarked_receiver(
+                            callee,
                             first.name,
-                            convention.as_str(),
-                            convention.as_str(),
-                            self.report.text(*receiver_span),
-                            callee.trim_matches('`')
-                        ),
-                    ),
+                            convention,
+                            place,
+                            *receiver_span,
+                            span,
+                            params.len(),
+                        );
+                    }
                     (_, Some(marker)) => self.report.error(
                         Code::U2020,
                         *receiver_span,
@@ -2512,6 +2519,51 @@ impl<'a> Checker<'_, 'a, '_> {
             }
         }
         checked
+    }
+
+    /// U2020: a receiver written with no marker for a first parameter declared `convention`
+    /// (`spec/17 §3` rule 2), in the method form `x.f(...)` or the field form `x.f` (`spec/04
+    /// §3`, #3083). The message writes the call as it must be: `edit x.f(...)` for `edit`, and
+    /// `f(take x, ...)` for `take`, which marks only an argument (`spec/17 §1`). When the
+    /// receiver is the only argument, the repair rewrites the call, `span`, to that form; for
+    /// `take` only when the receiver is a binding, the one thing `take` accepts.
+    #[allow(clippy::too_many_arguments)]
+    fn unmarked_receiver(
+        &mut self,
+        callee: &str,
+        param: &str,
+        convention: Convention,
+        place: &Expr,
+        receiver_span: Span,
+        span: Span,
+        params: usize,
+    ) {
+        let receiver = self.report.text(receiver_span).to_owned();
+        // `callee` is "`f`", "predicate `f`" or "policy `f`": the name is between the ticks.
+        let name = callee.split('`').nth(1).unwrap_or(callee).to_owned();
+        let alone = params == 1;
+        let written = match (convention, alone) {
+            (Convention::Edit, true) => format!("edit {receiver}.{name}()"),
+            (Convention::Edit, false) => format!("edit {receiver}.{name}(...)"),
+            (Convention::Take, true) => format!("{name}(take {receiver})"),
+            (Convention::Take, false) => format!("{name}(take {receiver}, ...)"),
+        };
+        let mut diagnostic = self.report.make(
+            Code::U2020,
+            receiver_span,
+            format!(
+                "parameter `{param}` of {callee} is declared `{}`, so the call is written `{written}`",
+                convention.as_str()
+            ),
+        );
+        let binding = matches!(place.kind, ExprKind::Name(_));
+        if alone && (convention == Convention::Edit || binding) {
+            let repair = self
+                .report
+                .edit(format!("write `{written}`"), span, written);
+            diagnostic.repairs.push(repair);
+        }
+        self.report.push(diagnostic);
     }
 
     /// U2005: a label that names no parameter; `names` are the parameters that no other
