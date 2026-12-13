@@ -8673,7 +8673,7 @@ fn path_binders(entry: &Ctx, outside: &[&F], paths: &[F]) -> BTreeMap<String, Ve
     for hyp in entry.hyps.iter() {
         hyp.f.visit(&mut terms);
     }
-    for f in outside.iter().copied() {
+    for f in outside {
         f.visit(&mut terms);
     }
     let before: BTreeSet<&str> = terms
