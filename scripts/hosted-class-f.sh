@@ -24,7 +24,7 @@
 #   archive-linux-arm64 Linux aarch64: the archive of aarch64-unknown-linux-gnu as
 #                       scripts/local-release.sh builds it (the release image, the commit's
 #                       time), checked by scripts/check-release.sh and run by
-#                       scripts/toolchain-free.sh --linux; a second builder of the Mac's archive
+#                       scripts/toolchain-free.sh --linux-arm64; a second builder of the Mac's archive
 #   archive-macos       macOS arm64: the archive of aarch64-apple-darwin, natively, when the
 #                       runner's toolchain gives the Z3 library that supply-chain/z3.lock records;
 #                       otherwise the mismatch is recorded (result MISMATCH) and no archive made
@@ -298,7 +298,7 @@ archive_linux_arm64() {
     (cd "$out" && sha256sum --check "$name.sha256") || return 1
     unpacked=$(mktemp -d)
     tar -xzf "$out/$name" -C "$unpacked" || return 1
-    scripts/toolchain-free.sh "$unpacked/una-$version-$target/una" examples/events --linux || return 1
+    scripts/toolchain-free.sh "$unpacked/una-$version-$target/una" examples/events --linux-arm64 || return 1
 }
 
 # The archive of aarch64-apple-darwin, natively, as scripts/local-release.sh's mac_archive builds
