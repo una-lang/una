@@ -466,6 +466,9 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// the index the variables they watch name; their reads are checked once the declaration
     /// ends ([`Checker::settle_flows`], #3101).
     pub(crate) watched_params: Vec<super::flow::WatchedParam>,
+    /// The labels of values whose type held a variable, as code read them, checked again once
+    /// the declaration ends ([`Checker::settle_flows`], #2793): editions `0.1` and `0.2`.
+    pub(crate) unsettled_reads: Vec<super::flow::UnsettledRead>,
     /// The arguments for `of` parameters that ran effects or failures under a raise whose type
     /// variables could still rise, checked again once the declaration ends
     /// ([`Checker::settle_raises`], #2853).
@@ -708,6 +711,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             escaped: Vec::new(),
             unsettled_flows: Vec::new(),
             watched_params: Vec::new(),
+            unsettled_reads: Vec::new(),
             unsettled_raises: Vec::new(),
             statement: None,
             hoist: super::hoist::Hoist::default(),

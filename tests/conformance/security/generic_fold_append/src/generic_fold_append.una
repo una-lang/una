@@ -1,4 +1,4 @@
--- test: unannotated lambdas over generic and labeled elements are accepted with fold, append, map, filter and first_where (issue #89, ADR 0051); an unannotated `fold` accumulator started from `[]` whose step only moves values whole reads no label of its element type before that type rises, so it is accepted (spec/07 §7 rule 2, #3101; refused from #2793 to #3101)
+-- test: unannotated lambdas over generic and labeled elements are accepted with fold, append, map, filter and first_where (issue #89, ADR 0051); an unannotated `fold` accumulator started from `[]` whose step only moves values whole reads no label of its element type before that type rises, so it is accepted in edition 0.3 and later (spec/07 §7 rule 2, #3101; refused from #2793 to #3101; editions 0.1 and 0.2 keep the bind-time rule)
 -- spec: spec/14 §1
 -- expect: ok
 module generic_fold_append

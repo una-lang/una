@@ -2,6 +2,7 @@
 
 - Card: #3101, follow-up of #2793 (PR #2795, advisory UNA-SA-030). Lane S (an information-flow rule).
 - Rule: `spec/07 §7` rule 2, the sentence that starts "likewise the labels that code reads of a lambda parameter without an annotation".
+- Editions: the read rule applies in editions `0.3`, `0.4` and `0.5` only. Editions `0.1` and `0.2` keep the bind-time rule of #2793 exactly as it is on `main`. That code path is kept as is, not re-derived: `read_labels`, `UnsettledRead` and their check, now `Checker::settle_bound_reads`. The coordinator ruled this on 2026-12-14. It is the stricter choice, and it changes nothing that a stable edition accepts or rejects (`spec/13 §7`, ADR 0121).
 - Status: design and code written on 2026-12-14 without a build. Every claim below about what the checker does after the change is a claim about the code as written. It is *tested* only once the conformance run of the last section passes.
 
 ## 1. The problem
@@ -16,7 +17,7 @@ pub newest_first[T](items: List[T]) -> List[T] = items.fold(initial: [],
 
 `acc` is bound as `List[W]` with `W` unsolved. The step then solves `W` to `T`, whose label `label(T)` is not `public`, so the bind-time rule refuses `acc`. Yet the body never computes a label from `W`: it only moves `acc` whole into a generic call. Three conformance programs that edition `0.3` and `0.5` accepted before v0.5.6 are refused since: `gate1_list_shapes`, `generic_fold_append` and `generic_result_summaries`. So are the Gate 1 scaffolds that copy `newest_first`.
 
-## 2. The rule
+## 2. The rule (editions `0.3` and later)
 
 A rise is harmful only when some label computed from the variable before the rise is lower than the variable's final label. The checker therefore records reads instead of freezing the type at the binding.
 
@@ -87,9 +88,15 @@ Some safe bodies are still refused:
 
 Annotating the parameter repairs each of these. A finer read, by position, is future work and is not needed for any program known to be refused.
 
-**New refusals ⊆ old refusals.** Every read happens at or after the binding, so a read's labels are at least the binding's. So `final ⋢ read` implies `final ⋢ bound`. No program that v0.5.6 accepts is refused by this rule. That is the argument; the corpus run confirms it.
+**New refusals ⊆ old refusals** (in `0.3` and later; `0.1` and `0.2` are unchanged). Every read happens at or after the binding, so a read's labels are at least the binding's. So `final ⋢ read` implies `final ⋢ bound`. No program that v0.5.6 accepts is refused by this rule. That is the argument; the corpus run confirms it.
 
 ## 4. The checker change
+
+**Edition gate.** `Checker::lambda` reads `self.edition()`, as the other edition-gated checks in `una-check` do (`authority.rs`, `call.rs`):
+- below `Edition::V0_3`, it runs the code of `main` unchanged: `labeled`, then `read_labels`;
+- from `0.3`, it watches.
+
+A declaration has one edition, so it records only one of the two. `settle_flows` runs `settle_bound_reads`, the loop of `main` moved into its own function unchanged, and then `settle_reads`. In a declaration of `0.1` or `0.2` no variable is watched, so every new hook returns at its first test (`!self.watching`). The modes change nothing there.
 
 **Where it runs.**
 - `Checker::lambda` (`expr.rs`) watches the parameter's expected type, then resolves it for the binding in `ReadMode::Bind`.
@@ -118,6 +125,11 @@ Annotating the parameter repairs each of these. A finer read, by position, is fu
 - **Must refuse.** These are kept unchanged: every refused case of #2793, `generic_fn_result_*` at 0.5, `_0_3` and `_0_1`, including the `read_*`, `of_lambda_read`, `fn_param_*`, `param_bound_raise*` and `_run_*` cases, and the 17 cases that gained a U4001 at a `fold` accumulator. Their verdicts are expected to stay. The extra U4001 at accumulators that no code reads may go away; each such change is judged when the run shows it.
 - **Accepted twins.** Existing: `generic_fn_result_direct_controls_ok`, `_of_lambda_controls_ok`, `_fn_param_controls_ok`, `_param_bound_raise_controls_ok`, `_for_loop_controls_ok`, `_conservative_repaired`. New: `generic_fn_result_param_transparent` (0.5) and `_0_3`. They hold, for each leak shape, the same program without the read: a raise without a read, a parameter passed through, a parameter of function type never called, and the `fold` from `[]` over labeled elements and inside a generic function.
 - **Must accept again.** `gate1_list_shapes` (0.3), `generic_fold_append` (0.3) and `generic_result_summaries` (0.5), each now `-- expect: ok`.
+- **Still refused in the stable editions.** These are new, and each copies the program of `main` with `main`'s expectations:
+  - `gate1_list_shapes_0_1` and `_0_2`: U4001 at the accumulators of `newest_first` and `ranked_by`;
+  - `generic_fold_append_0_1` and `_0_2`: U4001 at the accumulators of `reversed` and `collected`.
+
+  `generic_result_summaries` is written in edition `0.5` (`const`), and edition `0.1` has no result summaries. Its helpers `newest_first` and `ranked_by` are the ones the `gate1_list_shapes` twins pin.
 - **Narrowed.** `generic_fn_result_param_conservative` keeps only `counted` (`hs.len`), which is still refused. `passed` and `collected` moved to `generic_fn_result_param_transparent`.
 
 ## 5. To build and run (not run here)
@@ -125,12 +137,14 @@ Annotating the parameter repairs each of these. A finer read, by position, is fu
 The code is not compiled. After 09:30 on 2026-12-14, in the worktree, with `eval "$(scripts/z3-library.sh --export)"`, do the following.
 
 1. Run `cargo build -p una-cli`, and fix compile errors only where they do not change the design.
-2. Run `cargo test -p una-cli --test conformance` and `--test editions`. Then:
+2. Run `cargo test -p una-cli --test conformance` and `--test editions`. The editions test compares `0.3` with `0.4` and `0.4` with `0.5`, and all three use the read rule, so no expected difference is added. Then:
+   - the `_0_1` and `_0_2` twins must refuse at exactly `main`'s places;
+   - the three programs must be accepted at their editions;
    - Every failure in the must-refuse cases above is a finding: report it, never edit it away.
    - For changed U4001 lines at `fold` accumulators in the 17 cases of #2795, check each one: the U4001 must go away only where the step reads nothing.
    - If any of the three programs is still refused, find the read site that fires and judge whether it is a read (§2).
 3. Run `cargo test -p una-check`. The unit test `lambda_bodies_keep_the_labels_they_assume_for_their_parameters` (`crates/una-check/tests/flow.rs`) may change its U4001 at `total`.
 4. Re-run the probes of #2795's reviews (`adv5`, `adv6`, `adv7`, `adv8` sources, if still present) at 0.5 and 0.3. Every leak must stay refused, and the accepted controls must stay accepted.
 5. Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`.
-6. Check the Gate 1 scaffold helper `newest_first` (the nested `fold` form in una-bench) at 0.1. It is expected to be accepted.
+6. Check the Gate 1 scaffold helper `newest_first` (the nested `fold` form in una-bench). At 0.1 it must still be refused, as on `main`. At 0.3 and later it is expected to be accepted.
 7. Check that following the repair literally removes the U4001, on `generic_fn_result_param_conservative`: write `hs: List[fn(Int) -> secret Int]`.

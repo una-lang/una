@@ -540,7 +540,10 @@ impl Checker<'_, '_, '_> {
         // The declaration is typed: from here on no resolution is a read of what the code
         // assumed, and the variables have their final labels (#3101).
         self.vars.set_mode(ReadMode::Off);
-        if self.unsettled_flows.is_empty() && !self.vars.has_reads() {
+        if self.unsettled_flows.is_empty()
+            && self.unsettled_reads.is_empty()
+            && !self.vars.has_reads()
+        {
             return;
         }
         // The places of this declaration's U4001, gathered once: a flow is checked again only
@@ -576,15 +579,69 @@ impl Checker<'_, '_, '_> {
         }
         // A flow refused above records nothing; one that passes again is final now.
         self.unsettled_flows.clear();
+        // Editions 0.1 and 0.2: the parameters held to their types at binding (#2793). Editions
+        // 0.3 and later: the reads of the watched variables (#3101). A declaration has one
+        // edition, so one of the two is empty.
+        self.settle_bound_reads(&mut refused);
         self.settle_reads(&mut refused);
     }
 
-    /// The per-site read rule of `spec/07 §7` rule 2 (#3101). A lambda parameter without an
-    /// annotation watches the variables at the positions of its expected type where it
-    /// receives data ([`super::unify::Vars::watch`]). Each time the checker computed a label from such a
-    /// variable, it read it: a solved one at its value then, an unsolved one as `public` at
-    /// every position (`Vars::note_chain`, [`super::unify::Vars::note_unsolved`]); the first read of each
-    /// variable is kept, since labels only rise. Now that the variables are final, each read
+    /// The bind-time rule of #2793, kept as is for editions `0.1` and `0.2` (`spec/07 §7` rule
+    /// 2): each parameter recorded by [`Checker::read_labels`] is held to its labels when it
+    /// was bound, a variable then unsolved counted as `public`, whatever its body read.
+    fn settle_bound_reads(&mut self, refused: &mut std::collections::BTreeSet<una_diag::Location>) {
+        let reads = std::mem::take(&mut self.unsettled_reads);
+        let top = self.top();
+        for read in reads {
+            let place = self.report.location(read.span);
+            if refused.contains(&place) {
+                continue;
+            }
+            let now = self.deep(&read.ty);
+            if !below(&now, &read.label, &top) {
+                refused.insert(place);
+                let shown = ShowLabeled(&self.labeled(&read.ty), self).to_string();
+                let message = format!(
+                    "{} is `{}` where the code was checked, and this value is `{shown}`: a flow from `{now}` to `{}`",
+                    read.what, read.label, read.label
+                );
+                self.report.error(Code::U4001, read.span, message);
+                continue;
+            }
+            // Position by position: the deep label leaves out the results of function types
+            // and joins every position into one, so a rise at one position hides behind a
+            // label another already had. The type the body assumed flows into it from the type
+            // it has now, as an argument into a parameter: a function result read through a
+            // call, as `h(0)` of `h: fn(Int) -> V`, counts. A variable unsolved when the labels
+            // were recorded had none, so its value counts as `public` at every position: a rise
+            // after that point, later in the same body included, is refused.
+            let assumed = read
+                .assumed
+                .replace_vars(&|var| self.vars.resolve(&Ty::Var(var)));
+            let final_ty = self.labeled(&read.ty);
+            let Some((from, to, _)) =
+                violation(&final_ty, &assumed, true, &top, &self.env.kind_labels)
+            else {
+                continue;
+            };
+            refused.insert(place);
+            let message = format!(
+                "{} is `{}` where the code was checked, and this value is `{}`: a flow from `{from}` to `{to}`",
+                read.what,
+                ShowLabeled(&assumed, self),
+                ShowLabeled(&final_ty, self)
+            );
+            self.report.error(Code::U4001, read.span, message);
+        }
+    }
+
+    /// The per-site read rule of `spec/07 §7` rule 2, editions `0.3` and later (#3101). A
+    /// lambda parameter without an annotation watches the variables at the positions of its
+    /// expected type where it receives data ([`super::unify::Vars::watch`]). Each time the
+    /// checker computed a label from such a variable, it read it: a solved one at its value
+    /// then, an unsolved one as `public` at every position (`Vars::note_chain`,
+    /// [`super::unify::Vars::note_unsolved`]); the first read of each variable is kept, since
+    /// labels only rise. Now that the variables are final, each read
     /// variable's final type MUST flow into the type it had when it was first read, position by
     /// position, as an argument into a parameter, the variables in that type at their final
     /// labels, which their own reads bound: otherwise a label computed from it was too low,
@@ -680,6 +737,28 @@ impl Checker<'_, '_, '_> {
             return None;
         }
         Some(ShowLabeled(&written, &super::check::Written(self)).to_string())
+    }
+
+    /// Records that code may read the labels of a value of type `ty` at `span`, described by
+    /// `what`, from now on, while a variable in `ty` may still rise: once the declaration ends,
+    /// every label `ty` then has MUST be below the label it has now, at every position the
+    /// code could observe, function results included, a variable unsolved now counted as
+    /// `public`, or the code computed with labels that were too low (U4001 at `span`, #2793).
+    /// Editions `0.1` and `0.2` only; later editions watch the variables instead (#3101).
+    /// A lambda records each parameter when it binds it, before its body is checked.
+    pub(crate) fn read_labels(&mut self, span: Span, ty: &Ty, what: &str) {
+        if !self.labels() || !ty.flags().var {
+            return;
+        }
+        let label = self.deep(ty);
+        let assumed = self.labeled(ty);
+        self.unsettled_reads.push(UnsettledRead {
+            span,
+            ty: ty.clone(),
+            label,
+            assumed,
+            what: what.to_owned(),
+        });
     }
 
     /// [`Checker::flow`] into `expected`; the message shows `shown` instead when given, and
@@ -1368,9 +1447,9 @@ pub(crate) struct UnsettledFlow {
     advice: Option<String>,
 }
 
-/// A lambda parameter without an annotation whose expected type holds a variable: the
-/// variables at the positions where it receives data are watched for it ([`super::unify::Vars::watch`],
-/// #3101).
+/// A lambda parameter without an annotation whose expected type holds a variable, in edition
+/// `0.3` or later: the variables at the positions where it receives data are watched for it
+/// ([`super::unify::Vars::watch`], #3101).
 #[derive(Clone, Debug)]
 pub(crate) struct WatchedParam {
     /// The parameter's name, where it is written.
@@ -1379,4 +1458,18 @@ pub(crate) struct WatchedParam {
     pub(crate) name: String,
     /// Its expected type, with the variables in it.
     pub(crate) expected: Ty,
+}
+
+/// The labels code read of a value whose type held a variable, kept to be checked again when
+/// the declaration ends ([`Checker::read_labels`]).
+#[derive(Clone, Debug)]
+pub(crate) struct UnsettledRead {
+    span: Span,
+    ty: Ty,
+    /// The deep label of `ty` when it was recorded.
+    label: Label,
+    /// `ty` with its labels when it was recorded, its solved variables replaced; a variable
+    /// then unsolved stays one.
+    assumed: Ty,
+    what: String,
 }
