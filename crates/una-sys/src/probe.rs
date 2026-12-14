@@ -239,8 +239,13 @@ pub fn mark(i: u32) {
             read_all(s.fds.as_deref().unwrap_or(&[]))
         });
         let values: Vec<String> = now.iter().map(|v| v[0].to_string()).collect();
+        let sched = std::fs::read_to_string("/proc/thread-self/schedstat")
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join("/");
         let line = format!(
-            "x{i} t{} n{ns} c{} f{}/{}/{}/{} g{}/{}\n",
+            "x{i} t{} n{ns} c{} f{}/{}/{}/{} g{}/{} s{sched}\n",
             tid(),
             values.join("/"),
             t[0],

@@ -345,7 +345,11 @@ impl Thread {
     /// Handles a message.
     pub fn handle(&mut self, msg: Msg, now: u64) {
         match msg {
-            Msg::Adopt(adopt) => self.adopt(*adopt, now),
+            Msg::Adopt(adopt) => {
+                una_sys::probe::mark(24);
+                self.adopt(*adopt, now);
+                una_sys::probe::mark(25);
+            }
             Msg::Reply { conn, close } => {
                 una_sys::probe::mark(10);
                 self.with_conn(&conn, now, |core, c, now| core.on_reply(c, close, now));
@@ -384,7 +388,9 @@ impl Thread {
         if entry.generation != generation {
             return;
         }
+        una_sys::probe::mark(20);
         self.run(slot, now, |core, c, now| core.pump(c, now));
+        una_sys::probe::mark(21);
     }
 
     /// Time reached `now`: handles the timers due, at most [`TIMERS_PER_PASS`] of them, then the
@@ -1303,6 +1309,7 @@ impl Core {
 
     /// The request is read in full: queue it, and wait for its reply within `answer`.
     fn complete(&mut self, c: &mut Conn, now: u64) {
+        una_sys::probe::mark(22);
         let finished = std::mem::replace(&mut c.reader, new_reader(&c.grant)).finish();
         let request = match finished {
             Ok(request) => request,
@@ -1348,6 +1355,7 @@ impl Core {
             c.grant.index,
             Pending::new(exch, Arc::clone(&c.shared)),
         );
+        una_sys::probe::mark(23);
     }
 
     /// Answers a refusal or one of the host's own answers, and then drains and closes.
