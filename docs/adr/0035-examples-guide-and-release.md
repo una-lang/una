@@ -56,7 +56,7 @@ The release workflow stays, for when Actions returns.
 
 ## Amendment (2026-12-13): hosted evidence for the functional gates; the gate machine builds the releases (Owner decision 40, #2693)
 
-- Status: records Owner decision 40 of 2026-12-05 (process v6, epic #2684), items 1 and 3. Written on 2026-12-13 for #2693; the Owner reviews this text with its pull request. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Status: records Owner decision 40 of 2026-12-05 (process v6, epic #2684), items 1 and 3. Written on 2026-12-13 for #2693; Accepted (2026-12-14) by the Owner, decision 108. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
 - Issue: #2693.
 
 **Why.** The amendment of 2026-10-02, "local CI and releases", says that a Mac runs the checks and builds the releases "while GitHub Actions is unavailable", and that "the release workflow stays, for when Actions returns". The repository is public and its hosted runners are available again, but the project did not return to the earlier workflows: `ci.yml` was removed on 2026-11-17 (#2052) and there is no `release.yml`. Owner decision 40 sets what the hosted runners do instead.

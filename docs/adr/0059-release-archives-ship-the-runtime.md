@@ -37,7 +37,7 @@ Appended when ADR 0124 step 2 (#1207) was implemented, as ADR 0124's Appendix A 
 
 ## Amendment (2026-12-13): the gate machine builds the archives; a hosted build is a second builder (Owner decision 40, #2693)
 
-- Status: records Owner decision 40 of 2026-12-05 (process v6, epic #2684), item 1. Written on 2026-12-13 for #2693; the Owner reviews this text with its pull request. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Status: records Owner decision 40 of 2026-12-05 (process v6, epic #2684), item 1. Written on 2026-12-13 for #2693; Accepted (2026-12-14) by the Owner, decision 108. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
 - Issue: #2693.
 
 The amendment of 2026-10-02 says that `scripts/local-release.sh` builds the archives "while GitHub Actions is unavailable", in place of the release workflow. Actions is available again, and the archives are still built by `scripts/local-release.sh`, in the `release` gate on the gate machine (`docs/release-gates.md` §2), with the contents that the amendment of 2026-10-31 sets. That is now the rule, not a stopgap: no workflow builds the archives that ship. A GitHub-hosted runner may build the same archive as a second builder, and its bytes must equal the gate machine's, or the gate fails: the `x86_64-unknown-linux-gnu` archive since #2106, and every Linux archive, with build attestations, under #2692 (ADR 0035's amendment of 2026-12-13). Rule 4's "release workflow" reads "the `release` gate". The contents of the archive and rule 3's check are unchanged.
