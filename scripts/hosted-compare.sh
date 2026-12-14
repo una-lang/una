@@ -5,8 +5,8 @@
 # each release archive the `release` gate built beside the archive of the same target that a
 # hosted runner built, by SHA-256, with the hosted archive's build-provenance attestation checked
 # (`gh attestation verify`). It reads, never writes, but for DIR. The Mac's copy of a gate leaves
-# the night set only after a week of nights where this comparison matches (#2692's follow-up
-# card); nothing here changes a gate's verdict.
+# the night set only after a week of nights where this comparison matches (#3207); nothing here
+# changes a gate's verdict.
 #
 # Rows, written to DIR/compare.tsv (gate, sha, mac, hosted, match) and printed:
 #   determinism, docs, formal, owner-replay, hunt, limits-linux-arm64

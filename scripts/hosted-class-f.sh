@@ -3,8 +3,8 @@
 # 2026-12-05): the gates of scripts/release-gates.sh that judge function, not time, run here on a
 # hosted runner, one leg per job of .github/workflows/class-f.yml, each writing its evidence in the
 # form scripts/hosted-x86-64.sh writes it and scripts/hosted-evidence.sh reads it. The Mac's copy
-# of each gate stays in the night set until a week of the two agree on the same commits (the
-# card's follow-up); nothing here replaces a gate yet.
+# of each gate stays in the night set until a week of the two agree on the same commits (#3207);
+# nothing here replaces a gate yet.
 #
 # Legs, each on its one machine (the leg refuses any other, and an emulated one):
 #   determinism         Linux x86_64: the conformance suite twice and `una --json check` of every

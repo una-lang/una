@@ -18,7 +18,7 @@
 #
 # This workflow is not a gate yet: the gate machine runs every gate of the night set, and the Mac's
 # copy of a gate leaves it only after a week in which the hosted result matches the Mac's on the
-# same commits (#2692's follow-up card; docs/release-gates.md rule 4 stands). No job holds a
+# same commits (#3207; docs/release-gates.md rule 4 stands). No job holds a
 # secret, the token is read-only but for `dispatch` and `attest`, and every action is pinned by
 # its full commit hash.
 name: Class F gates (hosted)
