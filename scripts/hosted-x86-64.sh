@@ -253,8 +253,6 @@ linux() {
     echo "r: cpu ${cpu:-unknown}; commit $commit; mode $mode"
     echo "r: h0 $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null); h1 $(cat /sys/kernel/mm/transparent_hugepage/defrag 2>/dev/null); k0 $(cat /proc/sys/kernel/randomize_va_space); k1 $(cat /proc/sys/kernel/perf_event_paranoid); f $(grep -o -m1 -w -e arch_perfmon -e perfctr_core /proc/cpuinfo | tr '\n' ' ')"
     sudo sysctl -w kernel.perf_event_paranoid=-1 || true
-    printf 'FROM %s\nUSER 0\nRUN apt-get update && apt-get install --yes --no-install-recommends linux-tools-generic && rm -rf /var/lib/apt/lists/*\nUSER 1000:1000\n' "$image" \
-        | docker build --platform linux/amd64 --tag "$image-m" - && image="$image-m"
     bad=0
     for phase in 1 2; do
         if [ "$phase" = 2 ]; then
@@ -267,19 +265,17 @@ linux() {
             --volume una-local-ci-registry:/opt/cargo/registry \
             --volume una-local-ci-z3:/opt/z3 --env UNA_LOCAL_CI_Z3=/opt/z3 \
             --volume una-local-ci-z3-cache:/opt/z3-cache --env UNA_Z3_CACHE=/opt/z3-cache \
-            --security-opt seccomp=unconfined --env "M=$mode" --env "P=$phase" \
+            --security-opt seccomp=unconfined --env "M=$mode" --env "P=$phase" --env "C=${cpu:-}" \
             "$image" sh -c '
                 UNA_Z3_LIB=$(scripts/z3-library.sh) || exit 1
                 export UNA_Z3_LIB
                 cargo test --release --locked -p una-cli --test timing_channels --no-run || exit 1
                 echo "r: k2 $(cat /proc/sys/kernel/randomize_va_space)"
-                perf=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -n 1)
-                raw=""
-                for e in ld_blocks_partial.address_alias ld_blocks.address_alias; do
-                    [ -n "$perf" ] || break
-                    raw=$("$perf" stat -vv -e "$e:u" true 2>&1 | sed -n "s/^ *config  *\(0x[0-9a-f]*\)$/\1/p" | head -n 1)
-                    [ -n "$raw" ] && break
-                done
+                case "$C" in
+                    *6975P* | *8573C*) raw=0x403 ;;
+                    *8370C* | *8272*) raw=0x107 ;;
+                    *) raw="" ;;
+                esac
                 echo "r: e ${raw:-none}"
                 mkdir -p /tmp/p
                 i=serve_prefix_secret_interpreter n=serve_prefix_secret_native
