@@ -287,6 +287,35 @@ for gate in "${GATES[@]}"; do
     case " ${ALL[*]} " in *" $gate "*) ;; *) usage ;; esac
 done
 
+# The build stamp (#2694; ADR 0139, amendment of 2026-12-13, rule 2; docs/release-gates.md §3 and
+# §4): UNA_BUILD_STAMP, `<channel>.<YYYYMMDD>.<sha>`, given by the daily train's cut, reaches every
+# build of the run on this machine (crates/una-cli/build.rs writes it into the build record of
+# una, and scripts/local-release.sh hands it to the containers that build the Linux archives), and
+# the record names it. It must be in its form and name the gated SHA, or the run stops here with
+# exit code 2, before the preflight and before anything is written. A stamp changes the bytes of
+# una, and the hosted x86-64 builder builds without one, so a stamped run that names release,
+# reproducible or toolchain-free, which compare the x86-64 archive with the hosted one, stops here
+# too while x86_64-unknown-linux-gnu ships: it could only end in a FAIL. Unset or empty, the run
+# and its builds are those of a run before #2694.
+. "$REPO/scripts/build-stamp.sh"
+STAMP=${UNA_BUILD_STAMP:-}
+if [ -n "$STAMP" ]; then
+    build_stamp_check "$STAMP" "$SHA" || exit 2
+    if printf '%s\n' "$TARGETS" | grep -qx x86_64-unknown-linux-gnu; then
+        for gate in "${GATES[@]}"; do
+            case $gate in
+                release | reproducible | toolchain-free)
+                    echo "release gates: the stamped run names $gate, whose x86-64 archive the hosted builder builds without a stamp; run it without UNA_BUILD_STAMP (#2694)" >&2
+                    exit 2
+                    ;;
+            esac
+        done
+    fi
+    export UNA_BUILD_STAMP="$STAMP"
+else
+    unset UNA_BUILD_STAMP
+fi
+
 # The schedule (#2181). Only a gate whose result does not depend on the machine's load, and that
 # can have a clone and a target directory of its own, runs beside others: sanitize (Miri, a
 # fixed count of fuzz inputs, the native equivalence test under AddressSanitizer, one test at a
@@ -544,6 +573,22 @@ OUT=$(CDPATH='' cd -P -- "$OUT" && pwd -P)
 # release tag as a release, and undo that live tag at its start. The lock holds this run's pid,
 # is released at its exit, and a lock whose run is gone (killed with SIGKILL) is taken over.
 gates_lock "$OUT" || exit 2
+# One stamp per OUT (#2694): every run on an OUT builds with the same stamp, or none, so that the
+# record's stamp is that of every gate. OUT/build-stamp holds it; an OUT that has a clone and no
+# such file was made by runs without a stamp.
+if [ -f "$OUT/build-stamp" ]; then
+    earlier=$(cat "$OUT/build-stamp")
+elif [ -d "$OUT/clone" ]; then
+    earlier=none
+else
+    earlier=${STAMP:-none}
+fi
+if [ "$earlier" != "${STAMP:-none}" ]; then
+    echo "release gates: the earlier runs on $OUT built with the stamp $earlier, and this one with ${STAMP:-none}; one OUT holds the runs of one stamp (#2694)" >&2
+    gates_unlock "$OUT"
+    exit 2
+fi
+printf '%s\n' "${STAMP:-none}" > "$OUT/build-stamp"
 # A run stopped by a signal (TERM, HUP or INT) stops the isolated gate's process group, waits for
 # it as for the gate in progress (#2181, #2250), and keeps the rows of every gate that ended, in
 # their order; the isolated gate, stopped without its row, is a FAIL. The rows are this run's
@@ -1511,6 +1556,11 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$CLONE/Cargo.toml" 2>/dev/null |
     echo "- Docker: $line"
     echo "- Script: \`scripts/release-gates.sh\` at \`$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)\`"
     echo "- Shipped targets (\`scripts/release-targets.txt\`): $(printf '`%s`, ' $TARGETS | sed 's/, $//')"
+    if [ -n "$STAMP" ]; then
+        echo "- Build stamp (\`UNA_BUILD_STAMP\`, #2694): \`$STAMP\`"
+    else
+        echo "- Build stamp (\`UNA_BUILD_STAMP\`, #2694): none"
+    fi
     echo
     echo "| Gate | Result | Seconds | Log sha256 |"
     echo "| --- | --- | --- | --- |"

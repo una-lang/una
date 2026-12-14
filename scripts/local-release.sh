@@ -168,10 +168,13 @@ linux_archive() {
         check="echo the check: the archive the hosted runner checked natively, below"
         hosted=1
     fi
+    # The build stamp (#2694), when the caller gives one: the container's build embeds it as the
+    # macOS build does, which inherits it (scripts/release-gates.sh checked its form and commit).
     docker run --rm --platform "linux/$arch" \
         --volume "$checkout:/work" \
         --volume "$volume:/work/target" \
         --env "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
+        ${UNA_BUILD_STAMP:+--env "UNA_BUILD_STAMP=$UNA_BUILD_STAMP"} \
         --volume una-local-ci-registry:/opt/cargo/registry \
         --volume "una-local-ci-z3-cache$suffix:/opt/z3-cache:ro" \
         --env UNA_Z3_CACHE=/opt/z3-cache \

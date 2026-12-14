@@ -33,6 +33,12 @@
 //! one variable per digest. A release build for Linux (one with the runtime embedded) needs
 //! them; any other build is refused them, so they are carried for the target of the `una`
 //! binary only, never another one.
+//!
+//! **The build stamp** (#2694; ADR 0139, amendment of 2026-12-13, rule 2). The daily train's cut
+//! may give `UNA_BUILD_STAMP`, `<channel>.<YYYYMMDD>.<sha>`, which `src/build_stamp.rs` checks (a
+//! stamp out of its form fails the build); this script writes it into `OUT_DIR/build_stamp.rs`,
+//! which the crate's build record reads (ADR 0124 rule 20). Without it, or with it empty, the file
+//! holds `None` and the build is the one it was before #2694.
 
 // A build script reads Cargo's and the build's variables and speaks to Cargo on standard
 // output; the library crates' rules (compiler/conventions.md §1) do not apply to it.
@@ -45,14 +51,41 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
+#[path = "src/build_stamp.rs"]
+mod build_stamp;
+
 fn main() -> Result<(), String> {
     println!("cargo:rerun-if-changed=build.rs");
     // The target's operating system, not the host's: the build script runs on the host.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg-bin=una=-Wl,-dead_strip_dylibs");
     }
+    write_stamp()?;
     embed_runtime()?;
     embed_musl()
+}
+
+/// Writes the build stamp of `UNA_BUILD_STAMP`, checked, as a Rust expression into
+/// `OUT_DIR/build_stamp.rs`: `None` without one, else `Some(BuildStamp { .. })`. The fields hold
+/// only lowercase letters and digits once checked, so their debug form is a plain string literal.
+fn write_stamp() -> Result<(), String> {
+    println!("cargo:rerun-if-env-changed=UNA_BUILD_STAMP");
+    let text = match env::var("UNA_BUILD_STAMP") {
+        Err(env::VarError::NotPresent) => "None\n".to_owned(),
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err("UNA_BUILD_STAMP is not valid UTF-8".into());
+        }
+        Ok(value) if value.is_empty() => "None\n".to_owned(),
+        Ok(value) => {
+            let stamp = build_stamp::parse(&value)?;
+            format!(
+                "Some(crate::build_stamp::BuildStamp {{ channel: {:?}, date: {:?}, sha: {:?} }})\n",
+                stamp.channel, stamp.date, stamp.sha
+            )
+        }
+    };
+    let out = PathBuf::from(env::var("OUT_DIR").map_err(|e| e.to_string())?).join("build_stamp.rs");
+    fs::write(&out, text).map_err(|e| format!("{}: {e}", out.display()))
 }
 
 /// The musl inputs, in their fixed order, with the variable that carries each one's digest into

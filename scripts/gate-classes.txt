@@ -1,0 +1,37 @@
+# The class of each release gate and where its verdict comes from (#2694; docs/release-gates.md
+# §2, "The classes F and Q", whose table this list follows, and §4, "The daily train"). One line
+# per gate of scripts/release-gates.sh, in the order of its list ALL: the gate, its class, and
+# its source. scripts/night-gates.sh reads it, and scripts/daily-train-test.sh holds it to ALL.
+#
+# Class: F (functional), Q (quiet), FQ (both: its class F part may move, its class Q part stays on
+# the Mac), setup (the clone).
+# Source: mac, the night's run names the gate, on the gate machine (where linux and limits-linux
+# read the hosted x86-64 evidence, §2); hosted, a class F gate
+# whose verdict comes from a hosted workflow under §1 rule 4 (its card landed, a week of agreement,
+# the checker, and the table of §2 names the workflow), which the night therefore leaves out.
+# Only a class F gate may be hosted, and never clone, deps, build, release, reproducible or
+# toolchain-free: deps always runs, build makes the product the other gates run, and the last
+# three build and check the shipped archives (§1 rule 2, "Carry by manifest").
+# A change of a source here is a change of docs/release-gates.md §2 in the same pull request.
+clone               setup  mac
+formal              F      mac
+limits              Q      mac
+solver-identity     Q      mac
+deps                F      mac
+build               F      mac
+sanitize            F      mac
+hunt                FQ     mac
+determinism         F      mac
+native              F      mac
+timing-channels     Q      mac
+mac                 FQ     mac
+owner-replay        F      mac
+linux               FQ     mac
+limits-linux        F      mac
+release             F      mac
+reproducible        F      mac
+docs                F      mac
+toolchain-free      FQ     mac
+limits-linux-arm64  F      mac
+hunt-linux-arm64    FQ     mac
+linux-arm64         FQ     mac

@@ -8,6 +8,7 @@
 
 mod args;
 mod build;
+mod build_stamp;
 mod contract;
 mod core_json;
 mod fix;
@@ -1672,7 +1673,24 @@ struct BuildRecord {
     musl_sha256s: std::collections::BTreeMap<&'static str, &'static str>,
     libunwind_sha256: &'static str,
     development: bool,
+    /// The build stamp (#2694), last, and only in a stamped build: a build without one has the
+    /// record it had before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stamp: Option<StampRecord>,
 }
+
+/// The build stamp in the build record: the channel, the date of the cut and its commit.
+#[derive(serde::Serialize)]
+struct StampRecord {
+    channel: &'static str,
+    date: &'static str,
+    sha: &'static str,
+}
+
+/// The build stamp that `UNA_BUILD_STAMP` gave this build, checked by the build script, or `None`
+/// (#2694; ADR 0139, amendment of 2026-12-13, rule 2).
+const BUILD_STAMP: Option<build_stamp::BuildStamp<'static>> =
+    include!(concat!(env!("OUT_DIR"), "/build_stamp.rs"));
 
 /// This `una`'s build record, as its JSON text.
 pub fn build_record() -> String {
@@ -1689,6 +1707,11 @@ pub fn build_record() -> String {
         musl_sha256s: musl_inputs::musl_sha256s(),
         libunwind_sha256: musl_inputs::libunwind_sha256(),
         development: development_build(),
+        stamp: BUILD_STAMP.map(|stamp| StampRecord {
+            channel: stamp.channel,
+            date: stamp.date,
+            sha: stamp.sha,
+        }),
     };
     // INVARIANT: a struct of strings, a map of strings and a bool always serializes.
     una_diag::json_text(&record).unwrap_or_default()
@@ -2338,6 +2361,27 @@ mod tests {
         } else {
             assert!(musl.is_empty(), "{record}");
             assert_eq!(libunwind, "", "{record}");
+        }
+    }
+
+    /// The build stamp (#2694): the last key of the record in a stamped build, with the fields
+    /// the build script checked; no key at all in a build without one, whose record is the one it
+    /// was before.
+    #[test]
+    fn the_build_record_has_the_stamp_only_in_a_stamped_build() {
+        let record = super::build_record();
+        let value: serde_json::Value = serde_json::from_str(&record).unwrap();
+        match super::BUILD_STAMP {
+            None => assert!(value.get("stamp").is_none(), "{record}"),
+            Some(stamp) => {
+                assert_eq!(value["stamp"]["channel"], stamp.channel, "{record}");
+                assert_eq!(value["stamp"]["date"], stamp.date, "{record}");
+                assert_eq!(value["stamp"]["sha"], stamp.sha, "{record}");
+                assert!(
+                    record.find("\"development\"") < record.find("\"stamp\""),
+                    "{record}"
+                );
+            }
         }
     }
 

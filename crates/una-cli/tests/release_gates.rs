@@ -151,6 +151,16 @@ fn the_clone_gate_checks_out_exactly_the_commit_and_records_it() {
         ),
         "{record}"
     );
+    // A run without UNA_BUILD_STAMP names no stamp (#2694), and its OUT holds `none` for the
+    // runs that follow on it.
+    assert!(
+        record.contains("- Build stamp (`UNA_BUILD_STAMP`, #2694): none\n"),
+        "{record}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(out.join("build-stamp")).unwrap(),
+        "none\n"
+    );
     // A run of some gates is not a validation of the commit.
     assert!(
         record.contains(
@@ -1436,6 +1446,25 @@ fn the_wait_for_a_quiet_machine_passes_its_self_test() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("release-gates-quiet-test: PASS"));
+}
+
+/// Runs `scripts/daily-train-test.sh` (#2694): the build stamp of `scripts/build-stamp.sh`, the
+/// night's gates of `scripts/night-gates.sh` on copies of `scripts/gate-classes.txt`, and the
+/// refusals of a stamp by `scripts/release-gates.sh`, before it writes anything.
+#[test]
+fn the_daily_train_scripts_pass_their_self_test() {
+    let output = Command::new("bash")
+        .arg(root().join("scripts/daily-train-test.sh"))
+        .env("TMPDIR", env!("CARGO_TARGET_TMPDIR"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("daily-train-test: PASS"));
 }
 
 /// The class Q gates (#2780, docs/release-gates.md §2 "The quiet machine"): every gate whose
@@ -3627,6 +3656,7 @@ fn gates_copy(dir: &Path, targets: &str) -> PathBuf {
         "release-gates-tag.sh",
         "release-targets.sh",
         "release-summary.py",
+        "build-stamp.sh",
     ] {
         std::fs::copy(
             root().join("scripts").join(file),
