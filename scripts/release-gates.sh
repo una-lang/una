@@ -573,6 +573,8 @@ trap 'stop_isolated; exit 130' INT
 CLONE=$OUT/clone
 RESULTS=$OUT/results.tsv
 printf 'gate\tsha\tresult\tseconds\tlog_sha256\n' > "$RESULTS"
+# No record of an earlier run's inputs (#2707): this run writes its own, once it checks them.
+rm -f "$OUT/inputs.tsv" "$OUT/logs/inputs.log"
 # The rows of earlier runs on this OUT (#2250), whatever their pid.
 rm -rf "${OUT:?}/rows" "${OUT:?}"/rows.[0-9]*
 if [ $ISOLATED = 1 ]; then
@@ -1309,7 +1311,8 @@ gate_hunt() {
     # The output directory and the commit go in as positional arguments, never spliced into the
     # script's text.
     # The re-check's executable comes from the pinned Lean, as scripts/formal.sh finds it; a
-    # missing executable fails the gate. The pinned standalone z3 that the hunt compares with is
+    # missing executable fails the gate; Batteries comes from the mirror (scripts/lake-packages.sh,
+    # #2707), in a commit that has it. The pinned standalone z3 that the hunt compares with is
     # installed as the solver-identity gate installs it, when it is not there yet (#1996); the
     # hunt builds no `una`, and a missing product fails the gate (#2254).
     run hunt with_product sh -c '
@@ -1318,6 +1321,7 @@ gate_hunt() {
         una=$UNA_PRODUCT
         root=$(pwd)
         . scripts/lean-env.sh || exit 1
+        if [ -x scripts/lake-packages.sh ]; then scripts/lake-packages.sh || exit 1; fi
         (cd formal && lake build una-core-check) || exit 1
         core_check=$(pwd)/formal/.lake/build/bin/una-core-check
         [ -x "$core_check" ] || { echo "no una-core-check at $core_check"; exit 1; }
@@ -1437,6 +1441,67 @@ gate_owner-replay() {
 # builds no release artifact.
 gate_sanitize() { run sanitize scripts/sanitize.sh; }
 
+# The inputs (#2707, docs/release-gates.md §2 "Hermetic runs"): once the clone is exact, before
+# the first gate after it (and before the isolated gate starts), the clone's
+# scripts/hermetic-fetch.sh checks, with no network, that every network input of the gates was
+# fetched at readiness and matches its pin (the crates, the advisory database, the checking
+# nightly, Lean and Batteries, the standalone Z3 and the Z3 source, the pinned tools, and the
+# Docker base images when a Docker gate is named). What readiness did not fetch is fetched now,
+# each input checked by its digest, and the log says so; an input that cannot be fetched stops
+# the run, could not run (exit 4), naming it. Then every gate runs offline: UNA_OFFLINE=1 (a script
+# that would download an input refuses, naming it) and CARGO_NET_OFFLINE=true (every cargo
+# command is --frozen with --locked), and a missing Z3 library is built from the cached source
+# (UNA_Z3_SOURCE), never from the mirror. The inputs and their digests are OUT/inputs.tsv, and the
+# record lists them. Two reads stay online by design: the hosted x86-64 evidence (#2775, the
+# GitHub API) and what the Linux containers fetch themselves. A commit before #2707 has no
+# scripts/hermetic-fetch.sh, and its gates run as its scripts do. UNA_GATES_HERMETIC=0 turns this
+# off (the tests of this script, which clone this checkout; or a night that must run as before
+# #2707), and the record says the run was not hermetic.
+INPUTS_DONE=0 INPUTS_STATE="not checked"
+inputs_ready() {
+    local log=$OUT/logs/inputs.log record=$OUT/inputs.tsv flags=() source
+    INPUTS_DONE=1
+    rm -f "$record"
+    case ${UNA_GATES_HERMETIC-1} in
+        0)
+            INPUTS_STATE="not hermetic: UNA_GATES_HERMETIC=0, the gates reach the network as they need"
+            echo "release gates: inputs: $INPUTS_STATE"
+            return 0
+            ;;
+        1) ;;
+        *)
+            echo "release gates: UNA_GATES_HERMETIC is 1 (the default: the run is offline) or 0, not $UNA_GATES_HERMETIC" >&2
+            exit 2
+            ;;
+    esac
+    # A clone that is not exact fails every gate in `run`; nothing is fetched for it.
+    exact || return 0
+    if [ ! -x "$CLONE/scripts/hermetic-fetch.sh" ]; then
+        INPUTS_STATE="not hermetic: $SHA has no scripts/hermetic-fetch.sh (a commit before #2707)"
+        echo "release gates: inputs: $INPUTS_STATE"
+        return 0
+    fi
+    [ $NEEDS_DOCKER = 1 ] && flags+=(--docker)
+    : > "$log"
+    if (cd "$CLONE" && scripts/hermetic-fetch.sh --verify ${flags[@]+"${flags[@]}"} --record "$record") >> "$log" 2>&1; then
+        INPUTS_STATE="hermetic: every input fetched at readiness; the host gates ran offline, the containers and the hosted evidence online (docs/release-gates.md)"
+    else
+        echo "release gates: inputs: readiness did not fetch every input (OUT/logs/inputs.log); fetching them now, each checked by its digest (#2707)"
+        if ! (cd "$CLONE" && scripts/hermetic-fetch.sh ${flags[@]+"${flags[@]}"} --record "$record") >> "$log" 2>&1; then
+            could_not_run "an input of the gates could not be fetched or does not match its pin: $(grep -h 'hermetic: FAIL: not ready' "$log" | tail -n 1 | cut -c1-300). Fix: see OUT/logs/inputs.log, run scripts/hermetic-fetch.sh in the clone, and run again"
+        fi
+        INPUTS_STATE="hermetic: inputs fetched at the run's start (not at readiness); the host gates ran offline, the containers and the hosted evidence online (docs/release-gates.md)"
+    fi
+    echo "release gates: inputs: $INPUTS_STATE (OUT/inputs.tsv)"
+    export UNA_OFFLINE=1 CARGO_NET_OFFLINE=true RUSTUP_AUTO_INSTALL=0
+    if [ -z "${UNA_Z3_SOURCE:-}" ]; then
+        source=$(awk -F '\t' '$1 == "z3-source" { print $3 }' "$record")
+        if [ -n "$source" ] && [ -f "$source" ]; then
+            export UNA_Z3_SOURCE=$source
+        fi
+    fi
+}
+
 # The gates, in order; with ISOLATED (#2181), the isolated gate starts at its own position or at
 # the first gate it runs beside, whichever comes first, and any other gate waits for it to end.
 if [ $ISOLATED = 1 ]; then
@@ -1444,6 +1509,9 @@ if [ $ISOLATED = 1 ]; then
 fi
 CURRENT_INDEX=0
 for gate in "${GATES[@]}"; do
+    if [ "$gate" != clone ] && [ $INPUTS_DONE = 0 ]; then
+        inputs_ready
+    fi
     if [ $ISOLATED = 1 ]; then
         if [ "$CURRENT_INDEX" = "$ISOLATED_INDEX" ]; then
             [ -n "$ISOLATED_PID" ] || start_isolated
@@ -1613,6 +1681,15 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$CLONE/Cargo.toml" 2>/dev/null |
         echo "- Advisory database: $database"
     fi
     echo
+    echo "## Inputs"
+    echo
+    # The network inputs of the run (#2707), as scripts/hermetic-fetch.sh recorded them, each with
+    # the digest, commit or version it was checked against.
+    echo "- State: $INPUTS_STATE"
+    if [ -f "$OUT/inputs.tsv" ]; then
+        awk -F '\t' 'NR > 1 { printf "- %s: `%s`\n", $1, $2 }' "$OUT/inputs.tsv"
+    fi
+    echo
     echo "## Hunt"
     echo
     if [ -f "$OUT/hunt/summary.json" ]; then
@@ -1658,12 +1735,18 @@ print("- Findings: %s; errors: %s" % (len(s["findings"]), len(s["errors"])))
     for gate in ${NOT_RUN[@]+"${NOT_RUN[@]}"}; do
         case " ${missing[*]-} " in *" $gate "*) ;; *) missing+=("$gate") ;; esac
     done
+    # A run whose gates could reach the network (#2707: UNA_GATES_HERMETIC=0, or a commit before
+    # #2707) says so on its verdict line, which the summary and the validation record copy, so
+    # it cannot pass for a hermetic one; install.sh accepts only `PASS (every gate)`, so such a
+    # PASS is never installed without the Owner's acceptance, and it is not published below.
+    hermetic_note=""
+    [[ $INPUTS_STATE != "not hermetic"* ]] || hermetic_note="; inputs NOT hermetic"
     if [ -n "$failed" ]; then
-        echo "Verdict: FAIL ($failed)"
+        echo "Verdict: FAIL ($failed$hermetic_note)"
     elif [ ${#missing[@]} -gt 0 ]; then
-        echo "Verdict: INCOMPLETE (not run: $(printf '%s, ' "${missing[@]}" | sed 's/, $//'))"
+        echo "Verdict: INCOMPLETE (not run: $(printf '%s, ' "${missing[@]}" | sed 's/, $//')$hermetic_note)"
     else
-        echo "Verdict: PASS (every gate)"
+        echo "Verdict: PASS (every gate$hermetic_note)"
     fi
 } > "$OUT/record.md"
 
@@ -1688,7 +1771,7 @@ if [ -n "$version" ] && summary "$version" "$OUT/record.md" "$OUT/summary.md"; t
     built=$CLONE/target/local-release/v$version
     if [ -f "$built/notes.md" ]; then
         { cat "$OUT/summary.md"; echo; cat "$built/notes.md"; } > "$OUT/release-notes.md"
-        # Published only when both patterns checked this run.
+        # Published only when both patterns checked this run, and its inputs were hermetic.
         if grep -qx 'Verdict: PASS (every gate)' "$OUT/summary.md" && [ -n "$PRIVACY" ] && [ -n "$NEUTRALITY" ]; then
             cp "$OUT/summary.md" "$OUT/una-$version-validation.md"
             sh "$REPO/scripts/release-publish.sh" "$version" "$OUT" "$built"
