@@ -38,6 +38,7 @@ on:
       - scripts/emulation.sh
       - scripts/build-z3.sh
       - scripts/z3-library.sh
+      - scripts/z3-seed.sh
       - scripts/release.sh
       - scripts/check-release.sh
       - scripts/check-toolchain.sh
@@ -136,10 +137,67 @@ jobs:
           sudo chmod 755 "$GITHUB_WORKSPACE"
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           df -h / /mnt
+      - name: The keys of the Z3 libraries
+        # The Z3 libraries kept between runs (#2777, scripts/hosted-x86-64.sh): each under the
+        # digest of supply-chain/z3.lock and the key of scripts/build-z3.sh in the image that
+        # builds it, which covers the pinned tarball, the patches, the recipe, the build script and
+        # the toolchain. The z3-library leg takes none: it builds twice from cold.
+        id: z3-keys
+        if: matrix.leg != 'z3-library'
+        env:
+          LEG: ${{ matrix.leg }}
+        run: scripts/hosted-x86-64.sh --z3-keys "$LEG" >> "$GITHUB_OUTPUT"
+      - name: The release image's Z3 library of an earlier run
+        id: z3-release
+        if: matrix.leg != 'z3-library'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/z3-release
+          key: z3-x86_64-release-${{ hashFiles('supply-chain/z3.lock') }}-${{ steps.z3-keys.outputs.release_key }}
+      - name: The test image's Z3 library of an earlier run
+        id: z3-test
+        if: matrix.leg == 'linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/z3-test
+          key: z3-x86_64-test-${{ hashFiles('supply-chain/z3.lock') }}-${{ steps.z3-keys.outputs.test_key }}
       - name: Run the leg
         env:
           LEG: ${{ matrix.leg }}
+          UNA_HOSTED_Z3_RELEASE: ${{ matrix.leg != 'z3-library' && format('{0}/z3-release', runner.temp) || '' }}
+          UNA_HOSTED_Z3_TEST: ${{ matrix.leg == 'linux' && format('{0}/z3-test', runner.temp) || '' }}
         run: scripts/hosted-x86-64.sh "$LEG" "$RUNNER_TEMP/evidence"
+      - name: Keep the Z3 libraries for the next run
+        # Only a library that checks is kept (scripts/z3-seed.sh export), whatever the leg's
+        # result, and only when the cache had none of its key. The archive and limits-linux legs
+        # end first, so the release image's library is kept within minutes of a run's start; a
+        # second save of the same key is refused by the cache and changes nothing.
+        id: z3-export
+        if: >-
+          !cancelled() && matrix.leg != 'z3-library'
+          && (steps.z3-release.outputs.cache-hit != 'true'
+              || (matrix.leg == 'linux' && steps.z3-test.outputs.cache-hit != 'true'))
+        env:
+          LEG: ${{ matrix.leg }}
+          UNA_HOSTED_Z3_RELEASE: ${{ steps.z3-release.outputs.cache-hit != 'true' && format('{0}/z3-release', runner.temp) || '' }}
+          UNA_HOSTED_Z3_TEST: ${{ matrix.leg == 'linux' && steps.z3-test.outputs.cache-hit != 'true' && format('{0}/z3-test', runner.temp) || '' }}
+        run: scripts/hosted-x86-64.sh --z3-export "$LEG" >> "$GITHUB_OUTPUT"
+      - name: Save the release image's Z3 library
+        if: >-
+          !cancelled() && matrix.leg != 'z3-library' && steps.z3-export.outputs.release == 'yes'
+          && steps.z3-release.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/z3-release
+          key: z3-x86_64-release-${{ hashFiles('supply-chain/z3.lock') }}-${{ steps.z3-keys.outputs.release_key }}
+      - name: Save the test image's Z3 library
+        if: >-
+          !cancelled() && matrix.leg == 'linux' && steps.z3-export.outputs.test == 'yes'
+          && steps.z3-test.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/z3-test
+          key: z3-x86_64-test-${{ hashFiles('supply-chain/z3.lock') }}-${{ steps.z3-keys.outputs.test_key }}
       - name: Show the timing-channel warnings
         # Owner decisions 61 and 67 (#2827): on this noisy runner a timing-channel oracle's verdict
         # that passes both of its runs again alone (2 of 3) is a warning, and the leg passes. Each

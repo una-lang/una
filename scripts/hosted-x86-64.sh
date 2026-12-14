@@ -45,9 +45,31 @@
 # loose file before its search and would search from where the link leads (review 1 of #2443,
 # M1); the repository tracks no link.
 #
+# The Z3 libraries kept between runs (#2777). The legs linux, limits-linux and archive each built
+# a Z3 library from source in every run, the linux leg two (the tests' in the Ubuntu image and the
+# shipped one in the release image), 12 to 19 minutes each on a 4-processor runner. The workflow
+# keeps each built library in the GitHub Actions cache, under a key made of the digest of
+# supply-chain/z3.lock and the cache key of scripts/build-z3.sh in the image that builds it (the
+# pinned tarball, the patches, the recipe, the build script, the compiler and cmake), and gives
+# the restored directories to the leg in UNA_HOSTED_Z3_TEST (the Ubuntu image's) and
+# UNA_HOSTED_Z3_RELEASE (the release image's). Before the leg, scripts/z3-seed.sh install puts an
+# entry into the leg's cache volume only under the key that the image itself computes, and only
+# when its bytes check against its build record and the lock's source digest; the release
+# image's entry must also be the library that supply-chain/z3.lock records for
+# x86_64-unknown-linux-gnu. Anything else is refused, named in the log, and the library is built
+# from source as before. The manifest's z3_seed says which libraries came from the cache. The
+# z3-library leg never takes one: it builds twice from cold, to show the build reproducible.
+#
 # Usage: scripts/hosted-x86-64.sh LEG OUT
 #        scripts/hosted-x86-64.sh --writable-by-others DIR   (that check alone, on DIR: exit 0
 #                                                             when nothing is, 1 if not)
+#        scripts/hosted-x86-64.sh --z3-keys LEG     (builds the leg's images and prints
+#                                                    release_key=KEY, and for linux test_key=KEY:
+#                                                    the keys of scripts/build-z3.sh in them)
+#        scripts/hosted-x86-64.sh --z3-export LEG   (after the leg: each library of its cache volume
+#                                                    that checks, into UNA_HOSTED_Z3_RELEASE and, for
+#                                                    linux, UNA_HOSTED_Z3_TEST, when set; prints
+#                                                    release=yes|no, and for linux test=yes|no)
 set -u
 
 nl='
@@ -135,6 +157,120 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd && echo x) || exit 2
 root=${root%"$nl"x}
 cd "$root" || exit 2
 
+toolchain=$(sed -n 's/^channel *= *"\([^"]*\)"$/\1/p' rust-toolchain.toml)
+image="una-local-ci-release:$toolchain"
+test_image="una-local-ci:$toolchain"
+
+# The images of the Z3 builds: $1 release (scripts/local-ci/Dockerfile.release) or test
+# (scripts/local-ci/Dockerfile, the tests' Ubuntu image), built for linux/amd64; the output of
+# docker build goes to stderr.
+z3_image() {
+    case $1 in
+        release) docker build --platform linux/amd64 --build-arg "TOOLCHAIN=$toolchain" \
+            --file scripts/local-ci/Dockerfile.release --tag "$image" scripts/local-ci >&2 ;;
+        test) docker build --platform linux/amd64 --build-arg "TOOLCHAIN=$toolchain" \
+            --file scripts/local-ci/Dockerfile --tag "$test_image" scripts/local-ci >&2 ;;
+    esac
+}
+# The kinds of Z3 library that the leg $1 builds, and the cache volume that holds them: the linux
+# leg's two containers share scripts/local-ci.sh's volume, as does limits-linux; archive has its own.
+z3_kinds() {
+    case $1 in
+        linux) echo "test release" ;;
+        limits-linux | archive) echo release ;;
+    esac
+}
+z3_volume() {
+    case $1 in
+        archive) echo una-hosted-z3-cache ;;
+        *) echo una-local-ci-z3-cache ;;
+    esac
+}
+# Runs scripts/z3-seed.sh with the arguments $5... in the image of kind $1, with the cache volume
+# $2 at /opt/z3-cache and the host directory $3 at /kept, mounted with the suffix $4 (`:ro` to
+# install from it, empty to export into it), as the image's user, without network. The release kind's entry
+# must be the library that supply-chain/z3.lock records for x86_64-unknown-linux-gnu.
+z3_seed_run() {
+    kind=$1 volume=$2 dir=$3 access=$4
+    shift 4
+    case $kind in
+        release) seed_image=$image; set -- "$@" --target x86_64-unknown-linux-gnu ;;
+        *) seed_image=$test_image ;;
+    esac
+    docker run --rm --platform linux/amd64 --user 1000:1000 --network none \
+        --volume "$root:/work:ro" --volume "$volume:/opt/z3-cache" --volume "$dir:/kept$access" \
+        "$seed_image" scripts/z3-seed.sh "$@"
+}
+# Before the leg $1: each library kept from an earlier run into the leg's cache volume, checked
+# by scripts/z3-seed.sh install; a refusal or a missing entry leaves the build from source. Prints
+# the line `== z3_seed KIND:cache|KIND:built ...`, which the manifest takes. Fails only when Docker
+# does.
+z3_seed=""
+z3_seed() {
+    volume=$(z3_volume "$1")
+    for kind in $(z3_kinds "$1"); do
+        case $kind in
+            release) dir=${UNA_HOSTED_Z3_RELEASE:-} ;;
+            *) dir=${UNA_HOSTED_Z3_TEST:-} ;;
+        esac
+        how=built
+        if [ -n "$dir" ] && [ -d "$dir" ]; then
+            z3_image "$kind" || return 1
+            case $kind in release) owner_image=$image ;; *) owner_image=$test_image ;; esac
+            [ -n "$volume_ready" ] || scripts/container-volumes.sh linux/amd64 "$owner_image" "$volume:/opt/z3-cache" || return 1
+            volume_ready=1
+            z3_seed_run "$kind" "$volume" "$dir" :ro install /kept /opt/z3-cache
+            case $? in
+                0) how=cache; echo "== the $kind image's Z3 library comes from the cache of an earlier run (#2777)" ;;
+                3) echo "== the cache of earlier runs holds no $kind Z3 library of this key: it is built from source (#2777)" ;;
+                *) echo "== the $kind Z3 library kept from an earlier run is refused, above: it is built from source (#2777)" ;;
+            esac
+        else
+            echo "== no $kind Z3 library kept from an earlier run: it is built from source (#2777)"
+        fi
+        z3_seed="${z3_seed:+$z3_seed }$kind:$how"
+    done
+    echo "== z3_seed $z3_seed (#2777)"
+}
+volume_ready=""
+
+if [ "$#" -eq 2 ] && [ "$1" = --z3-keys ]; then
+    kinds=$(z3_kinds "$2")
+    [ -n "$kinds" ] || { echo "usage: scripts/hosted-x86-64.sh --z3-keys linux|limits-linux|archive" >&2; exit 2; }
+    for kind in $kinds; do
+        z3_image "$kind" || exit 1
+        case $kind in release) key_image=$image ;; *) key_image=$test_image ;; esac
+        key=$(docker run --rm --platform linux/amd64 --user 1000:1000 --network none \
+            --volume "$root:/work:ro" "$key_image" scripts/build-z3.sh --key) || exit 1
+        case $key in
+            *[!0-9a-f]*) echo "scripts/build-z3.sh --key gave '$key' in the $kind image" >&2; exit 1 ;;
+        esac
+        [ "${#key}" -eq 64 ] || { echo "scripts/build-z3.sh --key gave '$key' in the $kind image" >&2; exit 1; }
+        echo "${kind}_key=$key"
+    done
+    exit 0
+fi
+
+if [ "$#" -eq 2 ] && [ "$1" = --z3-export ]; then
+    kinds=$(z3_kinds "$2")
+    [ -n "$kinds" ] || { echo "usage: scripts/hosted-x86-64.sh --z3-export linux|limits-linux|archive" >&2; exit 2; }
+    for kind in $kinds; do
+        case $kind in
+            release) dir=${UNA_HOSTED_Z3_RELEASE:-} ;;
+            *) dir=${UNA_HOSTED_Z3_TEST:-} ;;
+        esac
+        saved=no
+        if [ -n "$dir" ]; then
+            # The container's user, uid 1000, writes the entry into the runner's directory.
+            mkdir -p "$dir" && chmod a+rwx "$dir" && z3_image "$kind" \
+                && z3_seed_run "$kind" "$(z3_volume "$2")" "$dir" "" export /opt/z3-cache /kept >&2 \
+                && [ -n "$(ls -A "$dir")" ] && saved=yes
+        fi
+        echo "$kind=$saved"
+    done
+    exit 0
+fi
+
 [ "$#" -eq 2 ] || { echo "usage: scripts/hosted-x86-64.sh z3-library|linux|limits-linux|archive OUT" >&2; exit 2; }
 leg=$1 out=$2
 case $leg in
@@ -171,8 +307,6 @@ say "== processor ${cpu:-unknown}, $(nproc) online, emulation $emulation, Docker
 
 result=FAIL
 extra=""
-toolchain=$(sed -n 's/^channel *= *"\([^"]*\)"$/\1/p' rust-toolchain.toml)
-image="una-local-ci-release:$toolchain"
 
 z3_library() {
     docker build --platform linux/amd64 --build-arg "TOOLCHAIN=$toolchain" \
@@ -242,6 +376,7 @@ rerun_alone() {
 # is recorded, not failed (`time-policy: RECORD`, timing_channel_record): the quiet Mac's
 # `timing-channels` gate decides it. A functional failure, a crash or a build error still fails.
 linux() {
+    z3_seed linux || return 1
     UNA_TIME_CHANNEL_NOISY=1 scripts/local-ci.sh --linux || { rerun_alone; return 1; }
 }
 
@@ -261,6 +396,7 @@ archive() {
     chmod a+rwx "$out" || return 1
     scripts/container-volumes.sh linux/amd64 "$image" una-hosted-target:/work/target \
         una-hosted-registry:/opt/cargo/registry una-hosted-z3-cache:/opt/z3-cache || return 1
+    z3_seed archive || return 1
     docker run --rm --platform linux/amd64 --user 1000:1000 \
         --volume "$root:/work" \
         --volume una-hosted-target:/work/target \
@@ -284,6 +420,7 @@ archive() {
 }
 
 limits_linux() {
+    z3_seed limits-linux || return 1
     scripts/local-ci.sh --linux --limits || return 1
 }
 
@@ -324,6 +461,13 @@ else
 timing_channel_runs=${runs% }
 timing_channel_record=${recorded% }"
     fi
+    # Where the leg's Z3 libraries came from (#2777), from the step's line: KIND:cache or
+    # KIND:built for each, as a timing comparison needs to know.
+    if [ "$leg" != z3-library ]; then
+        seeded=$(sed -n 's/^== z3_seed \([a-z]*:[a-z]*\( [a-z]*:[a-z]*\)*\) (#2777)$/\1/p' "$log" | head -n 1)
+        extra="${extra:+$extra
+}z3_seed=$seeded"
+    fi
     if [ "$result" = PASS ] && [ "$leg" = z3-library ]; then
         library=$(sed -n 's/^library: x86_64-unknown-linux-gnu \([0-9a-f]\{64\}\)$/\1/p' "$log" | head -n 1)
         [ -n "$library" ] && extra="library_sha256=$library" || result=FAIL
@@ -333,7 +477,8 @@ timing_channel_record=${recorded% }"
         name=una-$version-x86_64-unknown-linux-gnu.tar.gz
         # The archive, and the trace of the link of its `una`, both readable by the runner (#2363).
         if [ -f "$out/$name" ] && [ -r "$out/$name" ] && [ -r "$out/una.link-trace" ]; then
-            extra="archive=$name
+            extra="${extra:+$extra
+}archive=$name
 archive_sha256=$(digest "$out/$name")"
         else
             result=FAIL
