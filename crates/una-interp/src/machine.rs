@@ -276,6 +276,8 @@ mod texts;
 
 mod lists;
 
+mod marks;
+
 /// The fault of a `slice` outside the text (#693).
 const SLICE_OUTSIDE: &str = "`slice` outside the text, which its precondition excludes";
 
@@ -380,8 +382,10 @@ pub(crate) struct Index<'p> {
     pub(crate) tasks: bool,
     /// The calls that stand under a program counter above `public` (ADR 0117 amendment of
     /// 2026-12-11, D): a started task that ends alone with a frame entered at one on its stack,
-    /// or at one, writes no `aborted` event and no line on stderr.
-    raised: &'p BTreeSet<Span>,
+    /// or at one, writes no `aborted` event and no line on stderr. Marked when the program is
+    /// loaded, from `Program::raised_calls`, in a table of bounded lookups
+    /// ([`marks::Marks`]).
+    raised: marks::Marks,
 }
 
 impl<'p> Index<'p> {
@@ -394,7 +398,7 @@ impl<'p> Index<'p> {
             capabilities: BTreeMap::new(),
             data: BTreeMap::new(),
             tasks: una_core::has_tasks(program),
-            raised: &program.raised_calls,
+            raised: marks::Marks::new(&program.raised_calls),
         };
         for module in &program.modules {
             let path = module.path.as_str();
@@ -1057,10 +1061,10 @@ pub(crate) struct Machine<'p, 'w> {
     /// How many of those are not quiet by a timing floor alone, counted the same way: while
     /// one is, an operation appends no event (S-42, #1515, `spec/26 §6` rule 4).
     hushed: u32,
-    /// The depths of the task's frames entered at a call under a raised program counter,
-    /// innermost last (ADR 0117 amendment of 2026-12-11, D): pushed by [`Machine::enter`] and
-    /// popped by [`Machine::leave`], O(1) per call.
-    raised_frames: Vec<usize>,
+    /// How many of the task's frames were entered at a call under a raised program counter
+    /// (ADR 0117 amendment of 2026-12-11, D): raised by [`Machine::enter`] and lowered by
+    /// [`Machine::leave`] for such a frame, O(1) per call, as native code counts them.
+    raised_frames: usize,
     /// Whether the task ran too deep with a frame of `raised_frames` on its stack, or at a call
     /// under a raised program counter: it then ends alone with no `aborted` event and no line
     /// on stderr (D).
@@ -1200,7 +1204,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             in_ever: false,
             quiet: 0,
             hushed: 0,
-            raised_frames: Vec::new(),
+            raised_frames: 0,
             raised_abort: false,
             word,
             seen: Cell::new(seen),
@@ -1266,7 +1270,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             hushed: self.hushed,
             // A task's frames start at its `start`: those of the task that started it are not
             // on its stack (D).
-            raised_frames: Vec::new(),
+            raised_frames: 0,
             raised_abort: false,
             word: self.word,
             seen: Cell::new(self.seen.get()),
@@ -1497,8 +1501,9 @@ impl<'p, 'w> Machine<'p, 'w> {
 
     /// Enters a call: past the maximum depth, or when the stack the evaluator was given runs
     /// short before it, the run aborts with U6003 rather than overflow the stack, and so it
-    /// does when the heap the run holds is over its budget (ADR 0061).
-    fn enter(&mut self, span: Span) -> Result<(), Stop<'p>> {
+    /// does when the heap the run holds is over its budget (ADR 0061). Gives whether the call
+    /// stands under a raised program counter, which [`Machine::leave`] takes back.
+    fn enter(&mut self, span: Span) -> Result<bool, Stop<'p>> {
         // A call is a check point of the task's turn: after 1024 of them, the next ready task
         // runs (ADR 0117 rules 11 and 12), as native code counts its calls.
         self.run.tick();
@@ -1512,10 +1517,11 @@ impl<'p, 'w> Machine<'p, 'w> {
         }
         let used = self.stack_base.abs_diff(stack_position(&span));
         // ADR 0117 amendment of 2026-12-11 (D): whether this call stands under a raised
-        // program counter. O(log n) in the marked calls, and nothing for a program with none.
-        let raised = !self.index.raised.is_empty() && self.index.raised.contains(&span);
+        // program counter: a lookup in the table built at load, O(window), and none for a
+        // program with no marked call ([`marks::Marks::contains`]).
+        let raised = self.index.raised.contains(span);
         if self.depth >= self.max_depth || used > self.stack_budget {
-            self.raised_abort = raised || !self.raised_frames.is_empty();
+            self.raised_abort = raised || self.raised_frames > 0;
             return Err(Stop::Abort(Abort::Depth {
                 span,
                 limit: self.max_depth,
@@ -1523,13 +1529,11 @@ impl<'p, 'w> Machine<'p, 'w> {
         }
         self.within_budget(span)?;
         self.depth += 1;
-        if raised {
-            self.raised_frames.push(self.depth);
-        }
+        self.raised_frames += usize::from(raised);
         // A function starts with an environment of its own: what its caller evaluates later
         // reads none of its bindings.
         self.callers.push(std::mem::take(&mut self.later));
-        Ok(())
+        Ok(raised)
     }
 
     /// The run's memory budget, in MiB.
@@ -1919,10 +1923,9 @@ impl<'p, 'w> Machine<'p, 'w> {
         }))
     }
 
-    fn leave(&mut self, result: Flow<'p>) -> Flow<'p> {
-        if self.raised_frames.last() == Some(&self.depth) {
-            self.raised_frames.pop();
-        }
+    /// Leaves a call that [`Machine::enter`] entered, `raised` as it gave.
+    fn leave(&mut self, raised: bool, result: Flow<'p>) -> Flow<'p> {
+        self.raised_frames = self.raised_frames.saturating_sub(usize::from(raised));
         self.depth = self.depth.saturating_sub(1);
         self.later = self.callers.pop().unwrap_or_default();
         result
@@ -3678,7 +3681,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             } else {
                 return Err(fault(format!("no function `{}`", function.qualified())));
             };
-        self.enter(span)?;
+        let raised = self.enter(span)?;
         if let Some(frame) = frame {
             self.frames.push(frame);
         }
@@ -3692,7 +3695,7 @@ impl<'p, 'w> Machine<'p, 'w> {
         if frame.is_some() {
             self.frames.pop();
         }
-        self.leave(result)
+        self.leave(raised, result)
     }
 
     /// A function of `std.collections` whose body is native (`spec/28`, ADR 0119), called with
@@ -3763,13 +3766,13 @@ impl<'p, 'w> Machine<'p, 'w> {
         let Value::Closure(closure) = callee else {
             return Err(fault("a call of a value that is not a function"));
         };
-        self.enter(span)?;
+        let raised = self.enter(span)?;
         let mut env = closure.env.clone();
         env.extend(closure.params.iter().map(|p| p.as_str()).zip(args));
         let outer = std::mem::replace(&mut self.exact, closure.exact);
         let result = self.eval(&mut env, &closure.caps, closure.body);
         self.exact = outer;
-        self.leave(result)
+        self.leave(raised, result)
     }
 
     /// E-OpHost and E-OpHandler: the operation's event comes first, then the events of a
@@ -3972,7 +3975,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                         handler.name
                     )));
                 };
-                self.enter(span)?;
+                let raised = self.enter(span)?;
                 let mut env: Env<'p> = handler
                     .params
                     .iter()
@@ -3989,7 +3992,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                 self.exact = exact;
                 self.cancel_shield = cancel_shield;
                 self.within_shield = shield;
-                self.leave(result)
+                self.leave(raised, result)
             }
         }
     }
