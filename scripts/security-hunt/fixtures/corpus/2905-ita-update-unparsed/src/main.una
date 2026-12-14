@@ -1,0 +1,6 @@
+-- test: `una ita update` on an ita.una that does not parse is a usage error, exit code 2, with or without names (spec/30 §10 rule 9)
+-- spec: spec/30 §10
+-- run: (cd <this dir> && una ita update)        expected exit 2; `una ita update case` exits 2 today
+module main
+
+pub one() -> Int = 1

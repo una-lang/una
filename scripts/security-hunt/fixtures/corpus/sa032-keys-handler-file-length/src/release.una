@@ -1,0 +1,15 @@
+trusted module release
+
+pub policy pseudonym
+  from secret Text
+  to Hashed
+  via hmac_it
+  purpose "a keyed pseudonym of the text, safe to publish"
+  owner privacy
+
+hmac_it(t: secret Text) -> Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  @keys.hmac(key_name: "pepper", data: t)
+    if error pass

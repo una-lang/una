@@ -1,0 +1,13 @@
+ita keys_handler_controls_release_run
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release
+
+run
+  entry main
+  grants
+    console
+    keys "keys.toml"
+    files "data/" read

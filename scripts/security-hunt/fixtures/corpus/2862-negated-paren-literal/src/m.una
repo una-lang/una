@@ -1,0 +1,14 @@
+-- CANDIDATE (not run). spec/18 §2 rule 1 ("A negated literal is one literal") and §3 rule 1.
+-- The checker treats `-5` as one literal only when the operand is a bare literal
+-- (expr.rs:84-95), so `-(5)` is typed as unary `-` on the `U8` value 5 (no U2022); the Core IR
+-- negates the literal atom `5`, and the verifier skips unary `-` on any literal atom
+-- (generate.rs:5462), so no `overflow` obligation exists either.
+-- expect: error U2022 or U5001 at `-(5)`  (predicted on main: accepted; `una run` aborts U8001)
+module m
+
+pub below_zero() -> U8 = -(5)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{below_zero()}")

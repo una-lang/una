@@ -56,7 +56,10 @@ It fails closed. The gate passes only when all of these hold:
   no sampled program diverges between them; every proven program is proven with every obligation
   decided and every twin rejected with its expected codes; its size is the pinned one; every
   operator, in each of its editions, has a clean run and a rejected twin, and a native comparison;
-  and its canaries, the recorded reproducers of #2858, #2814, #2855, #2862 and #2863, are caught.
+  and its canaries, the recorded reproducers of #2858, #2814, #2855, #2862 and #2863, are caught;
+- the regression corpus (`corpus.py`, #2877): every confirmed reproducer of a hunt finding that no
+  conformance case equals gets exactly the verdict its fix pinned, its files match their pinned
+  digest, and each case's canary, its verdict before the fix, is judged a finding.
 """
 
 import atexit
@@ -71,7 +74,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from . import drivers, native, oracle, sandbox, verified
+from . import corpus, drivers, native, oracle, sandbox, verified
 from .families import (DEFAULT_EDITIONS, OPERATOR_EDITIONS, OPERATORS, SAMPLE_COUNT,
                        SAMPLE_EDITION, editions_for, family_of, sample_forms)
 from .families import conditions, dependencies, registry
@@ -1227,6 +1230,12 @@ def run(una, out_dir, tip, core_check, z3):
     findings += verified_findings
     errors += verified_errors
 
+    # The regression corpus (#2877): every confirmed reproducer that no conformance case equals,
+    # judged against the verdict its fix pinned (`corpus.py`, `fixtures/corpus/`).
+    _, corpus_findings, corpus_errors, corpus_sizes = corpus.run_corpus(una, root)
+    findings += corpus_findings
+    errors += corpus_errors
+
     # Canaries.
     canaries = {}
     canaries["differ"] = differ_canary(core_check, work)
@@ -1335,6 +1344,7 @@ def run(una, out_dir, tip, core_check, z3):
                                for s in r["native"]["skipped"]]},
         "verified": dict(verified_sizes, expected=verified.PINNED_PROGRAMS,
                          seed=verified.SEED, counts=dict(verified.COUNTS)),
+        "corpus": corpus_sizes,
     }
     for key in ("reject", "keep", "oracle", "differ"):
         s = sizes[key]
@@ -1421,6 +1431,8 @@ def run(una, out_dir, tip, core_check, z3):
           f"{v['native_sampled']} compared natively")
     for item in v["known"]:
         print(f"    known: {item}")
+    print(f"  corpus: {corpus_sizes['passed']} of {corpus_sizes['cases']} cases with their pinned "
+          f"verdict")
     print(f"  canaries: " + ", ".join(f"{k} {'caught' if v else 'MISSED'}"
                                       for k, v in sorted(canaries.items())))
     print(f"  termination pairs (outside T6, recorded): {len(termination)}")

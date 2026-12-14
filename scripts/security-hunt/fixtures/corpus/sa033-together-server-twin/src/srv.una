@@ -1,0 +1,62 @@
+-- edition 0.5
+module srv
+
+import std.host (Exchange, HttpServer)
+
+pub kind Stop = | Done
+
+--- The `secret`; the twin package sets it to the other value.
+const key: secret Int = 0
+
+build() -> List[Int]
+=
+  var xs: List[Int] = []
+  for i in 0..<1000000
+    xs = xs.append(item: i)
+  xs
+
+--- Fails always, a public decision, after work whose time `n` decides.
+first_fails(xs: List[Int], n: secret Int) -> Int
+  fails Stop
+=
+  var found: secret Bool = false
+  for i in 0..<600
+    found = xs.contains(item: n)
+  fail Done
+
+hold(exchange: internal Exchange) -> Unit
+=
+  var n = 0
+  for i in 0..<2000000
+    n = n + 1
+  unit
+
+guarded(exchange: internal Exchange) -> Int
+=
+  tasks
+    start hold(exchange)
+  1
+
+both(exchange: internal Exchange, xs: List[Int], k: secret Int) -> Int
+  fails Stop
+=
+  together
+    const a = first_fails(xs, n: k)
+      if error pass
+    const b = guarded(exchange)
+  a + b
+
+pub main() -> Unit
+  uses @server: HttpServer[next, close]
+  diverges
+=
+  const xs = build()
+  for ever
+    const next = attempt @server.next()
+    when next
+      is Ok(exchange) ->
+        const r = attempt both(exchange, xs: xs, k: key)
+        unit
+      is Err(failure) -> unit
+  on stop
+    @server.close()

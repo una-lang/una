@@ -280,3 +280,5 @@ Each campaign writes a table of its results. A row holds:
 - the oracle's outcome.
 
 A row that is a finding also gets its program, its minimized form and the runs' evidence. Counts per operator give the coverage that the campaign reached, and the share of mutants that did not parse.
+
+Once confirmed and fixed, a finding's reproducer joins the regression corpus (#2877, `scripts/security-hunt/fixtures/corpus/`), a section of the `hunt` gate, with the verdict its fix gives it, unless a conformance case equals it (`docs/release-gates.md`, "The hunt gate's regression corpus").

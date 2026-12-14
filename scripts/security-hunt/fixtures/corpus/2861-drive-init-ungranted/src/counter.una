@@ -1,0 +1,23 @@
+-- test: the functions of a driven module are checked against `una run`'s final grants as `main` is (U3012); with no `run grants` section and no `--grant` flag, `una run --stop-after-iterations 1 .` must stop at U3012 before `init` runs
+-- spec: spec/26 §2 rule 2 ("The three functions MAY have `uses`, checked against the grants as `main`'s are (U3012, `spec/05 §7` rule 2)")
+-- expect (una check): ok, since the package lists no grants (#925)
+-- expect (una run --stop-after-iterations 1 .): error U3012 at the `uses` clauses of `init` and `step`, exit 1
+-- predicted (una run): runs; prints "env read" and "tick 0"; exit 0 (no grant check for a driven module)
+-- predicted (una build, then ./exe --stop-after-iterations 1): U3012 at start (build.rs records the driven `uses` in the executable's description)
+module counter
+
+import std.drive (Tick)
+
+pub init() -> Int
+  uses @env: Env[get]
+  uses @console: Console[print]
+=
+  const home = @env.get("HOME")
+  @console.print("env read")
+  0
+
+pub step(edit count: Int, input: Tick) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("tick {count}")
+  count = count + 1

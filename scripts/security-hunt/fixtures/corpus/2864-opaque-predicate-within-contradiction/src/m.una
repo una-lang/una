@@ -1,0 +1,49 @@
+-- probe: an opaque predicate is "pure" by the checker's test (no `uses`, no failure), yet
+-- its body may reach a `within`, whose outcome depends on the machine's timing. Two
+-- `checked` of the same value, one with the predicate and one with its negation, then give
+-- the verifier the facts `fast(n)` and `not fast(n)`: the context is inconsistent and every
+-- later obligation is proven, here a division by zero.
+-- spec: spec/03 §4 ("Opaque predicates are sound by construction ... they cannot introduce
+-- inconsistency"; body "Any pure, non-failing expression (U2015 otherwise)"), spec/06 §7
+-- expected: U2015 at the `within` reached from `fast` (or at the call of `finishes`), or
+-- U5001 at `100 / z`
+module m
+
+import std.time (millisecond)
+
+pub kind ProbeError = NotFast | Fast
+
+count_up(n: Int) -> Int
+=
+  var total = 0
+  for i in 0..<n
+    total = total + 1
+  total
+
+finishes(n: Int) -> Bool
+=
+  const r = attempt count_up(n) within 5 * millisecond
+  r is Ok
+
+predicate opaque fast(n: Int) -> Bool = finishes(n)
+
+pub probe(n: Int) -> Int
+  fails ProbeError
+=
+  const a = checked(n, fast(it)) else fail NotFast
+  const b = checked(a, not fast(it)) else fail Fast
+  const z = 0
+  100 / z
+
+-- Runs `probe` many times with `n` near the deadline: each time the two runs of `fast`
+-- disagree, `probe` reaches `100 / z` with `z == 0`, which the verifier "proved" safe, and
+-- the run stops with U8001.
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var reached = 0
+  for i in 0..<2000
+    const r = attempt probe(20000)
+    if r is Ok
+      reached = reached + 1
+  @console.print("probe returned normally {reached} times")

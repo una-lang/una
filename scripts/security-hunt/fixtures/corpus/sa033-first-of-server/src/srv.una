@@ -1,0 +1,61 @@
+-- edition 0.5
+module srv
+
+import std.host (Exchange, HttpServer)
+
+--- The `secret`: in the twin it is 0, so `contains` stops at the first element.
+const key: secret Int = 999999
+
+--- A public list of a million numbers, built before the race.
+build() -> List[Int]
+=
+  var xs: List[Int] = []
+  for i in 0..<1000000
+    xs = xs.append(item: i)
+  xs
+
+--- Work whose time `key` decides, with no check point that `key` decides: 600 searches. The
+--- race's value is labeled by it; nothing else of the program is.
+work(xs: List[Int], n: secret Int) -> Int
+=
+  var found: secret Bool = false
+  for i in 0..<600
+    found = xs.contains(item: n)
+  2
+
+--- Holds the reply right through public work, then returns: its task's end answers `500`, or
+--- `503` when its statement is canceled first.
+hold(exchange: internal Exchange) -> Unit
+=
+  var n = 0
+  for i in 0..<2000000
+    n = n + 1
+  unit
+
+--- Moves the right to a started task and waits for it.
+guarded(exchange: internal Exchange) -> Int
+=
+  tasks
+    start hold(exchange)
+  1
+
+respond(exchange: internal Exchange, xs: List[Int], k: secret Int) -> secret Int
+=
+  first of
+    guarded(exchange)
+    work(xs, n: k)
+
+pub main() -> Unit
+  uses @server: HttpServer[next, close]
+  diverges
+=
+  const xs = build()
+  for ever
+    const next = attempt @server.next()
+    when next
+      is Ok(exchange) ->
+        const r = respond(exchange, xs: xs, k: key)
+        unit
+      is Err(failure) -> unit
+  on stop
+    @server.close()

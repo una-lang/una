@@ -1,0 +1,43 @@
+-- test: a Keys handler installed by `with` around a policy call chooses what the via releases: here one bit of the secret, `t == "1234"`, not a keyed hash
+module main
+
+import release (pseudonym)
+
+-- The handler answers one of two host hashes, chosen by the data: the bit it
+-- encodes is the release.
+handler chooser() for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    const yes = @keys.hmac(key_name: "pepper", data: "yes")
+      if error pass
+    const no = @keys.hmac(key_name: "pepper", data: "no")
+      if error pass
+    if data == "1234" then yes else no
+
+released(t: secret Text) -> Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  pseudonym(t)
+    if error pass
+
+reference() -> Hashed
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  pseudonym("1234")
+    if error pass
+
+pub main(t: secret Text) -> Unit
+  uses @console: Console[print]
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  const r = released(t) with @keys = chooser()
+    if error pass
+  const y = reference() with @keys = chooser()
+    if error pass
+  if r == y
+    @console.print("the secret is 1234")
+  else
+    @console.print("the secret is not 1234")
