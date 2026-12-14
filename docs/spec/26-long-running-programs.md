@@ -1,6 +1,6 @@
 # 26. Long-running programs
 
-Status: Normative, edition 0.4 preview (ADR 0116).
+Status: Normative. Introduced in edition 0.4 preview (ADR 0116).
 
 (v0.5, ADR 0137.) **Binding words.** In edition `0.5`, a binding of the surface language that this chapter writes `let` is written `const`, and one it writes `let edit` is written `var` (`spec/02 §6`, `spec/17 §2`); the rules are unchanged. A Core `let` (`spec/09`) stays. Its Una blocks of edition `0.5` start with the line `-- edition 0.5` and use these words; its other blocks keep the words of their editions.
 

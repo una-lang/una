@@ -12,7 +12,7 @@
 
 | Folder | Status |
 | --- | --- |
-| `spec/` | Normative. Uses RFC 2119 keywords. |
+| `spec/` | Normative. Uses RFC 2119 keywords. `spec/README.md` says what a chapter's `Status:` line means, where each chapter was introduced and the editions it governs. |
 | `compiler/` | Normative for the reference implementation, not for the language. |
 | `guide/` | Informative. |
 

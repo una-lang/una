@@ -1,6 +1,6 @@
 # 09. Core IR
 
-Status: Normative, v0.1.
+Status: Normative. Introduced in v0.1; current for the release that serves it; later additions are marked inline by version or edition.
 
 Core IR is the only language the checker's formal rules (`spec/10`), the verifier (`spec/12`) and the interpreter (`spec/11`) are defined over. Every surface construct desugars into it. A surface feature that cannot be desugared into Core IR does not exist.
 

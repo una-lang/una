@@ -1,6 +1,6 @@
 # 19. Structured concurrency
 
-Status: Normative, v0.2 (ADR 0065).
+Status: Normative. Introduced in v0.2 (ADR 0065); current for the release that serves it; later additions are marked inline by version or edition.
 
 A `together` block runs its branches as concurrent **tasks**, and `together for` runs one task per element of a list. Every task ends before its block does, so no task, capability or value outlives the scope that started it. A program's result, and the trace it reports, are those of a sequential run in branch order, so concurrency changes when effects happen but not what a program computes.
 

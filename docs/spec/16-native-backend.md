@@ -1,6 +1,6 @@
 # 16. Native backend
 
-Status: Normative, v0.2 (ADR 0055).
+Status: Normative. Introduced in v0.2 (ADR 0055); current for the release that serves it; later additions are marked inline by version or edition.
 
 ## 1. Scope and refinement
 

@@ -1,6 +1,6 @@
 # 22. Text operations
 
-Status: Normative, v0.2 (ADR 0070).
+Status: Normative. Introduced in v0.2 (ADR 0070); current for the release that serves it; later additions are marked inline by version or edition.
 
 These prelude functions take a text apart, search it, change it and parse it. Text stays a value of Unicode scalar values (`spec/03 §1`), and every function here is pure.
 

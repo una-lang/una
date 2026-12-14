@@ -1,6 +1,6 @@
 # 21. Maps
 
-Status: Normative, v0.2 (ADR 0069).
+Status: Normative. Introduced in v0.2 (ADR 0069); current for the release that serves it; later additions are marked inline by version or edition.
 
 `Map[K, V]` is a built-in keyed collection: a finite set of keys, each mapped to one value, ordered by its keys. Maps are values, as lists are (`spec/17`).
 

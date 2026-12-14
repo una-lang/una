@@ -1,6 +1,6 @@
 # 20. Constraints on generics
 
-Status: Normative, v0.2 (ADR 0066).
+Status: Normative. Introduced in v0.2 (ADR 0066); current for the release that serves it; later additions are marked inline by version or edition.
 
 A type parameter of a function may carry one of three built-in **constraints**: `Eq`, `Ord` or `Integer`. A constraint allows operators on values of the parameter, which keep their built-in meaning, and restricts the types that can instantiate it. There are no user traits and no implementations: a type satisfies a constraint by what it is.
 
