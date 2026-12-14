@@ -981,59 +981,6 @@ fn the_client_and_the_server_frame_alike_where_both_accept() {
 }
 
 #[test]
-fn reading_is_linear() {
-    // Headers from 1 to 1000 lines, and bodies of one-byte chunks: the time per byte does not
-    // grow with the size. A quadratic step multiplies the time by 16 more than the bytes do.
-    let limits = RequestLimits {
-        line: 1 << 20,
-        headers: 1 << 20,
-        header: 1 << 26,
-        body: 1 << 26,
-    };
-    let best = |bytes: &[u8]| {
-        let mut best = std::time::Duration::MAX;
-        for _ in 0..3 {
-            let start = std::time::Instant::now();
-            assert!(read_split(bytes, &[], limits, Scheme::Http).is_ok());
-            best = best.min(start.elapsed());
-        }
-        best
-    };
-    let headers = |n: usize| {
-        let mut bytes = b"GET / HTTP/1.1\r\nHost: h\r\n".to_vec();
-        for i in 0..n {
-            bytes.extend_from_slice(format!("X-{i}: value {i}\r\n").as_bytes());
-        }
-        bytes.extend_from_slice(b"\r\n");
-        bytes
-    };
-    let chunks = |n: usize| {
-        let mut bytes =
-            b"POST / HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
-        bytes.extend_from_slice(&b"1\r\nx\r\n".repeat(n));
-        bytes.extend_from_slice(b"0\r\n\r\n");
-        bytes
-    };
-    for make in [&headers as &dyn Fn(usize) -> Vec<u8>, &chunks] {
-        let small = best(&make(1 << 12));
-        let large = best(&make(1 << 16));
-        assert!(
-            large < small * 16 * 8,
-            "16x the bytes took {large:?} against {small:?}"
-        );
-    }
-    // One request split at every byte boundary: each split costs the same.
-    let bytes = headers(1000);
-    let start = std::time::Instant::now();
-    let mut reader = RequestReader::new(limits, Scheme::Http);
-    for byte in bytes.chunks(1) {
-        reader.feed(byte).unwrap();
-    }
-    assert!(reader.finish().is_ok());
-    assert!(start.elapsed() < best(&bytes) * 64 + std::time::Duration::from_millis(50));
-}
-
-#[test]
 fn a_test_request_is_read_as_a_peer_s_would_be() {
     let read = test_request(Method::Post, "/orders/a%20b?x=1&y=%C3%A9&z", "{\"n\": 7}").unwrap();
     assert_eq!(read.method, Method::Post);
@@ -1088,23 +1035,4 @@ fn a_test_request_is_refused_where_the_host_answers_400() {
             "{target:?}"
         );
     }
-}
-
-#[test]
-fn a_test_request_is_linear_in_its_target_and_body() {
-    let time = |n: usize| {
-        let target = format!("/{}", "a/".repeat(n));
-        let body = "b".repeat(n * 8);
-        let start = std::time::Instant::now();
-        for _ in 0..4 {
-            std::hint::black_box(test_request(Method::Post, &target, &body).unwrap());
-        }
-        start.elapsed()
-    };
-    let small = time(2_000);
-    let large = time(20_000);
-    assert!(
-        large < small * 40 + std::time::Duration::from_millis(50),
-        "{small:?} {large:?}"
-    );
 }

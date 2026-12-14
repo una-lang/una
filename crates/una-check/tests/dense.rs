@@ -6,6 +6,9 @@
 
 use std::time::Instant;
 
+#[path = "../../una-cli/tests/common/timing.rs"]
+mod timing;
+
 use una_check::{ModuleInput, PackageInput, TypeCheck, check_names, check_types, standard_source};
 use una_diag::Diagnostic;
 use una_project::{Edition, parse_manifest};
@@ -245,11 +248,12 @@ fn checking_dense_operators_is_linear_in_the_program() {
     let _ = time(20);
     let small = time(40).max(1e-4);
     let large = time(400);
-    assert!(
-        large / small < 40.0,
-        "tenfold the operators took {:.1} times as long",
-        large / small
-    );
+    // A growth check (Owner decisions 61 and 67, #2993): over 40 it warns before 1.0.0, and
+    // from the midpoint to the next class at ten times the size (70) it fails.
+    let growth = large / small;
+    timing::performance_growth("dense operators", growth, 10.0, 40.0, || {
+        format!("tenfold the operators took {growth:.1} times as long ({small}s, then {large}s)")
+    });
 }
 
 #[test]

@@ -1109,7 +1109,10 @@ mod tests {
         // accesses of its `arm` and `cancel` to its slab and free list are counted in its own
         // crate's unit tests (`una_http::wheel`, `arming_and_cancelling_take_constant_steps`),
         // which the ordinary tests run and the sanitizer runs do not; here a cost of the wheel
-        // is seen by the timing below only.
+        // is seen by the timing of `registering_waking_and_removing_take_linear_time` only.
+        // That timing is a test of its own, which the nightly runs on a quiet machine (ADR 0132
+        // rules 17 and 18, #2993): this one is the deterministic count every pull request's
+        // check runs, and it reads no clock.
         // Under Miri, where each allocation is slow, 10 to 1,000 waits rather than 1,000 to
         // 100,000, which did not end in 50 minutes there (#2007); the full sizes run in the
         // ordinary tests.
@@ -1120,13 +1123,10 @@ mod tests {
         } else {
             &[1_000, 10_000, 100_000]
         };
-        let measure = || -> Vec<([u64; 4], u64, f64)> {
-            counts
-                .iter()
-                .map(|&count| register_wake_remove(count, stop))
-                .collect()
-        };
-        let runs = measure();
+        let runs: Vec<([u64; 4], u64, f64)> = counts
+            .iter()
+            .map(|&count| register_wake_remove(count, stop))
+            .collect();
         let (smallest, steps) = (counts[0] as u64, runs[0].1);
         assert!(steps > 0, "the counter counts nothing");
         for (&count, (most, total, _)) in counts.iter().zip(&runs) {
@@ -1145,23 +1145,40 @@ mod tests {
                 "{count} waits took {total} steps, {smallest} took {steps}"
             );
         }
-        // Timed as well: a hundred times the waits takes about a hundred times the time. One
-        // measurement of each size, taken again up to twice only when the bound is missed
-        // (each size then keeps its shortest time), so that a burst of load on one run does
-        // not fail it. Not under Miri or
-        // AddressSanitizer, whose allocators cost more than linearly on the large sizes
-        // (#2124): the count above runs there.
-        if reduced || cfg!(una_asan) {
+    }
+
+    #[test]
+    #[ignore = "timing: run by the nightly release gates (ADR 0132 rule 18, #2993)"]
+    fn registering_waking_and_removing_take_linear_time() {
+        // The timed half of `registering_waking_and_removing_scale_linearly`, whose count every
+        // pull request's check runs (ADR 0132 rule 17): a hundred times the waits takes about a
+        // hundred times the time, which also sees the wheel, uncounted in this binary. It reads
+        // the wall clock, so it runs only in the nightly's quiet set (rule 18): under load in a
+        // pull request's check it failed where the code was right (#2993: 0.0020, 0.0204 and
+        // 0.9309 s at 1,000, 10,000 and 100,000 waits, beside a second check). One measurement
+        // of each size, taken again up to twice only when the bound is missed (each size then
+        // keeps its shortest time). Miri runs no ignored test, and AddressSanitizer's allocators
+        // cost more than linearly on the large sizes (#2124), so it returns there: the count
+        // runs under both. The bound and the sizes are the ones the test had before it was split.
+        if cfg!(una_asan) {
             return;
         }
-        let mut times: Vec<f64> = runs.iter().map(|run| run.2).collect();
+        let stop = run_stop();
+        let counts = [1_000, 10_000, 100_000];
+        let measure = || -> Vec<f64> {
+            counts
+                .iter()
+                .map(|&count| register_wake_remove(count, stop).2)
+                .collect()
+        };
+        let mut times = measure();
         let within = |times: &[f64]| times[2] < times[0] * 400.0 + 0.1;
         for _ in 1..3 {
             if within(&times) {
                 break;
             }
-            for (time, run) in times.iter_mut().zip(measure()) {
-                *time = time.min(run.2);
+            for (time, again) in times.iter_mut().zip(measure()) {
+                *time = time.min(again);
             }
         }
         assert!(within(&times), "{times:?}");

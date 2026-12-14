@@ -509,33 +509,6 @@ mod tests {
     }
 
     #[test]
-    fn holding_moving_and_releasing_are_constant_time() {
-        // `spec/31 §1` rule 9: O(1) each, amortized. A doubling of the rights held must not
-        // double the time per right more than a constant would.
-        fn work(n: usize) -> std::time::Duration {
-            let rights: Rights<usize> = Rights::new();
-            let start = std::time::Instant::now();
-            let words: Vec<Word> = (0..n).map(|i| rights.deliver(0, i).unwrap()).collect();
-            for &w in &words {
-                assert!(rights.transfer(0, 1, w));
-            }
-            for &w in words.iter().step_by(2) {
-                rights.take(1, w).unwrap();
-                rights.release(1, w);
-            }
-            assert_eq!(rights.end(1).len(), n / 2);
-            start.elapsed()
-        }
-        let small = (0..3).map(|_| work(20_000)).min().unwrap();
-        let large = (0..3).map(|_| work(320_000)).min().unwrap();
-        // 16 times the rights: linear is 16 times the time, quadratic 256 times.
-        assert!(
-            large < small * 64,
-            "{small:?} for 20,000 rights, {large:?} for 320,000"
-        );
-    }
-
-    #[test]
     fn the_end_of_every_task_takes_each_right_once_by_holder_and_order() {
         // A hard stop's end of the run: every right left, by holder, each holder's in the
         // order it received them, and none after.

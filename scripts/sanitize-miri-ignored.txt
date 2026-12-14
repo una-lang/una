@@ -9,8 +9,9 @@
 # give, which Miri reports as resource exhaustion rather than returning null (#1700),
 # a test of the debug credit of the quarantine whose table sizes hold only at its full 65,536
 # slots, while Miri's has 64 (#1506), a timing test ignored in every build and run by hand
-# in a quiet window (#926), or a test that waits for a phase of the real clock within its
-# millisecond that Miri's simulated clock, which moves in steps of 5,000 ns, never reads, a test
+# in a quiet window (#926) or by the nightly's quiet set (#2993), or a test that waits for a
+# phase of the real clock within its millisecond that Miri's simulated clock, which moves in
+# steps of 5,000 ns, never reads, a test
 # that uses the file system, which Miri's isolation refuses, or a timing test that Miri ran for
 # over 18 minutes even at a fiftieth of its size (#2007), or a test of the stack pointer that
 # measures the stack in use, which Miri neither reads (no assembly) nor lays out as a stack (#3222).
@@ -78,6 +79,7 @@ reactor::tests::a_run_s_own_stop_wakes_its_parked_waits_with_the_handlers_instal
 reactor::tests::a_wait_of_a_run_that_stops_is_woken_without_its_descriptor
 reactor::tests::a_wait_without_a_descriptor_ends_when_its_party_wakes_it
 reactor::tests::own_stop_with_the_handlers_installed
+reactor::tests::registering_waking_and_removing_take_linear_time
 runtime::tests::a_cancellation_from_another_thread_scenario
 runtime::tests::a_cancellation_from_another_thread_stops_the_next_check
 runtime::tests::a_program_with_tasks_starts_every_thread_before_main

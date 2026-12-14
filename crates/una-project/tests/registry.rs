@@ -6,6 +6,8 @@
 
 #[path = "support/registry.rs"]
 mod support;
+#[path = "../../una-cli/tests/common/timing.rs"]
+mod timing;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -1719,11 +1721,14 @@ fn bundles_read_in_linear_time() {
         assert_eq!(read.entries.len(), count);
         per_entry.push(elapsed / count as f64);
     }
-    // Time per entry may vary with caches, never by the factor quadratic growth would give.
-    assert!(
-        per_entry[2] < per_entry[0] * 20.0 + 50_000.0,
-        "{per_entry:?}"
-    );
+    // Time per entry may vary with caches, never by the factor quadratic growth would give. A
+    // growth check (Owner decisions 61 and 67, #2993) of the whole time at a hundred times the
+    // entries: the bound `per_entry[2] < per_entry[0] * 20 + 50 µs` on the time per entry is
+    // the ratio of the whole times, past the slack, within 2,000, where quadratic is 10,000.
+    let growth = 100.0 * per_entry[2] / (per_entry[0] + 50_000.0 / 20.0);
+    timing::performance_growth("bundle read", growth, 100.0, 2_000.0, || {
+        format!("nanoseconds per entry at 100, 1,000 and 10,000 entries: {per_entry:?}")
+    });
 }
 
 // --- The owner's key files, the source's URL and git (rules 8, 38 and 43) --------------------

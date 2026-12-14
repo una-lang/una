@@ -1411,15 +1411,18 @@ gate_timing-channels() {
     # scaling tests of crates/una-crypto/tests/perf.rs (ADR 0133 rule 10), which return at once
     # in a debug build. Then the timed scaling tests of the standard library (ADR 0132 rule 18,
     # crates/una-cli/tests/std_<family>_scaling.rs), ignored in the ordinary run; a test ignored
-    # as a finding of rule 15, named finding_..., is skipped until its fix lands. Each of the four
-    # runs whatever the others did, so the log holds every statistic, and one that fails fails
-    # the gate.
+    # as a finding of rule 15, named finding_..., is skipped until its fix lands. Then the timed
+    # half of the reactor's scaling test (#2993), ignored in the ordinary run, whose count every
+    # pull request's check runs (rules 17 and 18); it runs in the debug build its bound was set
+    # in. Each of the five runs whatever the others did, so the log holds every statistic, and
+    # one that fails fails the gate.
     run timing-channels sh -c '
         status=0
         cargo test --release --locked -p una-cli --test timing_channels -- --ignored --test-threads=1 --nocapture || status=1
         cargo test --release --locked -p una-crypto --test timing -- --ignored --test-threads=1 --nocapture || status=1
         cargo test --release --locked -p una-crypto --test perf -- --test-threads=1 --nocapture || status=1
         cargo test --release --locked -p una-cli --test "std_*_scaling" -- --ignored --skip finding_ --test-threads=1 --nocapture || status=1
+        cargo test --locked -p una-rt --lib -- --ignored --exact reactor::tests::registering_waking_and_removing_take_linear_time --test-threads=1 --nocapture || status=1
         exit "$status"'
 }
 

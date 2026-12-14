@@ -9,6 +9,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+#[path = "../../una-cli/tests/common/timing.rs"]
+mod timing;
+
 use una_core::http::serve::ServeGrant;
 use una_hash::SipKey;
 use una_http::reply::Reply;
@@ -29,13 +32,16 @@ fn best(n: usize, run: &dyn Fn(usize)) -> Duration {
         .unwrap()
 }
 
+/// A growth check (Owner decisions 61 and 67, #2993): sixteen times the work within 96 times the
+/// time, the best of three runs each; over it a warning before 1.0.0, and from the midpoint to
+/// the quadratic 256 (176) a failure.
 fn linear(name: &str, small: usize, run: &dyn Fn(usize)) {
     let a = best(small, run);
     let b = best(small * 16, run);
-    assert!(
-        b < a * 16 * 6,
-        "{name}: 16x the work took {b:?} against {a:?}"
-    );
+    let growth = b.as_secs_f64() / a.as_secs_f64().max(1e-9);
+    timing::performance_growth(name, growth, 16.0, 96.0, || {
+        format!("{name}: 16x the work took {b:?} against {a:?}")
+    });
 }
 
 fn from(n: usize) -> String {

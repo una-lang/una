@@ -12,6 +12,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
+#[path = "../../una-cli/tests/common/timing.rs"]
+mod timing;
+
 use pretty_assertions::assert_eq;
 use una_project::resolve::{
     Bounds, COOLDOWN, Identity, Index, Need, Offline, Policy, Problem, Release, resolve,
@@ -348,15 +351,17 @@ fn resolution_is_linear_in_the_graph() {
         }
         times.push(best);
     }
+    // Each doubling is a growth check (Owner decisions 61 and 67, #2993): the bound
+    // `pair[1] <= 3 * pair[0] + 0.05` is the ratio `pair[1] / (pair[0] + 0.05 / 3)` within 3, at
+    // twice the size, where quadratic is 4.
     for (pair, sizes_pair) in times.windows(2).zip(sizes.windows(2)) {
-        assert!(
-            pair[1] <= 3.0 * pair[0] + 0.05,
-            "{} took {}s, {} took {}s",
-            sizes_pair[1],
-            pair[1],
-            sizes_pair[0],
-            pair[0]
-        );
+        let growth = pair[1] / (pair[0] + 0.05 / 3.0);
+        timing::performance_growth("resolution", growth, 2.0, 3.0, || {
+            format!(
+                "{} took {}s, {} took {}s",
+                sizes_pair[1], pair[1], sizes_pair[0], pair[0]
+            )
+        });
     }
 }
 

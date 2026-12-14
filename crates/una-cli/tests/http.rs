@@ -7,6 +7,8 @@
 
 #[path = "common/pinned_una.rs"]
 mod pinned_una;
+#[path = "common/timing.rs"]
+mod timing;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -1408,6 +1410,26 @@ const RUNS_PER_SIZE: usize = 3;
 /// [`RUNS_PER_SIZE`] times, each under a memory budget that grows linearly with them, 32 MiB
 /// and 64 KiB a task, and returns the time of its fastest run: every run must end well, so a
 /// run whose memory grew faster than its tasks would stop with U6003.
+/// A growth check (Owner decisions 61 and 67, #2993) of the bound `large < small * bound + slack`,
+/// with `large` measured at `scale` times the size of `small`: the same bound as the ratio
+/// `large / (small + slack / bound) < bound`, which [`timing::performance_growth`] judges, so that
+/// a miss warns before 1.0.0 and a jump of complexity class still fails.
+#[track_caller]
+fn growth_within(
+    what: &str,
+    small: Duration,
+    large: Duration,
+    scale: f64,
+    bound: f64,
+    slack: Duration,
+    message: impl FnOnce() -> String,
+) {
+    let growth = large.as_secs_f64() / (small.as_secs_f64() + slack.as_secs_f64() / bound);
+    timing::performance_growth(what, growth, scale, bound, || {
+        format!("{} (growth past the slack {growth:.1}x)", message())
+    });
+}
+
 fn run_started(port: u16, count: usize) -> Duration {
     let name = format!("started{count}");
     let dir = started_requests(&name, port, "/ok", count);
@@ -1454,9 +1476,18 @@ fn a_thousand_and_ten_thousand_started_tasks_parked_on_requests_grow_linearly() 
     let server = Server::start();
     let one = run_started(server.port, 1_000);
     let ten = run_started(server.port, 10_000);
-    assert!(
-        ten < one * 30 + Duration::from_secs(5),
-        "1,000 tasks took {one:?}, and 10,000 took {ten:?} (fastest of {RUNS_PER_SIZE} runs each)"
+    growth_within(
+        "started tasks parked on requests",
+        one,
+        ten,
+        10.0,
+        30.0,
+        Duration::from_secs(5),
+        || {
+            format!(
+                "1,000 tasks took {one:?}, and 10,000 took {ten:?} (fastest of {RUNS_PER_SIZE} runs each)"
+            )
+        },
     );
 }
 
@@ -1466,9 +1497,18 @@ fn fifteen_thousand_started_tasks_parked_on_requests_run_within_a_linear_budget(
     let server = Server::start();
     let one = run_started(server.port, 1_000);
     let fifteen = run_started(server.port, 15_000);
-    assert!(
-        fifteen < one * 45 + Duration::from_secs(10),
-        "1,000 tasks took {one:?}, and 15,000 took {fifteen:?} (fastest of {RUNS_PER_SIZE} runs each)"
+    growth_within(
+        "started tasks parked on requests",
+        one,
+        fifteen,
+        15.0,
+        45.0,
+        Duration::from_secs(10),
+        || {
+            format!(
+                "1,000 tasks took {one:?}, and 15,000 took {fifteen:?} (fastest of {RUNS_PER_SIZE} runs each)"
+            )
+        },
     );
 }
 
@@ -1731,13 +1771,17 @@ fn a_thousand_and_four_thousand_started_tasks_park_on_requests_at_once() {
     let four = run_parked(port, 4_000);
     let _ = server.kill();
     let _ = server.wait();
-    assert!(
-        four < Duration::from_secs(60),
-        "4,000 parked tasks took {four:?}"
-    );
-    assert!(
-        four < one * 12 + Duration::from_secs(5),
-        "1,000 parked tasks took {one:?}, and 4,000 took {four:?}"
+    timing::performance("parked tasks", four.as_secs_f64(), 60.0, || {
+        format!("4,000 parked tasks took {four:?}, against a budget of 60 s")
+    });
+    growth_within(
+        "parked tasks",
+        one,
+        four,
+        4.0,
+        12.0,
+        Duration::from_secs(5),
+        || format!("1,000 parked tasks took {one:?}, and 4,000 took {four:?}"),
     );
 }
 
@@ -1750,9 +1794,26 @@ fn ten_and_fifteen_thousand_started_tasks_park_on_requests_at_once() {
     let fifteen = run_parked(port, 15_000);
     let _ = server.kill();
     let _ = server.wait();
-    assert!(
-        ten < one * 30 + Duration::from_secs(10) && fifteen < one * 45 + Duration::from_secs(10),
-        "1,000 parked tasks took {one:?}, 10,000 took {ten:?} and 15,000 took {fifteen:?}"
+    let message = || {
+        format!("1,000 parked tasks took {one:?}, 10,000 took {ten:?} and 15,000 took {fifteen:?}")
+    };
+    growth_within(
+        "parked tasks",
+        one,
+        ten,
+        10.0,
+        30.0,
+        Duration::from_secs(10),
+        message,
+    );
+    growth_within(
+        "parked tasks",
+        one,
+        fifteen,
+        15.0,
+        45.0,
+        Duration::from_secs(10),
+        message,
     );
 }
 
