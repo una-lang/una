@@ -1473,6 +1473,25 @@ fn the_wait_for_a_quiet_machine_passes_its_self_test() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("release-gates-quiet-test: PASS"));
 }
 
+/// Runs `scripts/sanitize-hosted-test.sh` (#2691): the plan of the Miri shards of the hosted
+/// sanitize workflow, with the tests that run alone in the last shards, and the summary that
+/// adds the shards up and fails on a missing, cancelled or inconsistent shard.
+#[test]
+fn the_hosted_sanitize_shards_pass_their_self_test() {
+    let output = Command::new("bash")
+        .arg(root().join("scripts/sanitize-hosted-test.sh"))
+        .env("TMPDIR", env!("CARGO_TARGET_TMPDIR"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("sanitize-hosted-test: PASS"));
+}
+
 /// The class Q gates (#2780, docs/release-gates.md §2 "The quiet machine"): every gate whose
 /// verdict depends on an unloaded machine waits for a quiet one, and no other. A gate added to
 /// either side changes this list on purpose.

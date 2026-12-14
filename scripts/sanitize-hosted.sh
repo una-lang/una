@@ -15,12 +15,14 @@
 #   (part `fuzz-target`), from the binaries the build job recorded by their SHA-256.
 # - Miri refuses no isolated operation on Linux by ending the run: see `miriflags` below.
 # - Miri runs the unit tests of `una-rt` in shards (part `miri-shard`), each a fixed slice of the
-#   sorted list of the tests Miri compiles; part `miri-summary` adds the shards up and applies
-#   the checks scripts/sanitize.sh applies to its one run.
+#   sorted list of the tests Miri compiles, and the few tests named in `miri_alone` each in a
+#   last shard of its own; part `miri-summary` adds the shards up and applies the checks
+#   scripts/sanitize.sh applies to its one run.
 #
 # Parts (each ends with PASS or FAIL and the step that failed):
 #   miri-list                 the test lists, natively and under Miri, and the count of `miri` mentions
 #   miri-shard K N            Miri on shard K of N of the unit tests of una-rt
+#   miri-plan K N LIST        the tests of shard K of N of the sorted LIST, one per line
 #   miri-summary DIR          the shards' results under DIR (one directory per shard, and `list`)
 #   asan-units                the unit tests of una-rt under AddressSanitizer, at their full sizes
 #   asan-native               the native equivalence test against una-rt built with AddressSanitizer
@@ -31,6 +33,9 @@
 #                             its own and never on a commit's evidence
 #
 # Everything is written under target/sanitize and target/fuzz, as by scripts/sanitize.sh.
+#
+# Parts miri-plan and miri-summary build and run nothing and run on any system, for their tests
+# (scripts/sanitize-hosted-test.sh); every other part runs on Linux only.
 #
 # Usage: scripts/sanitize-hosted.sh PART [ARGS]
 set -u
@@ -52,10 +57,22 @@ step() {
     "$@" || fail "$name"
 }
 
-[ "$(uname -s)" = Linux ] || fail "Linux only: on macOS scripts/sanitize.sh runs the whole gate"
 part=${1:-}
 [ -n "$part" ] || fail "no part named; see the usage at the top of this script"
 shift
+case $part in
+miri-plan | miri-summary) ;;
+*) [ "$(uname -s)" = Linux ] || fail "Linux only: on macOS scripts/sanitize.sh runs the whole gate" ;;
+esac
+
+# The SHA-256 of the file $1, in hex.
+sha256_of() {
+    if command -v sha256sum > /dev/null 2>&1; then
+        sha256sum "$1" | cut -d ' ' -f 1
+    else
+        shasum -a 256 "$1" | cut -d ' ' -f 1
+    fi
+}
 
 out=$root/target/sanitize
 mkdir -p "$out"
@@ -66,6 +83,43 @@ mkdir -p "$out"
 # and under the flag the read fails and the cap is None, as on macOS. The tests that use the
 # file system on purpose are ignored by name (scripts/sanitize-miri-ignored.txt) and never run.
 miriflags="-Zmiri-permissive-provenance -Zmiri-isolation-error=warn"
+
+# The tests that Miri runs each in a shard of its own, the last shards, in this order: each costs
+# more under Miri than all the others of a shard together, so in a shared shard it would hold
+# that shard past its time box. The workflow gives the last shards, as many as the tests named
+# here (MIRI_ALONE_SHARDS there), a time box of their own; nothing here is skipped or reduced.
+# - host::tests::the_measure_of_untraced_operations_finds_a_cost_in_the_size (#2382): renders an
+#   `Int` of 19,085 digits into the trace a hundred times, which Miri interprets digit by digit;
+#   in a shard of 18 tests it alone ran past that shard's 150 minutes (hosted run 49199199508).
+miri_alone="host::tests::the_measure_of_untraced_operations_finds_a_cost_in_the_size"
+
+# The tests of shard $1 of $2 of the sorted list $3, onto standard output. The tests of
+# `miri_alone` take the last shards, one each; the others, shard K of the first L the tests at
+# positions K, K+L, K+2L, ... of the list without them, so tests of one module, which tend to
+# cost alike, spread over the shards. Every test of the list is in exactly one shard.
+miri_plan() {
+    plan_k=$1
+    plan_n=$2
+    plan_list=$3
+    case "$plan_k:$plan_n" in
+    *[!0-9:]* | :* | *:) fail "a shard is K of N, 1 <= K <= N" ;;
+    esac
+    [ "$plan_k" -ge 1 ] && [ "$plan_k" -le "$plan_n" ] || fail "a shard is K of N, 1 <= K <= N"
+    [ -s "$plan_list" ] || fail "no list of tests at $plan_list"
+    plan_alone=0
+    for t in $miri_alone; do
+        grep -qxF -- "$t" "$plan_list" || fail "$t, which Miri runs alone, is not a test of the list"
+        plan_alone=$((plan_alone + 1))
+    done
+    plan_shared=$((plan_n - plan_alone))
+    [ "$plan_shared" -ge 1 ] || fail "$plan_n shards leave none for the tests that do not run alone"
+    if [ "$plan_k" -le "$plan_shared" ]; then
+        printf '%s\n' $miri_alone | grep -vxF -f - "$plan_list" \
+            | awk -v k="$plan_k" -v n="$plan_shared" '(NR - k) % n == 0'
+    else
+        printf '%s\n' $miri_alone | sed -n "$((plan_k - plan_shared))p"
+    fi
+}
 
 # The checking toolchain, as scripts/sanitize.sh checks it: a missing or different one fails.
 toolchain() {
@@ -185,12 +239,15 @@ miri-shard)
     *[!0-9:]* | :* | *:) fail "miri-shard takes K and N, 1 <= K <= N" ;;
     esac
     [ "$k" -ge 1 ] && [ "$k" -le "$n" ] || fail "miri-shard takes K and N, 1 <= K <= N"
+    # The workflow's count of the shards with the long time box, when it gives one, is the
+    # count of the tests that run alone.
+    alone=$(printf '%s\n' $miri_alone | grep -c .)
+    [ -z "${MIRI_ALONE_SHARDS:-}" ] || [ "$MIRI_ALONE_SHARDS" = "$alone" ] \
+        || fail "the workflow gives $MIRI_ALONE_SHARDS shards the long time box, and $alone tests run alone"
     toolchain
     step "The Miri sysroot" cargo +"$channel" miri setup
     miri_list "$out/miri-all.txt"
-    # Shard K takes the tests at positions K, K+N, K+2N, ... of the sorted list, so tests of
-    # one module, which tend to cost alike, spread over the shards.
-    awk -v k="$k" -v n="$n" '(NR - k) % n == 0' "$out/miri-all.txt" > "$out/shard.txt"
+    miri_plan "$k" "$n" "$out/miri-all.txt" > "$out/shard.txt" || exit 1
     [ -s "$out/shard.txt" ] || fail "shard $k of $n holds no test"
     size=$(wc -l < "$out/shard.txt" | tr -d ' ')
     echo "== Miri on shard $k of $n of the unit tests of una-rt ($size tests)"
@@ -215,9 +272,12 @@ miri-shard)
     isolation=$(grep -c 'due to isolation' "$out/miri.log")
     printf 'shard=%s\nshards=%s\nsize=%s\npassed=%s\nignored=%s\nseconds=%s\nisolation_warnings=%s\nlist_sha256=%s\n' \
         "$k" "$n" "$size" "$passed" "$ignored_count" "$seconds" "$isolation" \
-        "$(sha256sum "$out/miri-all.txt" | cut -d ' ' -f 1)" > "$out/shard.result"
+        "$(sha256_of "$out/miri-all.txt")" > "$out/shard.result"
     cat "$out/shard.result"
     echo "sanitize-hosted: PASS (miri-shard $k of $n, $channel, $host)"
+    ;;
+miri-plan)
+    miri_plan "${1:-}" "${2:-}" "${3:-}"
     ;;
 miri-summary)
     dir=${1:-}
@@ -225,12 +285,21 @@ miri-summary)
     list=$dir/list/miri-all.txt
     [ -s "$list" ] || fail "no list of the tests under $dir/list"
     [ -s "$dir/list/expected.txt" ] || fail "no list of the tests to ignore under $dir/list"
-    list_sha=$(sha256sum "$list" | cut -d ' ' -f 1)
+    list_sha=$(sha256_of "$list")
     total=$(wc -l < "$list" | tr -d ' ')
     results=$(find "$dir" -name shard.result -type f | sort)
     [ -n "$results" ] || fail "no shard results under $dir"
     n=$(sed -n 's/^shards=//p' $results | sort -u)
     [ "$(printf '%s\n' "$n" | grep -c .)" = 1 ] || fail "the shards disagree on their number: $n"
+    case $n in '' | *[!0-9]*) fail "the shards' number is not a number: $n" ;; esac
+    # The shards with no result (one cancelled or timed out uploads no shard.result) by number.
+    missing=""
+    i=1
+    while [ "$i" -le "$n" ]; do
+        grep -qx "shard=$i" $results || missing="$missing $i"
+        i=$((i + 1))
+    done
+    [ -z "$missing" ] || fail "no result from shard$missing of $n"
     [ "$(printf '%s\n' "$results" | grep -c .)" = "$n" ] \
         || fail "$(printf '%s\n' "$results" | grep -c .) shard results, not $n"
     passed=0
@@ -308,7 +377,9 @@ EOF
         # error output, where an AddressSanitizer report or a runtime diagnostic is. Each failed
         # program (up to five) is built and run again here, the same way, for that output only:
         # this changes no verdict, the step has failed.
-        sed -n 's/^test interpreter::\([A-Za-z0-9_]*\) \.\.\. FAILED$/\1/p' "$out/native.log" | head -5 \
+        # The names come from libtest's closing list of failures (`    interpreter::<name>`):
+        # with --nocapture a test's own output can split its `... FAILED` line.
+        sed -n 's/^    interpreter::\([A-Za-z0-9_]*\)$/\1/p' "$out/native.log" | sort -u | head -5 \
             | while read -r test; do
                 program=$(echo "$test" | sed 's/__/\//g')
                 replay=$out/replay/$test

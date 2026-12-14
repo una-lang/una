@@ -152,7 +152,11 @@ jobs:
     name: Miri ${{ matrix.shard }}/16
     needs: target
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    # The last shard runs alone the one test that costs more under Miri than any shard of the
+    # others (`miri_alone` in scripts/sanitize-hosted.sh, which checks MIRI_ALONE_SHARDS below
+    # against its list), with the longest time box a hosted job has short of the platform's
+    # six hours; the other shards end within twenty minutes (hosted run 49199199508).
+    timeout-minutes: ${{ matrix.shard == 16 && 350 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -162,6 +166,8 @@ jobs:
       SHARD: ${{ matrix.shard }}
       # Kept equal to the length of the matrix above.
       MIRI_SHARDS: 16
+      # The last shards with the long time box above, one per test that runs alone.
+      MIRI_ALONE_SHARDS: 1
     steps:
       - name: Check out the commit under test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
