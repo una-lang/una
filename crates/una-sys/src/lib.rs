@@ -21,6 +21,7 @@ pub mod attention;
 pub mod coroutine;
 pub mod io;
 pub mod poll;
+pub mod probe;
 pub mod server;
 pub mod signals;
 #[cfg(feature = "solver")]

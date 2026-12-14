@@ -241,8 +241,69 @@ rerun_alone() {
 # (2026-12-12) a verdict of an oracle of scripts/time-channel-record.tsv that fails without 2 of 3
 # is recorded, not failed (`time-policy: RECORD`, timing_channel_record): the quiet Mac's
 # `timing-channels` gate decides it. A functional failure, a crash or a build error still fails.
+# A measurement build only, never merged: one oracle, run as is and with UNA_P_OUT set.
+mode=a
 linux() {
-    UNA_TIME_CHANNEL_NOISY=1 scripts/local-ci.sh --linux || { rerun_alone; return 1; }
+    image="una-local-ci:$toolchain"
+    docker build --platform linux/amd64 --build-arg "TOOLCHAIN=$toolchain" \
+        --file scripts/local-ci/Dockerfile --tag "$image" scripts/local-ci || return 1
+    scripts/container-volumes.sh linux/amd64 "$image" "$(target_volume):/work/target" \
+        una-local-ci-registry:/opt/cargo/registry una-local-ci-z3:/opt/z3 \
+        una-local-ci-z3-cache:/opt/z3-cache || return 1
+    echo "r: cpu ${cpu:-unknown}; commit $commit; mode $mode"
+    echo "r: h0 $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null); h1 $(cat /sys/kernel/mm/transparent_hugepage/defrag 2>/dev/null); k0 $(cat /proc/sys/kernel/randomize_va_space); k1 $(cat /proc/sys/kernel/perf_event_paranoid); f $(grep -o -m1 -w -e arch_perfmon -e perfctr_core /proc/cpuinfo | tr '\n' ' ')"
+    sudo sysctl -w kernel.perf_event_paranoid=-1 || true
+    printf 'FROM %s\nUSER 0\nRUN apt-get update && apt-get install --yes --no-install-recommends linux-tools-generic && rm -rf /var/lib/apt/lists/*\nUSER 1000:1000\n' "$image" \
+        | docker build --platform linux/amd64 --tag "$image-m" - && image="$image-m"
+    bad=0
+    for phase in 1 2; do
+        if [ "$phase" = 2 ]; then
+            [ "$mode" = a ] || break
+            sudo sh -c 'echo never > /sys/kernel/mm/transparent_hugepage/enabled' || true
+            echo "r: h0 $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null)"
+        fi
+        docker run --rm --platform linux/amd64 --user 1000:1000 \
+            --volume "$root:/work" --volume "$(target_volume):/work/target" \
+            --volume una-local-ci-registry:/opt/cargo/registry \
+            --volume una-local-ci-z3:/opt/z3 --env UNA_LOCAL_CI_Z3=/opt/z3 \
+            --volume una-local-ci-z3-cache:/opt/z3-cache --env UNA_Z3_CACHE=/opt/z3-cache \
+            --security-opt seccomp=unconfined --env "M=$mode" --env "P=$phase" \
+            "$image" sh -c '
+                UNA_Z3_LIB=$(scripts/z3-library.sh) || exit 1
+                export UNA_Z3_LIB
+                cargo test --release --locked -p una-cli --test timing_channels --no-run || exit 1
+                echo "r: k2 $(cat /proc/sys/kernel/randomize_va_space)"
+                perf=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -n 1)
+                raw=""
+                for e in ld_blocks_partial.address_alias ld_blocks.address_alias; do
+                    [ -n "$perf" ] || break
+                    raw=$("$perf" stat -vv -e "$e:u" true 2>&1 | sed -n "s/^ *config  *\(0x[0-9a-f]*\)$/\1/p" | head -n 1)
+                    [ -n "$raw" ] && break
+                done
+                echo "r: e ${raw:-none}"
+                mkdir -p /tmp/p
+                i=serve_prefix_secret_interpreter n=serve_prefix_secret_native
+                if [ "$P" = 2 ]; then
+                    list="$i:n1 $i:n2"
+                elif [ "$M" = a ]; then
+                    list="$i:1 $i:2 $i:3 $i:p1 $n:p1 $i:p2 $i:p3 $n:p2 $i:p4"
+                else
+                    list="$n:1 $n:2 $n:3 $n:p1 $n:p2 $n:p3 $n:p4 $n:p5 $n:p6"
+                fi
+                bad=0
+                for item in $list; do
+                    t=${item%%:*} run=${item#*:} out=""
+                    case $run in [pn]*) out=/tmp/p ;; esac
+                    echo "r: run $run $t"
+                    if UNA_P_OUT=$out UNA_P_R=$raw timeout 900 cargo test --release --locked -p una-cli --test timing_channels -- --ignored --exact "$t" --nocapture; then
+                        echo "r: RESULT $t $run passed"
+                    else
+                        echo "r: RESULT $t $run failed"; bad=1
+                    fi
+                done
+                exit $bad' || bad=1
+    done
+    return $bad
 }
 
 # The release archive of this commit, as scripts/local-release.sh builds it on the gate machine

@@ -606,6 +606,15 @@ fn started(
             None
         }
     };
+    if una_sys::probe::on() {
+        let base = 0usize;
+        una_sys::probe::begin(&[
+            closure.map_or(0, |c| c as usize),
+            std::ptr::addr_of!(base) as usize,
+            std::ptr::from_ref(template) as usize,
+            with_state(|state| std::ptr::from_mut(state) as usize).unwrap_or(0),
+        ]);
+    }
     // How the task ended, for the auto-answers of the reply rights it still holds: stopped, or
     // not (ADR 0123 rule 4.5).
     let mut stopped_task = closure.is_none();

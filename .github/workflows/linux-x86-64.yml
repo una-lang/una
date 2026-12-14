@@ -58,7 +58,7 @@ concurrency:
   # cancel each other (#2332). A dispatched run is never cancelled (#2685): a second dispatch of
   # one commit waits for the first. The pushes to main share one group, so a newer push cancels
   # the dispatch job of an older one that has not ended; the dispatched runs are not in it.
-  group: linux-x86-64-${{ github.event_name }}-${{ github.event_name == 'push' && github.ref || github.event.pull_request.head.sha || github.sha }}
+  group: linux-x86-64-${{ github.run_id }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.ref || github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
@@ -95,13 +95,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - leg: z3-library
-            copy: one
-          - leg: z3-library
-            copy: two
           - leg: linux
-          - leg: limits-linux
-          - leg: archive
     steps:
       - name: Check out the exact commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

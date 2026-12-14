@@ -3278,6 +3278,20 @@ impl<'p, 'w> Machine<'p, 'w> {
             run.guarded(|| {
                 let base = 0usize;
                 child.stack_base = stack_position(&base);
+                if una_sys::probe::on() {
+                    una_sys::probe::begin(&[
+                        std::ptr::addr_of!(child) as usize,
+                        child.stack_base,
+                        child.frames.as_ptr() as usize,
+                        child.callers.as_ptr() as usize,
+                        child.raised_frames.as_ptr() as usize,
+                        child.events.as_ptr() as usize,
+                        std::ptr::from_ref(child.index) as usize,
+                        Rc::as_ptr(&child.run) as usize,
+                        child.task.as_ptr() as usize,
+                        child.scopes.as_ptr() as usize,
+                    ]);
+                }
                 let result = body(&mut child);
                 child.started_end(result);
             });

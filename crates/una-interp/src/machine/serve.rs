@@ -575,6 +575,7 @@ impl<'p> Machine<'p, '_> {
     /// reply is handed over, or discarded when another transition ended the exchange first,
     /// and the right is released.
     fn server_reply(&mut self, args: &[Value<'p>]) -> Flow<'p> {
+        una_sys::probe::end();
         let run = Rc::clone(&self.run);
         let Some(serving) = run.serve.as_ref() else {
             return Err(fault("`HttpServer.reply` in a run that serves nothing"));
@@ -587,7 +588,9 @@ impl<'p> Machine<'p, '_> {
         let reply = reply_of(args.get(1));
         let task = self.holder();
         let mut exchange = serving.rights.take(task, right).map_err(|_| not_held())?;
-        match exchange.reply(&reply) {
+        let sent = exchange.reply(&reply);
+        una_sys::probe::flush();
+        match sent {
             Err(_) => {
                 serving.rights.restore(task, right, exchange);
                 Err(bad_reply())

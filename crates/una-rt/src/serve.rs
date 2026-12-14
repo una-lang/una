@@ -801,6 +801,7 @@ fn reply_of(word: i64) -> una_http::reply::Reply {
 /// otherwise the reply is handed over, or discarded when another transition ended the exchange
 /// first, and the right is released.
 pub fn reply(site: i64, to: i64, reply: i64) -> i64 {
+    una_sys::probe::end();
     let Some(serving) = serving() else {
         return no_engine(site, "reply");
     };
@@ -814,7 +815,9 @@ pub fn reply(site: i64, to: i64, reply: i64) -> i64 {
     let Ok(mut exchange) = serving.rights.take(task, right) else {
         return crate::host::failed(NOT_HELD);
     };
-    match exchange.reply(&reply) {
+    let sent = exchange.reply(&reply);
+    una_sys::probe::flush();
+    match sent {
         Err(_) => {
             serving.rights.restore(task, right, exchange);
             crate::host::failed(BAD_REPLY)

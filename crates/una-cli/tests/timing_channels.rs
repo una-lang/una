@@ -1382,6 +1382,19 @@ fn serve_prefix_run(
     assert!(status.success());
     let ended = child.wait_with_output().unwrap();
     assert_eq!(ended.status.code(), Some(0), "{name}: {ended:?}");
+    // A measurement build only, never merged: the lines the run wrote under `UNA_P_OUT`.
+    if let Some(out) = std::env::var_os("UNA_P_OUT").filter(|out| !out.is_empty()) {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&out)
+            .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+            .unwrap_or_default();
+        files.sort();
+        for path in files {
+            for line in std::fs::read_to_string(&path).unwrap_or_default().lines() {
+                eprintln!("q {name} {ready:.2} {took:.2} {line}");
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+    }
     (ready, took, body)
 }
 
