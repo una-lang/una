@@ -1323,7 +1323,13 @@ fn the_policy_example_of_the_information_flow_spec_checks_in_the_events_package(
         std::fs::read_to_string(repository().join("docs/spec/07-information-flow.md")).unwrap();
     let block = blocks(&spec)
         .into_iter()
-        .find(|b| b.lang == "una" && b.body.starts_with("trusted module events.keys"))
+        .find(|b| {
+            b.lang == "una"
+                && b.body
+                    .lines()
+                    .find(|l| !l.starts_with("-- edition"))
+                    .is_some_and(|l| l.starts_with("trusted module events.keys"))
+        })
         .expect("spec/07 has the events.keys policy example");
     let dir = scratch(block.line).join("events");
     copy_dir(&repository().join("examples/events"), &dir);
