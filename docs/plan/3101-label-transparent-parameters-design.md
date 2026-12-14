@@ -44,9 +44,12 @@ A rise is harmful only when some label computed from the variable before the ris
    Refinements (ADR 0103, review 1, L3): `labeled` keeps the refinements of a refined element type, and `ShowLabeled` with `Written` writes a refined position by its name (`refined_display`). So a fold over `List[Pos]` gets `acc: List[Pos]`, which keeps `Pos`'s obligations. The repair is advice in words instead in these cases:
    - the type holds a label that no annotation can write (`label(T*)`, `?v`, a variable);
    - a refinement has no written name;
+   - a position has more than one refinement, such as an alias and a range: a name writes only the last one, so an edit would drop the others (review 2);
+   - an alias is declared in another module: the name is written without a module, so the edit would not resolve (U1001) (review 2);
+   - an alias takes type arguments, as `NonEmpty[Int]`: the name leaves them out;
    - a function type carries refinements, which `ShowLabeled` does not print (`writable_refinements`).
 
-   An edit that drops a refinement is never offered.
+   An edit that drops a refinement, or names one that does not resolve, is never offered.
 
 ## 3. Why this is sound
 

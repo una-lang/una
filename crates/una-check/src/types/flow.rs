@@ -9,7 +9,7 @@ use super::Report;
 use super::authority::Pass;
 use super::check::Checker;
 use super::label::{Accepts, Label};
-use super::ty::{Flagged, FnUse, KindLabels, ShowLabeled, Ty};
+use super::ty::{Flagged, FnUse, KindLabels, Refinement, ShowLabeled, Ty};
 use super::unify::ReadMode;
 
 /// `from ⊑ to`, where a symbolic label is below `to` only if `to` contains it or is `⊤`
@@ -761,11 +761,33 @@ impl Checker<'_, '_, '_> {
     }
 
     /// Whether every refinement in `ty` is written by [`ShowLabeled`] as source: each refined
-    /// position has a written name, and no function type carries refinements. O(S).
+    /// position has exactly one refinement, since a name writes only the last one and an
+    /// edit would drop the others (#3101, review 2); an alias it names is declared in the
+    /// module being checked, since the name is written without a module and another
+    /// module's alias would not resolve (U1001), and it takes no arguments, which the name
+    /// leaves out; and no function type carries refinements. Otherwise the repair is advice
+    /// in words. O(S).
     fn writable_refinements(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Refined(refinements, inner) => {
-                self.env.refined_display(refinements, "_").is_some()
+                let [refinement] = &**refinements else {
+                    return false;
+                };
+                let local = match refinement {
+                    Refinement::Range(..) => true,
+                    // The name is written without the alias's arguments, as `NonEmpty` of
+                    // `NonEmpty[Int]`: only an alias without arguments is written whole.
+                    Refinement::Alias(id, args) => {
+                        args.is_empty()
+                            && self
+                                .env
+                                .aliases
+                                .get(*id)
+                                .is_some_and(|alias| alias.module == self.module)
+                    }
+                };
+                local
+                    && self.env.refined_display(refinements, "_").is_some()
                     && self.writable_refinements(inner)
             }
             Ty::Labeled(_, inner) | Ty::Measured(_, inner) => self.writable_refinements(inner),
@@ -784,6 +806,27 @@ impl Checker<'_, '_, '_> {
             }
             _ => true,
         }
+    }
+
+    /// Records that code may read the labels of a value of type `ty` at `span`, described by
+    /// `what`, from now on, while a variable in `ty` may still rise: once the declaration ends,
+    /// every label `ty` then has MUST be below the label it has now, at every position the
+    /// code could observe, function results included, a variable unsolved now counted as
+    /// `public`, or the code computed with labels that were too low (U4001 at `span`, #2793).
+    /// A lambda records each parameter when it binds it, before its body is checked.
+    pub(crate) fn read_labels(&mut self, span: Span, ty: &Ty, what: &str) {
+        if !self.labels() || !ty.flags().var {
+            return;
+        }
+        let label = self.deep(ty);
+        let assumed = self.labeled(ty);
+        self.unsettled_reads.push(UnsettledRead {
+            span,
+            ty: ty.clone(),
+            label,
+            assumed,
+            what: what.to_owned(),
+        });
     }
 
     /// [`Checker::flow`] into `expected`; the message shows `shown` instead when given, and
