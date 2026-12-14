@@ -273,12 +273,12 @@ linux() {
             echo "bisect3089: perf ${perf:-none}"
             [ -n "$perf" ] && "$perf" stat -x , -e instructions:u,cycles:u,branch-misses:u true 2>&1 | sed "s/^/bisect3089: perf check: /"
             bad=0
-            for n in 1 2 3 4 5 p1 p2 f1 f2; do
-                for t in serve_prefix_secret_interpreter serve_prefix_secret_native; do
-                    probe="" counting=""
-                    case $n in p*) probe=1 ;; f*) counting=$perf ;; esac
-                    echo "bisect3089: run $n $t"
-                    if UNA_3089_PROC=$probe UNA_3089_PERF=$counting timeout 900 cargo test --release --locked -p una-cli --test timing_channels -- --ignored --exact "$t" --nocapture; then
+            for n in 1 2 3 t1 t2 t3 u1 u2 u3 f1; do
+                for t in serve_prefix_secret_interpreter; do
+                    probe="" counting="" tunables=""
+                    case $n in t*) tunables=glibc.malloc.tcache_count=0 ;; u*) tunables=glibc.malloc.top_pad=69632 ;; f*) counting=$perf ;; esac
+                    echo "bisect3089: run $n $t tunables ${tunables:-none}"
+                    if GLIBC_TUNABLES=$tunables UNA_3089_PROC=$probe UNA_3089_PERF=$counting timeout 900 cargo test --release --locked -p una-cli --test timing_channels -- --ignored --exact "$t" --nocapture; then
                         echo "bisect3089: RESULT $t $n passed"
                     else
                         echo "bisect3089: RESULT $t $n failed"; bad=1
