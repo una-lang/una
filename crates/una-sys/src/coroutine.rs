@@ -435,7 +435,8 @@ pub fn inside() -> bool {
 /// The measure of the stack in use, not the address of a local: AddressSanitizer's detection
 /// of stack use after return moves a local whose address is taken to a fake frame of its
 /// own, never this register (#3222). O(1); reads one register, no memory. Miri runs no
-/// assembly: under it, the address of a local of the caller's frame, which Miri never moves.
+/// assembly: under it, the address of a local of this function's own frame, so that the code
+/// runs; Miri lays out no stack, so this measures nothing there (its test is ignored).
 #[inline(always)]
 pub fn stack_pointer() -> usize {
     let sp: usize;
