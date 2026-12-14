@@ -29,7 +29,7 @@ for pair in "$@"; do
 done
 shift "$count"
 # shellcheck disable=SC2086 # the mount points are absolute paths without spaces
-docker run --rm --platform "$platform" --network none --user 0:0 "$@" \
+docker run --rm --pull=never --platform "$platform" --network none --user 0:0 "$@" \
     --entrypoint /bin/sh "$image" -c '
         set -eu
         for dir; do

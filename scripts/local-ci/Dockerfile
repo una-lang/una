@@ -2,17 +2,40 @@
 # scripts/hunt-linux.sh: the image of CI's ubuntu-24.04 runner (glibc 2.39, which the pinned Lean
 # toolchain, glibc 2.29 or later, and the Z3 project's Linux executable, 2.38, need), for
 # linux/amd64 or linux/arm64, with the Rust toolchain that rust-toolchain.toml pins. Every
-# download is pinned by digest, but for the apt packages (below). It is not the image of the
+# download is pinned by digest, and the apt packages by a dated snapshot (below). It is not the image of the
 # release (#2105): the Z3 library built into the shipped `una`, `una` and the Linux archive are
 # built in scripts/local-ci/Dockerfile.release (AlmaLinux 8, glibc 2.28), where the limits leg
 # also runs; the tests here link a Z3 library built with this image's toolchain from the same
 # pinned source and recipe, whose digest the lock does not record.
 # The multi-platform index of ubuntu:24.04: its linux/amd64 image is the one pinned before #241,
 # sha256:f610ab94648195aa356059f5b41d6085c9d4d903c072430cdd1af7bdb646106b, and it has the linux/arm64 one.
-FROM ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
-
+FROM ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55 AS snapshot-ca
+# The apt packages are pinned by a dated snapshot of the Ubuntu archive (#2707): every package
+# comes from snapshot.ubuntu.com at UBUNTU_SNAPSHOT, so the image built twice has the same
+# package versions until the snapshot moves. It moves forward weekly, for security fixes, in a
+# reviewed change of this line. apt checks each package against the archive's signed index (the
+# ubuntu-archive-keyring of the pinned base image), whatever the transport. The snapshot service
+# answers over HTTPS only, and the base image has no certificate authorities: this stage installs
+# ca-certificates from the base image's own archive, unpinned, only to reach the snapshot over
+# TLS; its bundle is mounted into the step below and kept in no layer of the image, which
+# installs ca-certificates again, from the snapshot. The snapshot of the `ubuntu` archive holds
+# the arm64 packages too (ports.ubuntu.com has no snapshot path of its own), so both
+# architectures read the same URL.
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates cmake curl g++ gcc git libc6-dev make python3 time unzip \
+    && apt-get install --yes --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55 AS packages
+ARG UBUNTU_SNAPSHOT=20261214T000000Z
+RUN --mount=type=bind,from=snapshot-ca,source=/etc/ssl/certs/ca-certificates.crt,target=/run/snapshot-ca.crt \
+    . /etc/os-release \
+    && rm -f /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources \
+    && printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/%s\nSuites: %s %s-updates %s-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+        "$UBUNTU_SNAPSHOT" "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" \
+        > /etc/apt/sources.list.d/snapshot.sources \
+    && apt-get -o Acquire::https::CAInfo=/run/snapshot-ca.crt update \
+    && apt-get -o Acquire::https::CAInfo=/run/snapshot-ca.crt install --yes --no-install-recommends \
+        ca-certificates cmake curl g++ gcc git libc6-dev make python3 time unzip \
     && rm -rf /var/lib/apt/lists/* \
     && git config --system --add safe.directory '*'
 # git: the tests of scripts/release-gates.sh clone the checkout (#232), which the container
@@ -22,7 +45,7 @@ RUN apt-get update \
 # time: the POSIX `time -p` utility, which the scaling tests run their child under to read its
 # processor time (#1656, crates/una-cli/tests/common/cpu.rs).
 # cmake, g++, make: the Z3 build of scripts/build-z3.sh for the tests of this image. The apt
-# packages carry no version and are not checked: supply-chain/z3.lock and
+# packages are pinned by the snapshot above (#2707), not one by one; supply-chain/z3.lock and
 # scripts/check-toolchain.sh pin and check the release image's toolchain only (#2105).
 
 # The container runs as an unprivileged user, never as root (#1394): the solver child refuses to

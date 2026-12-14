@@ -420,24 +420,29 @@ EOF
 fi
 cc_tag=una-linux-smoke-cc:$(digest "$out/Dockerfile.cc" | cut -c1-12)
 build_image "$cc_tag" "$out/Dockerfile.cc"
+# The base images, by digest. An offline run (UNA_OFFLINE=1, #2707) takes only the local ones,
+# which readiness pulled (scripts/hermetic-fetch.sh --docker): a missing image fails, never pulls.
 for image in "$glibc_old" "$alpine"; do
-    docker image inspect "$image" > /dev/null 2>&1 || docker pull --platform linux/arm64 "$image" > /dev/null \
-        || fail "cannot pull $image"
+    if ! docker image inspect "$image" > /dev/null 2>&1; then
+        [ "${UNA_OFFLINE:-}" != 1 ] \
+            || fail "offline run, and $image is not in the Docker image store; readiness pulls it (scripts/hermetic-fetch.sh --docker)"
+        docker pull --platform linux/arm64 "$image" > /dev/null || fail "cannot pull $image"
+    fi
     echo "$image" >> "$out/images.txt"
 done
 echo "distro $distro $system" >> "$out/images.txt"
 if [ "$packages" = apt ]; then
-    docker run --rm --network none --platform linux/arm64 "$cc_tag" \
+    docker run --rm --pull=never --network none --platform linux/arm64 "$cc_tag" \
         dpkg-query -W libc6 curl gcc libc6-dev binutils strace > "$out/packages.txt"
 else
-    docker run --rm --network none --platform linux/arm64 "$cc_tag" \
+    docker run --rm --pull=never --network none --platform linux/arm64 "$cc_tag" \
         rpm -q glibc curl gcc glibc-devel binutils strace > "$out/packages.txt"
 fi
 
 # The archive the mirror serves: the archive itself, or, for a version the installer refuses,
 # the same files under the top directory una-$version-$target, packed in the base image.
 published=una-$version-$target.tar.gz
-docker run --rm --network none --platform linux/arm64 --user 1000:1000 \
+docker run --rm --pull=never --network none --platform linux/arm64 --user 1000:1000 \
     --volume "$out:/in:ro" --volume "$mirror:/mirror" "$base_tag" sh -c '
         set -eu
         cd "$(mktemp -d)"
@@ -478,7 +483,7 @@ run_case() {
     mkdir -p "$out/$case"
     printf '%s\n' "${4:-}" > "$out/$case/expect"
     code=0
-    docker run --rm --network none --platform linux/arm64 --user "$user" \
+    docker run --rm --pull=never --network none --platform linux/arm64 --user "$user" \
         --volume "$self:/smoke/smoke.sh:ro" \
         --volume "$root/install.sh:/smoke/install.sh:ro" \
         --volume "$out/$case/expect:/smoke-expect:ro" \

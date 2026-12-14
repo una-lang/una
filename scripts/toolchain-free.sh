@@ -92,7 +92,7 @@ case $leg in
         echo "== toolchain-free (linux/$arch): una check and una test in $image with no tools"
         # Nothing but the image's own packages: no compiler, no linker, no Z3, no Rust. The
         # package is copied in, since `una` writes its cache beside it.
-        docker run --rm --platform "linux/$arch" \
+        docker run --rm --pull=never --platform "linux/$arch" \
             --volume "$una:/una:ro" \
             --volume "$package:/package:ro" \
             --user 1000:1000 \
