@@ -247,8 +247,13 @@ linux() {
         una-local-ci-registry:/opt/cargo/registry una-local-ci-z3:/opt/z3 \
         una-local-ci-z3-cache:/opt/z3-cache || return 1
     echo "bisect3089: cpu ${cpu:-unknown}; commit $commit; rustflags ${rustflags:-none}"
-    set --
-    [ -n "$rustflags" ] && set -- --env "RUSTFLAGS=$rustflags"
+    echo "bisect3089: perf_event_paranoid $(cat /proc/sys/kernel/perf_event_paranoid); pmu flags: $(grep -o -m1 -w -e arch_perfmon -e perfctr_core /proc/cpuinfo | tr '\n' ' ')"
+    sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.yama.ptrace_scope=0 || true
+    # perf in an image derived from the test image (bisect only).
+    printf 'FROM %s\nUSER 0\nRUN apt-get update && apt-get install --yes --no-install-recommends linux-tools-generic && rm -rf /var/lib/apt/lists/*\nUSER 1000:1000\n' "$image" \
+        | docker build --platform linux/amd64 --tag "$image-perf3089" - && image="$image-perf3089"
+    set -- --security-opt seccomp=unconfined
+    [ -n "$rustflags" ] && set -- "$@" --env "RUSTFLAGS=$rustflags"
     docker run --rm --platform linux/amd64 --user 1000:1000 \
         --volume "$root:/work" --volume "$(target_volume):/work/target" \
         --volume una-local-ci-registry:/opt/cargo/registry \
@@ -258,12 +263,16 @@ linux() {
             UNA_Z3_LIB=$(scripts/z3-library.sh) || exit 1
             export UNA_Z3_LIB
             cargo test --release --locked -p una-cli --test timing_channels --no-run || exit 1
+            perf=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -n 1)
+            echo "bisect3089: perf ${perf:-none}"
+            [ -n "$perf" ] && "$perf" stat -x , -e instructions:u,cycles:u,branch-misses:u true 2>&1 | sed "s/^/bisect3089: perf check: /"
             bad=0
-            for n in 1 2 3 4 5 p1 p2; do
+            for n in 1 2 3 4 5 p1 p2 f1 f2; do
                 for t in serve_prefix_secret_interpreter serve_prefix_secret_native; do
-                    case $n in p*) probe=1 ;; *) probe="" ;; esac
+                    probe="" counting=""
+                    case $n in p*) probe=1 ;; f*) counting=$perf ;; esac
                     echo "bisect3089: run $n $t"
-                    if UNA_3089_PROC=$probe cargo test --release --locked -p una-cli --test timing_channels -- --ignored --exact "$t" --nocapture; then
+                    if UNA_3089_PROC=$probe UNA_3089_PERF=$counting timeout 900 cargo test --release --locked -p una-cli --test timing_channels -- --ignored --exact "$t" --nocapture; then
                         echo "bisect3089: RESULT $t $n passed"
                     else
                         echo "bisect3089: RESULT $t $n failed"; bad=1
