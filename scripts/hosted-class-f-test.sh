@@ -74,7 +74,12 @@ case \$1:\$2 in
     leg=\${name%-$SHA}; leg=\${leg#class-f-}; leg=\${leg#linux-x86-64-}
     [ -d "$work/served/\$leg" ] || { echo "no artifact \$name" >&2; exit 1; }
     cp -R "$work/served/\$leg/." "\$dir"/ ;;
-  attestation:verify) exit 0 ;;
+  attestation:verify)
+    # Only an attestation bound to SHA and to hosted runners, by the archive's own workflow.
+    case " \$* " in *" --source-digest $SHA "*) ;; *) exit 1 ;; esac
+    case " \$* " in *" --deny-self-hosted-runners "*) ;; *) exit 1 ;; esac
+    case " \$* " in *" --signer-workflow una-lang/una/.github/workflows/"*.yml" "*) ;; *) exit 1 ;; esac
+    exit 0 ;;
   *) echo "unexpected: \$*" >&2; exit 9 ;;
 esac
 EOF
@@ -167,7 +172,8 @@ for gate in determinism docs formal owner-replay hunt limits-linux-arm64 native;
 done
 if out=$("$root/scripts/hosted-compare.sh" "$SHA" "$gates" "$work/compare" 2>&1) \
     && printf '%s\n' "$out" | grep -qx "hosted compare: MATCH ($SHA)" \
-    && [ "$(grep -c '	yes$' "$work/compare/compare.tsv")" = 13 ]; then
+    && [ "$(grep -c '	yes$' "$work/compare/compare.tsv")" = 13 ] \
+    && [ "$(grep -c "^attest:[a-z0-9_-]*	$SHA	PASS	PASS	yes$" "$work/compare/compare.tsv")" = 3 ]; then
     echo "ok: the comparison matches"
 else
     echo "FAILED: the comparison of equal results:"; printf '%s\n' "$out"; failed=1

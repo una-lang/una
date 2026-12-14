@@ -19,7 +19,8 @@
 #                  `release` gate already requires equal), aarch64-unknown-linux-gnu from
 #                  class-f.yml's archive-linux-arm64, aarch64-apple-darwin from archive-macos,
 #                  where a toolchain mismatch that the leg recorded is the row's hosted value
-#   attest:TARGET  `gh attestation verify` of the hosted archive, signed by its workflow
+#   attest:TARGET  `gh attestation verify` of the hosted archive, signed by its workflow on a
+#                  GitHub-hosted runner, from SHA itself (--source-digest)
 # A gate the Mac did not run, or a leg with no evidence, is `missing`, which does not match.
 #
 # Exit 0 when every row matches, 1 when one does not, 2 for a usage error.
@@ -112,8 +113,11 @@ for target in $targets; do
     row "archive:$target" "$ours" "$theirs"
     # The hosted archive's provenance, signed by the workflow that built it.
     attest=FAIL
+    # Bound to SHA and to GitHub-hosted runners: an attestation of the same bytes made by a run of
+    # another commit or ref, or on a self-hosted runner, does not pass.
     "$gh" attestation verify "$dir/evidence/$leg/$name" --repo "$repo" \
-        --signer-workflow "$repo/.github/workflows/$workflow" > "$dir/attest-$target.txt" 2>&1 && attest=PASS
+        --signer-workflow "$repo/.github/workflows/$workflow" --source-digest "$sha" \
+        --deny-self-hosted-runners > "$dir/attest-$target.txt" 2>&1 && attest=PASS
     row "attest:$target" PASS "$attest"
 done
 

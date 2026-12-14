@@ -1250,6 +1250,12 @@ fn the_class_f_workflow_pins_its_actions_and_scopes_its_token() {
         "the workflow uses no secret"
     );
     assert!(script.contains("--budget record"));
+    // The evidence is a dispatched run's; a push runs only the dispatch, and only on main.
+    assert!(workflow.contains("  push:\n    branches:\n      - main\n\n"));
+    assert!(
+        !workflow.contains("- dev/") && !workflow.contains("refs/heads/dev/"),
+        "the workflow runs on no development branch"
+    );
     for (name, text) in [
         ("class-f.yml", workflow.as_str()),
         (
@@ -1281,7 +1287,6 @@ fn the_class_f_workflow_pins_its_actions_and_scopes_its_token() {
             "{name}: the attest job runs no code"
         );
         assert!(attest.contains("continue-on-error: true\n"), "{name}");
-        assert!(attest.contains("if: always() && "));
-        assert!(attest.contains("github.event_name == 'workflow_dispatch'"));
+        assert!(attest.contains("if: always() && github.event_name == 'workflow_dispatch'\n"));
     }
 }

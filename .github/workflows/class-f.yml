@@ -27,13 +27,9 @@ on:
   workflow_dispatch:
   # Every push to main dispatches the legs on main (the pattern of linux-x86-64.yml, #2685): the
   # evidence is the dispatched run's, whose workflow file is the tested commit's own.
-  # A push to a branch dev/2692-* runs the legs on its own head, for the card's test runs: a
-  # workflow that main does not hold yet cannot be dispatched. Those runs are never evidence:
-  # scripts/hosted-evidence.sh takes a dispatched run only.
   push:
     branches:
       - main
-      - dev/2692-*
 
 permissions:
   contents: read
@@ -56,7 +52,7 @@ jobs:
   dispatch:
     # On a push to main only: dispatch this workflow on main when main is still the pushed commit.
     # It checks out and runs no code of the repository.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -78,7 +74,7 @@ jobs:
           echo "dispatched class-f.yml on main at $PUSHED"
 
   leg-linux:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/dev/2692-')
+    if: github.event_name == 'workflow_dispatch'
     # The job's name is the leg's, which scripts/hosted-evidence.sh looks up.
     name: ${{ matrix.leg }}
     runs-on: ${{ matrix.runner }}
@@ -191,7 +187,7 @@ jobs:
           retention-days: 90
 
   leg-macos:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/dev/2692-')
+    if: github.event_name == 'workflow_dispatch'
     name: ${{ matrix.leg }}
     runs-on: macos-26
     timeout-minutes: 300
@@ -238,7 +234,7 @@ jobs:
     # checks every attestation it expects with `gh attestation verify`.
     name: attest archives
     needs: [leg-linux, leg-macos]
-    if: always() && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/dev/2692-'))
+    if: always() && github.event_name == 'workflow_dispatch'
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
