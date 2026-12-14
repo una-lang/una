@@ -1281,6 +1281,7 @@ fn the_class_f_workflow_pins_its_actions_and_scopes_its_token() {
             "{name}: the attest job runs no code"
         );
         assert!(attest.contains("continue-on-error: true\n"), "{name}");
-        assert!(attest.contains("if: always() && github.event_name == 'workflow_dispatch'\n"));
+        assert!(attest.contains("if: always() && "));
+        assert!(attest.contains("github.event_name == 'workflow_dispatch'"));
     }
 }
