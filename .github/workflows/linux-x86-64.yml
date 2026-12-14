@@ -162,3 +162,40 @@ jobs:
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
           retention-days: 90
+  attest:
+    # GitHub's build-provenance attestation of the x86-64 archive that the `archive` leg packed and
+    # checked natively (#2692): a dispatched run only. Only this job may write an attestation or
+    # ask for an OIDC token; it checks out and runs no code of the repository. It never turns the
+    # run red, so it cannot hold back the legs' evidence (scripts/hosted-evidence.sh takes only a
+    # successful run); scripts/hosted-compare.sh checks the attestation with `gh attestation verify`.
+    name: attest archive
+    needs: leg
+    if: always() && github.event_name == 'workflow_dispatch'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Fetch the archive leg's evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-x86-64-archive-${{ github.sha }}
+          path: ${{ runner.temp }}/in
+      - name: The archive, matching its manifest
+        run: |
+          manifest=$RUNNER_TEMP/in/archive.manifest
+          grep -qx 'result=PASS' "$manifest" || { echo "error: the archive leg did not pass" >&2; exit 1; }
+          name=$(sed -n 's/^archive=//p' "$manifest")
+          case $name in una-*-x86_64-unknown-linux-gnu.tar.gz) ;; *) echo "error: the manifest names no archive" >&2; exit 1 ;; esac
+          got=$(sha256sum "$RUNNER_TEMP/in/$name" | cut -d ' ' -f 1)
+          [ "$got" = "$(sed -n 's/^archive_sha256=//p' "$manifest")" ] || { echo "error: $name does not match its manifest" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/archives"
+          cp "$RUNNER_TEMP/in/$name" "$RUNNER_TEMP/archives/"
+          echo "attest: $name sha256 $got"
+      - name: Attest the build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/archives/*.tar.gz

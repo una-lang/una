@@ -487,6 +487,24 @@ def budget_warning(elapsed, backend=None, version=None):
             f"{RED_FACTOR}x it; performance checks warn until 1.0.0, Owner decision 61, #2827)")
 
 
+# The modes of the whole-run budget (#2692): `judge`, the release gate's, where `budget_error` fails
+# the gate and `budget_warning` warns; `record`, the hosted runner's (process v6, class F), where
+# the budget is a class Q check that only the quiet Mac judges: the elapsed time and the budget are
+# printed and written to summary.json, and neither fails nor warns. Every run's own time limit, a
+# guard against a hang, is not this budget and is judged in both modes.
+BUDGET_MODES = ("judge", "record")
+
+
+def budget_record(elapsed, backend=None):
+    """The line of a gate whose budget is recorded, not judged (`--budget record`, #2692)."""
+    backend = sandbox.backend() if backend is None else backend
+    budget = TIME_BUDGETS.get(backend)
+    pinned = "none pinned" if budget is None else f"budget {budget}"
+    return (f"time-check: RECORD performance: hunt gate budget: the gate took {elapsed:.0f} "
+            f"seconds, {pinned} for the {backend} sandbox (not judged here: the quiet Mac's "
+            f"`hunt` gate judges the budget, class Q, #2692)")
+
+
 def canary_reject_boundary():
     """A must-reject row of edition 0.3 expecting U3021 whose program the checks accept: a call
     into a boundary granted within its ceiling. The must-reject driver must call it a finding on
@@ -979,9 +997,13 @@ def _version(una):
         return f"unknown ({e})"
 
 
-def run(una, out_dir, tip, core_check, z3):
+def run(una, out_dir, tip, core_check, z3, budget="judge"):
     """Runs the gate. Writes OUT/manifest.jsonl, reject.jsonl, keep.jsonl, oracle.jsonl,
-    canaries.jsonl and summary.json, prints the summary, and returns 0 (PASS) or 1 (FAIL)."""
+    canaries.jsonl and summary.json, prints the summary, and returns 0 (PASS) or 1 (FAIL).
+    `budget` is a mode of `BUDGET_MODES`: `record` leaves the whole-run budget to the quiet Mac."""
+    if budget not in BUDGET_MODES:
+        raise SystemExit(f"hunt gate: the budget mode {budget!r} is not one of "
+                         f"{', '.join(BUDGET_MODES)}")
     if os.path.exists(out_dir) and os.listdir(out_dir):
         raise SystemExit(f"hunt gate: {out_dir} is not empty; the gate writes a fresh directory")
     started = time.monotonic()
@@ -1384,10 +1406,13 @@ def run(una, out_dir, tip, core_check, z3):
             errors.append(f"canary {name}: not caught, so the gate cannot see that fault")
 
     elapsed = time.monotonic() - started
-    if budget_error(elapsed):
-        errors.append(budget_error(elapsed))
-    if budget_warning(elapsed):
-        print(budget_warning(elapsed), flush=True)
+    if budget == "record":
+        print(budget_record(elapsed), flush=True)
+    else:
+        if budget_error(elapsed):
+            errors.append(budget_error(elapsed))
+        if budget_warning(elapsed):
+            print(budget_warning(elapsed), flush=True)
     verdict = "PASS" if not errors and not findings else "FAIL"
     summary = {
         "verdict": verdict, "seed": SEED, "count_per_operator": COUNT,
@@ -1397,6 +1422,9 @@ def run(una, out_dir, tip, core_check, z3):
                    "and": "the first program of each further form of its 0.2 programs, and of "
                           "each form only its programs of another edition have"},
         "refactors": list(REFACTOR_IDS), "tip": tip,
+        "budget": {"mode": budget, "seconds": round(elapsed),
+                   "pinned": TIME_BUDGETS.get(sandbox.backend()),
+                   "backend": sandbox.backend()},
         "una": _version(una), "sizes": sizes, "canaries": canaries,
         "findings": findings, "errors": errors,
         "termination_pairs": {"count": len(termination), "pairs": termination},

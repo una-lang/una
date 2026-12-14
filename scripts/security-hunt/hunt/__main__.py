@@ -167,6 +167,9 @@ def main(argv=None):
     gt.add_argument("--core-check", required=True,
                     help="the una-core-check executable (formal/.lake/build/bin)")
     gt.add_argument("--z3", required=True, help="the pinned solver, for the residual rows")
+    gt.add_argument("--budget", choices=gate.BUDGET_MODES, default="judge",
+                    help="judge the whole-run time budget (the release gate), or record it only "
+                         "(a hosted runner: the quiet Mac judges it, #2692)")
     tm = sub.add_parser("timing")
     tm.add_argument("--una", required=True)
     tm.add_argument("--out", required=True)
@@ -227,7 +230,7 @@ def main(argv=None):
                             os.path.realpath(a.z3), a.workers)
     if a.cmd == "gate":
         return gate.run(os.path.realpath(a.una), a.out, a.tip, os.path.realpath(a.core_check),
-                        os.path.realpath(a.z3))
+                        os.path.realpath(a.z3), a.budget)
     if a.cmd == "timing":
         return costclock.run(os.path.realpath(a.una), a.out, a.seed, a.count,
                              os.path.realpath(a.z3) if a.z3 else None)
