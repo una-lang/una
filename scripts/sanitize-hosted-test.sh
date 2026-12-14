@@ -35,15 +35,16 @@ check() { # name, then a command that must succeed
 has() { grep -q -F -- "$2" "$1" || { echo "  no '$2' in $1:" >&2; cat "$1" >&2; return 1; }; }
 sha() { if command -v sha256sum > /dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1; }
 
-# The one test that runs alone, as the script names it.
+# The tests that run alone, as the script names them.
 alone=$(sed -n 's/^miri_alone="\(.*\)"$/\1/p' "$script")
 [ -n "$alone" ] || { echo "sanitize-hosted-test: FAIL (no miri_alone in the script)" >&2; exit 1; }
 
-# A sorted list of 40 tests with the one that runs alone among them.
+# A sorted list of 40 tests with those that run alone among them.
 list=$work/list.txt
 {
-    for i in $(seq -w 1 39); do echo "module$((10#$i % 4))::tests::case_$i"; done
-    echo "$alone"
+    for t in $alone; do echo "$t"; done
+    n_alone=$(printf '%s\n' $alone | grep -c .)
+    for i in $(seq 1 $((40 - n_alone))); do echo "module$((i % 4))::tests::case_$(printf '%02d' "$i")"; done
 } | LC_ALL=C sort > "$list"
 
 plan() { "$script" miri-plan "$@"; }
@@ -59,15 +60,23 @@ covers() { # N
     done
     LC_ALL=C sort "$work/all-$n.txt" | diff "$list" - >&2
 }
-for n in 2 3 16 40; do
+for n in 3 4 16 40; do
     check "at $n shards every test is in exactly one" covers "$n"
 done
-check "the test that runs alone is the last shard's only test" \
-    eval '[ "$(cat "$work/shard-16-16.txt")" = "$alone" ]'
-check "and in no other shard" \
-    eval '! cat "$work"/shard-16-{1..15}.txt | grep -qxF -- "$alone"'
+alone_count=$(printf '%s\n' $alone | grep -c .)
+shared=$((16 - alone_count))
+i=0
+for t in $alone; do
+    i=$((i + 1))
+    check "test $i that runs alone is the only test of shard $((shared + i))" \
+        eval '[ "$(cat "$work/shard-16-$((shared + i)).txt")" = "$t" ]'
+    check "and in no other shard" eval '
+        for k in $(seq 1 16); do
+            [ "$k" = $((shared + i)) ] || ! grep -qxF -- "$t" "$work/shard-16-$k.txt" || exit 1
+        done'
+done
 check "the other tests spread over the first shards, at most one apart" eval '
-    sizes=$(for k in $(seq 1 15); do wc -l < "$work/shard-16-$k.txt"; done | sort -n | uniq)
+    sizes=$(for k in $(seq 1 "$shared"); do wc -l < "$work/shard-16-$k.txt"; done | sort -n | uniq)
     [ $(( $(echo "$sizes" | tail -1) - $(echo "$sizes" | head -1) )) -le 1 ]'
 
 refused() { # message, then the arguments of miri-plan
@@ -78,9 +87,9 @@ refused() { # message, then the arguments of miri-plan
 check "shard 0 is refused" refused "1 <= K <= N" 0 16 "$list"
 check "a shard past N is refused" refused "1 <= K <= N" 17 16 "$list"
 check "a shard that is not a number is refused" refused "1 <= K <= N" x 16 "$list"
-check "one shard leaves none for the shared tests" refused "leave none" 1 1 "$list"
-grep -vxF -- "$alone" "$list" > "$work/without.txt"
-check "a list without the test that runs alone is refused" refused "is not a test of the list" 1 16 "$work/without.txt"
+check "too few shards leave none for the shared tests" refused "leave none" 1 "$(printf '%s\n' $alone | grep -c .)" "$list"
+grep -vxF -- "${alone%% *}" "$list" > "$work/without.txt"
+check "a list without a test that runs alone is refused" refused "is not a test of the list" 1 16 "$work/without.txt"
 check "a missing list is refused" refused "no list of tests" 1 16 "$work/none.txt"
 
 # The summary, on stand-in results of N shards made from the plan.

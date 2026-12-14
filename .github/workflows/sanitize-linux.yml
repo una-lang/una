@@ -1,7 +1,8 @@
 # Cloud validation, part 2 (#2691, epic #2684, process v6): the parts of the `sanitize` release
 # gate (scripts/sanitize.sh, docs/release-gates.md) on GitHub-hosted x86-64 Linux runners, sharded
-# so that the set ends well within an hour. Each job runs one part of scripts/sanitize-hosted.sh,
-# which runs the commands of scripts/sanitize.sh with the same checking toolchain
+# so that every part but two Miri tests ends within about twenty minutes; those two, each in a
+# shard of its own, set the wall time (see `miri` below). Each job runs one part of
+# scripts/sanitize-hosted.sh, which runs the commands of scripts/sanitize.sh with the same checking toolchain
 # (scripts/check-toolchain.toml), flags, options, counts and checks:
 #
 # - Miri on the unit tests of una-rt, in MIRI_SHARDS shards by test name (`miri`), with the list
@@ -152,11 +153,12 @@ jobs:
     name: Miri ${{ matrix.shard }}/16
     needs: target
     runs-on: ubuntu-24.04
-    # The last shard runs alone the one test that costs more under Miri than any shard of the
+    # The last two shards each run alone a test that costs more under Miri than a shard of the
     # others (`miri_alone` in scripts/sanitize-hosted.sh, which checks MIRI_ALONE_SHARDS below
     # against its list), with the longest time box a hosted job has short of the platform's
-    # six hours; the other shards end within twenty minutes (hosted run 49199199508).
-    timeout-minutes: ${{ matrix.shard == 16 && 350 || 90 }}
+    # six hours; the other shards end within twenty minutes (hosted runs 49199199508 and
+    # 49286240987).
+    timeout-minutes: ${{ matrix.shard >= 15 && 350 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -167,7 +169,7 @@ jobs:
       # Kept equal to the length of the matrix above.
       MIRI_SHARDS: 16
       # The last shards with the long time box above, one per test that runs alone.
-      MIRI_ALONE_SHARDS: 1
+      MIRI_ALONE_SHARDS: 2
     steps:
       - name: Check out the commit under test
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -91,7 +91,10 @@ miriflags="-Zmiri-permissive-provenance -Zmiri-isolation-error=warn"
 # - host::tests::the_measure_of_untraced_operations_finds_a_cost_in_the_size (#2382): renders an
 #   `Int` of 19,085 digits into the trace a hundred times, which Miri interprets digit by digit;
 #   in a shard of 18 tests it alone ran past that shard's 150 minutes (hosted run 49199199508).
-miri_alone="host::tests::the_measure_of_untraced_operations_finds_a_cost_in_the_size"
+# - values::tests::contains_stops_at_the_first_equal_item_at_every_size: 421 s of Miri's clock and
+#   about 75 minutes of the wall clock, of the 87 its shard of 19 tests took (hosted run
+#   49286240987), within three minutes of that shard's time box.
+miri_alone="host::tests::the_measure_of_untraced_operations_finds_a_cost_in_the_size values::tests::contains_stops_at_the_first_equal_item_at_every_size"
 
 # The tests of shard $1 of $2 of the sorted list $3, onto standard output. The tests of
 # `miri_alone` take the last shards, one each; the others, shard K of the first L the tests at
@@ -253,11 +256,20 @@ miri-shard)
     echo "== Miri on shard $k of $n of the unit tests of una-rt ($size tests)"
     start=$(date +%s)
     # `--exact` with the names: each runs exactly the named test. libtest's report of each
-    # test's time (`--report-time`) is Miri's simulated clock, kept to balance the shards.
+    # test's time (`--report-time`) is Miri's simulated clock; the wall clock at which each line
+    # ends, in seconds since the start, goes to miri-times.log, so the wall time of each test is
+    # the difference from the line before (Miri runs one test at a time). A shard stopped at its
+    # time box still names in miri.log the test it was running, whose line has not ended.
     # shellcheck disable=SC2046
-    env MIRIFLAGS="$miriflags" cargo +"$channel" miri test -p una-rt --lib -- --exact \
-        -Z unstable-options --report-time $(cat "$out/shard.txt") \
-        > "$out/miri.log" 2>&1 || { cat "$out/miri.log"; fail "Miri on shard $k of $n of the unit tests of una-rt"; }
+    { env MIRIFLAGS="$miriflags" cargo +"$channel" miri test -p una-rt --lib -- --exact \
+        -Z unstable-options --report-time $(cat "$out/shard.txt") 2>&1
+        echo $? > "$out/miri.rc"; } \
+        | tee "$out/miri.log" \
+        | while IFS= read -r line; do printf '%6d %s\n' "$(( $(date +%s) - start ))" "$line"; done \
+            > "$out/miri-times.log"
+    [ "$(cat "$out/miri.rc")" = 0 ] \
+        || { cat "$out/miri.log"; fail "Miri on shard $k of $n of the unit tests of una-rt"; }
+    grep -E '^ *[0-9]+ test ' "$out/miri-times.log" | grep -v ' ignored' || true
     seconds=$(( $(date +%s) - start ))
     grep -E '^test result' "$out/miri.log"
     sed -n 's/^test \([^ ]*\) \.\.\. ignored.*$/\1/p' "$out/miri.log" | sort > "$out/ignored.txt"
