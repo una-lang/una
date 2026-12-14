@@ -1096,3 +1096,104 @@ fn a_push_to_main_dispatches_the_legs_and_no_dispatched_run_is_cancelled() {
     let checker = std::fs::read_to_string(root().join("scripts/hosted-evidence.sh")).unwrap();
     assert!(checker.contains("if r.get(\"event\") == \"workflow_dispatch\"\n"));
 }
+
+/// #3245: no workflow restores or saves an Actions cache, whose archive is extracted before any
+/// step can check it, and the hosted validation tests only a commit that main holds. Its first
+/// step, before any checkout, checks the commit's form and that it is an ancestor of main's
+/// fetched history; the dispatch input reaches the shell through the environment only; every
+/// other job needs that check; and the test jobs check the test archive's digest before nextest
+/// extracts it.
+#[test]
+fn the_hosted_validation_uses_no_cache_and_tests_only_commits_on_main() {
+    let dir = root().join(".github/workflows");
+    let mut names: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml"))
+        .collect();
+    names.sort();
+    assert!(!names.is_empty());
+    for path in &names {
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(
+            !text.contains("actions/cache"),
+            "{} uses an Actions cache",
+            path.display()
+        );
+    }
+    let workflow = std::fs::read_to_string(dir.join("validate.yml")).unwrap();
+    // The check is the first step of the first job, before any checkout.
+    let jobs = workflow.find("\njobs:\n").unwrap();
+    let target = workflow.find("\n  target:\n").unwrap();
+    assert!(target > jobs);
+    let first_step = workflow[target..]
+        .find("    steps:\n      - name: ")
+        .unwrap()
+        + target;
+    let second_step = workflow[first_step + 20..]
+        .find("\n      - name: ")
+        .unwrap()
+        + first_step
+        + 20;
+    let first_checkout = workflow.find("uses: actions/checkout@").unwrap();
+    assert!(second_step < first_checkout, "a step runs before the check");
+    let check = &workflow[first_step..second_step];
+    for needed in [
+        "INPUT_SHA: ${{ inputs.sha }}\n",
+        "workflow_dispatch:*) sha=$INPUT_SHA ;;\n",
+        "grep -Eqx '[0-9a-f]{40}'",
+        "fetch --quiet --no-tags \"$REPO_URL\" '+refs/heads/main:refs/remotes/origin/main'",
+        "cat-file -e \"$sha^{commit}\"",
+        "merge-base --is-ancestor \"$sha\" origin/main; then",
+        "echo \"sha=$sha\" >> \"$GITHUB_OUTPUT\"",
+    ] {
+        assert!(check.contains(needed), "the first step lacks {needed:?}");
+    }
+    assert!(!check.contains("uses:"), "{check}");
+    // The input is never an expression inside a script: only the environment line and the
+    // concurrency group name it.
+    for line in workflow.lines().filter(|l| l.contains("inputs.sha")) {
+        let line = line.trim();
+        assert!(
+            line == "INPUT_SHA: ${{ inputs.sha }}" || line.starts_with("group: validate-"),
+            "inputs.sha outside the environment: {line}"
+        );
+    }
+    // Every other job needs the job `target`.
+    let body = &workflow[jobs + "\njobs:\n".len()..];
+    let mut starts: Vec<(usize, &str)> = Vec::new();
+    let mut offset = 0;
+    for line in body.split_inclusive('\n') {
+        let bare = line.trim_end();
+        if bare.len() > 3
+            && bare.starts_with("  ")
+            && !bare.starts_with("   ")
+            && bare.ends_with(':')
+        {
+            starts.push((offset, &bare[2..bare.len() - 1]));
+        }
+        offset += line.len();
+    }
+    assert!(starts.len() >= 6, "{starts:?}");
+    for (i, (start, name)) in starts.iter().enumerate() {
+        let end = starts.get(i + 1).map_or(body.len(), |s| s.0);
+        let job = &body[*start..end];
+        if *name == "target" {
+            assert!(!job.contains("    needs:"), "{job}");
+        } else {
+            assert!(
+                job.contains("    needs: target\n") || job.contains("    needs: [target,"),
+                "the job {name} does not need the check of the commit"
+            );
+        }
+    }
+    // The archive of the tests is checked by its digest before nextest extracts it.
+    let archive_check = workflow
+        .find("- name: The archive of the tests, checked by its SHA-256\n")
+        .unwrap();
+    let extract = workflow
+        .find("cargo nextest run --archive-file \"$RUNNER_TEMP/archive/tests.tar.zst\"")
+        .unwrap();
+    assert!(archive_check < extract);
+    assert!(workflow.contains("[ \"$got\" = \"$want\" ] || { echo \"error: the archive's digest is $got, the build recorded $want\" >&2; exit 1; }"));
+}
