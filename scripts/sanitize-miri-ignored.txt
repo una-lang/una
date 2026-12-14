@@ -12,7 +12,8 @@
 # in a quiet window (#926), or a test that waits for a phase of the real clock within its
 # millisecond that Miri's simulated clock, which moves in steps of 5,000 ns, never reads, a test
 # that uses the file system, which Miri's isolation refuses, or a timing test that Miri ran for
-# over 18 minutes even at a fiftieth of its size (#2007).
+# over 18 minutes even at a fiftieth of its size (#2007), or a test of the stack pointer that
+# measures the stack in use, which Miri neither reads (no assembly) nor lays out as a stack (#3222).
 deadline::tests::a_covering_deadline_on_the_run_s_clock_is_never_before_it_late_in_the_millisecond
 ffi::tests::a_refused_task_aborts_the_run
 ffi::tests::a_refused_task_aborts_the_run_scenario
@@ -105,6 +106,7 @@ runtime::tests::the_memory_budget_at_an_iteration_scenario
 runtime::tests::the_memory_budget_fires_at_its_exact_byte
 runtime::tests::the_pooled_stack_size_is_the_same_whatever_main_does
 runtime::tests::the_reactor_runs_before_main_in_a_run_granted_http
+runtime::tests::the_stack_charge_measures_the_stack_not_where_a_local_was_moved
 runtime::tests::the_timer_thread_runs_before_main_and_no_within_starts_it_whatever_ran_before
 runtime::tests::the_tls_settings_exist_before_main_exactly_when_a_grant_includes_http
 runtime::tests::the_tls_settings_scenario
