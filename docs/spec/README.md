@@ -7,9 +7,11 @@ The chapters of this directory are the normative definition of Una (RFC 2119 key
 Each chapter opens with a `Status:` line. It says where the chapter was **introduced**: the release or the edition that first defined its rules, and the record that decided them. It does not say that the chapter is frozen at that release.
 
 - A chapter is current for the release that serves it. The copy of this directory in a release is the specification of that release.
-- Later additions are marked inline, by release (`(v0.2, ADR 0056.)`) or by edition (`(v0.5, ADR 0137.)`), at the rule they add or change.
+- Later additions are marked inline at the rule they add or change: by release line, as `(v0.2, ADR 0056.)`, or by edition, as `(Edition 0.4, ADR 0117 rule 10.)` in `spec/16`.
+- `v0.2` names the development line of edition `0.2` (tags `v0.2.0-alpha.1` to `v0.2.0-alpha.3`), first released in `v0.3.0`.
 - **Editions are cumulative** (`spec/13 §7`): an edition has every construct, keyword and rule of the edition before it, unless a rule says otherwise. A chapter introduced for one edition therefore governs that edition and every later one, unless its own **Editions** paragraph says otherwise.
 - Editions `0.1` and `0.2` are stable: a later release does not change what they accept or reject, except to fix a soundness or security error.
+- ADR 0140 (accepted) retires editions `0.1` and `0.2` from `main`: from the release that ships it, no release from `main` serves them, and their promise binds the releases that served them (ADR 0121, amendment of 2026-12-01).
 - Editions `0.3`, `0.4` and `0.5` are previews.
 
 ### What "preview" means
@@ -19,7 +21,7 @@ A preview edition is governed by ADR 0121, which its amendment of 2026-11-06 ext
 - A form whose meaning changes gets a new form. The old form is then U7007, "this form of edition `0.N` changed in release X", with the new form as its repair (ADR 0121 rules 4, 5 and 19).
 - Each release that changes a preview edition lists every change under the changelog heading "Edition `0.N` preview: changes that may need edits" (ADR 0121 rule 6).
 - `una --version` names the editions that are previews, on its `preview:` line.
-- A preview edition becomes stable by the stabilizing record of ADR 0121 rule 15. From then on it has the promise of editions `0.1` and `0.2`.
+- A preview edition becomes stable by the stabilizing record of ADR 0121 rule 15. From then on it has the promise of a stable edition. ADR 0144 (accepted) is that record for editions `0.3`, `0.4` and `0.5`: it names `v0.7.2` as the release that makes them stable, on condition that its gates pass.
 
 Chapter 32 is a draft: no part of it is normative until the phase that implements it lands (ADR 0127 rule 34).
 
