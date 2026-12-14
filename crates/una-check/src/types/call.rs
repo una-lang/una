@@ -764,6 +764,16 @@ impl<'a> Checker<'_, 'a, '_> {
         );
         let of = of.unwrap_or_default();
         let fails = function.fails.clone().or(of.fails);
+        // #3086: the body of an opaque predicate is pure and cannot fail (`spec/03 §4`), and a
+        // call of a function value whose type has `uses` or `fails` is neither. `needs_site`
+        // cannot report it there: no binding of the body grants the capability, and authority
+        // is not checked under `Base::Quiet`. So the call is U2015, as a named call is.
+        if !function.uses.is_empty() || of.effects {
+            self.impure(span, || format!("call of {what}, which uses capabilities,"));
+        }
+        if fails.is_some() && !site.handled {
+            self.impure(span, || format!("call of {what}, which can fail,"));
+        }
         self.position_site(
             what,
             span,
@@ -1206,6 +1216,18 @@ impl<'a> Checker<'_, 'a, '_> {
             // The effects of its arguments are the call's, and so of the lambda around it.
             if found.effects {
                 self.note_effect();
+            }
+            // #3086: the effects and failure of its arguments make the call impure in the body
+            // of an opaque predicate, as the callee's own do above.
+            if found.effects && def.uses.is_empty() {
+                self.impure(span, || {
+                    format!("call of {callee}, which uses capabilities through its arguments,")
+                });
+            }
+            if found.fails.is_some() && def.fails.is_none() && !site.handled {
+                self.impure(span, || {
+                    format!("call of {callee}, which can fail through its arguments,")
+                });
             }
             call_fails = call_fails.or(found.fails);
             // After the marked U3013 above, as the check without `of` clauses (#2213).

@@ -1,0 +1,14 @@
+-- test: an opaque predicate that passes a function value whose type has `uses` to a function with a `uses of` clause runs its effects through that call, so the call is U2015 (spec/03 §4, #3086)
+-- spec: spec/03 §4
+-- expect: error U2015 at src/m.una:12:88
+module m
+
+apply(f: fn(Int) -> Bool, x: Int) -> Bool
+  uses of f
+=
+  f(x)
+
+-- A pure function value through the same function stays accepted.
+predicate opaque p(f: fn(Int) -> Bool uses @console: Console[print], x: Int) -> Bool = apply(f, x)
+
+predicate opaque q(f: fn(Int) -> Bool, x: Int) -> Bool = apply(f, x)

@@ -1,6 +1,7 @@
--- test: a capability reference in the body of an opaque predicate does not elaborate, and the package is rejected rather than the body's division going unverified: U8001
--- spec: spec/09 §3
--- expect: error U8001 at src/m.una:6:1
+-- test: a capability reference in the body of an opaque predicate is U3005, so the package is rejected rather than the body's division going unverified (before #3086 the guard was U8001, as the body does not elaborate)
+-- spec: spec/05 §6
+-- expect: error U3005 at src/m.una:7:42
+-- expect: error U3005 at src/m.una:7:47
 module m
 
 pub predicate opaque p(n: Int) -> Bool = @c > @c and 100 / n > 0

@@ -1,0 +1,12 @@
+-- test: an opaque predicate that calls a function value whose type has `fails`, with the failure unhandled, is U2015 at the call; one that handles it with `attempt` is accepted, as for a named call (spec/03 §4, #3086)
+-- spec: spec/03 §4
+-- expect: error U2015 at src/m.una:8:72
+module m
+
+pub kind Failure = | Broken
+
+predicate opaque r(f: fn(Int) -> Bool fails Failure, x: Int) -> Bool = f(x)
+
+predicate opaque handled(f: fn(Int) -> Bool fails Failure, x: Int) -> Bool =
+  const v = attempt f(x)
+  v is Ok

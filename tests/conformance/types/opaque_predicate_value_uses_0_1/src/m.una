@@ -1,0 +1,29 @@
+-- test: edition 0.1: an opaque predicate that calls a function value whose type has `uses` performs an operation under `checked`, so the call is U2015, as a named call of a function with `uses` is (spec/03 §4, #3086)
+-- spec: spec/03 §4
+-- expect: error U2015 at src/m.una:11:88
+module m
+
+pub kind Failure = | Rejected
+
+-- Without the rule, `checked` below ran `log` and printed from inside the predicate, whose
+-- value the solver takes as a function of its arguments alone.
+
+predicate opaque p(f: fn(Int) -> Bool uses @console: Console[print], x: Int) -> Bool = f(x)
+
+log(x: Int) -> Bool
+  uses @console: Console[print]
+=
+  @console.print("inside the predicate")
+  x > 0
+
+run(f: fn(Int) -> Bool uses @console: Console[print], x: Int) -> Int
+  uses @console: Console[print]
+  fails Failure
+=
+  checked(x, p(f, x: it)) else fail Rejected
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let v = attempt run(log, x: 5)
+  @console.print("done")

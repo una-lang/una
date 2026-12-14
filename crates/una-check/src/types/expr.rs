@@ -242,7 +242,9 @@ impl<'a> Checker<'_, 'a, '_> {
             ExprKind::CapOp { cap, op, args } => self.cap_op(cap, op, args, span, site),
             ExprKind::CapRef(cap) => {
                 self.outside_rl(span, || "a capability reference".to_owned());
-                if self.pass == Pass::Check && self.base != Base::Quiet {
+                // #3086: the body of an opaque predicate is checked under `Base::Quiet` but
+                // outside the refinement language, so no U2014 reports the reference there.
+                if self.pass == Pass::Check && (self.base != Base::Quiet || self.ctx.opaque) {
                     let name = self.name(cap);
                     self.report.error(
                         Code::U3005,
