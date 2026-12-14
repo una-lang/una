@@ -10,8 +10,10 @@
 #   defined in the binary rather than imported. "The binary calls AddressSanitizer's checks" is
 #   therefore read from the disassembly (a call to `__asan_report_*`) rather than from the
 #   undefined symbols (`nm -u`), which on Linux never name them.
+# - The fuzz targets' counters floors are measured on Linux: see `fuzz_setup` below.
 # - The fuzz targets are built once (part `fuzz-build`) and each runs in a job of its own
 #   (part `fuzz-target`), from the binaries the build job recorded by their SHA-256.
+# - Miri refuses no isolated operation on Linux by ending the run: see `miriflags` below.
 # - Miri runs the unit tests of `una-rt` in shards (part `miri-shard`), each a fixed slice of the
 #   sorted list of the tests Miri compiles; part `miri-summary` adds the shards up and applies
 #   the checks scripts/sanitize.sh applies to its one run.
@@ -57,7 +59,13 @@ shift
 
 out=$root/target/sanitize
 mkdir -p "$out"
-miriflags="-Zmiri-permissive-provenance"
+# Permissive provenance, as scripts/sanitize.sh. And one flag of Linux only: a file operation
+# that Miri's isolation refuses returns an error to the program, with a warning, rather than
+# ending the run. On Linux una-interp reads /proc/sys/vm/max_map_count for the cap on started
+# tasks (`task_cap`, ADR 0117 rule 2), on every run's start; on macOS it reads nothing there,
+# and under the flag the read fails and the cap is None, as on macOS. The tests that use the
+# file system on purpose are ignored by name (scripts/sanitize-miri-ignored.txt) and never run.
+miriflags="-Zmiri-permissive-provenance -Zmiri-isolation-error=warn"
 
 # The checking toolchain, as scripts/sanitize.sh checks it: a missing or different one fails.
 toolchain() {
@@ -119,6 +127,27 @@ fuzz_setup() {
     fuzz_out=$root/target/fuzz
     fuzz_bin=$fuzz_out/build/$host/release
     FUZZ_CEILING=600
+    # The counters floor is the one floor that depends on the platform: it counts the
+    # instrumented code libFuzzer loads, and GNU ld's `--gc-sections` keeps far less of it in an
+    # x86-64 Linux binary than ld64 keeps on macOS (literal: 6,379 counters here, 472,193 on the
+    # Mac). The Linux floors are nine tenths of the counters of hosted run 49197319887, as the
+    # Mac's are of a Mac run; the `cov` and `ft` floors, which count what a run reached, are the
+    # gate's own and unchanged. A target not named here keeps the gate's floor (1 for the
+    # targets whose floors are placeholders).
+    linux_counters="literal:5741 words:166626 json:43104 provenance:1645 archive:2956 ita_lock:16188"
+    floors=""
+    for f in $FUZZ_FLOORS; do
+        name=${f%%:*}
+        rest=${f#*:}
+        for l in $linux_counters; do
+            [ "${l%%:*}" = "$name" ] && rest=${l#*:}:${rest#*:}
+        done
+        floors="$floors $name:$rest"
+    done
+    for l in $linux_counters; do
+        case " $floors " in *" ${l%%:*}:"*) ;; *) fail "the Linux counters floor of ${l%%:*} names no target of scripts/fuzz-targets.sh" ;; esac
+    done
+    FUZZ_FLOORS=$floors
 }
 
 fuzz_check_instrumented_linux() {
@@ -182,8 +211,10 @@ miri-shard)
         || fail "Miri passed ${passed:-none} and ignored ${ignored_count:-none} of the $size tests of shard $k"
     [ "$(wc -l < "$out/ignored.txt" | tr -d ' ')" = "$ignored_count" ] \
         || fail "shard $k: the ignored lines of the log are not the $ignored_count of its summary"
-    printf 'shard=%s\nshards=%s\nsize=%s\npassed=%s\nignored=%s\nseconds=%s\nlist_sha256=%s\n' \
-        "$k" "$n" "$size" "$passed" "$ignored_count" "$seconds" \
+    # The isolated operations that returned an error (see `miriflags`), counted for the record.
+    isolation=$(grep -c 'due to isolation' "$out/miri.log")
+    printf 'shard=%s\nshards=%s\nsize=%s\npassed=%s\nignored=%s\nseconds=%s\nisolation_warnings=%s\nlist_sha256=%s\n' \
+        "$k" "$n" "$size" "$passed" "$ignored_count" "$seconds" "$isolation" \
         "$(sha256sum "$out/miri-all.txt" | cut -d ' ' -f 1)" > "$out/shard.result"
     cat "$out/shard.result"
     echo "sanitize-hosted: PASS (miri-shard $k of $n, $channel, $host)"
@@ -267,11 +298,31 @@ EOF
         || fail "AddressSanitizer is not active in an executable linked through the shim"
     calls_asan "$canary/target/una/canary" \
         || fail "the runtime linked through the shim is not instrumented with AddressSanitizer"
-    step "The native equivalence test against it" \
-        env "$linker_var=/usr/bin/cc" CC=/usr/bin/cc UNA_LINKER=cc UNA_RT_LIB="$runtime" PATH="$shim:$PATH" \
+    echo "== The native equivalence test against it"
+    env "$linker_var=/usr/bin/cc" CC=/usr/bin/cc UNA_LINKER=cc UNA_RT_LIB="$runtime" PATH="$shim:$PATH" \
         ASAN_OPTIONS="abort_on_error=1:detect_leaks=0" \
         cargo test -p una-cli --test native -- interpreter:: the_generated_programs_are_the_runnable_programs_on_disk \
-        the_native_lists_name_runnable_programs_only --test-threads=1 --nocapture
+        the_native_lists_name_runnable_programs_only --test-threads=1 --nocapture 2>&1 | tee "$out/native.log"
+    if ! grep -q '^test result: ok\.' "$out/native.log"; then
+        # The test compares the exit status, the output and the trace, not the native run's
+        # error output, where an AddressSanitizer report or a runtime diagnostic is. Each failed
+        # program (up to five) is built and run again here, the same way, for that output only:
+        # this changes no verdict, the step has failed.
+        sed -n 's/^test interpreter::\([A-Za-z0-9_]*\) \.\.\. FAILED$/\1/p' "$out/native.log" | head -5 \
+            | while read -r test; do
+                program=$(echo "$test" | sed 's/__/\//g')
+                replay=$out/replay/$test
+                rm -rf "${replay:?}"
+                mkdir -p "$replay"
+                cp -R "$program/." "$replay/" 2>/dev/null || cp "$program" "$replay/"
+                echo "== Replay of $program (its error output)"
+                (cd "$replay" && env UNA_LINKER=cc UNA_RT_LIB="$runtime" PATH="$shim:$PATH" \
+                    "$root/target/debug/una" build . --out "$replay/exe" 2>&1 | tail -20)
+                (cd "$replay" && ASAN_OPTIONS="abort_on_error=1:detect_leaks=0" ./exe --grant console \
+                    > "$replay/run.log" 2>&1; echo "exit status: $?"; tail -40 "$replay/run.log")
+            done
+        fail "The native equivalence test against it"
+    fi
     echo "sanitize-hosted: PASS (asan-native, $channel, $host)"
     ;;
 fuzz-build)

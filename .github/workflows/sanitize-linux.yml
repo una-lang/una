@@ -144,6 +144,7 @@ jobs:
             target/sanitize/*.txt
             target/sanitize/*.log
             target/sanitize/*.result
+            target/sanitize/replay/*/run.log
           if-no-files-found: warn
           retention-days: 30
 
@@ -293,6 +294,7 @@ jobs:
           key: ${{ steps.z3-cache.outputs.cache-primary-key }}
       - name: Run the part
         run: scripts/sanitize-hosted.sh asan-native
+      - *keep-sanitize
 
   fuzz-build:
     name: Fuzz build and canary
