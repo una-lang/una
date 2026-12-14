@@ -1292,6 +1292,54 @@ fn serve_port() -> u16 {
         .port()
 }
 
+/// #3089 focused bisection only (never merged): whether `UNA_3089_PROC` asks for the probe.
+fn probe3089() -> bool {
+    std::env::var("UNA_3089_PROC").is_ok_and(|value| !value.is_empty())
+}
+
+/// #3089 focused bisection only (never merged): the counters of process `pid` from /proc:
+/// minor faults, threads, VmRSS and VmData in KiB, involuntary switches, and the CPU time and
+/// run-queue wait of all its threads in ns (schedstat).
+fn proc3089(pid: u32) -> Option<[u64; 7]> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let close = stat.rfind(')')?;
+    let fields: Vec<&str> = stat.get(close + 2..)?.split_whitespace().collect();
+    // After the name, the fields start at field 3 (state).
+    let minflt: u64 = fields.get(10 - 3)?.parse().ok()?;
+    let threads: u64 = fields.get(20 - 3)?.parse().ok()?;
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let value = |key: &str| -> u64 {
+        status
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+            .and_then(|rest| rest.trim().trim_end_matches("kB").trim().parse().ok())
+            .unwrap_or(0)
+    };
+    let (rss, data, nvcsw) = (
+        value("VmRSS:"),
+        value("VmData:"),
+        value("nonvoluntary_ctxt_switches:"),
+    );
+    let (mut cpu, mut wait) = (0u64, 0u64);
+    for entry in std::fs::read_dir(format!("/proc/{pid}/task"))
+        .ok()?
+        .flatten()
+    {
+        if let Ok(text) = std::fs::read_to_string(entry.path().join("schedstat")) {
+            let mut parts = text.split_whitespace();
+            cpu += parts
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+            wait += parts
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+        }
+    }
+    Some([minflt, threads, rss, data, nvcsw, cpu, wait])
+}
+
 /// The early peers of `serve_prefix_early_peers`: how many connect, and the body each sends.
 const EARLY_PEERS: usize = 512;
 const EARLY_BODY: usize = 64 * 1024;
@@ -1362,6 +1410,11 @@ fn serve_prefix_run(
         );
     }
     let ready = began.elapsed().as_secs_f64() * 1000.0;
+    let before3089 = if probe3089() {
+        proc3089(child.id())
+    } else {
+        None
+    };
     let mut probe = connect();
     let sent = Instant::now();
     probe
@@ -1371,6 +1424,22 @@ fn serve_prefix_run(
     let _ = probe.read_to_end(&mut answer);
     let took = sent.elapsed().as_secs_f64() * 1000.0;
     let answer = String::from_utf8_lossy(&answer).into_owned();
+    if let Some(before) = before3089
+        && let Some(after) = proc3089(child.id())
+    {
+        eprintln!(
+            "proc3089 {name}: at ready minflt {} threads {} rss_kb {} data_kb {}; during probe minflt {} nvcsw {} cpu_us {} wait_us {} rss_kb {} took_ms {took:.2}",
+            before[0],
+            before[1],
+            before[2],
+            before[3],
+            after[0].saturating_sub(before[0]),
+            after[4].saturating_sub(before[4]),
+            after[5].saturating_sub(before[5]) / 1000,
+            after[6].saturating_sub(before[6]) / 1000,
+            after[2].saturating_sub(before[2]),
+        );
+    }
     let body = answer.rsplit("\r\n\r\n").next().unwrap_or("").to_owned();
     if let Some(peers) = peers {
         drop(peers.join().unwrap());
