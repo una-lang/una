@@ -21,7 +21,7 @@ pub newest_first[T](items: List[T]) -> List[T] = items.fold(initial: [],
 
 A rise is harmful only when some label computed from the variable before the rise is lower than the variable's final label. The checker therefore records reads instead of freezing the type at the binding.
 
-1. **Watched variables.** When a lambda parameter without an annotation is bound and its expected type holds a variable, it becomes a watched parameter. The variables at the positions where it receives data are watched for it. These are every position except those under an odd number of function parameters, and every position of an argument of an invariant kind parameter. Variables that later appear in a watched variable's value are watched too, links included, at the polarity they have there. A variable that occurs only where the lambda sends data, as `V` in `h: fn(V) -> Int`, is not watched. That matches #2795, where contravariant positions never failed.
+1. **Watched variables.** When a lambda parameter without an annotation is bound and its expected type holds a variable, it becomes a watched parameter. The variables at the positions where it receives data are watched for it. These are every position except those under an odd number of function parameters, and every position of an argument of an invariant kind parameter, the parameters of function types inside it included (`Vars::watch_in`, `whole`; review 1, L1). A variable keeps every parameter that watches it (review 1, L2). Variables that later appear in a watched variable's value are watched too, links included, at the polarity they have there. A variable that occurs only where the lambda sends data, as `V` in `h: fn(V) -> Int`, is not watched. That matches #2795, where contravariant positions never failed.
 2. **Reads.** Each time the checker computes a label from a watched variable, that is a read of it. A solved variable is read at its value then. An unsolved one is read as `public` at every position. Every label computation goes through one of these points in `Vars` and `Checker::labeled`:
    - **A solved variable replaced by its value**, in any resolution that keeps labels (`resolve_shape_in`, through `resolve_labeled`, `resolve_bound`, `resolve_labels` and `join`). Its labels then leave the variable: they are baked into the type being built.
    - **An unsolved variable left in the output of `Checker::labeled`.** Whatever computes a label from that output reads the variable as `public`.
@@ -29,9 +29,24 @@ A rise is harmful only when some label computed from the variable before the ris
    - **`Vars::head`.** It returns a variable's value with its top labels.
    - **Unification that copies a solved variable's value into an unsolved variable** (`unify_shapes`). The copy keeps the labels of that moment.
    - **The binding itself.** It keeps the values of the variables solved then, so those are read, which is the rule of #2795 for them. It reads no variable that is unsolved then.
-3. **Not reads.** A flow into a declared type (`flow_checked`) is not a read, because it is checked again with the final labels when the declaration ends (#2793). A resolution without labels (`Vars::resolve`) is not a read either. Unification that links two variables, or that solves an unsolved one, moves no label of a watched variable. A type that keeps an unsolved variable as a variable keeps its labels lazy.
-4. **The check.** Labels only rise, so only the first read of each variable matters. Once the declaration ends, each read variable's final type must flow into the type it had at that first read, as an argument flows into a parameter. The comparison is position by position, function results included. The variables inside that type take their final labels, since their own first reads bound them. If any flow fails, the parameter is U4001, once.
-5. **The repair.** The U4001 names the type the parameter receives. Its repair is an exact edit that annotates the parameter with that type, such as `acc: List[T]` or `acc: List[secret Int]`. A plain symbolic label `label(T)` on a `T` position is left out, since writing `T` gives it. If the type holds a label that no annotation can write (`label(T*)`, or a variable), the repair is advice in words instead.
+3. **Not reads.** A flow into a declared type (`flow_checked`) is not a read, because it is checked again with the final labels when the declaration ends (#2793). A resolution without labels (`Vars::resolve`) is not a read either. Unification that links two variables, or that solves an unsolved one, moves no label of a watched variable.
+
+   The exemption holds only for a flow whose types hold a variable *node* (`Flags::var`), since only those are recorded and checked again. A type can reach a variable through a lazy label `?v` alone (`Flags::var_label`, no node). Two examples are the `Int` or `Bool` result of a call of a user generic function, raised by `summary::raise_at` with `Vars::label_of`, and a generic function used as a value. Such a flow is checked once. So `flow_checked` resolves it in the current mode, and settling `?v` there records the read (review 1, High, P1).
+
+   Fix chosen: option (b), recording the read, rather than option (a), recording the flow again when it holds a lazy label. Reasons:
+   - (b) reports at the parameter, with the annotation repair, as for every other read.
+   - (b) changes nothing outside watched variables, so no program without an unannotated lambda parameter changes verdict, and editions `0.1` and `0.2` are untouched.
+   - (b) keeps the three programs accepted: their flows of generic results go into parameters whose types are variables, so those flows hold a variable node and stay in `Off`.
+   - (a) would report at the argument, and would re-check lazy-label flows in every declaration of every edition. That is a wider change, which a separate card can weigh for the non-lambda case. A type that keeps an unsolved variable as a variable keeps its labels lazy.
+4. **The check.** Labels only rise, so only the first read of each variable matters. Once the declaration ends, each read variable's final type must flow into the type it had at that first read, as an argument flows into a parameter. The comparison is position by position, function results included. The variables inside that type take their final labels, since their own first reads bound them. If any flow fails, every parameter that shares the variable is U4001, once each, with its own repair. Annotating only the first could move the error to the next one, since the read may have gone through any of them (P8). Following every repair removes every error: an annotated parameter is not watched.
+5. **The repair.** The U4001 names the type the parameter receives. Its repair is an exact edit that annotates the parameter with that type, such as `acc: List[T]` or `acc: List[secret Int]`. A plain symbolic label `label(T)` on a `T` position is left out, since writing `T` gives it; `show_annotation` clears the symbols once the starred and lazy ones have returned `None`.
+
+   Refinements (ADR 0103, review 1, L3): `labeled` keeps the refinements of a refined element type, and `ShowLabeled` with `Written` writes a refined position by its name (`refined_display`). So a fold over `List[Pos]` gets `acc: List[Pos]`, which keeps `Pos`'s obligations. The repair is advice in words instead in these cases:
+   - the type holds a label that no annotation can write (`label(T*)`, `?v`, a variable);
+   - a refinement has no written name;
+   - a function type carries refinements, which `ShowLabeled` does not print (`writable_refinements`).
+
+   An edit that drops a refinement is never offered.
 
 ## 3. Why this is sound
 
@@ -43,15 +58,31 @@ A rise is harmful only when some label computed from the variable before the ris
 - So every label the checker computed in the declaration from the parameter's type equals what it computes when the parameter is annotated with its final type. Every flow involving that type is checked at final labels.
 - An annotated parameter is checked by the existing rules: the expected type flows into the annotation, and that flow is checked again once the variables are final (`spec/07 §7` rule 2, #2793). So the declaration as written passes every check the annotated declaration passes.
 
-**Assumption I1, human-reviewed and not proven.** The argument needs every label computation on a type that may hold a variable to start from one of the read points of §2. In other words, no code computes a label straight from a type it did not resolve through `Vars` with labels. This is also what makes today's checker read solved variables correctly. A computation that skipped resolution would read a solved variable as `public`, which is a bug of its own, whatever this card does.
+**Assumption I1, human-reviewed and not proven.** The argument needs every label the checker computes from a watched variable to pass one of the read points of §2. There are two ways a label leaves a variable:
+- **A variable node,** resolved with labels through `Vars` (`resolve_shape_in`, `head`, the unification copy), or left unsolved in `labeled`'s output.
+- **A lazy label `?v`** on a type that may hold no node at all (`Flags::var_label` without `Flags::var`), settled into a label by `settle_label`.
 
-I1 was checked by reading every `deep_label`, `top_label`, `every_label`, `sent_label`, `computed_label` and `argument_label` call in `crates/una-check/src/types` that is not written as `self.labeled(..).f()`. There were 82 such calls, and each falls in one of these groups:
-- its input is a local bound from `self.labeled(..)`: `call.rs`, `set.rs`, `hash.rs`, `map.rs`, `priority.rs`, `seq.rs`, `bit_set.rs`, `dense.rs`, `stmt.rs`, `switch.rs` and `effects.rs`;
-- its input is a declared type, which holds no unification variable: `timing.rs`, `authority.rs`, `env.rs`, and `call.rs:1685`;
-- it runs after the declaration is checked: `elab.rs`;
-- it builds a type that keeps the variable and joins a lazy `?v` label onto it, so nothing is read: `summary.rs` `raise_at`.
+So I1 has two parts:
+- **(a) No code computes a label from a type it did not resolve through `Vars` with labels.** A computation that skipped resolution would read a solved variable as `public`, and lose a lazy label: a bug of its own, whatever this card does.
+- **(b) No resolution runs in `ReadMode::Off` unless its result is checked again with the final labels.** `Off` is set in three places:
+  - `flow_checked`, only when a type of the flow holds a variable node (the High of review 1 was this part);
+  - `Vars::resolve`, which erases every label, lazy ones included;
+  - `settle_flows`, after the declaration is typed.
 
-The reviewer should re-read these groups.
+**The audit, by count.** Counted with `grep -E '\.(deep_label|top_label|every_label|sent_label|computed_label|argument_label)\('` over `crates/una-check/src/types/*.rs` without `*_tests.rs`, at head 2ccb70ea3. There are 149 calls:
+- **36** are written inline on `self.labeled(..)` or `checker.labeled(..)`.
+- **34** are in `ty.rs` and `unify.rs`: the label functions' own recursion, `combine`, and `settle_label` (which this card hooks).
+- **79** others, each in one of these groups:
+  - its input is a local bound from `self.labeled(..)`: `call.rs`, `set.rs`, `hash.rs`, `map.rs`, `priority.rs`, `seq.rs`, `bit_set.rs`, `dense.rs`, `stmt.rs` and `effects.rs`;
+  - its input is a declared type, which holds no unification variable: `timing.rs`, `authority.rs`, `env.rs`, `between.rs`, and `call.rs:1685`;
+  - it runs after the declaration is checked: `elab.rs`;
+  - it reads a type that keeps the variable and joins a lazy `?v` label onto it, so the read happens later, when that label is settled: `summary.rs` `raise_at`. That settling is part (b).
+
+  Review 1 counted 115 with a pattern that also took some of the inline or internal calls. The 36 inline calls go through `labeled` by construction.
+
+**Part (b) by reading.** Every `set_mode(ReadMode::Off)` in the change: `flow_checked`, guarded by `checked_again`; `Vars::resolve`; `settle_flows`. Nothing else sets `Off`.
+
+The reviewer should re-read both parts.
 
 ### The leak shapes of #2795's reviews
 
@@ -67,6 +98,7 @@ Each shape below is refused under the new rule, for the reason given. Each reaso
 | A variable solved at the binding to another variable that rises later (review 4: q04, q04b, g16) | The binding reads the solved outer variable. The inner variable is watched through the value, and the body's read of the parameter reads it | The inner variable rises after that read |
 | An accumulator started from a public value (`fold(initial: 0, ...)` over labeled values; the 17 cases of #2795) | The binding reads `A`, solved to `Int` | `A` rises: the rule of #2795, kept |
 | Binding paths: a lambda in a kind constructor, a list, a record field, a nested lambda, a handler, `together for`, a `for` body (review 4, area 1) | All of them bind through `Checker::lambda` | As above |
+| A lazy label into a declared type (review 1 of #3101, P1: `apply(fn(x) -> keep(n: same(x, b: 0)), a: s)`) | The flow of `same`'s `Int` result, labeled `?u`, into `keep`'s `n: Int` holds no variable node, so it runs in the current mode. Settling `?u` reads `V` at `Int` | `a: s` raises `V` to `secret Int`: U4001 at `x` |
 | Annotated parameters (review 4, area 2) | Not watched. The expected type flows into the annotation, and that flow is checked again | Unchanged |
 
 Unchanged and outside this rule:
@@ -108,14 +140,15 @@ A declaration has one edition, so it records only one of the two. `settle_flows`
 - `flow_checked` and `Vars::resolve` run in `ReadMode::Off`.
 
 **Data.**
-- `Vars.watched: Vec<Option<usize>>`, by variable: the index of the watched parameter.
+- `Vars.watched: Vec<Vec<usize>>`, by variable: the indices of every watched parameter that shares it, in binding order.
+- `Vars.watched_whole: Vec<bool>`: whether the variable was met inside an invariant kind argument.
 - `Vars.watching: bool`, the fast path when nothing is watched.
 - `Vars.reads: RefCell<BTreeMap<usize, FirstRead>>`: the first read per variable, with its value then (`None` when unsolved). It is deterministic, since it is a `BTreeMap`.
 - `Vars.mode: Cell<ReadMode>`.
 - `Checker.watched_params: Vec<WatchedParam>`: span, name and expected type. It replaces `unsettled_reads`, and `UnsettledRead` and `read_labels` are gone.
 
 **Complexity.**
-- **Watching.** Each variable is watched at most once, and its value is walked once: O(S) for the nodes walked, O(N) over the declaration.
+- **Watching.** A variable's value is walked once per parameter that shares it, plus once more when it is first met inside an invariant kind argument: O(P × N) over the declaration for `P` parameters sharing a variable, O(N) when none is shared, which is the usual case.
 - **Reads.** A resolution that meets no watched variable costs O(1) extra per variable met, or nothing when none is watched. A read of a watched variable costs O(log V) for the `BTreeMap`. `note_unsolved` costs O(S) for the nodes of the output that hold a variable, and only when some variable is watched. The flags make it skip every subtree without a variable.
 - **Settle.** One `labeled` and one `violation` walk per read variable: O(V × (S + log D)). That is the order of #2795's settle, which was per parameter.
 - **Space.** O(V) for the variables and reads, and the values are shared nodes.
@@ -124,6 +157,7 @@ A declaration has one edition, so it records only one of the two. `settle_flows`
 **Exact cases.**
 - **Must refuse.** These are kept unchanged: every refused case of #2793, `generic_fn_result_*` at 0.5, `_0_3` and `_0_1`, including the `read_*`, `of_lambda_read`, `fn_param_*`, `param_bound_raise*` and `_run_*` cases, and the 17 cases that gained a U4001 at a `fold` accumulator. Their verdicts are expected to stay. The extra U4001 at accumulators that no code reads may go away; each such change is judged when the run shows it.
 - **Accepted twins.** Existing: `generic_fn_result_direct_controls_ok`, `_of_lambda_controls_ok`, `_fn_param_controls_ok`, `_param_bound_raise_controls_ok`, `_for_loop_controls_ok`, `_conservative_repaired`. New: `generic_fn_result_param_transparent` (0.5) and `_0_3`. They hold, for each leak shape, the same program without the read: a raise without a read, a parameter passed through, a parameter of function type never called, and the `fold` from `[]` over labeled elements and inside a generic function.
+- **Review 1 of #3101.** `generic_fn_result_param_lazy_label` (0.5) and `_0_3` must refuse P1: U4001 at `x`, 12:43. Their accepted twins are `generic_fn_result_param_lazy_label_controls_ok` (0.5) and `_0_3`: the same lambda over a public value, and an annotated `secret Int` parameter.
 - **Must accept again.** `gate1_list_shapes` (0.3), `generic_fold_append` (0.3) and `generic_result_summaries` (0.5), each now `-- expect: ok`.
 - **Still refused in the stable editions.** These are new, and each copies the program of `main` with `main`'s expectations:
   - `gate1_list_shapes_0_1` and `_0_2`: U4001 at the accumulators of `newest_first` and `ranked_by`;

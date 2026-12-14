@@ -1,0 +1,16 @@
+-- test: the accepted twin of generic_fn_result_param_lazy_label: the same lambda, whose variable stays `public`, and the same read with the parameter annotated `secret Int` into a `secret Int` result (spec/07 §7 rule 2, #3101): accept
+-- spec: spec/07 §7
+-- expect: ok
+module sw
+
+pub same[T: Eq](a: T, b: T) -> Int = if a == b then 1 else 0
+
+keep(n: Int) -> Int = n
+
+apply[V](f: fn(V) -> Int, a: V) -> Int = f(a)
+
+apply_secret[V](f: fn(V) -> secret Int, a: V) -> secret Int = f(a)
+
+pub public_value(p: Int) -> Int = apply(fn(x) -> keep(n: same(x, b: 0)), a: p)
+
+pub annotated(s: secret Int) -> secret Int = apply_secret(fn(x: secret Int) -> same(x, b: 0), a: s)

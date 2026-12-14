@@ -58,13 +58,10 @@ pub(crate) enum ReadMode {
     Off,
 }
 
-/// The first read of the labels of a watched variable (#3101): which lambda parameter watches
-/// it, and its value then, or `None` when it was unsolved, so read as `public` at every
-/// position.
+/// The first read of the labels of a watched variable (#3101): its value then, or `None` when
+/// it was unsolved, so read as `public` at every position.
 #[derive(Clone, Debug)]
 pub(crate) struct FirstRead {
-    /// The index of the parameter in [`super::check::Checker::watched_params`].
-    pub(crate) param: usize,
     /// The variable's value when it was first read; its own labels are what the code read.
     pub(crate) value: Option<Ty>,
 }
@@ -91,11 +88,16 @@ pub(crate) struct Vars {
     /// variable of the found side takes the refinements the expected side writes (ADR 0103
     /// rule 5: the expected type fixes a type argument).
     expected_wins: bool,
-    /// For each variable, the lambda parameter without an annotation that receives data at a
-    /// position of it (#3101): its index in the checker's list of watched parameters. A
-    /// variable met only at a contravariant position of such a parameter's type is not
+    /// For each variable, the lambda parameters without an annotation that receive data at a
+    /// position of it (#3101), by their index in the checker's list of watched parameters, in
+    /// the order they were bound: every parameter that shares the variable, so that the U4001
+    /// and its repair name each of them. A variable met only at a contravariant position of
+    /// such a parameter's type, outside an argument of an invariant kind parameter, is not
     /// watched, since the lambda sends data there and does not receive it.
-    watched: Vec<Option<usize>>,
+    watched: Vec<Vec<usize>>,
+    /// For each variable, whether it was met inside an argument of an invariant parameter of a
+    /// kind, where every position is watched, function parameters included (ADR 0046).
+    watched_whole: Vec<bool>,
     /// Whether any variable is watched: when none is, no read is recorded, in O(1).
     watching: bool,
     /// The first read of each watched variable that code read, by variable (#3101).
@@ -115,6 +117,7 @@ impl Vars {
             saw_unknown: false,
             expected_wins: false,
             watched: Vec::new(),
+            watched_whole: Vec::new(),
             watching: false,
             reads: RefCell::new(BTreeMap::new()),
             mode: Cell::new(ReadMode::Read),
@@ -126,63 +129,92 @@ impl Vars {
         self.mode.replace(mode)
     }
 
-    /// The parameter that watches `var`, if any.
-    fn watcher(&self, var: usize) -> Option<usize> {
-        self.watched.get(var).copied().flatten()
+    /// The parameters that watch `var`, in the order they were bound; empty when none does.
+    pub(crate) fn watchers(&self, var: usize) -> &[usize] {
+        self.watched.get(var).map_or(&[][..], Vec::as_slice)
     }
 
     /// Watches the variables at the positions of `ty` where a value of `ty` carries data in,
     /// for the parameter `param` (#3101): every position but those under an odd number of
-    /// function parameters, through the values of solved variables. `covariant` is the
-    /// polarity of `ty` itself. A variable already watched is not walked again, so each
-    /// variable is walked once per declaration: O(S) for the nodes of the values walked.
+    /// function parameters, every position of an argument of an invariant parameter of a kind,
+    /// function parameters included, and so on through the values of solved variables.
+    /// `covariant` is the polarity of `ty` itself. A variable is walked again only for a
+    /// parameter, or a reason (`whole`), it was not yet watched for, so each variable is walked
+    /// at most twice per parameter that shares it: O(P × S) for the `P` parameters that share
+    /// a variable and the nodes `S` of the values walked, O(S) when none is shared.
     pub(crate) fn watch(&mut self, ty: &Ty, param: usize, covariant: bool) {
+        self.watch_in(ty, param, covariant, false);
+    }
+
+    /// [`Vars::watch`]; `whole` inside an argument of an invariant kind parameter.
+    fn watch_in(&mut self, ty: &Ty, param: usize, covariant: bool, whole: bool) {
         if !ty.flags().var {
             return;
         }
         match ty {
             Ty::Var(var) => {
-                if !covariant {
+                if !covariant && !whole {
                     return;
                 }
-                if self.watched.len() <= *var {
-                    self.watched.resize(*var + 1, None);
+                let var = *var;
+                if self.watched.len() <= var {
+                    self.watched.resize(var + 1, Vec::new());
+                    self.watched_whole.resize(var + 1, false);
                 }
-                if self.watched[*var].is_some() {
+                let new_param = !self.watched[var].contains(&param);
+                let new_whole = whole && !self.watched_whole[var];
+                if !new_param && !new_whole {
                     return;
                 }
-                self.watched[*var] = Some(param);
+                if new_param {
+                    self.watched[var].push(param);
+                }
+                if new_whole {
+                    self.watched_whole[var] = true;
+                }
                 self.watching = true;
-                if let Some(value) = self.slots.get(*var).and_then(|slot| slot.value.clone()) {
-                    self.watch(&value, param, true);
+                if let Some(value) = self.slots.get(var).and_then(|slot| slot.value.clone()) {
+                    let whole = self.watched_whole[var];
+                    // A new reason walks the value for every parameter of the variable.
+                    let params = if new_whole {
+                        self.watched[var].clone()
+                    } else {
+                        vec![param]
+                    };
+                    for each in params {
+                        self.watch_in(&value, each, true, whole);
+                    }
                 }
             }
             Ty::Labeled(_, inner) | Ty::Refined(_, inner) | Ty::Measured(_, inner) => {
-                self.watch(inner, param, covariant);
+                self.watch_in(inner, param, covariant, whole);
             }
-            Ty::List(element) | Ty::Dense(_, element) => self.watch(element, param, covariant),
+            Ty::List(element) | Ty::Dense(_, element) => {
+                self.watch_in(element, param, covariant, whole);
+            }
             Ty::Map(key, value) => {
-                self.watch(key, param, covariant);
-                self.watch(value, param, covariant);
+                self.watch_in(key, param, covariant, whole);
+                self.watch_in(value, param, covariant, whole);
             }
             Ty::Kind(id, args) => {
                 let kinds = self.kinds.clone();
                 for (index, arg) in args.iter().enumerate() {
-                    // An invariant argument carries data both ways (ADR 0046).
+                    // An invariant argument carries data both ways (ADR 0046): every position
+                    // of it is watched, function parameters included.
                     let invariant = kinds.is_invariant(*id, index);
-                    self.watch(arg, param, covariant || invariant);
+                    self.watch_in(arg, param, covariant || invariant, whole || invariant);
                 }
             }
             Ty::Coll(_, args) => {
                 for arg in args.iter() {
-                    self.watch(arg, param, covariant);
+                    self.watch_in(arg, param, covariant, whole);
                 }
             }
             Ty::Fn(function) => {
                 for p in function.params.iter() {
-                    self.watch(p, param, !covariant);
+                    self.watch_in(p, param, !covariant, whole);
                 }
-                self.watch(&function.result, param, covariant);
+                self.watch_in(&function.result, param, covariant, whole);
             }
             _ => {}
         }
@@ -257,14 +289,13 @@ impl Vars {
     /// Records the first read of `var`, if it is watched: its value then, or `None`. Labels
     /// only rise, so the first read is the one every later label must stay below.
     fn note(&self, var: usize, value: Option<&Ty>) {
-        let Some(param) = self.watcher(var) else {
+        if self.watchers(var).is_empty() {
             return;
-        };
+        }
         self.reads
             .borrow_mut()
             .entry(var)
             .or_insert_with(|| FirstRead {
-                param,
                 value: value.cloned(),
             });
     }
@@ -636,8 +667,11 @@ impl Vars {
         }
         // A watched variable's value carries the data its positions receive: the variables in
         // it, a variable it links to included, are watched for the same parameter (#3101).
-        if let Some(param) = self.watcher(var) {
-            self.watch(&ty, param, true);
+        if self.watchers(var).first().is_some() {
+            let whole = self.watched_whole.get(var).copied().unwrap_or(false);
+            for param in self.watchers(var).to_vec() {
+                self.watch_in(&ty, param, true, whole);
+            }
         }
         if let Some(slot) = self.slots.get_mut(var) {
             slot.value = Some(ty);

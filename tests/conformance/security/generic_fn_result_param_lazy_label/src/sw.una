@@ -1,0 +1,12 @@
+-- test: a lambda parameter whose labels reach a flow into a declared type only through the lazy label of a generic call's result (`same(x, b: 0)`, an `Int` labeled by its type argument) is read there, so its variable rising later, here by the argument `a: s` checked after the lambda, is U4001 at the parameter (spec/07 §7 rule 2, #3101, review 1): reject
+-- spec: spec/07 §7
+-- expect: error U4001 at src/sw.una:12:43
+module sw
+
+pub same[T: Eq](a: T, b: T) -> Int = if a == b then 1 else 0
+
+keep(n: Int) -> Int = n
+
+apply[V](f: fn(V) -> Int, a: V) -> Int = f(a)
+
+pub leak(s: secret Int) -> Int = apply(fn(x) -> keep(n: same(x, b: 0)), a: s)

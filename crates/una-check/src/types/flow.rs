@@ -652,13 +652,6 @@ impl Checker<'_, '_, '_> {
         let reads = self.vars.take_reads();
         let top = self.top();
         for (var, read) in reads {
-            let Some(param) = self.watched_params.get(read.param).cloned() else {
-                continue;
-            };
-            let place = self.report.location(param.span);
-            if refused.contains(&place) {
-                continue;
-            }
             let final_ty = self.labeled(&Ty::Var(var));
             // A variable then unsolved had no label: `public` at every position. A solved one
             // had its value's own labels; the variables inside it are compared at their own
@@ -672,21 +665,44 @@ impl Checker<'_, '_, '_> {
             else {
                 continue;
             };
-            refused.insert(place);
-            let receives = self.labeled(&param.expected);
-            let mut diagnostic = self.report.make(
-                Code::U4001,
-                param.span,
+            // Every parameter that shares the variable receives the risen labels, and the
+            // read may be through any of them: each is U4001 with the repair that annotates
+            // it, so following every repair removes every error (#3101, review 1, L2).
+            let params: Vec<WatchedParam> = self
+                .vars
+                .watchers(var)
+                .iter()
+                .filter_map(|index| self.watched_params.get(*index).cloned())
+                .collect();
+            let shared = (params.len() > 1).then(|| {
+                let names: Vec<String> = params.iter().map(|p| format!("`{}`", p.name)).collect();
                 format!(
-                    "lambda parameter `{}` receives `{}`, but code read the labels of its type before they rose to that: a flow from `{from}` to `{to}`",
-                    param.name,
-                    ShowLabeled(&receives, self)
-                ),
-            );
-            diagnostic
-                .repairs
-                .push(self.annotate_repair(&param, &receives));
-            self.report.push(diagnostic);
+                    "; the lambda parameters {} share this type variable, so annotate each of them",
+                    names.join(", ")
+                )
+            });
+            for param in &params {
+                let place = self.report.location(param.span);
+                if refused.contains(&place) {
+                    continue;
+                }
+                refused.insert(place);
+                let receives = self.labeled(&param.expected);
+                let mut diagnostic = self.report.make(
+                    Code::U4001,
+                    param.span,
+                    format!(
+                        "lambda parameter `{}` receives `{}`, but code read the labels of its type before they rose to that: a flow from `{from}` to `{to}`{}",
+                        param.name,
+                        ShowLabeled(&receives, self),
+                        shared.as_deref().unwrap_or_default()
+                    ),
+                );
+                diagnostic
+                    .repairs
+                    .push(self.annotate_repair(param, &receives));
+                self.report.push(diagnostic);
+            }
         }
     }
 
@@ -711,12 +727,16 @@ impl Checker<'_, '_, '_> {
         }
     }
 
-    /// `ty`, labels included, as an annotation writes it, or `None` when it holds a label that
-    /// no annotation can write: a starred symbolic label `label(T*)`, or a variable. A plain
-    /// symbolic label `label(T)` is left out, since it stands for the labels of the values of
-    /// `T`, which writing `T` gives (`spec/07 §7` rule 8). O(S).
+    /// `ty`, labels included, as an annotation writes it, or `None` when no annotation writes
+    /// it exactly: a starred symbolic label `label(T*)`, a lazy label `?v` or a variable, a
+    /// refinement that has no written name (`refined_display`), or a function type with
+    /// refinements, which [`ShowLabeled`] does not show. A refined element type with a name, as
+    /// `List[Pos]`, is written by that name (`Pos`), so the annotation keeps its refinements
+    /// and the obligations they give (ADR 0103). A plain symbolic label `label(T)` is left
+    /// out, since it stands for the labels of the values of `T`, which writing `T` gives
+    /// (`spec/07 §7` rule 8). O(S).
     pub(crate) fn show_annotation(&self, ty: &Ty) -> Option<String> {
-        if ty.flags().var {
+        if ty.flags().var || !self.writable_refinements(ty) {
             return None;
         }
         let unwritable = std::cell::Cell::new(false);
@@ -728,9 +748,10 @@ impl Checker<'_, '_, '_> {
             {
                 unwritable.set(true);
             }
+            // Only plain symbols are left once a starred or lazy one returns `None` below, and
+            // writing `T` gives a plain one: every symbol is dropped.
             let mut out = label.clone();
-            out.symbols
-                .retain(|s| s.ends_with('*') || s.starts_with('?'));
+            out.symbols.clear();
             out
         });
         if unwritable.get() {
@@ -739,26 +760,30 @@ impl Checker<'_, '_, '_> {
         Some(ShowLabeled(&written, &super::check::Written(self)).to_string())
     }
 
-    /// Records that code may read the labels of a value of type `ty` at `span`, described by
-    /// `what`, from now on, while a variable in `ty` may still rise: once the declaration ends,
-    /// every label `ty` then has MUST be below the label it has now, at every position the
-    /// code could observe, function results included, a variable unsolved now counted as
-    /// `public`, or the code computed with labels that were too low (U4001 at `span`, #2793).
-    /// Editions `0.1` and `0.2` only; later editions watch the variables instead (#3101).
-    /// A lambda records each parameter when it binds it, before its body is checked.
-    pub(crate) fn read_labels(&mut self, span: Span, ty: &Ty, what: &str) {
-        if !self.labels() || !ty.flags().var {
-            return;
+    /// Whether every refinement in `ty` is written by [`ShowLabeled`] as source: each refined
+    /// position has a written name, and no function type carries refinements. O(S).
+    fn writable_refinements(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Refined(refinements, inner) => {
+                self.env.refined_display(refinements, "_").is_some()
+                    && self.writable_refinements(inner)
+            }
+            Ty::Labeled(_, inner) | Ty::Measured(_, inner) => self.writable_refinements(inner),
+            Ty::List(element) | Ty::Dense(_, element) => self.writable_refinements(element),
+            Ty::Map(key, value) => {
+                self.writable_refinements(key) && self.writable_refinements(value)
+            }
+            Ty::Kind(_, args) | Ty::Coll(_, args) => {
+                args.iter().all(|arg| self.writable_refinements(arg))
+            }
+            Ty::Fn(function) => {
+                function.refinements.params.iter().all(Vec::is_empty)
+                    && function.refinements.result.is_empty()
+                    && function.params.iter().all(|p| self.writable_refinements(p))
+                    && self.writable_refinements(&function.result)
+            }
+            _ => true,
         }
-        let label = self.deep(ty);
-        let assumed = self.labeled(ty);
-        self.unsettled_reads.push(UnsettledRead {
-            span,
-            ty: ty.clone(),
-            label,
-            assumed,
-            what: what.to_owned(),
-        });
     }
 
     /// [`Checker::flow`] into `expected`; the message shows `shown` instead when given, and
@@ -788,11 +813,17 @@ impl Checker<'_, '_, '_> {
         into: &str,
         advice: Option<String>,
     ) {
-        // A comparison made again with the final labels when a variable in it may rise: it
-        // reads no label the code assumes (#3101).
-        let saved = self.vars.set_mode(ReadMode::Off);
+        // A flow whose types hold a variable node is checked again with the final labels below,
+        // so it reads no label the code assumes (#3101). A flow whose types reach a variable
+        // only through a lazy label `?v`, as the `Int` result of a call of a generic function
+        // (`summary::raise_at`), is not checked again: settling `?v` here reads `v`, recorded
+        // as for any other label the code computes (#3101, review 1, High).
+        let checked_again = found.flags().var || expected.flags().var;
+        let saved = checked_again.then(|| self.vars.set_mode(ReadMode::Off));
         let (found_ty, expected_ty) = (self.labeled(found), self.labeled(expected));
-        self.vars.set_mode(saved);
+        if let Some(saved) = saved {
+            self.vars.set_mode(saved);
+        }
         let top = self.top();
         let Some((from, to, covariant)) =
             violation(&found_ty, &expected_ty, true, &top, &self.env.kind_labels)
