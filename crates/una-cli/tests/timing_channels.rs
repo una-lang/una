@@ -1340,6 +1340,113 @@ fn proc3089(pid: u32) -> Option<[u64; 7]> {
     Some([minflt, threads, rss, data, nvcsw, cpu, wait])
 }
 
+/// #3089 focused bisection only (never merged): `perf stat` attached to a run, counting only
+/// between `enable` and `disable` on its control FIFO.
+struct Perf3089 {
+    child: std::process::Child,
+    ctl: std::fs::File,
+    acks: std::sync::mpsc::Receiver<String>,
+    out: PathBuf,
+}
+
+impl Perf3089 {
+    fn start(perf: &str, pid: u32, name: &str) -> Option<Self> {
+        let dir = std::env::temp_dir().join(format!("perf3089-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok()?;
+        let (ctl_path, ack_path, out) = (dir.join("ctl"), dir.join("ack"), dir.join("out"));
+        for fifo in [&ctl_path, &ack_path] {
+            if !Command::new("mkfifo").arg(fifo).status().ok()?.success() {
+                return None;
+            }
+        }
+        // Read and write: opening a FIFO so never blocks, whether or not perf opened it.
+        let ctl = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&ctl_path)
+            .ok()?;
+        let ack = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&ack_path)
+            .ok()?;
+        let child = Command::new(perf)
+            .args(["stat", "-x", ",", "-e"])
+            .arg("instructions:u,cycles:u,branches:u,branch-misses:u,L1-icache-load-misses:u")
+            .args(["-D", "-1", "--control"])
+            .arg(format!(
+                "fifo:{},{}",
+                ctl_path.display(),
+                ack_path.display()
+            ))
+            .arg("-p")
+            .arg(pid.to_string())
+            .arg("-o")
+            .arg(&out)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        let (send, acks) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let mut lines = std::io::BufReader::new(ack);
+            let mut line = String::new();
+            while lines.read_line(&mut line).is_ok_and(|n| n > 0) {
+                if send.send(std::mem::take(&mut line)).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut counting = Self {
+            child,
+            ctl,
+            acks,
+            out,
+        };
+        if counting.command("enable") {
+            Some(counting)
+        } else {
+            let _ = counting.child.kill();
+            let _ = counting.child.wait();
+            None
+        }
+    }
+
+    fn command(&mut self, what: &str) -> bool {
+        writeln!(self.ctl, "{what}").is_ok()
+            && self
+                .acks
+                .recv_timeout(Duration::from_secs(10))
+                .is_ok_and(|ack| ack.starts_with("ack"))
+    }
+
+    fn finish(mut self, name: &str, took: f64) {
+        let disabled = self.command("disable");
+        let _ = Command::new("kill")
+            .args(["-INT", &self.child.id().to_string()])
+            .status();
+        let _ = self.child.wait();
+        let text = std::fs::read_to_string(&self.out).unwrap_or_default();
+        let counts: Vec<String> = text
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split(',').collect();
+                Some(format!("{}={}", fields.get(2)?, fields.first()?))
+            })
+            .collect();
+        eprintln!(
+            "perf3089 {name}: disabled {disabled} took_ms {took:.2} {}",
+            counts.join(" ")
+        );
+        if let Some(dir) = self.out.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
 /// The early peers of `serve_prefix_early_peers`: how many connect, and the body each sends.
 const EARLY_PEERS: usize = 512;
 const EARLY_BODY: usize = 64 * 1024;
@@ -1415,6 +1522,10 @@ fn serve_prefix_run(
     } else {
         None
     };
+    let counting3089 = std::env::var("UNA_3089_PERF")
+        .ok()
+        .filter(|perf| !perf.is_empty())
+        .and_then(|perf| Perf3089::start(&perf, child.id(), name));
     let mut probe = connect();
     let sent = Instant::now();
     probe
@@ -1423,6 +1534,9 @@ fn serve_prefix_run(
     let mut answer = Vec::new();
     let _ = probe.read_to_end(&mut answer);
     let took = sent.elapsed().as_secs_f64() * 1000.0;
+    if let Some(counting) = counting3089 {
+        counting.finish(name, took);
+    }
     let answer = String::from_utf8_lossy(&answer).into_owned();
     if let Some(before) = before3089
         && let Some(after) = proc3089(child.id())
