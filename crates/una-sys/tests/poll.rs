@@ -3,7 +3,7 @@
 //! that is close-on-exec.
 
 // Tests may unwrap freely (compiler/conventions.md §1).
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd};

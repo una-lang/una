@@ -4,6 +4,9 @@
 //! time-based checks of `una-cli/tests/common/timing.rs` (Owner decision 61), which a unit test
 //! of `src` may not call.
 
+// Tests may unwrap freely (compiler/conventions.md §1).
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
+
 use std::net::{IpAddr, Ipv4Addr};
 
 #[path = "../../una-cli/tests/common/timing.rs"]

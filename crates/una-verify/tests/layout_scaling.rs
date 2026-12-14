@@ -4,6 +4,9 @@
 //! bound goes through the policy of time-based checks of `una-cli/tests/common/timing.rs`
 //! (Owner decisions 61 and 67), which a unit test of `src` may not call.
 
+// Tests may unwrap freely (compiler/conventions.md §1).
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
+
 use std::time::Instant;
 
 #[path = "../../una-cli/tests/common/timing.rs"]

@@ -5,7 +5,7 @@
 //! decisions 61 and 67), which a unit test of `src` may not call.
 
 // Tests may unwrap freely (compiler/conventions.md §1).
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use std::time::{Duration, Instant};
 
