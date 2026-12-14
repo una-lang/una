@@ -412,6 +412,7 @@ impl<'p> Machine<'p, '_> {
             "next" => self.server_next(span),
             "reply" => self.server_reply(args),
             "close" => {
+                una_sys::probe::dump();
                 if let Some(serving) = &self.run.serve
                     && !serving.closed.replace(true)
                 {

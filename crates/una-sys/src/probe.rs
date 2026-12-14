@@ -3,6 +3,7 @@
 #![allow(unsafe_code)]
 #![allow(missing_docs)]
 
+use std::alloc::GlobalAlloc;
 use std::cell::RefCell;
 use std::io::Write;
 use std::sync::OnceLock;
@@ -24,7 +25,6 @@ struct State {
     line: String,
     start: Vec<[u64; 3]>,
     open: bool,
-    marks: String,
 }
 
 thread_local! {
@@ -120,38 +120,161 @@ fn tid() -> i64 {
     0
 }
 
-fn threads() -> String {
-    let mut out = Vec::new();
-    if let Ok(entries) = std::fs::read_dir("/proc/self/task") {
-        for entry in entries.flatten() {
-            let id = entry.file_name().to_string_lossy().into_owned();
-            let text = std::fs::read_to_string(entry.path().join("schedstat")).unwrap_or_default();
-            let ns = text.split_whitespace().next().unwrap_or("x").to_owned();
-            out.push(format!("{id}:{ns}"));
-        }
-    }
-    out.sort();
-    out.join(",")
+static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LIVE_B: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+static LIVE_N: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+static LINES: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+thread_local! {
+    static PAUSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TALLY: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
 }
 
-/// At point `i`: this thread's id and its counter values, and at points 1 and 9 every thread's
-/// time, kept for the next line.
+/// Called once at the start of the process.
+pub fn start() {
+    if on() {
+        ON.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn tally(slot: usize, bytes: usize) {
+    if !ON.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if PAUSE.try_with(|p| p.get()).unwrap_or(true) {
+        return;
+    }
+    let _ = TALLY.try_with(|t| {
+        let mut v = t.get();
+        v[slot] += 1;
+        v[slot + 1] += bytes as u64;
+        t.set(v);
+    });
+    let sign: i64 = if slot == 0 { 1 } else { -1 };
+    LIVE_B.fetch_add(sign * bytes as i64, std::sync::atomic::Ordering::Relaxed);
+    LIVE_N.fetch_add(sign, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The process's allocator, with numbered tallies.
+pub struct Counting;
+
+// SAFETY: every method forwards to `System` with the caller's arguments unchanged, so each keeps
+// the contract the caller met; the tallies use no allocation.
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        // SAFETY: the caller's `layout` meets `alloc`'s contract.
+        let p = unsafe { std::alloc::System.alloc(layout) };
+        if !p.is_null() {
+            tally(0, layout.size());
+        }
+        p
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        // SAFETY: as for `alloc`.
+        let p = unsafe { std::alloc::System.alloc_zeroed(layout) };
+        if !p.is_null() {
+            tally(0, layout.size());
+        }
+        p
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: the caller passes a block of this allocator, which is `System`'s.
+        unsafe { std::alloc::System.dealloc(ptr, layout) };
+        tally(2, layout.size());
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new: usize) -> *mut u8 {
+        // SAFETY: the caller passes a block of this allocator with `layout` and a valid size.
+        let p = unsafe { std::alloc::System.realloc(ptr, layout, new) };
+        if !p.is_null() {
+            tally(2, layout.size());
+            tally(0, new);
+        }
+        p
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn clock() -> u64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable `timespec`.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+}
+
+#[cfg(not(target_os = "linux"))]
+fn clock() -> u64 {
+    0
+}
+
+fn paused<R>(f: impl FnOnce() -> R) -> R {
+    let was = PAUSE.try_with(|p| p.replace(true)).unwrap_or(true);
+    let r = f();
+    let _ = PAUSE.try_with(|p| p.set(was));
+    r
+}
+
+/// At point `i`: a line of numbers, kept in memory until [`dump`].
 pub fn mark(i: u32) {
     if !on() {
         return;
     }
-    STATE.with(|cell| {
-        let mut s = cell.borrow_mut();
-        if s.fds.is_none() {
-            s.fds = Some(open_all());
-        }
-        let now = read_all(s.fds.as_deref().unwrap_or(&[]));
+    let ns = clock();
+    let t = TALLY.try_with(|t| t.get()).unwrap_or([0; 4]);
+    let g = (
+        LIVE_B.load(std::sync::atomic::Ordering::Relaxed),
+        LIVE_N.load(std::sync::atomic::Ordering::Relaxed),
+    );
+    paused(|| {
+        let now = STATE.with(|cell| {
+            let mut s = cell.borrow_mut();
+            if s.fds.is_none() {
+                s.fds = Some(open_all());
+            }
+            read_all(s.fds.as_deref().unwrap_or(&[]))
+        });
         let values: Vec<String> = now.iter().map(|v| v[0].to_string()).collect();
-        let add = format!(" x{i}={}/{}", tid(), values.join("/"));
-        s.marks.push_str(&add);
-        if i == 1 {
-            let all = threads();
-            s.marks.push_str(&format!(" y{i}={all}"));
+        let line = format!(
+            "x{i} t{} n{ns} c{} f{}/{}/{}/{} g{}/{}\n",
+            tid(),
+            values.join("/"),
+            t[0],
+            t[1],
+            t[2],
+            t[3],
+            g.0,
+            g.1
+        );
+        if let Ok(mut lines) = LINES.lock() {
+            lines.push_str(&line);
+        }
+    });
+}
+
+/// Writes the lines kept so far to this process's file.
+pub fn dump() {
+    let Some(dir) = dir() else {
+        return;
+    };
+    paused(|| {
+        let text = LINES
+            .lock()
+            .map(|mut l| std::mem::take(&mut *l))
+            .unwrap_or_default();
+        let h = huge().map_or("x".to_owned(), |v| v.to_string());
+        let path = std::path::Path::new(dir).join(std::process::id().to_string());
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = write!(f, "{text}");
+            let _ = writeln!(f, "h0={h}");
         }
     });
 }
@@ -161,6 +284,14 @@ pub fn begin(values: &[usize]) {
     if !on() {
         return;
     }
+    let g = (
+        LIVE_B.load(std::sync::atomic::Ordering::Relaxed),
+        LIVE_N.load(std::sync::atomic::Ordering::Relaxed),
+    );
+    paused(|| begin_at(values, g));
+}
+
+fn begin_at(values: &[usize], g: (i64, i64)) {
     let h = heap();
     let b0 = Box::new([0u8; 64]);
     let b1 = vec![0u8; 4096];
@@ -178,6 +309,7 @@ pub fn begin(values: &[usize]) {
     for (i, v) in h.iter().enumerate() {
         line.push_str(&format!(" m{i}={v}"));
     }
+    line.push_str(&format!(" g0={} g1={}", g.0, g.1));
     drop(b1);
     drop(b0);
     STATE.with(|cell| {
@@ -198,6 +330,10 @@ pub fn end() {
     if !on() {
         return;
     }
+    paused(end_at);
+}
+
+fn end_at() {
     STATE.with(|cell| {
         let mut s = cell.borrow_mut();
         if !s.open {
@@ -227,32 +363,26 @@ fn huge() -> Option<u64> {
     line.split_whitespace().nth(1)?.parse().ok()
 }
 
-/// After a reply: one value more, then the line is appended to this process's file.
+/// After a reply: point 9, and the task's line kept with the others.
 pub fn flush() {
-    let Some(dir) = dir() else {
+    if !on() {
         return;
-    };
-    let line = STATE.with(|cell| {
-        let mut s = cell.borrow_mut();
-        if !s.open {
-            return None;
-        }
-        s.open = false;
-        Some(std::mem::take(&mut s.line))
-    });
-    let Some(line) = line else {
-        return;
-    };
-    mark(9);
-    let all = threads();
-    let marks = STATE.with(|cell| std::mem::take(&mut cell.borrow_mut().marks));
-    let h = huge().map_or("x".to_owned(), |v| v.to_string());
-    let path = std::path::Path::new(dir).join(std::process::id().to_string());
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = writeln!(f, "{line} h0={h}{marks} y9={all}");
     }
+    mark(9);
+    paused(|| {
+        let line = STATE.with(|cell| {
+            let mut s = cell.borrow_mut();
+            if !s.open {
+                return None;
+            }
+            s.open = false;
+            Some(std::mem::take(&mut s.line))
+        });
+        if let Some(line) = line
+            && let Ok(mut lines) = LINES.lock()
+        {
+            lines.push_str(&line);
+            lines.push('\n');
+        }
+    });
 }

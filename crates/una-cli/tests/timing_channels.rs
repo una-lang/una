@@ -1368,8 +1368,20 @@ fn serve_prefix_run(
         .write_all(b"GET /probe HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
         .unwrap();
     let mut answer = Vec::new();
+    // A measurement build only, never merged: with `UNA_P_C` set, the time of the first read too.
+    let split = std::env::var_os("UNA_P_C").is_some_and(|c| !c.is_empty());
+    let mut first = f64::NAN;
+    if split {
+        let mut buf = [0u8; 4096];
+        let n = probe.read(&mut buf).unwrap_or(0);
+        first = sent.elapsed().as_secs_f64() * 1000.0;
+        answer.extend_from_slice(&buf[..n]);
+    }
     let _ = probe.read_to_end(&mut answer);
     let took = sent.elapsed().as_secs_f64() * 1000.0;
+    if split {
+        eprintln!("w {name} {ready:.3} {first:.3} {took:.3}");
+    }
     let answer = String::from_utf8_lossy(&answer).into_owned();
     let body = answer.rsplit("\r\n\r\n").next().unwrap_or("").to_owned();
     if let Some(peers) = peers {

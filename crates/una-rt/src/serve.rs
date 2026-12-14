@@ -838,6 +838,7 @@ pub fn reply(site: i64, to: i64, reply: i64) -> i64 {
 
 /// `close` (ADR 0123 rule 1): once; it does not begin accepting.
 pub fn close(site: i64) -> i64 {
+    una_sys::probe::dump();
     let Some(serving) = serving() else {
         return no_engine(site, "close");
     };

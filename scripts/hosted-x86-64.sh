@@ -254,7 +254,7 @@ linux() {
     echo "r: h0 $(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null); h1 $(cat /sys/kernel/mm/transparent_hugepage/defrag 2>/dev/null); k0 $(cat /proc/sys/kernel/randomize_va_space); k1 $(cat /proc/sys/kernel/perf_event_paranoid); f $(grep -o -m1 -w -e arch_perfmon -e perfctr_core /proc/cpuinfo | tr '\n' ' ')"
     sudo sysctl -w kernel.perf_event_paranoid=-1 || true
     bad=0
-    for phase in 1 2; do
+    for phase in 1; do
         if [ "$phase" = 2 ]; then
             [ "$mode" = a ] || break
             sudo sh -c 'echo never > /sys/kernel/mm/transparent_hugepage/enabled' || true
@@ -282,7 +282,7 @@ linux() {
                 if [ "$P" = 2 ]; then
                     list="$i:n1 $i:n2"
                 elif [ "$M" = a ]; then
-                    list="$i:1 $i:2 $i:3 $i:p1 $n:p1 $i:p2 $i:p3 $n:p2 $i:p4"
+                    list="$i:1 $i:2 $i:3 $i:p1 $i:4 $i:p2 $i:5 $i:p3 $i:6 $i:p4"
                 else
                     list="$n:1 $n:2 $n:3 $n:p1 $n:p2 $n:p3 $n:p4 $n:p5 $n:p6"
                 fi
@@ -291,7 +291,7 @@ linux() {
                     t=${item%%:*} run=${item#*:} out=""
                     case $run in [pn]*) out=/tmp/p ;; esac
                     echo "r: run $run $t"
-                    if UNA_P_OUT=$out UNA_P_R=$raw timeout 900 cargo test --release --locked -p una-cli --test timing_channels -- --ignored --exact "$t" --nocapture; then
+                    if UNA_P_C=1 UNA_P_OUT=$out UNA_P_R=$raw timeout 900 cargo test --release --locked -p una-cli --test timing_channels -- --ignored --exact "$t" --nocapture; then
                         echo "r: RESULT $t $run passed"
                     else
                         echo "r: RESULT $t $run failed"; bad=1

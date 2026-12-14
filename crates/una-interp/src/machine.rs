@@ -3305,8 +3305,14 @@ impl<'p, 'w> Machine<'p, 'w> {
                     ]);
                 }
                 let result = body(&mut child);
+                una_sys::probe::mark(5);
                 child.started_end(result);
+                una_sys::probe::mark(6);
             });
+        };
+        let task = move || {
+            task();
+            una_sys::probe::mark(7);
         };
         moves(self, id as u64);
         let started = if quiet {

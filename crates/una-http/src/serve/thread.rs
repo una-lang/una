@@ -347,7 +347,9 @@ impl Thread {
         match msg {
             Msg::Adopt(adopt) => self.adopt(*adopt, now),
             Msg::Reply { conn, close } => {
+                una_sys::probe::mark(10);
                 self.with_conn(&conn, now, |core, c, now| core.on_reply(c, close, now));
+                una_sys::probe::mark(11);
             }
             Msg::Close(conn) => {
                 self.with_conn(&conn, now, |core, c, now| {
@@ -1462,6 +1464,7 @@ impl Core {
         if c.finished {
             return;
         }
+        una_sys::probe::mark(12);
         c.closed = true;
         self.disarm(c);
         self.calm(c);

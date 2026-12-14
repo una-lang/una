@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-use std::alloc::System;
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
@@ -11,9 +10,10 @@ use cap::Cap;
 /// The allocator of the process, which counts the bytes it holds and fails past a ceiling, for
 /// the memory limit of runs (ADR 0061).
 #[global_allocator]
-static ALLOCATOR: Cap<System> = Cap::new(System, usize::MAX);
+static ALLOCATOR: Cap<una_sys::probe::Counting> = Cap::new(una_sys::probe::Counting, usize::MAX);
 
 fn main() -> ExitCode {
+    una_sys::probe::start();
     // The solver child (ADR 0124 rule 3): `una __solver <limits...>`, before anything else
     // reads the environment or the package; it exits with the front end's own status.
     // Read as OS strings, since an argument of another command need not be UTF-8.
