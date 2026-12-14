@@ -1096,3 +1096,301 @@ fn a_push_to_main_dispatches_the_legs_and_no_dispatched_run_is_cancelled() {
     let checker = std::fs::read_to_string(root().join("scripts/hosted-evidence.sh")).unwrap();
     assert!(checker.contains("if r.get(\"event\") == \"workflow_dispatch\"\n"));
 }
+
+/// A stand-in tree for `scripts/z3-seed.sh` (#2777): the script itself, a `scripts/build-z3.sh`
+/// that prints a fixed key, and a `supply-chain/z3.lock` with a source digest and a `[library]`
+/// table, so that every outcome is reached without a toolchain or a real library.
+#[cfg(unix)]
+struct SeedTree {
+    base: PathBuf,
+    key: String,
+    source: String,
+}
+
+#[cfg(unix)]
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut child = Command::new("sh")
+        .args([
+            "-c",
+            "if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::Write;
+        child.stdin.take().unwrap().write_all(bytes).unwrap();
+    }
+    let output = child.wait_with_output().unwrap();
+    String::from_utf8(output.stdout).unwrap()[..64].to_owned()
+}
+
+#[cfg(unix)]
+impl SeedTree {
+    fn new(name: &str, shipped: &[u8]) -> SeedTree {
+        use std::os::unix::fs::PermissionsExt;
+        let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("root/scripts")).unwrap();
+        std::fs::create_dir_all(base.join("root/supply-chain")).unwrap();
+        std::fs::copy(
+            root().join("scripts/z3-seed.sh"),
+            base.join("root/scripts/z3-seed.sh"),
+        )
+        .unwrap();
+        let key = sha256_hex(b"the key of this toolchain and pin");
+        let source = sha256_hex(b"the pinned tarball");
+        std::fs::write(
+            base.join("root/scripts/build-z3.sh"),
+            format!("#!/bin/sh\necho {key}\n"),
+        )
+        .unwrap();
+        for script in ["z3-seed.sh", "build-z3.sh"] {
+            let path = base.join("root/scripts").join(script);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(
+            base.join("root/supply-chain/z3.lock"),
+            format!(
+                "version = \"5.1.0\"\nsource_sha256 = \"{source}\"\n\n[library]\n\
+                 \"x86_64-unknown-linux-gnu\" = \"{}\"\n\n[toolchain.x]\n\"cmake\" = \"3\"\n",
+                sha256_hex(shipped)
+            ),
+        )
+        .unwrap();
+        SeedTree { base, key, source }
+    }
+
+    /// A sound entry of `library` at `dir/<key>`, as scripts/build-z3.sh writes one.
+    fn entry(&self, dir: &str, library: &[u8]) -> PathBuf {
+        let entry = self.base.join(dir).join(&self.key);
+        std::fs::create_dir_all(entry.join("lib")).unwrap();
+        std::fs::create_dir_all(entry.join("bin")).unwrap();
+        std::fs::write(entry.join("lib/libz3shell.a"), library).unwrap();
+        std::fs::write(entry.join("bin/z3"), b"the standalone z3").unwrap();
+        let lib = sha256_hex(library);
+        std::fs::write(entry.join("library.sha256"), format!("{lib}\n")).unwrap();
+        std::fs::write(
+            entry.join("build-record.txt"),
+            format!(
+                "z3_version 5.1.0\nz3_source_sha256 {}\nz3_library_sha256 {lib}\n\
+                 z3_standalone_sha256 {}\nseconds 700\n",
+                self.source,
+                sha256_hex(b"the standalone z3")
+            ),
+        )
+        .unwrap();
+        entry
+    }
+
+    fn seed(&self, args: &[&str]) -> Output {
+        Command::new(self.base.join("root/scripts/z3-seed.sh"))
+            .args(args)
+            .current_dir(&self.base)
+            .output()
+            .unwrap()
+    }
+}
+
+/// #2777: a Z3 library kept from an earlier hosted run is taken only under this machine's key and
+/// only when its bytes check: its digest, its build record's digests of the library, of bin/z3 and
+/// of the pinned tarball, and, for the release image, the digest that supply-chain/z3.lock records
+/// for the target. A wrong digest is refused, nothing is installed, and the caller builds from
+/// source.
+#[cfg(unix)]
+#[test]
+fn a_kept_z3_library_is_taken_only_when_its_digests_match_the_lock() {
+    let text = |output: &Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    };
+    let shipped: &[u8] = b"the library that ships";
+    let tree = SeedTree::new("z3-seed-digests", shipped);
+    let target = ["--target", "x86_64-unknown-linux-gnu"];
+    // The shipped library: installed, then kept; exported back into an empty directory.
+    tree.entry("kept", shipped);
+    let output = tree.seed(&["install", "kept", "cache", target[0], target[1]]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let installed = tree.base.join("cache").join(&tree.key);
+    assert_eq!(
+        std::fs::read(installed.join("lib/libz3shell.a")).unwrap(),
+        shipped
+    );
+    let output = tree.seed(&["install", "kept", "cache", target[0], target[1]]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(text(&output).contains("already in place and sound"));
+    let output = tree.seed(&["export", "cache", "saved", target[0], target[1]]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert!(
+        tree.base
+            .join("saved")
+            .join(&tree.key)
+            .join("bin/z3")
+            .is_file()
+    );
+    // Nothing of this key: status 3, nothing written.
+    let output = tree.seed(&["install", "nothing", "empty"]);
+    assert_eq!(output.status.code(), Some(3), "{}", text(&output));
+    assert!(!tree.base.join("empty").exists());
+    // A library that is sound but not the one the lock records for the target: refused with the
+    // target, taken without it (the tests' library, whose digest the lock does not record).
+    tree.entry("other", b"a library built by another toolchain");
+    let output = tree.seed(&["install", "other", "refused", target[0], target[1]]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(
+        text(&output).contains("supply-chain/z3.lock records"),
+        "{}",
+        text(&output)
+    );
+    assert!(!tree.base.join("refused").join(&tree.key).exists());
+    let output = tree.seed(&["install", "other", "tests"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    // A target the lock records nothing for is refused, whatever the entry.
+    let other = format!("other/{}", tree.key);
+    let output = tree.seed(&["check", &other, "--target", "riscv64gc-unknown-linux-gnu"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    // Each tampering refuses the entry, and an entry in place that does not check is replaced
+    // by a sound one but never by a tampered one.
+    type Tamper = fn(&Path);
+    let tampered: [(&str, Tamper); 7] = [
+        ("library bytes", |e| {
+            std::fs::write(e.join("lib/libz3shell.a"), b"changed").unwrap()
+        }),
+        ("library.sha256", |e| {
+            std::fs::write(e.join("library.sha256"), "0".repeat(64)).unwrap()
+        }),
+        ("bin/z3", |e| {
+            std::fs::write(e.join("bin/z3"), b"changed").unwrap()
+        }),
+        ("source digest", |e| {
+            let record = std::fs::read_to_string(e.join("build-record.txt")).unwrap();
+            let record = record.replace("z3_source_sha256 ", "z3_source_sha256 0");
+            std::fs::write(e.join("build-record.txt"), record).unwrap()
+        }),
+        ("record twice", |e| {
+            let mut record = std::fs::read_to_string(e.join("build-record.txt")).unwrap();
+            record.push_str(&record.clone());
+            std::fs::write(e.join("build-record.txt"), record).unwrap()
+        }),
+        ("missing bin/z3", |e| {
+            std::fs::remove_file(e.join("bin/z3")).unwrap()
+        }),
+        ("a link", |e| {
+            std::os::unix::fs::symlink("/etc/passwd", e.join("lib/extra")).unwrap()
+        }),
+    ];
+    for (what, tamper) in tampered {
+        let dir = format!("tampered-{}", what.replace([' ', '/'], "-"));
+        let entry = tree.entry(&dir, shipped);
+        tamper(&entry);
+        let output = tree.seed(&["install", &dir, "cache-2", target[0], target[1]]);
+        assert_eq!(output.status.code(), Some(1), "{what}: {}", text(&output));
+        assert!(
+            !tree.base.join("cache-2").join(&tree.key).exists(),
+            "{what}: nothing is installed"
+        );
+        let output = tree.seed(&["check", &format!("{dir}/{}", tree.key)]);
+        assert_eq!(output.status.code(), Some(1), "{what}: {}", text(&output));
+    }
+    let broken = tree.entry("cache-3", shipped);
+    std::fs::write(broken.join("lib/libz3shell.a"), b"changed in place").unwrap();
+    let output = tree.seed(&["export", "cache-3", "saved-2"]);
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(!tree.base.join("saved-2").join(&tree.key).exists());
+    let output = tree.seed(&["install", "kept", "cache-3", target[0], target[1]]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    assert_eq!(
+        std::fs::read(broken.join("lib/libz3shell.a")).unwrap(),
+        shipped
+    );
+    // No stage is left behind by a refusal.
+    for dir in ["cache", "cache-2", "cache-3", "refused", "saved", "saved-2"] {
+        if let Ok(entries) = std::fs::read_dir(tree.base.join(dir)) {
+            for entry in entries {
+                let name = entry.unwrap().file_name();
+                assert!(
+                    !name.to_string_lossy().starts_with(".seed."),
+                    "{dir} keeps a stage"
+                );
+            }
+        }
+    }
+}
+
+/// #2777: the workflow keeps the Z3 libraries under the lock's digest and the image's build key,
+/// never for the z3-library leg (which builds twice from cold), and the legs take them only
+/// through scripts/z3-seed.sh, the shipped one with the lock's target.
+#[test]
+fn the_hosted_legs_take_a_kept_z3_library_only_through_the_seed_checks() {
+    let workflow =
+        std::fs::read_to_string(root().join(".github/workflows/linux-x86-64.yml")).unwrap();
+    for kind in ["release", "test"] {
+        let key = format!(
+            "key: z3-x86_64-{kind}-${{{{ hashFiles('supply-chain/z3.lock') }}}}-${{{{ steps.z3-keys.outputs.{kind}_key }}}}"
+        );
+        assert_eq!(
+            workflow.matches(&key).count(),
+            2,
+            "the {kind} library is restored and saved under the lock's digest and its build key"
+        );
+    }
+    assert!(workflow.contains("        id: z3-keys\n        if: matrix.leg != 'z3-library'\n"));
+    assert!(workflow.contains("        id: z3-release\n        if: matrix.leg != 'z3-library'\n"));
+    assert!(workflow.contains("UNA_HOSTED_Z3_RELEASE: ${{ matrix.leg != 'z3-library' && "));
+    let hosted = std::fs::read_to_string(root().join("scripts/hosted-x86-64.sh")).unwrap();
+    assert!(hosted.contains(
+        "release) seed_image=$image; set -- \"$@\" --target x86_64-unknown-linux-gnu ;;"
+    ));
+    assert!(
+        hosted.contains(
+            "z3_seed_run \"$kind\" \"$volume\" \"$dir\" :ro install /kept /opt/z3-cache\n"
+        )
+    );
+    // The seed runs at the start of each leg that builds a library, and of no other.
+    for leg in [
+        "linux() {\n    z3_seed linux || return 1\n",
+        "limits_linux() {\n    z3_seed limits-linux || return 1\n",
+        "    z3_seed archive || return 1\n",
+    ] {
+        assert!(hosted.contains(leg), "the script lacks {leg}");
+    }
+    let z3_library = hosted.find("z3_library() {").unwrap();
+    let after = &hosted[z3_library..];
+    let end = after.find("\n}\n").unwrap();
+    assert!(
+        !after[..end].contains("z3_seed"),
+        "the z3-library leg builds from cold"
+    );
+}
+
+/// #2777: the gates' default wait for the hosted run is never shorter than a leg may run, the
+/// workflow's timeout-minutes, plus the time the run has to be listed (HOSTED_APPEAR), so a slow
+/// runner's normal run is never cut into "could not run".
+#[test]
+fn the_default_hosted_wait_outlasts_the_leg_s_timeout() {
+    let workflow =
+        std::fs::read_to_string(root().join(".github/workflows/linux-x86-64.yml")).unwrap();
+    let hosted = std::fs::read_to_string(root().join("scripts/release-gates-hosted.sh")).unwrap();
+    let number = |text: &str, prefix: &str| -> u64 {
+        let found: Vec<u64> = text
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix(prefix))
+            .map(|v| v.trim().parse().unwrap())
+            .collect();
+        assert_eq!(found.len(), 1, "one {prefix}");
+        found[0]
+    };
+    let leg = workflow.find("\n  leg:\n").unwrap();
+    let timeout = number(&workflow[leg..], "timeout-minutes:");
+    let default = number(&hosted, "HOSTED_MINUTES_DEFAULT=");
+    let appear = number(&hosted, "HOSTED_APPEAR=");
+    assert!(
+        default * 60 >= timeout * 60 + appear,
+        "the default wait {default} min is shorter than the leg's timeout {timeout} min and {appear} s to appear"
+    );
+    assert!(default <= number(&hosted, "HOSTED_MINUTES_MAX="));
+}

@@ -25,7 +25,7 @@
 #     missing one) may take minutes to be listed, so it waits HOSTED_APPEAR seconds from the
 #     run's first wait; still none then: the gate FAILs the same way;
 #   - the bound: one for the whole run, set at its first wait, UNA_GATES_HOSTED_MINUTES (default
-#     180, from 5 to 720; any other value is a usage error) later, and never past
+#     360, from 5 to 720; any other value is a usage error) later, and never past
 #     UNA_GATES_QUIET_DEADLINE when that is set. A gate whose run has not ended by then could not
 #     run: no row, so the verdict is INCOMPLETE (exit code 3), never PASS. A later reader lists
 #     once more and, when the run is still unfinished, could not run at once.
@@ -45,7 +45,11 @@ HOSTED_APPEAR=600
 # out the bound would change nothing (review 1 L4).
 HOSTED_CALL_LIMIT=60
 HOSTED_AUTH_LIMIT=3
-HOSTED_MINUTES_DEFAULT=180
+# The default bound (#2777): a leg of the hosted run took up to 189 minutes on 2026-12-06 (an AMD
+# EPYC runner, 3 h 10 min with its queueing) and may take up to its job's timeout-minutes of the
+# workflow, 350; with HOSTED_APPEAR for the run to be listed, 360 lets every run that GitHub does
+# not stop itself end inside the bound. A test keeps it at least that timeout plus HOSTED_APPEAR.
+HOSTED_MINUTES_DEFAULT=360
 HOSTED_MINUTES_MIN=5
 HOSTED_MINUTES_MAX=720
 
