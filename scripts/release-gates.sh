@@ -288,10 +288,13 @@ for gate in "${GATES[@]}"; do
 done
 
 # The build stamp (#2694; ADR 0139, amendment of 2026-12-13, rule 2; docs/release-gates.md §3 and
-# §4): UNA_BUILD_STAMP, `<channel>.<YYYYMMDD>.<sha>`, given by the daily train's cut, reaches every
-# build of the run on this machine (crates/una-cli/build.rs writes it into the build record of
-# una, and scripts/local-release.sh hands it to the containers that build the Linux archives), and
-# the record names it. It must be in its form and name the gated SHA, or the run stops here with
+# §4): UNA_BUILD_STAMP, `<channel>.<YYYYMMDD>.<sha>`, given by the daily train's cut, reaches only
+# the builds that make the gated product: the build gate's `cargo build --release` of una (the
+# product the other gates run) and the archives of release and reproducible (scripts/local-release.sh
+# hands it to the containers that build the Linux archives); crates/una-cli/build.rs writes it into
+# the build record of una. It is never exported: the test runs of the gates (the build gate's
+# `cargo test --workspace`, whose tests start this script, and every other cargo step) run without
+# it. The record names it. It must be in its form and name the gated SHA, or the run stops here with
 # exit code 2, before the preflight and before anything is written. A stamp changes the bytes of
 # una, and the hosted x86-64 builder builds without one, so a stamped run that names release,
 # reproducible or toolchain-free, which compare the x86-64 archive with the hosted one, stops here
@@ -311,10 +314,8 @@ if [ -n "$STAMP" ]; then
             esac
         done
     fi
-    export UNA_BUILD_STAMP="$STAMP"
-else
-    unset UNA_BUILD_STAMP
 fi
+unset UNA_BUILD_STAMP
 
 # The schedule (#2181). Only a gate whose result does not depend on the machine's load, and that
 # can have a clone and a target directory of its own, runs beside others: sanitize (Miri, a
@@ -1005,7 +1006,12 @@ build_steps() {
     build_steps_in_order || { rm -rf "${PRODUCT:?}"; return 1; }
 }
 build_steps_in_order() {
-    cargo build --locked --release -p una-cli -p una-rt || return 1
+    # The stamp (#2694) reaches this build of the product only, never the test build below.
+    if [ -n "$STAMP" ]; then
+        UNA_BUILD_STAMP=$STAMP cargo build --locked --release -p una-cli -p una-rt || return 1
+    else
+        cargo build --locked --release -p una-cli -p una-rt || return 1
+    fi
     product_save || return 1
     # The product holds the solver (ADR 0124, #1996): it checks every package of examples/ at
     # tier 1, whose contracts are proof obligations; a `una` without the solver fails them with
@@ -1244,7 +1250,7 @@ gate_release() {
     version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$CLONE/Cargo.toml" 2>/dev/null | head -1)
     tag=v$version
     run release with_clone_tag "$CLONE" "$OUT" "$tag" "$SHA" \
-        sh -c "git status --porcelain && UNA_HOSTED_DIR='$OUT/hosted/release' scripts/local-release.sh '$tag'"
+        sh -c "git status --porcelain && ${STAMP:+UNA_BUILD_STAMP=$STAMP }UNA_HOSTED_DIR='$OUT/hosted/release' scripts/local-release.sh '$tag'"
 }
 
 gate_reproducible() {
@@ -1270,7 +1276,7 @@ gate_reproducible() {
         rm -rf "${first:?}"
         cp -R "$built" "$first" || exit 1
         docker volume rm "$again" "$again-arm64" > /dev/null 2>&1
-        UNA_LOCAL_RELEASE_VOLUME=$again UNA_HOSTED_DIR='"'$OUT/hosted/reproducible'"' scripts/local-release.sh "$tag"
+        '"${STAMP:+UNA_BUILD_STAMP=$STAMP }"'UNA_LOCAL_RELEASE_VOLUME=$again UNA_HOSTED_DIR='"'$OUT/hosted/reproducible'"' scripts/local-release.sh "$tag"
         status=$?
         version=${tag#v}
         [ $# -gt 0 ] || { echo "no shipped target"; status=1; }

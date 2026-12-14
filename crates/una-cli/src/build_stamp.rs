@@ -13,8 +13,9 @@
 //! 2026-12-13, item 4; Owner decision 49).
 //!
 //! A stamp changes only the build record (ADR 0124 rule 20), which gains the key `stamp`; a build
-//! without one has no such key, so its record and its bytes are those of a build before #2694,
-//! and `una --version` is the same in both (`spec/13 §5`: it names no commit).
+//! without one has no such key, so its record, and the solver handshake that hashes it, are those
+//! of a build before #2694, and `una --version` is the same in both (`spec/13 §5`: it names no
+//! commit).
 //!
 //! This file is compiled twice: into `una-cli`, and into its build script (`build.rs`, by
 //! `#[path]`), which checks the stamp and writes it for the crate. It uses `std` alone.

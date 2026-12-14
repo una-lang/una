@@ -38,7 +38,7 @@
 //! may give `UNA_BUILD_STAMP`, `<channel>.<YYYYMMDD>.<sha>`, which `src/build_stamp.rs` checks (a
 //! stamp out of its form fails the build); this script writes it into `OUT_DIR/build_stamp.rs`,
 //! which the crate's build record reads (ADR 0124 rule 20). Without it, or with it empty, the file
-//! holds `None` and the build is the one it was before #2694.
+//! holds `None` and the build record is the one it was before #2694.
 
 // A build script reads Cargo's and the build's variables and speaks to Cargo on standard
 // output; the library crates' rules (compiler/conventions.md §1) do not apply to it.

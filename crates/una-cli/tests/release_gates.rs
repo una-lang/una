@@ -47,6 +47,8 @@ fn gates_again(sha: &str, out: &Path, gates: &[&str]) -> Output {
     let inherited = std::env::var("PATH").unwrap();
     Command::new("bash")
         .arg(root().join("scripts/release-gates.sh"))
+        // A stamp of the caller never reaches these runs (#2694).
+        .env_remove("UNA_BUILD_STAMP")
         .arg(sha)
         .arg(out)
         .args(gates)
@@ -386,6 +388,8 @@ fn gates_preflight(
         .arg(format!("{prefix}\nexec bash \"$@\""))
         .arg("bash")
         .arg(root().join("scripts/release-gates.sh"))
+        // A stamp of the caller never reaches these runs (#2694).
+        .env_remove("UNA_BUILD_STAMP")
         .arg(sha)
         .arg(out)
         .args(gates)
@@ -1465,6 +1469,53 @@ fn the_daily_train_scripts_pass_their_self_test() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(String::from_utf8_lossy(&output.stdout).contains("daily-train-test: PASS"));
+}
+
+/// A stamped run (#2694): the clone gate of a run given `UNA_BUILD_STAMP` of the gated commit
+/// records the stamp, and `OUT/build-stamp` holds it, so that a later run on that OUT without the
+/// stamp stops with exit code 2 before any gate.
+#[test]
+fn a_stamped_run_records_its_stamp_and_holds_its_out_to_it() {
+    let Some(sha) = head() else {
+        return;
+    };
+    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gates-stamped");
+    let _ = std::fs::remove_dir_all(&out);
+    let stamp = format!("candidate.20261214.{sha}");
+    let script = root().join("scripts/release-gates.sh");
+    let output = gates_of(
+        &script,
+        &sha,
+        &out,
+        &["clone"],
+        &root(),
+        &[("UNA_BUILD_STAMP", stamp.as_str())],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let record = std::fs::read_to_string(out.join("record.md")).unwrap();
+    assert!(
+        record.contains(&format!(
+            "- Build stamp (`UNA_BUILD_STAMP`, #2694): `{stamp}`\n"
+        )),
+        "{record}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(out.join("build-stamp")).unwrap(),
+        format!("{stamp}\n")
+    );
+    let again = gates_of(&script, &sha, &out, &["clone"], &root(), &[]);
+    let stderr = String::from_utf8_lossy(&again.stderr);
+    assert_eq!(again.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("one OUT holds the runs of one stamp"),
+        "{stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&out);
 }
 
 /// The class Q gates (#2780, docs/release-gates.md §2 "The quiet machine"): every gate whose
@@ -2673,6 +2724,8 @@ fn gates_with(
     command
         .args(options)
         .arg(root().join("scripts/release-gates.sh"))
+        // A stamp of the caller never reaches these runs (#2694).
+        .env_remove("UNA_BUILD_STAMP")
         .arg(sha)
         .arg(out)
         .arg("clone")
@@ -3135,6 +3188,8 @@ fn gates_with_docker(
     let mut command = Command::new("bash");
     command
         .arg(root().join("scripts/release-gates.sh"))
+        // A stamp of the caller never reaches these runs (#2694).
+        .env_remove("UNA_BUILD_STAMP")
         .arg(sha)
         .arg(out)
         .args(gates)
@@ -3757,6 +3812,8 @@ fn gates_of(
     let inherited = std::env::var("PATH").unwrap();
     Command::new("bash")
         .arg(script)
+        // A stamp of the caller never reaches these runs (#2694).
+        .env_remove("UNA_BUILD_STAMP")
         .arg(sha)
         .arg(out)
         .args(gates)

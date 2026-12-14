@@ -10,6 +10,8 @@
 # Usage: scripts/daily-train-test.sh
 set -u
 export LC_ALL=C
+# A stamp of the caller never reaches the runs below; each stamped run sets its own.
+unset UNA_BUILD_STAMP
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/daily-train-test.XXXXXX") || exit 1
@@ -113,6 +115,14 @@ if grep -qx x86_64-unknown-linux-gnu "$root/scripts/release-targets.txt"; then
     refuses_run "a stamped run of release stops while x86-64 ships" "candidate.20261214.$SHA" formal release
     refuses_run "a stamped run of every gate stops while x86-64 ships" "candidate.20261214.$SHA"
 fi
+
+# The stamp reaches the product's builds only (review 1 of #2694, M1): scripts/release-gates.sh never exports it, unsets
+# it for every other step, gives it to the build gate's release build of una, and never to a cargo test.
+check "release-gates.sh never exports the stamp" bash -c '! grep -nE "export +UNA_BUILD_STAMP|export .*UNA_BUILD_STAMP=" "$1"' sh "$gates"
+check "release-gates.sh unsets the caller's stamp" grep -qx 'unset UNA_BUILD_STAMP' "$gates"
+check "the stamp reaches the build gate's release build of una" \
+    grep -q 'UNA_BUILD_STAMP=$STAMP cargo build --locked --release -p una-cli -p una-rt' "$gates"
+check "no cargo test of the gates is given the stamp" bash -c '! grep -nE "UNA_BUILD_STAMP=[^ ]* +cargo test" "$1"' sh "$gates"
 
 if [ $status != 0 ]; then
     echo "daily-train-test: FAIL" >&2
