@@ -235,8 +235,42 @@ rerun_alone() {
 # scripts/time-checks.tsv classes timing-channel is a warning (scripts/time-policy.py noisy-run),
 # named in the manifest as timing_channel_warn, and the gate machine's `linux` gate passes on it
 # only when its quiet Mac's `timing-channels` gate of the same run passes.
+# #3089 focused bisection (bisect branches only, never merged): only the oracle
+# serve_prefix_secret, interpreter and native alternately, 5 times each, then 2 times each with
+# the /proc probe of UNA_3089_PROC. The oracle itself is unchanged.
 linux() {
-    UNA_TIME_CHANNEL_NOISY=1 scripts/local-ci.sh --linux || { rerun_alone; return 1; }
+    rustflags=""
+    image="una-local-ci:$toolchain"
+    docker build --platform linux/amd64 --build-arg "TOOLCHAIN=$toolchain" \
+        --file scripts/local-ci/Dockerfile --tag "$image" scripts/local-ci || return 1
+    scripts/container-volumes.sh linux/amd64 "$image" "$(target_volume):/work/target" \
+        una-local-ci-registry:/opt/cargo/registry una-local-ci-z3:/opt/z3 \
+        una-local-ci-z3-cache:/opt/z3-cache || return 1
+    echo "bisect3089: cpu ${cpu:-unknown}; commit $commit; rustflags ${rustflags:-none}"
+    set --
+    [ -n "$rustflags" ] && set -- --env "RUSTFLAGS=$rustflags"
+    docker run --rm --platform linux/amd64 --user 1000:1000 \
+        --volume "$root:/work" --volume "$(target_volume):/work/target" \
+        --volume una-local-ci-registry:/opt/cargo/registry \
+        --volume una-local-ci-z3:/opt/z3 --env UNA_LOCAL_CI_Z3=/opt/z3 \
+        --volume una-local-ci-z3-cache:/opt/z3-cache --env UNA_Z3_CACHE=/opt/z3-cache \
+        "$@" "$image" sh -c '
+            UNA_Z3_LIB=$(scripts/z3-library.sh) || exit 1
+            export UNA_Z3_LIB
+            cargo test --release --locked -p una-cli --test timing_channels --no-run || exit 1
+            bad=0
+            for n in 1 2 3 4 5 p1 p2; do
+                for t in serve_prefix_secret_interpreter serve_prefix_secret_native; do
+                    case $n in p*) probe=1 ;; *) probe="" ;; esac
+                    echo "bisect3089: run $n $t"
+                    if UNA_3089_PROC=$probe cargo test --release --locked -p una-cli --test timing_channels -- --ignored --exact "$t" --nocapture; then
+                        echo "bisect3089: RESULT $t $n passed"
+                    else
+                        echo "bisect3089: RESULT $t $n failed"; bad=1
+                    fi
+                done
+            done
+            exit $bad' || return 1
 }
 
 # The release archive of this commit, as scripts/local-release.sh builds it on the gate machine
