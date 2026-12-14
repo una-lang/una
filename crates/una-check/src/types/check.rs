@@ -462,9 +462,10 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// The flows into declared types that passed while a type variable in them could still be
     /// raised, checked again once the declaration ends ([`Checker::settle_flows`], #2793).
     pub(crate) unsettled_flows: Vec<super::flow::UnsettledFlow>,
-    /// The labels of values whose type held a variable, as code read them, checked again once
-    /// the declaration ends ([`Checker::settle_flows`], #2793).
-    pub(crate) unsettled_reads: Vec<super::flow::UnsettledRead>,
+    /// The lambda parameters without an annotation whose expected type holds a variable, by
+    /// the index the variables they watch name; their reads are checked once the declaration
+    /// ends ([`Checker::settle_flows`], #3101).
+    pub(crate) watched_params: Vec<super::flow::WatchedParam>,
     /// The arguments for `of` parameters that ran effects or failures under a raise whose type
     /// variables could still rise, checked again once the declaration ends
     /// ([`Checker::settle_raises`], #2853).
@@ -514,7 +515,7 @@ impl Names for Checker<'_, '_, '_> {
 }
 
 /// A checker's names as source writes them, for repairs.
-struct Written<'w, 'c, 'a, 's>(&'w Checker<'c, 'a, 's>);
+pub(crate) struct Written<'w, 'c, 'a, 's>(pub(crate) &'w Checker<'c, 'a, 's>);
 
 impl Names for Written<'_, '_, '_, '_> {
     fn kind_name(&self, id: KindId) -> String {
@@ -706,7 +707,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             instantiations: Vec::new(),
             escaped: Vec::new(),
             unsettled_flows: Vec::new(),
-            unsettled_reads: Vec::new(),
+            watched_params: Vec::new(),
             unsettled_raises: Vec::new(),
             statement: None,
             hoist: super::hoist::Hoist::default(),

@@ -1,0 +1,33 @@
+-- test: the accepted twins of the leak shapes of #2793: a lambda parameter without an annotation whose type variable rises after it is bound, and whose labels no code read before the rise, is accepted, since every flow it is part of is held to the final labels (spec/07 §7 rule 2, #3101): a body that raises the variable without reading it, a lambda given for an `of` parameter that passes its parameter through, a parameter of function type that is passed whole, and a `fold` accumulator started from `[]` over labeled elements and inside a generic function: accept
+-- spec: spec/07 §7
+-- expect: ok
+module sw
+
+pass_on2[V](f: fn(V) -> Int) -> fn(V) -> Int = f
+
+pass_fn[V](f: fn(fn(Int) -> V) -> Int) -> fn(fn(Int) -> V) -> Int = f
+
+sink2[V](a: V, b: V) -> Int = 0
+
+both_secret[V](f: fn(V) -> secret Int, g: fn(Int) -> V) -> secret Int = f(g(0))
+
+pub listed(s: secret Int) -> Int = pass_on2(fn(x) -> [x, s].len)(s)
+
+pub generic(s: secret Int) -> Int
+=
+  let f = pass_on2(fn(x) -> sink2(x, b: s))
+  f(s)
+
+pub passed(s: secret Int) -> secret Int = both_secret(f: fn(x) -> x, g: fn(n) -> s)
+
+pub unread(s: secret Int) -> Int = pass_fn(fn(h) -> 1)(fn(n) -> s)
+
+pub collected(xs: List[secret Int]) -> List[secret Int] = xs.fold(initial: [],
+  step: fn(acc, x) -> acc.append(item: x)
+)
+
+pub newest_first[T](items: List[T]) -> List[T] = items.fold(initial: [],
+  step: fn(acc, x) -> acc.fold(initial: [x], step: fn(front, y) -> front.append(item: y))
+)
+
+pub newest(xs: List[secret Int]) -> List[secret Int] = newest_first(xs)

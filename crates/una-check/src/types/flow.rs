@@ -10,6 +10,7 @@ use super::authority::Pass;
 use super::check::Checker;
 use super::label::{Accepts, Label};
 use super::ty::{Flagged, FnUse, KindLabels, ShowLabeled, Ty};
+use super::unify::ReadMode;
 
 /// `from ⊑ to`, where a symbolic label is below `to` only if `to` contains it or is `⊤`
 /// (`spec/07 §7` rule 8, ADR 0038 D3.2).
@@ -274,9 +275,13 @@ impl Checker<'_, '_, '_> {
         }
     }
 
-    /// `ty` with its solved variables replaced, labels included.
+    /// `ty` with its solved variables replaced, labels included. The code reads these labels:
+    /// a watched variable met is read, at its value when solved, and as `public` when an
+    /// unsolved one is left in the result (#3101).
     pub(crate) fn labeled(&self, ty: &Ty) -> Ty {
-        self.vars.resolve_labeled(ty)
+        let labeled = self.vars.resolve_labeled(ty);
+        self.vars.note_unsolved(&labeled);
+        labeled
     }
 
     /// The deep label of `ty`, its solved variables replaced: the join of every label at a
@@ -527,10 +532,15 @@ impl Checker<'_, '_, '_> {
     /// Checks again, with the final labels of the declaration's variables, each flow that
     /// passed while a variable in it was not final (#2793). A flow refused now is U4001 at its
     /// span, as it would have been had the variables been final when it was checked; a span
-    /// that has a U4001 already keeps that one. O(F × (S + log D)) for `F` such flows and
-    /// reads of types of size `S` and `D` diagnostics of the declaration, plus O(D) once.
+    /// that has a U4001 already keeps that one. Then checks each read of a variable watched for
+    /// a lambda parameter ([`Checker::settle_reads`], #3101). O(F × (S + log D) + V × (S +
+    /// log D)) for `F` such flows and `V` read variables, of types of size `S`, and `D`
+    /// diagnostics of the declaration, plus O(D) once.
     pub(crate) fn settle_flows(&mut self) {
-        if self.unsettled_flows.is_empty() && self.unsettled_reads.is_empty() {
+        // The declaration is typed: from here on no resolution is a read of what the code
+        // assumed, and the variables have their final labels (#3101).
+        self.vars.set_mode(ReadMode::Off);
+        if self.unsettled_flows.is_empty() && !self.vars.has_reads() {
             return;
         }
         // The places of this declaration's U4001, gathered once: a flow is checked again only
@@ -566,70 +576,110 @@ impl Checker<'_, '_, '_> {
         }
         // A flow refused above records nothing; one that passes again is final now.
         self.unsettled_flows.clear();
-        let reads = std::mem::take(&mut self.unsettled_reads);
+        self.settle_reads(&mut refused);
+    }
+
+    /// The per-site read rule of `spec/07 §7` rule 2 (#3101). A lambda parameter without an
+    /// annotation watches the variables at the positions of its expected type where it
+    /// receives data ([`super::unify::Vars::watch`]). Each time the checker computed a label from such a
+    /// variable, it read it: a solved one at its value then, an unsolved one as `public` at
+    /// every position (`Vars::note_chain`, [`super::unify::Vars::note_unsolved`]); the first read of each
+    /// variable is kept, since labels only rise. Now that the variables are final, each read
+    /// variable's final type MUST flow into the type it had when it was first read, position by
+    /// position, as an argument into a parameter, the variables in that type at their final
+    /// labels, which their own reads bound: otherwise a label computed from it was too low,
+    /// and the parameter is U4001, once, with the repair that annotates it. A variable that no
+    /// code read may rise: every flow it is part of is checked again above, so its rise is
+    /// label-transparent. O(V × (S + log D)).
+    fn settle_reads(&mut self, refused: &mut std::collections::BTreeSet<una_diag::Location>) {
+        let reads = self.vars.take_reads();
         let top = self.top();
-        for read in reads {
-            let place = self.report.location(read.span);
+        for (var, read) in reads {
+            let Some(param) = self.watched_params.get(read.param).cloned() else {
+                continue;
+            };
+            let place = self.report.location(param.span);
             if refused.contains(&place) {
                 continue;
             }
-            let now = self.deep(&read.ty);
-            if !below(&now, &read.label, &top) {
-                refused.insert(place);
-                let shown = ShowLabeled(&self.labeled(&read.ty), self).to_string();
-                let message = format!(
-                    "{} is `{}` where the code was checked, and this value is `{shown}`: a flow from `{now}` to `{}`",
-                    read.what, read.label, read.label
-                );
-                self.report.error(Code::U4001, read.span, message);
-                continue;
-            }
-            // Position by position: the deep label leaves out the results of function types
-            // and joins every position into one, so a rise at one position hides behind a
-            // label another already had. The type the body assumed flows into it from the type
-            // it has now, as an argument into a parameter: a function result read through a
-            // call, as `h(0)` of `h: fn(Int) -> V`, counts. A variable unsolved when the labels
-            // were recorded had none, so its value counts as `public` at every position: a rise
-            // after that point, later in the same body included, is refused.
-            let assumed = read
-                .assumed
-                .replace_vars(&|var| self.vars.resolve(&Ty::Var(var)));
-            let final_ty = self.labeled(&read.ty);
+            let final_ty = self.labeled(&Ty::Var(var));
+            // A variable then unsolved had no label: `public` at every position. A solved one
+            // had its value's own labels; the variables inside it are compared at their own
+            // reads, so they take their final labels here.
+            let read_ty = match &read.value {
+                None => self.vars.resolve(&Ty::Var(var)),
+                Some(value) => self.labeled(value),
+            };
             let Some((from, to, _)) =
-                violation(&final_ty, &assumed, true, &top, &self.env.kind_labels)
+                violation(&final_ty, &read_ty, true, &top, &self.env.kind_labels)
             else {
                 continue;
             };
             refused.insert(place);
-            let message = format!(
-                "{} is `{}` where the code was checked, and this value is `{}`: a flow from `{from}` to `{to}`",
-                read.what,
-                ShowLabeled(&assumed, self),
-                ShowLabeled(&final_ty, self)
+            let receives = self.labeled(&param.expected);
+            let mut diagnostic = self.report.make(
+                Code::U4001,
+                param.span,
+                format!(
+                    "lambda parameter `{}` receives `{}`, but code read the labels of its type before they rose to that: a flow from `{from}` to `{to}`",
+                    param.name,
+                    ShowLabeled(&receives, self)
+                ),
             );
-            self.report.error(Code::U4001, read.span, message);
+            diagnostic
+                .repairs
+                .push(self.annotate_repair(&param, &receives));
+            self.report.push(diagnostic);
         }
     }
 
-    /// Records that code may read the labels of a value of type `ty` at `span`, described by
-    /// `what`, from now on, while a variable in `ty` may still rise: once the declaration ends,
-    /// every label `ty` then has MUST be below the label it has now, at every position the
-    /// code could observe, function results included, a variable unsolved now counted as
-    /// `public`, or the code computed with labels that were too low (U4001 at `span`, #2793).
-    /// A lambda records each parameter when it binds it, before its body is checked.
-    pub(crate) fn read_labels(&mut self, span: Span, ty: &Ty, what: &str) {
-        if !self.labels() || !ty.flags().var {
-            return;
+    /// The repair of a U4001 of [`Checker::settle_reads`]: annotate the parameter with the type
+    /// it receives, so its body is checked with the final labels. An exact edit when that type
+    /// can be written, as `acc: List[T]` or `acc: List[secret Int]`; advice in words when it
+    /// holds a label no annotation writes, such as `label(T*)` or an unsolved variable.
+    fn annotate_repair(&self, param: &WatchedParam, receives: &Ty) -> una_diag::Repair {
+        match self.show_annotation(receives) {
+            Some(written) => self.report.edit(
+                format!(
+                    "annotate the parameter with the type it receives, as in `fn({}: {written}, ...)`, so its body is checked with those labels",
+                    param.name
+                ),
+                param.span,
+                format!("{}: {written}", param.name),
+            ),
+            None => Report::advice(format!(
+                "annotate the parameter `{}` with the type it receives, so its body is checked with those labels; or read its labels only after the code that raises them",
+                param.name
+            )),
         }
-        let label = self.deep(ty);
-        let assumed = self.labeled(ty);
-        self.unsettled_reads.push(UnsettledRead {
-            span,
-            ty: ty.clone(),
-            label,
-            assumed,
-            what: what.to_owned(),
+    }
+
+    /// `ty`, labels included, as an annotation writes it, or `None` when it holds a label that
+    /// no annotation can write: a starred symbolic label `label(T*)`, or a variable. A plain
+    /// symbolic label `label(T)` is left out, since it stands for the labels of the values of
+    /// `T`, which writing `T` gives (`spec/07 §7` rule 8). O(S).
+    pub(crate) fn show_annotation(&self, ty: &Ty) -> Option<String> {
+        if ty.flags().var {
+            return None;
+        }
+        let unwritable = std::cell::Cell::new(false);
+        let written = ty.map_labels(&|label: &Label| {
+            if label
+                .symbols
+                .iter()
+                .any(|s| s.ends_with('*') || s.starts_with('?'))
+            {
+                unwritable.set(true);
+            }
+            let mut out = label.clone();
+            out.symbols
+                .retain(|s| s.ends_with('*') || s.starts_with('?'));
+            out
         });
+        if unwritable.get() {
+            return None;
+        }
+        Some(ShowLabeled(&written, &super::check::Written(self)).to_string())
     }
 
     /// [`Checker::flow`] into `expected`; the message shows `shown` instead when given, and
@@ -659,7 +709,11 @@ impl Checker<'_, '_, '_> {
         into: &str,
         advice: Option<String>,
     ) {
+        // A comparison made again with the final labels when a variable in it may rise: it
+        // reads no label the code assumes (#3101).
+        let saved = self.vars.set_mode(ReadMode::Off);
         let (found_ty, expected_ty) = (self.labeled(found), self.labeled(expected));
+        self.vars.set_mode(saved);
         let top = self.top();
         let Some((from, to, covariant)) =
             violation(&found_ty, &expected_ty, true, &top, &self.env.kind_labels)
@@ -1314,16 +1368,15 @@ pub(crate) struct UnsettledFlow {
     advice: Option<String>,
 }
 
-/// The labels code read of a value whose type held a variable, kept to be checked again when
-/// the declaration ends ([`Checker::read_labels`]).
+/// A lambda parameter without an annotation whose expected type holds a variable: the
+/// variables at the positions where it receives data are watched for it ([`super::unify::Vars::watch`],
+/// #3101).
 #[derive(Clone, Debug)]
-pub(crate) struct UnsettledRead {
-    span: Span,
-    ty: Ty,
-    /// The deep label of `ty` when it was recorded.
-    label: Label,
-    /// `ty` with its labels when it was recorded, its solved variables replaced; a variable
-    /// then unsolved stays one.
-    assumed: Ty,
-    what: String,
+pub(crate) struct WatchedParam {
+    /// The parameter's name, where it is written.
+    pub(crate) span: Span,
+    /// Its name.
+    pub(crate) name: String,
+    /// Its expected type, with the variables in it.
+    pub(crate) expected: Ty,
 }

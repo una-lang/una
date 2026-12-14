@@ -1001,7 +1001,7 @@ impl<'a> Checker<'_, 'a, '_> {
     /// use the caller's capabilities, under the caller's program counter raised by `raise`
     /// (`spec/07 §7` rule 9), and they count for the call (ADR 0062). `types` are its
     /// parameter types, already bound from `mark` on, their labels as the body reads them
-    /// recorded when they were bound ([`Checker::read_labels`], #2793).
+    /// watched when they were bound (`spec/07 §7` rule 2, #2793, #3101).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn inherited_lambda(
         &mut self,

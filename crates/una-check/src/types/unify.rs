@@ -1,8 +1,8 @@
 //! Unification variables, for generic instantiations, empty lists and lambda parameters
 //! (`spec/03 §7`).
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use una_syntax::Span;
@@ -41,6 +41,34 @@ struct ErasedMemo {
 /// Nodes by their address, each with the node itself and its erased form.
 type Erased<T> = HashMap<*const (), (Shared<T>, Shared<T>)>;
 
+/// Whether resolving a type with its labels counts as reading the labels of the watched
+/// variables it meets (#3101, `spec/07 §7` rule 2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ReadMode {
+    /// Every resolution with labels is a read: a solved variable replaced by its value, and,
+    /// through [`Vars::note_unsolved`], an unsolved one left for the code to read as `public`.
+    #[default]
+    Read,
+    /// The binding of a lambda parameter: a solved variable replaced by its value is a read,
+    /// since the parameter's type keeps that value; an unsolved one stays a variable, which no
+    /// code has read yet.
+    Bind,
+    /// A comparison that is made again with the final labels, as a flow into a declared type
+    /// ([`super::flow::UnsettledFlow`]), or a resolution without labels: no read.
+    Off,
+}
+
+/// The first read of the labels of a watched variable (#3101): which lambda parameter watches
+/// it, and its value then, or `None` when it was unsolved, so read as `public` at every
+/// position.
+#[derive(Clone, Debug)]
+pub(crate) struct FirstRead {
+    /// The index of the parameter in [`super::check::Checker::watched_params`].
+    pub(crate) param: usize,
+    /// The variable's value when it was first read; its own labels are what the code read.
+    pub(crate) value: Option<Ty>,
+}
+
 /// The unification variables of one declaration.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Vars {
@@ -63,6 +91,17 @@ pub(crate) struct Vars {
     /// variable of the found side takes the refinements the expected side writes (ADR 0103
     /// rule 5: the expected type fixes a type argument).
     expected_wins: bool,
+    /// For each variable, the lambda parameter without an annotation that receives data at a
+    /// position of it (#3101): its index in the checker's list of watched parameters. A
+    /// variable met only at a contravariant position of such a parameter's type is not
+    /// watched, since the lambda sends data there and does not receive it.
+    watched: Vec<Option<usize>>,
+    /// Whether any variable is watched: when none is, no read is recorded, in O(1).
+    watching: bool,
+    /// The first read of each watched variable that code read, by variable (#3101).
+    reads: RefCell<BTreeMap<usize, FirstRead>>,
+    /// Whether a resolution with labels is a read now.
+    mode: Cell<ReadMode>,
 }
 
 impl Vars {
@@ -75,7 +114,170 @@ impl Vars {
             erased: RefCell::new(ErasedMemo::default()),
             saw_unknown: false,
             expected_wins: false,
+            watched: Vec::new(),
+            watching: false,
+            reads: RefCell::new(BTreeMap::new()),
+            mode: Cell::new(ReadMode::Read),
         }
+    }
+
+    /// Sets whether a resolution with labels is a read, and returns the mode it replaces.
+    pub(crate) fn set_mode(&self, mode: ReadMode) -> ReadMode {
+        self.mode.replace(mode)
+    }
+
+    /// The parameter that watches `var`, if any.
+    fn watcher(&self, var: usize) -> Option<usize> {
+        self.watched.get(var).copied().flatten()
+    }
+
+    /// Watches the variables at the positions of `ty` where a value of `ty` carries data in,
+    /// for the parameter `param` (#3101): every position but those under an odd number of
+    /// function parameters, through the values of solved variables. `covariant` is the
+    /// polarity of `ty` itself. A variable already watched is not walked again, so each
+    /// variable is walked once per declaration: O(S) for the nodes of the values walked.
+    pub(crate) fn watch(&mut self, ty: &Ty, param: usize, covariant: bool) {
+        if !ty.flags().var {
+            return;
+        }
+        match ty {
+            Ty::Var(var) => {
+                if !covariant {
+                    return;
+                }
+                if self.watched.len() <= *var {
+                    self.watched.resize(*var + 1, None);
+                }
+                if self.watched[*var].is_some() {
+                    return;
+                }
+                self.watched[*var] = Some(param);
+                self.watching = true;
+                if let Some(value) = self.slots.get(*var).and_then(|slot| slot.value.clone()) {
+                    self.watch(&value, param, true);
+                }
+            }
+            Ty::Labeled(_, inner) | Ty::Refined(_, inner) | Ty::Measured(_, inner) => {
+                self.watch(inner, param, covariant);
+            }
+            Ty::List(element) | Ty::Dense(_, element) => self.watch(element, param, covariant),
+            Ty::Map(key, value) => {
+                self.watch(key, param, covariant);
+                self.watch(value, param, covariant);
+            }
+            Ty::Kind(id, args) => {
+                let kinds = self.kinds.clone();
+                for (index, arg) in args.iter().enumerate() {
+                    // An invariant argument carries data both ways (ADR 0046).
+                    let invariant = kinds.is_invariant(*id, index);
+                    self.watch(arg, param, covariant || invariant);
+                }
+            }
+            Ty::Coll(_, args) => {
+                for arg in args.iter() {
+                    self.watch(arg, param, covariant);
+                }
+            }
+            Ty::Fn(function) => {
+                for p in function.params.iter() {
+                    self.watch(p, param, !covariant);
+                }
+                self.watch(&function.result, param, covariant);
+            }
+            _ => {}
+        }
+    }
+
+    /// Records that code read the labels of the watched variables that `ty` is, through links
+    /// and solved values, at its top (#3101): each such variable that is solved is read at its
+    /// value. O(1) per variable of the chain, as [`Vars::shallow_ref`] walks it.
+    fn note_chain(&self, ty: &Ty) {
+        if !self.watching || self.mode.get() == ReadMode::Off {
+            return;
+        }
+        let mut current = ty;
+        while let Ty::Var(var) = current {
+            let Some(value) = self.slots.get(*var).and_then(|slot| slot.value.as_ref()) else {
+                break;
+            };
+            self.note(*var, Some(value));
+            current = value;
+        }
+    }
+
+    /// Records that code read every unsolved watched variable in `ty`, a type already resolved,
+    /// as `public` at every position (#3101). Only in [`ReadMode::Read`]: a parameter's binding
+    /// keeps such a variable, and reads nothing. O(S) for the nodes of `ty` that hold a
+    /// variable.
+    pub(crate) fn note_unsolved(&self, ty: &Ty) {
+        self.note_unsolved_in(ty, self.mode.get() == ReadMode::Read);
+    }
+
+    /// [`Vars::note_unsolved`] when `reading`.
+    fn note_unsolved_in(&self, ty: &Ty, reading: bool) {
+        if !self.watching || !reading || !ty.flags().var {
+            return;
+        }
+        match ty {
+            Ty::Var(var) => {
+                if self
+                    .slots
+                    .get(*var)
+                    .is_some_and(|slot| slot.value.is_none())
+                {
+                    self.note(*var, None);
+                }
+            }
+            Ty::Labeled(_, inner) | Ty::Refined(_, inner) | Ty::Measured(_, inner) => {
+                self.note_unsolved_in(inner, true);
+            }
+            Ty::List(element) | Ty::Dense(_, element) => self.note_unsolved_in(element, true),
+            Ty::Map(key, value) => {
+                self.note_unsolved_in(key, true);
+                self.note_unsolved_in(value, true);
+            }
+            Ty::Kind(_, args) | Ty::Coll(_, args) => {
+                for arg in args.iter() {
+                    self.note_unsolved_in(arg, true);
+                }
+            }
+            Ty::Fn(function) => {
+                for p in function.params.iter() {
+                    self.note_unsolved_in(p, true);
+                }
+                self.note_unsolved_in(&function.result, true);
+                if let Some(fails) = &function.fails {
+                    self.note_unsolved_in(fails, true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Records the first read of `var`, if it is watched: its value then, or `None`. Labels
+    /// only rise, so the first read is the one every later label must stay below.
+    fn note(&self, var: usize, value: Option<&Ty>) {
+        let Some(param) = self.watcher(var) else {
+            return;
+        };
+        self.reads
+            .borrow_mut()
+            .entry(var)
+            .or_insert_with(|| FirstRead {
+                param,
+                value: value.cloned(),
+            });
+    }
+
+    /// The first read of each watched variable, by variable, taken: once the declaration ends,
+    /// each variable's final type MUST flow into the type it had when it was first read.
+    pub(crate) fn take_reads(&self) -> BTreeMap<usize, FirstRead> {
+        std::mem::take(&mut *self.reads.borrow_mut())
+    }
+
+    /// Whether code read a watched variable.
+    pub(crate) fn has_reads(&self) -> bool {
+        !self.reads.borrow().is_empty()
     }
 
     /// A new variable.
@@ -132,7 +334,11 @@ impl Vars {
     /// `Int`, and the recorded types, resolved with their labels, keep the refinements (ADR
     /// 0103 rule 5). Nested positions keep theirs.
     pub(crate) fn resolve(&self, ty: &Ty) -> Ty {
-        match self.erase(&self.resolve_shape(ty)) {
+        // Without labels: no read (#3101).
+        let saved = self.set_mode(ReadMode::Off);
+        let shape = self.resolve_shape(ty);
+        self.set_mode(saved);
+        match self.erase(&shape) {
             Ty::Refined(_, inner) => (*inner).clone(),
             other => other,
         }
@@ -262,6 +468,8 @@ impl Vars {
             label = label.join(&top);
             ty = (*inner).clone();
         }
+        // The code reads these labels, an unsolved variable among them as `public` (#3101).
+        self.note_unsolved(&ty);
         (label, ty)
     }
 
@@ -285,6 +493,10 @@ impl Vars {
             let shape = self.resolve_shape_in(node, Some(shapes));
             shapes.borrow_mut().insert(*var, shape.clone());
             return shape;
+        }
+        // A watched variable replaced by its value is read at it (#3101).
+        if matches!(ty, Ty::Var(_)) {
+            self.note_chain(ty);
         }
         // Through references, so each node of the type is visited once (#331).
         // A part that holds no solved variable comes back as the same node (ADR 0077 stage 2b).
@@ -352,6 +564,9 @@ impl Vars {
                 settled.symbols.insert(&format!("?{unsolved}"));
                 continue;
             }
+            // Settled now, into a label: an unsolved variable is read as `public`, in a
+            // parameter's binding too, whose type then keeps that label (#3101).
+            self.note_unsolved_in(&value, self.mode.get() != ReadMode::Off);
             visiting.push(var);
             let value = self.settle(&value, visiting, keep);
             settled = settled.join(&value.deep_label(&self.kinds));
@@ -372,6 +587,8 @@ impl Vars {
     /// `ty` with the variables at its top replaced by their values, labels kept; its
     /// components stay as they are, so later unifications still reach their variables.
     pub(crate) fn head(&self, ty: &Ty) -> Ty {
+        // Its top labels are the values' (#3101).
+        self.note_chain(ty);
         match self.shallow(ty) {
             Ty::Labeled(label, inner) => self.head(&inner).with_label(&label),
             Ty::Refined(refinements, inner) => {
@@ -416,6 +633,11 @@ impl Vars {
     fn bind(&mut self, var: usize, ty: Ty) {
         if ty.is_unknown() {
             self.saw_unknown = true;
+        }
+        // A watched variable's value carries the data its positions receive: the variables in
+        // it, a variable it links to included, are watched for the same parameter (#3101).
+        if let Some(param) = self.watcher(var) {
+            self.watch(&ty, param, true);
         }
         if let Some(slot) = self.slots.get_mut(var) {
             slot.value = Some(ty);
@@ -491,6 +713,7 @@ impl Vars {
     }
 
     fn unify_shapes(&mut self, a: &Ty, b: &Ty, fixed: bool) -> bool {
+        let (given_a, given_b) = (a, b);
         let a = self.shallow(a);
         let b = self.shallow(b);
         // Top labels do not take part in equality; an unsolved variable takes the other side
@@ -509,6 +732,9 @@ impl Vars {
                 if self.occurs(*var, &b) {
                     return false;
                 }
+                // `var` takes a copy of the value, labels included, of every variable `b` is
+                // through links: a read of those (#3101).
+                self.note_chain(given_b);
                 self.bind(*var, b.clone());
                 return true;
             }
@@ -516,6 +742,7 @@ impl Vars {
                 if self.occurs(*var, &a) {
                     return false;
                 }
+                self.note_chain(given_a);
                 self.bind(*var, a.clone());
                 return true;
             }
