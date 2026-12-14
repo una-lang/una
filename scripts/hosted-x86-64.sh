@@ -242,7 +242,7 @@ rerun_alone() {
 # is recorded, not failed (`time-policy: RECORD`, timing_channel_record): the quiet Mac's
 # `timing-channels` gate decides it. A functional failure, a crash or a build error still fails.
 # A measurement build only, never merged: one oracle, run as is and with UNA_P_OUT set.
-mode=a
+mode=b
 linux() {
     image="una-local-ci:$toolchain"
     docker build --platform linux/amd64 --build-arg "TOOLCHAIN=$toolchain" \
