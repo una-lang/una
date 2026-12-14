@@ -5,8 +5,8 @@ module m
 
 pub kind Failure = | Rejected
 
--- Without the rule, `checked` below ran `log` and printed from inside the predicate, whose
--- value the solver takes as a function of its arguments alone.
+-- The solver takes the value of an opaque predicate as a function of its arguments alone, so
+-- its body may not perform the operations of a function value it is given.
 
 predicate opaque p(f: fn(Int) -> Bool uses @console: Console[print], x: Int) -> Bool = f(x)
 
