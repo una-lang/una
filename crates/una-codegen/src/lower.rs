@@ -484,13 +484,6 @@ struct Lowerer<'e, 'p, 'b> {
     /// Whether the code being lowered computes integers exactly (`Body::exact`): a fixed-width
     /// type there is not a proof that a value fits it.
     exact: bool,
-    /// The site words of the calls that stand under a raised program counter (ADR 0117
-    /// amendment of 2026-12-11, D; `Program::raised_calls`): their calls enter with
-    /// `una_rt_enter_raised` and leave with `una_rt_leave_raised`.
-    raised_sites: BTreeSet<Value>,
-    /// For each call of a function entered and not yet left, whether it entered raised: the
-    /// leave of [`Lowerer::call_function`] pairs with the enter of [`Lowerer::enter`].
-    entered_raised: Vec<bool>,
 }
 
 /// Compiles `body` into `builder`'s function.
@@ -514,8 +507,6 @@ pub(crate) fn function<'p>(
         pinned,
         stop,
         exact: body.exact,
-        raised_sites: BTreeSet::new(),
-        entered_raised: Vec::new(),
     };
     let mut env = Env::new();
     if let Some((values, caps)) = &body.this {
@@ -2351,13 +2342,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             .declare_func_in_func(id, self.builder.func);
         let call = self.builder.ins().call(callee, &args);
         let results = self.builder.inst_results(call).to_vec();
-        // The leave of the enter of [`Lowerer::enter`], raised as it was (D).
-        let leave = if self.entered_raised.pop().unwrap_or(false) {
-            "una_rt_leave_raised"
-        } else {
-            "una_rt_leave"
-        };
-        self.runtime(leave, &[]);
+        self.runtime("una_rt_leave", &[]);
         let (Some(&value), Some(&failed)) = (results.first(), results.get(1)) else {
             return Err(internal("a call lost its result"));
         };
@@ -2573,8 +2558,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         // A task that stops at the operation's call, by U6003 alone since the operation shields
         // cancellations, or inside it, ends the operation with [`STOPPED`] and status 2, which
         // leaves its event as it was, `aborted`, and goes on as a failure.
-        let (enter, leave) = self.entry(call_site);
-        let stopping = self.call(enter, &[call_site])?;
+        let stopping = self.call("una_rt_enter", &[call_site])?;
         let refused = self.builder.create_block();
         let calling = self.builder.create_block();
         self.builder
@@ -2588,7 +2572,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.builder.switch_to_block(calling);
         let call = self.builder.ins().call_indirect(signature, code, &operands);
         let results = self.builder.inst_results(call).to_vec();
-        self.runtime(leave, &[]);
+        self.runtime("una_rt_leave", &[]);
         self.runtime("una_rt_operation_end", &[]);
         let (Some(&value), Some(&failed)) = (results.first(), results.get(1)) else {
             return Err(internal("an operation lost its result"));
@@ -3403,23 +3387,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
     fn site(&mut self, span: Span) -> Value {
         let site = i64::try_from(self.emitter.sites.len()).unwrap_or(i64::MAX);
         self.emitter.sites.push(span);
-        let word = self.builder.ins().iconst(types::I64, site);
-        // ADR 0117 amendment of 2026-12-11 (D): a call under a raised program counter.
-        if self.emitter.program.raised_calls.contains(&span) {
-            self.raised_sites.insert(word);
-        }
-        word
-    }
-
-    /// The runtime functions that enter and leave the call at `site`: those that count a frame
-    /// entered under a raised program counter for one the checker marked (ADR 0117 amendment
-    /// of 2026-12-11, D). O(log n).
-    fn entry(&self, site: Value) -> (&'static str, &'static str) {
-        if self.raised_sites.contains(&site) {
-            ("una_rt_enter_raised", "una_rt_leave_raised")
-        } else {
-            ("una_rt_enter", "una_rt_leave")
-        }
+        self.builder.ins().iconst(types::I64, site)
     }
 
     /// The owned result of the closure `callee` applied to `args`, a call that counts toward the
@@ -3446,8 +3414,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let returned = self.builder.create_block();
         self.builder.append_block_param(returned, types::I64);
         self.builder.append_block_param(returned, types::I64);
-        let (enter, leave) = self.entry(site);
-        let stopping = self.call(enter, &[site])?;
+        let stopping = self.call("una_rt_enter", &[site])?;
         let refused = self.builder.create_block();
         let calling = self.builder.create_block();
         self.builder
@@ -3465,7 +3432,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.builder.switch_to_block(calling);
         let call = self.builder.ins().call_indirect(signature, code, &values);
         let results = self.builder.inst_results(call).to_vec();
-        self.runtime(leave, &[]);
+        self.runtime("una_rt_leave", &[]);
         match (results.first(), results.get(1)) {
             (Some(&value), Some(&failed)) => {
                 self.builder
@@ -3485,9 +3452,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// Enters the call at `site` (`spec/11 §7`), before its arguments are given, or leaves the
     /// frame by the failure path when the runtime says the task stops.
     fn enter(&mut self, site: Value, scope: &Scope, catch: &Catch) -> Result<(), CodegenError> {
-        let (enter, _) = self.entry(site);
-        self.entered_raised.push(enter == "una_rt_enter_raised");
-        let stopping = self.call(enter, &[site])?;
+        let stopping = self.call("una_rt_enter", &[site])?;
         self.stop_or_fail(stopping, scope, catch);
         Ok(())
     }

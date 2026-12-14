@@ -436,8 +436,6 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("una_rt_text_len", 1, true),
     ("una_rt_enter", 1, true),
     ("una_rt_leave", 0, false),
-    ("una_rt_enter_raised", 1, true),
-    ("una_rt_leave_raised", 0, false),
     ("una_rt_console_print", 1, true),
     ("una_rt_retain", 1, false),
     ("una_rt_release", 1, false),
