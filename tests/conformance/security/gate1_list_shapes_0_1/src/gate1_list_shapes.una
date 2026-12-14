@@ -1,7 +1,10 @@
--- test: the Gate 1 list helpers of gate1_list_shapes at edition 0.1, which keeps the bind-time rule of #2793: a lambda parameter without an annotation is held to the labels it had when it was bound, a type variable then unsolved counted as `public`, so an unannotated `fold` accumulator started from `[]` whose element type the step raises to a symbolic label is U4001 at that parameter, which annotating it repairs; edition 0.3 and later accept the same program by the read rule of #3101 (gate1_list_shapes) (spec/07 §7 rule 2): reject
+-- test: the Gate 1 list helpers of gate1_list_shapes at edition 0.1, which keeps the bind-time rule of #2793: a lambda parameter without an annotation is held to the labels it had when it was bound, a type variable then unsolved counted as `public`, so an unannotated `fold` accumulator started from `[]` whose element type the step raises to a symbolic label is U4001 at that parameter, which annotating it repairs; edition 0.1 also raises every position of a generic call's result by D-137 (issue #92), so the steps of `newest_first` and `ranked_by` and the `before` that `ranked_by` passes to `insert` are U4001 too, as `main` reports them; edition 0.3 and later accept the same program by the read rule of #3101 (gate1_list_shapes) (spec/07 §7 rule 2): reject
 -- spec: spec/14 §1
--- expect: error U4001 at src/gate1_list_shapes.una:9:83
--- expect: error U4001 at src/gate1_list_shapes.una:11:106
+-- expect: error U4001 at src/gate1_list_shapes.una:12:80
+-- expect: error U4001 at src/gate1_list_shapes.una:12:83
+-- expect: error U4001 at src/gate1_list_shapes.una:14:103
+-- expect: error U4001 at src/gate1_list_shapes.una:14:106
+-- expect: error U4001 at src/gate1_list_shapes.una:14:144
 module gate1_list_shapes
 
 pub concat[T](front: List[T], back: List[T]) -> List[T] = back.fold(initial: front, step: fn(acc, x) -> acc.append(item: x))

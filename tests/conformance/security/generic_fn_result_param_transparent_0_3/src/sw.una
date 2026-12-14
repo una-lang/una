@@ -22,12 +22,8 @@ pub passed(s: secret Int) -> secret Int = both_secret(f: fn(x) -> x, g: fn(n) ->
 
 pub unread(s: secret Int) -> Int = pass_fn(fn(h) -> 1)(fn(n) -> s)
 
-pub collected(xs: List[secret Int]) -> List[secret Int] = xs.fold(initial: [],
-  step: fn(acc, x) -> acc.append(item: x)
-)
+pub collected(xs: List[secret Int]) -> List[secret Int] = xs.fold(initial: [], step: fn(acc, x) -> acc.append(item: x))
 
-pub newest_first[T](items: List[T]) -> List[T] = items.fold(initial: [],
-  step: fn(acc, x) -> acc.fold(initial: [x], step: fn(front, y) -> front.append(item: y))
-)
+pub newest_first[T](items: List[T]) -> List[T] = items.fold(initial: [], step: fn(acc, x) -> acc.fold(initial: [x], step: fn(front, y) -> front.append(item: y)))
 
 pub newest(xs: List[secret Int]) -> List[secret Int] = newest_first(xs)

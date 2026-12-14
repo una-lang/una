@@ -466,6 +466,26 @@ fn lambda_bodies_keep_the_labels_they_assume_for_their_parameters() {
     );
 }
 
+#[test]
+fn edition_0_3_holds_a_lambda_parameter_to_the_labels_its_code_read() {
+    // `spec/07 §7` rule 2, #3101: in edition 0.3 a lambda parameter without an annotation is
+    // U4001 only when code read the labels of its type before they rose: `x + 0` reads `V`
+    // unsolved, as `public`, before `(s)` raises it, and the repair annotates `x` with the type
+    // it receives. A `fold` accumulator started from `[]` whose step only moves values whole
+    // reads nothing before its element variable rises, and is accepted.
+    assert_eq!(
+        answers(
+            "module m\n\npass_on[V](f: fn(V) -> Int) -> fn(V) -> Int = f\n\n\
+             pub read(s: secret Int) -> Int = pass_on(fn(x) -> x + 0)(s)\n\n\
+             pub moved(xs: List[secret Int]) -> List[secret Int] = xs.fold(initial: [], step: fn(acc, x) -> acc.append(item: x))\n"
+        ),
+        [
+            "U4001 5:45 lambda parameter `x` receives `secret Int`, but code read the labels of its type before they rose to that: a flow from `secret` to `public`",
+            "  repair annotate the parameter with the type it receives, as in `fn(x: secret Int, ...)`, so its body is checked with those labels",
+        ]
+    );
+}
+
 // ----- decisions on values of a type parameter (#354, #362) -----
 
 #[test]

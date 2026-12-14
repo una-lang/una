@@ -201,7 +201,7 @@ impl<'a> Checker<'_, 'a, '_> {
                         );
                     }
                 }
-                Ty::Bool.with_label(&self.labeled(&found).top_label())
+                Ty::Bool.with_label(&self.top_of(&found))
             }
             ExprKind::IfLine {
                 condition,
@@ -503,11 +503,11 @@ impl<'a> Checker<'_, 'a, '_> {
             self.branch_server_of_param(name, ident.span);
             match self.of_argument.take() {
                 Some(slot) => {
-                    let own = self.labeled(&ty).top_label();
+                    let own = self.top_of(&ty);
                     let found = self.run_of_param(name, index, ident.span, &slot.raise, &own);
                     // The raise as resolved now; a variable in it may rise later (#2853).
                     if found.effects || found.fails.is_some() {
-                        let checked = self.labeled(&Ty::Bool.with_label(&slot.raise)).top_label();
+                        let checked = self.top_of(&Ty::Bool.with_label(&slot.raise));
                         let site = super::effects::OfSite::Param(name.to_owned(), index);
                         self.unsettled_raise(
                             ident.span,
@@ -1793,7 +1793,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 ty
             }
         };
-        Ty::Bool.with_label(&self.labeled(&tested).top_label())
+        Ty::Bool.with_label(&self.top_of(&tested))
     }
 
     /// The variant `ident` of the sum kind of a value of type `ty`: U1001 when the kind has no

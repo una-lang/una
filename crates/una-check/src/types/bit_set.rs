@@ -45,6 +45,13 @@ impl Checker<'_, '_, '_> {
         if field != "size" || self.edition() < Edition::V0_5 {
             return None;
         }
+        // Only a receiver of this type has its labels read (#3101).
+        if !matches!(
+            self.shape_labeled(target_ty).unlabeled(),
+            Ty::Coll(Coll::BitSet, _)
+        ) {
+            return None;
+        }
         let labeled = self.labeled(target_ty);
         let Ty::Coll(Coll::BitSet, _) = labeled.unlabeled() else {
             return None;
@@ -69,6 +76,13 @@ impl Checker<'_, '_, '_> {
         span: Span,
     ) -> Option<Ty> {
         if self.edition() < Edition::V0_5 {
+            return None;
+        }
+        // Only a receiver of this type has its labels read (#3101).
+        if !matches!(
+            self.shape_labeled(target_ty).unlabeled(),
+            Ty::Coll(Coll::BitSet, _)
+        ) {
             return None;
         }
         let labeled = self.labeled(target_ty);
@@ -175,7 +189,7 @@ impl Checker<'_, '_, '_> {
         let other_top = if op.pairs() {
             found
                 .first()
-                .map_or_else(Label::public, |(_, ty)| self.labeled(ty).top_label())
+                .map_or_else(Label::public, |(_, ty)| self.top_of(ty))
         } else {
             Label::public()
         };
@@ -208,7 +222,7 @@ impl Checker<'_, '_, '_> {
             self.typed(target.span, place_ty);
             // An editable binding keeps its declared labels (`spec/17 §6` rule 1): an item
             // above the bit set's top label is U4001 at the item (IF2, as `spec/21 §3` rule 4).
-            let place_top = self.labeled(place_ty).top_label();
+            let place_top = self.top_of(place_ty);
             // Label premises only where labels are checked: not in a `via` body (`spec/07 §6`
             // rule 6, #384).
             if let Some((item_span, _)) = found.first()

@@ -354,6 +354,13 @@ impl Checker<'_, '_, '_> {
         }
         let edition_0_5 = self.edition() >= Edition::V0_5;
         let receiver = self.resolve(target);
+        // Only a number receiver has its labels read here (#3101).
+        if !matches!(
+            receiver.magnitude(),
+            Ty::Int | Ty::Fixed(_) | Ty::F64 | Ty::F32
+        ) {
+            return None;
+        }
         let label = self.deep(target);
         // A measured receiver takes its magnitude's methods, with the units of ADR 0114 rule
         // 12 (ADR 0120 rule 62): a conversion between number types keeps the unit (12.6).

@@ -322,7 +322,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let shown = self.report.text(place.span).to_owned();
         self.record_edit_bounds(value, place_ty);
         self.flow(span, value, place_ty, &format!("`{shown}`"));
-        let top = self.labeled(place_ty).top_label();
+        let top = self.top_of(place_ty);
         // Label premises only where labels are checked: not in a `via` body (`spec/07 §6`
         // rule 6, #384).
         if self.labels() && !self.ctx.pc.flows_to(&top) {

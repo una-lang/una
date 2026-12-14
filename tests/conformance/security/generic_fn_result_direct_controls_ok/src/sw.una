@@ -1,6 +1,6 @@
--- test: the positive side of #2793: a generic call's function result used directly where no label reaches a lower reader: accept
+-- test: the positive side of #2793: a generic call's function result used directly where no label reaches a lower reader; the lambda `fn(x) -> x` given to `relay` passes its parameter through and reads none of its labels before `(s)` raises them, so it is accepted in edition 0.3 and later (spec/07 §7 rule 2, #3101; refused at `x` from #2793 to #3101): accept
 -- spec: spec/07 §7
--- expect: error U4001 at src/sw.una:32:22
+-- expect: ok
 module sw
 
 pass_on[V](f: fn(V) -> Int) -> fn(V) -> Int = f

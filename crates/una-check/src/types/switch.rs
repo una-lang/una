@@ -40,6 +40,7 @@ use super::call::Checked;
 use super::check::Checker;
 use super::env::{Env, FnDef, FnKind};
 use super::label::Label;
+use super::ty::Ty;
 
 /// A check point that data above `public` can decide (#1684).
 #[derive(Clone, Debug)]
@@ -68,6 +69,35 @@ pub(crate) struct GenericCall {
     /// The program counter joined with the deep labels of the arguments: what the callee's
     /// type parameters can carry.
     pub(crate) label: Label,
+}
+
+/// A call of a generic function whose arguments' types held a variable watched for a lambda
+/// parameter, whose label is computed again once the declaration ends (#3101).
+#[derive(Clone, Debug)]
+pub(crate) struct UnsettledSwitchCall {
+    /// Its index in the package's list of generic calls.
+    pub(crate) index: usize,
+    /// The types of its arguments.
+    pub(crate) found: Vec<Ty>,
+    /// The program counter and the floor at the call.
+    pub(crate) base: Label,
+}
+
+impl Checker<'_, '_, '_> {
+    /// Computes again, with the final labels of the declaration's variables, the label of each
+    /// [`UnsettledSwitchCall`] (#3101): every label of its arguments' types, joined with the
+    /// program counter and floor it had. Labels only rise, so it replaces the label computed
+    /// then with one at least as high. O(C × S) for `C` such calls of size `S`.
+    pub(crate) fn settle_switch_calls(&mut self) {
+        for call in std::mem::take(&mut self.unsettled_switch_calls) {
+            let label = call.found.iter().fold(call.base.clone(), |label, found| {
+                label.join(&self.labeled(found).every_label(&self.env.kind_labels))
+            });
+            if let Some(slot) = self.findings.switch_calls.get_mut(call.index) {
+                slot.label = label;
+            }
+        }
+    }
 }
 
 /// `internal`, the most that the count of check points may depend on (#1684); a count that
@@ -187,7 +217,7 @@ impl Checker<'_, '_, '_> {
                     // included: what a called function value returns can decide the count,
                     // as a predicate's result does for `first_where` (review H1, H2).
                     let own = if top {
-                        checker.labeled(found).top_label()
+                        checker.top_of(found)
                     } else {
                         checker.labeled(found).every_label(&checker.env.kind_labels)
                     };
@@ -217,9 +247,28 @@ impl Checker<'_, '_, '_> {
                 format!("whether this call of `{name}` runs")
             });
             if !def.type_params.is_empty() {
-                let mut label = deep(self, false).join(&self.ctx.pc);
+                let mut base = self.ctx.pc.clone();
                 if let Some(floor) = &self.ctx.floor {
-                    label = label.join(floor);
+                    base = base.join(floor);
+                }
+                // A type that holds a variable watched for a lambda parameter is not read here:
+                // the label is computed again with the final labels once the declaration ends
+                // ([`Checker::settle_switch_calls`], #3101), which are never lower.
+                let watched = checked
+                    .iter()
+                    .any(|(_, found, _, _)| self.vars.holds_watched(found));
+                let saved = watched.then(|| self.vars.set_mode(super::unify::ReadMode::Off));
+                let label = deep(self, false).join(&base);
+                if let Some(saved) = saved {
+                    self.vars.set_mode(saved);
+                    self.unsettled_switch_calls.push(UnsettledSwitchCall {
+                        index: self.findings.switch_calls.len(),
+                        found: checked
+                            .iter()
+                            .map(|(_, found, _, _)| found.clone())
+                            .collect(),
+                        base,
+                    });
                 }
                 let call = GenericCall {
                     span,

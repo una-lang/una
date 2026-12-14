@@ -473,6 +473,13 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// variables could still rise, checked again once the declaration ends
     /// ([`Checker::settle_raises`], #2853).
     pub(crate) unsettled_raises: Vec<super::effects::UnsettledRaise>,
+    /// The labels the timing analysis keeps of types that held a variable watched for a lambda
+    /// parameter, recorded again with the final labels once the declaration ends, so that
+    /// keeping them reads no label (#3101).
+    pub(crate) unsettled_timing: Vec<super::timing::UnsettledTiming>,
+    /// The calls of generic functions whose label is computed again once the declaration ends
+    /// (#3101, [`Checker::settle_switch_calls`]).
+    pub(crate) unsettled_switch_calls: Vec<super::switch::UnsettledSwitchCall>,
     /// The statement whose expression is checked, for repairs that add a `with` binding.
     pub(crate) statement: Option<Statement>,
     /// The nested calls of the statement being checked that U3013 reports, and whether each
@@ -713,6 +720,8 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             watched_params: Vec::new(),
             unsettled_reads: Vec::new(),
             unsettled_raises: Vec::new(),
+            unsettled_timing: Vec::new(),
+            unsettled_switch_calls: Vec::new(),
             statement: None,
             hoist: super::hoist::Hoist::default(),
             absorbed: Vec::new(),
@@ -851,8 +860,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
 
     fn push_local(&mut self, name: &'a str, ty: Ty, editable: bool, loop_of: Option<&'static str>) {
         // ADR 0123 IF6 (#1674): the data the code being checked can hold.
-        let label = self.deep(&ty);
-        self.reach_label(&label);
+        self.reach_type(&ty);
         self.locals.push(Local {
             name,
             ty,
@@ -887,7 +895,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
     pub(crate) fn condition_label(&mut self, expr: &Expr, what: &str) -> Label {
         let ty = self.expr(expr, None);
         self.unify_at(expr.span, &Ty::Bool, &ty, Role::Condition(what));
-        self.labeled(&ty).top_label()
+        self.top_of(&ty)
     }
 
     /// A form outside the refinement language at `span`: U2014 in a clause, U2015 in a
@@ -1212,6 +1220,8 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         // Before the declaration's diagnostics are counted: the variables have their final
         // labels only now.
         self.settle_flows();
+        self.settle_timing();
+        self.settle_switch_calls();
         self.settle_raises();
         let Checker {
             module,

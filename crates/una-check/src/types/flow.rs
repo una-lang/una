@@ -284,6 +284,37 @@ impl Checker<'_, '_, '_> {
         labeled
     }
 
+    /// The top label of `ty`, its solved variables replaced: the top label of
+    /// [`Checker::labeled`], reading only the variables that decide it, not those below the top
+    /// (#3101). O(S) for the resolution.
+    pub(crate) fn top_of(&self, ty: &Ty) -> Label {
+        let label = self.shape_labeled(ty).top_label();
+        self.vars.note_top(ty);
+        label
+    }
+
+    /// `ty` with its solved variables replaced, labels included, for a type that keeps the
+    /// variables still unsolved, as a hint or an expected type that flows are checked against
+    /// later: a solved watched variable replaced by its value is read, since the result keeps
+    /// that value, and an unsolved one stays a variable, which is not read (#3101,
+    /// [`ReadMode::Bind`]).
+    pub(crate) fn labeled_keeping(&self, ty: &Ty) -> Ty {
+        let saved = self.vars.set_mode(ReadMode::Bind);
+        let kept = self.labeled(ty);
+        self.vars.set_mode(saved);
+        kept
+    }
+
+    /// `ty` with its solved variables replaced, labels included, for its shape only: no label
+    /// of it is read, so a watched variable met is not recorded (#3101). A caller that computes
+    /// a label from a part of it calls [`Checker::labeled`] for that part instead.
+    pub(crate) fn shape_labeled(&self, ty: &Ty) -> Ty {
+        let saved = self.vars.set_mode(ReadMode::Off);
+        let shape = self.vars.resolve_labeled(ty);
+        self.vars.set_mode(saved);
+        shape
+    }
+
     /// The deep label of `ty`, its solved variables replaced: the join of every label at a
     /// position that holds data, the labels its kinds' fields declare included (`spec/07 §7`
     /// rule 3).

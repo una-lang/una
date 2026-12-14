@@ -38,6 +38,13 @@ A rise is harmful only when some label computed from the variable before the ris
    - (b) changes nothing outside watched variables, so no program without an unannotated lambda parameter changes verdict, and editions `0.1` and `0.2` are untouched.
    - (b) keeps the three programs accepted: their flows of generic results go into parameters whose types are variables, so those flows hold a variable node and stay in `Off`.
    - (a) would report at the argument, and would re-check lazy-label flows in every declaration of every edition. That is a wider change, which a separate card can weigh for the non-lambda case. A type that keeps an unsolved variable as a variable keeps its labels lazy.
+   **Found at the first build (cargo step).** With every resolution through `Checker::labeled` counted as a read, the three programs were still refused: binding a local (`push_local`), every inferred expression (`timing_value`) and each method call (`Checker::method`) resolved the receiver's type with labels, so an unsolved element variable was read as `public` at once. Those resolutions fall in three groups, each changed so that it reads only what it uses:
+   - **Shape only.** A resolution that only tests the shape of a type, as the method dispatch of `decimal_method`, `float_method`, `map_method`, `seq_method`, `set_method`, `hash_map_method`, `hash_set_method`, `bit_set_method`, `bit_set_size`, `priority_method`, the field lookup of `Checker::method` and `expected_invariant`, runs in `Off` (`Checker::shape_labeled`); the labels are read, with `Checker::labeled`, only once the method or field applies.
+   - **Labels the checker keeps for later analyses.** The timing analysis keeps labels of types (the reach label of ADR 0123 IF6 in `push_local`, `captured_value` and an operation's answer; the read of a local, `Event::Read`; a value computed, IF5 item 7) and the switch rule keeps a label for each call of a generic function (`GenericCall`). Their consumers run after every declaration is checked. For a type that holds a watched variable (`Vars::holds_watched`), the label is computed in `Off` and recorded again once the declaration ends with the final labels (`Checker::settle_timing`, `Checker::settle_switch_calls`): in place in the timing event, so the order of events is unchanged, and joined again into the reach, body and handler labels. Labels only rise, so the label recorded is the one the type has at the end, the same as if the parameter had been annotated.
+   - **Top labels.** `labeled(ty).top_label()` read every variable of `ty`. `Checker::top_of` returns the same label and reads only the variables that decide it: the chain of variables at the top, through their values, and every variable a lazy label there names (`Vars::note_top`). So the `of` raise of a `fold` over an accumulator (`OfRaise::Top`) reads the list's top label, not its element variable.
+   - **Hints.** The type arguments of an expected type given to a constructor as hints keep their unsolved variables (`Checker::labeled_keeping`, `ReadMode::Bind`): a solved variable copied into a hint is read, an unsolved one is not, since the hint keeps it and the flows it takes part in are checked as any other.
+
+   Each of these sets `Off` only where the result is a shape or is recorded again with the final labels, which is I1(b) below. In editions `0.1` and `0.2` no variable is watched, so `holds_watched` is false, `shape_labeled` and `top_of` compute the same types and labels as before, and nothing changes there.
 4. **The check.** Labels only rise, so only the first read of each variable matters. Once the declaration ends, each read variable's final type must flow into the type it had at that first read, as an argument flows into a parameter. The comparison is position by position, function results included. The variables inside that type take their final labels, since their own first reads bound them. If any flow fails, every parameter that shares the variable is U4001, once each, with its own repair. Annotating only the first could move the error to the next one, since the read may have gone through any of them (P8). Following every repair removes every error: an annotated parameter is not watched.
 5. **The repair.** The U4001 names the type the parameter receives. Its repair is an exact edit that annotates the parameter with that type, such as `acc: List[T]` or `acc: List[secret Int]`. A plain symbolic label `label(T)` on a `T` position is left out, since writing `T` gives it; `show_annotation` clears the symbols once the starred and lazy ones have returned `None`.
 
@@ -70,7 +77,11 @@ So I1 has two parts:
 - **(b) No resolution runs in `ReadMode::Off` unless its result is checked again with the final labels.** `Off` is set in three places:
   - `flow_checked`, only when a type of the flow holds a variable node (the High of review 1 was this part);
   - `Vars::resolve`, which erases every label, lazy ones included;
-  - `settle_flows`, after the declaration is typed.
+  - `settle_flows`, after the declaration is typed;
+  - `Checker::shape_labeled`, whose result is used for its shape only;
+  - `Checker::timing_label` and the generic calls of `switch_call`, only for a type that holds a watched variable, whose label is recorded again with the final labels (`settle_timing`, `settle_switch_calls`).
+
+  `Checker::top_of` resolves in `Off` and then reads, with `Vars::note_top`, every variable that decides the top label it returns. `Checker::labeled_keeping` resolves in `Bind`, which reads every solved variable it replaces and keeps the unsolved ones as variables.
 
 **The audit, by count.** Counted with `grep -E '\.(deep_label|top_label|every_label|sent_label|computed_label|argument_label)\('` over `crates/una-check/src/types/*.rs` without `*_tests.rs`, at head 2ccb70ea3. There are 149 calls:
 - **36** are written inline on `self.labeled(..)` or `checker.labeled(..)`.
@@ -83,7 +94,7 @@ So I1 has two parts:
 
   Review 1 counted 115 with a pattern that also took some of the inline or internal calls. The 36 inline calls go through `labeled` by construction.
 
-**Part (b) by reading.** Every `set_mode(ReadMode::Off)` in the change: `flow_checked`, guarded by `checked_again`; `Vars::resolve`; `settle_flows`. Nothing else sets `Off`.
+**Part (b) by reading.** Every `set_mode(ReadMode::Off)` in the change: `flow_checked`, guarded by `checked_again`; `Vars::resolve`; `settle_flows`; `shape_labeled`; `top_of` (through `shape_labeled`, followed by `note_top`); `timing_label` and `switch_call`, each guarded by `holds_watched` and followed by a record to settle. Nothing else sets `Off`.
 
 The reviewer should re-read both parts.
 
@@ -118,10 +129,10 @@ Unchanged and outside this rule:
 Each of these is the declaration checked as if the parameter were annotated (§3).
 
 Some safe bodies are still refused:
-- A read counts every label of the type that `labeled` returns, even when the code uses only its top. So `hs.len` of `hs: List[fn(Int) -> V]` reads `V` and is refused (case `generic_fn_result_param_conservative`), as are `h`'s results when `h(0)` is computed (the call's label reads the whole function type).
+- A read through `labeled` counts every label of the type it returns, even when the code uses only some of them; only the sites that use the top label alone read less (`top_of`). So `hs.len` of `hs: List[fn(Int) -> V]` reads `V` and is refused (case `generic_fn_result_param_conservative`), as are `h`'s results when `h(0)` is computed (the call's label reads the whole function type).
 - Unification that copies a solved watched variable's value reads it.
 
-Annotating the parameter repairs each of these. A finer read, by position, is future work and is not needed for any program known to be refused.
+Annotating the parameter repairs most of these. For `counted` the annotation `hs: List[fn(Int) -> secret Int]` is refused in turn at the argument `fn(n) -> s`, as measured at the cargo step: the repair offered there does not by itself make `counted` accepted, which is a gap of the repair, not of soundness. A finer read, by position, is future work and is not needed for any program known to be refused.
 
 **New refusals ⊆ old refusals** (in `0.3` and later; `0.1` and `0.2` are unchanged). Every read happens at or after the binding, so a read's labels are at least the binding's. So `final ⋢ read` implies `final ⋢ bound`. No program that v0.5.6 accepts is refused by this rule. That is the argument; the corpus run confirms it.
 

@@ -161,26 +161,31 @@ impl Vars {
                     self.watched.resize(var + 1, Vec::new());
                     self.watched_whole.resize(var + 1, false);
                 }
-                let new_param = !self.watched[var].contains(&param);
-                let new_whole = whole && !self.watched_whole[var];
+                let (Some(params), Some(was_whole)) =
+                    (self.watched.get_mut(var), self.watched_whole.get_mut(var))
+                else {
+                    return;
+                };
+                let new_param = !params.contains(&param);
+                let new_whole = whole && !*was_whole;
                 if !new_param && !new_whole {
                     return;
                 }
                 if new_param {
-                    self.watched[var].push(param);
+                    params.push(param);
                 }
                 if new_whole {
-                    self.watched_whole[var] = true;
+                    *was_whole = true;
                 }
+                let whole = *was_whole;
+                // A new reason walks the value for every parameter of the variable.
+                let params = if new_whole {
+                    params.clone()
+                } else {
+                    vec![param]
+                };
                 self.watching = true;
                 if let Some(value) = self.slots.get(var).and_then(|slot| slot.value.clone()) {
-                    let whole = self.watched_whole[var];
-                    // A new reason walks the value for every parameter of the variable.
-                    let params = if new_whole {
-                        self.watched[var].clone()
-                    } else {
-                        vec![param]
-                    };
                     for each in params {
                         self.watch_in(&value, each, true, whole);
                     }
@@ -216,6 +221,81 @@ impl Vars {
                 }
                 self.watch_in(&function.result, param, covariant, whole);
             }
+            _ => {}
+        }
+    }
+
+    /// Whether `ty` holds a watched variable, directly or through the values of solved
+    /// variables (#3101). O(1) when none is watched; otherwise O(S) for the nodes of `ty` and of
+    /// the values it reaches that hold a variable, each variable's value walked once.
+    pub(crate) fn holds_watched(&self, ty: &Ty) -> bool {
+        self.watching && self.holds_watched_in(ty, &mut std::collections::HashSet::new())
+    }
+
+    /// [`Vars::holds_watched`], with the variables whose values were walked already.
+    fn holds_watched_in(&self, ty: &Ty, seen: &mut std::collections::HashSet<usize>) -> bool {
+        if !ty.flags().var {
+            return false;
+        }
+        match ty {
+            Ty::Var(var) => {
+                if !self.watchers(*var).is_empty() {
+                    return true;
+                }
+                if !seen.insert(*var) {
+                    return false;
+                }
+                self.slots
+                    .get(*var)
+                    .and_then(|slot| slot.value.as_ref())
+                    .is_some_and(|value| self.holds_watched_in(value, seen))
+            }
+            Ty::Labeled(_, inner) | Ty::Refined(_, inner) | Ty::Measured(_, inner) => {
+                self.holds_watched_in(inner, seen)
+            }
+            Ty::List(element) | Ty::Dense(_, element) => self.holds_watched_in(element, seen),
+            Ty::Map(key, value) => {
+                self.holds_watched_in(key, seen) || self.holds_watched_in(value, seen)
+            }
+            Ty::Kind(_, args) | Ty::Coll(_, args) => {
+                args.iter().any(|arg| self.holds_watched_in(arg, seen))
+            }
+            Ty::Fn(function) => function
+                .params
+                .iter()
+                .chain([&function.result])
+                .chain(function.fails.as_ref())
+                .any(|part| self.holds_watched_in(part, seen)),
+            _ => false,
+        }
+    }
+
+    /// Records that code read the top label of `ty` (#3101): the labels of the variables that
+    /// decide it, the chain of variables at its top through their values, and every variable a
+    /// lazy label `?v` there names, which [`Vars::resolve_labeled`] settles into the top label.
+    /// The positions below the top are not read. O(1) per wrapper and variable of the chain,
+    /// plus a resolution with labels when a lazy label is met.
+    pub(crate) fn note_top(&self, ty: &Ty) {
+        if !self.watching || self.mode.get() == ReadMode::Off {
+            return;
+        }
+        match ty {
+            Ty::Labeled(label, inner) => {
+                if label.symbols.iter().any(|s| s.starts_with('?')) {
+                    // A lazy label stands for every label of its variable: read as a whole.
+                    let _ = self.resolve_labeled(&Ty::Bool.with_label(label));
+                }
+                self.note_top(inner);
+            }
+            Ty::Refined(_, inner) | Ty::Measured(_, inner) => self.note_top(inner),
+            Ty::Var(var) => match self.slots.get(*var).and_then(|slot| slot.value.as_ref()) {
+                Some(value) => {
+                    self.note(*var, Some(value));
+                    self.note_top(value);
+                }
+                None if self.mode.get() == ReadMode::Read => self.note(*var, None),
+                None => {}
+            },
             _ => {}
         }
     }
@@ -667,7 +747,7 @@ impl Vars {
         }
         // A watched variable's value carries the data its positions receive: the variables in
         // it, a variable it links to included, are watched for the same parameter (#3101).
-        if self.watchers(var).first().is_some() {
+        if !self.watchers(var).is_empty() {
             let whole = self.watched_whole.get(var).copied().unwrap_or(false);
             for param in self.watchers(var).to_vec() {
                 self.watch_in(&ty, param, true, whole);

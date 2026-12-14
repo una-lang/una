@@ -378,8 +378,7 @@ impl Checker<'_, '_, '_> {
         if self.lambda_depth > 0
             && let Some(ty) = self.locals.find(name).map(|local| local.ty.clone())
         {
-            let label = self.deep(&ty);
-            self.reach_label(&label);
+            self.reach_type(&ty);
         }
         // ADR 0123 IF6: a capture of an open `start`.
         if !self.start_captures.is_empty()

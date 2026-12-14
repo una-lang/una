@@ -281,10 +281,16 @@ impl<'a> Checker<'_, 'a, '_> {
         };
         let method = self.name(name);
         let resolved = self.resolve(&target_ty);
-        let labeled = self.labeled(&target_ty);
-        if let Some(field_ty) = self
-            .record_field(labeled.unlabeled(), method)
-            .map(|ty| ty.with_label(&labeled.top_label()))
+        // The receiver's labels are read only for a field of that name (#3101).
+        let has_field = self
+            .record_field(self.shape_labeled(&target_ty).unlabeled(), method)
+            .is_some();
+        if let Some(field_ty) = has_field
+            .then(|| self.labeled(&target_ty))
+            .and_then(|labeled| {
+                self.record_field(labeled.unlabeled(), method)
+                    .map(|ty| ty.with_label(&labeled.top_label()))
+            })
             && matches!(self.resolve(&field_ty), Ty::Fn(_))
         {
             self.outside_rl(span, || format!("call of field `{method}`"));
@@ -537,7 +543,7 @@ impl<'a> Checker<'_, 'a, '_> {
                     self.captured_value(name, ident.span);
                     // A parameter that an `of` clause names runs the effects of its argument
                     // (ADR 0062).
-                    let own = self.labeled(&ty).top_label();
+                    let own = self.top_of(&ty);
                     // ADR 0123 rule 5: a `uses of` parameter called in a branch (U3033).
                     if self.of_param(name).is_some() {
                         self.branch_server_of_param(name, ident.span);
@@ -607,7 +613,7 @@ impl<'a> Checker<'_, 'a, '_> {
         of: Option<super::effects::OfFound>,
         of_index: Option<usize>,
     ) -> Ty {
-        let value_label = self.labeled(ty).top_label();
+        let value_label = self.top_of(ty);
         // The function type is taken before its labels are settled: the result of a generic
         // function value carries the labels of type arguments that the arguments of this call
         // may still solve (ADR 0038 D3.2, D-137).
@@ -1296,7 +1302,7 @@ impl<'a> Checker<'_, 'a, '_> {
             // failure is labeled like its result (`spec/23 §5`, `spec/22 §5` rule 2). The
             // failure of a function value given for `fails of` follows ADR 0067 instead.
             if def.fails.is_some() && prelude_labeled(self.env.prelude, &def) {
-                let label = self.labeled(&result).top_label();
+                let label = self.top_of(&result);
                 // The payload too, as `ParseError`'s position: it is labeled itself, not only
                 // read under the raised program counter.
                 self.call_fails.insert(span, fails.raise_deep(&label));
@@ -2095,8 +2101,7 @@ impl<'a> Checker<'_, 'a, '_> {
             result
         };
         // ADR 0123 IF6 (#1674): the answer is data the code holds, bound or not.
-        let answer = self.deep(&result);
-        self.reach_label(&answer);
+        self.reach_type(&result);
         if self.pass == super::authority::Pass::Check {
             self.outcome_site(span, &capability, &decided, def.fails.as_ref(), &result);
         }
@@ -2935,13 +2940,24 @@ impl<'a> Checker<'_, 'a, '_> {
         let Some(expected) = expected else {
             return;
         };
-        let Ty::Kind(id, args) = self.labeled(expected).unlabeled().clone() else {
+        let Ty::Kind(id, args) = self.shape_labeled(expected).unlabeled().clone() else {
             return;
         };
         if id != kind {
             return;
         }
         let kinds = self.env.kind_labels.clone();
+        // The expected type's labels are read only when an argument is taken from it (#3101).
+        let taken = args
+            .iter()
+            .enumerate()
+            .any(|(index, arg)| kinds.is_invariant(kind, index) && !holds_var(arg));
+        if !taken {
+            return;
+        }
+        let Ty::Kind(_, args) = self.labeled(expected).unlabeled().clone() else {
+            return;
+        };
         for (index, (targ, arg)) in targs.iter().zip(&args).enumerate() {
             if kinds.is_invariant(kind, index) && !holds_var(arg) {
                 self.vars.unify(targ, arg);
@@ -2967,7 +2983,8 @@ impl<'a> Checker<'_, 'a, '_> {
 
     /// The type arguments of `expected` when it is a type of `kind` (#187).
     fn expected_args(&self, kind: KindId, expected: Option<&Ty>) -> Option<Vec<Ty>> {
-        match self.labeled(expected?).unlabeled() {
+        // The arguments keep their unsolved variables, which a hint does not read (#3101).
+        match self.labeled_keeping(expected?).unlabeled() {
             Ty::Kind(id, args) if *id == kind => Some(args.to_vec()),
             _ => None,
         }

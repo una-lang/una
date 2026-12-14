@@ -705,7 +705,7 @@ impl Checker<'_, '_, '_> {
     /// count, `count`, which no program names. `None` for any other field.
     pub(crate) fn dense_field(&mut self, target_ty: &Ty, field: &str, span: Span) -> Option<Ty> {
         let (dense, _) = self.dense_of(target_ty)?;
-        let top = self.labeled(target_ty).top_label();
+        let top = self.top_of(target_ty);
         let prelude = self.module == self.env.prelude;
         match (dense, field) {
             (Dense::Array, "len") => self.resolved(span, Res::Len),
@@ -1017,7 +1017,7 @@ impl Checker<'_, '_, '_> {
     /// `t.dim(axis: k)` in a clause (ADR 0120 rule 33): the length of axis k, an `Int` with
     /// the tensor's top label (IF3).
     fn dim_term(&mut self, target_ty: &Ty, args: &[Arg], span: Span) -> Ty {
-        let top = self.labeled(target_ty).top_label();
+        let top = self.top_of(target_ty);
         let position = match args {
             [arg]
                 if arg
@@ -1064,7 +1064,7 @@ impl Checker<'_, '_, '_> {
                 }),
             }
         }
-        let mut label = self.labeled(target_ty).top_label();
+        let mut label = self.top_of(target_ty);
         for item in items {
             let found = self.expr_as(item, Some(&Ty::Int), Role::Condition("an index"));
             label = label.join(&self.deep(&found));
@@ -1208,7 +1208,7 @@ impl Checker<'_, '_, '_> {
             Dense::Tensor | Dense::Lu => &[],
         };
         let mut order = Vec::new();
-        let mut label = self.labeled(target_ty).top_label();
+        let mut label = self.top_of(target_ty);
         if args.len() == axes.len() {
             for axis in axes {
                 let position = args.iter().position(|arg| {
@@ -1267,7 +1267,7 @@ impl Checker<'_, '_, '_> {
         let Ty::Dense(_, element) = place.unlabeled() else {
             return;
         };
-        let element_label = self.labeled(element).top_label();
+        let element_label = self.top_of(element);
         for arg in args {
             let Some(found) = self.records.types.get(&arg.value.span).cloned() else {
                 continue;
@@ -1435,7 +1435,7 @@ impl Checker<'_, '_, '_> {
                 let top = self
                     .labeled(&left_ty)
                     .top_label()
-                    .join(&self.labeled(&right_ty).top_label());
+                    .join(&self.top_of(&right_ty));
                 let op = if op == BinaryOp::Add {
                     DenseOp::Add
                 } else {
@@ -1497,7 +1497,7 @@ impl Checker<'_, '_, '_> {
                     self.obligation(ObligationKind::Division, span, None);
                 }
                 let label = self.element_label(element).join(&self.deep(scalar_ty));
-                let top = self.labeled(dense_ty).top_label();
+                let top = self.top_of(dense_ty);
                 let op = if op == BinaryOp::Div {
                     DenseOp::Divide
                 } else {
@@ -1553,7 +1553,7 @@ impl Checker<'_, '_, '_> {
         let base = self.element_base(&element);
         self.overflow_site(&base, span);
         let label = self.element_label(&element);
-        let top = self.labeled(found).top_label();
+        let top = self.top_of(found);
         if let Some(id) = self.dense_function(dense, "map") {
             self.resolved(
                 span,
@@ -1593,7 +1593,7 @@ impl Checker<'_, '_, '_> {
 
     /// The label of an element position.
     fn element_label(&self, element: &Ty) -> Label {
-        self.labeled(element).top_label()
+        self.top_of(element)
     }
 
     /// The prelude function of the method `method` of `dense`.
