@@ -279,6 +279,13 @@ fn too_deep(message: &str) -> bool {
 /// closure reach move to the started task before it is queued (ADR 0123 rule 4.2): `captures` is
 /// 0 when no capture can hold one. 0, or 2 when the task stops instead.
 pub fn start(closure: i64, site: usize, captures: usize, invoke: Invoke) -> i64 {
+    una_sys::probe::mark(2);
+    let started = start_at(closure, site, captures, invoke);
+    una_sys::probe::mark(3);
+    started
+}
+
+fn start_at(closure: i64, site: usize, captures: usize, invoke: Invoke) -> i64 {
     // Whether the `start` stands in quiet code (S-40, #1512): its task is then not numbered,
     // and its static site places it.
     let (scope, quiet) = with_state(|state| {

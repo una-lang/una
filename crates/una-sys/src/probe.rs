@@ -24,6 +24,7 @@ struct State {
     line: String,
     start: Vec<[u64; 3]>,
     open: bool,
+    marks: String,
 }
 
 thread_local! {
@@ -119,6 +120,42 @@ fn tid() -> i64 {
     0
 }
 
+fn threads() -> String {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/proc/self/task") {
+        for entry in entries.flatten() {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(entry.path().join("schedstat")).unwrap_or_default();
+            let ns = text.split_whitespace().next().unwrap_or("x").to_owned();
+            out.push(format!("{id}:{ns}"));
+        }
+    }
+    out.sort();
+    out.join(",")
+}
+
+/// At point `i`: this thread's id and its counter values, and at points 1 and 9 every thread's
+/// time, kept for the next line.
+pub fn mark(i: u32) {
+    if !on() {
+        return;
+    }
+    STATE.with(|cell| {
+        let mut s = cell.borrow_mut();
+        if s.fds.is_none() {
+            s.fds = Some(open_all());
+        }
+        let now = read_all(s.fds.as_deref().unwrap_or(&[]));
+        let values: Vec<String> = now.iter().map(|v| v[0].to_string()).collect();
+        let add = format!(" x{i}={}/{}", tid(), values.join("/"));
+        s.marks.push_str(&add);
+        if i == 1 {
+            let all = threads();
+            s.marks.push_str(&format!(" y{i}={all}"));
+        }
+    });
+}
+
 /// At a task's start: the given values, then the heap's, then two fresh blocks.
 pub fn begin(values: &[usize]) {
     if !on() {
@@ -206,6 +243,9 @@ pub fn flush() {
     let Some(line) = line else {
         return;
     };
+    mark(9);
+    let all = threads();
+    let marks = STATE.with(|cell| std::mem::take(&mut cell.borrow_mut().marks));
     let h = huge().map_or("x".to_owned(), |v| v.to_string());
     let path = std::path::Path::new(dir).join(std::process::id().to_string());
     if let Ok(mut f) = std::fs::OpenOptions::new()
@@ -213,6 +253,6 @@ pub fn flush() {
         .append(true)
         .open(path)
     {
-        let _ = writeln!(f, "{line} h0={h}");
+        let _ = writeln!(f, "{line} h0={h}{marks} y9={all}");
     }
 }

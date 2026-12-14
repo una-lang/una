@@ -428,6 +428,13 @@ impl<'p> Machine<'p, '_> {
     /// of; it waits, parked, while none can be delivered, and its deadline, a `within`'s or a
     /// `for ever within`'s, ends the wait with `TimedOut`.
     fn server_next(&mut self, span: Span) -> Flow<'p> {
+        una_sys::probe::mark(0);
+        let next = self.server_next_at(span);
+        una_sys::probe::mark(1);
+        next
+    }
+
+    fn server_next_at(&mut self, span: Span) -> Flow<'p> {
         let run = Rc::clone(&self.run);
         let Some(serving) = run.serve.as_ref() else {
             return Err(fault("`HttpServer.next` in a run that serves nothing"));
