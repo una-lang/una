@@ -3225,6 +3225,18 @@ impl<'p, 'w> Machine<'p, 'w> {
         body: impl FnOnce(&mut Machine<'p, 'w>) -> Flow<'p> + 'w,
         moves: impl FnOnce(&Self, u64),
     ) -> Result<(), Stop<'p>> {
+        una_sys::probe::mark(2);
+        let started = self.start_with_at(span, body, moves);
+        una_sys::probe::mark(3);
+        started
+    }
+
+    fn start_with_at(
+        &mut self,
+        span: Span,
+        body: impl FnOnce(&mut Machine<'p, 'w>) -> Flow<'p> + 'w,
+        moves: impl FnOnce(&Self, u64),
+    ) -> Result<(), Stop<'p>> {
         let Some(scope) = self.scopes.last().cloned() else {
             return Err(fault("a `start` outside its `tasks` statement"));
         };

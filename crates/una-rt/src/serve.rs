@@ -460,6 +460,13 @@ fn own_deadline(own: Option<u64>, wake: Option<u64>) -> bool {
 /// delivered, and its deadline, a `within`'s or a `for ever within`'s, ends the wait with
 /// `TimedOut`.
 pub fn next(site: i64) -> i64 {
+    una_sys::probe::mark(0);
+    let next = next_at(site);
+    una_sys::probe::mark(1);
+    next
+}
+
+fn next_at(site: i64) -> i64 {
     let Some(serving) = serving() else {
         return no_engine(site, "next");
     };
