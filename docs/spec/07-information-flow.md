@@ -29,6 +29,7 @@ Syntax: `secret[PII] Phone`, `confidential[Location, PII] Report`, `internal Has
 2. **Program-counter label.** Branching (`if`, `when`, `if none`) on a value labeled `l` raises the pc to `pc ⊔ l` inside the branches. Values produced inside the branches are joined with the raised pc.
 
     ```una
+    -- edition 0.4
     let flag = if r.age > 17 then 1 else 0    -- r.age : secret[PII] Int
     -- flag : secret[PII] Int
     ```
@@ -52,6 +53,7 @@ Text interpolation propagates labels: `"id {phone}"` has the label of `phone`. P
 Labels are lowered only through a `policy` declared in a trusted module.
 
 ```una
+-- edition 0.5
 trusted module events.keys
 
 import events.types (Phone)

@@ -1,6 +1,6 @@
 ---
 construct: requirement and derived from
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/08 §1", "spec/02 §5", "spec/02 §3", "spec/13 §5", "spec/13 §6", "spec/01 §4", "spec/12 §1"]
 codes: [U1002, U1005, U1006, U1007]
 ---
@@ -14,6 +14,7 @@ A `requirement` records a human or business statement, with its source and its o
 Learn more: [What the verifier proves, and what examples show](/learn/testing/what-the-verifier-proves-and-what-examples-show/).
 
 ```una
+-- edition 0.5
 module shop
 
 requirement EVENTS_3
@@ -67,6 +68,7 @@ A requirement written by an agent is only proposed. A person activates it by cha
 
 ```una
 -- fails with U1007
+-- edition 0.5
 module shop
 
 requirement GEN_1
@@ -82,6 +84,7 @@ requirement GEN_1
 
 ```una
 -- fails with U1005
+-- edition 0.5
 module shop
 
 requirement Shipping
@@ -95,6 +98,7 @@ requirement Shipping
 
 ```una
 -- fails with U1006
+-- edition 0.5
 module shop
 
 pub seats_left(remaining: Int) -> Int
@@ -107,6 +111,7 @@ pub seats_left(remaining: Int) -> Int
 
 ```una
 -- fails with U1002
+-- edition 0.5
 module shop
 
 requirement SHOP_1

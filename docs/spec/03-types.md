@@ -32,6 +32,7 @@ Equality `==` and `!=` are structural and defined for every type except function
 A `kind` declaration introduces one of four forms (`spec/02 §2`):
 
 ```una
+-- edition 0.5
 kind Seats = Int in 0..5000                                  -- refinement with range sugar
 kind Phone = Text where valid_phone(it)                      -- refinement
 kind Availability = SoldOut | Few | Open                     -- sum
@@ -83,6 +84,7 @@ Predicates are named, pure, total boolean functions usable in RL.
 | `predicate opaque` | Any pure, non-failing expression (U2015 otherwise) | No, only as an uninterpreted symbol | `checked` at runtime (`spec/06 §6`) or a capability operation's `ensures` (`spec/05 §2`) |
 
 ```una
+-- edition 0.5
 predicate reflect adult(age: Int) -> Bool = age >= 18
 
 predicate opaque valid_phone(t: Text) -> Bool = t.len == 11 and is_digits(t)

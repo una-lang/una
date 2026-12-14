@@ -9,6 +9,7 @@ Status: Normative, v0.1.
 A function is written as `header = body`. The header is the contract; the body is the implementation.
 
 ```una
+-- edition 0.5
 double(x: Int) -> Int = x * 2                          -- short form: no clauses
 
 pub availability(e: Event) -> Availability             -- long form

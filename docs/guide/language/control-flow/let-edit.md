@@ -9,7 +9,7 @@ codes: [U0103, U2018, U2019, U2020, U2021, U3013, U4001, U7007]
 
 ## What it does
 
-This page describes the binding statements of editions `0.2` to `0.4`, `let edit` and `let`. Edition `0.5` writes them `var` and `const`, with the same rules, and `let` is U7007 there: see [Edition](#edition) for the same code in edition `0.5`. `edit` parameters and arguments are the same in every edition from `0.2`.
+This page describes the binding statements of editions `0.2` to `0.4`, `let edit` and `let`. Edition `0.5` writes them `var` and `const`, with the same rules, and `let` is U7007 there: see [Edition](#edition) for the same code in edition `0.5`. `edit` parameters and arguments are the same in every edition from `0.2`. The samples on this page are of edition `0.4`, each marked by a `-- edition 0.4` line, except those that show another edition.
 
 From edition `0.2`, values stay values: there are no references (names that share one value, so that a change through one shows through the other) and no lifetimes (rules for how long such a sharing name stays valid), and an editable binding can be rebound, which means the name is given a new value.
 
@@ -20,6 +20,7 @@ Learn more: [Passing a value in and out: edit](/learn/memory/passing-a-value-in-
 - **An `edit` parameter** is passed in and out. The function receives the caller's value, and the caller's place receives its final value.
 
 ```una
+-- edition 0.4
 module shop
 
 pub kind Visits
@@ -63,6 +64,7 @@ postfix         = [ "edit" ] primary { "." lower_ident [ call_args ] | call_args
 A list's elements change through `set`, never by assignment:
 
 ```una
+-- edition 0.4
 module shop
 
 pub clear_first(prices: List[Int]) -> List[Int]
@@ -77,6 +79,7 @@ Only an editable binding can be assigned:
 
 ```una
 -- fails with U2019
+-- edition 0.4
 module shop
 
 pub next_order(last: Int) -> Int
@@ -90,6 +93,7 @@ The caller writes `edit` exactly where the parameter is declared `edit`:
 
 ```una
 -- fails with U2020
+-- edition 0.4
 module shop
 
 pub kind Visits
@@ -111,6 +115,7 @@ pub log_visit(t: Visits) -> Visits
 An `edit` argument is transactional for the caller: if the call fails, its local value is unchanged. An effect already performed through a capability is external and remains performed. This example uses a test handler to make that distinction visible:
 
 ```una
+-- edition 0.4
 module demo
 
 pub kind StoreError = | Rejected
@@ -137,7 +142,7 @@ pub scenario() -> Int
 handler store() for Store
   op write(value) = unit
 
-example "local rollback preserves an already performed effect"
+test "local rollback preserves an already performed effect"
   given @store = store()
   do scenario()
   expect result == 10
@@ -152,6 +157,7 @@ Only the caller's `edit` arguments are restored. An operation performed before t
 
 ```una
 -- fails with U2018
+-- edition 0.4
 module shop
 
 pub kind Visits
@@ -172,6 +178,7 @@ pub record_own_count(edit t: Visits) -> Unit
 
 ```una
 -- fails with U2021
+-- edition 0.4
 module shop
 
 pub kind Visits

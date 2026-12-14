@@ -19,6 +19,7 @@ So a caller can rely on a function's header alone, without reading its body.
 Learn more: [Postconditions: ensures and counterexamples](/learn/contracts/postconditions-ensures-and-counterexamples/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub clamp(n: Int, low: Int, high: Int) -> Int
@@ -54,6 +55,7 @@ A postcondition the body does not keep is refuted, with a counterexample (the va
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module shop
 
 pub next_price(cents: Int) -> Int
@@ -88,6 +90,7 @@ pub add_or_keep(units: Int) -> Int
 In edition `0.2`, an `edit` parameter's postcondition relates its final value to `old`:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Visits
@@ -181,6 +184,7 @@ Neither passing tests nor proving postconditions establishes that they capture t
 
 ```una
 -- fails with U2014
+-- edition 0.5
 module shop
 
 pub tile_area(side: Int) -> Int

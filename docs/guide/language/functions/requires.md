@@ -1,6 +1,6 @@
 ---
 construct: requires
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/04 §2", "spec/02 §3", "spec/02 §8", "spec/03 §3", "spec/12 §3", "spec/12 §6", "spec/12 §7", "spec/13 §3", "spec/05 §2", "spec/07 §5"]
 codes: [U0102, U2012, U2014, U5001, U5002]
 ---
@@ -19,6 +19,7 @@ A precondition is proven, not tested at run time, so it costs nothing when the p
 Learn more: [Preconditions: requires](/learn/contracts/preconditions-requires/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub initial(name: Text) -> Text
@@ -52,6 +53,7 @@ Inside `initial`, `name.len >= 1` is assumed, which proves the precondition of `
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module shop
 
 pub half_price(cents: Int) -> Int
@@ -66,6 +68,7 @@ pub broken_discount() -> Int = half_price(-1)
 Several clauses describe a range of valid arguments, and the branches of a guard give the facts a caller needs:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Seats = Int in 0..5000
@@ -97,6 +100,7 @@ pub book(e: Event, count: Int) -> Seats
 
 ```una
 -- fails with U2014
+-- edition 0.5
 module shop
 
 pub early_name(name: Text) -> Text
@@ -109,6 +113,7 @@ pub early_name(name: Text) -> Text
 
 ```una
 -- fails with U2012
+-- edition 0.5
 module shop
 
 pub restock(units: Int) -> Int
@@ -121,6 +126,7 @@ pub restock(units: Int) -> Int
 
 ```una
 -- fails with U0102
+-- edition 0.5
 module shop
 
 pub next_order(order: Int) -> Int

@@ -16,6 +16,7 @@ The samples on this page that bind names or declare tests are of edition `0.5`, 
 Learn more: [Declaring a failure: fails and fail](/learn/failure/declaring-a-failure-fails-and-fail/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -47,6 +48,7 @@ variant_expr    = upper_ident [ call_args ] ;
 A variant with a payload:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind QuantityError = TooMany(limit: Int) | Negative
@@ -78,6 +80,7 @@ pub price(j: Json) -> Int
 In the branch that does not fail, the verifier (the part of `una check` that proves facts about the code) knows the negation of the condition, so a guard with `fail` can establish a precondition (a condition that must hold when a function is called):
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Seats = Int in 0..5000
@@ -107,6 +110,7 @@ A function without `fails` cannot fail:
 
 ```una
 -- fails with U3009
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -120,6 +124,7 @@ pub add_units(units: Int) -> Int = if units > 100 then fail TooMany else units
 
 ```una
 -- fails with U3009
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -136,6 +141,7 @@ pub add_units(units: Int) -> Int
 
 ```una
 -- fails with U4002
+-- edition 0.5
 module shop
 
 pub kind CreditError = | OverLimit

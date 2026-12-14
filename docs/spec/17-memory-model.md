@@ -138,6 +138,7 @@ Core IR gains tuple types `(τ, ...)`, tuple construction `(a, ...)`, and the bi
 2. **Effects are not rolled back.** Operations performed before the failure stay performed, and the trace records them (`spec/11 §5`), as in v0.1 when a function fails after an operation:
 
    ```una
+   -- edition 0.5
    notify(edit sent: Int, to: Text) -> Unit
      uses @mail: Mail[send]
      fails MailError

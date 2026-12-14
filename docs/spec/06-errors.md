@@ -11,6 +11,7 @@ Errors are values. There are no exceptions, no panics and no implicit propagatio
 Any sum kind can be an error kind. A function declares at most one: `fails CheckInError`.
 
 ```una
+-- edition 0.5
 pub kind CheckInError = NotRegistered | Unavailable(reason: Text)
 pub kind StoreError = Timeout | Corrupted
 ```

@@ -69,6 +69,7 @@ An operation's `ensures` is a fact for its callers. A handler of the capability 
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module shop
 
 pub capability Store
@@ -83,6 +84,7 @@ A function uses only the operations its `uses` clause lists:
 
 ```una
 -- fails with U3002
+-- edition 0.5
 module shop
 
 pub capability Store
@@ -101,6 +103,7 @@ pub save(key: Text) -> Unit
 
 ```una
 -- fails with U1002
+-- edition 0.5
 module shop
 
 pub kind Store = | Empty

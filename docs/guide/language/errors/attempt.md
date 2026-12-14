@@ -75,6 +75,7 @@ pub add_or_keep(units: Int) -> Int
 The `Result` is a value like any other, so a function may return it to its caller:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind StockError = | OutOfStock
@@ -88,6 +89,7 @@ The operand must be a call:
 
 ```una
 -- fails with U2001
+-- edition 0.5
 module shop
 
 pub try_reserve(units: Int) -> Result[Int, Int] = attempt units
@@ -99,6 +101,7 @@ pub try_reserve(units: Int) -> Result[Int, Int] = attempt units
 
 ```una
 -- fails with U3013
+-- edition 0.5
 module shop
 
 pub kind StockError = | OutOfStock

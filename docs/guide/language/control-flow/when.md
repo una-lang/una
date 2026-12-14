@@ -23,6 +23,7 @@ The samples on this page that bind names or declare tests are of edition `0.5`, 
 Learn more: [Taking a sum apart: when](/learn/kinds/taking-a-sum-apart-when/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Seats = Int in 0..5000
@@ -114,6 +115,7 @@ A missing variant is rejected:
 
 ```una
 -- fails with U2007
+-- edition 0.5
 module shop
 
 pub kind Availability = SoldOut | Few | Open
@@ -129,6 +131,7 @@ Ranges that leave a gap are refuted: here `20` is not covered, and the counterex
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module shop
 
 pub kind Seats = Int in 0..5000
@@ -149,6 +152,7 @@ pub band(remaining: Seats) -> Availability
 
 ```una
 -- fails with U2008
+-- edition 0.5
 module shop
 
 pub kind Availability = SoldOut | Few | Open
@@ -164,6 +168,7 @@ pub label(status: Availability) -> Text
 
 ```una
 -- fails with U0101
+-- edition 0.5
 module shop
 
 pub kind Parcel = Tube(length: Int) | Box(width: Int)
@@ -210,6 +215,7 @@ pub count_for(shelf: Shelf, key: Text) -> Int
 
 ```una
 -- fails with U2001
+-- edition 0.5
 module shop
 
 pub kind Address
@@ -225,6 +231,7 @@ pub house_number(address: Address) -> Int
 
 ```una
 -- fails with U4002
+-- edition 0.5
 module shop
 
 pub kind CreditError = | Frozen

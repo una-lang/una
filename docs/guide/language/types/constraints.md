@@ -1,6 +1,6 @@
 ---
 construct: Constraints on generics
-editions: ["0.2"]
+editions: ["0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/20 §1", "spec/20 §2", "spec/20 §3", "spec/20 §4", "spec/20 §5", "spec/20 §6", "spec/03 §2"]
 codes: [U0101, U2001, U2025, U2026, U2027]
 ---
@@ -14,9 +14,12 @@ From edition `0.2`, a type parameter of a function, a placeholder such as `T` th
 Learn more: [Generic kinds and constraints](/learn/kinds/generic-kinds-and-constraints/).
 
 ```una
+-- edition 0.5
 module shop
 
-pub largest[T: Ord](prices: List[T], floor: T) -> T = prices.fold(initial: floor, step: fn(best, price) -> max(best, b: price))
+pub largest[T: Ord](prices: List[T], floor: T) -> T = prices.fold(initial: floor,
+  step: fn(best, price) -> max(best, b: price)
+)
 
 pub total[T: Integer](prices: List[T]) -> Int = prices.map(each: fn(price) -> price.to_int()).sum()
 
@@ -48,6 +51,7 @@ The constraints:
 A sum without payloads satisfies `Ord`, and so does `Text`:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Size = Small | Large
@@ -62,6 +66,7 @@ pub texts(a: Text, b: Text) -> Text = smaller(a, b: b)
 A private function has the least constraint its body needs inferred. A public function writes it:
 
 ```una
+-- edition 0.5
 module shop
 
 same_private[T](a: T, b: T) -> Bool = a == b
@@ -73,6 +78,7 @@ An operator on a parameter needs a constraint that allows it, equality included:
 
 ```una
 -- fails with U2026
+-- edition 0.5
 module shop
 
 pub same[T](a: T, b: T) -> Bool = a == b
@@ -81,9 +87,12 @@ pub same[T](a: T, b: T) -> Bool = a == b
 A generic function cannot use `+` on `T`: the built-in constraints do not include arithmetic. Pass the operation as a function value instead. This states only how to combine two values; it does not promise associativity or any other algebraic law:
 
 ```una
+-- edition 0.5
 module shop
 
-pub fold_with[T](items: List[T], initial: T, step: fn(T, T) -> T) -> T = items.fold(initial: initial, step: step)
+pub fold_with[T](items: List[T], initial: T,
+  step: fn(T, T) -> T
+) -> T = items.fold(initial: initial, step: step)
 
 pub total(items: List[Int]) -> Int = fold_with(items, initial: 0, step: fn(acc, item) -> acc + item)
 ```
@@ -96,6 +105,7 @@ The runtime case [generic_fold_run](../../../../tests/conformance/runtime/generi
 
 ```una
 -- fails with U2025
+-- edition 0.5
 module shop
 
 pub smaller[T: Ord](a: T, b: T) -> T = if a < b then a else b
@@ -109,6 +119,7 @@ pub pick(a: Parcel, b: Parcel) -> Parcel = smaller(a, b: b)
 
 ```una
 -- fails with U2027
+-- edition 0.5
 module shop
 
 pub same[T: Hashable](a: T, b: T) -> Bool = a == b
@@ -118,6 +129,7 @@ pub same[T: Hashable](a: T, b: T) -> Bool = a == b
 
 ```una
 -- fails with U0101
+-- edition 0.5
 module shop
 
 pub kind Box[T: Eq]
@@ -128,9 +140,10 @@ pub kind Box[T: Eq]
 
 ```una
 -- fails with U2001
+-- edition 0.5
 module shop
 
-pub add[T: Integer](a: T, b: T) -> T = a + b
+pub plus[T: Integer](a: T, b: T) -> T = a + b
 ```
 
 Further rules:

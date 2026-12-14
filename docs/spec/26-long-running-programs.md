@@ -82,6 +82,7 @@ A program that runs until it is told to stop, such as a game loop, a server or a
    - `skip` ends the current iteration and goes on to the next.
    - The bindings the loop updates keep the values they have at the statement: after `stop` they are the loop's final values, and after `skip` the next iteration starts with them.
    ```una
+   -- edition 0.4
    let edit total = 0
    for order in orders
      if order.cancelled

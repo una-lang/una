@@ -120,6 +120,7 @@ The executable and `una run`, not `una test`, also take `--serve-threads <n>`, 1
    ```
 
    ```una
+   -- edition 0.4
    let quote = first of
      fetch_quote(url: "https://quotes-a.example/eur")
        if error pass
@@ -167,6 +168,7 @@ The executable and `una run`, not `una test`, also take `--serve-threads <n>`, 1
    ```
 
    ```una
+   -- edition 0.5
    tasks at most 100 at once
      for job in jobs
        start run_job(job)
@@ -244,6 +246,7 @@ The executable and `una run`, not `una test`, also take `--serve-threads <n>`, 1
    ```
 
    ```una
+   -- edition 0.5
    run
      grants
        http "https://api.payments.example" get, post
@@ -289,6 +292,7 @@ The executable and `una run`, not `una test`, also take `--serve-threads <n>`, 1
 1. **The module** (ADR 0117 rule 9). In edition `0.4`, `std.limit` is an importable standard module (`spec/10 §11` rule 10), read only by a package that imports it, the mechanism by which `std.collections` is read in edition `0.5` (`spec/28 §2`); in earlier editions an import of it is U1001 at the module path. It declares:
 
    ```una
+   -- edition 0.5
    pub kind Limited = | RateLimited
 
    pub capability Limit

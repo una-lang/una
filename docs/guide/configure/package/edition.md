@@ -78,6 +78,7 @@ edition = "0.6"
 
 ```una
 -- fails with U7002
+-- edition 0.1
 module shop
 
 pub price(cents: Int) -> Int = cents

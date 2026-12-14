@@ -42,6 +42,7 @@ Una is a verification-first language for machine-generated software. Its design 
 - **Nothing implicit.** No exceptions, no null, no implicit conversions, no ambient authority, no shared mutable state.
 
 ```una
+-- edition 0.5
 module events.seating
 
 pub kind Seats = Int in 0..5000
@@ -92,6 +93,7 @@ Una uses significant indentation.
 - **Brackets must be balanced** within a declaration (U0101).
 
 ```una
+-- edition 0.5
 module demo
 
 add_all(first: Int, second: Int) -> Int = first + second
@@ -221,6 +223,7 @@ A package of edition `0.1` keeps the table of v0.1 in every version of the compi
 - Interpolation **propagates labels**: `"id {phone}"` is as secret as `phone` (§8).
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Status = SoldOut | Few | Open
@@ -288,6 +291,14 @@ Characters with no meaning in Una are U0001. Some messages carry a hint:
 ## 2. Modules and imports
 
 A package with two modules, one importing from the other:
+
+`ita.una`
+
+```una
+ita demo
+  version 0.1.0
+  edition 0.5
+```
 
 `src/shop/prices.una`
 
@@ -357,6 +368,7 @@ pub cart_total(cart: Cart) -> Int = total(cart.items)
 - **Wrapping and saturating arithmetic** is written out: `a.wrapping_add(by: b)`, `a.saturating_sub(by: b)` and their siblings, never by default. Bit operations are `a.bit_and(mask: m)`, `bit_or`, `bit_xor`, `bit_not()`, `a.shift_right(by: n)` and `a.wrapping_shift_left(by: n)`.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Port = U16 where it > 0
@@ -386,6 +398,7 @@ pub narrow(x: I32) -> U8
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module demo
 
 pub add(a: U8, b: U8) -> U8 = a + b
@@ -393,6 +406,7 @@ pub add(a: U8, b: U8) -> U8 = a + b
 
 ```una
 -- fails with U2022
+-- edition 0.5
 module demo
 
 pub too_big() -> U8 = 300
@@ -400,6 +414,7 @@ pub too_big() -> U8 = 300
 
 ```una
 -- fails with U2001
+-- edition 0.5
 module demo
 
 pub mixed(a: U8, b: U16) -> U16 = a + b
@@ -412,6 +427,7 @@ The overflow diagnostic proposes, in order: a guard computed on `Int`, as `if a.
 A `kind` declaration takes one of four forms: an alias, a refinement, a sum and a record. Any of them may take type parameters (§3.3).
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Label = Text
@@ -450,6 +466,7 @@ Rules:
 **Recursive kinds** (edition `0.2`, ADR 0060). A kind may contain itself through any field, as long as it has a finite value: some variant (or, for a record, every field) needs no value of a kind without one. Inside a recursion, the kinds of the recursion take only type parameters as arguments.
 
 ```una
+-- edition 0.5
 module demo
 
 --- `Lit` is a finite value, so `Expr` may contain itself through any field.
@@ -476,6 +493,7 @@ A kind without a finite value is U2002, with a repair:
 
 ```una
 -- fails with U2002
+-- edition 0.5
 module demo
 
 pub kind Stream = | Cons(head: Int, tail: Stream)
@@ -509,6 +527,7 @@ In edition `0.2` (ADR 0066, `spec/20`), a function's type parameter can carry on
 - **No arithmetic on `T`,** constrained or not: convert with `to_int()` and compute on `Int`.
 
 ```una
+-- edition 0.5
 module demo
 
 --- Unconstrained: only what the function parameters provide.
@@ -530,6 +549,7 @@ pub ranked(names: List[Text]) -> List[Text] = sort(names)
 
 ```una
 -- fails with U2026
+-- edition 0.5
 module demo
 
 pub same[T](a: T, b: T) -> Bool = a == b
@@ -537,6 +557,7 @@ pub same[T](a: T, b: T) -> Bool = a == b
 
 ```una
 -- fails with U2025
+-- edition 0.5
 module demo
 
 pub kind Shape = Circle(radius: Int) | Square(side: Int)
@@ -575,6 +596,7 @@ Predicates are named, pure, total boolean functions usable in RL. There are two 
 | `predicate opaque` | any pure, non-failing expression | no, only its name | a runtime `checked` (§6.5) or a capability operation's `ensures` (§7.1) |
 
 ```una
+-- edition 0.5
 module demo
 
 predicate reflect adult(age: Int) -> Bool = age >= 18
@@ -612,6 +634,7 @@ pub kind Adult = Int where adult(it)
 ### 4.1 Two forms
 
 ```una
+-- edition 0.5
 module demo
 
 requirement EVENTS_3
@@ -670,6 +693,7 @@ Rules:
 - **No `fails` means it cannot fail.**
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Seats = Int in 0..5000
@@ -691,6 +715,7 @@ The compiler proves that `e.remaining - count` fits `Seats` (between 0 and 5000)
 **Effect polymorphism** (edition `0.2`, ADR 0062). `uses of p` and `fails of p` name a parameter `p` of function type, written without its own `uses` or `fails`. At each call, the callee's effects and failures are its own plus those of the argument passed for `p`. Inside the body, `p` is only called, or passed on to a parameter that the callee's `of` clause names. A callee with its own `fails E` accepts for `p` only an argument that fails with `E`, so each function keeps one error kind.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind ParseError = | NotANumber
@@ -748,6 +773,7 @@ Constructors follow related rules:
 - A variant with fields is not a value on its own: `e == Found` is U2009, with the repair `e is Found`.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Registration
@@ -777,6 +803,7 @@ pub sample(r: Registration) -> Lookup
 - `edit xs.set(index: 0, item: v)` passes the receiver as an `edit` argument (§5.6).
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Event
@@ -793,6 +820,7 @@ pub open_names(schedule: List[Event]) -> Int
 ### 4.6 Lambdas and function types
 
 ```una
+-- edition 0.5
 module demo
 
 pub increments(xs: List[Int]) -> List[Int] = xs.map(each: fn(x) -> x + 1)
@@ -826,6 +854,7 @@ pub next() -> fn(Int) -> Int = fn(x: Int) -> x + 1
 A block is a sequence of statements followed by a final expression, which is the block's value.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Seats = Int in 0..5000
@@ -854,6 +883,7 @@ pub status(n: Text, raw: Int) -> Availability
 ### 5.2 `if`
 
 ```una
+-- edition 0.5
 module demo
 
 pub size(n: Int) -> Text = if n > 100 then "large" else "small"
@@ -874,6 +904,7 @@ pub band(n: Int) -> Text
 ### 5.3 `when`
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Seats = Int in 0..5000
@@ -946,6 +977,7 @@ Rules:
 A capability operation, a call to a function that uses capabilities or can fail, or a call with an `edit` or `take` argument, must be the **whole expression** of a statement, a binding or a final expression, optionally wrapped in `attempt` (U3013). It cannot be nested inside another expression.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Availability = SoldOut | Few | Open
@@ -974,6 +1006,7 @@ pub status_of(key: Text) -> Availability
 
 ```una
 -- fails with U3013
+-- edition 0.5
 module demo
 
 pub capability Store
@@ -994,6 +1027,7 @@ This fixes evaluation order, gives every failure a handling site and makes every
 `for x in xs` visits the elements of a list in order, and `for i in a..<b` or `for i in a..b` the integers of a range in increasing order (`spec/17 §1`, `§4`).
 
 ```una
+-- edition 0.5
 module demo
 
 --- A `for` loop over a list, updating a `let edit` binding.
@@ -1052,6 +1086,7 @@ Una has no references and no lifetimes: values stay values, and a binding declar
 - **Operations and handlers** cannot declare `edit` or `take` parameters (U2020).
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Tally
@@ -1092,6 +1127,7 @@ pub reset_first(xs: List[Int]) -> List[Int]
 
 ```una
 -- fails with U2017
+-- edition 0.5
 module demo
 
 pub finish(take xs: List[Int]) -> Int = xs.len
@@ -1104,6 +1140,7 @@ pub twice(xs: List[Int]) -> Int
 
 ```una
 -- fails with U2019
+-- edition 0.5
 module demo
 
 pub bump(x: Int) -> Int
@@ -1120,6 +1157,7 @@ A backend may update a uniquely held value in place, and reuse the memory of a v
 `together` runs independent work as concurrent tasks, and every task ends before its block does (ADR 0065, `spec/19`). A program's result and its trace are those of running the tasks one after another, in order.
 
 ```una
+-- edition 0.5
 module demo
 
 pub capability Sensor
@@ -1181,6 +1219,7 @@ pub doubled(n: U8) -> List[Int]
 
 ```una
 -- fails with U2023
+-- edition 0.5
 module demo
 
 bump(edit n: Int) -> Int
@@ -1199,6 +1238,7 @@ pub count(xs: List[Int]) -> Int
 
 ```una
 -- fails with U2024
+-- edition 0.5
 module demo
 
 pub one() -> Int
@@ -1219,6 +1259,7 @@ Errors are values. There are no exceptions, no panics and no implicit propagatio
 Any sum kind can serve as an error kind. A function declares at most one, with `fails E`.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind CheckInError = NotRegistered | Unavailable
@@ -1231,6 +1272,7 @@ pub kind StoreError = Timeout | Corrupted(detail: Text)
 `fail V` or `fail V(field: value)` ends the function with a failure. `V` must be a variant of the function's error kind (U3009).
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Seats = Int in 0..5000
@@ -1274,6 +1316,7 @@ A statement whose expression can fail must be followed by an indented `if error`
 - `error` is valid only inside these clauses (U2013).
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Registration
@@ -1325,6 +1368,7 @@ pub cached(key: Text) -> Option[Text]
 `attempt` turns a single fallible call into a `Result`, so you can branch on the outcome instead of failing:
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Registration
@@ -1398,6 +1442,7 @@ pub parse_phone(raw: Text) -> Phone
 A capability describes authority over something outside the program. Its operations are signatures, which are assumptions about the external system.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Availability = SoldOut | Few | Open
@@ -1431,6 +1476,7 @@ Canonical op clause order: every `requires`, every `ensures`, then at most one `
 ### 7.2 Using capabilities
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Availability = SoldOut | Few | Open
@@ -1476,6 +1522,7 @@ A callee whose header says `uses @x: C[ops]` receives the caller's `@x` automati
 ### 7.4 `with`: rebinding and handler instances
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Registration
@@ -1578,6 +1625,7 @@ Every type can carry a label: `secret[PII] Phone`, `internal Hashed`. A type wit
 - **Branches raise the program-counter label (pc).** Branching on labeled data raises the pc inside the branches, and values produced there carry it.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Person
@@ -1598,6 +1646,7 @@ pub adult_flag(r: Person) -> secret Int = if r.age > 17 then 1 else 0
 
 ```una
 -- fails with U4002
+-- edition 0.5
 module demo
 
 pub kind PinError = | Rejected
@@ -1618,6 +1667,7 @@ pub check(pin: secret Int) -> secret Int
 
 ```una
 -- fails with U4003
+-- edition 0.5
 module demo
 
 pub show(phone: secret Text) -> Unit
@@ -1694,6 +1744,7 @@ Una guarantees **termination-insensitive noninterference up to declassification*
 Requirements record human intent with origin and owner, so contracts can be traced to it.
 
 ```una
+-- edition 0.5
 module demo
 
 requirement EVENTS_3
@@ -1727,6 +1778,7 @@ pub availability(remaining: Int) -> Availability
 ## 10. Tests
 
 ```una
+-- edition 0.5
 module demo
 
 import std.testing (fake_hash)
@@ -1898,6 +1950,7 @@ In edition `0.1`, `min`, `max`, `contains` and `sum` take `Int` (or any type, fo
 **Result labels.** Structural functions (`append`, `first`, `map`, `filter` and the like) label each position of the result with what it holds. The others (`contains`, `sum`, `min`, `max`, `sort`) read the element values, so their results carry the labels of every argument, element types included.
 
 ```una
+-- edition 0.5
 module demo
 
 pub stats(xs: List[Int], tags: List[Text]) -> Int
@@ -2488,27 +2541,28 @@ This reference writes edition `0.5`. The older editions name the same constructs
 A package of edition `0.2` moves to edition `0.5` with `una migrate`, which writes `ita.una` and `ita.lock` of edition `0.4`, then `edition 0.5` in `ita.una` and `una fix`, which rewrites each `let`. A block of edition `0.2`, and the same `let` in edition `0.5`:
 
 ```una
--- edition 0.2
+-- edition 0.5
 module demo
 
 --- The `n`-th Fibonacci number, by the recurrence `F(k + 1) = F(k) + F(k - 1)`.
 pub fibonacci(n: Nat) -> Int
 =
-  let edit previous = 0
-  let edit current = 1
+  var previous = 0
+  var current = 1
   for k in 0..<n
-    let next = previous + current
+    const next = previous + current
     previous = current
     current = next
   previous
 
-example "F(10)"
+test "F(10)"
   do fibonacci(10)
   expect result == 55
 ```
 
 ```una
 -- fails with U7007
+-- edition 0.5
 module demo
 
 pub fibonacci(n: Nat) -> Int
@@ -2525,6 +2579,7 @@ pub fibonacci(n: Nat) -> Int
 The same function in edition `0.5`, as `una fix` writes it:
 
 ```una
+-- edition 0.5
 module demo
 
 --- The `n`-th Fibonacci number, by the recurrence `F(k + 1) = F(k) + F(k - 1)`.

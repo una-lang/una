@@ -14,6 +14,7 @@ Status: Normative, v0.1.
 ## 2. Capability declarations
 
 ```una
+-- edition 0.5
 pub capability Registrations
   op find(key: internal Hashed) -> Option[Registration]
     fails StoreError
@@ -37,6 +38,7 @@ Every capability declaration used by a build is listed in the Assumed zone of th
 ## 3. Using capabilities
 
 ```una
+-- edition 0.5
 pub check_in(phone: secret[PII] Phone) -> Availability
   uses @registrations: Registrations[find]
   uses @audit: Audit[record]
@@ -109,6 +111,7 @@ const shown = check_in(phone) with @registrations = in_memory(rows: rows) -- han
 A handler implements a capability in Una.
 
 ```una
+-- edition 0.5
 handler in_memory(rows: [Registration]) for Registrations
   op find(key) = rows.first()
 ```

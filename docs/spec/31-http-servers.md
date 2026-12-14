@@ -16,6 +16,7 @@ The declarations of ADR 0123 rules 0 to 5 and the static rules of its Informatio
 2. **Declarations.** `std.host` declares, in edition `0.4`:
 
    ```una
+   -- edition 0.5
    --- The methods a request may have. The host answers any other with 501.
    pub kind Method = Get | Head | Post | Put | Patch | Delete | Options
 
@@ -346,6 +347,7 @@ ADR 0123 rules 16 and 22, with decisions S6-D1 to S6-D6 of `docs/plan/0123-s6-de
 2. **The module.** It declares:
 
    ```una
+   -- edition 0.5
    pub handle(request: internal Request) -> internal Reply
    pub on_stop() -> Unit                 -- optional
    ```

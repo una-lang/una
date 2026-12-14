@@ -65,6 +65,7 @@ copy(t: internal Text) -> public Text = t
 - `edit xs.set(index: i, item: v)` replaces an element. `xs.append(item: v)` returns a new list.
 
 ```una
+-- edition 0.5
 module tally
 
 add(edit counts: Map[Text, Int], key: Text) -> Unit
