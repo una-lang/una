@@ -248,58 +248,38 @@ jobs:
           chmod -R go-w "$GITHUB_WORKSPACE"
           df -h /
       - *toolchains
-      # The Z3 library built into una (ADR 0124), as .github/workflows/validate.yml has it: the
-      # same cache key, used only when its SHA-256 is the lock's [library] digest.
+      # The Z3 library built into una (ADR 0124), as .github/workflows/validate.yml has it: no
+      # Actions cache (#3245); built from the digest-checked source in every run, in the release
+      # image, and used only when its SHA-256 is the lock's [library] digest.
       - name: The Z3 library's digest in supply-chain/z3.lock
         id: lock
         run: |
           want=$(sed -n '/^\[library\]$/,/^\[/s/^"'"$TRIPLE"'" *= *"\([0-9a-f]\{64\}\)"$/\1/p' supply-chain/z3.lock)
           [ -n "$want" ] || { echo "error: supply-chain/z3.lock has no [library] digest for $TRIPLE" >&2; exit 1; }
           echo "digest=$want" >> "$GITHUB_OUTPUT"
-      - name: Restore the Z3 library
-        id: z3-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/z3-lib
-          key: z3-x86_64-unknown-linux-gnu-${{ steps.lock.outputs.digest }}-${{ hashFiles('supply-chain/z3.lock', 'supply-chain/z3/**', 'scripts/build-z3.sh', 'scripts/local-ci/Dockerfile.release') }}
-      - name: The Z3 library, checked by its SHA-256
-        id: z3
+      - name: The Z3 library, built and checked by its SHA-256
         env:
           WANT: ${{ steps.lock.outputs.digest }}
         run: |
           lib=$RUNNER_TEMP/z3-lib/libz3shell.a
           digest() { sha256sum "$1" | cut -d ' ' -f 1; }
-          source=none
-          if [ -f "$lib" ]; then
-            if [ "$(digest "$lib")" = "$WANT" ]; then source=cache; else rm -rf "${RUNNER_TEMP:?}/z3-lib"; fi
-          fi
-          if [ "$source" = none ]; then
-            out=$RUNNER_TEMP/z3-build
-            rm -rf "${out:?}"
-            mkdir -p "$out" "$RUNNER_TEMP/z3-lib"
-            toolchain=$(sed -n 's/^channel *= *"\([^"]*\)"$/\1/p' rust-toolchain.toml)
-            docker build --platform linux/amd64 --build-arg "TOOLCHAIN=$toolchain" \
-              --file scripts/local-ci/Dockerfile.release --tag una-sanitize-release scripts/local-ci
-            chmod 777 "$out"
-            docker run --rm --platform linux/amd64 --user 1000:1000 \
-              --volume "$GITHUB_WORKSPACE:/work:ro" --volume "$out:/out" --workdir /work \
-              una-sanitize-release scripts/build-z3.sh --out /out
-            built=$(find "$out" -path '*/lib/libz3shell.a' -type f | head -n 1)
-            [ -n "$built" ] || { echo "error: the Z3 build wrote no library" >&2; exit 1; }
-            cp "$built" "$lib"
-            source=built
-          fi
+          out=$RUNNER_TEMP/z3-build
+          rm -rf "${out:?}" "${RUNNER_TEMP:?}/z3-lib"
+          mkdir -p "$out" "$RUNNER_TEMP/z3-lib"
+          toolchain=$(sed -n 's/^channel *= *"\([^"]*\)"$/\1/p' rust-toolchain.toml)
+          docker build --platform linux/amd64 --build-arg "TOOLCHAIN=$toolchain" \
+            --file scripts/local-ci/Dockerfile.release --tag una-sanitize-release scripts/local-ci
+          chmod 777 "$out"
+          docker run --rm --platform linux/amd64 --user 1000:1000 \
+            --volume "$GITHUB_WORKSPACE:/work:ro" --volume "$out:/out" --workdir /work \
+            una-sanitize-release scripts/build-z3.sh --out /out
+          built=$(find "$out" -path '*/lib/libz3shell.a' -type f | head -n 1)
+          [ -n "$built" ] || { echo "error: the Z3 build wrote no library" >&2; exit 1; }
+          cp "$built" "$lib"
           got=$(digest "$lib")
           [ "$got" = "$WANT" ] || { echo "error: the Z3 library has digest $got, not the lock's $WANT" >&2; exit 1; }
-          echo "the Z3 library: $got (from $source)"
+          echo "the Z3 library: $got (built)"
           echo "UNA_Z3_LIB=$lib" >> "$GITHUB_ENV"
-          echo "source=$source" >> "$GITHUB_OUTPUT"
-      - name: Keep the Z3 library
-        if: steps.z3.outputs.source == 'built'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/z3-lib
-          key: ${{ steps.z3-cache.outputs.cache-primary-key }}
       - name: Run the part
         run: scripts/sanitize-hosted.sh asan-native
       - *keep-sanitize
