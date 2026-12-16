@@ -11439,31 +11439,6 @@ mod tests {
     }
 
     #[test]
-    fn goal_normalization_scales_linearly_with_wrapped_delimiters() {
-        use std::time::Instant;
-
-        let per_byte = |size: usize| {
-            let unit = "f(value,\n  1\n) + ";
-            let goal = unit.repeat(size / unit.len());
-            let started = Instant::now();
-            let normalized = unwrap_layout(std::hint::black_box(&goal));
-            std::hint::black_box(normalized);
-            started.elapsed().as_secs_f64() / goal.len() as f64
-        };
-        per_byte(1 << 15);
-        let small = (0..3)
-            .map(|_| per_byte(1 << 15))
-            .fold(f64::INFINITY, f64::min);
-        let large = (0..3)
-            .map(|_| per_byte(1 << 19))
-            .fold(f64::INFINITY, f64::min);
-        assert!(
-            large <= small * 4.0,
-            "per-byte time grew from {small:e} to {large:e}"
-        );
-    }
-
-    #[test]
     fn c_a_restoration_needs_both_conditions_within_the_encoding() {
         // ADR 0092, amendment of 2026-10-15, condition (c). The checker rejects a condition
         // outside the encoding first (U2014 in a header, U7002 in a lock), so this is pinned

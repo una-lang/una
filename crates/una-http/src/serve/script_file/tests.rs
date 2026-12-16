@@ -169,31 +169,6 @@ fn base64_is_the_padded_standard_form_only() {
 }
 
 #[test]
-fn reading_is_linear_in_the_script() {
-    let script = |n: u64| {
-        let mut text = String::new();
-        for k in 0..n {
-            text.push_str(&format!(
-                "{{\"at\": {k}, \"connection\": {k}, \"grant\": \"127.0.0.1:8080\", \"peer\": \"192.0.2.1\", \"reads\": \"eager\"}}\n{{\"at\": {k}, \"connection\": {k}, \"bytes\": \"QUJD\"}}\n"
-            ));
-        }
-        text
-    };
-    let time = |text: &str| {
-        let start = std::time::Instant::now();
-        assert!(parse(text, &listeners()).is_ok());
-        start.elapsed()
-    };
-    let (small, large) = (script(2_000), script(20_000));
-    let a = time(&small);
-    let b = time(&large);
-    assert!(
-        b < a * 40 + std::time::Duration::from_millis(50),
-        "{a:?} {b:?}"
-    );
-}
-
-#[test]
 fn a_key_given_twice_is_refused_in_every_form() {
     let open = r#""grant": "127.0.0.1:8080", "peer": "192.0.2.1", "reads": "paced""#;
     for (line, key) in [

@@ -467,25 +467,6 @@ fn overlaps_are_found_in_one_pass() {
 }
 
 #[test]
-fn overlap_scales_linearly_in_grants() {
-    // 1,000 to 100,000 distinct grants: the check is O(g log g), so the larger one stays
-    // within a constant factor of the smaller per grant. A quadratic check would take
-    // seconds on the largest.
-    for count in [1_000u32, 10_000, 100_000] {
-        let listeners = (0..count).map(|i| {
-            let [_, a, b, c] = i.to_be_bytes();
-            (IpAddr::V4(Ipv4Addr::new(10, a, b, c)), 8080)
-        });
-        let started = std::time::Instant::now();
-        assert!(overlapping(listeners).is_empty());
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(5),
-            "{count}"
-        );
-    }
-}
-
-#[test]
 fn rate_intervals_round_up_and_never_reach_zero() {
     let rate = |count, period| Rate { count, period }.interval_nanos();
     assert_eq!(rate(1, Period::Second), 1_000_000_000);

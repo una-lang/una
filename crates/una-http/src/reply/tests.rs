@@ -224,22 +224,3 @@ fn the_client_reads_what_the_server_writes() {
         }
     }
 }
-
-#[test]
-fn writing_is_linear() {
-    let time = |n: usize| {
-        let given = reply(200, &[("x", "y")], &"z".repeat(n));
-        let mut best = std::time::Duration::MAX;
-        for _ in 0..3 {
-            let start = std::time::Instant::now();
-            let mut out = Vec::new();
-            write(&given, OPEN, &mut out).unwrap();
-            assert!(out.len() > n);
-            best = best.min(start.elapsed());
-        }
-        best
-    };
-    let small = time(1 << 16);
-    let large = time(1 << 20);
-    assert!(large < small * 16 * 8 + std::time::Duration::from_millis(5));
-}

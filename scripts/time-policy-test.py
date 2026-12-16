@@ -218,6 +218,14 @@ def audit_cases():
         ("helper outside tests refused", {"crates/a/src/lib.rs": LIBRARY.replace(
             "assert_eq!(super::product(), 1);", "performance(\"x\", 1.0, 2.0, String::new);")},
          TABLE, "calls a performance helper outside crates/*/tests"),
+        # The growth check of decision 67 is a performance helper too (#2993).
+        ("growth helper outside tests refused", {"crates/a/src/lib.rs": LIBRARY.replace(
+            "assert_eq!(super::product(), 1);", "performance_growth(\"x\", 1.0, 2.0, 3.0, String::new);")},
+         TABLE, "calls a performance helper outside crates/*/tests"),
+        # A test file whose only clock is the growth check is time-based (#2993).
+        ("growth helper is a clock", {"crates/a/tests/growth.rs":
+                                      "#[test]\nfn t() { timing::performance_growth(\"x\", 1.0, 2.0, 3.0, String::new); }\n"},
+         TABLE, "crates/a/tests/growth.rs: reads a clock"),
         # A file calling a performance helper, classed otherwise.
         ("helper needs performance", {},
          TABLE.replace("performance\tcrates/a/tests/scaling.rs", "hard-timeout\tcrates/a/tests/scaling.rs"),

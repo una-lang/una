@@ -3,12 +3,15 @@
 //! that is close-on-exec.
 
 // Tests may unwrap freely (compiler/conventions.md §1).
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
+
+#[path = "../../una-cli/tests/common/timing.rs"]
+mod timing;
 
 use una_sys::poll::{Events, Interest, Poller};
 
@@ -109,7 +112,12 @@ fn registrations_cost_the_same_at_every_count() {
         times.first().copied().unwrap(),
         times.last().copied().unwrap(),
     );
-    assert!(large < small * 40.0 + 0.05, "{small} then {large}");
+    // A growth check (Owner decisions 61 and 67, #2993): `large < small * 40 + 0.05` is the
+    // ratio `large / (small + 0.05 / 40)` within 40, at ten times the count.
+    let growth = large / (small + 0.05 / 40.0);
+    timing::performance_growth("poll registrations", growth, 10.0, 40.0, || {
+        format!("{small} then {large}")
+    });
 }
 
 #[test]

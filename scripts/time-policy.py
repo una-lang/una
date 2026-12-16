@@ -108,11 +108,11 @@ RECORD_TABLE = "scripts/time-channel-record.tsv"
 CLOCK = re.compile(
     r"Instant::now\(\)|\.elapsed\(\)|SystemTime::now\(\)|duration_since\(|\btimed\(|"
     r"\bbest_of_three\(|\bassert_growth\(|\brecv_timeout\(|\bwait_timeout\(|\bset_read_timeout\(|"
-    r"\bset_write_timeout\(|\bconnect_timeout\(|\bperformance(_floor|_band)?\(|\bcpu_output\(|"
+    r"\bset_write_timeout\(|\bconnect_timeout\(|\bperformance(_floor|_band|_growth)?\(|\bcpu_output\(|"
     r"\bin_child\("
 )
 # The performance helpers of crates/una-cli/tests/common/timing.rs that warn before 1.0.0.
-PERFORMANCE_HELPERS = re.compile(r"\b(assert_growth|performance|performance_floor|performance_band)\(")
+PERFORMANCE_HELPERS = re.compile(r"\b(assert_growth|performance|performance_floor|performance_band|performance_growth)\(")
 TEST_FILES = re.compile(r"^crates/[^/]+/tests/.+\.rs$")
 SOURCE_FILES = re.compile(r"^crates/[^/]+/src/(.+\.rs)$")
 # A file of crates/*/src that is test code throughout: `tests.rs`, or a file under a `tests/`.

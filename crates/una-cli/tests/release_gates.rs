@@ -714,6 +714,41 @@ fn the_timed_scaling_tests_of_the_standard_library_run_in_the_nightly_gate() {
     assert!(files > 0, "no std_<family>_scaling.rs file");
 }
 
+#[test]
+fn the_timed_half_of_the_reactor_s_scaling_test_runs_in_the_nightly_gate() {
+    // ADR 0132 rules 17 and 18, #2993: the reactor's scaling test counts its steps in every
+    // pull request's check, and its wall-clock bound is a test of its own, ignored in the
+    // ordinary run, which the gate `timing-channels` runs by its exact name. Read as text, so
+    // that neither half can go without the other.
+    const TEST: &str = "registering_waking_and_removing_take_linear_time";
+    const COMMAND: &str = "cargo test --locked -p una-rt --lib -- --ignored --exact reactor::tests::registering_waking_and_removing_take_linear_time --test-threads=1 --nocapture || status=1";
+    let gates = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
+    let gate: Vec<&str> = gates
+        .lines()
+        .skip_while(|line| *line != "gate_timing-channels() {")
+        .take_while(|line| *line != "}")
+        .map(str::trim)
+        .collect();
+    assert!(
+        gate.contains(&COMMAND),
+        "the gate timing-channels must run `{COMMAND}`"
+    );
+    let reactor = std::fs::read_to_string(root().join("crates/una-rt/src/reactor.rs")).unwrap();
+    let lines: Vec<&str> = reactor.lines().map(str::trim).collect();
+    let at = lines
+        .iter()
+        .position(|line| *line == format!("fn {TEST}() {{"))
+        .expect("the timed half of the reactor's scaling test");
+    assert!(
+        lines[at - 1].starts_with("#[ignore = \"timing: run by the nightly release gates"),
+        "{TEST} is ignored in the ordinary run, with the nightly's reason"
+    );
+    assert!(
+        lines.contains(&"fn registering_waking_and_removing_scale_linearly() {"),
+        "the counted half of the reactor's scaling test"
+    );
+}
+
 /// The step ids of `scripts/local-ci.sh` (#2688): the one declared list `LOCAL_CI_STEPS="..."`.
 fn local_ci_steps(text: &str) -> Vec<String> {
     let start = text

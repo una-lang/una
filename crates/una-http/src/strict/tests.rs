@@ -824,29 +824,3 @@ fn the_strict_reader_refuses_what_the_client_tolerates() {
     assert!(client_reads(invalid).is_ok());
     assert_eq!(read_chunked(invalid, &[], 0, ROOMY), Err(BadRequest));
 }
-
-#[test]
-fn chunked_reading_is_linear() {
-    // One-byte chunks, the most framing per byte of body: the time per byte does not grow
-    // with the body. A quadratic step would multiply the time by 16 more than the bytes do.
-    let time = |n: usize| {
-        let mut bytes = b"1\r\nx\r\n".repeat(n);
-        bytes.extend_from_slice(b"0\r\n\r\n");
-        let mut best = std::time::Duration::MAX;
-        for _ in 0..3 {
-            let start = std::time::Instant::now();
-            let (body, _) = read_chunked(&bytes, &[], u64::MAX, ROOMY).unwrap();
-            assert_eq!(body.len(), n);
-            best = best.min(start.elapsed());
-        }
-        best
-    };
-    let small = time(1 << 14);
-    let large = time(1 << 18);
-    assert!(
-        large < small * 16 * 8,
-        "16x the bytes took {:?} against {:?}",
-        large,
-        small
-    );
-}

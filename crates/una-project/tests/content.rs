@@ -6,6 +6,9 @@
 
 use std::time::Instant;
 
+#[path = "../../una-cli/tests/common/timing.rs"]
+mod timing;
+
 use pretty_assertions::assert_eq;
 use una_project::content::{
     ARCHIVE_MAGIC, File, archive, check_path, digest_of, is_package_file, listing, read_archive,
@@ -227,9 +230,14 @@ fn the_digest_and_the_reader_scale_linearly() {
     per_byte(1 << 20);
     let small = per_byte(1 << 20);
     let large = per_byte(16 << 20);
-    assert!(
-        large < small * 4.0,
-        "per-byte time grew from {small:e} to {large:e}"
+    // A growth check (Owner decisions 61 and 67, #2993) of the whole time, sixteen times the
+    // bytes: the bound of 4 on the time per byte is 64 on the whole, and quadratic is 256.
+    timing::performance_growth(
+        "digest and reader",
+        16.0 * large / small,
+        16.0,
+        64.0,
+        || format!("per-byte time grew from {small:e} to {large:e}"),
     );
 }
 
