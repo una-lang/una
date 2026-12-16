@@ -155,23 +155,8 @@ jobs:
           command -v rustup >/dev/null || { echo "error: no rustup on this runner" >&2; exit 1; }
           rustup show active-toolchain || rustup toolchain install
           rustc -vV
-      - name: The Z3 library's digest in supply-chain/z3.lock
-        if: ${{ matrix.z3 }}
-        id: lock
-        env:
-          TRIPLE: ${{ matrix.triple }}
-        run: |
-          want=$(sed -n '/^\[library\]$/,/^\[/s/^"'"$TRIPLE"'" *= *"\([0-9a-f]\{64\}\)"$/\1/p' supply-chain/z3.lock)
-          [ -n "$want" ] || { echo "error: supply-chain/z3.lock has no [library] digest for $TRIPLE" >&2; exit 1; }
-          echo "digest=$want" >> "$GITHUB_OUTPUT"
-      - name: Restore the Z3 library
-        # validate.yml's cache entry (its key, its path); scripts/hosted-class-f.sh uses it only
-        # when its digest is the lock's, and builds the library in the release image otherwise.
-        if: ${{ matrix.z3 }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/z3-lib
-          key: z3-${{ matrix.triple }}-${{ steps.lock.outputs.digest }}-${{ hashFiles('supply-chain/z3.lock', 'supply-chain/z3/**', 'scripts/build-z3.sh', 'scripts/local-ci/Dockerfile.release') }}
+      # No Actions cache (#3245): scripts/hosted-class-f.sh builds the Z3 library of
+      # supply-chain/z3.lock in the release image on each Linux leg that needs it.
       - name: Run the leg
         env:
           LEG: ${{ matrix.leg }}

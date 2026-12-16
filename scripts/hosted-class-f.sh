@@ -35,8 +35,8 @@
 #
 # The Z3 library: the Linux legs that build `una` on the runner take the library of
 # supply-chain/z3.lock, built in the release image (scripts/local-ci/Dockerfile.release), from
-# UNA_HOSTED_Z3_DIR when a library there has the lock's digest (the workflow restores the cache of
-# validate.yml there), else built here; the macOS legs build it with scripts/z3-library.sh and
+# UNA_HOSTED_Z3_DIR when a library there has the lock's digest, else built here (the workflow
+# uses no Actions cache, #3245); the macOS legs build it with scripts/z3-library.sh and
 # record whether its digest is the lock's.
 #
 # Output, in OUT: LEG.log, LEG.manifest, for an archive leg the archive and its .sha256 file (and
