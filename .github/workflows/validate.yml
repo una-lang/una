@@ -14,9 +14,14 @@
 # fails the run.
 #
 # The commit under test: a push to main tests its own commit; workflow_dispatch tests the commit
-# that its input `sha` names, which must be on a branch of this repository; a push to a branch
-# `dev/2690-*` tests the fixed commit BRANCH_TARGET below (the workflow file comes from the
-# branch, the code from that commit). No job holds a secret, the token is read-only, and every
+# that its input `sha` names; a push to a branch `dev/2690-*` tests the fixed commit
+# BRANCH_TARGET below (the workflow file comes from the branch, the code from that commit). In
+# every case the commit must be on main (#3245): the first step of the job `target`, before any
+# code of the repository is checked out or run, fetches main's whole history and refuses a `sha`
+# that is not 40 lowercase hexadecimal characters, is not in that history, or is not an ancestor
+# of main, and refuses on any error of the fetch or the check. Every other job needs `target`, so
+# a dispatch never builds or runs a commit that main does not hold. No job holds a secret, the
+# token is read-only, and every
 # action is pinned by its full commit hash. Artifacts are named by the tested commit, each with a
 # manifest and SHA256SUMS.
 #
@@ -30,11 +35,13 @@
 #
 # The Z3 library built into una (ADR 0124): on Linux it is built in the release image
 # (scripts/local-ci/Dockerfile.release), whose toolchain supply-chain/z3.lock records, and it is
-# used only when its SHA-256 is the lock's [library] digest of the target, whether it comes from
-# the cache or from a fresh build. On macOS the lock's digest is that of one Apple clang; a
-# runner whose clang gives another digest builds the library from the digest-checked source in
-# every run, and nothing it builds is cached. The cache key holds the lock's digest; a cache
-# entry is never trusted by its key.
+# used only when its SHA-256 is the lock's [library] digest of the target. On macOS the lock's
+# digest is that of one Apple clang; a runner whose clang gives another digest uses the library
+# it built from the digest-checked source. Every run builds the library from that source:
+# the workflow uses no Actions cache (#3245). A cache restore extracts its archive before any
+# step can check what it holds, so a planted entry could write files outside the library's
+# directory before the digest check; and a cache entry, once restored, is shared by later runs of
+# the same scope. Building each time costs minutes, and no entry is ever extracted unchecked.
 name: Validate (hosted tests)
 
 on:
@@ -45,7 +52,7 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: The full commit hash to test (on a branch of this repository)
+        description: The full commit hash to test (a commit on main)
         required: true
         type: string
 
@@ -84,13 +91,17 @@ jobs:
     outputs:
       sha: ${{ steps.pick.outputs.sha }}
     steps:
-      - name: Pick the commit
+      - name: Pick the commit, which must be on main
         id: pick
+        # The first step of the run, before any code of the repository is checked out (#3245).
+        # The input reaches the shell through the environment only, never as an expression in
+        # the script.
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           INPUT_SHA: ${{ inputs.sha }}
           PUSH_SHA: ${{ github.sha }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
         run: |
           case "$EVENT:$REF" in
             workflow_dispatch:*) sha=$INPUT_SHA ;;
@@ -102,6 +113,22 @@ jobs:
             echo "error: not a full commit hash: $sha" >&2
             exit 1
           fi
+          # main's whole history, into an empty repository that holds nothing else, so the
+          # commit is found only if main holds it. Any failure refuses the run.
+          main=$RUNNER_TEMP/main-history
+          rm -rf "${main:?}"
+          git init --quiet "$main" || { echo "error: git init failed" >&2; exit 1; }
+          git -C "$main" fetch --quiet --no-tags "$REPO_URL" '+refs/heads/main:refs/remotes/origin/main' \
+            || { echo "error: could not fetch main's history: refused" >&2; exit 1; }
+          git -C "$main" cat-file -e "$sha^{commit}" 2>/dev/null \
+            || { echo "error: $sha is not a commit in main's history: refused" >&2; exit 1; }
+          if git -C "$main" merge-base --is-ancestor "$sha" origin/main; then
+            echo "$sha is on main ($(git -C "$main" rev-parse origin/main))"
+          else
+            echo "error: $sha is not an ancestor of main: refused" >&2
+            exit 1
+          fi
+          rm -rf "${main:?}"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "commit under test: $sha ($EVENT on $REF)"
       - name: Check out the commit
@@ -110,16 +137,15 @@ jobs:
           ref: ${{ steps.pick.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: The commit is on a branch of this repository
+      - name: The checked-out commit is on main
         env:
           SHA: ${{ steps.pick.outputs.sha }}
         run: |
           # A commit of a fork can be fetched by its hash through this repository; only one that
-          # a branch here holds is tested.
+          # main holds is tested. The first step checked it; the checkout is checked again.
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "error: HEAD is $(git rev-parse HEAD), not $SHA" >&2; exit 1; }
-          branches=$(git branch -r --contains "$SHA")
-          [ -n "$branches" ] || { echo "error: $SHA is on no branch of this repository" >&2; exit 1; }
-          printf 'on: %s\n' $branches
+          git merge-base --is-ancestor "$SHA" refs/remotes/origin/main \
+            || { echo "error: $SHA is not an ancestor of main: refused" >&2; exit 1; }
 
   # The Linux and the macOS jobs are separate (#3015): a test job needs only its own platform's
   # build, so a macOS runner that GitHub never acquires does not skip the Linux tests, whose
@@ -198,53 +224,37 @@ jobs:
           [ -n "$want" ] || { echo "error: supply-chain/z3.lock has no [library] digest for $TRIPLE" >&2; exit 1; }
           echo "digest=$want" >> "$GITHUB_OUTPUT"
           echo "the lock's library for $TRIPLE: $want"
-      - name: Restore the Z3 library
-        id: z3-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/z3-lib
-          key: z3-${{ matrix.triple }}-${{ steps.lock.outputs.digest }}-${{ hashFiles('supply-chain/z3.lock', 'supply-chain/z3/**', 'scripts/build-z3.sh', 'scripts/local-ci/Dockerfile.release') }}
-      - name: The Z3 library, checked by its SHA-256
+      - name: The Z3 library, built and checked by its SHA-256
         id: z3
+        # No Actions cache (#3245): the library is built from the digest-checked source in every
+        # run, and used only after the check below.
         env:
           WANT: ${{ steps.lock.outputs.digest }}
           DOCKER_PLATFORM: ${{ matrix.docker }}
         run: |
           lib=$RUNNER_TEMP/z3-lib/libz3shell.a
           digest() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
-          source=none
-          if [ -f "$lib" ]; then
-            got=$(digest "$lib")
-            if [ "$got" = "$WANT" ]; then
-              source=cache
-            else
-              echo "the cached library's digest is $got, not the lock's $WANT: refused, built again"
-              rm -rf "${RUNNER_TEMP:?}/z3-lib"
-            fi
+          out=$RUNNER_TEMP/z3-build
+          rm -rf "${out:?}" "${RUNNER_TEMP:?}/z3-lib"
+          mkdir -p "$out" "$RUNNER_TEMP/z3-lib"
+          if [ -n "$DOCKER_PLATFORM" ]; then
+            # The release image, whose toolchain the lock's [library] digest was built with,
+            # as its unprivileged user; the checkout is mounted read-only.
+            toolchain=$(sed -n 's/^channel *= *"\([^"]*\)"$/\1/p' rust-toolchain.toml)
+            docker build --platform "$DOCKER_PLATFORM" --build-arg "TOOLCHAIN=$toolchain" \
+              --file scripts/local-ci/Dockerfile.release --tag una-validate-release scripts/local-ci
+            chmod 777 "$out"
+            docker run --rm --platform "$DOCKER_PLATFORM" --user 1000:1000 \
+              --volume "$GITHUB_WORKSPACE:/work:ro" --volume "$out:/out" --workdir /work \
+              una-validate-release scripts/build-z3.sh --out /out
+          else
+            scripts/build-z3.sh --out "$out"
           fi
-          if [ "$source" = none ]; then
-            out=$RUNNER_TEMP/z3-build
-            rm -rf "${out:?}"
-            mkdir -p "$out" "$RUNNER_TEMP/z3-lib"
-            if [ -n "$DOCKER_PLATFORM" ]; then
-              # The release image, whose toolchain the lock's [library] digest was built with,
-              # as its unprivileged user; the checkout is mounted read-only.
-              toolchain=$(sed -n 's/^channel *= *"\([^"]*\)"$/\1/p' rust-toolchain.toml)
-              docker build --platform "$DOCKER_PLATFORM" --build-arg "TOOLCHAIN=$toolchain" \
-                --file scripts/local-ci/Dockerfile.release --tag una-validate-release scripts/local-ci
-              chmod 777 "$out"
-              docker run --rm --platform "$DOCKER_PLATFORM" --user 1000:1000 \
-                --volume "$GITHUB_WORKSPACE:/work:ro" --volume "$out:/out" --workdir /work \
-                una-validate-release scripts/build-z3.sh --out /out
-            else
-              scripts/build-z3.sh --out "$out"
-            fi
-            built=$(find "$out" -path '*/lib/libz3shell.a' -type f | head -n 1)
-            [ -n "$built" ] || { echo "error: the Z3 build wrote no library" >&2; exit 1; }
-            cat "$(dirname "$(dirname "$built")")/build-record.txt"
-            cp "$built" "$lib"
-            source=built
-          fi
+          built=$(find "$out" -path '*/lib/libz3shell.a' -type f | head -n 1)
+          [ -n "$built" ] || { echo "error: the Z3 build wrote no library" >&2; exit 1; }
+          cat "$(dirname "$(dirname "$built")")/build-record.txt"
+          cp "$built" "$lib"
+          source=built
           got=$(digest "$lib")
           if [ "$got" = "$WANT" ]; then
             match=yes
@@ -254,9 +264,9 @@ jobs:
           else
             # macOS: this runner's Apple clang gives another library than the lock's. It was
             # built in this job from the source whose digest build-z3.sh checked against the
-            # lock, and it is not cached.
+            # lock.
             match=no
-            echo "note: this runner's library $got is not the lock's $WANT (another Apple clang: $(c++ --version | head -n 1)); built here from the checked source, not cached"
+            echo "note: this runner's library $got is not the lock's $WANT (another Apple clang: $(c++ --version | head -n 1)); built here from the checked source"
           fi
           echo "the Z3 library: $got (from $source, the lock's digest: $match)"
           echo "UNA_Z3_LIB=$lib" >> "$GITHUB_ENV"
@@ -265,12 +275,6 @@ jobs:
             echo "z3_library_source=$source"
             echo "z3_library_is_lock=$match"
           } >> "$GITHUB_OUTPUT"
-      - name: Keep the Z3 library
-        if: steps.z3.outputs.z3_library_source == 'built' && steps.z3.outputs.z3_library_is_lock == 'yes'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/z3-lib
-          key: ${{ steps.z3-cache.outputs.cache-primary-key }}
       - name: Build the tests (cargo nextest archive)
         run: |
           start=$(date +%s)
@@ -388,6 +392,20 @@ jobs:
         with:
           name: validate-archive-${{ matrix.platform }}-${{ needs.target.outputs.sha }}
           path: ${{ runner.temp }}/archive
+      - name: Fetch the build's manifest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: validate-build-${{ matrix.platform }}-${{ needs.target.outputs.sha }}
+          path: ${{ runner.temp }}/build-evidence
+      - name: The archive of the tests, checked by its SHA-256
+        run: |
+          # nextest extracts the archive into the checkout; it is used only when its digest is
+          # the archive_sha256 that the build job recorded (#3245).
+          want=$(sed -n 's/^archive_sha256=\([0-9a-f]\{64\}\)$/\1/p' "$RUNNER_TEMP/build-evidence/build.manifest")
+          [ -n "$want" ] || { echo "error: the build's manifest records no archive_sha256" >&2; exit 1; }
+          got=$(shasum -a 256 "$RUNNER_TEMP/archive/tests.tar.zst" | cut -d ' ' -f 1)
+          [ "$got" = "$want" ] || { echo "error: the archive's digest is $got, the build recorded $want" >&2; exit 1; }
+          echo "the archive of the tests: $got, as the build recorded"
       - name: Dependencies for the tests that run cargo
         run: |
           # The setup script of .config/nextest.toml builds una-rt, and some tests run
