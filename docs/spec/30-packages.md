@@ -1,6 +1,6 @@
 # 30. Packages and dependencies
 
-Status: Normative, edition 0.4 preview (ADR 0122).
+Status: Normative. Introduced in edition 0.4 preview (ADR 0122).
 
 From edition `0.4`, a package describes itself in `ita.una`, a declarative file in Una's lexical syntax, and is pinned by `ita.lock`, which only the tool writes. A repository may group packages in a workspace with `itaty.una`. Itá, the package manager, is the command `una ita` of the `una` binary. The rules of ADR 0122 join this chapter as they land, each with its conformance cases. A package loads its path dependencies (§12) and the releases of the sources its `sources` section declares, verified by the registry client (§14); every other need is refused (U7008), so no import ever reaches a package that is not checked with the program.
 

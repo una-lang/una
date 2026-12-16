@@ -1,6 +1,6 @@
 # 28. Collections
 
-Status: Normative, edition `0.5` preview (ADR 0119, and its amendment of 2026-11-06: ADR 0139 moved it from edition `0.4`). This chapter grows with the implementation of ADR 0119: it holds the rules that have landed, and ADR 0119 holds the rest until they land.
+Status: Normative, edition `0.5` preview. Introduced in edition `0.5` (ADR 0119, and its amendment of 2026-11-06: ADR 0139 moved it from edition `0.4`). This chapter grows with the implementation of ADR 0119: it holds the rules that have landed, and ADR 0119 holds the rest until they land.
 
 (v0.5, ADR 0137.) **Binding words.** In edition `0.5`, a binding of the surface language that this chapter writes `let` is written `const`, and one it writes `let edit` is written `var` (`spec/02 §6`, `spec/17 §2`); the rules are unchanged. A Core `let` (`spec/09`) stays. Its Una blocks of edition `0.5` start with the line `-- edition 0.5` and use these words; its other blocks keep the words of their editions.
 

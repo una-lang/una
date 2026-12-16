@@ -1,6 +1,6 @@
 # 24. HTTP
 
-Status: Normative, v0.2 (ADR 0074 and its amendment of 2026-10-07).
+Status: Normative. Introduced in v0.2 (ADR 0074 and its amendment of 2026-10-07); current for the release that serves it; later additions are marked inline by version or edition.
 
 The host capability `Http` sends HTTP/1.1 requests to the origins that grants allow, and returns their responses.
 

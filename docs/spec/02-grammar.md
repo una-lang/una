@@ -1,6 +1,6 @@
 # 02. Grammar
 
-Status: Normative, v0.1.
+Status: Normative. Introduced in v0.1; current for the release that serves it; later additions are marked inline by version or edition.
 
 Notation: EBNF. `{ x }` is zero or more, `[ x ]` is optional, `|` separates alternatives, terminals are quoted. `NEWLINE`, `INDENT`, `DEDENT`, `lower_ident`, `upper_ident`, `cap_ref`, `int_lit` and `text_lit` come from `spec/01`. Doc comments (`---`) are attached by the lexer to the following declaration and do not appear in the grammar.
 

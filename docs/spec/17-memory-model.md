@@ -1,6 +1,6 @@
 # 17. Memory model
 
-Status: Normative, v0.2 (ADR 0056).
+Status: Normative. Introduced in v0.2 (ADR 0056); current for the release that serves it; later additions are marked inline by version or edition.
 
 Una has mutable value semantics. Values are immutable, and there are no references and no lifetimes. A binding declared editable can be rebound, and a parameter can be passed in and out (`edit`) or consumed (`take`). Every construct of this chapter desugars into Core IR (§4). The UAM, the verifier and the information-flow rules then apply to the desugared program unchanged.
 

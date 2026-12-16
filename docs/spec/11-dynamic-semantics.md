@@ -1,6 +1,6 @@
 # 11. Dynamic semantics
 
-Status: Normative, v0.1.
+Status: Normative. Introduced in v0.1; current for the release that serves it; later additions are marked inline by version or edition.
 
 ## 1. The Una Abstract Machine
 

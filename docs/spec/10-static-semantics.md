@@ -1,6 +1,6 @@
 # 10. Static semantics
 
-Status: Normative, v0.1. Rules are defined over Core IR (`spec/09`). Surface diagnostics are reported against the source spans that Core nodes carry.
+Status: Normative. Introduced in v0.1; current for the release that serves it; later additions are marked inline by version or edition. Rules are defined over Core IR (`spec/09`). Surface diagnostics are reported against the source spans that Core nodes carry.
 
 (v0.5, ADR 0137.) **Binding words.** In edition `0.5`, a binding of the surface language that this chapter writes `let` is written `const`, and one it writes `let edit` is written `var` (`spec/02 §6`, `spec/17 §2`); the rules are unchanged. A Core `let` (`spec/09`) stays. Its Una blocks of edition `0.5` start with the line `-- edition 0.5` and use these words; its other blocks keep the words of their editions.
 
