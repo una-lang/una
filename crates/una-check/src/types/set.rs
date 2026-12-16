@@ -54,6 +54,13 @@ impl Checker<'_, '_, '_> {
         if self.edition() < Edition::V0_5 {
             return None;
         }
+        // Only a receiver of this type has its labels read (#3101).
+        if !matches!(
+            self.shape_labeled(target_ty).unlabeled(),
+            Ty::Coll(Coll::Set, _)
+        ) {
+            return None;
+        }
         let labeled = self.labeled(target_ty);
         let Ty::Coll(Coll::Set, set_args) = labeled.unlabeled().clone() else {
             return None;

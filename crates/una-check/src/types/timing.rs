@@ -245,6 +245,47 @@ enum Event {
     Bound(Label),
 }
 
+/// Raises the join of the values computed in a body or a handler by `label` (IF5 item 7).
+fn raise_values(values: &mut Option<Label>, label: &Label) {
+    match values {
+        Some(values) if label.flows_to(values) => {}
+        Some(values) => *values = values.join(label),
+        None => *values = Some(label.clone()),
+    }
+}
+
+/// A label that the timing analysis records of a type that held a variable watched for a lambda
+/// parameter (#3101): computed then without reading the variable, and recorded again with the
+/// final labels once the declaration ends ([`Checker::settle_timing`]). Labels only rise, so the
+/// label recorded again is never lower than the one it replaces.
+#[derive(Clone, Debug)]
+pub(crate) struct UnsettledTiming {
+    /// The type, with the variables in it.
+    pub(crate) ty: Ty,
+    /// The frame and the index in it of the event that carries the label, if one was recorded.
+    pub(crate) event: Option<(usize, usize)>,
+    /// What else holds the label: the reach of a caller, or the values of a body and a
+    /// handler.
+    pub(crate) holder: TimingHolder,
+}
+
+/// Where else a label of [`UnsettledTiming`] is joined.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TimingHolder {
+    /// The reach label of a caller (ADR 0123 IF6, [`Checker::reach_label`]).
+    Reach(Option<Caller>),
+    /// A value computed (IF5 item 7, [`Checker::timing_value`]): the body of a function and
+    /// the seed of a handler.
+    Value {
+        /// The function being checked.
+        current: Option<usize>,
+        /// The handler being checked.
+        handler: Option<usize>,
+    },
+    /// Only the event: the read of a local ([`Checker::timing_read`]).
+    Event,
+}
+
 /// One frame of [`Checker::timing_start`], a node of its body's tree of frames: where its
 /// locals start, its parent and children, its own fields (`seed`, with no items), and the items
 /// recorded while it was the innermost open frame, each with its sequence number.
@@ -273,11 +314,21 @@ pub(crate) struct TimingFrames {
 }
 
 impl TimingFrames {
-    /// Records `event` in the frame `at`, the innermost open one.
-    fn record(&mut self, at: usize, event: Event) {
-        if let Some(frame) = self.tree.get_mut(at) {
-            frame.events.push((self.next, event));
-            self.next += 1;
+    /// Records `event` in the frame `at`, the innermost open one, and returns its index there.
+    fn record(&mut self, at: usize, event: Event) -> Option<usize> {
+        let frame = self.tree.get_mut(at)?;
+        frame.events.push((self.next, event));
+        self.next += 1;
+        Some(frame.events.len() - 1)
+    }
+
+    /// Replaces the label of the event at `index` of the frame `at`, if it carries one, with
+    /// `label` (#3101).
+    fn relabel(&mut self, at: usize, index: usize, label: Label) {
+        if let Some((_, Event::Bound(own) | Event::Value(own) | Event::Read(own, ..))) =
+            self.tree.get_mut(at).and_then(|f| f.events.get_mut(index))
+        {
+            *own = label;
         }
     }
 
@@ -567,9 +618,16 @@ impl Checker<'_, '_, '_> {
 
     /// Records `event` in the innermost open frame, if any: once, not in every open frame.
     fn timing_record(&mut self, event: Event) {
-        if let Some(&at) = self.timing.last() {
-            self.findings.frames.record(at, event);
-        }
+        self.timing_record_at(event);
+    }
+
+    /// [`Checker::timing_record`], returning the frame and the index of the event there.
+    fn timing_record_at(&mut self, event: Event) -> Option<(usize, usize)> {
+        let at = *self.timing.last()?;
+        self.findings
+            .frames
+            .record(at, event)
+            .map(|index| (at, index))
     }
 
     /// Whether code checked here runs where the structure of its function does not show what
@@ -642,12 +700,97 @@ impl Checker<'_, '_, '_> {
         self.graph_edge(Target::Lambda, span);
     }
 
+    /// The deep label of `ty` for the timing analysis, and whether `ty` holds a variable
+    /// watched for a lambda parameter (#3101). When it does, the label is computed without
+    /// reading the variable, and the caller records it again once the declaration ends with
+    /// [`Checker::defer_timing`], since the analysis keeps it. O(S).
+    fn timing_label(&mut self, ty: &Ty) -> (Label, bool) {
+        if !self.vars.holds_watched(ty) {
+            return (self.deep(ty), false);
+        }
+        let saved = self.vars.set_mode(super::unify::ReadMode::Off);
+        let label = self.deep(ty);
+        self.vars.set_mode(saved);
+        (label, true)
+    }
+
+    /// Keeps `ty` to record its label again once the declaration ends, into the event just
+    /// recorded at `event` and into `holder` (#3101).
+    fn defer_timing(&mut self, ty: &Ty, event: Option<(usize, usize)>, holder: TimingHolder) {
+        self.unsettled_timing.push(UnsettledTiming {
+            ty: ty.clone(),
+            event,
+            holder,
+        });
+    }
+
+    /// Records again, with the final labels of the declaration's variables, each label of
+    /// [`UnsettledTiming`] (#3101): in place in its event, so that the order of the events is
+    /// the one checking made, and joined into its holder. Labels only rise, so each label is
+    /// replaced by one at least as high, the label the type has at the end. O(L × S) for `L`
+    /// such labels of types of size `S`.
+    pub(crate) fn settle_timing(&mut self) {
+        for unsettled in std::mem::take(&mut self.unsettled_timing) {
+            let deep = self.deep(&unsettled.ty);
+            let label = match unsettled.holder {
+                TimingHolder::Value { .. } => deep.concrete(),
+                TimingHolder::Reach(_) | TimingHolder::Event => deep,
+            };
+            if let Some((at, index)) = unsettled.event {
+                self.findings.frames.relabel(at, index, label.clone());
+            }
+            if label.is_public() {
+                continue;
+            }
+            match unsettled.holder {
+                TimingHolder::Reach(Some(from)) => {
+                    let slot = self
+                        .findings
+                        .reach_labels
+                        .entry(from)
+                        .or_insert_with(Label::public);
+                    *slot = slot.join(&label);
+                }
+                TimingHolder::Value { current, handler } => {
+                    if let Some(current) = current {
+                        let body = self.findings.body_labels.entry(current).or_insert(None);
+                        raise_values(body, &label);
+                    }
+                    if let Some(handler) = handler {
+                        let seed = self.findings.handler_seeds.entry(handler).or_default();
+                        raise_values(&mut seed.values, &label);
+                    }
+                }
+                TimingHolder::Reach(None) | TimingHolder::Event => {}
+            }
+        }
+    }
+
+    /// Records that the code being checked holds data of type `ty`, bound or answered (ADR 0123
+    /// IF6, #1674): its deep label, with [`Checker::reach_label`], recorded again once the
+    /// declaration ends when `ty` holds a watched variable (#3101).
+    pub(crate) fn reach_type(&mut self, ty: &Ty) {
+        let (label, deferred) = self.timing_label(ty);
+        let event = self.reach_label_at(&label, deferred);
+        if deferred {
+            let caller = self.caller();
+            self.defer_timing(ty, event, TimingHolder::Reach(caller));
+        }
+    }
+
     /// Records that the code being checked binds, or receives from an operation, a value whose
     /// deep label is `label`: in its node of the graph of ADR 0116 P1, and once in the innermost
     /// open site ([`TimingFrames`]), for the reach of a `start` (ADR 0123 IF6, #1674). O(log n).
-    pub(crate) fn reach_label(&mut self, label: &Label) {
+    /// Returns the frame and index of the event it records, if any. A `public` label records
+    /// nothing, unless it is `deferred`: computed from a watched
+    /// variable, so it may rise, and its event is replaced once the declaration ends (#3101).
+    fn reach_label_at(&mut self, label: &Label, deferred: bool) -> Option<(usize, usize)> {
         if label.is_public() {
-            return;
+            return if deferred {
+                self.timing_record_at(Event::Bound(label.clone()))
+            } else {
+                None
+            };
         }
         if let Some(from) = self.caller() {
             let slot = self
@@ -657,7 +800,7 @@ impl Checker<'_, '_, '_> {
                 .or_insert_with(Label::public);
             *slot = slot.join(label);
         }
-        self.timing_record(Event::Bound(label.clone()));
+        self.timing_record_at(Event::Bound(label.clone()))
     }
 
     /// Records that the code being checked installs the handler `handler` at `span`.
@@ -773,7 +916,7 @@ impl Checker<'_, '_, '_> {
         let Some(ty) = self.locals.get(position).map(|local| local.ty.clone()) else {
             return;
         };
-        let label = self.deep(&ty);
+        let (label, deferred) = self.timing_label(&ty);
         // The outermost open frame the read is free in, by a binary search: the marks of the
         // open frames never decrease inward, since a site's locals end before it does.
         let frames = &self.findings.frames;
@@ -785,7 +928,10 @@ impl Checker<'_, '_, '_> {
                 .get(at)
                 .is_none_or(|frame| frame.mark <= position)
         });
-        self.timing_record(Event::Read(label, name.to_owned(), position, outer));
+        let event = self.timing_record_at(Event::Read(label, name.to_owned(), position, outer));
+        if deferred {
+            self.defer_timing(&ty, event, TimingHolder::Event);
+        }
     }
 
     /// Records a value of type `ty` computed by the code being checked (#1685): `ℓ*` of `ty`,
@@ -795,24 +941,29 @@ impl Checker<'_, '_, '_> {
     /// label `ℓ_T` is dropped, since the values of `T` come from the callers, whose own code
     /// counts them. O(size of `ty`) per expression, so checking a body stays linear.
     pub(crate) fn timing_value(&mut self, ty: &Ty) {
-        let label = self.deep(ty).concrete();
+        let (deep, deferred) = self.timing_label(ty);
+        let label = deep.concrete();
+        if deferred {
+            // Recorded again once the declaration ends, with the final labels (#3101).
+            let event = self.timing_record_at(Event::Value(label.clone()));
+            let holder = TimingHolder::Value {
+                current: self.current,
+                handler: self.handler,
+            };
+            self.defer_timing(ty, event, holder);
+        }
         if label.is_public() {
             return;
         }
-        fn raise(values: &mut Option<Label>, label: &Label) {
-            match values {
-                Some(values) if label.flows_to(values) => {}
-                Some(values) => *values = values.join(label),
-                None => *values = Some(label.clone()),
-            }
+        if !deferred {
+            self.timing_record(Event::Value(label.clone()));
         }
-        self.timing_record(Event::Value(label.clone()));
         if let Some(current) = self.current {
             let body = self.findings.body_labels.entry(current).or_insert(None);
-            raise(body, &label);
+            raise_values(body, &label);
         }
         if let Some(seed) = self.handler_seed() {
-            raise(&mut seed.values, &label);
+            raise_values(&mut seed.values, &label);
         }
     }
 

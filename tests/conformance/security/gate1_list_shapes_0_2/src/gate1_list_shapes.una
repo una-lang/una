@@ -1,0 +1,17 @@
+-- test: the Gate 1 list helpers of gate1_list_shapes at edition 0.2, which keeps the bind-time rule of #2793: a lambda parameter without an annotation is held to the labels it had when it was bound, a type variable then unsolved counted as `public`, so an unannotated `fold` accumulator started from `[]` whose element type the step raises to a symbolic label is U4001 at that parameter, which annotating it repairs; edition 0.3 and later accept the same program by the read rule of #3101 (gate1_list_shapes) (spec/07 §7 rule 2): reject
+-- spec: spec/14 §1
+-- expect: error U4001 at src/gate1_list_shapes.una:9:83
+-- expect: error U4001 at src/gate1_list_shapes.una:11:106
+module gate1_list_shapes
+
+pub concat[T](front: List[T], back: List[T]) -> List[T] = back.fold(initial: front, step: fn(acc, x) -> acc.append(item: x))
+
+pub newest_first[T](items: List[T]) -> List[T] = items.fold(initial: [], step: fn(acc, x) -> concat([x], back: acc))
+
+pub ranked_by[T](items: List[T], before: fn(T, T) -> Bool) -> List[T] = items.fold(initial: [], step: fn(sorted, item) -> insert(sorted, item, before))
+
+insert[T](sorted: List[T], item: T, before: fn(T, T) -> Bool) -> List[T]
+=
+  let ahead = sorted.filter(keep: fn(s) -> not before(item, s))
+  let behind = sorted.filter(keep: fn(s) -> before(item, s))
+  behind.fold(initial: ahead.append(item: item), step: fn(acc, s) -> acc.append(item: s))

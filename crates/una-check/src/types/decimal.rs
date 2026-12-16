@@ -399,6 +399,15 @@ impl Checker<'_, '_, '_> {
             return None;
         }
         let receiver = self.resolve(target);
+        // Only a receiver this method takes has its labels read (#3101).
+        let taken = match receiver.magnitude() {
+            Ty::Int | Ty::Fixed(_) | Ty::F64 => method == "to_decimal",
+            Ty::Decimal(_) => true,
+            _ => false,
+        };
+        if !taken {
+            return None;
+        }
         let mut label = self.deep(target);
         // A measured receiver keeps its unit through a conversion between number types (ADR
         // 0114 rule 12.6), and takes the units of ADR 0120 rule 63.

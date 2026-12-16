@@ -20,7 +20,7 @@ use super::env::{Constraint, Entity, FnKind, KindDef};
 use super::fixed;
 use super::label::Label;
 use super::records::Res;
-use super::ty::{FnRefinements, FnTy, FnUse, KindId, Refinement, Shared, Ty};
+use super::ty::{Flagged, FnRefinements, FnTy, FnUse, KindId, Refinement, Shared, Ty};
 use super::unify::Origin;
 
 impl<'a> Checker<'_, 'a, '_> {
@@ -201,7 +201,7 @@ impl<'a> Checker<'_, 'a, '_> {
                         );
                     }
                 }
-                Ty::Bool.with_label(&self.labeled(&found).top_label())
+                Ty::Bool.with_label(&self.top_of(&found))
             }
             ExprKind::IfLine {
                 condition,
@@ -503,11 +503,11 @@ impl<'a> Checker<'_, 'a, '_> {
             self.branch_server_of_param(name, ident.span);
             match self.of_argument.take() {
                 Some(slot) => {
-                    let own = self.labeled(&ty).top_label();
+                    let own = self.top_of(&ty);
                     let found = self.run_of_param(name, index, ident.span, &slot.raise, &own);
                     // The raise as resolved now; a variable in it may rise later (#2853).
                     if found.effects || found.fails.is_some() {
-                        let checked = self.labeled(&Ty::Bool.with_label(&slot.raise)).top_label();
+                        let checked = self.top_of(&Ty::Bool.with_label(&slot.raise));
                         let site = super::effects::OfSite::Param(name.to_owned(), index);
                         self.unsettled_raise(
                             ident.span,
@@ -1793,7 +1793,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 ty
             }
         };
-        Ty::Bool.with_label(&self.labeled(&tested).top_label())
+        Ty::Bool.with_label(&self.top_of(&tested))
     }
 
     /// The variant `ident` of the sum kind of a value of type `ty`: U1001 when the kind has no
@@ -2099,20 +2099,47 @@ impl<'a> Checker<'_, 'a, '_> {
                 // them, so a parameter whose label rises later fails the flow of the lambda
                 // into its parameter, contravariantly.
                 (None, Some(from_shape)) => {
-                    let assumed = self.labeled(&from_shape);
-                    // A variable in it may rise after the body has read its labels, in an
-                    // operator, a condition or an interpolation, later in the body itself or
-                    // after it: the body assumes the labels the parameter has now, when it is
-                    // bound, a variable still unsolved counted as `public`, so the values the
-                    // lambda receives flow into them, checked again once the variables are
-                    // final (#2793). For every lambda, one given for an `of` parameter
-                    // included.
-                    self.read_labels(
-                        param.name.span,
-                        &from_shape,
-                        &format!("lambda parameter `{name}`, as its body reads it,"),
-                    );
-                    (assumed.clone(), assumed)
+                    // Editions 0.1 and 0.2 keep the bind-time rule of #2793; editions 0.3 and
+                    // later take the read rule of #3101 (`spec/07 §7` rule 2).
+                    if self.edition() < Edition::V0_3 {
+                        let assumed = self.labeled(&from_shape);
+                        // A variable in it may rise after the body has read its labels, in an
+                        // operator, a condition or an interpolation, later in the body itself or
+                        // after it: the body assumes the labels the parameter has now, when it is
+                        // bound, a variable still unsolved counted as `public`, so the values the
+                        // lambda receives flow into them, checked again once the variables are
+                        // final (#2793). For every lambda, one given for an `of` parameter
+                        // included.
+                        self.read_labels(
+                            param.name.span,
+                            &from_shape,
+                            &format!("lambda parameter `{name}`, as its body reads it,"),
+                        );
+                        (assumed.clone(), assumed)
+                    } else {
+                        // A variable in its type may rise after it is bound, later in the body or
+                        // after it. The variables at the positions where it receives data are
+                        // watched for it: each label the checker computes from one of them from
+                        // now on is a read, checked once the variables are final, and a rise that
+                        // no read saw is label-transparent (`spec/07 §7` rule 2, #3101). For every
+                        // lambda, one given for an `of` parameter included, since every lambda
+                        // binds its parameters here.
+                        if self.labels() && from_shape.flags().var {
+                            let index = self.watched_params.len();
+                            self.watched_params.push(super::flow::WatchedParam {
+                                span: param.name.span,
+                                name: name.to_owned(),
+                                expected: from_shape.clone(),
+                            });
+                            self.vars.watch(&from_shape, index, true);
+                        }
+                        // A variable solved now is read here, since the parameter's type keeps its
+                        // value; an unsolved one stays a variable, which nothing has read yet.
+                        let saved = self.vars.set_mode(super::unify::ReadMode::Bind);
+                        let assumed = self.labeled(&from_shape);
+                        self.vars.set_mode(saved);
+                        (assumed.clone(), assumed)
+                    }
                 }
                 (None, None) => {
                     if !mismatch {

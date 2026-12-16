@@ -382,7 +382,7 @@ impl Checker<'_, '_, '_> {
         }) else {
             return;
         };
-        let top = self.labeled(&place_ty).top_label();
+        let top = self.top_of(&place_ty);
         if tau.flows_to(&top) {
             return;
         }

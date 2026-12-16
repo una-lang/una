@@ -53,6 +53,13 @@ impl Checker<'_, '_, '_> {
         args: &[Arg],
         span: Span,
     ) -> Option<Ty> {
+        // Only a receiver of this type has its labels read (#3101).
+        if !matches!(
+            self.shape_labeled(target_ty).unlabeled(),
+            Ty::Coll(Coll::Stack | Coll::Queue, _)
+        ) {
+            return None;
+        }
         let labeled = self.labeled(target_ty);
         let Ty::Coll(coll @ (Coll::Stack | Coll::Queue), elements) = labeled.unlabeled().clone()
         else {

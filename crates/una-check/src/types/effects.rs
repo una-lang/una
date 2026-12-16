@@ -593,7 +593,7 @@ impl Checker<'_, '_, '_> {
         // The callee runs the parameter under `raise`. Its part that is a decision on this
         // function's own type parameters is this function's callers' to check, as for a call
         // of the parameter here (ADR 0067 amendment); the rest is checked now.
-        let raise = &self.labeled(&Ty::Bool.with_label(raise)).top_label();
+        let raise = &self.top_of(&Ty::Bool.with_label(raise));
         let (decided, rest) = self.split_decisions(raise);
         self.raise_of(index, &decided);
         let raise = &rest;
@@ -736,10 +736,10 @@ impl<'a> Checker<'_, 'a, '_> {
     pub(crate) fn of_raise(&self, source: &OfRaise) -> Label {
         match source {
             OfRaise::Public => Label::public(),
-            OfRaise::Decided(raise) => self.labeled(&Ty::Bool.with_label(raise)).top_label(),
+            OfRaise::Decided(raise) => self.top_of(&Ty::Bool.with_label(raise)),
             // The prelude's functions call their argument once per element of `xs`, and
             // `first_where` stops at the first accepted one.
-            OfRaise::Top(list) => self.labeled(list).top_label(),
+            OfRaise::Top(list) => self.top_of(list),
             OfRaise::Deep(list) => self.deep(list),
             // The `update` of a map or a hash map calls `change` once, with the stored value
             // or `initial` depending on whether the map holds the key: under the map's top
@@ -869,7 +869,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 continue;
             }
             if let Some((ty, label)) = &raise.result {
-                let result = self.labeled(ty).top_label();
+                let result = self.top_of(ty);
                 if !super::flow::below(&result, label, &top) && !refused.contains(&place) {
                     refused.insert(place);
                     self.stops_by_result(raise.span, &result, &what);
@@ -967,7 +967,7 @@ impl<'a> Checker<'_, 'a, '_> {
         // As for a lambda: `first_where` stops at the first element the function accepts, so
         // its effects and failures reveal its labeled result (ADR 0067 L4).
         let result = (by_result && (!function.uses.is_empty() || function.fails.is_some()))
-            .then(|| self.labeled(&function.result).top_label().join(&label));
+            .then(|| self.top_of(&function.result).join(&label));
         if let Some(result) = &result {
             self.stops_by_result(span, result, "this function");
         }
@@ -1001,7 +1001,7 @@ impl<'a> Checker<'_, 'a, '_> {
     /// use the caller's capabilities, under the caller's program counter raised by `raise`
     /// (`spec/07 §7` rule 9), and they count for the call (ADR 0062). `types` are its
     /// parameter types, already bound from `mark` on, their labels as the body reads them
-    /// recorded when they were bound ([`Checker::read_labels`], #2793).
+    /// watched when they were bound (`spec/07 §7` rule 2, #2793, #3101).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn inherited_lambda(
         &mut self,
@@ -1059,8 +1059,8 @@ impl<'a> Checker<'_, 'a, '_> {
         // `first_where` stops at the first element its lambda accepts, so the lambda's
         // effects and failures run under the label of its result too (`spec/07 §7` rule 9,
         // ADR 0067 L4).
-        let stops = (argument.by_result && (effects || fails.is_some()))
-            .then(|| self.labeled(&body_ty).top_label());
+        let stops =
+            (argument.by_result && (effects || fails.is_some())).then(|| self.top_of(&body_ty));
         if let Some(label) = &stops {
             self.stops_by_result(span, label, "this lambda");
         }

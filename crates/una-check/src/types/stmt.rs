@@ -1353,7 +1353,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let label = self
                     .labeled(&low_ty)
                     .top_label()
-                    .join(&self.labeled(&high_ty).top_label());
+                    .join(&self.top_of(&high_ty));
                 (base, label, low.span.to(high.span))
             }
         }
@@ -1629,7 +1629,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 HandlingKind::NoneFail(variant) => {
                     self.impure(handling.span, || "`if none fail`".to_owned());
                     // `if none` branches on the option (`spec/07 §3` rule 2).
-                    let option = self.labeled(&current).top_label();
+                    let option = self.top_of(&current);
                     self.fail_under_pc(
                         handling.span,
                         "`if none fail`",
@@ -1641,7 +1641,7 @@ impl<'a> Checker<'_, 'a, '_> {
                     self.raise(variant);
                 }
                 HandlingKind::NoneUse(value) => {
-                    let option = self.labeled(&current).top_label();
+                    let option = self.top_of(&current);
                     current = self.unwrap_option(&current, handled.expr.span);
                     let expected = current.clone();
                     let saved = self.raise_pc(&option, handled.expr.span);
@@ -1896,7 +1896,7 @@ impl<'a> Checker<'_, 'a, '_> {
         self.outside_rl(when.span, || "`when`".to_owned());
         let scrutinee = self.expr(&when.scrutinee, None);
         // `when` branches on its scrutinee's top label (`spec/07 §3` rule 2).
-        let label = self.labeled(&scrutinee).top_label();
+        let label = self.top_of(&scrutinee);
         if tail {
             self.implicit_return(when.scrutinee.span, &label, expected, role);
         }
