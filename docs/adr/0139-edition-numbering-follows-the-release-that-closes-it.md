@@ -222,3 +222,27 @@ Rule 4's plan for editions `0.1` and `0.2` is ADR 0140. In the Target, "Editions
 - **If the retirement falls after 1.0.** When ADR 0145 rule 2 (d) places the retirement release after v1.0.0, release 1.0 serves editions `0.3` and `0.4` as older editions of rule 4, with that release named in 1.0's release notes, in U7017 and in `una --version`. The promise of 1.0 does not cover them beyond that release, and their retirement there is not a break of it (ADR 0145 question A, option 3, decision 83).
 - **Two open previews.** Rule 4 counts one current preview; this amendment allows no second open preview, and edition `0.8` does not open while `0.6` is a preview (ADR 0145 rule 7a, decision 83).
 - Rules 5 and 8 are unchanged.
+
+## Amendment (2026-12-13): the version form of the nightly channel (rule 1, Owner decision 40, #2693, #2695)
+
+- Status: records Owner decision 40 of 2026-12-05 (process v6, epic #2684), item 3, as Owner decision 49 of 2026-12-06 limits it: decision 40 chose a daily nightly channel `v0.N.k-nightly.<date>` beside a weekly stable release and kept this record's numbering; decision 49 keeps every tag and publication with the Owner. Written on 2026-12-13 for #2693, with #2695; Accepted (2026-12-14) by the Owner, decision 108. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs. No rule of the language, guarantee or check changes with it.
+- Issue: #2693 (this amendment); #2694 (the daily train); #2695 (the nightly channel, which needs a new Owner decision).
+
+**Why.** Rule 1, as the amendments of 2026-11-20 and 2026-11-30 read it, numbers only the stable releases: increment R0.N.k publishes `v0.N.k`, a tag on `main`. Decision 40 chose a daily nightly channel beside the weekly stable release; whether such a channel opens is now a new Owner decision (item 4), but its versions would need a form that no stable version can take and that orders correctly against the stable ones.
+
+**The change.**
+
+1. **The form.** A nightly build carries the version `0.N.k-nightly.YYYYMMDD`, and its tag, when one is made, is `v0.N.k-nightly.YYYYMMDD`:
+   - `0.N.k` is the version of the increment in progress on `main`: the next stable version, which no tag carries yet. A nightly built after `v0.5.6` and before `v0.5.7` is `0.5.7-nightly.YYYYMMDD`.
+   - `YYYYMMDD` is the date of the cut that made the candidate, in UTC, with four, two and two digits.
+   - Under Semantic Versioning 2.0.0 the suffix is a pre-release, so `0.5.6` < `0.5.7-nightly.20261214` < `0.5.7-nightly.20261215` < `0.5.7`: a nightly sorts after the stable release before it and before the stable release it leads to, and the nightlies of one increment sort by date. At most one nightly carries a given version.
+2. **Where the version comes from.** The version is stamped at build time with the channel, the date and the SHA (#2694); `main` gets no daily commit, and `Cargo.toml` keeps the version of the last stable release until the release pull request sets the next one. The stamp is one of the evidence's inputs (`docs/release-gates.md` §4).
+3. **What a nightly is not.** A nightly is a pre-release, not a release of rule 1: it closes no increment, creates no edition, makes no edition stable, and has no `CHANGELOG.md` section of its own or release notes under `docs/release-notes/`. It could come only from a candidate whose gates passed (`docs/release-gates.md` §4), and only under item 4; a stable release keeps the full gate set on its gated commit, with no carry.
+4. **Tags and publication.** No nightly is tagged or published by a delegated key. Every tag and publication is the Owner's (decision 49). A nightly channel needs a new Owner decision under #2695. Owner decision 49 (2026-12-06) came after decision 40 and wins where they differ: decision 40's delegated nightly key does not hold. This amendment fixes the form only; it publishes nothing and authorizes no tag.
+5. Rules 2 to 8 are unchanged, as the earlier amendments read them. The board's increments, R0.N.k, still publish `v0.N.k`.
+
+**What holds on 2026-12-13.** No nightly version has been built or published, no tag of the form exists, and `install.sh` offers no nightly channel. The form is reserved: no stable version takes a `-nightly` suffix, and no build carries it until the Owner's new decision under #2695 (item 4).
+
+**Security.** None of the properties of ADR 0121 rule 17 changes. No nightly is published, so none can be installed in place of a stable release. If the Owner opens a nightly channel, that decision states how a nightly is kept apart from a stable release.
+
+**Cost.** Not applicable: no algorithm and no run-time or check-time work. Comparing two versions under Semantic Versioning is O(n) in their length.

@@ -53,3 +53,22 @@ While GitHub Actions is unavailable (owner, 2026-10-02, #156), a Mac runs the ch
 - **Releases.** `scripts/local-release.sh <tag>` builds rule 3's two archives from a clean checkout of the tag's commit: `aarch64-apple-darwin` natively, and `x86_64-unknown-linux-gnu` in that container. Each is built with `scripts/release.sh` and checked with `scripts/check-release.sh`. The script prints the `gh release create` command, and the release notes say that the archives were built locally and from which commit.
 
 The release workflow stays, for when Actions returns.
+
+## Amendment (2026-12-13): hosted evidence for the functional gates; the gate machine builds the releases (Owner decision 40, #2693)
+
+- Status: records Owner decision 40 of 2026-12-05 (process v6, epic #2684), items 1 and 3. Written on 2026-12-13 for #2693; Accepted (2026-12-14) by the Owner, decision 108. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Issue: #2693.
+
+**Why.** The amendment of 2026-10-02, "local CI and releases", says that a Mac runs the checks and builds the releases "while GitHub Actions is unavailable", and that "the release workflow stays, for when Actions returns". The repository is public and its hosted runners are available again, but the project did not return to the earlier workflows: `ci.yml` was removed on 2026-11-17 (#2052) and there is no `release.yml`. Owner decision 40 sets what the hosted runners do instead.
+
+**The change.**
+
+1. **Checks.** The checks are those of `docs/release-gates.md`: the check before a merge is its rule 1, and the release gates are its §2. GitHub-hosted runners give the evidence of the class F gates on Linux x86-64, Linux arm64 and macOS arm64 (decision 40, item 1), each gate only once that document names its workflow (§1 rule 4); the gate machine keeps the class Q gates and stays able to run every gate, as the fallback. Rule 3's note on CI, and the amendment of 2026-10-02 on CI runners, describe workflows that no longer exist and bind nothing.
+2. **Releases.** Rule 3's archives are built from a clean checkout of the gated commit by `scripts/local-release.sh`, in the `release` gate on the gate machine, and checked by `scripts/check-release.sh`, as the amendment of 2026-10-02 states. A hosted build is a second builder: its archive must equal the gate machine's byte for byte, or the gate fails (the x86-64 archive since #2106; every Linux archive, with build attestations, under #2692). No workflow builds or publishes the shipped archives, and "the release workflow stays, for when Actions returns" no longer holds.
+3. **Rule 4, the tag.** It holds for every release: tags, releases and publication are the Owner's alone, with no exception (Owner decision 49, 2026-12-06). For the nightly channel of decision 40 (item 3), whose version form ADR 0139's amendment of 2026-12-13 reserves, the rule is plain. No nightly is tagged or published by a delegated key. Every tag and publication is the Owner's (decision 49). A nightly channel needs a new Owner decision under #2695.
+
+**What holds on 2026-12-13.** The hosted runners give the x86-64 evidence that the gates read (#2106) and the workspace tests of `.github/workflows/validate.yml` (#2690), which no gate reads yet. Every other gate runs on the gate machine.
+
+**What does not change.** Rules 1, 2 and 3's archive contents (as ADR 0059 and its amendments read them), and every guarantee and check.
+
+**Cost.** Not applicable: no algorithm and no run-time or check-time work.
