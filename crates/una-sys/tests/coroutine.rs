@@ -9,7 +9,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use una_sys::coroutine::{Coroutine, Resumed, Stack, inside, scope, suspend};
+use una_sys::coroutine::{Coroutine, Resumed, Stack, inside, scope, stack_pointer, suspend};
 
 fn stack() -> Stack {
     Stack::new(256 * 1024).unwrap()
@@ -46,6 +46,59 @@ fn a_body_suspends_and_resumes_and_its_values_cross() {
         assert_eq!(again.resume(), Resumed::Suspended);
         assert_eq!(again.resume(), Resumed::Finished);
     });
+}
+
+/// The stack pointer `levels` calls below the caller, each frame holding 512 bytes whose
+/// address is taken, as a local that AddressSanitizer may move to a fake frame.
+#[inline(never)]
+fn pointer_below(levels: usize) -> usize {
+    let frame = std::hint::black_box([levels as u8; 512]);
+    let pointer = if levels == 0 {
+        stack_pointer()
+    } else {
+        pointer_below(levels - 1)
+    };
+    std::hint::black_box(&frame);
+    pointer
+}
+
+#[test]
+fn the_stack_pointer_is_on_the_stack_that_runs_and_falls_as_calls_nest() {
+    // #3222: the runtimes measure the stack in use by `stack_pointer`, on the thread's stack and
+    // on each coroutine's own; never by the address of a local, which a sanitizer may move.
+    let outer = stack_pointer();
+    let deeper = pointer_below(64);
+    assert!(
+        deeper < outer && outer - deeper < 1024 * 1024,
+        "{outer:#x} {deeper:#x}"
+    );
+    let made = stack();
+    let (top, usable) = (made.top(), made.usable());
+    let seen = Rc::new(Cell::new((0, 0)));
+    let inner = Rc::clone(&seen);
+    scope(|s| {
+        let mut coroutine = s.spawn(made, move || {
+            inner.set((stack_pointer(), pointer_below(64)));
+            suspend();
+        });
+        assert_eq!(coroutine.resume(), Resumed::Suspended);
+        assert_eq!(coroutine.resume(), Resumed::Finished);
+    });
+    let (start, nested) = seen.get();
+    for pointer in [start, nested] {
+        assert!(
+            pointer < top && pointer > top - usable,
+            "{pointer:#x} not in its stack"
+        );
+    }
+    assert!(
+        nested < start && start - nested >= 64,
+        "{start:#x} {nested:#x}"
+    );
+    assert!(
+        !(top - usable..top).contains(&outer),
+        "the thread's stack is not the coroutine's"
+    );
 }
 
 #[test]

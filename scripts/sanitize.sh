@@ -170,8 +170,13 @@ ASAN_OPTIONS="verbosity=1" "$asan_tests_binary" --list 2>&1 \
 # (`empty_bit_set(size: 2^62)`); AddressSanitizer's default is to abort on a request above its
 # own maximum rather than return null, which would end the binary on a path the native runtime
 # takes without fault. Memory errors are still reported and still abort.
+# `detect_stack_use_after_return=1` (#3222): Linux's default, off by default on macOS, named so
+# that both run the same checks. It moves a local whose address is taken to a fake frame off
+# the stack; the runtime's measure of the stack in use is the stack pointer, which it does not
+# move, and a measure by a local's address would charge a run with up to 1 MiB it never used.
+asan_options="abort_on_error=1:detect_leaks=0:detect_stack_use_after_return=1"
 step "The unit tests of una-rt with AddressSanitizer" \
-    env ASAN_OPTIONS="abort_on_error=1:detect_leaks=0:allocator_may_return_null=1" "$asan_tests_binary"
+    env ASAN_OPTIONS="$asan_options:allocator_may_return_null=1" "$asan_tests_binary"
 # The shim lives in this checkout's target directory and is on the PATH of one command only.
 shim=$root/target/sanitize/shim
 mkdir -p "$shim"
@@ -212,7 +217,7 @@ nm -u "$canary/target/una/canary" | grep -q '___asan_report' \
 
 step "The native equivalence test against it" \
     env "$linker_var=/usr/bin/cc" CC=/usr/bin/cc UNA_LINKER=cc UNA_RT_LIB="$runtime" PATH="$shim:$PATH" \
-    ASAN_OPTIONS="abort_on_error=1:detect_leaks=0" \
+    ASAN_OPTIONS="$asan_options" \
     cargo test -p una-cli --test native -- interpreter:: the_generated_programs_are_the_runnable_programs_on_disk \
     the_native_lists_name_runnable_programs_only --test-threads=1 --nocapture
 

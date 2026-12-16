@@ -2756,7 +2756,7 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
         }
         let _stack = StackCount::new(stack);
         let mut state = state;
-        state.stack_base = stack_position(&state);
+        state.stack_base = stack_position();
         let max_memory = state.max_memory;
         if warm {
             state.max_memory = usize::MAX;
@@ -3113,9 +3113,13 @@ fn provides(grant: &Grant, capability: &str, op: &str) -> bool {
 /// last check: performing a host operation, rendering a value, writing the trace.
 const STACK_RESERVE: usize = 8 * 1024 * 1024;
 
-/// The address of `local`, a variable of the caller's frame: a measure of the stack in use.
-fn stack_position<T>(local: &T) -> usize {
-    std::ptr::from_ref(local).addr()
+/// The caller's stack pointer: a measure of the stack in use, on the thread's stack or a task's
+/// coroutine. Not the address of a local, which AddressSanitizer may move to a fake frame off
+/// the stack, so that the distance between two such addresses charged a run with up to 1 MiB
+/// of stack it never used (#3222).
+#[inline(always)]
+fn stack_position() -> usize {
+    una_sys::coroutine::stack_pointer()
 }
 
 /// Enters the call at `site`: past the maximum depth, or when the stack of the thread runs
@@ -3127,8 +3131,7 @@ fn stack_position<T>(local: &T) -> usize {
 /// Returns 1 when the task must stop instead of making the call: it was cancelled, or, in a
 /// task, the abort stops it and goes to its block (`tasks`). Returns 0 otherwise.
 pub fn enter(site: usize) -> i64 {
-    let marker = site;
-    let position = stack_position(&marker);
+    let position = stack_position();
     let held = charged();
     // ADR 0102: the conjunction of the negated abort conditions, on `Hot`; when it fails, the
     // check below decides, with the same position and `held`.
@@ -3462,7 +3465,7 @@ pub(crate) fn enter_task(template: &TaskTemplate, path: String, entry: Cancel) {
         serve_task: template.serve_task,
         op_stopped: false,
     };
-    state.stack_base = stack_position(&state);
+    state.stack_base = stack_position();
     install(state, template.depth);
     crate::deadline::adopt(template.deadline.clone());
 }
@@ -3572,7 +3575,7 @@ pub(crate) fn install_test_state_as(path: String, tracing: bool, file: String) {
         serve_task: 0,
         op_stopped: false,
     };
-    state.stack_base = stack_position(&state);
+    state.stack_base = stack_position();
     install(state, 0);
 }
 
@@ -3822,6 +3825,34 @@ pub fn leave() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stack position `levels` calls below the caller, each frame holding 1 KiB whose
+    /// address is taken: a local that AddressSanitizer's detection of stack use after return
+    /// moves to a fake frame off the stack.
+    #[inline(never)]
+    fn position_below(levels: usize) -> usize {
+        let frame = std::hint::black_box([levels as u8; 1024]);
+        let position = if levels == 0 {
+            stack_position()
+        } else {
+            position_below(levels - 1)
+        };
+        std::hint::black_box(&frame);
+        position
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "reads the stack pointer, which Miri cannot")]
+    fn the_stack_charge_measures_the_stack_not_where_a_local_was_moved() {
+        // #3222: with una-rt built with AddressSanitizer and fake frames on (Linux's default),
+        // the distance between the addresses of two locals was up to 1 MiB at the first call,
+        // and a run of a 1 MiB budget stopped with U6003 holding a few KiB. The position is the
+        // stack pointer: 64 nested calls are below the caller, by less than 4 KiB each.
+        let base = stack_position();
+        let deeper = position_below(64);
+        assert!(deeper < base, "{base:#x} {deeper:#x}");
+        assert!(base - deeper < 64 * 4096, "{base:#x} {deeper:#x}");
+    }
 
     #[test]
     fn a_budget_stops_a_loop_instance_at_the_start_of_iteration_n_plus_1() {

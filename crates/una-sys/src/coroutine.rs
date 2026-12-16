@@ -431,6 +431,33 @@ pub fn inside() -> bool {
     !CURRENT.with(Cell::get).is_null()
 }
 
+/// The stack pointer of the caller, on whichever stack it runs: a thread's or a coroutine's.
+/// The measure of the stack in use, not the address of a local: AddressSanitizer's detection
+/// of stack use after return moves a local whose address is taken to a fake frame of its
+/// own, never this register (#3222). O(1); reads one register, no memory. Miri runs no
+/// assembly: under it, the address of a local of this function's own frame, so that the code
+/// runs; Miri lays out no stack, so this measures nothing there (its test is ignored).
+#[inline(always)]
+pub fn stack_pointer() -> usize {
+    let sp: usize;
+    #[cfg(miri)]
+    {
+        let local = 0u8;
+        sp = std::ptr::from_ref(std::hint::black_box(&local)).addr();
+    }
+    // SAFETY: copies the stack pointer into a register; reads and writes no memory or flag.
+    #[cfg(all(not(miri), target_arch = "aarch64"))]
+    unsafe {
+        core::arch::asm!("mov {}, sp", out(reg) sp, options(nomem, nostack, preserves_flags));
+    }
+    // SAFETY: as above.
+    #[cfg(all(not(miri), target_arch = "x86_64"))]
+    unsafe {
+        core::arch::asm!("mov {}, rsp", out(reg) sp, options(nomem, nostack, preserves_flags));
+    }
+    sp
+}
+
 /// The first function on a coroutine's stack, called by the trampoline with the shared record:
 /// runs the body, catching any panic to abort, then switches back for the last time.
 extern "C" fn entry(shared: *const Shared<'_>) {

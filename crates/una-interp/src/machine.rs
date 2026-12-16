@@ -1208,7 +1208,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             held: limits.held,
             kernels: limits.kernels,
             baseline: (limits.held)(),
-            stack_base: stack_position(&max_depth),
+            stack_base: stack_position(),
             stack_budget: crate::stack_bytes(max_depth)
                 .map_or(usize::MAX, |bytes| bytes.saturating_sub(STACK_RESERVE)),
             frames: Vec::new(),
@@ -1511,7 +1511,7 @@ impl<'p, 'w> Machine<'p, 'w> {
         {
             return Err(Stop::Abort(abort));
         }
-        let used = self.stack_base.abs_diff(stack_position(&span));
+        let used = self.stack_base.abs_diff(stack_position());
         // ADR 0117 amendment of 2026-12-11 (D): whether this call stands under a raised
         // program counter. O(log n) in the marked calls, and nothing for a program with none.
         let raised = !self.index.raised.is_empty() && self.index.raised.contains(&span);
@@ -1756,9 +1756,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             una_sys::coroutine::scope(|scope| {
                 let root = scope.spawn(stack, move || {
                     guard.guarded(|| {
-                        let base = 0usize;
-                        let saved =
-                            std::mem::replace(&mut machine.stack_base, stack_position(&base));
+                        let saved = std::mem::replace(&mut machine.stack_base, stack_position());
                         *slot = Some(f(machine));
                         machine.stack_base = saved;
                         machine.finish_trace();
@@ -3277,8 +3275,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             let _ending = ending;
             let run = Rc::clone(&child.run);
             run.guarded(|| {
-                let base = 0usize;
-                child.stack_base = stack_position(&base);
+                child.stack_base = stack_position();
                 let result = body(&mut child);
                 child.started_end(result);
             });
@@ -4689,9 +4686,12 @@ impl<'p, 'w> Machine<'p, 'w> {
 /// function body's nested expressions, and rendering values.
 const STACK_RESERVE: usize = 8 * 1024 * 1024;
 
-/// The address of `local`, a variable of the caller's frame: a measure of the stack in use.
-fn stack_position<T>(local: &T) -> usize {
-    std::ptr::from_ref(local).addr()
+/// The caller's stack pointer: a measure of the stack in use, on the thread's stack or a task's
+/// coroutine, as native code measures it. Not the address of a local, which AddressSanitizer
+/// may move to a fake frame off the stack (#3222).
+#[inline(always)]
+fn stack_position() -> usize {
+    una_sys::coroutine::stack_pointer()
 }
 
 /// An operation call: what its event records.
@@ -5554,7 +5554,7 @@ mod tests {
             Limits::depth(3),
             Clock::real(),
         );
-        machine.stack_base = stack_position(&span).wrapping_add(4096);
+        machine.stack_base = stack_position().wrapping_add(4096);
         machine.stack_budget = 1024;
         assert!(matches!(
             machine.enter(span),
