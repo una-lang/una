@@ -1,0 +1,11 @@
+ita opaque_predicate_timing
+  version 0.1.0
+  edition 0.5
+
+escapes
+  checked per module 2
+
+run
+  entry m
+  grants
+    console

@@ -1,0 +1,14 @@
+-- CANDIDATE (not run). spec/18 §3 rule 1 and §3 rule 2 ("`I64` minimum divided by `-1` is
+-- refuted"; the same for unary `-` on the least value). `least` folds to `Atom::Int("-128")`,
+-- so `-least` is `Prim::Neg` on a literal atom and gets no `overflow` obligation.
+-- expect: error U5001 at src/m.una:9:20  (predicted on main: accepted; `una run` aborts U8001)
+module m
+
+const least: I8 = -128
+
+pub flip() -> I8 = -least
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{flip()}")

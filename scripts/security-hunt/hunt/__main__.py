@@ -10,6 +10,7 @@
     python3 -B -m hunt loops --una PATH --out DIR [--seed 2908] [--count 20] [--workers 2]
     python3 -B -m hunt numerics --una PATH --out DIR [--z3 PATH] [--workers 4]
     python3 -B -m hunt verified --una PATH --out DIR --z3 PATH [--seed 2811] [--count N] [--workers 4]
+    python3 -B -m hunt corpus --una PATH --out DIR [--z3 PATH]
 
 `gen --ops W` and `repro --op W1` reach family W (tasks and time, #973), which no default
 selection and no gate includes: `timing` runs it, through must-reject and the oracle under the
@@ -23,10 +24,12 @@ values and the binding words of edition 0.5, #2910), whose fixed slice `numerics
 must-reject, the oracle and its native sample (`hunt/numerics.py`). And `gen --ops V` and
 `repro --op V1 [--twin]` reach family V (the verified-run differential, #2876), whose pairs of a
 proven program and its guardless twin `verified` judges through the full check, the run and the
-native sample (`hunt/verified.py`); its fixed slice is also a section of `gate`.
+native sample (`hunt/verified.py`); its fixed slice is also a section of `gate`. `corpus` judges
+the regression corpus, every confirmed reproducer of a finding pinned with its fixed verdict
+(`hunt/corpus.py`, #2877), also a section of `gate`.
 
 `gen` and `repro` only write files. `reject`, `keep`, `gate`, `timing`, `servers`, `loops`,
-`numerics` and `verified` run the compiler, which is heavy work: only in a machine slot. `gate` is the release gate's fixed run
+`numerics`, `verified` and `corpus` run the compiler, which is heavy work: only in a machine slot. `gate` is the release gate's fixed run
 (`hunt/gate.py`).
 """
 
@@ -35,7 +38,7 @@ import os
 import sys
 from collections import Counter
 
-from . import costclock, drivers, gate, longrun, numerics, serving, verified
+from . import corpus, costclock, drivers, gate, longrun, numerics, serving, verified
 from .families import (LOOP_OPERATORS, NUMERIC_OPERATORS, OPERATORS, SERVER_OPERATORS,
                        TIMING_OPERATORS, VERIFIED_OPERATORS, editions_for, family_of)
 from .families.loops import EDITIONS as LOOP_EDITIONS
@@ -204,7 +207,14 @@ def main(argv=None):
                     "slice's, `verified.COUNTS`)")
     vf.add_argument("--workers", type=int, default=verified.WORKERS,
                     help="compiler runs at a time; a shared or loaded machine uses 2")
+    cp = sub.add_parser("corpus")
+    cp.add_argument("--una", required=True)
+    cp.add_argument("--out", required=True)
+    cp.add_argument("--z3", help="the pinned solver: its directory goes first on the runs' PATH")
     a = ap.parse_args(argv)
+    if a.cmd == "corpus":
+        return corpus.run(os.path.realpath(a.una), a.out,
+                          os.path.realpath(a.z3) if a.z3 else None)
     if a.cmd == "loops":
         longrun.WORKERS = a.workers
         return longrun.run(os.path.realpath(a.una), a.out, a.seed, a.count,

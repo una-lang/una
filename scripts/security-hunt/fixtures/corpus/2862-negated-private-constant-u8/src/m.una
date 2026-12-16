@@ -1,0 +1,14 @@
+-- CANDIDATE (not run). spec/18 §3 rule 1: each unary `-` on a fixed-width type has an
+-- `overflow` obligation. The module constant folds to the literal atom `1`, and the verifier
+-- skips `Prim::Neg` on any `Atom::Int` (una-verify generate.rs:5462), so no obligation exists.
+-- expect: error U5001 at src/m.una:9:22  (predicted on main: accepted; `una run` aborts U8001)
+module m
+
+const one: U8 = 1
+
+pub negate() -> U8 = -one
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{negate()}")

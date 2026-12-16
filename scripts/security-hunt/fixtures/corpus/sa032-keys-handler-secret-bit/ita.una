@@ -1,0 +1,6 @@
+ita keys_handler_controls_release
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release

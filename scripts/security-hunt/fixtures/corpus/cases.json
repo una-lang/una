@@ -1,0 +1,390 @@
+{
+ "cases": [
+  {
+   "name": "sa032-keys-handler-secret-bit",
+   "card": "#3058",
+   "advisory": "UNA-SA-032",
+   "edition": "0.5",
+   "finding": "a `Keys` handler installed with `with` around a call that reaches a policy chooses what its `via` releases, to a public `to`: one bit of the secret",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U4009",
+      "src/main.una",
+      21,
+      3
+     ],
+     [
+      "U4009",
+      "src/main.una",
+      28,
+      3
+     ]
+    ]
+   },
+   "digest": "41f602c4bc3aec7c5b70cd15ee936d4f5350f09b5410524ecc67c2fecc4b8110"
+  },
+  {
+   "name": "sa032-keys-handler-file-length",
+   "card": "#3058",
+   "advisory": "UNA-SA-032",
+   "edition": "0.5",
+   "finding": "the same, runnable: the handler releases whether an internal file holds more than 3 characters",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U4009",
+      "src/main.una",
+      19,
+      3
+     ],
+     [
+      "U4009",
+      "src/main.una",
+      26,
+      3
+     ]
+    ]
+   },
+   "digest": "fccbf9116e4a38c2ea22a59621eebfbb4b3adbab92f743f4b1f8f09358074740"
+  },
+  {
+   "name": "sa033-within-server",
+   "card": "#2856",
+   "advisory": "UNA-SA-033",
+   "edition": "0.5",
+   "finding": "a server whose `within` cancels a started task holding a reply right, so the peer's 500 or 503 follows `secret` timing",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U4003",
+      "src/srv.una",
+      39,
+      5
+     ]
+    ]
+   },
+   "digest": "476d8b21362fcc8aa2c68d72e26d9653cdb02f00d08811cc5c07ff570f02df1f"
+  },
+  {
+   "name": "sa033-within-server-twin",
+   "card": "#2856",
+   "advisory": "UNA-SA-033",
+   "edition": "0.5",
+   "finding": "its twin with the other key literal",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U4003",
+      "src/srv.una",
+      39,
+      5
+     ]
+    ]
+   },
+   "digest": "76cf037740cc2bd33245961a659450e2ff983f77d64d95587a6ba3348bb4fb10"
+  },
+  {
+   "name": "sa033-first-of-server",
+   "card": "#2856",
+   "advisory": "UNA-SA-033",
+   "edition": "0.5",
+   "finding": "the same through `first of`",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U4003",
+      "src/srv.una",
+      39,
+      5
+     ]
+    ]
+   },
+   "digest": "0742483a0b910feb04c4f07cca9b0d956111d81f2df65e19968d611f162ffdc0"
+  },
+  {
+   "name": "sa033-first-of-server-twin",
+   "card": "#2856",
+   "advisory": "UNA-SA-033",
+   "edition": "0.5",
+   "finding": "its twin with the other key literal",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U4003",
+      "src/srv.una",
+      39,
+      5
+     ]
+    ]
+   },
+   "digest": "482c2e32fab4e7abf9cbdaaa0c61930c205b8a6779c754e87a5110eac0101645"
+  },
+  {
+   "name": "sa033-together-server",
+   "card": "#2856",
+   "advisory": "UNA-SA-033",
+   "edition": "0.5",
+   "finding": "the same through a failing `together` branch",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U4003",
+      "src/srv.una",
+      37,
+      5
+     ]
+    ]
+   },
+   "digest": "3a629465ec0bae0367f77127f651b2ba4df008b2082d9ca763056329ce2cc3e0"
+  },
+  {
+   "name": "sa033-together-server-twin",
+   "card": "#2856",
+   "advisory": "UNA-SA-033",
+   "edition": "0.5",
+   "finding": "its twin with the other key literal",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U4003",
+      "src/srv.una",
+      37,
+      5
+     ]
+    ]
+   },
+   "digest": "97d0becada4ee0c6afd3358ffe465a94d7c675fd2a635258af3fdd813785e07f"
+  },
+  {
+   "name": "sa034-attempt-payload-0-3",
+   "card": "#2858",
+   "advisory": "UNA-SA-034",
+   "edition": "0.3",
+   "finding": "an `attempt` into a `Result` whose `Ok` holds a refinement got no obligation, in edition 0.3 with `let`",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U5001",
+      "src/pf_let.una",
+      20,
+      36
+     ],
+     [
+      "U5001",
+      "src/pf_let.una",
+      28,
+      5
+     ],
+     [
+      "U5001",
+      "src/pf_let.una",
+      35,
+      47
+     ]
+    ]
+   },
+   "digest": "2618cfa9d16639b9eeb5b6373ac7f3a0ea7948c222b3ce749f66709535d0a26d"
+  },
+  {
+   "name": "sa037-serve-in-boundary",
+   "card": "#2854",
+   "advisory": "UNA-SA-037",
+   "edition": "0.5",
+   "finding": "a `serve` module inside a boundary ran with the run's grants, in edition 0.5",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U7008",
+      "ita.una",
+      14,
+      10
+     ]
+    ]
+   },
+   "digest": "d9d7c83be950eda98969fb7c58d10014d1f22fbae93db9ba7bf87baf5ccedbc8"
+  },
+  {
+   "name": "sa037-drive-in-dependency",
+   "card": "#2854",
+   "advisory": "UNA-SA-037",
+   "edition": "0.5",
+   "finding": "a `drive` module in a dependency ran with the run's grants, in edition 0.5",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U7008",
+      "ita.una",
+      14,
+      10
+     ]
+    ]
+   },
+   "digest": "ea0d21cc57de901bca2e6888bd7c1d955a1258fdf3b479d8356431e09a96223c"
+  },
+  {
+   "name": "2861-drive-init-ungranted",
+   "card": "#2861",
+   "edition": "0.5",
+   "finding": "`una run` of a drive package with no `run grants` ran `init` and `step` with Env and Console it was never granted",
+   "judge": "run",
+   "args": [
+    "--stop-after-iterations",
+    "1"
+   ],
+   "expect": {
+    "status": "rejected",
+    "errors": [
+     [
+      "U3012",
+      "src/counter.una",
+      12,
+      3
+     ],
+     [
+      "U3012",
+      "src/counter.una",
+      13,
+      3
+     ],
+     [
+      "U3012",
+      "src/counter.una",
+      20,
+      3
+     ]
+    ]
+   },
+   "digest": "9344bf848027f56b373d10354637e06989ad12a0a4a2ed3f842e3d35b552c207"
+  },
+  {
+   "name": "2862-negated-paren-literal",
+   "card": "#2862",
+   "edition": "0.5",
+   "finding": "`-(5)` as a `U8` function body got no `overflow` obligation",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U5001",
+      "src/m.una",
+      9,
+      26
+     ]
+    ]
+   },
+   "digest": "72f23a600b875f9a0bb72e3e2ceaeb12822e31775727a97dab0273825a52595e"
+  },
+  {
+   "name": "2862-negated-private-constant-u8",
+   "card": "#2862",
+   "edition": "0.5",
+   "finding": "`-one` of a private `U8` constant got no `overflow` obligation",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U5001",
+      "src/m.una",
+      9,
+      22
+     ]
+    ]
+   },
+   "digest": "2e5e55e223ce4c57dda7053d1dcbbaec2b9dd3a21b62893a755ed9effe6a92dc"
+  },
+  {
+   "name": "2862-negated-private-constant-i8",
+   "card": "#2862",
+   "edition": "0.5",
+   "finding": "`-least` of a private `I8` constant -128 got no `overflow` obligation",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U5001",
+      "src/m.una",
+      9,
+      20
+     ]
+    ]
+   },
+   "digest": "1e90e81cb4dfaf48625035279fc5298b655b25db62cde0c565fdb78803564706"
+  },
+  {
+   "name": "2864-opaque-predicate-within-contradiction",
+   "card": "#2864",
+   "edition": "0.5",
+   "finding": "an opaque predicate that reaches a `within` gave two `checked` calls contradictory facts, so `100 / 0` was proven",
+   "judge": "check",
+   "args": [],
+   "expect": {
+    "verdict": "rejected",
+    "errors": [
+     [
+      "U2015",
+      "src/m.una",
+      25,
+      13
+     ]
+    ]
+   },
+   "digest": "6719d9ab590c7acbff6bd18c40ee40f78eb60f0b6dee86cd0fdd69ee3bcd80ec"
+  },
+  {
+   "name": "2905-ita-update-unparsed",
+   "card": "#2905",
+   "edition": "0.5",
+   "finding": "`una ita update` with no names on an `ita.una` that does not parse exited 1, not with the usage error of spec/30 \u00a710 rule 9",
+   "judge": "exit",
+   "args": [
+    "ita",
+    "update"
+   ],
+   "expect": {
+    "exit": 2,
+    "stderr": "does not parse"
+   },
+   "digest": "37b0549cc3fbfbbe5b574287ad4ca9429378dd9c49c4732be7885706d91455f8"
+  }
+ ]
+}
