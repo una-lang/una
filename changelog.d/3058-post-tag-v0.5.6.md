@@ -1,1 +1,0 @@
-- **The installer, the README and the guides name v0.5.6 as the current release** (#3058, post-tag step of v0.5.6): `install.sh` installs 0.5.6 by default, and the README, `SECURITY.md`, the language guide and the pages on editions and on Itá say what holds in v0.5.6. No behavior changes.
