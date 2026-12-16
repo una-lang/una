@@ -1,0 +1,19 @@
+-- test: an opaque predicate may call a pure function value from its parameter, and `checked` runs it (spec/03 §4, #3086)
+-- spec: spec/03 §4
+-- expect: run-output "accepted 5"
+module m
+
+pub kind Failure = | Rejected
+
+predicate opaque holds(decide: fn(Int) -> Bool, x: Int) -> Bool = decide(x)
+
+predicate opaque positive(x: Int) -> Bool = holds(above_zero, x)
+
+above_zero(x: Int) -> Bool = x > 0
+
+pub main() -> Unit
+  uses @console: Console[print]
+  fails Failure
+=
+  const v = checked(5, positive(it)) else fail Rejected
+  @console.print("accepted {v}")

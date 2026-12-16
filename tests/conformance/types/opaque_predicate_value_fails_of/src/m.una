@@ -1,0 +1,21 @@
+-- test: an opaque predicate that passes a function value whose type has `fails` to a function with a `fails of` clause can fail through that call, so the call is U2015 unless `attempt` handles it (spec/03 §4, #3086)
+-- spec: spec/03 §4
+-- expect: error U2015 at src/m.una:15:72
+module m
+
+pub kind Failure = | Broken
+
+apply(f: fn(Int) -> Bool, x: Int) -> Bool
+  fails of f
+=
+  const r = f(x)
+    if error pass
+  r
+
+predicate opaque p(f: fn(Int) -> Bool fails Failure, x: Int) -> Bool = apply(f, x)
+
+predicate opaque handled(f: fn(Int) -> Bool fails Failure, x: Int) -> Bool =
+  const v = attempt apply(f, x)
+  v is Ok
+
+predicate opaque pure(f: fn(Int) -> Bool, x: Int) -> Bool = apply(f, x)

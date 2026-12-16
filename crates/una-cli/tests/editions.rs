@@ -439,7 +439,6 @@ const DOCUMENT: &[u8] = b"{\"schema\":\"una.diagnostics/1\"";
 const REJECTED_AS_INTERNAL: &[&str] = &[
     "verification/assign_list_len_rejected",
     "verification/assign_nonlocal_root_rejected",
-    "verification/cap_in_opaque_predicate_rejected",
     "verification/edit_marker_builtin_method_rejected",
 ];
 

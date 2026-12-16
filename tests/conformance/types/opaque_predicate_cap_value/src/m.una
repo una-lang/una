@@ -1,0 +1,8 @@
+-- test: a capability used as a value in the body of an opaque predicate is U3005, as in a function body (spec/05 §6, #3086)
+-- spec: spec/05 §6
+-- expect: error U3005 at src/m.una:7:13
+module m
+
+predicate opaque q(x: Int) -> Bool =
+  const c = @console
+  x > 0
