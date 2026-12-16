@@ -1197,3 +1197,96 @@ fn the_hosted_validation_uses_no_cache_and_tests_only_commits_on_main() {
     assert!(archive_check < extract);
     assert!(workflow.contains("[ \"$got\" = \"$want\" ] || { echo \"error: the archive's digest is $got, the build recorded $want\" >&2; exit 1; }"));
 }
+
+/// #2692: the class F legs of `.github/workflows/class-f.yml` are read by
+/// `scripts/hosted-evidence.sh` each on its own machine, and `scripts/hosted-compare.sh` sets the
+/// gate machine's results beside them; `scripts/hosted-class-f-test.sh` holds both with a
+/// stand-in `gh`.
+#[test]
+fn the_class_f_legs_are_read_on_their_own_machines_and_compared() {
+    let output = Command::new(root().join("scripts/hosted-class-f-test.sh"))
+        .output()
+        .unwrap();
+    let out = stdout(&output);
+    assert!(
+        output.status.success() && out.contains("hosted class F self-test: PASS"),
+        "{out}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// #2692: the class F workflow runs every leg of `scripts/hosted-class-f.sh` on its runner, with
+/// actions pinned by their full commit hash and no secret; only `dispatch` may write actions, and
+/// only the jobs named `attest` may ask for an OIDC token or write an attestation, here and in
+/// `linux-x86-64.yml`.
+#[test]
+fn the_class_f_workflow_pins_its_actions_and_scopes_its_token() {
+    let workflow = std::fs::read_to_string(root().join(".github/workflows/class-f.yml")).unwrap();
+    let script = std::fs::read_to_string(root().join("scripts/hosted-class-f.sh")).unwrap();
+    for (leg, runner) in [
+        ("determinism", "ubuntu-24.04"),
+        ("docs", "ubuntu-24.04"),
+        ("formal", "ubuntu-24.04"),
+        ("owner-replay", "ubuntu-24.04"),
+        ("limits-linux-arm64", "ubuntu-24.04-arm"),
+        ("archive-linux-arm64", "ubuntu-24.04-arm"),
+    ] {
+        assert!(
+            workflow.contains(&format!("- leg: {leg}\n            runner: {runner}\n")),
+            "the workflow lacks the leg {leg} on {runner}"
+        );
+        assert!(
+            script.contains(&format!(" {leg} ")),
+            "the script lacks {leg}"
+        );
+    }
+    assert!(workflow.contains("runs-on: macos-26\n"));
+    assert!(workflow.contains("leg: [hunt, archive-macos]\n"));
+    assert!(workflow.contains("scripts/hosted-class-f.sh \"$LEG\" \"$RUNNER_TEMP/evidence\""));
+    assert!(workflow.contains("name: class-f-${{ matrix.leg }}-${{ github.sha }}\n"));
+    assert!(workflow.contains("\npermissions:\n  contents: read\n"));
+    assert!(
+        !workflow.contains("secrets."),
+        "the workflow uses no secret"
+    );
+    assert!(script.contains("--budget record"));
+    // The evidence is a dispatched run's; a push runs only the dispatch, and only on main.
+    assert!(workflow.contains("  push:\n    branches:\n      - main\n\n"));
+    assert!(
+        !workflow.contains("- dev/") && !workflow.contains("refs/heads/dev/"),
+        "the workflow runs on no development branch"
+    );
+    for (name, text) in [
+        ("class-f.yml", workflow.as_str()),
+        (
+            "linux-x86-64.yml",
+            &std::fs::read_to_string(root().join(".github/workflows/linux-x86-64.yml")).unwrap(),
+        ),
+    ] {
+        for line in text
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("uses: "))
+        {
+            let at = line.find('@').unwrap_or_else(|| panic!("{name}: {line}"));
+            let hash: String = line[at + 1..]
+                .chars()
+                .take_while(|c| !c.is_whitespace())
+                .collect();
+            assert!(
+                hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit()),
+                "{name}: {line} is not pinned by a full commit hash"
+            );
+        }
+        assert_eq!(text.matches("id-token: write").count(), 1, "{name}");
+        assert_eq!(text.matches("attestations: write").count(), 1, "{name}");
+        let attest = &text[text.find("\n  attest:\n").unwrap()..];
+        assert!(attest.contains("id-token: write") && attest.contains("attestations: write"));
+        assert!(
+            !attest.contains("actions/checkout@"),
+            "{name}: the attest job runs no code"
+        );
+        assert!(attest.contains("continue-on-error: true\n"), "{name}");
+        assert!(attest.contains("if: always() && github.event_name == 'workflow_dispatch'\n"));
+    }
+}

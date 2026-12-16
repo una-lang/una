@@ -1,0 +1,259 @@
+# Cloud validation, part 3 (#2692, epic #2684, process v6, Owner decision 1 of 2026-12-05): the
+# class F gates of scripts/release-gates.sh on GitHub-hosted runners, and a second builder of the
+# release archives. Each job runs one leg of scripts/hosted-class-f.sh on the exact commit and
+# uploads its log, manifest and digests as the artifact class-f-<leg>-<commit>, in the form
+# scripts/hosted-evidence.sh reads. The legs:
+#   - determinism, docs, formal, owner-replay on Linux x86-64; the hunt's judgments on macOS
+#     arm64 (its whole-run time budget is class Q: recorded here, judged by the quiet Mac);
+#     limits-linux-arm64 on Linux arm64;
+#   - the archives of aarch64-unknown-linux-gnu (Linux arm64) and aarch64-apple-darwin (macOS
+#     arm64, where the runner's toolchain gives the lock's Z3 library; otherwise the mismatch is
+#     recorded), each compared byte for byte with the gate machine's `release` gate archive of the
+#     same commit by scripts/hosted-compare.sh. The archive of x86_64-unknown-linux-gnu is the
+#     `archive` leg of linux-x86-64.yml, and `limits-linux` its leg too; `native` is in the hosted
+#     test run of validate.yml. None is run twice.
+# The job `attest` makes GitHub's build-provenance attestations of the archives this run built;
+# it alone may write an attestation and request an OIDC token, and it runs no code of the
+# repository.
+#
+# This workflow is not a gate yet: the gate machine runs every gate of the night set, and the Mac's
+# copy of a gate leaves it only after a week in which the hosted result matches the Mac's on the
+# same commits (#3207; docs/release-gates.md rule 4 stands). No job holds a
+# secret, the token is read-only but for `dispatch` and `attest`, and every action is pinned by
+# its full commit hash.
+name: Class F gates (hosted)
+
+on:
+  workflow_dispatch:
+  # Every push to main dispatches the legs on main (the pattern of linux-x86-64.yml, #2685): the
+  # evidence is the dispatched run's, whose workflow file is the tested commit's own.
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  # One group per event and ref: a newer dispatch on main replaces a run of an older head that
+  # has not ended, so the hosted queue does not grow with the merges (#2734); the head of main at
+  # the night's cut is the last push before the freeze, and its run is left to end.
+  group: class-f-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  dispatch:
+    # On a push to main only: dispatch this workflow on main when main is still the pushed commit.
+    # It checks out and runs no code of the repository.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch the legs on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PUSHED: ${{ github.sha }}
+        run: |
+          head=$(gh api "repos/$REPO/branches/main" --jq .commit.sha)
+          if [ "$head" != "$PUSHED" ]; then
+            echo "main is at $head now, not $PUSHED: the push of $head dispatches it"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/actions/workflows/class-f.yml/dispatches" -f ref=main
+          echo "dispatched class-f.yml on main at $PUSHED"
+
+  leg-linux:
+    if: github.event_name == 'workflow_dispatch'
+    # The job's name is the leg's, which scripts/hosted-evidence.sh looks up.
+    name: ${{ matrix.leg }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: determinism
+            runner: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+            z3: true
+            docker: false
+          - leg: docs
+            runner: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+            z3: true
+            docker: false
+          - leg: formal
+            runner: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+            z3: false
+            docker: false
+          - leg: owner-replay
+            runner: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+            z3: true
+            docker: false
+          - leg: limits-linux-arm64
+            runner: ubuntu-24.04-arm
+            triple: aarch64-unknown-linux-gnu
+            z3: false
+            docker: true
+          - leg: archive-linux-arm64
+            runner: ubuntu-24.04-arm
+            triple: aarch64-unknown-linux-gnu
+            z3: false
+            docker: true
+    steps:
+      - name: Check out the exact commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: The checkout, for the legs that build on the runner
+        if: ${{ !matrix.docker }}
+        # una's search for a manifest stops at an entry its group or all users can write (spec/30
+        # §1 rule 4, #2427): only the runner's user writes the checkout.
+        run: |
+          chmod -R go-w "$GITHUB_WORKSPACE"
+          dir=$GITHUB_WORKSPACE
+          while [ "$dir" != / ]; do ls -ld "$dir"; dir=$(dirname "$dir"); done
+      - name: Room for the containers, and the checkout for their user
+        if: ${{ matrix.docker }}
+        # As linux-x86-64.yml prepares its legs: Docker's data on the runner's second disk where
+        # there is one, and the checkout handed to uid 1000, the containers' user, which alone
+        # writes it but for `target` and `.git` (#2427, #2430).
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          if [ -d /mnt ] && [ "$(df --output=avail -k /mnt | tail -n 1)" -gt "$(df --output=avail -k / | tail -n 1)" ]; then
+            sudo systemctl stop docker
+            sudo mkdir -p /mnt/docker
+            echo '{"data-root": "/mnt/docker"}' | sudo tee /etc/docker/daemon.json
+            sudo systemctl start docker
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/target"
+          sudo chown -R "1000:$(id -g)" "$GITHUB_WORKSPACE"
+          sudo chmod -R go-w "$GITHUB_WORKSPACE"
+          sudo chmod -R g+rwX "$GITHUB_WORKSPACE/target" "$GITHUB_WORKSPACE/.git"
+          sudo chmod 755 "$GITHUB_WORKSPACE"
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          df -h / /mnt
+      - name: The toolchain of rust-toolchain.toml
+        if: ${{ !matrix.docker }}
+        run: |
+          command -v rustup >/dev/null || { echo "error: no rustup on this runner" >&2; exit 1; }
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      # No Actions cache (#3245): scripts/hosted-class-f.sh builds the Z3 library of
+      # supply-chain/z3.lock in the release image on each Linux leg that needs it.
+      - name: Run the leg
+        env:
+          LEG: ${{ matrix.leg }}
+          UNA_HOSTED_Z3_DIR: ${{ runner.temp }}/z3-lib
+        run: scripts/hosted-class-f.sh "$LEG" "$RUNNER_TEMP/evidence"
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: class-f-${{ matrix.leg }}-${{ github.sha }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 90
+
+  leg-macos:
+    if: github.event_name == 'workflow_dispatch'
+    name: ${{ matrix.leg }}
+    runs-on: macos-26
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [hunt, archive-macos]
+    steps:
+      - name: Check out the exact commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: The checkout and the toolchain
+        run: |
+          chmod -R go-w "$GITHUB_WORKSPACE"
+          dir=$GITHUB_WORKSPACE
+          while [ "$dir" != / ]; do ls -ld "$dir"; dir=$(dirname "$dir"); done
+          command -v rustup >/dev/null || { echo "error: no rustup on this runner" >&2; exit 1; }
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+          c++ --version
+          xcodebuild -version || true
+      - name: Run the leg
+        env:
+          LEG: ${{ matrix.leg }}
+        run: scripts/hosted-class-f.sh "$LEG" "$RUNNER_TEMP/evidence"
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: class-f-${{ matrix.leg }}-${{ github.sha }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+          retention-days: 90
+
+  attest:
+    # GitHub's build-provenance attestations of the archives this run built and checked. Only this
+    # job may write an attestation or ask for an OIDC token; it checks out and runs no code of the
+    # repository. An archive leg that failed, or a macOS toolchain mismatch, leaves no archive and
+    # no attestation. A failed attestation does not turn the run's legs red: scripts/hosted-compare.sh
+    # checks every attestation it expects with `gh attestation verify`.
+    name: attest archives
+    needs: [leg-linux, leg-macos]
+    if: always() && github.event_name == 'workflow_dispatch'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Fetch the archive legs' evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: class-f-archive-*-${{ github.sha }}
+          path: ${{ runner.temp }}/in
+      - name: The archives that passed, each matching its manifest
+        id: pick
+        run: |
+          mkdir -p "$RUNNER_TEMP/archives"
+          for manifest in "$RUNNER_TEMP"/in/*/archive-*.manifest; do
+            [ -f "$manifest" ] || continue
+            dir=$(dirname "$manifest")
+            grep -qx 'result=PASS' "$manifest" || { echo "$(basename "$manifest"): not PASS, no archive"; continue; }
+            name=$(sed -n 's/^archive=//p' "$manifest")
+            want=$(sed -n 's/^archive_sha256=//p' "$manifest")
+            case $name in una-*.tar.gz) ;; *) echo "error: $manifest names no archive" >&2; exit 1 ;; esac
+            got=$(sha256sum "$dir/$name" | cut -d ' ' -f 1)
+            [ "$got" = "$want" ] || { echo "error: $name is $got, its manifest says $want" >&2; exit 1; }
+            cp "$dir/$name" "$RUNNER_TEMP/archives/"
+            echo "attest: $name sha256 $got"
+          done
+          if ls "$RUNNER_TEMP"/archives/*.tar.gz >/dev/null 2>&1; then
+            echo "any=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Attest the build provenance
+        if: steps.pick.outputs.any == 'yes'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/archives/*.tar.gz

@@ -1625,6 +1625,18 @@ class Edition03Guards(unittest.TestCase):
         self.assertFalse(gate.performance_warns(None))
         self.assertRegex(gate.workspace_version() or "", r"^[0-9]+\.[0-9]+\.[0-9]+")
 
+    def test_a_recorded_budget_names_the_time_and_judges_nothing(self):
+        # #2692: on a hosted runner the whole-run budget is class Q, recorded for the quiet Mac's
+        # `hunt` gate to judge; the line says so, and the mode is one of two.
+        line = gate.budget_record(3 * 430 + 5, "sandbox-exec")
+        self.assertTrue(line.startswith("time-check: RECORD performance: hunt gate budget: "), line)
+        self.assertIn(f"the gate took {3 * 430 + 5} seconds, budget 430 for the sandbox-exec", line)
+        self.assertIn("not judged here", line)
+        self.assertIn("none pinned for the other sandbox", gate.budget_record(1, "other"))
+        self.assertEqual(gate.BUDGET_MODES, ("judge", "record"))
+        with self.assertRaises(SystemExit):
+            gate.run("una", tempfile.mkdtemp(), "tip", "core", "z3", budget="skip")
+
 
 class Native(unittest.TestCase):
     """The native sample's comparison (`native.compare`, #792), on run documents and traces in

@@ -10,6 +10,12 @@
 #     x86_64, and the runner image GitHub's ubuntu-24.04 (ImageOS ubuntu24);
 #   - for `archive`, the archive the runner packed, checked and ran toolchain-free is there, and
 #     matches its .sha256 file and the manifest.
+# The class F legs of .github/workflows/class-f.yml (#2692, scripts/hosted-class-f.sh) are read
+# the same way, from the artifact class-f-LEG-SHA, each on its own machine: determinism, docs,
+# formal and owner-replay on GitHub's ubuntu-24.04 (x86_64), limits-linux-arm64 and
+# archive-linux-arm64 on ubuntu-24.04-arm (aarch64, with an aarch64 Docker engine), hunt and
+# archive-macos on macos-26 (Darwin arm64); their logs end `hosted class F: PASS (LEG on SHA)`.
+# An archive-macos leg that recorded a toolchain mismatch (result MISMATCH) is not a PASS.
 # It prints the run, the manifest and then the runner's whole log, so that the gate's log holds
 # it; the files stay in DIR/LEG, which the release record keeps. Anything missing, another
 # commit, another digest or a failed check is FAIL (exit 1); a usage error exits 2.
@@ -33,18 +39,38 @@ if [ "$*" = --native-engine ]; then
     [ "$engine" = x86_64 ] && [ "$translated" != 1 ]
     exit
 fi
+CLASS_F_LEGS="determinism|docs|formal|owner-replay|hunt|limits-linux-arm64|archive-linux-arm64|archive-macos"
 usage() {
-    echo "usage: scripts/hosted-evidence.sh SHA linux|limits-linux|archive DIR | --native-engine" >&2
+    echo "usage: scripts/hosted-evidence.sh SHA linux|limits-linux|archive|$CLASS_F_LEGS DIR | --native-engine" >&2
     exit 2
 }
 [ "$#" -eq 3 ] || usage
 sha=$1 leg=$2 dir=$3
 printf '%s' "$sha" | grep -Eqx '[0-9a-f]{40}' || usage
-case $leg in linux | limits-linux | archive) ;; *) usage ;; esac
 repo=${UNA_HOSTED_REPOSITORY:-una-lang/una}
 gh=${UNA_HOSTED_GH:-gh}
-workflow=linux-x86-64.yml
-artifact=linux-x86-64-$leg-$sha
+# Per leg: the workflow and its artifact, the runner's label, the kernel's system and machine, the
+# Docker engine's architecture (none: not checked), the image's ImageOS, the log's last line's
+# prefix and, for an archive, its target.
+archive_target=""
+case $leg in
+    linux | limits-linux | archive)
+        workflow=linux-x86-64.yml artifact=linux-x86-64-$leg-$sha label=ubuntu-24.04
+        system=Linux machine=x86_64 engine=x86_64 image_os=ubuntu24 says="hosted x86-64"
+        [ "$leg" = archive ] && archive_target=x86_64-unknown-linux-gnu ;;
+    determinism | docs | formal | owner-replay)
+        workflow=class-f.yml artifact=class-f-$leg-$sha label=ubuntu-24.04
+        system=Linux machine=x86_64 engine="" image_os=ubuntu24 says="hosted class F" ;;
+    limits-linux-arm64 | archive-linux-arm64)
+        workflow=class-f.yml artifact=class-f-$leg-$sha label=ubuntu-24.04-arm
+        system=Linux machine=aarch64 engine=aarch64 image_os=ubuntu24 says="hosted class F"
+        [ "$leg" = archive-linux-arm64 ] && archive_target=aarch64-unknown-linux-gnu ;;
+    hunt | archive-macos)
+        workflow=class-f.yml artifact=class-f-$leg-$sha label=macos-26
+        system=Darwin machine=arm64 engine="" image_os=macos26 says="hosted class F"
+        [ "$leg" = archive-macos ] && archive_target=aarch64-apple-darwin ;;
+    *) usage ;;
+esac
 
 fail() {
     echo "hosted evidence: FAIL ($leg of $sha: $1)"
@@ -97,7 +123,7 @@ jobs=$("$gh" api "repos/$repo/actions/runs/$run/attempts/$attempt/jobs?per_page=
     || fail "listing the jobs of run $run: $jobs"
 hosted=$(printf '%s' "$jobs" | python3 -I -c '
 import json, re, sys
-leg = sys.argv[1]
+leg, label = sys.argv[1], sys.argv[2]
 try:
     jobs = json.load(sys.stdin)["jobs"]
 except (ValueError, KeyError, TypeError):
@@ -107,17 +133,17 @@ if len(mine) != 1:
     sys.exit(4)
 job = mine[0]
 if job.get("conclusion") != "success" or job.get("runner_group_name") != "GitHub Actions" \
-        or job.get("labels") != ["ubuntu-24.04"] \
+        or job.get("labels") != [label] \
         or not re.fullmatch(r"GitHub Actions [0-9]+", str(job.get("runner_name"))):
     print("job", job.get("id"), "conclusion", job.get("conclusion"), "runner group",
           job.get("runner_group_name"), "runner", job.get("runner_name"), "labels", job.get("labels"))
     sys.exit(5)
 print(job.get("id"), job.get("runner_name", ""))
-' "$leg")
+' "$leg" "$label")
 case $? in
-    0) echo "hosted: job $hosted, a GitHub-hosted ubuntu-24.04 runner" ;;
+    0) echo "hosted: job $hosted, a GitHub-hosted $label runner" ;;
     4) fail "run $run has not exactly one job named $leg" ;;
-    5) fail "the job of $leg did not pass on a GitHub-hosted ubuntu-24.04 runner: $hosted" ;;
+    5) fail "the job of $leg did not pass on a GitHub-hosted $label runner: $hosted" ;;
     *) fail "the jobs of run $run are not the API's JSON" ;;
 esac
 
@@ -149,27 +175,31 @@ cat "$target/$leg.manifest"
 [ "$(value commit)" = "$sha" ] || fail "the manifest is of the commit $(value commit)"
 [ "$(value result)" = PASS ] || fail "the leg's result is $(value result)"
 [ "$(value emulation)" = native ] || fail "the runner was not native: emulation $(value emulation)"
-[ "$(value docker_architecture)" = x86_64 ] || fail "the Docker engine was $(value docker_architecture)"
+[ -z "$engine" ] || [ "$(value docker_architecture)" = "$engine" ] \
+    || fail "the Docker engine was $(value docker_architecture)"
 case " $(value kernel) " in
-    " Linux "*" x86_64 ") ;;
+    " $system "*" $machine ") ;;
     *) fail "the kernel was $(value kernel)" ;;
 esac
-# GitHub's ubuntu-24.04 image and its version, such as `ubuntu24 20261122.23.1` (#2331).
-printf '%s' "$(value image)" | grep -Eqx 'ubuntu24 [0-9]{8}(\.[0-9]+)+' \
-    || fail "the runner image was $(value image), not GitHub's ubuntu-24.04 with its version"
+# GitHub's image and its version, such as `ubuntu24 20261122.23.1` (#2331).
+printf '%s' "$(value image)" | grep -Eqx "$image_os [0-9]{8}(\\.[0-9]+)+" \
+    || fail "the runner image was $(value image), not GitHub's $label with its version"
 [ "$(value run)" = "$url attempt $attempt" ] \
     || fail "the manifest is of the run $(value run), not $url attempt $attempt"
 [ "$(value log_sha256)" = "$(digest "$target/$leg.log")" ] || fail "the log does not match its manifest"
-grep -qx "hosted x86-64: PASS ($leg on $sha)" "$target/$leg.log" || fail "the log does not end the leg with PASS"
+grep -qx "$says: PASS ($leg on $sha)" "$target/$leg.log" || fail "the log does not end the leg with PASS"
 
-if [ "$leg" = archive ]; then
-    # The trace of the link of the archive's `una`, as SHA256SUMS lists it (#2363).
-    awk '$2 == "una.link-trace" { found = 1 } END { exit !found }' "$target/SHA256SUMS" \
-        || fail "the artifact holds no una.link-trace that SHA256SUMS lists"
+if [ -n "$archive_target" ]; then
+    # The trace of the link of the archive's `una`, as SHA256SUMS lists it (#2363); GNU ld's,
+    # so the Linux archives' only.
+    if [ "$system" = Linux ]; then
+        awk '$2 == "una.link-trace" { found = 1 } END { exit !found }' "$target/SHA256SUMS" \
+            || fail "the artifact holds no una.link-trace that SHA256SUMS lists"
+    fi
     name=$(value archive)
     case $name in
-        una-*-x86_64-unknown-linux-gnu.tar.gz) ;;
-        *) fail "the manifest names no archive of x86_64-unknown-linux-gnu" ;;
+        una-*-"$archive_target".tar.gz) ;;
+        *) fail "the manifest names no archive of $archive_target" ;;
     esac
     [ -f "$target/$name" ] && [ -f "$target/$name.sha256" ] || fail "the artifact lacks $name or its .sha256"
     archive=$(digest "$target/$name")
