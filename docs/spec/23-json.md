@@ -11,6 +11,7 @@ The prelude reads and writes JSON (RFC 8259): a kind for JSON values, a parser t
 1. **Values.** The prelude declares:
 
    ```una
+   -- edition 0.5
    pub kind Json =
      | Null
      | Boolean(value: Bool)
@@ -51,6 +52,7 @@ They are prelude functions, called with method syntax as those of `spec/22 §2` 
 5. **Failures.** The prelude declares:
 
    ```una
+   -- edition 0.5
    pub kind JsonError = Syntax(at: Int) | TooDeep(at: Int) | DuplicateKey(at: Int) | NumberTooLong(at: Int)
    ```
 

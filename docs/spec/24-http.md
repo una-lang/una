@@ -11,6 +11,7 @@ The host capability `Http` sends HTTP/1.1 requests to the origins that grants al
 1. **Declarations.** `std.host` declares, in the prelude (`spec/14 §3`):
 
    ```una
+   -- edition 0.5
    pub kind Header
      name: Text
      value: internal Text

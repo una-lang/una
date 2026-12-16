@@ -374,6 +374,7 @@ A registry is a set of static files below a base (ADR 0122 rule 34). `una ita lo
 1. **Where a source is read** (ADR 0122 rule 40). Each source is read from its places, in order: the mirrors that Itaoca's `mirrors.una` lists for it, then its own URL, the one its `sources` entry gives. `mirrors.una` has one line `mirrors`, below it one line per source, and below each source one location in quotes per line:
 
    ```una
+   -- edition 0.5
    mirrors
      acme
        "https://ita-mirror.example.net"

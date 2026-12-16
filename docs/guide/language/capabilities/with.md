@@ -19,6 +19,7 @@ The samples on this page that bind names or declare tests are of edition `0.5`, 
 Learn more: [Passing authority: with, rebinding and narrowing](/learn/capabilities/passing-authority-with-rebinding-and-narrowing/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub capability Log
@@ -77,6 +78,7 @@ Both sides of a rebinding have the same capability:
 
 ```una
 -- fails with U3001
+-- edition 0.5
 module shop
 
 pub capability Log

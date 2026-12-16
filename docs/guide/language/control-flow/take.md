@@ -81,6 +81,7 @@ pub ship_twice(items: List[Int]) -> Int
 
 ```una
 -- fails with U2020
+-- edition 0.5
 module shop
 
 pub ship(take items: List[Int]) -> Int = items.len

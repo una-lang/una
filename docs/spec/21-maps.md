@@ -50,6 +50,7 @@ The operations are a prelude function and built-in methods resolved by the recei
    - **Labels.** `change` runs under the program counter of the call joined with the map's top label, the labels of its key position and those of `k`, since whether it receives the stored value or `i` depends on whether `m` holds `k` (ADR 0119 IF7). Its result flows into the value position, and `k` into the key position, as for `set` (`§3`).
 
    ```una
+   -- edition 0.5
    for word in words
      edit counts.update(key: word, initial: 0, change: fn(n) -> n + 1)
    ```

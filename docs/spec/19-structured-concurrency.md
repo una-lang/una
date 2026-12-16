@@ -21,6 +21,7 @@ together_for    = "together" "for" lower_ident "in" ( line_expr | range_expr ) N
 ```
 
 ```una
+-- edition 0.4
 together
   let north = reading() with @sensor = @north
   let south = reading() with @sensor = @south

@@ -20,6 +20,7 @@ Its lines:
 - **`expect`** lines state what must hold: of its result, of its failure, or of the effects (actions outside the program, such as printing) it performed.
 
 ```una
+-- edition 0.2
 module shop
 
 pub kind OrderError = | TooMany
@@ -72,6 +73,7 @@ An example has at least one `expect` line.
 A handler stands in for a capability, and the trace shows what the code did:
 
 ```una
+-- edition 0.2
 module shop
 
 pub capability Log
@@ -95,6 +97,7 @@ Examples cannot use host capabilities, so they are deterministic. A capability t
 
 ```una
 -- fails with U3014
+-- edition 0.2
 module shop
 
 pub greet(name: Text) -> Unit
@@ -113,6 +116,7 @@ example "greets"
 
 ```una
 -- fails with U3001
+-- edition 0.2
 module shop
 
 pub capability Log
@@ -132,6 +136,7 @@ example "missing handler"
 
 ```una
 -- fails with U1001
+-- edition 0.2
 module shop
 
 pub capability Log
@@ -155,6 +160,7 @@ example "notes"
 
 ```una
 -- fails with U1002
+-- edition 0.2
 module shop
 
 pub double_price(cents: Int) -> Int = cents * 2

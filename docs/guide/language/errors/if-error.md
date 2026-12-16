@@ -94,6 +94,7 @@ pub add_or_zero(units: Int) -> Int
 `error` names the original failure inside `if error fail`, so it can travel as a payload:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind StockError = | OutOfStock
@@ -133,6 +134,7 @@ pub cached(key: Text) -> Text
 Inside `if error use`, `error` names the failure too, so the recovered value can come from it:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind StockError = | OutOfStock(left: Int)
@@ -178,6 +180,7 @@ pub add_twice(units: Int) -> Int
 
 ```una
 -- fails with U3008
+-- edition 0.5
 module shop
 
 pub kind StockError = | OutOfStock
@@ -219,6 +222,7 @@ pub price(sku: Int) -> Int
 
 ```una
 -- fails with U0101
+-- edition 0.5
 module shop
 
 pub kind StockError = | OutOfStock
@@ -252,6 +256,7 @@ pub price(cents: Int) -> Int
 
 ```una
 -- fails with U2001
+-- edition 0.5
 module shop
 
 pub kind StockError = | OutOfStock
@@ -268,6 +273,7 @@ pub reserved(units: Int) -> Int
 
 ```una
 -- fails with U2013
+-- edition 0.5
 module shop
 
 pub kind StockError = | OutOfStock

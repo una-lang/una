@@ -1,6 +1,6 @@
 ---
 construct: fails
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/06 §1", "spec/06 §3", "spec/06 §4", "spec/04 §2", "spec/04 §5", "spec/02 §3", "spec/05 §9", "spec/10 §1", "spec/06 §2"]
 codes: [U0101, U0102, U2002, U3007, U3008, U3009, U3017, U3018, U3019]
 ---
@@ -14,6 +14,7 @@ codes: [U0101, U0102, U2002, U3007, U3008, U3009, U3017, U3018, U3019]
 Learn more: [Declaring a failure: fails and fail](/learn/failure/declaring-a-failure-fails-and-fail/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -51,6 +52,7 @@ Clauses of a header come in a fixed order: every `requires`, every `ensures`, ev
 An error kind with payloads, and a function that fails with each variant:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind QuantityError = TooMany(limit: Int) | Negative
@@ -64,6 +66,7 @@ pub quantity(units: Int) -> Int
 A private function's error kind is inferred, and a `pub` caller passes it on with `if error pass`, since the kinds are equal:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -80,6 +83,7 @@ pub order_units(units: Int) -> Int
 In edition `0.2`, `fails of p` lets a higher-order function (one that takes another function as a parameter) fail as the function it is given:
 
 ```una
+-- edition 0.5
 module shop
 
 pub apply_discount(cents: Int, discount: fn(Int) -> Int) -> Int
@@ -93,6 +97,7 @@ A `pub` function that fails without a `fails` clause is rejected:
 
 ```una
 -- fails with U3009
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -104,6 +109,7 @@ An error kind is a sum kind, never a record:
 
 ```una
 -- fails with U2002
+-- edition 0.5
 module shop
 
 pub kind Address
@@ -121,6 +127,7 @@ pub ship(units: Int) -> Int
 
 ```una
 -- fails with U0102
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -138,6 +145,7 @@ pub checkout(units: Int) -> Int
 
 ```una
 -- fails with U3009
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany
@@ -151,6 +159,7 @@ charge(units: Int) -> Int = if units > 100 then fail TooMany else if units < 0 t
 
 ```una
 -- fails with U3007
+-- edition 0.5
 module shop
 
 pub kind OrderError = | TooMany

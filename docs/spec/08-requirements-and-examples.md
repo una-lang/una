@@ -9,6 +9,7 @@ Status: Normative, v0.1.
 A requirement records a human or business statement with its origin and owner, so contracts can be traced to intent.
 
 ```una
+-- edition 0.5
 requirement EVENTS_3
   text "An event with no remaining seats is always shown as sold out"
   source policy "Box Office Handbook 2.1"
@@ -37,6 +38,7 @@ Rules:
 Tests are executable evidence. They live next to the code they exercise and run with `una test`. (v0.3, ADR 0105.) In edition `0.3` the declaration is written `test`; editions `0.1` and `0.2` write it `example`, with the same body, and every rule of this section holds of a declaration under either keyword. (Edition 0.4, ADR 0105 amendment of 2026-11-05.) Edition `0.4` writes it `test` too, and there `example` is an identifier, not a declaration keyword (`spec/01 §5`). This chapter says "test" for both.
 
 ```una
+-- edition 0.5
 test "an unknown attendee fails and is not audited"
   given @registrations = no_registrations()
   given @audit = audit_log()

@@ -1,6 +1,6 @@
 ---
 construct: uses
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/05 §1", "spec/05 §3", "spec/05 §4", "spec/05 §9", "spec/04 §2", "spec/04 §5", "spec/02 §3"]
 codes: [U1002, U3001, U3002, U3003, U3004]
 ---
@@ -14,6 +14,7 @@ codes: [U1002, U3001, U3002, U3003, U3004]
 Learn more: [Declaring what a function may do: uses in full](/learn/capabilities/declaring-what-a-function-may-do-uses-in-full/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub capability Log
@@ -28,6 +29,7 @@ pub note(line: Text) -> Unit
 A call may perform an effect even when its line has no `@`. Here, `emit` performs `@console.print`, and `main` calls it. Both public headers declare `Console[print]`. A public caller that leaves it out is U3003, as an example below shows.
 
 ```una
+-- edition 0.5
 module shop
 
 pub emit() -> Unit
@@ -64,6 +66,7 @@ cap_type        = upper_ident [ "[" lower_ident { "," lower_ident } "]" ] ;
 Capabilities pass downward by name. A callee that needs `@log` gets the caller's `@log`, with at least the operations it needs:
 
 ```una
+-- edition 0.5
 module shop
 
 pub capability Log
@@ -85,6 +88,7 @@ An operation outside the clause's list is rejected:
 
 ```una
 -- fails with U3002
+-- edition 0.5
 module shop
 
 pub capability Store
@@ -103,6 +107,7 @@ pub save(key: Text) -> Unit
 
 ```una
 -- fails with U3001
+-- edition 0.5
 module shop
 
 pub capability Log
@@ -118,6 +123,7 @@ pub note(line: Text) -> Unit
 
 ```una
 -- fails with U3004
+-- edition 0.5
 module shop
 
 pub capability Log
@@ -130,6 +136,7 @@ pub note(line: Text) -> Unit = @log.write(line)
 
 ```una
 -- fails with U3003
+-- edition 0.5
 module shop
 
 pub capability Log
@@ -147,6 +154,7 @@ pub caller(line: Text) -> Unit = note(line)
 
 ```una
 -- fails with U1002
+-- edition 0.5
 module shop
 
 pub capability Log

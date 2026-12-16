@@ -21,6 +21,7 @@ A preview edition may still change under the terms of ADR 0121: a later release 
 A first module of edition `0.5`: a `var` binding that a loop rebinds, `const` bindings, and two tests.
 
 ```una
+-- edition 0.5
 module demo
 
 --- The value of a polynomial at `x` by Horner's rule: `acc = acc * x + c` over its coefficients, highest power first.
@@ -121,6 +122,7 @@ Exit codes: `0` success; `1` errors in the program, an unproven obligation or a 
 
 ```una
 -- fails with U0103
+-- edition 0.5
 module demo
 
 pub size(type: Text) -> Int = type.len
@@ -129,6 +131,7 @@ pub size(type: Text) -> Int = type.len
 ## 4. Kinds
 
 ```una
+-- edition 0.5
 module demo
 
 --- An alias: a Label is a Text.
@@ -162,6 +165,7 @@ Built-in types: `Int` (unbounded), `Nat` (`Int` at least 0), `Bool`, `Text`, `Un
 Recursive kinds contain themselves through any field, as long as the kind has a finite value: some variant must end the recursion, or the field must be an `Option` or a `List`. A kind without a finite value is U2002.
 
 ```una
+-- edition 0.5
 module demo
 
 --- A kind may contain itself when it has a finite value: `Lit` ends the recursion.
@@ -177,6 +181,7 @@ pub eval(e: Expr) -> Int
 
 ```una
 -- fails with U2002
+-- edition 0.5
 module demo
 
 pub kind Stream = | Next(head: Int, tail: Stream)
@@ -185,6 +190,7 @@ pub kind Stream = | Next(head: Int, tail: Stream)
 Interpolation writes any value that holds no function in its Una form, the one `una test` shows: `Point(x: 1, y: -2)`, `[1, 2]`, `Some(3)`, `Err(NotFound)`. Text inside a structure is quoted. A record or variant with one field prints it without its name, as `Some(3)` or `Offline("south")`; with two or more fields, each is named. A field that holds a function is U2001. A value of a type parameter `T` needs `[T: Eq]`. The text keeps the labels of every field, so a record with a `secret` field cannot be printed (U4003) (ADR 0068).
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Point
@@ -200,6 +206,7 @@ pub describe(p: Point) -> Text = "at {p}"
 A function is `header = body`. Clauses come in this order: `requires`, `ensures`, `uses`, `fails`, `derived from`. With no clause and a one-line body, the short form is canonical.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Item
@@ -241,6 +248,7 @@ test "restocking adds to the amount"
 
 ```una
 -- fails with U2004
+-- edition 0.5
 module demo
 
 pub add(a: Int, b: Int) -> Int = a + b
@@ -250,6 +258,7 @@ pub three() -> Int = add(1, 2)
 
 ```una
 -- fails with U1002
+-- edition 0.5
 module demo
 
 pub total(items: List[Int]) -> Int
@@ -267,6 +276,7 @@ pub total(items: List[Int]) -> Int
 - `predicate opaque` bodies may call any pure function; the solver sees only the name, and `checked(value, p(it)) else fail V` establishes one at run time. Each `checked` counts against the module's escape budget.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Member
@@ -289,6 +299,7 @@ A false contract is refuted, with the path and the values that break it:
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module demo
 
 pub double(x: Int) -> Int
@@ -373,6 +384,7 @@ Errors are values of a sum kind. A function declares at most one, `fails E`, and
 One effect per line: a capability operation, or a call of a function that has `uses` or `fails`, is the whole expression of its statement, binding or final expression. `attempt f(x)` turns a failure into `Err`, so the result is a `Result`; when it is `Ok`, the callee's `ensures` hold for the value.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Oops = | TooLarge
@@ -403,6 +415,7 @@ pub bump_or_same(n: Int) -> Int
 An arm of `when` or a branch of `if` may `fail`, so a binding takes the value of the arms that do not:
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Unreadable = | NotANumber
@@ -419,6 +432,7 @@ pub number(j: Json) -> Int
 
 ```una
 -- fails with U3007
+-- edition 0.5
 module demo
 
 pub kind Oops = | TooLarge
@@ -438,6 +452,7 @@ pub bump_twice(n: Int) -> Int
 
 ```una
 -- fails with U3013
+-- edition 0.5
 module demo
 
 capability Clock
@@ -466,6 +481,7 @@ There is no ambient authority. A capability is declared with operations; a funct
 - **Stand-ins in tests.** A test cannot use a host capability, so it installs a handler with `given`. A stand-in for `Keys` makes hashes with `fake_hash(seed: Int) -> internal Hashed` from `std.testing`, where equal seeds give equal hashes. A handler of `Keys` sees `data` with every label, so it may branch on it but not pass it to `fake_hash`, as the handler `fake_keys` below does.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind StoreError = | Offline
@@ -513,6 +529,7 @@ test "the backup shelf has what the main one lacks"
 ```
 
 ```una
+-- edition 0.5
 module allowlist
 
 import std.testing (fake_hash)
@@ -537,6 +554,7 @@ test "a listed address is found"
 ```
 
 ```una
+-- edition 0.5
 module demo
 
 pub main() -> Unit
@@ -577,6 +595,7 @@ A function without `uses` is pure, and a `pub` function declares everything its 
 
 ```una
 -- fails with U3003
+-- edition 0.5
 module demo
 
 capability Clock
@@ -596,6 +615,7 @@ pub later() -> Int
 A function that takes a function parameter can run it with whatever effects and failures its caller chose: `uses of p` and `fails of p` give the function the `uses` and `fails` of the argument for `p`. The prelude's `map`, `filter`, `first_where` and `fold` declare them, so they take effectful and failing functions. Inside such a function, `p` is only called, or passed on for another `of` parameter (U3006 otherwise).
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind ParseError = | NotANumber
@@ -631,6 +651,7 @@ Every type may carry a label: a level, `public` (the default), `internal`, `conf
 **Writes to a labeled path make file failures labeled.** The files a run finds depend on where earlier writes landed, in this run or an earlier one. So when a package writes to an `internal` path, or writes under an `internal` condition, the failure of every `Files.read` and `Files.write` in it is `internal`: handle it with `attempt` or `if error use`, not `if error pass` (U4002). A package whose writes go to public paths, at a public program counter, keeps public failures (S-14).
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Note
@@ -645,6 +666,7 @@ pub mood(note: Note) -> secret Mood = if note.body.len > 280 then Busy else Calm
 
 ```una
 -- fails with U4003
+-- edition 0.5
 module demo
 
 pub main() -> Unit
@@ -698,6 +720,7 @@ A generic function may decide something by comparing values of a type parameter.
 
 ```una
 -- fails with U4001
+-- edition 0.5
 module demo
 
 pub capability Log
@@ -719,6 +742,7 @@ A requirement records a statement with its source and owner; `derived from` trac
 Tests are executable evidence next to the code, each a `test` declaration: `given` installs handlers (never host capabilities), `do` runs one expression, and each `expect` checks `result`, `fails V`, `performed @x.op` or `not performed @x.op`. `una test` runs them with their effect traces. A `do` line whose call fails is checked with `expect fails V`, as `parse_slug` in §6 shows; `do attempt f(x)` with `expect result == Err(V)` checks the same through the `Result`.
 
 ```una
+-- edition 0.5
 module demo
 
 requirement SEATS_1
@@ -758,6 +782,7 @@ Values stay immutable and there are no references; what changes is which value a
 - **Known limit: keeping the old value on failure.** `acc = step(acc, item: x)` followed by `if error use acc` reads `acc` after the call, so the call cannot take it over and copies it: every iteration copies the whole list, and the loop is quadratic. The old value is kept because a failed call changes nothing for its caller (`spec/17`). For a linear loop, check first and then update, or make the update unable to fail and return a status with the new value.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Tally
@@ -804,6 +829,7 @@ pub cleared(xs: List[Int], index: Int) -> List[Int]
 ```
 
 ```una
+-- edition 0.5
 module tally
 
 --- One vote counted. The key is in the map afterwards: a fact a loop would forget, which
@@ -833,6 +859,7 @@ pub with_vote(votes: List[Text], vote: Text) -> Map[Text, Int]
 ```
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind Limit = | Full
@@ -895,6 +922,7 @@ test "the check-first loop and the status loop agree"
 
 ```una
 -- fails with U2019
+-- edition 0.5
 module demo
 
 pub count_up(n: Int) -> Int
@@ -915,6 +943,7 @@ pub count_up(n: Int) -> Int
 - Clauses (`where`, `requires`, `ensures`) and the bodies of `reflect` predicates compute exactly, with no overflow obligation: `ensures result <= 300` on a `U8` result is proven.
 
 ```una
+-- edition 0.5
 module demo
 
 --- A literal takes the type it is checked against: `Some(3)` here is an `Option[U8]`.
@@ -932,6 +961,7 @@ pub predicate reflect large(x: U32) -> Bool = x * 4294967295 > 4294967295
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module demo
 
 pub add(a: U8, b: U8) -> U8 = a + b
@@ -942,6 +972,7 @@ pub add(a: U8, b: U8) -> U8 = a + b
 A type parameter of a function may carry one built-in constraint (`spec/20`): `Eq` allows `==` and `!=`, `Ord` also allows `<`, `<=`, `>` and `>=`, and `Integer` also allows `x.to_int()`. Arithmetic on a type parameter stays undefined. An operator the constraint does not allow is U2026, with a repair that writes the constraint; a type argument that does not satisfy it is U2025. Private functions get the least constraint their body needs; public ones write it. Kinds take no constraints.
 
 ```una
+-- edition 0.5
 module demo
 
 --- The largest of `low` and the elements of `xs`, by a fold with `max`.
@@ -954,6 +985,7 @@ pub tidy(names: List[Text]) -> List[Text] = names.sort()
 
 ```una
 -- fails with U2026
+-- edition 0.5
 module demo
 
 pub same[T](a: T, b: T) -> Bool = a == b
@@ -962,6 +994,7 @@ pub same[T](a: T, b: T) -> Bool = a == b
 A generic function can build a structure by comparing values. Lists built by comparisons carry `T`'s labels at their top, so combine them with the prelude (`append`, `fold`), whose parameters take labels of any kind (ADR 0067):
 
 ```una
+-- edition 0.5
 module demo
 
 pub insert[T: Ord](sorted: List[T], item: T) -> List[T]
@@ -978,6 +1011,7 @@ Known limits, which need label polymorphism (#40):
 A value chosen by comparing values of `T` carries that decision in its label, and a written annotation that mentions `T` cannot hold it: `const picked: T = if a == b then p else q` is U4001, and so are `List[T]` and a kind applied to `T`. Leave the annotation out. Inference keeps the decision, and each call raises its result by the type argument's label. The return type `-> T` is fine, and every edition applies the same rule (#354); the second block is of edition `0.1`:
 
 ```una
+-- edition 0.5
 module demo
 
 pub choose[T: Eq](a: T, b: T, p: T, q: T) -> T
@@ -1012,6 +1046,7 @@ pub choose[T](a: T, b: T, p: T, q: T) -> T
 - A map prints as `{"a": 1, "b": 2}`, and `{}` when empty.
 
 ```una
+-- edition 0.5
 module words
 
 --- How often each word occurs.
@@ -1042,6 +1077,7 @@ pub count_of(counts: Map[Text, Int], word: Text) -> Int
 A stock of naturals: each value read is a `Nat`, so the sum of two of them proves the refinement at the `set`, and a decrement that could go below zero is refuted:
 
 ```una
+-- edition 0.5
 module stock
 
 --- Adds `added` units of `item`; a count read from the map is a `Nat`, so the sum is one.
@@ -1054,6 +1090,7 @@ pub restock(edit stock: Map[Text, Nat], item: Text, added: Nat) -> Unit
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module stock
 
 --- Takes one unit of `item`, which may already be at zero.
@@ -1085,6 +1122,7 @@ pub empty_counts() -> Map[Text, Nat] = empty_map()
 - **Parse, then branch.** After `attempt` on a labeled text, the branches of `when r` run under the text's label, so a call that can fail inside them is U4002. Give the parse a default with `if error use`, then branch on the value, and make fallible calls outside the branches:
 
 ```una
+-- edition 0.5
 module config
 
 --- The port of a configuration, or 8080 when it is missing or not a number.
@@ -1127,6 +1165,7 @@ Edition `0.2` adds functions that take a text apart, search it, change it and pa
 - **Labels:** every result carries every label of every argument, including the top and the elements of `split`'s and `chars`' lists. Whether a secret parses is secret too.
 
 ```una
+-- edition 0.5
 module csv
 
 --- The fields of a line, without the spaces around them.
@@ -1168,6 +1207,7 @@ The host capability `Http` sends HTTP/1.1 requests (`spec/24`, edition 0.2).
 - **Limits.** `--max-response <MiB>` (default 16) and `--http-timeout <seconds>` (default 30, the total time of a request). Tests give `Http` a handler, since a test cannot use a host capability. As any handler, it implements every operation of the capability, all four (U3011), as `fixed_answer` below.
 
 ```una
+-- edition 0.5
 module weather
 
 --- The temperature of a city, from a JSON API, or `None` when the request or its answer fails.
@@ -1200,6 +1240,7 @@ degrees(body: internal Text) -> internal Option[internal Int]
 A test of a function that uses `Http` installs a stand-in with `given`. Its parameter is named `answer`, not `body`, since an operation's parameter of the same name would clash with it (U1002):
 
 ```una
+-- edition 0.5
 module stand_in
 
 --- The status of a GET, or `None` when the request gets no response.
@@ -1235,6 +1276,7 @@ test "the stand-in answers every GET"
 - The trace lists each task's events in task order, with the task's path, as `"task": "2"`; the order in which tasks really performed effects, such as the lines they print, may differ.
 
 ```una
+-- edition 0.5
 module demo
 
 pub kind ReadError = | Unreachable
@@ -1264,6 +1306,7 @@ pub squares(n: Int) -> List[Int]
 
 ```una
 -- fails with U2023
+-- edition 0.5
 module demo
 
 pub count(xs: List[Int]) -> Int
@@ -1410,6 +1453,7 @@ A release can reject a program that an earlier one accepted, where the earlier a
 
 ```una
 -- fails with U2012
+-- edition 0.5
 module demo
 
 pub one() -> Int = 1
@@ -1435,18 +1479,18 @@ To move a package to edition `0.5`: from `una.toml`, run `una migrate` (§22), w
 The first function of this guide in edition `0.2`. The steps above, with its `example` moved to `test` while the package is on edition `0.3`, turn it into the edition `0.5` form of the first block:
 
 ```una
--- edition 0.2
+-- edition 0.5
 module demo
 
 --- The value of a polynomial at `x` by Horner's rule: `acc = acc * x + c` over its coefficients, highest power first.
 pub horner(coefficients: List[Int], x: Int) -> Int
 =
-  let edit acc = 0
+  var acc = 0
   for c in coefficients
     acc = acc * x + c
   acc
 
-example "2x^2 - 3x + 1 at x = 3"
+test "2x^2 - 3x + 1 at x = 3"
   do horner([2, -3, 1], x: 3)
   expect result == 10
 ```
@@ -1455,6 +1499,7 @@ In edition `0.5` the same `let` is U7007:
 
 ```una
 -- fails with U7007
+-- edition 0.5
 module demo
 
 pub horner(coefficients: List[Int], x: Int) -> Int

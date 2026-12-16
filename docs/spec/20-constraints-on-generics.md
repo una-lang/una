@@ -35,6 +35,7 @@ constrained_param  = upper_ident [ ":" upper_ident ] ;
 ```
 
 ```una
+-- edition 0.5
 pub sort[T: Ord](xs: List[T]) -> List[T]
 
 pub largest[T: Ord](xs: List[T], floor: T) -> T = xs.fold(initial: floor, step: fn(best, x) -> max(best, b: x))

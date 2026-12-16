@@ -10,7 +10,7 @@ Editions: 0.1, 0.2 stable; 0.3–0.5 preview. Teaches 0.5; older editions write 
 - Two-space indentation; each call on one line.
 - Bind `const x = e`, or `var x = e` to reassign; `let` is U7007.
 - There is no `return`, `match`, `while` or `type`. Use the last expression, `when`, `for` and `kind`.
-- `result` is reserved. A name is bound once per scope, with no shadowing.
+- `result` is reserved. A name is bound once per scope; no shadowing.
 - Arguments after the first are labeled, as in `f(a, b: 2)`. Constructors with two or more fields label them all.
 - Text escapes are `\{ \} \" \\ \n \u{D}`, and `{e}` interpolates.
 
@@ -62,9 +62,10 @@ copy(t: internal Text) -> public Text = t
 **Loops.**
 - `var x = e`, then `x = e2`; `for v in xs`, `for i in 0..<n`.
 - An `edit p` parameter is in-out; the caller writes `edit x`.
-- `edit xs.set(index: i, item: v)` replaces an element. `xs.append(item: v)` returns a new list.
+- `edit xs.set(index: i, item: v)` sets an element. `xs.append(item: v)` gives a new list.
 
 ```una
+-- edition 0.5
 module tally
 
 add(edit counts: Map[Text, Int], key: Text) -> Unit

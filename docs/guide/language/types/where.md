@@ -1,6 +1,6 @@
 ---
 construct: where and refinements
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/03 §2", "spec/03 §3", "spec/02 §2", "spec/02 §8", "spec/12 §2", "spec/12 §3", "spec/12 §6", "spec/03 §4", "spec/18 §1"]
 codes: [U2002, U2013, U2014, U5001, U5002]
 ---
@@ -14,6 +14,7 @@ A refinement narrows a type by a predicate: `Text where valid_phone(it)` is the 
 Learn more: [Refined kinds and predicates](/learn/contracts/refined-kinds-and-predicates/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Seats = Int in 0..5000
@@ -58,6 +59,7 @@ In the body above, the preconditions give the facts that prove `e.remaining - co
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module shop
 
 pub kind Seats = Int in 0..5000
@@ -68,6 +70,7 @@ pub to_seats(count: Int) -> Seats = count
 A guard is enough when it gives the facts. In the last `else` branch the verifier knows `not (raw < 0)` and `not (raw > 5000)`, so `raw` lies in `0..5000`, and in the `then` branches the literals fit:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Seats = Int in 0..5000
@@ -78,6 +81,7 @@ pub cap_seats(raw: Int) -> Seats = if raw < 0 then 0 else if raw > 5000 then 500
 A predicate makes a refinement readable, and a `reflect` predicate's definition is visible to the solver, the program that decides each obligation:
 
 ```una
+-- edition 0.5
 module shop
 
 pub predicate reflect adult(age: Int) -> Bool = age >= 18
@@ -93,6 +97,7 @@ pub grow(a: Adult) -> Adult = a + 1
 
 ```una
 -- fails with U2014
+-- edition 0.5
 module shop
 
 pub kind Late = Text where it > "m"
@@ -102,6 +107,7 @@ pub kind Late = Text where it > "m"
 
 ```una
 -- fails with U2002
+-- edition 0.2
 module shop
 
 pub kind Quantity = Int where it > 0

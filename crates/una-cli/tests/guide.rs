@@ -1323,7 +1323,13 @@ fn the_policy_example_of_the_information_flow_spec_checks_in_the_events_package(
         std::fs::read_to_string(repository().join("docs/spec/07-information-flow.md")).unwrap();
     let block = blocks(&spec)
         .into_iter()
-        .find(|b| b.lang == "una" && b.body.starts_with("trusted module events.keys"))
+        .find(|b| {
+            b.lang == "una"
+                && b.body
+                    .lines()
+                    .find(|l| !l.starts_with("-- edition"))
+                    .is_some_and(|l| l.starts_with("trusted module events.keys"))
+        })
         .expect("spec/07 has the events.keys policy example");
     let dir = scratch(block.line).join("events");
     copy_dir(&repository().join("examples/events"), &dir);
@@ -2905,4 +2911,168 @@ fn every_block_of_edition_0_5_in_the_documents_uses_its_binding_words() {
         problems.join("\n")
     );
     assert!(checked >= 6, "only {checked} blocks of edition 0.5 found");
+}
+
+/// The pages about editions or migration (#3064), where a sample may be of a retiring edition,
+/// `0.1` or `0.2` (ADR 0140): the edition page of `ita.una` and `una.toml`, and the page of
+/// `example`, the test declaration of editions `0.1` and `0.2`. The website applies the same
+/// list to the files it builds from these pages.
+const EDITION_PAGES: [&str; 2] = [
+    "docs/guide/configure/package/edition.md",
+    "docs/guide/language/examples/example.md",
+];
+
+/// The editions that ADR 0140 retires: new samples do not use them.
+const RETIRING_EDITIONS: [&str; 2] = ["0.1", "0.2"];
+
+/// The edition a manifest block names, as the website reads it: the `edition X` line of an
+/// `ita.una`, or `edition = "X"` in a `una.toml`; `None` when it names none.
+fn manifest_edition(block: &Block) -> Option<String> {
+    let path = block.path.as_deref()?;
+    block.body.lines().find_map(|line| match path {
+        "ita.una" => line
+            .strip_prefix("  edition ")
+            .map(|edition| edition.trim().trim_matches('"').to_owned()),
+        "una.toml" => line
+            .strip_prefix("edition")
+            .and_then(|rest| rest.trim_start().strip_prefix('='))
+            .map(|edition| edition.trim().trim_matches('"').to_owned()),
+        _ => None,
+    })
+}
+
+/// The leading `-- edition X` line of a `una` block, the last when it has several.
+fn named_edition(body: &str) -> Option<&str> {
+    body.lines()
+        .take_while(|line| line.starts_with("--"))
+        .filter_map(|line| line.strip_prefix("-- edition "))
+        .map(str::trim)
+        .last()
+}
+
+/// Each `una` block of `text` (from `relative`) with the edition it names, or the problem:
+/// `(line, Ok(edition))` or `(line, Err(why))`. A block of a package names its edition by the
+/// package's manifest, `ita.una` or `una.toml`, of an edition this release serves, else by a
+/// `-- edition` line of one of its modules; in an explain text, by its manifest alone, since its
+/// test completes a package that has none with a manifest of edition `0.1`. A block alone names
+/// it by its own `-- edition` line; in an explain text a block alone is checked as a file of
+/// edition `0.1`, so it is refused. These are the rules of the website's `blockEditions`
+/// (`scripts/preview/sample-package.mjs`), so the two read each block alike.
+fn sample_editions(relative: &str, text: &str) -> Vec<(usize, Result<String, String>)> {
+    let explain = relative.starts_with("crates/una-explain/explain/");
+    let served: Vec<&str> = una_project::Edition::ALL
+        .iter()
+        .map(|edition| edition.name())
+        .collect();
+    let all = blocks(text);
+    let mut by_package: BTreeMap<usize, Vec<&Block>> = BTreeMap::new();
+    for block in &all {
+        if let Some(package) = block.package {
+            by_package.entry(package).or_default().push(block);
+        }
+    }
+    let mut out = Vec::new();
+    for files in by_package.values() {
+        let modules: Vec<&&Block> = files.iter().filter(|file| file.kind() == "una").collect();
+        if modules.is_empty() {
+            continue;
+        }
+        let manifest = files
+            .iter()
+            .find_map(|file| manifest_edition(file))
+            .filter(|edition| served.contains(&edition.as_str()));
+        let directive = modules
+            .iter()
+            .rev()
+            .find_map(|file| named_edition(&file.body))
+            .map(str::to_owned);
+        let edition = if explain {
+            manifest.ok_or_else(|| {
+                "a package of an explain text names no edition in an `ita.una` or a `una.toml`"
+                    .to_owned()
+            })
+        } else {
+            manifest.or(directive).ok_or_else(|| {
+                "a package names no edition: show its `ita.una`, or a `una.toml` up to edition 0.3"
+                    .to_owned()
+            })
+        };
+        for file in modules {
+            out.push((file.line, edition.clone()));
+        }
+    }
+    for block in all
+        .iter()
+        .filter(|block| block.package.is_none() && block.kind() == "una")
+    {
+        let edition = if explain {
+            Err("an example of an explain text is a package that shows its `ita.una`".to_owned())
+        } else {
+            named_edition(&block.body)
+                .map(str::to_owned)
+                .ok_or_else(|| "a block names no edition: write `-- edition X` first".to_owned())
+        };
+        out.push((block.line, edition));
+    }
+    out.sort_by_key(|(line, _)| *line);
+    out
+}
+
+#[test]
+fn every_sample_names_its_edition_and_none_is_of_a_retiring_one() {
+    // #3064: the website labels each Una block of these pages by the edition it names, and
+    // agents read those labels. Each `una` block of the guides and the explain texts names its
+    // edition, by its package's manifest or by a `-- edition` line, never by a reader's or a
+    // tool's default. Outside the edition pages, no sample is of a retiring edition (ADR 0140),
+    // except a block that shows what such an edition refuses: one with its own `-- edition`
+    // line and a `-- fails with` line.
+    let root = repository();
+    let mut pages = markdown_files(&root.join("docs/guide"));
+    pages.extend(markdown_files(&root.join("crates/una-explain/explain")));
+    pages.sort();
+    let mut checked = 0;
+    let mut problems = Vec::new();
+    for page in &pages {
+        let relative = page
+            .strip_prefix(&root)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(page).unwrap();
+        let bodies: BTreeMap<usize, String> = blocks(&text)
+            .into_iter()
+            .map(|block| (block.line, block.body))
+            .collect();
+        for (line, edition) in sample_editions(&relative, &text) {
+            checked += 1;
+            let edition = match edition {
+                Ok(edition) => edition,
+                Err(why) => {
+                    problems.push(format!("{relative}:{line}: {why}"));
+                    continue;
+                }
+            };
+            if !RETIRING_EDITIONS.contains(&edition.as_str())
+                || EDITION_PAGES.contains(&relative.as_str())
+            {
+                continue;
+            }
+            let body = bodies.get(&line).map_or("", String::as_str);
+            let shows_a_refusal =
+                directives(body).0.is_some() && named_edition(body) == Some(edition.as_str());
+            if !shows_a_refusal {
+                problems.push(format!(
+                    "{relative}:{line}: a sample of edition {edition}, which ADR 0140 retires; \
+                     write it in edition 0.5"
+                ));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "samples that name no edition or use a retiring one:\n{}",
+        problems.join("\n")
+    );
+    assert!(checked >= 500, "only {checked} samples found");
 }

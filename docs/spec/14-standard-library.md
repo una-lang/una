@@ -110,6 +110,7 @@ The host capabilities are declared in the module `std.host` and are in scope in 
 | `Keys` | `hmac(key_name: Text, data: Text) -> internal Hashed` | `KeyError` | `public` for `key_name`, any label for `data` | HMAC-SHA-256 with a named key; the result carries the label of `data` |
 
 ```una
+-- edition 0.5
 kind FileError = NotFound | Denied | Io
 kind KeyError = | UnknownKey
 ```

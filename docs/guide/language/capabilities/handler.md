@@ -59,6 +59,7 @@ A handler implements every operation of its capability:
 
 ```una
 -- fails with U3011
+-- edition 0.5
 module shop
 
 pub capability Store
@@ -73,6 +74,7 @@ A handler body must keep the operation's `ensures`, which callers rely on:
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module shop
 
 pub capability Store
@@ -89,6 +91,7 @@ handler blank() for Store
 
 ```una
 -- fails with U3010
+-- edition 0.5
 module shop
 
 pub capability Store
@@ -103,6 +106,7 @@ handler fixed(value: Text) for Store
 
 ```una
 -- fails with U3010
+-- edition 0.5
 module shop
 
 pub kind Address
@@ -116,6 +120,7 @@ handler shipping() for Address
 
 ```una
 -- fails with U3009
+-- edition 0.5
 module shop
 
 pub kind StoreError = | Timeout

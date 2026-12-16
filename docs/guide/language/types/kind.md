@@ -1,6 +1,6 @@
 ---
 construct: kind
-editions: ["0.1", "0.2"]
+editions: ["0.1", "0.2", "0.3", "0.4", "0.5"]
 spec: ["spec/03 §1", "spec/03 §2", "spec/03 §3", "spec/02 §2", "spec/12 §3", "spec/10 §11", "spec/10 §12", "spec/20 §2"]
 codes: [U0101, U1002, U2001, U2002, U5001]
 ---
@@ -21,6 +21,7 @@ Records and sums are nominal, which means a type is known by its name: two decla
 Learn more: [Records](/learn/kinds/records/) and [Sum kinds, and is](/learn/kinds/sum-kinds-and-is/).
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Seats = Int in 0..5000
@@ -67,6 +68,7 @@ A refinement is checked where a value enters it. Here the verifier, the part of 
 
 ```una
 -- fails with U5001
+-- edition 0.5
 module shop
 
 pub kind Seats = Int in 0..5000
@@ -77,6 +79,7 @@ pub to_seats(count: Int) -> Seats = count
 The other direction needs no proof: a `Seats` value is an `Int`:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Seats = Int in 0..5000
@@ -87,6 +90,7 @@ pub widen(s: Seats) -> Int = s
 A refinement of a refined kind conjoins both predicates, so the verifier knows both here:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Stock = Int in 0..100
@@ -103,6 +107,7 @@ Records are nominal: the same fields do not make the same type:
 
 ```una
 -- fails with U2001
+-- edition 0.5
 module shop
 
 pub kind Warehouse
@@ -121,6 +126,7 @@ pub as_bin(warehouse: Warehouse) -> Bin = warehouse
 **Recursive kinds.** In edition `0.2`, a kind may contain itself through any field, when it has a finite value:
 
 ```una
+-- edition 0.5
 module shop
 
 pub kind Bundle = Item(sku: Int) | Pair(left: Bundle, right: Bundle)
@@ -130,6 +136,7 @@ A kind with no finite value is rejected:
 
 ```una
 -- fails with U2002
+-- edition 0.5
 module shop
 
 pub kind Chain = | Link(rest: Chain)
@@ -139,6 +146,7 @@ pub kind Chain = | Link(rest: Chain)
 
 ```una
 -- fails with U2002
+-- edition 0.2
 module shop
 
 pub kind Quantity = Int where it > 0
@@ -151,6 +159,7 @@ pub kind Order
 
 ```una
 -- fails with U1002
+-- edition 0.5
 module shop
 
 pub kind Size = | Small
