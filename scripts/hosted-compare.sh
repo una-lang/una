@@ -9,16 +9,17 @@
 # changes a gate's verdict.
 #
 # Rows, written to DIR/compare.tsv (gate, sha, mac, hosted, match) and printed:
-#   determinism, docs, formal, owner-replay, hunt, limits-linux-arm64
+#   determinism, docs, formal, owner-replay, hunt
 #                  the Mac's row against the hosted leg of .github/workflows/class-f.yml
 #   native         the Mac's row against the conclusion of the newest completed run of
 #                  .github/workflows/validate.yml on SHA, whose test partitions hold
 #                  crates/una-cli/tests/native.rs (its `interpreter::` tests)
-#   archive:TARGET the digest of the Mac's archive of TARGET against the hosted one:
-#                  x86_64-unknown-linux-gnu from linux-x86-64.yml's `archive` leg (which the
-#                  `release` gate already requires equal), aarch64-unknown-linux-gnu from
-#                  class-f.yml's archive-linux-arm64, aarch64-apple-darwin from archive-macos,
-#                  where a toolchain mismatch that the leg recorded is the row's hosted value
+#   archive:TARGET the digest of the Mac's archive of each shipped target
+#                  (scripts/release-targets.txt) against the hosted one: aarch64-apple-darwin
+#                  from class-f.yml's archive-macos, where a toolchain mismatch that the leg
+#                  recorded is the row's hosted value. The Linux targets are not shipped (ADR
+#                  0124's amendment of 2026-12-17, #3263), and their hosted archive legs are
+#                  removed; the rows below keep the legs they had, for when a target returns
 #   attest:TARGET  `gh attestation verify` of the hosted archive, signed by its workflow on a
 #                  GitHub-hosted runner, from SHA itself (--source-digest)
 # A gate the Mac did not run, or a leg with no evidence, is `missing`, which does not match.
@@ -62,7 +63,7 @@ hosted() {
     echo "${verdict:-missing}"
 }
 
-for gate in determinism docs formal owner-replay hunt limits-linux-arm64; do
+for gate in determinism docs formal owner-replay hunt; do
     row "$gate" "$(mac "$gate")" "$(hosted "$gate")"
 done
 

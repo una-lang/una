@@ -41,6 +41,8 @@ These commands are known to pass on macOS arm64, the platform of the maintainers
 
 ### Building on Linux
 
+Linux is not a shipped target from v0.5.7 (ADR 0124's amendment of 2026-12-17): no release builds a Linux archive, and the Linux x86-64 run on GitHub Actions is tracking only. The code that builds for Linux stays, and what follows still holds for a Linux build of `una`.
+
 On Linux, every build of `una`, a development build included, links the C++ runtime of the solver statically, so the toolchain needs GCC's static archives: `libstdc++.a` (on Debian and Ubuntu, the package `libstdc++-<version>-dev` that `g++` installs; on Fedora and RHEL, `libstdc++-static`) and `libgcc.a`. `crates/una-z3/stage.rs` asks for it with the directive `cargo:rustc-link-lib=static:-bundle=stdc++`, and the release build of `scripts/release.sh` adds `-C link-arg=-static-libstdc++ -C link-arg=-static-libgcc`, so the Linux `una` needs no `libstdc++.so.6` (#1956, ADR 0124 rule 1). It still loads glibc and GCC's unwinder `libgcc_s.so.1`, which the Rust standard library links (ADR 0124, amendment of 2026-11-13). `cc -print-file-name=libstdc++.a` prints the archive's path when the toolchain has it, and only its name when it does not.
 
 The release `una` is linked in the image of `scripts/local-ci/Dockerfile`, which installs its packages with apt and no version. Their versions and the files the linker puts into `una` from them are pinned in `supply-chain/z3.lock`:

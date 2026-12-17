@@ -58,7 +58,8 @@ It serves editions 0.1 and 0.2, which are stable, and editions 0.3, 0.4 and 0.5,
 - archives for macOS on arm64 and Linux on arm64 and x86-64 with glibc 2.28 or later, each listed with its digest in the validation record `docs/validation/0.5.6.md`:
   - the glibc floor (#2105): tested on Ubuntu 22.04, Debian 12 and AlmaLinux 8; Ubuntu 20.04, Debian 10 and 11 and RHEL 8 and later are inferred from the glibc symbol versions `una` needs; the releases 0.4.0 to 0.5.1 need glibc 2.39 or later;
   - Linux on x86-64 is a target again from v0.5.3, after none of 0.4.0 to 0.5.2 (#2106: its solver confinement and Linux legs run natively on a hosted x86-64 runner before each release);
-  - Windows is not a target yet (ADR 0143, accepted; probes first): on Windows, Una runs in WSL 2 with Ubuntu 24.04, from the Linux archive (Getting started, "Windows: through WSL 2").
+  - Windows is not a target yet (ADR 0143, accepted; probes first): on Windows, Una runs in WSL 2 with Ubuntu 24.04, from the Linux archive (Getting started, "Windows: through WSL 2");
+  - **from v0.5.7, Linux is not a shipped target** (ADR 0124's amendment of 2026-12-17): v0.5.7 ships for macOS on arm64 only, and v0.5.6 is the last release for Linux, and so for Windows through WSL 2. Linux users get no later release, and no later fix, security fixes included, until a Linux target returns.
 
 ### Releases, versions and editions
 
@@ -105,6 +106,7 @@ The installer is the supported way to install. An archive downloaded by hand in 
 - **Linux.** `una` needs glibc 2.28 or later (2.39 or later for the releases 0.4.0 to 0.5.1): it is a dynamic executable against the system's glibc, with the C++ runtime of the solver (`libstdc++` and `libgcc`) linked into it, and it does not run on musl systems such as Alpine. There `una check`, `una test` and `una run` need no other program, but `una build` links through a C compiler available as `cc` (gcc or clang, with the C library's development files), and the executable it writes is dynamic against the glibc of the machine that built it.
 
 The installer refuses, before any download:
+- on Linux, a release after 0.5.6, the default included: "Linux is not a shipped target from v0.5.7; the last Linux release is v0.5.6: run the installer with UNA_VERSION=0.5.6";
 - Linux on x86-64 for a release before 0.5.3;
 - a musl system;
 - a glibc older than the release needs;
@@ -149,7 +151,7 @@ or `sh install.sh --uninstall` with a local copy of the script.
 
 ### Archives from the releases page
 
-The [releases page](https://github.com/una-lang/una/releases) also has an archive per platform with its digest beside it: from v0.4.0, macOS arm64 and Linux arm64, and from v0.5.3 Linux x86_64 again (releases before v0.4.0 also have Linux x86_64; the installer installs none of those releases, as above).
+The [releases page](https://github.com/una-lang/una/releases) also has an archive per platform with its digest beside it: from v0.4.0, macOS arm64 and Linux arm64, and from v0.5.3 to v0.5.6 Linux x86_64 again (releases before v0.4.0 also have Linux x86_64; the installer installs none of those releases, as above). From v0.5.7, macOS arm64 alone.
 
 - **Guides.** Each archive, and an installation, also holds the guides under `docs/guide/`: [Getting started](docs/guide/getting-started.md), the [language guide](docs/guide/syntax-reference.md), [Una for agents](docs/guide/una-for-agents.md) and its [compact form](docs/guide/una-compact.md), under 2,000 tokens, so an agent can learn edition `0.2` from the archive alone, with `una explain <code>` for each diagnostic, and the tutorial [Your first program](docs/guide/first-program.md) and [Known limits](docs/guide/known-limits.md); the edition `0.4` pages are in the repository and on the site.
 - **Runtime.** An archive whose `una` has the runtime built in holds no `lib/`; with an earlier archive, keep `lib/` beside `una`.

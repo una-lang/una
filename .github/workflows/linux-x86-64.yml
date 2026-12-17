@@ -1,25 +1,30 @@
-# The native legs of x86_64-unknown-linux-gnu on a GitHub-hosted x86-64 Linux runner (#2106).
-# This is the one use of GitHub Actions in the project: the Owner's decision of 2026-11-19
-# (#2104) accepts a hosted `ubuntu-24.04` runner, real x86-64 cores and no emulation, as the
-# native machine for the target that the gate machine (an arm64 Mac) can only emulate, under
-# ADR 0124 rule 31 as its amendment of 2026-11-27 reads it. Nothing else is validated here; the
-# merges and the releases rest on the local, recorded gates (docs/release-gates.md).
+# Tracking only (ADR 0124's amendment of 2026-12-17, #3263): Linux is not a shipped target, and
+# the result of this workflow is never a condition of a merge or of a release, never a gate, and
+# never part of a validation record. The maintainers read it: a failure that shows a defect in
+# `una` becomes a card like any other finding, a security defect a security card, and a timing
+# result is recorded and becomes a card when it fails (docs/release-gates.md §2, "Time-based
+# checks"). What a run shows is tested behaviour on real x86-64 cores, not a claim about any
+# release. No release gate calls scripts/hosted-evidence.sh, which stays in the tree.
+#
+# The native legs of x86_64-unknown-linux-gnu on a GitHub-hosted x86-64 Linux runner (#2106): the
+# workspace tests and the timing oracles (`linux`), the limits leg (`limits-linux`) and two cold
+# builds of the Z3 library (`z3-library`), against the `[library]` line of
+# x86_64-unknown-linux-gnu in supply-chain/z3.lock. The `archive` leg, which packed the release
+# archive of that target, is removed: scripts/release.sh and scripts/check-release.sh refuse a
+# target that is not shipped.
 #
 # Each job runs one leg of scripts/hosted-x86-64.sh on the exact commit (the pull request's head,
 # never the merge commit) and uploads its log, manifest and digests as an artifact named
-# linux-x86-64-<leg>-<commit>. The release gates read those artifacts for the gated commit
-# through scripts/hosted-evidence.sh, and copy them into the release record. No secret is used;
-# the token is read-only, but for the one job that a push to main runs (#2685): it dispatches this
-# workflow on main, so that the dispatched run of the new head, the evidence the gates read, exists
-# before any gate run starts.
-name: Linux x86-64 native evidence
+# linux-x86-64-<leg>-<commit>. No secret is used; the token is read-only, but for the one job
+# that a push to main runs (#2685): it dispatches this workflow on main, so that every head of
+# main gets a tracking run.
+name: Linux x86-64 (tracking only)
 
 on:
   workflow_dispatch:
   # Every push to main dispatches the legs on main (#2685, the job `dispatch` below). The push's
-  # own run runs no leg: the gates take the evidence of a dispatched run only, whose workflow file
-  # is the gated commit's own (scripts/hosted-evidence.sh, ADR 0124 rule 31 as amended
-  # 2026-11-27).
+  # own run runs no leg: the tracking run is the dispatched one, whose workflow file is the
+  # commit's own.
   push:
     branches:
       - main
@@ -101,7 +106,6 @@ jobs:
             copy: two
           - leg: linux
           - leg: limits-linux
-          - leg: archive
     steps:
       - name: Check out the exact commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -162,40 +166,3 @@ jobs:
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
           retention-days: 90
-  attest:
-    # GitHub's build-provenance attestation of the x86-64 archive that the `archive` leg packed and
-    # checked natively (#2692): a dispatched run only. Only this job may write an attestation or
-    # ask for an OIDC token; it checks out and runs no code of the repository. It never turns the
-    # run red, so it cannot hold back the legs' evidence (scripts/hosted-evidence.sh takes only a
-    # successful run); scripts/hosted-compare.sh checks the attestation with `gh attestation verify`.
-    name: attest archive
-    needs: leg
-    if: always() && github.event_name == 'workflow_dispatch'
-    continue-on-error: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    steps:
-      - name: Fetch the archive leg's evidence
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: linux-x86-64-archive-${{ github.sha }}
-          path: ${{ runner.temp }}/in
-      - name: The archive, matching its manifest
-        run: |
-          manifest=$RUNNER_TEMP/in/archive.manifest
-          grep -qx 'result=PASS' "$manifest" || { echo "error: the archive leg did not pass" >&2; exit 1; }
-          name=$(sed -n 's/^archive=//p' "$manifest")
-          case $name in una-*-x86_64-unknown-linux-gnu.tar.gz) ;; *) echo "error: the manifest names no archive" >&2; exit 1 ;; esac
-          got=$(sha256sum "$RUNNER_TEMP/in/$name" | cut -d ' ' -f 1)
-          [ "$got" = "$(sed -n 's/^archive_sha256=//p' "$manifest")" ] || { echo "error: $name does not match its manifest" >&2; exit 1; }
-          mkdir -p "$RUNNER_TEMP/archives"
-          cp "$RUNNER_TEMP/in/$name" "$RUNNER_TEMP/archives/"
-          echo "attest: $name sha256 $got"
-      - name: Attest the build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/archives/*.tar.gz

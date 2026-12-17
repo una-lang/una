@@ -200,7 +200,7 @@ built target/una/wordfreq
 The executable prints what `una run` prints, and traces the same events: the interpreter is the reference, and the test suite runs every example program in both.
 
 > [!NOTE]
-> On Linux, `una build` links the executable through `cc`, against the system's C library: without `cc` it stops with "cannot run the system linker `cc`". The executable runs on the machine that built it and on systems with the same or a newer glibc, not on musl systems.
+> On Linux (releases up to 0.5.6; Linux is not a shipped target from 0.5.7), `una build` links the executable through `cc`, against the system's C library: without `cc` it stops with "cannot run the system linker `cc`". The executable runs on the machine that built it and on systems with the same or a newer glibc, not on musl systems.
 
 ## 5. An editor
 

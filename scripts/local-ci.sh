@@ -61,6 +61,16 @@ if [ "${1:-}" = --linux ] || [ "${1:-}" = --linux-arm64 ]; then
         exit 2
     fi
     command -v docker >/dev/null 2>&1 || fail "docker not found; $leg needs Docker"
+    # The release archive of the leg's target is packed and checked only when the target is
+    # shipped (scripts/release-targets.txt): since ADR 0124's amendment of 2026-12-17 (#3263) no
+    # Linux target is, and scripts/release.sh and scripts/check-release.sh refuse it. A list that
+    # cannot be read fails the run.
+    shipped=$(. scripts/release-targets.sh && release_targets scripts/release-targets.txt) \
+        || fail "the shipped targets of scripts/release-targets.txt"
+    pack_archive=""
+    if printf '%s\n' "$shipped" | grep -qxF -- "$target"; then
+        pack_archive=1
+    fi
     # The native-host mode of --linux (#1939): the amd64 container is emulated, and marked so
     # (UNA_LOCAL_CI_SERIAL, which makes scripts/limits.sh refuse and the tests run one at a
     # time), unless the Docker engine itself is x86-64 (`docker info`, its Architecture exactly
@@ -191,7 +201,9 @@ if [ "${1:-}" = --linux ] || [ "${1:-}" = --linux-arm64 ]; then
         --env UNA_LOCAL_CI_PACK_IN_RELEASE_IMAGE=1 \
         --env "SOURCE_DATE_EPOCH=$(git -C "$root" log -1 --format=%ct HEAD)" \
         "$image" scripts/local-ci.sh $mode || fail "the Linux run failed; its output is above"
-    if [ -z "$mode" ]; then
+    if [ -z "$mode" ] && [ -z "$pack_archive" ]; then
+        echo "== no release archive of $target: it is not a shipped target (scripts/release-targets.txt, #3263)"
+    elif [ -z "$mode" ]; then
         # The release archive (#2105): packed and checked in the release image of
         # scripts/local-ci/Dockerfile.release (AlmaLinux 8, glibc 2.28), whose toolchain
         # supply-chain/z3.lock records, with the same target volume, registry and Z3 library
@@ -487,7 +499,12 @@ step load-commands-canaries "Load commands (canaries)" scripts/load-commands-tes
 # container, in the Ubuntu image of the tests, says so and packs nothing.
 if [ -n "${UNA_LOCAL_CI_PACK_IN_RELEASE_IMAGE:-}" ] && [ -n "$in_container" ]; then
     echo "== Pack and check the release archive of $target"
-    echo "in the release image, in the next container"
+    if (. scripts/release-targets.sh && release_targets scripts/release-targets.txt) | grep -qxF -- "$target"; then
+        echo "in the release image, in the next container"
+    else
+        # Not shipped (#3263): the host starts no release container for it.
+        echo "none: $target is not a shipped target (scripts/release-targets.txt)"
+    fi
 else
     pack
 fi

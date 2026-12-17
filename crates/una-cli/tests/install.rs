@@ -1,6 +1,7 @@
 //! `install.sh` (#240): it installs only what the release's validation summary vouches for, and
 //! its pins follow the repository. It downloads nothing but the archive: the solver is built
-//! into `una` (ADR 0124). It offers exactly the shipped targets, and on Linux it refuses musl and
+//! into `una` (ADR 0124). It offers exactly the shipped targets and the Linux targets of the
+//! releases up to 0.5.6, refuses a later version on Linux (#3263), and on Linux it refuses musl and
 //! a glibc below the floor (2.28, and 2.39 for the releases 0.4.0 to 0.5.1, #2105) before anything
 //! is downloaded (#1904), reads the C library from the running
 //! system, refuses a 32-bit userland, and as root writes only where only root can (#1938), shown
@@ -70,7 +71,7 @@ fn the_installer_pins_follow_the_repository() {
 }
 
 /// The archive's target on this machine, as the installer names it, when it has releases:
-/// macOS on arm64, Linux on arm64 (#1904) and Linux on x86_64 (#2106).
+/// macOS on arm64, and up to 0.5.6 Linux on arm64 (#1904) and Linux on x86_64 (#2106).
 fn target() -> Option<&'static str> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("macos", "aarch64") => Some("aarch64-apple-darwin"),
@@ -98,26 +99,44 @@ fn shipped_targets() -> Vec<String> {
         .collect()
 }
 
-/// The installer offers exactly the shipped targets of `scripts/release-targets.txt` (#1903):
-/// none that no release builds, and every one that a release builds; and the target this test
-/// installs on this machine is one of them.
+/// The Linux targets of the releases up to 0.5.6, which are not shipped since ADR 0124's
+/// amendment of 2026-12-17 (#3263): the installer still installs their earlier archives.
+const LINUX_TARGETS: [&str; 2] = ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"];
+
+/// The installer offers exactly the shipped targets of `scripts/release-targets.txt` (#1903),
+/// and besides them only the Linux targets of the releases up to 0.5.6 that the list no longer
+/// names (#3263): none that no release builds, and every one that a release builds; and the
+/// target this test installs on this machine is one of them.
 #[test]
 fn the_installer_offers_exactly_the_shipped_targets() {
-    let mut shipped = shipped_targets();
+    let shipped = shipped_targets();
     let script = read("install.sh");
     let mut offered: Vec<&str> = script
         .split_whitespace()
         .filter_map(|word| word.strip_prefix("target="))
         .collect();
     assert!(!offered.is_empty(), "install.sh names no target");
-    shipped.sort();
-    offered.sort();
+    let mut expected: Vec<&str> = shipped.iter().map(String::as_str).collect();
+    for target in LINUX_TARGETS {
+        if !expected.contains(&target) {
+            expected.push(target);
+        }
+    }
+    expected.sort_unstable();
+    offered.sort_unstable();
     assert_eq!(
-        offered, shipped,
+        offered, expected,
         "install.sh offers {offered:?}, scripts/release-targets.txt lists {shipped:?}"
     );
+    // A Linux target that is not shipped is installed only up to the last release that has it.
+    if LINUX_TARGETS
+        .iter()
+        .any(|t| !shipped.iter().any(|s| s == t))
+    {
+        assert_eq!(setting(&script, "linux_through"), "0.5.6");
+    }
     if let Some(target) = target() {
-        assert!(shipped.iter().any(|t| t == target), "{target}");
+        assert!(offered.contains(&target), "{target}");
     }
 }
 
@@ -218,11 +237,12 @@ const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// The names in `envs` that set up a test rather than the installer, and are not passed on:
 /// `UMASK`, and, for [`install_on_with`], `DEFAULT_TMP`, the directory that stands for `/tmp`,
-/// and `FETCH_HOOK`; so are the names `HOOK_<tool>`.
-const TEST_SEAMS: [&str; 3] = ["UMASK", "DEFAULT_TMP", "FETCH_HOOK"];
+/// `DEFAULT_VERSION`, the value of the installer's `DEFAULT_VERSION=` line, and `FETCH_HOOK`; so
+/// are the names `HOOK_<tool>`.
+const TEST_SEAMS: [&str; 4] = ["UMASK", "DEFAULT_TMP", "DEFAULT_VERSION", "FETCH_HOOK"];
 
 /// Runs `script` with `args` and `PATH` `path` into `dir/home`, from the release under `dir`, with
-/// `envs` set beside the installer's settings.
+/// `envs` set beside the installer's settings; UNA_VERSION is `version`, or unset when it is empty.
 fn run_installer(
     script: &Path,
     dir: &Path,
@@ -255,7 +275,7 @@ fn run_installer(
                 .copied()
                 .filter(|(name, _)| !TEST_SEAMS.contains(name) && !name.starts_with("HOOK_")),
         )
-        .env("UNA_VERSION", version)
+        .envs((!version.is_empty()).then_some(("UNA_VERSION", version)))
         .env(
             "UNA_RELEASES",
             format!("file://{}", dir.join("releases").display()),
@@ -286,7 +306,7 @@ fn the_installer_installs_a_release_that_the_owner_accepted_in_its_summary() {
     };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-accepted");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.8";
+    let version = "0.5.6";
     let home = dir.join("home/.una");
     // Accepted, but with a digest that is not the archive's: refused, nothing installed.
     release(
@@ -324,7 +344,7 @@ fn the_installer_installs_nothing_that_the_validation_summary_does_not_vouch_for
     };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.9";
+    let version = "0.5.5";
     let home = dir.join("home/.una");
     // A digest that is not the archive's: refused, and nothing installed.
     release(
@@ -378,8 +398,8 @@ fn the_installer_installs_nothing_that_the_validation_summary_does_not_vouch_for
     let output = install(&dir, version, &[]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr(&output).contains("no validation summary for 9.9.9 could be read")
-            && stderr(&output).contains("check that 9.9.9 is released")
+        stderr(&output).contains("no validation summary for 0.5.5 could be read")
+            && stderr(&output).contains("check that 0.5.5 is released")
             && !stderr(&output).contains("0.1.x"),
         "{}",
         stderr(&output)
@@ -406,7 +426,7 @@ fn the_installer_installs_nothing_that_the_validation_summary_does_not_vouch_for
     }
     std::fs::write(
         home.join(".una-install"),
-        "# Una 9.9.9, installed by install.sh\nversion 9.9.9\ndir lib\ndir z3\ndir z3/bin\nfile bin/una\nfile bin/z3\nfile lib/libuna_rt.a\nfile z3/bin/z3\nfile README.md\n",
+        "# Una 0.5.5, installed by install.sh\nversion 0.5.5\ndir lib\ndir z3\ndir z3/bin\nfile bin/una\nfile bin/z3\nfile lib/libuna_rt.a\nfile z3/bin/z3\nfile README.md\n",
     )
     .unwrap();
     let output = install(&dir, version, &["--uninstall"]);
@@ -419,7 +439,7 @@ fn the_installer_installs_nothing_that_the_validation_summary_does_not_vouch_for
     std::fs::write(home.join("README.md"), "una").unwrap();
     std::fs::write(
         home.join(".una-install"),
-        "version 9.9.9\nfile README.md\nfile ../escape\n",
+        "version 0.5.5\nfile README.md\nfile ../escape\n",
     )
     .unwrap();
     std::fs::write(dir.join("home/escape"), "kept").unwrap();
@@ -441,7 +461,7 @@ fn an_archive_without_lib_installs_no_runtime_and_an_earlier_one_still_installs_
     };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-no-lib");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.7";
+    let version = "0.5.4";
     let home = dir.join("home/.una");
     let pass = "PASS (every gate)";
     let documents = [
@@ -560,7 +580,7 @@ fn an_upgrade_removes_what_the_new_release_does_not_hold_and_uninstall_then_leav
     };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-upgrade");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.3";
+    let version = "0.5.3";
     let pass = "PASS (every gate)";
     let documents = [
         ("README.md", "readme"),
@@ -718,7 +738,7 @@ fn a_recorded_path_through_a_link_is_refused_for_every_user_before_anything_is_d
     use std::os::unix::fs::symlink;
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-record-links");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.2";
+    let version = "0.5.6";
     let home = dir.join("home/.una");
     let elsewhere = dir.join("elsewhere");
     release(
@@ -804,7 +824,7 @@ fn a_recorded_name_that_is_a_new_file_spelled_otherwise_is_never_removed() {
     };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-case");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.1";
+    let version = "0.5.5";
     let home = dir.join("home/.una");
     release_holding(
         &dir,
@@ -856,7 +876,7 @@ fn a_directory_swapped_for_a_link_during_the_download_is_not_followed() {
     // refused then, and nothing outside UNA_HOME is removed.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-swap");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.0";
+    let version = "0.5.4";
     let home = dir.join("home/.una");
     let elsewhere = dir.join("elsewhere");
     release(
@@ -974,7 +994,7 @@ fn a_recorded_link_to_a_new_file_is_removed_and_the_new_file_kept() {
     };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-link-to-new");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.8.7";
+    let version = "0.5.3";
     let home = dir.join("home/.una");
     release_holding(
         &dir,
@@ -1057,7 +1077,7 @@ fn uninstall_removes_the_proof_cache_key_and_then_the_empty_directory() {
     // #2097: `una` makes `$HOME/.una/proof-cache.key` at run time (ADR 0064), so the record of
     // the installation does not list it. Uninstall removes it too, says so, and then removes
     // `~/.una`, which holds nothing else.
-    let version = "9.9.6";
+    let version = "0.5.6";
     let Some(dir) = installed_for_uninstall("uninstall-key", version, &[]) else {
         return;
     };
@@ -1090,7 +1110,7 @@ fn uninstall_removes_the_proof_cache_key_and_then_the_empty_directory() {
 fn uninstall_keeps_and_names_what_the_product_did_not_make() {
     // The key goes; a file and a directory of the user's stay, with `~/.una`, and the message
     // names them. A staged key file of another name is not the key and stays as well.
-    let version = "9.9.5";
+    let version = "0.5.5";
     let Some(dir) = installed_for_uninstall("uninstall-foreign", version, &[]) else {
         return;
     };
@@ -1191,7 +1211,7 @@ fn uninstall_removes_a_key_that_is_a_link_and_never_what_it_names() {
     // The key's name is removed, never followed: a symbolic link there goes, and the file it
     // named, outside `~/.una`, stays as it was. So does the directory a link names.
     use std::os::unix::fs::symlink;
-    let version = "9.9.4";
+    let version = "0.5.4";
     let Some(dir) = installed_for_uninstall("uninstall-link", version, &[]) else {
         return;
     };
@@ -1241,7 +1261,7 @@ fn an_archive_with_a_link_is_refused_before_anything_is_installed() {
     };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-links");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.6";
+    let version = "0.5.6";
     let home = dir.join("home/.una");
     let pass = "PASS (every gate)";
     for extra in [
@@ -1292,7 +1312,7 @@ fn a_repacked_archive_is_accepted_only_as_repacked_md_pairs_it() {
     };
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-repacked");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.8";
+    let version = "0.5.6";
     let home = dir.join("home/.una");
     let name = format!("una-{version}-{target}.tar.gz");
     let gated = "1".repeat(64);
@@ -1434,6 +1454,19 @@ fn the_installer_refuses_a_version_before_0_4_0_comparing_numbers_not_text() {
             // On x86-64 Linux, 0.4.0 is refused for having no x86_64 archive (#2106), after
             // the version check; a_release_before_x86_64_shipped_again_is_refused_on_x86_64
             // is that refusal's own test.
+            // On Linux, 0.10.0 and 1.0.0 are after 0.5.6, the last release with a Linux
+            // archive (#3263): refused after the version check; the refusal's own test is
+            // a_later_version_than_the_last_linux_release_is_refused_on_linux.
+            if version != "0.4.0" && target.ends_with("-linux-gnu") {
+                assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+                assert!(
+                    stderr(&output).contains(LINUX_REFUSAL),
+                    "{}",
+                    stderr(&output)
+                );
+                assert!(!home.exists(), "{version}");
+                continue;
+            }
             if version == "0.4.0"
                 && output.status.code() == Some(1)
                 && (stderr(&output).contains("the una of 0.4.0 needs glibc 2.39 or later")
@@ -1591,6 +1624,15 @@ fn install_on_with(
         );
         patched = patched.replace("\ndefault_tmp=/tmp\n", &format!("\ndefault_tmp='{tmp}'\n"));
     }
+    // And, when `envs` names `DEFAULT_VERSION`, its one `DEFAULT_VERSION=` line set to it.
+    if let Some((_, default)) = envs.iter().find(|(name, _)| *name == "DEFAULT_VERSION") {
+        let line = format!("DEFAULT_VERSION={}", setting(&original, "DEFAULT_VERSION"));
+        assert_eq!(original.lines().filter(|l| *l == line).count(), 1);
+        patched = patched.replace(
+            &format!("\n{line}\n"),
+            &format!("\nDEFAULT_VERSION={default}\n"),
+        );
+    }
     let copy = dir.join("install-on-host.sh");
     std::fs::write(&copy, patched).unwrap();
     let bin = dir.join("fake-bin");
@@ -1701,8 +1743,9 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// The `uname -s` and `uname -m` of a machine each shipped target installs on; a target added to
-/// `scripts/release-targets.txt` needs its row here and its case in `install.sh`.
+/// The `uname -s` and `uname -m` of a machine each shipped target, or Linux target of the
+/// releases up to 0.5.6, installs on; a target added to `scripts/release-targets.txt` needs its
+/// row here and its case in `install.sh`.
 fn uname_of(target: &str) -> Option<(&'static str, &'static str)> {
     match target {
         "aarch64-apple-darwin" => Some(("Darwin", "arm64")),
@@ -1718,14 +1761,15 @@ const ROOT_NOTE: &str = "refuse to run as root";
 #[test]
 fn every_shipped_target_installs_on_its_machine_with_its_notes() {
     // Each target of scripts/release-targets.txt is the archive the installer picks on its
-    // machine; Linux on arm64 also as `uname -m` says `arm64`. On Linux the installer says that
-    // `una build` needs `cc` and that the proving commands refuse root; on macOS, whose `una`
-    // links by itself, neither, unless the user is root.
+    // machine, and so is each Linux target of the releases up to 0.5.6 (#3263), at 0.5.6; Linux
+    // on arm64 also as `uname -m` says `arm64`. On Linux the installer says that `una build`
+    // needs `cc` and that the proving commands refuse root; on macOS, whose `una` links by
+    // itself, neither, unless the user is root.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-targets");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.5";
+    let latest = "9.9.5";
     let home = dir.join("home/.una");
-    let mut machines: Vec<(String, &str, &str)> = shipped_targets()
+    let mut machines: Vec<(String, &str, &str, &str)> = shipped_targets()
         .into_iter()
         .map(|target| {
             let machine = uname_of(&target);
@@ -1734,12 +1778,28 @@ fn every_shipped_target_installs_on_its_machine_with_its_notes() {
                 "no machine for {target}: add it to uname_of and to install.sh"
             );
             let (os, arch) = machine.unwrap();
-            (target, os, arch)
+            (target, os, arch, latest)
         })
         .collect();
-    machines.push(("aarch64-unknown-linux-gnu".to_owned(), "Linux", "arm64"));
-    machines.push(("x86_64-unknown-linux-gnu".to_owned(), "Linux", "amd64"));
-    for (target, os, arch) in &machines {
+    for target in LINUX_TARGETS {
+        let (os, arch) = uname_of(target).unwrap();
+        machines.push((target.to_owned(), os, arch, "0.5.6"));
+    }
+    machines.push((
+        "aarch64-unknown-linux-gnu".to_owned(),
+        "Linux",
+        "arm64",
+        "0.5.6",
+    ));
+    machines.push((
+        "x86_64-unknown-linux-gnu".to_owned(),
+        "Linux",
+        "amd64",
+        "0.5.6",
+    ));
+    machines.sort_unstable();
+    machines.dedup();
+    for (target, os, arch, version) in &machines {
         release(&dir, target, version, "PASS (every gate)", None);
         let host = Host {
             os,
@@ -1775,7 +1835,7 @@ fn every_shipped_target_installs_on_its_machine_with_its_notes() {
     release(
         &dir,
         "aarch64-apple-darwin",
-        version,
+        latest,
         "PASS (every gate)",
         None,
     );
@@ -1785,7 +1845,7 @@ fn every_shipped_target_installs_on_its_machine_with_its_notes() {
         uid: "0",
         ..GLIBC_239
     };
-    let (output, _) = install_on(&dir, version, &host);
+    let (output, _) = install_on(&dir, latest, &host);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(stdout(&output).contains(ROOT_NOTE), "{}", stdout(&output));
     assert!(!stdout(&output).contains(CC_NOTE), "{}", stdout(&output));
@@ -1800,7 +1860,7 @@ fn linux_without_a_glibc_at_the_floor_is_refused_before_anything_is_downloaded()
     // says `aarch64` and as it says `arm64` (#1938).
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-glibc");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.4";
+    let version = "0.5.4";
     let home = dir.join("home/.una");
     let target = "aarch64-unknown-linux-gnu";
     release(&dir, target, version, "PASS (every gate)", None);
@@ -1864,7 +1924,7 @@ fn linux_without_a_glibc_at_the_floor_is_refused_before_anything_is_downloaded()
         assert!(stderr(&output).contains(why), "{case}: {}", stderr(&output));
         assert!(
             stderr(&output).contains(
-                "the una of 9.9.4 needs glibc 2.28 or later; Alpine and other musl systems are not supported"
+                "the una of 0.5.4 needs glibc 2.28 or later; Alpine and other musl systems are not supported"
             ),
             "{case}: {}",
             stderr(&output)
@@ -1909,8 +1969,9 @@ fn linux_without_a_glibc_at_the_floor_is_refused_before_anything_is_downloaded()
 fn the_releases_built_on_glibc_2_39_keep_that_floor() {
     // 0.4.0 to 0.5.1 were built on glibc 2.39 (Ubuntu 24.04); the releases after 0.5.1 on 2.28
     // (#2105). UNA_VERSION naming one of the earlier ones is refused on a glibc below 2.39,
-    // where its `una` could not start, and nothing is downloaded; the versions are compared as
-    // numbers, so 0.5.10 and 0.10.0 are after 0.5.1.
+    // where its `una` could not start, and nothing is downloaded. The last Linux release is
+    // 0.5.6 (#3263); a later one is refused before this check, and the refusal's own test,
+    // a_later_version_than_the_last_linux_release_is_refused_on_linux, compares as numbers.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-glibc-239");
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("home/.una");
@@ -1921,10 +1982,7 @@ fn the_releases_built_on_glibc_2_39_keep_that_floor() {
         ("0.5.0", "2.39"),
         ("0.5.1", "2.39"),
         ("0.5.2", "2.28"),
-        ("0.5.10", "2.28"),
-        ("0.6.0", "2.28"),
-        ("0.10.0", "2.28"),
-        ("1.0.0", "2.28"),
+        ("0.5.6", "2.28"),
     ] {
         release(&dir, target, version, "PASS (every gate)", None);
         for arch in ["aarch64", "arm64"] {
@@ -1970,8 +2028,7 @@ fn a_machine_without_a_release_is_refused_before_anything_is_downloaded() {
     let _ = std::fs::remove_dir_all(&dir);
     let version = "9.9.3";
     let home = dir.join("home/.una");
-    let shipped =
-        "the releases are for macOS on arm64, Linux on arm64 (aarch64) and Linux on x86_64";
+    let shipped = "the releases are for macOS on arm64, and up to 0.5.6 also for Linux on arm64 (aarch64) and on x86_64";
     for (os, arch, why, target) in [
         (
             "Linux",
@@ -2044,7 +2101,7 @@ fn the_c_library_is_the_one_the_system_runs_not_a_file_beside_it() {
     // does not answer as glibc's. Each case runs as `uname -m` says `aarch64` and `arm64`.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-loader");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.2";
+    let version = "0.5.6";
     let home = dir.join("home/.una");
     release(
         &dir,
@@ -2156,7 +2213,7 @@ fn a_32_bit_userland_is_refused_before_anything_is_downloaded() {
     // none, is refused, though the glibc and its loader are fine.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-userland");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.1";
+    let version = "0.5.5";
     let home = dir.join("home/.una");
     release(
         &dir,
@@ -2202,7 +2259,7 @@ fn an_existing_file_is_replaced_and_never_written_through_a_hard_link() {
     use std::os::unix::fs::MetadataExt;
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-hard-links");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.8.9";
+    let version = "0.5.4";
     let home = dir.join("home/.una");
     let elsewhere = dir.join("elsewhere");
     let target = "aarch64-unknown-linux-gnu";
@@ -2281,7 +2338,7 @@ fn what_the_installer_may_not_replace_at_a_target_is_refused_before_anything_is_
     use std::os::unix::fs::{PermissionsExt, symlink};
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-fixed-targets");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.8.7";
+    let version = "0.5.3";
     let home = dir.join("home/.una");
     let elsewhere = dir.join("elsewhere");
     let target = "aarch64-unknown-linux-gnu";
@@ -2525,7 +2582,7 @@ fn a_work_directory_whose_name_holds_a_newline_still_matches_the_digest() {
     // `sha256sum` would escape, prefixing the digest with `\`.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-newline-tmp");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.8.8";
+    let version = "0.5.6";
     release(
         &dir,
         "aarch64-unknown-linux-gnu",
@@ -2579,7 +2636,7 @@ fn as_root_the_installer_writes_only_where_only_root_can_write() {
     use std::os::unix::fs::{PermissionsExt, symlink};
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-root");
     let _ = std::fs::remove_dir_all(&dir);
-    let version = "9.9.0";
+    let version = "0.5.5";
     let home = dir.join("home/.una");
     let elsewhere = dir.join("elsewhere");
     let target = "aarch64-unknown-linux-gnu";
@@ -3020,7 +3077,8 @@ fn as_root_the_installer_writes_only_where_only_root_can_write() {
 fn a_release_before_x86_64_shipped_again_is_refused_on_x86_64() {
     // The x86_64 Linux archive is shipped again from 0.5.3 on (#2106): on x86-64 Linux an
     // earlier release, which has no such archive, is refused before anything is downloaded,
-    // though an archive under that name is there; 0.5.3 and later install.
+    // though an archive under that name is there; 0.5.3 to 0.5.6 install, and a later one is
+    // refused as a_later_version_than_the_last_linux_release_is_refused_on_linux shows.
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-x86-64-from");
     let _ = std::fs::remove_dir_all(&dir);
     let home = dir.join("home/.una");
@@ -3044,7 +3102,7 @@ fn a_release_before_x86_64_shipped_again_is_refused_on_x86_64() {
                 &home,
             );
         }
-        for version in ["0.5.3", "0.10.0"] {
+        for version in ["0.5.3", "0.5.6"] {
             release(&dir, target, version, "PASS (every gate)", None);
             let (output, _) = install_on(&dir, version, &host);
             assert_eq!(
@@ -3057,5 +3115,108 @@ fn a_release_before_x86_64_shipped_again_is_refused_on_x86_64() {
             std::fs::remove_dir_all(&home).unwrap();
         }
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The refusal on Linux of a version after 0.5.6 (#3263), word for word as the website's notice
+/// gives the route.
+const LINUX_REFUSAL: &str = "Linux is not a shipped target from v0.5.7; the last Linux release is v0.5.6: run the installer with UNA_VERSION=0.5.6";
+
+#[test]
+fn a_later_version_than_the_last_linux_release_is_refused_on_linux() {
+    // Linux left the shipped targets after 0.5.6 (ADR 0124's amendment of 2026-12-17, #3263):
+    // on Linux, on arm64 and on x86_64 under each `uname -m` spelling, a later version is
+    // refused before anything is downloaded, though an archive under its name is there, and the
+    // message names 0.5.6, the last release with a Linux archive. The versions are compared as
+    // numbers, so 0.5.10 is after 0.5.6, though not as text; 0.5.6 itself installs.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("install-linux-through");
+    let _ = std::fs::remove_dir_all(&dir);
+    let home = dir.join("home/.una");
+    for (target, arch) in [
+        ("aarch64-unknown-linux-gnu", "aarch64"),
+        ("aarch64-unknown-linux-gnu", "arm64"),
+        ("x86_64-unknown-linux-gnu", "x86_64"),
+        ("x86_64-unknown-linux-gnu", "amd64"),
+    ] {
+        let host = Host {
+            os: "Linux",
+            arch,
+            ..GLIBC_239
+        };
+        for version in ["0.5.7", "0.5.10", "0.6.0", "0.10.0", "1.0.0"] {
+            release(&dir, target, version, "PASS (every gate)", None);
+            let (output, fetched) = install_on(&dir, version, &host);
+            assert_refused(
+                &format!("{arch} {version}"),
+                &output,
+                &fetched,
+                LINUX_REFUSAL,
+                &home,
+            );
+        }
+        release(&dir, target, "0.5.6", "PASS (every gate)", None);
+        let (output, fetched) = install_on(&dir, "0.5.6", &host);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{arch} 0.5.6: {}",
+            stderr(&output)
+        );
+        assert!(
+            fetched
+                .iter()
+                .any(|f| f.contains(&format!("una-0.5.6-{target}.tar.gz"))),
+            "{arch}: {fetched:?}"
+        );
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+    // With no UNA_VERSION, the installer's default: the latest release, the workspace version
+    // (a release after 0.5.6), is refused on Linux the same way, before any download; the
+    // repository's own default line is set to it in a copy, as it is once that release is tagged.
+    let latest = read("Cargo.toml")
+        .lines()
+        .find_map(|line| line.strip_prefix("version = \""))
+        .unwrap()
+        .trim_end_matches('"')
+        .to_owned();
+    assert_ne!(
+        latest, "0.5.6",
+        "the workspace version is a release after 0.5.6"
+    );
+    for (target, arch) in [
+        ("aarch64-unknown-linux-gnu", "aarch64"),
+        ("x86_64-unknown-linux-gnu", "x86_64"),
+    ] {
+        release(&dir, target, &latest, "PASS (every gate)", None);
+        let host = Host {
+            os: "Linux",
+            arch,
+            ..GLIBC_239
+        };
+        let (output, fetched) =
+            install_on_with(&dir, "", &host, &[], &[("DEFAULT_VERSION", &latest)]);
+        assert_refused(
+            &format!("{arch} default {latest}"),
+            &output,
+            &fetched,
+            LINUX_REFUSAL,
+            &home,
+        );
+    }
+    // macOS on arm64 is shipped: a later version installs there.
+    release(
+        &dir,
+        "aarch64-apple-darwin",
+        "0.5.7",
+        "PASS (every gate)",
+        None,
+    );
+    let host = Host {
+        os: "Darwin",
+        arch: "arm64",
+        ..GLIBC_239
+    };
+    let (output, _) = install_on(&dir, "0.5.7", &host);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let _ = std::fs::remove_dir_all(&dir);
 }

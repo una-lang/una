@@ -108,6 +108,21 @@ fn library_targets() -> Vec<String> {
     targets
 }
 
+/// Whether `release_target_platform` of `scripts/release-targets.sh` knows `target`: a target
+/// that a release script can build, shipped or not.
+fn release_target_platform_known(target: &str) -> bool {
+    std::process::Command::new("sh")
+        .arg("-c")
+        .arg(r#". "$1/scripts/release-targets.sh" && release_target_platform "$2""#)
+        .arg("sh")
+        .arg(root())
+        .arg(target)
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
 #[test]
 fn the_lock_pins_a_library_digest_for_every_target() {
     let lock = read("supply-chain/z3.lock");
@@ -156,10 +171,14 @@ fn the_lock_pins_a_library_digest_for_every_target() {
             "supply-chain/z3.lock has no [library] line for {target}"
         );
     }
+    // A pinned target that is not shipped stays allowed, so long as a release script knows how
+    // to build it: ADR 0124's amendment of 2026-12-17 (#3263) keeps the Linux lines, which the
+    // tracking legs check against, while Linux is not shipped. A line for a target that no
+    // release script builds is still refused.
     for target in pins.keys() {
         assert!(
-            targets.iter().any(|t| t == target),
-            "{target}: a pinned target that no release builds"
+            targets.iter().any(|t| t == target) || release_target_platform_known(target),
+            "{target}: a pinned target that no release script builds"
         );
     }
     // Two toolchains never give the same archive; equal digests would mean a copied line.

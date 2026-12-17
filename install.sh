@@ -21,8 +21,12 @@
 #   accepted only as docs/validation/repacked.md pairs it with the summary's digest.
 # Nothing else is downloaded: the Z3 solver is built into `una` (ADR 0124), so no separate Z3
 # is installed and none is looked for on PATH.
-# The platform is checked before anything is downloaded. The releases are for macOS on arm64,
-# Linux on arm64 (aarch64) and Linux on x86_64 (#2106). The Linux `una` is a dynamic glibc
+# The platform is checked before anything is downloaded. The releases are for macOS on arm64.
+# Linux is not a shipped target now (ADR 0124's amendment of 2026-12-17, #3263): the releases
+# up to 0.5.6 also have archives for Linux on arm64 (aarch64) and Linux on x86_64 (#2106), and
+# on Linux the installer still installs those, and refuses a later version before anything is
+# downloaded, naming 0.5.6, the last release with a Linux archive, and UNA_VERSION=0.5.6, the
+# route to it; with no UNA_VERSION, a default after 0.5.6 is refused the same way. The Linux `una` is a dynamic glibc
 # executable that needs glibc 2.28 or later (2.39 or later for the releases 0.4.0 to 0.5.1) and a
 # 64-bit userland, so a musl system (Alpine and others), an older glibc, a system whose glibc
 # version cannot be read, a 32-bit userland on a 64-bit kernel and a system whose glibc loader
@@ -419,13 +423,17 @@ if [ "$major" -eq 0 ] && [ "$minor" -lt 4 ]; then
     fail "this installer installs 0.4.0 and later; $version needs a separate Z3 that it no longer installs"
 fi
 
-# The platform: the target of the archive, one of scripts/release-targets.txt (a test keeps the
-# two equal). Linux on x86_64 is shipped again after 0.5.2 (#2106): its confinement runs
-# natively on a hosted x86-64 runner before each release (ADR 0124 rule 31).
+# The platform: the target of the archive, one of scripts/release-targets.txt or a Linux target
+# of the releases up to 0.5.6 (a test keeps the two in step). Linux on x86_64 was shipped again
+# from 0.5.3 to 0.5.6 (#2106). Linux left the shipped targets after 0.5.6 (ADR 0124's amendment of
+# 2026-12-17, #3263), so on Linux a later version has no archive and is refused below.
 platform="$(uname -s) $(uname -m)"
-shipped="the releases are for macOS on arm64, Linux on arm64 (aarch64) and Linux on x86_64"
+shipped="the releases are for macOS on arm64, and up to 0.5.6 also for Linux on arm64 (aarch64) and on x86_64"
 # The first release with an x86_64 Linux archive since 0.3.17.
 x86_64_from=0.5.3
+# The last release with a Linux archive, and the first without one (#3263).
+linux_through=0.5.6
+linux_gone_from=0.5.7
 case $platform in
     "Darwin arm64")
         target=aarch64-apple-darwin ;;
@@ -441,6 +449,19 @@ case $platform in
         fi
         target=x86_64-unknown-linux-gnu ;;
     *) fail "no Una release for $platform; $shipped" ;;
+esac
+# On Linux, a version after the last one with a Linux archive, before anything is downloaded
+# (#3263): compared as numbers, so 0.5.10 is after 0.5.6.
+case $target in
+    *-linux-gnu)
+        if awk -v v="$version" -v last="$linux_through" 'BEGIN {
+            split(v, a, "."); split(last, b, ".")
+            for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) exit !(a[i] + 0 > b[i] + 0)
+            exit 1
+        }'; then
+            fail "Linux is not a shipped target from v$linux_gone_from; the last Linux release is v$linux_through: run the installer with UNA_VERSION=$linux_through"
+        fi
+        ;;
 esac
 
 # On Linux, the C library, before anything is downloaded. `una` is a dynamic glibc executable

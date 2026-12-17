@@ -20,18 +20,14 @@
 #   hunt                macOS arm64: the hunt's fixed run under sandbox-exec, as the gate `hunt`
 #                       runs it, with `--budget record`: its judgments are class F, its whole-run
 #                       time budget is class Q and stays the quiet Mac's (scripts/security-hunt)
-#   limits-linux-arm64  Linux aarch64: scripts/local-ci.sh --linux-arm64 --limits, natively
-#   archive-linux-arm64 Linux aarch64: the archive of aarch64-unknown-linux-gnu as
-#                       scripts/local-release.sh builds it (the release image, the commit's
-#                       time), checked by scripts/check-release.sh and run by
-#                       scripts/toolchain-free.sh --linux-arm64; a second builder of the Mac's archive
 #   archive-macos       macOS arm64: the archive of aarch64-apple-darwin, natively, when the
 #                       runner's toolchain gives the Z3 library that supply-chain/z3.lock records;
 #                       otherwise the mismatch is recorded (result MISMATCH) and no archive made
-# The x86-64 legs `limits-linux` and `archive` are .github/workflows/linux-x86-64.yml's
-# (scripts/hosted-x86-64.sh), and `native` is in the hosted test run of
-# .github/workflows/validate.yml (crates/una-cli/tests/native.rs, its `interpreter::` tests):
-# neither is run twice.
+# The Linux arm64 legs, limits-linux-arm64 and archive-linux-arm64, are removed until a Linux arm64
+# target returns, not before v1.0 is tagged (ADR 0124's amendment of 2026-12-17, #3263). The x86-64
+# leg `limits-linux` is .github/workflows/linux-x86-64.yml's (scripts/hosted-x86-64.sh), tracking
+# only, and `native` is in the hosted test run of .github/workflows/validate.yml
+# (crates/una-cli/tests/native.rs, its `interpreter::` tests): neither is run twice.
 #
 # The Z3 library: the Linux legs that build `una` on the runner take the library of
 # supply-chain/z3.lock, built in the release image (scripts/local-ci/Dockerfile.release), from
@@ -39,8 +35,7 @@
 # uses no Actions cache, #3245); the macOS legs build it with scripts/z3-library.sh and
 # record whether its digest is the lock's.
 #
-# Output, in OUT: LEG.log, LEG.manifest, for an archive leg the archive and its .sha256 file (and
-# for archive-linux-arm64 una.link-trace, the trace of the link of its `una`, #2363), for
+# Output, in OUT: LEG.log, LEG.manifest, for an archive leg the archive and its .sha256 file, for
 # `hunt` hunt-summary.json, and SHA256SUMS over every file but the archives. The manifest is lines
 # `key=value`: leg, commit, result (PASS, FAIL, or for archive-macos MISMATCH), image, kernel, cpu,
 # cpus, emulation, docker_architecture, run, log_sha256, z3_library_sha256 and z3_library_is_lock
@@ -56,7 +51,7 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd && echo x) || exit 2
 root=${root%"$nl"x}
 cd "$root" || exit 2
 
-LEGS="determinism docs formal owner-replay hunt limits-linux-arm64 archive-linux-arm64 archive-macos"
+LEGS="determinism docs formal owner-replay hunt archive-macos"
 usage() {
     echo "usage: scripts/hosted-class-f.sh $(echo "$LEGS" | tr ' ' '|') OUT" >&2
     exit 2
@@ -67,7 +62,6 @@ case " $LEGS " in *" $leg "*) ;; *) usage ;; esac
 # The machine of each leg: `uname -s` and `uname -m`.
 case $leg in
     hunt | archive-macos) want_os=Darwin want_arch=arm64 ;;
-    limits-linux-arm64 | archive-linux-arm64) want_os=Linux want_arch=aarch64 ;;
     *) want_os=Linux want_arch=x86_64 ;;
 esac
 mkdir -p "$out" || exit 2
@@ -92,10 +86,6 @@ machine_fail=""
 emulation=native
 scripts/emulation.sh >> "$log" 2>&1 || { emulation=emulated; machine_fail="scripts/emulation.sh does not find this machine native"; }
 engine=$(docker info --format '{{.Architecture}}' 2>/dev/null) || engine=""
-case $leg in
-    limits-linux-arm64 | archive-linux-arm64)
-        [ "$engine" = aarch64 ] || machine_fail="the Docker engine is ${engine:-unknown}, not aarch64" ;;
-esac
 if [ "$(uname -s)" = Linux ]; then
     cpu=$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo 2>/dev/null | head -n 1)
     [ -n "$cpu" ] || cpu=$(lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -n 1)
@@ -265,42 +255,6 @@ hunt() {
     return "$status"
 }
 
-limits_linux_arm64() {
-    scripts/local-ci.sh --linux-arm64 --limits
-}
-
-# The archive of aarch64-unknown-linux-gnu, as scripts/hosted-x86-64.sh's `archive` builds
-# x86_64's: the release image, volumes of its own from cold, the commit's time.
-archive_linux_arm64() {
-    target=aarch64-unknown-linux-gnu
-    image="una-local-ci-release:$toolchain-arm64"
-    docker build --platform linux/arm64 --build-arg "TOOLCHAIN=$toolchain" \
-        --file scripts/local-ci/Dockerfile.release --tag "$image" scripts/local-ci || return 1
-    name=una-$version-$target.tar.gz
-    chmod a+rwx "$out" || return 1
-    scripts/container-volumes.sh linux/arm64 "$image" una-hosted-target:/work/target \
-        una-hosted-registry:/opt/cargo/registry una-hosted-z3-cache:/opt/z3-cache || return 1
-    docker run --rm --platform linux/arm64 --user 1000:1000 \
-        --volume "$root:/work" \
-        --volume una-hosted-target:/work/target \
-        --env "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)" \
-        --volume una-hosted-registry:/opt/cargo/registry \
-        --volume una-hosted-z3-cache:/opt/z3-cache --env UNA_Z3_CACHE=/opt/z3-cache \
-        --volume "$out:/out" \
-        "$image" sh -c "set -e
-            scripts/z3-library.sh > /dev/null
-            scripts/release.sh $target
-            cp target/release-archives/$name target/release-archives/$name.sha256 /out/
-            cp target/release-remapped/una.link-trace /out/una.link-trace
-            chmod 644 /out/$name /out/$name.sha256 /out/una.link-trace
-            echo \"packed: \$(cat target/release-archives/$name.sha256)\"
-            scripts/check-release.sh $target" || return 1
-    (cd "$out" && sha256sum --check "$name.sha256") || return 1
-    unpacked=$(mktemp -d)
-    tar -xzf "$out/$name" -C "$unpacked" || return 1
-    scripts/toolchain-free.sh "$unpacked/una-$version-$target/una" examples/events --linux-arm64 || return 1
-}
-
 # The archive of aarch64-apple-darwin, natively, as scripts/local-release.sh's mac_archive builds
 # it; only with the lock's Z3 library, since scripts/release.sh embeds no other. Another library
 # is a toolchain mismatch, recorded (exit 3), not a failure of the archive.
@@ -335,8 +289,8 @@ else
         3) [ "$leg" = archive-macos ] && result=MISMATCH ;;
     esac
     case $leg in
-        archive-linux-arm64 | archive-macos)
-            target=$( [ "$leg" = archive-macos ] && echo aarch64-apple-darwin || echo aarch64-unknown-linux-gnu)
+        archive-macos)
+            target=aarch64-apple-darwin
             name=una-$version-$target.tar.gz
             if [ "$result" = PASS ]; then
                 if [ -f "$out/$name" ] && [ -r "$out/$name" ]; then
