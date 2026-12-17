@@ -894,7 +894,7 @@ What the runner shows is tested evidence on real Intel cores, not a proof. Solve
 
 ## Amendment (2026-12-17): Linux leaves the shipped targets; release validation only on the gate machine; Linux x86-64 on a hosted runner is tracking only; Linux arm64 returns after v1.0 (rules 1 and 31, Owner decisions 116 and 117, #3263)
 
-- Status: records Owner decisions 116 and 117 of 2026-12-17 (the reformulation of the project's process). Written on 2026-12-17 for #3263. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Status: Accepted (2026-12-17) by the Owner, decision 118. Records Owner decisions 116 and 117 of 2026-12-17 (the reformulation of the project's process). Written on 2026-12-17 for #3263. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
 - Issue: #3263.
 
 **Why.** Rule 31 requires the `limits` gate and the confinement cases of the Conformance "natively on each target, on an arm64 Mac, in a native `linux/arm64` container and on a native x86-64 Linux machine, never under emulation, before each release". The amendment of 2026-11-27 lets a GitHub-hosted runner be the native x86-64 Linux machine. The amendment of 2026-11-29 adds an Intel Mac, which may be a hosted runner. The amendment of 2026-12-13 lets the `linux/arm64` container run on a hosted arm64 runner and lets a hosted macOS arm64 run be recorded as extra evidence. The Owner decided on 2026-12-17:
