@@ -1,6 +1,6 @@
 {
  "description": "macOS evidence missing and the run's jobs not read: nothing is classified as the environment's",
- "evidence": {"linux-x86-64": {}, "linux-arm64": {}},
+ "evidence": {"linux-x86-64": {}},
  "jobs": null,
  "expect": {
   "result": "FAIL",

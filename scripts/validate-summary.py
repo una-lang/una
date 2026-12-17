@@ -40,11 +40,12 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
-PLATFORMS = ["linux-x86-64", "linux-arm64", "macos-arm64"]
+# Linux arm64 stops until a Linux arm64 target returns, not before v1.0 is tagged (ADR 0124's
+# amendment of 2026-12-17, #3263).
+PLATFORMS = ["linux-x86-64", "macos-arm64"]
 NOT_ACQUIRED = "was not acquired by Runner"
 # The builds that a platform's test jobs need (the `needs` of test-linux and test-macos).
-NEEDS = {"linux-x86-64": ["linux-x86-64", "linux-arm64"],
-         "linux-arm64": ["linux-x86-64", "linux-arm64"],
+NEEDS = {"linux-x86-64": ["linux-x86-64"],
          "macos-arm64": ["macos-arm64"]}
 API = "https://api.github.com"
 

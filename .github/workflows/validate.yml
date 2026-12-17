@@ -1,11 +1,14 @@
 # Cloud validation, part 1 (#2690, epic #2684, process v6, Owner decision 1 of 2026-12-05): the
-# workspace tests on GitHub-hosted runners, Linux x86-64, Linux arm64 and macOS arm64. Each
+# workspace tests on GitHub-hosted runners, Linux x86-64 and macOS arm64. Each
 # platform builds the tests once (`cargo nextest archive`) and runs them from that archive in six
 # partitions in parallel. This workflow is not a gate yet: docs/release-gates.md rule 4 stands,
 # and the hosted runs become gates for the class F tests only as #2690 to #2693 land and the
 # release gates document says so. The tests run as the gates run them (docs/compiler/testing.md
 # §3): `cargo nextest run --workspace --locked --no-fail-fast` with the repository's
 # .config/nextest.toml, and the documentation tests with `cargo test --workspace --doc --locked`.
+# No hosted result enters a release record, and the Linux runs are tracking only; the Linux arm64
+# rows stop until a Linux arm64 target returns, not before v1.0 is tagged (ADR 0124's amendment
+# of 2026-12-17, #3263).
 #
 # What stays on the Mac (class Q): the tests that compare wall-clock readings, which
 # .config/nextest.toml runs alone (`threads-required = "num-cpus"`, ADR 0132 rule 18, #2558). The
@@ -164,10 +167,6 @@ jobs:
             runner: ubuntu-24.04
             triple: x86_64-unknown-linux-gnu
             docker: linux/amd64
-          - platform: linux-arm64
-            runner: ubuntu-24.04-arm
-            triple: aarch64-unknown-linux-gnu
-            docker: linux/arm64
     env: &build-env
       SHA: ${{ needs.target.outputs.sha }}
       PLATFORM: ${{ matrix.platform }}
@@ -367,13 +366,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux-x86-64, linux-arm64]
+        platform: [linux-x86-64]
         shard: ['1', '2', '3', '4', '5', '6', q]
         include:
           - platform: linux-x86-64
             runner: ubuntu-24.04
-          - platform: linux-arm64
-            runner: ubuntu-24.04-arm
     env: &test-env
       SHA: ${{ needs.target.outputs.sha }}
       PLATFORM: ${{ matrix.platform }}

@@ -560,7 +560,9 @@ fn the_gates_take_the_x86_64_legs_from_the_hosted_evidence_off_an_x86_64_engine(
     assert!(gates.contains("\"$SHA\" \"$OUT/hosted/toolchain-free\" $TARGETS"));
     assert!(!gates.contains("sed -n \"/^hosted: /p; /^hosted evidence: /p\""));
     assert!(release.contains("not the archive the hosted runner checked natively"));
-    // The workflow runs every leg, on the exact head commit, with pinned actions and no secret.
+    // The workflow runs every tracking leg, on the exact head commit, with pinned actions and no
+    // secret. Its `archive` leg is removed (ADR 0124's amendment of 2026-12-17, #3263): Linux is
+    // not a shipped target, and the workflow is tracking only.
     let workflow =
         std::fs::read_to_string(root().join(".github/workflows/linux-x86-64.yml")).unwrap();
     for needed in [
@@ -568,13 +570,17 @@ fn the_gates_take_the_x86_64_legs_from_the_hosted_evidence_off_an_x86_64_engine(
         "- leg: z3-library",
         "- leg: linux",
         "- leg: limits-linux",
-        "- leg: archive",
         "ref: ${{ github.event.pull_request.head.sha || github.sha }}",
         "permissions:\n  contents: read",
         "scripts/hosted-x86-64.sh \"$LEG\"",
+        "# Tracking only (ADR 0124's amendment of 2026-12-17, #3263)",
     ] {
         assert!(workflow.contains(needed), "the workflow lacks {needed}");
     }
+    assert!(
+        !workflow.contains("- leg: archive"),
+        "the workflow packs no Linux archive"
+    );
     assert!(
         !workflow.contains("secrets."),
         "the workflow uses no secret"
@@ -1217,8 +1223,8 @@ fn the_class_f_legs_are_read_on_their_own_machines_and_compared() {
 
 /// #2692: the class F workflow runs every leg of `scripts/hosted-class-f.sh` on its runner, with
 /// actions pinned by their full commit hash and no secret; only `dispatch` may write actions, and
-/// only the jobs named `attest` may ask for an OIDC token or write an attestation, here and in
-/// `linux-x86-64.yml`.
+/// only the job named `attest` may ask for an OIDC token or write an attestation; the tracking
+/// workflow `linux-x86-64.yml` pins its actions too, and attests nothing (#3263).
 #[test]
 fn the_class_f_workflow_pins_its_actions_and_scopes_its_token() {
     let workflow = std::fs::read_to_string(root().join(".github/workflows/class-f.yml")).unwrap();
@@ -1228,8 +1234,6 @@ fn the_class_f_workflow_pins_its_actions_and_scopes_its_token() {
         ("docs", "ubuntu-24.04"),
         ("formal", "ubuntu-24.04"),
         ("owner-replay", "ubuntu-24.04"),
-        ("limits-linux-arm64", "ubuntu-24.04-arm"),
-        ("archive-linux-arm64", "ubuntu-24.04-arm"),
     ] {
         assert!(
             workflow.contains(&format!("- leg: {leg}\n            runner: {runner}\n")),
@@ -1240,6 +1244,20 @@ fn the_class_f_workflow_pins_its_actions_and_scopes_its_token() {
             "the script lacks {leg}"
         );
     }
+    // The Linux arm64 legs stop until a Linux arm64 target returns (ADR 0124's amendment of
+    // 2026-12-17, #3263).
+    let legs = script
+        .lines()
+        .find(|line| line.starts_with("LEGS=\""))
+        .expect("the LEGS line of scripts/hosted-class-f.sh");
+    for leg in ["limits-linux-arm64", "archive-linux-arm64"] {
+        assert!(
+            !workflow.contains(&format!("- leg: {leg}\n")),
+            "the workflow runs {leg}"
+        );
+        assert!(!legs.contains(leg), "the script runs {leg}: {legs}");
+    }
+    assert!(!workflow.contains("ubuntu-24.04-arm"));
     assert!(workflow.contains("runs-on: macos-26\n"));
     assert!(workflow.contains("leg: [hunt, archive-macos]\n"));
     assert!(workflow.contains("scripts/hosted-class-f.sh \"$LEG\" \"$RUNNER_TEMP/evidence\""));
@@ -1256,13 +1274,26 @@ fn the_class_f_workflow_pins_its_actions_and_scopes_its_token() {
         !workflow.contains("- dev/") && !workflow.contains("refs/heads/dev/"),
         "the workflow runs on no development branch"
     );
-    for (name, text) in [
-        ("class-f.yml", workflow.as_str()),
-        (
-            "linux-x86-64.yml",
-            &std::fs::read_to_string(root().join(".github/workflows/linux-x86-64.yml")).unwrap(),
-        ),
-    ] {
+    let tracking =
+        std::fs::read_to_string(root().join(".github/workflows/linux-x86-64.yml")).unwrap();
+    // The tracking workflow builds no archive, so it attests none (#3263).
+    assert!(!tracking.contains("id-token: write") && !tracking.contains("attestations: write"));
+    for line in tracking
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("uses: "))
+    {
+        let at = line.find('@').unwrap();
+        let hash: String = line[at + 1..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .collect();
+        assert!(
+            hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit()),
+            "linux-x86-64.yml: {line} is not pinned by a full commit hash"
+        );
+    }
+    for (name, text) in [("class-f.yml", workflow.as_str())] {
         for line in text
             .lines()
             .map(str::trim)

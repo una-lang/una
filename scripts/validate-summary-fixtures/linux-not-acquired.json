@@ -1,0 +1,15 @@
+{
+ "description": "GitHub acquired no runner for the linux-x86-64 build: its test set needs that build, so their missing evidence is the environment's; macOS passed",
+ "evidence": {"macos-arm64": {}},
+ "jobs": {
+  "Build linux-x86-64": {"conclusion": "cancelled", "runner_id": 0, "steps": 0, "annotations": ["The job was not acquired by Runner of type hosted even after multiple attempts"]},
+  "Test linux-x86-64 1": null, "Test linux-x86-64 2": null, "Test linux-x86-64 q": null,
+  "Test ${{ matrix.platform }} ${{ matrix.shard }}": {"conclusion": "skipped", "runner_id": 0, "steps": 0}
+ },
+ "expect": {
+  "result": "ENV",
+  "contains": ["- ENV: linux-x86-64 runner not acquired (no complete evidence from Build linux-x86-64, Test linux-x86-64 1, Test linux-x86-64 2)", "| macos-arm64 | class-f | 4 | 0 | 0 |"],
+  "lacks": ["CODE:"],
+  "requeue": true
+ }
+}

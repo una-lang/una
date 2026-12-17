@@ -154,36 +154,35 @@ for leg in docs hunt; do
 done
 
 # The comparison: every leg PASS and the archives equal, then one gate and one archive differ.
+# Its archive rows are those of the shipped targets of scripts/release-targets.txt: since ADR
+# 0124's amendment of 2026-12-17 (#3263), aarch64-apple-darwin alone.
 for leg in determinism docs formal owner-replay; do artifact "$leg" "$X86" "$UBUNTU" none "hosted class F"; done
-artifact limits-linux-arm64 "$ARM" "$UBUNTU" aarch64 "hosted class F"
-artifact archive-linux-arm64 "$ARM" "$UBUNTU" aarch64 "hosted class F" aarch64-unknown-linux-gnu
 artifact hunt "$MAC" "$MACOS" none "hosted class F"
 artifact archive-macos "$MAC" "$MACOS" none "hosted class F" aarch64-apple-darwin
-artifact archive "$X86" "$UBUNTU" x86_64 "hosted x86-64" x86_64-unknown-linux-gnu
 gates=$work/gates
 built=$gates/clone/target/local-release/v9.9.9
 mkdir -p "$built"
 printf '[workspace.package]\nversion = "9.9.9"\n' > "$gates/clone/Cargo.toml"
-for target in aarch64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
+for target in aarch64-apple-darwin; do
     printf 'archive' > "$built/una-9.9.9-$target.tar.gz"
 done
-for gate in determinism docs formal owner-replay hunt limits-linux-arm64 native; do
+for gate in determinism docs formal owner-replay hunt native; do
     printf '%s\t%s\tPASS\t1\t0\n' "$gate" "$SHA" >> "$gates/results.tsv"
 done
 if out=$("$root/scripts/hosted-compare.sh" "$SHA" "$gates" "$work/compare" 2>&1) \
     && printf '%s\n' "$out" | grep -qx "hosted compare: MATCH ($SHA)" \
-    && [ "$(grep -c '	yes$' "$work/compare/compare.tsv")" = 13 ] \
-    && [ "$(grep -c "^attest:[a-z0-9_-]*	$SHA	PASS	PASS	yes$" "$work/compare/compare.tsv")" = 3 ]; then
+    && [ "$(grep -c '	yes$' "$work/compare/compare.tsv")" = 8 ] \
+    && [ "$(grep -c "^attest:[a-z0-9_-]*	$SHA	PASS	PASS	yes$" "$work/compare/compare.tsv")" = 1 ]; then
     echo "ok: the comparison matches"
 else
     echo "FAILED: the comparison of equal results:"; printf '%s\n' "$out"; failed=1
 fi
 printf 'determinism\t%s\tFAIL\t1\t0\n' "$SHA" >> "$gates/results.tsv"
-printf 'other' > "$built/una-9.9.9-aarch64-unknown-linux-gnu.tar.gz"
+printf 'other' > "$built/una-9.9.9-aarch64-apple-darwin.tar.gz"
 if out=$("$root/scripts/hosted-compare.sh" "$SHA" "$gates" "$work/compare" 2>&1); then
     echo "FAILED: a differing comparison exited 0"; failed=1
 elif grep -q "^determinism	$SHA	FAIL	PASS	no$" "$work/compare/compare.tsv" \
-    && grep -q "^archive:aarch64-unknown-linux-gnu	$SHA	[0-9a-f]*	[0-9a-f]*	no$" "$work/compare/compare.tsv"; then
+    && grep -q "^archive:aarch64-apple-darwin	$SHA	[0-9a-f]*	[0-9a-f]*	no$" "$work/compare/compare.tsv"; then
     echo "ok: the comparison names the differing gate and archive"
 else
     echo "FAILED: the differing comparison:"; printf '%s\n' "$out"; failed=1

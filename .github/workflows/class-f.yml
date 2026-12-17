@@ -5,20 +5,19 @@
 # scripts/hosted-evidence.sh reads. The legs:
 #   - determinism, docs, formal, owner-replay on Linux x86-64; the hunt's judgments on macOS
 #     arm64 (its whole-run time budget is class Q: recorded here, judged by the quiet Mac);
-#     limits-linux-arm64 on Linux arm64;
-#   - the archives of aarch64-unknown-linux-gnu (Linux arm64) and aarch64-apple-darwin (macOS
-#     arm64, where the runner's toolchain gives the lock's Z3 library; otherwise the mismatch is
-#     recorded), each compared byte for byte with the gate machine's `release` gate archive of the
-#     same commit by scripts/hosted-compare.sh. The archive of x86_64-unknown-linux-gnu is the
-#     `archive` leg of linux-x86-64.yml, and `limits-linux` its leg too; `native` is in the hosted
-#     test run of validate.yml. None is run twice.
+#   - the archive of aarch64-apple-darwin (macOS arm64, where the runner's toolchain gives the
+#     lock's Z3 library; otherwise the mismatch is recorded), compared byte for byte with the gate
+#     machine's `release` gate archive of the same commit by scripts/hosted-compare.sh.
+#     `limits-linux` is a leg of linux-x86-64.yml, tracking only; `native` is in the hosted test
+#     run of validate.yml. None is run twice.
+# The Linux arm64 legs (limits-linux-arm64 and archive-linux-arm64) stop until a Linux arm64
+# target returns, not before v1.0 is tagged (ADR 0124's amendment of 2026-12-17, #3263).
 # The job `attest` makes GitHub's build-provenance attestations of the archives this run built;
 # it alone may write an attestation and request an OIDC token, and it runs no code of the
 # repository.
 #
-# This workflow is not a gate yet: the gate machine runs every gate of the night set, and the Mac's
-# copy of a gate leaves it only after a week in which the hosted result matches the Mac's on the
-# same commits (#3207; docs/release-gates.md rule 4 stands). No job holds a
+# This workflow is not a gate, and no hosted result enters a release record (ADR 0124's amendment
+# of 2026-12-17, #3263): release validation is the gate machine's run alone. No job holds a
 # secret, the token is read-only but for `dispatch` and `attest`, and every action is pinned by
 # its full commit hash.
 name: Class F gates (hosted)
@@ -103,16 +102,6 @@ jobs:
             triple: x86_64-unknown-linux-gnu
             z3: true
             docker: false
-          - leg: limits-linux-arm64
-            runner: ubuntu-24.04-arm
-            triple: aarch64-unknown-linux-gnu
-            z3: false
-            docker: true
-          - leg: archive-linux-arm64
-            runner: ubuntu-24.04-arm
-            triple: aarch64-unknown-linux-gnu
-            z3: false
-            docker: true
     steps:
       - name: Check out the exact commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

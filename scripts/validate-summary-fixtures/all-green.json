@@ -1,6 +1,6 @@
 {
  "description": "every build and partition passed on every platform",
- "evidence": {"linux-x86-64": {}, "linux-arm64": {}, "macos-arm64": {}},
+ "evidence": {"linux-x86-64": {}, "macos-arm64": {}},
  "jobs": {},
  "expect": {
   "result": "PASS",

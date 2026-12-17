@@ -3,8 +3,7 @@
  "evidence": {
   "linux-x86-64": {
    "tamper": "1"
-  },
-  "linux-arm64": {}
+  }
  },
  "jobs": {
   "Build macos-arm64": {

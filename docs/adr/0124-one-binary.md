@@ -891,3 +891,58 @@ What the runner shows is tested evidence on real Intel cores, not a proof. Solve
 **What does not change.** The seccomp and `sandbox-exec` confinement are installed and tested on each target, never skipped; no gate runs under emulation as native evidence; every gate of rule 31 keeps running, and the gate machine can still run each one; no foreign code enters a Una program.
 
 **Cost.** No algorithm, run-time work or binary changes. The hosted legs take runner time per gated commit, outside the gate machine; the checker adds an O(n) digest check of the artifacts.
+
+## Amendment (2026-12-17): Linux leaves the shipped targets; release validation only on the gate machine; Linux x86-64 on a hosted runner is tracking only; Linux arm64 returns after v1.0 (rules 1 and 31, Owner decisions 116 and 117, #3263)
+
+- Status: Accepted (2026-12-17) by the Owner, decision 118. Records Owner decisions 116 and 117 of 2026-12-17 (the reformulation of the project's process). Written on 2026-12-17 for #3263. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Issue: #3263.
+
+**Why.** Rule 31 requires the `limits` gate and the confinement cases of the Conformance "natively on each target, on an arm64 Mac, in a native `linux/arm64` container and on a native x86-64 Linux machine, never under emulation, before each release". The amendment of 2026-11-27 lets a GitHub-hosted runner be the native x86-64 Linux machine. The amendment of 2026-11-29 adds an Intel Mac, which may be a hosted runner. The amendment of 2026-12-13 lets the `linux/arm64` container run on a hosted arm64 runner and lets a hosted macOS arm64 run be recorded as extra evidence. The Owner decided on 2026-12-17:
+- Linux leaves the shipped targets, starting with v0.5.7;
+- formal release validation runs only on the gate machine, an arm64 Mac, and no hosted result enters a release record;
+- Linux x86-64 stays on GitHub Actions as a tracking signal that never blocks a merge or a release;
+- Linux arm64 returns only after v1.0.
+
+This amendment states what rule 1, rule 31 and the three amendments above mean under that decision.
+
+**The change.**
+
+1. **The shipped target.** The only shipped target is `aarch64-apple-darwin`, the single line of `scripts/release-targets.txt`. A release ships `una-<version>-aarch64-apple-darwin.tar.gz`, its digest and its validation summary, and no Linux archive. `x86_64-apple-darwin` (amendment of 2026-11-29) is not shipped, because its native evidence could only come from a hosted runner.
+2. **Release validation is the gate machine's run alone.** The required gates are those `scripts/release-gates.sh` requires for the gate machine and for `aarch64-apple-darwin`. They run on the gate machine, natively, on the gated SHA, and their run is the release verdict. No hosted run is release evidence: not under the amendment of 2026-11-27, not under the amendment of 2026-11-29, and not under the amendment of 2026-12-13, whose clause on hosted macOS arm64 runs as extra evidence is suspended with the rest of it. The validation record and the public summary name no hosted run. "Every existing gate keeps running" in rule 31 reads: every gate required for the gate machine and the shipped target keeps running.
+3. **The Linux gates.** `linux`, `limits-linux`, `linux-arm64`, `hunt-linux-arm64` and `limits-linux-arm64` are not required and not run by a release run or by the nightly run. They stay in `scripts/release-gates.sh` and can still be run by name. The phases of `release`, `reproducible` and `toolchain-free` that build or read a Linux archive or hosted evidence do not run. `scripts/hosted-evidence.sh` stays in the tree, and no required gate calls it.
+4. **Linux x86-64 as a tracking signal.** `.github/workflows/linux-x86-64.yml` keeps its legs `linux` (the workspace tests and the timing oracles), `limits-linux` and `z3-library`. Its `archive` leg is removed, so `scripts/release.sh` and `scripts/check-release.sh` keep refusing every target that is not shipped. Its result:
+   - is never a condition of a merge or of a release, never a gate, and never part of a validation record;
+   - is read by the maintainers. A failure that shows a defect in `una` becomes a card like any other finding, with the priority its effect deserves; a security defect becomes a security card. A timing result is recorded and becomes a card when it fails, as `docs/release-gates.md` §2, "Time-based checks", says.
+
+   What the run shows is tested behaviour on real x86-64 cores, not a claim about any release. The `[library]` line of `x86_64-unknown-linux-gnu` and every toolchain table in `supply-chain/z3.lock` stay as they are: the tracking legs check against them, and a pinned line for a triple that is not shipped is not a claim that it ships.
+5. **Linux arm64 stops until after v1.0.** The hosted Linux arm64 jobs (the `ubuntu-24.04-arm` rows of `.github/workflows/validate.yml` and the Linux arm64 legs of `.github/workflows/class-f.yml`) stop with the Docker gates of item 3. The reading of the amendment of 2026-12-13 for the `linux/arm64` container is suspended until a Linux arm64 target returns.
+6. **Rule 1's merge conditions on `main`.** `docs/release-gates.md` rule 1 no longer stops merges on a Linux failure on `main`. It no longer asks for a `linux-arm64` PASS on a pull request that changes `scripts/local-ci.sh` or its image.
+7. **How a Linux target returns.** Each return needs a later dated amendment of this record that the Owner signs, and its line in `scripts/release-targets.txt` in the same pull request as its tests.
+   - `x86_64-unknown-linux-gnu`: the Owner decides when 1.0 is prepared whether v1.0 ships it, and where its release evidence comes from. The gate machine cannot run x86-64 Linux natively (#1442).
+   - `aarch64-unknown-linux-gnu`: not before v1.0 is tagged.
+   - Either way, every gate of that target passes natively on the gated SHA, with no fallback to an emulated leg, and the target's library digest in `supply-chain/z3.lock` is shown again by cold builds of the current pin.
+8. **Installation.** Releases tagged with Linux archives (v0.5.6 and earlier) keep them, and the installer keeps installing them on Linux. On Linux, the installer refuses a later version before any download. Its message names the last release with a Linux archive and says that Linux is not a shipped target now.
+9. **The Linux rules of this record stay, dormant.** The Linux text of every rule of this record and of its amendments stays the rule for any Linux build of `una`, and it binds again when a Linux target returns. The code that builds for Linux stays in the tree. No Linux safety mechanism is removed or weakened: the solver child's seccomp filter, Landlock, and the refusal of `scripts/limits.sh` to run under emulation all stay.
+10. **Other accepted records that name a Linux target as shipped** apply to the shipped targets this amendment sets:
+   - ADR 0133 slice 8 exit criterion 2, "both shipped targets";
+   - ADR 0144's L/KB case, "every shipped target ... the hosted x86-64 evidence";
+   - ADR 0143 rule 25, the WSL 2 route from the Linux x86-64 archive.
+
+   Each is read against the shipped targets this amendment sets, until a Linux target returns.
+
+**When it applies.** To each release whose gated commit has `scripts/release-targets.txt` without the Linux lines, starting with v0.5.7.
+
+**Trust.** The macOS arm64 release keeps the same trust as before. GitHub's infrastructure is no longer a party to any release record, because no hosted run joins one. The tracking run adds no trusted party, because nothing rests on it.
+
+**What does not change.**
+- Solver `unknown` stays an error.
+- No foreign code enters a Una program or the toolchain.
+- Tags, releases and publication stay the Owner's alone (Owner decision 49).
+- No gate runs under emulation as native evidence.
+- The confinement of the solver child is installed and tested on the shipped target, never skipped.
+- The `aarch64-apple-darwin` target, its library digest and its gates are unchanged.
+
+**Cost.** No algorithm, run-time work or binary changes. The gate machine stops building Linux archives and running the Linux gates. That saves about 1.5 to 2.7 hours of its time per run.
+- **Linux users:** they get no new release, and so no later fix, security fixes included, until a Linux target returns. Fixes are never backported.
+- **Windows users of the WSL 2 route:** the same applies.
+- **The Linux confinement code:** the tracking run still exercises it on x86-64. On arm64 Linux nothing exercises it before v1.0.

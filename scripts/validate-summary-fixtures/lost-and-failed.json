@@ -1,6 +1,6 @@
 {
  "description": "macOS lost to the runner pool and a real failure on linux-x86-64: a code failure, not re-queued",
- "evidence": {"linux-x86-64": {"shards": {"1": "fail", "2": "pass", "q": "pass"}}, "linux-arm64": {}},
+ "evidence": {"linux-x86-64": {"shards": {"1": "fail", "2": "pass", "q": "pass"}}},
  "jobs": {
   "Build macos-arm64": {"conclusion": "cancelled", "runner_id": 0, "steps": 0, "annotations": ["The job was not acquired by Runner of type hosted even after multiple attempts"]},
   "Test macos-arm64 1": {"conclusion": "skipped"}, "Test macos-arm64 2": {"conclusion": "skipped"}, "Test macos-arm64 q": {"conclusion": "skipped"},

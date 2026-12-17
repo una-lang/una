@@ -5,11 +5,11 @@ In five minutes you install Una, write a function with a contract, watch `una ch
 Every code block here is tested against this release, except that the outputs shown in `text` blocks are not compared with a run.
 
 > [!NOTE]
-> Una runs on macOS on arm64, on Linux on arm64 and x86-64, and on Windows through WSL 2. [More about installing](#more-about-installing) lists the supported systems.
+> Una runs on macOS on arm64. From 0.5.7, Linux is not a shipped target: on Linux on arm64 and x86-64, and on Windows through WSL 2, the last release is 0.5.6, installed with `UNA_VERSION=0.5.6`. [More about installing](#more-about-installing) lists the supported systems.
 
 ## 1. Install
 
-Una runs on macOS on Apple silicon (arm64), on Linux on arm64 and x86-64 with glibc 2.28 or later, and on Windows through WSL 2. Install it as the user who will run it, not as root, and with no `sudo`.
+Una runs on macOS on Apple silicon (arm64). On Linux on arm64 and x86-64 with glibc 2.28 or later, and on Windows through WSL 2, the last release is 0.5.6: Linux is not a shipped target from 0.5.7, and the installer there refuses a later version with "Linux is not a shipped target from v0.5.7; the last Linux release is v0.5.6: run the installer with UNA_VERSION=0.5.6". Install it as the user who will run it, not as root, and with no `sudo`.
 
 Run the installer:
 
@@ -157,8 +157,8 @@ An agent runs the same loop: `una fmt .`, `una fix .`, then `una --json check .`
 | System | Supported | What `una build` needs in addition |
 | --- | --- | --- |
 | macOS on arm64 (Apple silicon) | Yes | Nothing: `una` has its own linker |
-| Linux on arm64 or x86-64, with glibc 2.28 or later and a 64-bit userland | Yes | A C compiler available as `cc`, such as gcc or clang, with the C library's development files (`sudo apt install build-essential` on Ubuntu and Debian) |
-| Windows 10 (version 2004 or later) or Windows 11, through WSL 2 with Ubuntu 24.04 | Yes, with the Linux release ([below](#windows-through-wsl-2)) | The same as on Linux |
+| Linux on arm64 or x86-64, with glibc 2.28 or later and a 64-bit userland | Up to 0.5.6 only: run the installer with `UNA_VERSION=0.5.6` | A C compiler available as `cc`, such as gcc or clang, with the C library's development files (`sudo apt install build-essential` on Ubuntu and Debian) |
+| Windows 10 (version 2004 or later) or Windows 11, through WSL 2 with Ubuntu 24.04 | Up to 0.5.6 only, with the Linux release ([below](#windows-through-wsl-2)) | The same as on Linux |
 
 `una check`, `una test` and `una run` need no other program on any of them.
 
@@ -166,7 +166,7 @@ The Linux release is tested on Ubuntu 22.04, Debian 12 and AlmaLinux 8. Ubuntu 2
 
 Not supported: macOS on Intel processors, Linux with musl (Alpine, for example), Linux with a glibc older than 2.28, a 32-bit userland on a 64-bit kernel, and Windows outside WSL 2 ([ADR 0143](../adr/0143-a-windows-target.md) plans a native Windows target). On these systems the installer stops with a message before it downloads anything.
 
-**Earlier releases.** The installer installs release 0.4.0 or later. Linux on x86-64 has releases from 0.5.3 on. On Linux on arm64, the releases 0.4.0 to 0.5.1 need glibc 2.39 or later (Ubuntu 24.04, for example). The installer refuses a release that has no archive for your system, or that would not start on it.
+**Earlier releases.** The installer installs release 0.4.0 or later. Linux has no release after 0.5.6, and Linux on x86-64 has releases from 0.5.3 to 0.5.6. On Linux on arm64, the releases 0.4.0 to 0.5.1 need glibc 2.39 or later (Ubuntu 24.04, for example). The installer refuses a release that has no archive for your system, or that would not start on it.
 
 ### What the installer does
 
@@ -214,7 +214,7 @@ curl -fsSL https://raw.githubusercontent.com/una-lang/una/main/install.sh | sh -
 
 ### Windows: through WSL 2
 
-Una has no native Windows release yet. On Windows, run it in WSL 2, the Windows Subsystem for Linux, with Ubuntu 24.04. WSL 2 runs a real Linux kernel, so the Linux release runs there unchanged.
+Una has no native Windows release yet. On Windows, run it in WSL 2, the Windows Subsystem for Linux, with Ubuntu 24.04. Since Linux is not a shipped target from 0.5.7, this route ends at 0.5.6: run the installer with `UNA_VERSION=0.5.6` until a Linux target returns. WSL 2 runs a real Linux kernel, so the Linux release runs there unchanged.
 
 1. In PowerShell, install WSL with Ubuntu 24.04, then restart if asked:
 

@@ -147,14 +147,16 @@ fn the_clone_gate_checks_out_exactly_the_commit_and_records_it() {
     assert!(record.contains(&format!("| clone | PASS | {} | `{}` |", row[3], row[4])));
     assert!(
         record.contains(
-            "- Shipped targets (`scripts/release-targets.txt`): `aarch64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`\n"
+            "- Shipped targets (`scripts/release-targets.txt`): `aarch64-apple-darwin`\n"
         ),
         "{record}"
     );
-    // A run of some gates is not a validation of the commit.
+    // A run of some gates is not a validation of the commit. The required gates are the gate
+    // machine's and its one shipped target's: no Linux gate is required (ADR 0124's amendment of
+    // 2026-12-17, #3263).
     assert!(
         record.contains(
-            "Verdict: INCOMPLETE (not run: formal, limits, solver-identity, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, linux, limits-linux, release, reproducible, docs, toolchain-free, limits-linux-arm64, hunt-linux-arm64, linux-arm64)"
+            "Verdict: INCOMPLETE (not run: formal, limits, solver-identity, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, release, reproducible, docs, toolchain-free)"
         ),
         "{record}"
     );
@@ -823,12 +825,16 @@ fn container_env(text: &str, runs: &str, serial: &str) -> Vec<(String, String)> 
 /// and each Linux leg's two containers, with the environment the script gives them; the `linux`
 /// leg both native (an x86-64 Docker engine) and emulated (`UNA_LOCAL_CI_SERIAL`).
 fn local_ci_legs(script: &Path, text: &str) -> Vec<(&'static str, Result<Vec<String>, String>)> {
-    let linux = |serial: &str| {
+    let linux = |serial: &str, target: &str| {
         let tests = local_ci_listing(
             script,
             "container",
             &container_env(text, "\"$image\" scripts/local-ci.sh $mode", serial),
         )?;
+        // The second container packs and checks the archive only of a shipped target (#3263).
+        if !shipped(target) {
+            return Ok(tests);
+        }
         let archive = local_ci_listing(
             script,
             "release-pack",
@@ -842,17 +848,27 @@ fn local_ci_legs(script: &Path, text: &str) -> Vec<(&'static str, Result<Vec<Str
     };
     vec![
         ("mac", local_ci_listing(script, "host", &[])),
-        ("linux-arm64", linux("")),
-        ("linux, native", linux("")),
-        ("linux, emulated", linux("1")),
+        ("linux-arm64", linux("", "aarch64-unknown-linux-gnu")),
+        ("linux, native", linux("", "x86_64-unknown-linux-gnu")),
+        ("linux, emulated", linux("1", "x86_64-unknown-linux-gnu")),
     ]
+}
+
+/// Whether `scripts/release-targets.txt` lists `target`.
+fn shipped(target: &str) -> bool {
+    let output = release_targets(&root().join("scripts/release-targets.txt"));
+    assert!(output.status.success());
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line == target)
 }
 
 /// The steps that docs/release-gates.md documents for each leg of `scripts/local-ci.sh`, of the
 /// steps `declared`: `mac` runs every step; the Linux legs run every step but the released
 /// sections of CHANGELOG.md, which their host checks before the containers start, and the
 /// emulated `linux` leg none of the three timing steps either (§2 "Each check once", the rows
-/// `mac`, `linux`, `linux-arm64`).
+/// `mac`, `linux`, `linux-arm64`). A Linux leg whose target is not shipped packs and checks no
+/// archive (#3263): none of the steps of the release container.
 fn local_ci_documented_legs(declared: &[String]) -> Vec<(&'static str, Vec<String>)> {
     let without = |skipped: &[&str]| -> Vec<String> {
         declared
@@ -862,13 +878,28 @@ fn local_ci_documented_legs(declared: &[String]) -> Vec<(&'static str, Vec<Strin
             .collect()
     };
     let timing = ["timing-oracles", "timing-crypto", "timing-scaling"];
+    let archive = |target: &str| -> Vec<&'static str> {
+        if shipped(target) {
+            vec![]
+        } else {
+            vec!["pack", "load-commands", "check-release"]
+        }
+    };
+    let arm64 = archive("aarch64-unknown-linux-gnu");
+    let x86_64 = archive("x86_64-unknown-linux-gnu");
     vec![
         ("mac", without(&[])),
-        ("linux-arm64", without(&["released-sections"])),
-        ("linux, native", without(&["released-sections"])),
+        (
+            "linux-arm64",
+            without(&[&["released-sections"][..], &arm64[..]].concat()),
+        ),
+        (
+            "linux, native",
+            without(&[&["released-sections"][..], &x86_64[..]].concat()),
+        ),
         (
             "linux, emulated",
-            without(&[&["released-sections"][..], &timing[..]].concat()),
+            without(&[&["released-sections"][..], &timing[..], &x86_64[..]].concat()),
         ),
     ]
 }
@@ -3275,10 +3306,32 @@ fn the_shipped_targets_are_one_list_that_fails_closed() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    // Since ADR 0124's amendment of 2026-12-17 (#3263), the macOS arm64 target alone.
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "aarch64-apple-darwin\naarch64-unknown-linux-gnu\nx86_64-unknown-linux-gnu\n"
+        "aarch64-apple-darwin\n"
     );
+    // The release scripts of this checkout refuse the Linux targets, before anything is built.
+    for target in ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"] {
+        for (script, says) in [
+            ("scripts/release.sh", "the targets a release packs"),
+            ("scripts/check-release.sh", "the targets a release checks"),
+        ] {
+            let output = Command::new("sh")
+                .arg(root().join(script))
+                .arg(target)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{script} {target}: {stderr}");
+            assert!(
+                stderr.contains(&format!(
+                    "error: {target} is not a shipped target; scripts/release-targets.txt lists {says}"
+                )),
+                "{script} {target}: {stderr}"
+            );
+        }
+    }
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("release-targets");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
