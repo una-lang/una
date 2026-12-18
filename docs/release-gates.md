@@ -4,7 +4,7 @@ Status: Normative for the project's workflow (#232). Merges, tags and releases r
 
 ## 1. The rules
 
-1. **A merge into `main`** needs an `ops/pr-check.sh` PASS on the pull request's exact head (Owner decision 123, item 4, #3270). It replaces the `scripts/local-ci.sh` PASS this rule asked for before.
+1. **A merge into `main`** needs an `ops/pr-check.sh` PASS on the pull request's exact head; a PASS carries to a later head of the same branch only when its whole-PR verbatim patch-id is identical and `main` changed none of the pull request's files (Owner decision 119, step 8 and A5; decision 123, item 4; #3270). It replaces the `scripts/local-ci.sh` PASS this rule asked for before.
    - **The record.** `ops/pr-check.sh` runs on the gate machine, outside this repository (`docs/compiler/testing.md` §9). On a PASS it prints `pr-check: PASS <sha>`, with the full SHA of the head it checked, and records the PASS for that SHA. `ops/merge.sh`, which merges, reads that record before it merges.
 2. **A tag** `v<version>` needs a run of `scripts/release-gates.sh` in which every required gate (§2, "The shipped targets") is PASS, on the gated SHA: the commit of `main` after the release pull request.
    - Since 2026-11-11 (#1903, #1939) the required gates are those of the gate machine and of each shipped target, and the emulated `linux` gate is required only when `x86_64-unknown-linux-gnu` ships; see the dated note "The `linux` gate leaves the required set" in §2, which reads ADR 0124 rule 31's "each target" as each shipped target.
