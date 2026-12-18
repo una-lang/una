@@ -74,7 +74,10 @@ STRIP_ROW = re.compile(
 STRIP_NONE = "None: the release gate did not run or did not record the strip tool."
 # Every character but "\n" at which str.splitlines() ends a line.
 OTHER_BREAKS = re.compile("[\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]")
-VERDICT = re.compile(r"Verdict: (PASS \(every gate\)|FAIL \([a-z0-9, -]+\)|INCOMPLETE \(not run: [a-z0-9, -]+\))")
+# A run whose gates could reach the network (#2707) carries "; inputs NOT hermetic" in its verdict.
+VERDICT = re.compile(
+    r"Verdict: ((?:PASS \(every gate|FAIL \([a-z0-9, -]+|INCOMPLETE \(not run: [a-z0-9, -]+)(?:; inputs NOT hermetic)?\))"
+)
 
 
 def fail(message):
@@ -183,6 +186,10 @@ def main():
         text += ["**Unchecked: written without the privacy pattern; not for publication.**", ""]
     if neutrality_unchecked:
         text += ["**Unchecked: the pages were not checked against the neutrality pattern; not for publication.**", ""]
+    # A run whose gates could reach the network (#2707) says so at the top too, besides its
+    # verdict line.
+    if "inputs NOT hermetic" in verdict:
+        text += ["**Not hermetic: the gates of this run could reach the network (docs/release-gates.md §2, Hermetic runs).**", ""]
     text += [f"- Commit: `{commit}`", f"- Run: {run.group(1)}, {run.group(2)}",
              f"- Toolchain: {run.group(3)}; {run.group(4)}", ""]
     text += ["| Gate | Result | Seconds |", "| --- | --- | --- |"]

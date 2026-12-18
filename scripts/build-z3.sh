@@ -109,6 +109,10 @@ trap 'rm -rf "${work:?}"' EXIT
 tarball="$work/$source"
 if [ -n "$source_file" ]; then
     cp "$source_file" "$tarball"
+elif [ "${UNA_OFFLINE:-}" = 1 ]; then
+    # An offline gate run (#2707) never downloads: scripts/release-gates.sh passes the tarball
+    # that readiness fetched as UNA_Z3_SOURCE, which scripts/z3-library.sh hands over as --source.
+    fail "offline run (UNA_OFFLINE=1), and no local copy of $source: readiness fetches it (scripts/hermetic-fetch.sh), and UNA_Z3_SOURCE names it"
 else
     echo "downloading $mirror"
     curl --fail --location --silent --show-error --retry 3 --output "$tarball" "$mirror" \

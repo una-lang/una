@@ -175,7 +175,7 @@ if [ "${1:-}" = --linux ] || [ "${1:-}" = --linux-arm64 ]; then
     # when the checkout is a worktree, whose .git links outside the mount. The Linux legs build the
     # development profile unoptimized, as the release gates do (#1697), unless the caller sets
     # CARGO_PROFILE_DEV_OPT_LEVEL.
-    docker run --rm --platform "linux/$arch" \
+    docker run --rm --pull=never --platform "linux/$arch" \
         --user 1000:1000 \
         --volume "$root:/work" \
         --volume "$volume:/work/target" \
@@ -219,7 +219,7 @@ if [ "${1:-}" = --linux ] || [ "${1:-}" = --linux-arm64 ]; then
             "una-local-ci-z3-cache$suffix:/opt/z3-cache" \
             || fail "handing the release container's volumes to its user"
         echo "== packing and checking the release archive of $target in $release_image"
-        docker run --rm --platform "linux/$arch" \
+        docker run --rm --pull=never --platform "linux/$arch" \
             --user 1000:1000 \
             --volume "$root:/work" \
             --volume "$volume:/work/target" \

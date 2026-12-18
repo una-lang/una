@@ -55,6 +55,9 @@ fn gates_again(sha: &str, out: &Path, gates: &[&str]) -> Output {
         .env_remove("UNA_PRIVACY_PATTERN")
         .env_remove("UNA_NEUTRALITY_PATTERN")
         .env("UNA_GATES_UNCHECKED", "1")
+        // The real clone of this checkout has scripts/hermetic-fetch.sh (#2707): its fetch of the
+        // gates' inputs is tested on a stub (the_inputs_are_checked_before_the_gates_and_the_gates_run_offline).
+        .env("UNA_GATES_HERMETIC", "0")
         .env("UNA_GATES_MIN_FREE_GB", FREE_GB)
         .output()
         .unwrap()
@@ -388,6 +391,9 @@ fn gates_preflight(
         .env_remove("UNA_PRIVACY_PATTERN")
         .env_remove("UNA_NEUTRALITY_PATTERN")
         .env("UNA_GATES_UNCHECKED", "1")
+        // The real clone of this checkout has scripts/hermetic-fetch.sh (#2707): its fetch of the
+        // gates' inputs is tested on a stub (the_inputs_are_checked_before_the_gates_and_the_gates_run_offline).
+        .env("UNA_GATES_HERMETIC", "0")
         .env("UNA_GATES_MIN_FREE_GB", FREE_GB)
         .envs(env.iter().copied())
         .output()
@@ -1486,6 +1492,24 @@ fn the_clone_release_tag_is_undone_and_only_in_the_clone() {
     );
 }
 
+/// Runs `scripts/hermetic-test.sh` (#2707): the readers of the hermetic gate runs, with no
+/// network, on scratch caches and repositories of its own.
+#[test]
+fn the_hermetic_inputs_pass_their_self_test() {
+    let output = Command::new("bash")
+        .arg(root().join("scripts/hermetic-test.sh"))
+        .env("TMPDIR", env!("CARGO_TARGET_TMPDIR"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("hermetic-test: PASS"));
+}
+
 /// Runs `scripts/release-gates-quiet-test.sh` (#2780): the wait for a quiet machine before each
 /// class Q gate, on a stand-in machine and clock, and the real readers of this machine.
 #[test]
@@ -1652,7 +1676,10 @@ fn a_class_q_gate_on_a_machine_that_is_never_quiet_could_not_run() {
     );
     assert_eq!(output.status.code(), Some(3), "{}", text(&output));
     let record = std::fs::read_to_string(out.join("record.md")).unwrap();
-    assert!(record.contains(", limits-linux)"), "{record}");
+    assert!(
+        record.contains(", limits-linux; inputs NOT hermetic)"),
+        "{record}"
+    );
     // Reading the hosted evidence measures nothing here: limits-linux off an x86-64 engine does
     // not wait, whatever the machine.
     let output = gates_of(
@@ -2384,6 +2411,40 @@ fn the_summary_is_the_template_of_the_record_and_nothing_else() {
             strip = "e".repeat(64),
         )
     );
+    // #2707: a run whose gates could reach the network carries "; inputs NOT hermetic" on its
+    // verdict line; the summary copies that line and opens with a line that says so. Any other
+    // text after the verdict's reason is refused.
+    for verdict in [
+        "PASS (every gate; inputs NOT hermetic)",
+        "FAIL (deps; inputs NOT hermetic)",
+        "INCOMPLETE (not run: deps, build; inputs NOT hermetic)",
+    ] {
+        let (code, written) = summary(
+            &dir,
+            "9.9.9",
+            &record.replace("Verdict: PASS (every gate)", &format!("Verdict: {verdict}")),
+            Some("not-in-the-summary"),
+        );
+        assert_eq!(code, Some(0), "{verdict}");
+        assert!(
+            written.contains(&format!("\nVerdict: {verdict}\n")),
+            "{written}"
+        );
+        assert!(
+            written.contains("\n**Not hermetic: the gates of this run could reach the network"),
+            "{written}"
+        );
+    }
+    let (code, _) = summary(
+        &dir,
+        "9.9.9",
+        &record.replace(
+            "Verdict: PASS (every gate)",
+            "Verdict: PASS (every gate; inputs hermetic enough)",
+        ),
+        Some("not-in-the-summary"),
+    );
+    assert_eq!(code, Some(1));
     // A record whose lines end anywhere but at "\n" is refused (#1971): a carriage return in
     // a copied line would otherwise end it for the summary, and the text after it would pose
     // as the dependency audit, the first one the summary finds. The same for each other
@@ -3198,6 +3259,9 @@ fn gates_with_docker(
         .env("PATH", format!("{}:{inherited}", bin.display()))
         .env_remove("UNA_PRIVACY_PATTERN")
         .env("UNA_GATES_UNCHECKED", "1")
+        // The real clone of this checkout has scripts/hermetic-fetch.sh (#2707): its fetch of the
+        // gates' inputs is tested on a stub (the_inputs_are_checked_before_the_gates_and_the_gates_run_offline).
+        .env("UNA_GATES_HERMETIC", "0")
         .env("UNA_GATES_MIN_FREE_GB", FREE_GB)
         .env_remove("DOCKER_CONTEXT")
         .env_remove("DOCKER_HOST");
@@ -3846,6 +3910,12 @@ fn gates_of(
         .env_remove("UNA_GATES_HOSTED_MINUTES")
         .env_remove("UNA_PRIVACY_PATTERN")
         .env_remove("UNA_NEUTRALITY_PATTERN")
+        // An enclosing gate run's offline settings (#2707) are its own: the fixture's run sets
+        // them, or not, as its inputs say.
+        .env_remove("UNA_OFFLINE")
+        .env_remove("CARGO_NET_OFFLINE")
+        .env_remove("UNA_Z3_SOURCE")
+        .env_remove("RUSTUP_AUTO_INSTALL")
         .env("UNA_GATES_UNCHECKED", "1")
         .env("UNA_GATES_MIN_FREE_GB", FREE_GB)
         .envs(env.iter().copied())
@@ -4166,10 +4236,22 @@ fn the_verdict_fails_unless_the_archives_are_exactly_the_shipped_targets() {
     // the record, and the exit status follows the verdict (#1933): 1 for FAIL, 3 for INCOMPLETE.
     for (targets, verdict, code) in [
         (&[darwin, linux][..], "Verdict: INCOMPLETE (not run:", 3),
-        (&[darwin][..], "Verdict: FAIL (archives)\n", 1),
-        (&[darwin, linux, x86][..], "Verdict: FAIL (archives)\n", 1),
+        (
+            &[darwin][..],
+            "Verdict: FAIL (archives; inputs NOT hermetic)\n",
+            1,
+        ),
+        (
+            &[darwin, linux, x86][..],
+            "Verdict: FAIL (archives; inputs NOT hermetic)\n",
+            1,
+        ),
         // The right number of archives, one of the wrong target.
-        (&[darwin, x86][..], "Verdict: FAIL (archives)\n", 1),
+        (
+            &[darwin, x86][..],
+            "Verdict: FAIL (archives; inputs NOT hermetic)\n",
+            1,
+        ),
     ] {
         plant(&out, targets, false);
         let output = gates_of(&script, &sha, &out, &["deps"], &source, &[]);
@@ -4189,7 +4271,10 @@ fn the_verdict_fails_unless_the_archives_are_exactly_the_shipped_targets() {
     );
     let record = std::fs::read_to_string(out.join("record.md")).unwrap();
     assert_eq!(result_of(&out, "release"), "PASS", "{record}");
-    assert!(record.contains("Verdict: FAIL (archives)\n"), "{record}");
+    assert!(
+        record.contains("Verdict: FAIL (archives; inputs NOT hermetic)\n"),
+        "{record}"
+    );
     assert_eq!(output.status.code(), Some(1));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -5484,7 +5569,10 @@ fn sanitize_runs_in_its_own_clone_beside_build_and_deps_and_every_other_gate_alo
         if fail.is_empty() {
             assert!(record.contains("Verdict: INCOMPLETE"), "{record}");
         } else {
-            assert!(record.contains("Verdict: FAIL (sanitize)"), "{record}");
+            assert!(
+                record.contains("Verdict: FAIL (sanitize; inputs NOT hermetic)"),
+                "{record}"
+            );
         }
         for (gate, result) in got.iter().map(|row| row.split_once(' ').unwrap()) {
             assert!(
@@ -6186,7 +6274,10 @@ fn a_stopped_run_stops_sanitize_and_a_sanitize_without_its_row_is_a_fail() {
         "{sanitize}"
     );
     let record = std::fs::read_to_string(out.join("record.md")).unwrap();
-    assert!(record.contains("Verdict: FAIL (sanitize)"), "{record}");
+    assert!(
+        record.contains("Verdict: FAIL (sanitize; inputs NOT hermetic)"),
+        "{record}"
+    );
     // The start message names only the gates of the run that sanitize runs beside (L5).
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
@@ -6647,6 +6738,7 @@ fn the_deps_gate_fetches_the_locked_crates_before_the_offline_audit_and_fails_on
             .env("CARGO_HOME", dir.join("cargo-home"))
             .env("STUB_LOG", &log)
             .env("STUB_FETCH_FAIL", fail)
+            .env_remove("UNA_OFFLINE")
             .current_dir(&work)
             .output()
             .unwrap();
@@ -6665,5 +6757,303 @@ fn the_deps_gate_fetches_the_locked_crates_before_the_offline_audit_and_fails_on
             .collect();
         assert_eq!(after_db, calls, "{fail}: {logged}");
     }
+    // #2707: an offline run (UNA_OFFLINE=1) audits against the database scripts/hermetic-fetch.sh
+    // fetched: it never runs `cargo deny fetch db`, and takes the database only when the fetch's
+    // stamp in the cache (advisory-db.fetched) names its current commit and is at most 24 hours
+    // old; then it runs the same fetch (offline, a check of the cache), audits and record as an
+    // online run. A stamp 25 hours old, one of another commit, or none fails the gate before any
+    // audit.
+    let commit = String::from_utf8(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&db)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let cache = dir.join("fetch-cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    for (stamp, code, says, calls) in [
+        (
+            Some(format!("{now} {commit}\n")),
+            0,
+            "deps: PASS",
+            &[fetch, fetch_fuzz, deny, deny_fuzz, record][..],
+        ),
+        (
+            Some(format!("{} {commit}\n", now - 25 * 3600)),
+            1,
+            "fetched 25 hours ago, over 24",
+            &[][..],
+        ),
+        (
+            Some(format!("{now} {}\n", "0".repeat(40))),
+            1,
+            "not the commit",
+            &[][..],
+        ),
+        (
+            None,
+            1,
+            "no record of when the advisory database was fetched",
+            &[][..],
+        ),
+    ] {
+        match &stamp {
+            Some(text) => std::fs::write(cache.join("advisory-db.fetched"), text).unwrap(),
+            None => {
+                let _ = std::fs::remove_file(cache.join("advisory-db.fetched"));
+            }
+        }
+        let log = dir.join("log-offline");
+        let _ = std::fs::remove_file(&log);
+        let output = Command::new("bash")
+            .arg(root().join("scripts/deps-audit.sh"))
+            .env("PATH", &path)
+            .env("CARGO_HOME", dir.join("cargo-home"))
+            .env("UNA_FETCH_CACHE", &cache)
+            .env("STUB_LOG", &log)
+            .env("STUB_FETCH_FAIL", "")
+            .env("UNA_OFFLINE", "1")
+            .current_dir(&work)
+            .output()
+            .unwrap();
+        let both = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "offline {stamp:?}: {both}"
+        );
+        assert!(both.contains(says), "offline {stamp:?}: {both}");
+        let logged = std::fs::read_to_string(&log).unwrap_or_default();
+        let after: Vec<&str> = logged
+            .lines()
+            .filter(|line| *line != "deny --version")
+            .collect();
+        assert_eq!(after, calls, "offline {stamp:?}: {logged}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_inputs_are_checked_before_the_gates_and_the_gates_run_offline() {
+    // #2707: once the clone is exact, before the first gate after it, the run has the clone's
+    // scripts/hermetic-fetch.sh verify every network input with no network; what readiness did
+    // not fetch is fetched then, and an input that cannot be fetched stops the run, could not run
+    // (exit 4), before any other gate. The gates then run offline (UNA_OFFLINE=1,
+    // CARGO_NET_OFFLINE=true) with the cached Z3 source, and the record lists the inputs.
+    // UNA_GATES_HERMETIC=0 turns it off, and the record says so. A stand-in hermetic-fetch.sh
+    // logs its arguments, writes a record, and is ready, late or failing as STUB_INPUTS says; a
+    // stand-in deps gate logs what it inherited.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("release-gates-inputs");
+    let source = dir.join("source");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(source.join("scripts")).unwrap();
+    let stub_log = dir.join("stub.log");
+    for (path, text) in [
+        (".gitignore", "target/\n"),
+        ("Cargo.toml", "version = \"9.9.9\"\n"),
+        (
+            "scripts/hermetic-fetch.sh",
+            "#!/bin/sh\necho \"hermetic-fetch.sh $*\" >> \"$STUB_LOG\"\n\
+             case \"$1:$STUB_INPUTS\" in --verify:late | --verify:none | *:none) exit 1 ;; esac\n\
+             while [ $# -gt 0 ]; do [ \"$1\" = --record ] && record=$2; shift; done\n\
+             mkdir -p target && echo z3 > target/z3-source.tar.gz\n\
+             printf 'input\\tpin\\tdetail\\ncrates\\tabc123\\tthe locks\\nz3-source\\te621\\t%s\\n' \
+             \"$(pwd)/target/z3-source.tar.gz\" > \"$record\"\n",
+        ),
+        (
+            "scripts/deps-audit.sh",
+            "#!/bin/sh\necho \"deps-audit.sh UNA_OFFLINE=${UNA_OFFLINE-<unset>} \
+             CARGO_NET_OFFLINE=${CARGO_NET_OFFLINE-<unset>} UNA_Z3_SOURCE=${UNA_Z3_SOURCE-<unset>} \
+             RUSTUP_AUTO_INSTALL=${RUSTUP_AUTO_INSTALL-<unset>}\" \
+             >> \"$STUB_LOG\"\n",
+        ),
+        (
+            "scripts/z3-library.sh",
+            "#!/bin/sh\nlib=$(pwd)/target/stub-z3/libz3shell.a\nmkdir -p \"${lib%/*}\" && echo z3 > \"$lib\" && echo \"$lib\"\n",
+        ),
+    ] {
+        std::fs::write(source.join(path), text).unwrap();
+    }
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .args([
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .current_dir(&source)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    let status = Command::new("chmod")
+        .args([
+            "755",
+            "scripts/hermetic-fetch.sh",
+            "scripts/deps-audit.sh",
+            "scripts/z3-library.sh",
+        ])
+        .current_dir(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    git(&["init", "--quiet"]);
+    git(&["add", "-A"]);
+    git(&["commit", "--quiet", "-m", "inputs"]);
+    let sha = git(&["rev-parse", "HEAD"]);
+    let script = gates_copy(&dir.join("gates"), "aarch64-apple-darwin\n");
+    let out = dir.join("out");
+    let clone_source = out.join("clone/target/z3-source.tar.gz");
+    let run = |inputs: &str, hermetic: Option<&str>| {
+        let _ = std::fs::remove_file(&stub_log);
+        let log = stub_log.to_str().unwrap();
+        let mut env = vec![("STUB_LOG", log), ("STUB_INPUTS", inputs)];
+        if let Some(value) = hermetic {
+            env.push(("UNA_GATES_HERMETIC", value));
+        }
+        let output = gates_of(&script, &sha, &out, &["clone", "deps"], &source, &env);
+        let logged = std::fs::read_to_string(&stub_log).unwrap_or_default();
+        (output, logged)
+    };
+    let record = || std::fs::read_to_string(out.join("record.md")).unwrap_or_default();
+    let offline = format!(
+        "deps-audit.sh UNA_OFFLINE=1 CARGO_NET_OFFLINE=true UNA_Z3_SOURCE={} RUSTUP_AUTO_INSTALL=0\n",
+        clone_source.display()
+    );
+    let tsv = out.join("inputs.tsv");
+
+    // Ready at readiness: one verify, no fetch, the gate offline, the inputs in the record.
+    let (output, logged) = run("ready", None);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert_eq!(
+        logged,
+        format!(
+            "hermetic-fetch.sh --verify --record {}\n{offline}",
+            tsv.display()
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("release gates: inputs: hermetic: every input fetched at readiness"),
+        "{stdout}"
+    );
+    assert!(
+        record().contains(
+            "## Inputs\n\n- State: hermetic: every input fetched at readiness; the host gates ran offline, the containers and the hosted evidence online (docs/release-gates.md)\n- crates: `abc123`\n- z3-source: `e621`\n"
+        ),
+        "{}",
+        record()
+    );
+
+    let verdict = || {
+        record()
+            .lines()
+            .find(|line| line.starts_with("Verdict: "))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert!(
+        verdict().starts_with("Verdict: INCOMPLETE (not run: ")
+            && !verdict().contains("NOT hermetic"),
+        "{}",
+        verdict()
+    );
+
+    // Not fetched at readiness: verify, then fetch, then the gate offline, and the log says so.
+    let (output, logged) = run("late", None);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert_eq!(
+        logged,
+        format!(
+            "hermetic-fetch.sh --verify --record {0}\nhermetic-fetch.sh --record {0}\n{offline}",
+            tsv.display()
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("readiness did not fetch every input"),
+        "{stdout}"
+    );
+    assert!(
+        record().contains("- State: hermetic: inputs fetched at the run's start"),
+        "{}",
+        record()
+    );
+
+    // An input that cannot be fetched: could not run, and no gate after the clone ran.
+    let (output, logged) = run("none", None);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert_eq!(output.status.code(), Some(4), "{stderr}");
+    assert!(
+        stderr.contains("an input of the gates could not be fetched"),
+        "{stderr}"
+    );
+    assert!(!logged.contains("deps-audit.sh"), "{logged}");
+
+    // Turned off: no check, the gate as before, and the record says the run was not hermetic.
+    let (_, logged) = run("none", Some("0"));
+    assert_eq!(
+        logged,
+        "deps-audit.sh UNA_OFFLINE=<unset> CARGO_NET_OFFLINE=<unset> UNA_Z3_SOURCE=<unset> RUSTUP_AUTO_INSTALL=<unset>\n"
+    );
+    assert!(
+        record().contains("- State: not hermetic: UNA_GATES_HERMETIC=0"),
+        "{}",
+        record()
+    );
+    assert!(
+        verdict().starts_with("Verdict: INCOMPLETE (not run: ")
+            && verdict().ends_with(", toolchain-free; inputs NOT hermetic)"),
+        "{}",
+        verdict()
+    );
+
+    // A commit before #2707 (no scripts/hermetic-fetch.sh): the gates as before, and the verdict
+    // says the run was not hermetic.
+    git(&["rm", "--quiet", "scripts/hermetic-fetch.sh"]);
+    git(&["commit", "--quiet", "-m", "before the hermetic runs"]);
+    let before = git(&["rev-parse", "HEAD"]);
+    let _ = std::fs::remove_file(&stub_log);
+    let log = stub_log.to_str().unwrap();
+    let output = gates_of(
+        &script,
+        &before,
+        &out,
+        &["clone", "deps"],
+        &source,
+        &[("STUB_LOG", log), ("STUB_INPUTS", "ready")],
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("has no scripts/hermetic-fetch.sh"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(record().contains("- State: not hermetic: "), "{}", record());
+    assert!(
+        verdict().starts_with("Verdict: INCOMPLETE (not run: ")
+            && verdict().ends_with(", toolchain-free; inputs NOT hermetic)"),
+        "{}",
+        verdict()
+    );
+
+    // Any other value is a usage error.
+    let (output, _) = run("ready", Some("yes"));
+    assert_eq!(output.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(&dir);
 }

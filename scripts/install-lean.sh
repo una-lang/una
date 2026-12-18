@@ -3,10 +3,14 @@
 # DIR/bin (the formal track, docs/plan/formal-track.md §6, #46).
 #
 # Usage: scripts/install-lean.sh DIR
+#        scripts/install-lean.sh --fetch   only fetch the archive into the cache and print its path
+#                                        (scripts/hermetic-fetch.sh, #2707)
 #
 # Each download is checked against the SHA-256 digest that GitHub publishes with the release
-# asset, so changing the toolchain requires adding its assets and digests below, as
-# scripts/install-z3.sh does for the solver. No `elan`: one pinned release, nothing fetched later.
+# asset, recorded in the [lean] table of supply-chain/tools.lock, so changing the toolchain
+# requires adding its assets and digests there. The archive comes from the cache of
+# scripts/hermetic.sh (#2707), which readiness fills; an offline run never downloads it.
+# No `elan`: one pinned release, nothing fetched later.
 set -eu
 
 if [ "$#" -ne 1 ]; then
@@ -14,6 +18,8 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 dest=$1
+fetch_only=""
+[ "$dest" = --fetch ] && fetch_only=1
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 toolchain=$(cat "$root/formal/lean-toolchain")
 version=${toolchain#leanprover/lean4:v}
@@ -21,41 +27,40 @@ if [ "$version" = "$toolchain" ] || [ -z "$version" ]; then
     echo "error: formal/lean-toolchain names no leanprover/lean4 release: $toolchain" >&2
     exit 2
 fi
+. "$root/scripts/hermetic.sh"
 
 platform="$(uname -s) $(uname -m)"
-case "$version $platform" in
-    "4.34.0 Linux x86_64")
-        asset=lean-4.34.0-linux
-        sha256=5f14e0f3762058a529b1598f4355e6787c5f155be1bcce72ae288b9c35e3adb4 ;;
-    "4.34.0 Linux aarch64")
-        asset=lean-4.34.0-linux_aarch64
-        sha256=e66b1de1a849cc8eac59a79884462f58d4776965e40e1b4ecf7bb43fd87c612f ;;
-    "4.34.0 Darwin arm64")
-        asset=lean-4.34.0-darwin_aarch64
-        sha256=b19b8afd6327112d45305fb71a420e60ddf0ef7d7049108b03e1451df4eda88e ;;
-    "4.34.0 Darwin x86_64")
-        asset=lean-4.34.0-darwin
-        sha256=75a2a4b8e3d35680e8f51fae5a42c79702f463dd73ee1520fb61e5a9143e336c ;;
+case "$platform" in
+    "Linux x86_64") asset=lean-$version-linux ;;
+    "Linux aarch64") asset=lean-$version-linux_aarch64 ;;
+    "Darwin arm64") asset=lean-$version-darwin_aarch64 ;;
+    "Darwin x86_64") asset=lean-$version-darwin ;;
     *)
-        echo "error: no pinned Lean $version build for $platform; add its release asset and SHA-256 digest to scripts/install-lean.sh" >&2
+        echo "error: no pinned Lean $version build for $platform; add its release asset and SHA-256 digest to the [lean] table of supply-chain/tools.lock" >&2
         exit 2 ;;
 esac
+lock="$root/supply-chain/tools.lock"
+pinned=$(lock_value "$lock" lean version) || pinned=""
+if [ "$pinned" != "$version" ]; then
+    echo "error: formal/lean-toolchain names Lean $version, and the [lean] table of supply-chain/tools.lock pins ${pinned:-none}" >&2
+    exit 2
+fi
+sha256=$(lock_value "$lock" lean "$asset") || {
+    echo "error: supply-chain/tools.lock pins no SHA-256 for $asset in its [lean] table" >&2
+    exit 2
+}
+url=$(lock_value "$lock" lean url | sed "s/@ASSET@/$asset/")
 
+# The archive, from the cache of scripts/hermetic.sh, downloaded and checked by its digest when
+# the cache does not hold it; an offline run (UNA_OFFLINE=1, #2707) never downloads it.
+zip=$(hermetic_fetch "$url" "$sha256" "$asset.zip") || exit 1
+if [ -n "$fetch_only" ]; then
+    printf '%s\n' "$zip"
+    exit 0
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-url="https://github.com/leanprover/lean4/releases/download/v$version/$asset.zip"
-echo "downloading $url"
-curl --fail --location --silent --show-error --retry 3 --output "$tmp/$asset.zip" "$url"
-if command -v sha256sum >/dev/null 2>&1; then
-    actual=$(sha256sum "$tmp/$asset.zip" | cut -d ' ' -f 1)
-else
-    actual=$(shasum -a 256 "$tmp/$asset.zip" | cut -d ' ' -f 1)
-fi
-if [ "$actual" != "$sha256" ]; then
-    echo "error: SHA-256 mismatch for $asset.zip: expected $sha256, found $actual" >&2
-    exit 1
-fi
-unzip -q "$tmp/$asset.zip" -d "$tmp"
+unzip -q "$zip" -d "$tmp"
 mkdir -p "$dest"
 cp -R "$tmp/$asset/." "$dest/"
 echo "installed Lean $version at $dest/bin/lean"

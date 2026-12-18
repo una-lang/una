@@ -168,7 +168,7 @@ linux_archive() {
         check="echo the check: the archive the hosted runner checked natively, below"
         hosted=1
     fi
-    docker run --rm --platform "linux/$arch" \
+    docker run --rm --pull=never --platform "linux/$arch" \
         --volume "$checkout:/work" \
         --volume "$volume:/work/target" \
         --env "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \

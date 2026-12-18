@@ -4,7 +4,9 @@
 # database it cannot fetch, or any finding is a failure, never a skip.
 #
 # 1. cargo-deny at the version of supply-chain/tools.lock.
-# 2. The RustSec advisory database, fetched now; its commit and date are printed for the record.
+# 2. The RustSec advisory database, fetched now, or in an offline run (UNA_OFFLINE=1, #2707) the
+#    one scripts/hermetic-fetch.sh fetched, taken only when that fetch is at most 24 hours old;
+#    its commit and date are printed for the record.
 #    A fetch can succeed and leave an old database (a cached clone, a stalled mirror), so the
 #    database's last commit must be at most MAX_AGE_DAYS old by the current UTC time.
 # 3. The crates that Cargo.lock and fuzz/Cargo.lock name, fetched with `cargo fetch --locked`
@@ -38,12 +40,25 @@ tool=$(command -v cargo-deny)
 echo "tool: $have, sha256 $(shasum -a 256 "$tool" | cut -d' ' -f1)"
 
 dbs=${CARGO_HOME:-$HOME/.cargo}/advisory-dbs
-cargo deny fetch db || fail "the advisory database could not be fetched"
+# An offline run (UNA_OFFLINE=1, #2707, set by scripts/release-gates.sh) audits against the
+# database that scripts/hermetic-fetch.sh fetched, with no fetch here, and only when that fetch
+# is at most 24 hours old and is the database's current commit (scripts/hermetic.sh,
+# hermetic_advisory_fresh): a database readiness did not refresh within a day fails the gate.
+if [ "${UNA_OFFLINE:-}" != 1 ]; then
+    cargo deny fetch db || fail "the advisory database could not be fetched"
+fi
 found=()
 for db in "$dbs"/advisory-db-*/; do
     [ -d "$db/.git" ] && found+=("$db")
 done
 [ ${#found[@]} -eq 1 ] || fail "expected one advisory database in $dbs, found ${#found[@]}"
+if [ "${UNA_OFFLINE:-}" = 1 ]; then
+    # shellcheck source=scripts/hermetic.sh
+    . "$(dirname -- "$0")/hermetic.sh"
+    fresh=$(hermetic_advisory_fresh "${found[0]}") \
+        || fail "offline run, and the advisory database is not one fetched within $HERMETIC_ADVISORY_HOURS hours (above)"
+    echo "advisory-db: offline run, the database scripts/hermetic-fetch.sh fetched (no fetch now): ${fresh#* }"
+fi
 commit=$(git -C "${found[0]}" log -1 --format='%H %cI') || fail "the advisory database has no commit"
 echo "advisory-db: $commit"
 committed=$(git -C "${found[0]}" log -1 --format=%ct) || fail "the advisory database has no commit time"
@@ -53,6 +68,8 @@ echo "advisory-db age: $((age / 86400)) days $((age % 86400 / 3600)) hours (at m
     || fail "the advisory database's last commit is older than $MAX_AGE_DAYS days: a stale fetch"
 
 echo "== cargo fetch (the locked crates, so the offline audit reads every package)"
+# Offline (CARGO_NET_OFFLINE=true in an offline run), the fetch only checks that the cargo cache
+# holds every locked crate, and fails naming one it lacks.
 cargo fetch --locked || fail "cargo fetch of Cargo.lock"
 cargo fetch --locked --manifest-path fuzz/Cargo.toml || fail "cargo fetch of fuzz/Cargo.lock"
 

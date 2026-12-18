@@ -49,7 +49,7 @@ for arch in aarch64 x86_64; do
     clang -target "$arch-unknown-linux-musl" -c "$fixtures/absolute.s" \
         -o "$out/$arch/absolute.o" || fail "$arch: clang cannot assemble absolute.s"
     echo "== $arch: GNU ld in $image ($platform)"
-    docker run --rm --platform "$platform" \
+    docker run --rm --pull=never --platform "$platform" \
         --network none \
         --read-only \
         --cap-drop ALL \

@@ -165,3 +165,16 @@ mirror = "https://github.com/una-lang/una/releases/download/mirror/z3-5.1.0/z3-5
 "crti.o" = "d0f6f64378800c817f9ba3a5a6f47e4c9ebef89dcdbc77394e661ca8030c9be8"
 "crtn.o" = "d468c4d1438bb6c14ff3087a0ec364d4ca0b7cdfe71ab493d04c56bbb3c07a5e"
 "libc_nonshared.a" = "eddeaf4e61b6b30d5b4a6451b73cfc0f9a90ea777f680c69aabc5a1cf8ca6eaa"
+
+# The Z3 project's own release executable, the standalone z3 that scripts/install-z3.sh installs
+# for the solver-identity gate (ADR 0124 rule 31: our solver against upstream's by status) and
+# the hunt gate, one asset per host, by the SHA-256 that the GitHub release lists for it. It is
+# fetched at readiness into the cache of scripts/hermetic.sh (#2707); an offline gate run takes
+# it from there and never downloads it. The keys are asset names, never a target triple, so the
+# [library] readers never match them.
+[standalone]
+url = "https://github.com/Z3Prover/z3/releases/download/z3-5.1.0/@ASSET@.zip"
+"z3-5.1.0-x64-glibc-2.39" = "f47be8d27d3230e823bf1eeede2fe0abaca55bb78d0b59974370e6689a92284a"
+"z3-5.1.0-arm64-glibc-2.38" = "2832cfd43c6862fbaf78834b5f1e35d031b4a87e85456b696c1c6f609cd5609e"
+"z3-5.1.0-arm64-osx-13.3" = "81d29e934fd863079a74af35eecaeaef8047e0e12414d33ca322b358d68383db"
+"z3-5.1.0-x64-osx-13.3" = "f25cabdb01a32942a42227c36902c0846c759dcaabef4aca3b2e86331447f6ff"

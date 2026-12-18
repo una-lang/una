@@ -100,7 +100,7 @@ if [ -n "$z3_source" ]; then
         --env UNA_Z3_SOURCE=/z3-src/z3-source.tar.gz
 fi
 echo "== building the release una and the re-check in $image, with the target directory in $volume"
-docker run --rm --platform "linux/$arch" \
+docker run --rm --pull=never --platform "linux/$arch" \
     --volume "$root:/work" \
     --volume "$volume:/work/target" \
     --volume una-local-ci-registry:/opt/cargo/registry \
@@ -142,13 +142,13 @@ echo "== making the gate's output volume $outvol"
 trap 'docker volume rm -f "$outvol" >/dev/null 2>&1 || true' EXIT
 docker volume create "$outvol" >/dev/null || fail "the gate's output volume $outvol"
 # Its root is made for the gate's user, as the bind mount of OUT was; nothing else is in it.
-docker run --rm --platform "linux/$arch" --network none --user 0:0 \
+docker run --rm --pull=never --platform "linux/$arch" --network none --user 0:0 \
     --volume "$outvol:/out" --entrypoint /bin/sh "$image" \
     -c 'chown "$1" /out && chmod 0700 /out' sh "$(id -u):$(id -g)" \
     || fail "handing the gate's output volume to user $(id -u)"
 echo "== running the hunt gate in $image, hardened (no network, read-only, user $(id -u))"
 status=0
-docker run --rm --platform "linux/$arch" \
+docker run --rm --pull=never --platform "linux/$arch" \
     --init \
     --network none \
     --read-only \
@@ -171,7 +171,7 @@ docker run --rm --platform "linux/$arch" \
         --core-check /work/target/hunt/una-core-check --z3 /opt/z3/bin/z3 \
     || status=$?
 # The evidence, passed or failed, from the volume to OUT, links kept as links.
-docker run --rm --platform "linux/$arch" --network none --read-only --cap-drop ALL \
+docker run --rm --pull=never --platform "linux/$arch" --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     --volume "$outvol:/from:ro" --volume "$out:/out" --entrypoint /bin/cp "$image" \
     -a /from/. /out/ || fail "copying the gate's evidence from $outvol to $out"

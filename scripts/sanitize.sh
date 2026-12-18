@@ -50,6 +50,11 @@ commit=$(sed -n 's/^commit *= *"\(.*\)"$/\1/p' scripts/check-toolchain.toml)
 have=$(rustc +"$channel" -vV 2>/dev/null | sed -n 's/^commit-hash: //p')
 [ "$have" = "$commit" ] \
     || fail "the checking toolchain $channel ($commit) is missing or differs; run scripts/install-check-toolchain.sh"
+# The manifest it was installed from is the pinned one, by digest (#2707): every component hash
+# of the installed toolchain is one of the manifest that supply-chain/tools.lock pins, read from
+# the cache readiness fills; an offline run never downloads it.
+scripts/install-check-toolchain.sh --verify \
+    || fail "the checking toolchain $channel is not the one of the pinned manifest; run scripts/install-check-toolchain.sh"
 host=$(rustc +"$channel" -vV | sed -n 's/^host: //p')
 [ "$(uname -s)" = Darwin ] || fail "macOS only for now"
 
