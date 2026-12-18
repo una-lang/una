@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.5.6%20Beta-7c5cff" alt="Version v0.5.6, Beta">
+  <img src="https://img.shields.io/badge/version-v0.5.7%20Beta-7c5cff" alt="Version v0.5.7, Beta">
   <img src="https://img.shields.io/badge/solver-Z3%205.1.0-4f46e5" alt="Solver: Z3 5.1.0">
   <img src="https://img.shields.io/badge/rust-1.98.1-3b3b58" alt="Rust 1.98.1">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2e2e48" alt="License: Apache-2.0"></a>
@@ -32,11 +32,11 @@ Una is a verification-first programming language for software that AI agents wri
 
 ## Status
 
-**The compiler release is v0.5.6**, a Beta and the seventh increment of release R0.5. In this increment:
-- the information-flow and soundness gaps found by December's security hunt are closed (security advisories UNA-SA-030 to UNA-SA-044);
-- Tier 1 generates the proof obligations it missed;
-- a wider use of a path dependency needs consent, and the lock records what each path package uses;
-- the report moves to `una.report/3`.
+**The compiler release is v0.5.7**, a Beta and the eighth increment of release R0.5, for macOS on arm64 only. In this increment:
+- `una check` holds an imported `main`, `init`, `step`, `on_stop` or `handle` to the run grants, as `una run` and `una build` already did;
+- a call into a boundary or a `via` function from a predicate's body is checked, and an opaque predicate's body cannot perform operations or fail through a function value it is given;
+- an `Array` of `F32` or complex elements is refused until those elements land, as `Matrix` and `Tensor` already were;
+- the interpreter stops with U6003 when a text or list result does not fit the memory budget, where it could abort the process.
 
 It serves editions 0.1 and 0.2, which are stable, and editions 0.3, 0.4 and 0.5, which are previews: `una --version` prints both lists. The Beta began with v0.3.0.
 
@@ -55,10 +55,10 @@ It serves editions 0.1 and 0.2, which are stable, and editions 0.3, 0.4 and 0.5,
   - it has every rule of 0.2, conditions on the operations a function may perform, locked contracts of public functions, the first part of module boundaries, and errors for failure handling on code that cannot fail;
   - later releases add the rest of its designs, so they may reject a package that this one accepts;
 - edition 0.4 as a preview, the edition of release R0.4 (below), and edition 0.5, the edition of this release R0.5, as an early preview, with `const` and `var` (ADR 0137) and module constants (ADR 0126);
-- archives for macOS on arm64 and Linux on arm64 and x86-64 with glibc 2.28 or later, each listed with its digest in the validation record `docs/validation/0.5.6.md`:
-  - the glibc floor (#2105): tested on Ubuntu 22.04, Debian 12 and AlmaLinux 8; Ubuntu 20.04, Debian 10 and 11 and RHEL 8 and later are inferred from the glibc symbol versions `una` needs; the releases 0.4.0 to 0.5.1 need glibc 2.39 or later;
-  - Linux on x86-64 is a target again from v0.5.3, after none of 0.4.0 to 0.5.2 (#2106: its solver confinement and Linux legs run natively on a hosted x86-64 runner before each release);
-  - Windows is not a target yet (ADR 0143, accepted; probes first): on Windows, Una runs in WSL 2 with Ubuntu 24.04, from the Linux archive (Getting started, "Windows: through WSL 2");
+- an archive for macOS on arm64 only, listed with its digest in the validation record `docs/validation/0.5.7.md`; the releases up to v0.5.6 also have archives for Linux on arm64 and x86-64 with glibc 2.28 or later:
+  - the glibc floor of those Linux releases (#2105): tested on Ubuntu 22.04, Debian 12 and AlmaLinux 8; Ubuntu 20.04, Debian 10 and 11 and RHEL 8 and later are inferred from the glibc symbol versions `una` needs; the releases 0.4.0 to 0.5.1 need glibc 2.39 or later;
+  - Linux on x86-64 was a target again from v0.5.3 to v0.5.6, after none of 0.4.0 to 0.5.2 (#2106: its solver confinement and Linux legs ran natively on a hosted x86-64 runner before each of those releases);
+  - Windows is not a target yet (ADR 0143, accepted; probes first): on Windows, Una runs in WSL 2 with Ubuntu 24.04, from the Linux archive of v0.5.6 or earlier (Getting started, "Windows: through WSL 2");
   - **from v0.5.7, Linux is not a shipped target** (ADR 0124's amendment of 2026-12-17): v0.5.7 ships for macOS on arm64 only, and v0.5.6 is the last release for Linux, and so for Windows through WSL 2. Linux users get no later release, and no later fix, security fixes included, until a Linux target returns.
 
 ### Releases, versions and editions
@@ -103,7 +103,7 @@ The installer is the supported way to install. An archive downloaded by hand in 
 ### Platforms
 
 - **macOS arm64.** `una build` links with the linker built into `una` and runs no other program, so it needs no C compiler.
-- **Linux.** `una` needs glibc 2.28 or later (2.39 or later for the releases 0.4.0 to 0.5.1): it is a dynamic executable against the system's glibc, with the C++ runtime of the solver (`libstdc++` and `libgcc`) linked into it, and it does not run on musl systems such as Alpine. There `una check`, `una test` and `una run` need no other program, but `una build` links through a C compiler available as `cc` (gcc or clang, with the C library's development files), and the executable it writes is dynamic against the glibc of the machine that built it.
+- **Linux, releases up to v0.5.6.** `una` needs glibc 2.28 or later (2.39 or later for the releases 0.4.0 to 0.5.1): it is a dynamic executable against the system's glibc, with the C++ runtime of the solver (`libstdc++` and `libgcc`) linked into it, and it does not run on musl systems such as Alpine. There `una check`, `una test` and `una run` need no other program, but `una build` links through a C compiler available as `cc` (gcc or clang, with the C library's development files), and the executable it writes is dynamic against the glibc of the machine that built it.
 
 The installer refuses, before any download:
 - on Linux, a release after 0.5.6, the default included: "Linux is not a shipped target from v0.5.7; the last Linux release is v0.5.6: run the installer with UNA_VERSION=0.5.6";
