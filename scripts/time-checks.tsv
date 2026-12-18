@@ -33,6 +33,7 @@ performance	crates/una-cli/tests/dense_native_scaling.rs	*	scaling bounds throug
 performance	crates/una-cli/tests/dense_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-cli/tests/dense_tensor_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 hard-timeout	crates/una-cli/tests/drive.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
+performance	crates/una-cli/tests/field_append_scaling.rs	*	scaling bound through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 performance	crates/una-cli/tests/gives_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 hard-timeout	crates/una-cli/tests/guide.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
 hard-timeout	crates/una-cli/tests/http.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway

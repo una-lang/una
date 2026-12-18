@@ -1,0 +1,103 @@
+-- test: a list held in a record field and appended to through the field is updated in place only when the record has no other holder, and no other name ever sees the change: a record rebuilt, a field assigned and a record passed by `edit` grow the list, while an alias, a closure, a list holding the record, an earlier read of the field, a record read again in each iteration of a loop, and a caller that reads the record after a failure keep their values, in both engines (#3065, spec/17 §7)
+-- spec: spec/17 §7
+-- grant: console
+-- expect: run-output "rebuilt: 4 4"
+-- expect: run-output "assigned: 4 4"
+-- expect: run-output "edited: 4 4"
+-- expect: run-output "alias: 2 1"
+-- expect: run-output "captured: 2 1"
+-- expect: run-output "held: 2 1"
+-- expect: run-output "read before: 2 1"
+-- expect: run-output "outer: 1 3"
+-- expect: run-output "failed: 1 [7]"
+-- expect: run-output "failed before: 1 [7]"
+-- expect: run-output "other field: 2 5"
+module reuse
+
+pub kind Holder
+  items: List[Int]
+  count: Int
+
+pub kind Limit = | Full
+
+--- Appends `item` to the list held in `box`.
+grow(edit box: Holder, item: Int) -> Unit
+=
+  box.items = box.items.append(item)
+
+--- Appends `item` to the list held in `box`, then fails when `item` is over 9.
+grow_or_fail(edit box: Holder, item: Int) -> Unit
+  fails Limit
+=
+  box.items = box.items.append(item)
+  if item > 9
+    fail Full
+
+--- `item`, failing when it is over 9.
+limited(item: Int) -> Int
+  fails Limit
+=
+  if item > 9
+    fail Full
+  item
+
+--- Takes the list held in `box`, then fails before the append when `item` is over 9.
+grow_checked(edit box: Holder, item: Int) -> Unit
+  fails Limit
+=
+  const items = box.items
+  const allowed = limited(item)
+    if error pass
+  box.items = items.append(item: allowed)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var rebuilt = Holder(items: [], count: 0)
+  for turn in 0..<4
+    rebuilt = Holder(items: rebuilt.items.append(item: turn), count: rebuilt.count + 1)
+  @console.print("rebuilt: {rebuilt.items.len} {rebuilt.count}")
+  var assigned = Holder(items: [], count: 0)
+  for turn in 0..<4
+    assigned.items = assigned.items.append(item: turn)
+    assigned.count = assigned.count + 1
+  @console.print("assigned: {assigned.items.len} {assigned.count}")
+  var edited = Holder(items: [], count: 4)
+  for turn in 0..<4
+    grow(edit edited, item: turn)
+  @console.print("edited: {edited.items.len} {edited.count}")
+  var a = Holder(items: [0], count: 0)
+  const kept = a
+  a.items = a.items.append(item: 1)
+  @console.print("alias: {a.items.len} {kept.items.len}")
+  var c = Holder(items: [0], count: 0)
+  const reader = fn(k: Int) -> c.items.len + k
+  c.items = c.items.append(item: 1)
+  @console.print("captured: {c.items.len} {reader(0)}")
+  var h = Holder(items: [0], count: 0)
+  const shelf = [h]
+  h.items = h.items.append(item: 1)
+  const first = shelf.at(index: 0).or_else(default: h)
+  @console.print("held: {h.items.len} {first.items.len}")
+  var r = Holder(items: [0], count: 0)
+  const before = r.items
+  r.items = r.items.append(item: 1)
+  @console.print("read before: {r.items.len} {before.len}")
+  const base = Holder(items: [0], count: 0)
+  var longest = 0
+  for turn in 1..3
+    const mine = base.items.append(item: turn).append(item: turn)
+    longest = mine.len
+  @console.print("outer: {base.items.len} {longest}")
+  var f = Holder(items: [7], count: 0)
+  grow_or_fail(edit f, item: 10)
+    if error use unit
+  @console.print("failed: {f.items.len} {f.items}")
+  var g = Holder(items: [7], count: 0)
+  grow_checked(edit g, item: 10)
+    if error use unit
+  @console.print("failed before: {g.items.len} {g.items}")
+  var o = Holder(items: [0], count: 5)
+  const count = o.count
+  o.items = o.items.append(item: count)
+  @console.print("other field: {o.items.len} {o.count}")

@@ -92,6 +92,6 @@ impl TestKeyword {
 }
 
 pub use label::{Accepts, Label, Level, Names, counters as label_counters};
-pub use names::{binders, has_tasks, rhs_vars, vars};
+pub use names::{FieldReads, binders, field_reads, has_tasks, rhs_vars, vars};
 pub use print::{atomic, print_atom, print_module, print_term, print_term_with, print_type, quote};
 pub use text::Text;

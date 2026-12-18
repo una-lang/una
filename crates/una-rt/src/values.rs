@@ -1114,6 +1114,29 @@ pub fn field(object: i64, index: i64) -> i64 {
         .unwrap_or(0)
 }
 
+/// Field `index` of the record or variant `object`, as a word the caller owns, for a read
+/// `let x = r.f` after which the code never reads `r.f`, nor `r` whole (#3065): when nothing
+/// else holds `object`, the field moves out and `0`, the word of `unit`, takes its place, so
+/// that `x` holds the field once and its next update happens in place; otherwise the field is
+/// retained, as a read that keeps it. Releasing or reusing `object` then releases the `0`, a
+/// word with no object, which does nothing. O(1).
+pub fn take_field(object: i64, index: i64) -> i64 {
+    let record = with(object, |object| matches!(object, Object::Data { .. })).unwrap_or(false);
+    if record
+        && unique(object)
+        && let Ok(at) = usize::try_from(index)
+        && let Some(word) = with_cells(object, |cells| {
+            cells.get_mut(at).map(|cell| std::mem::replace(cell, 0))
+        })
+        .flatten()
+    {
+        return word;
+    }
+    let word = field(object, index);
+    retain(word);
+    word
+}
+
 /// The position of a variant in its kind: of its word for a variant without fields.
 pub fn tag(value: i64) -> i64 {
     if value & 1 == 1 {

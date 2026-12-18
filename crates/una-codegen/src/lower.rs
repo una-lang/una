@@ -36,8 +36,9 @@ use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::Module;
 use una_core::{
-    Atom, Base, Bound, Constraint, Ctor, Decl, Descriptor, ExitTag, Expr, HOST_MODULE, Label,
-    LoopSource, MapOp, Name, PRELUDE_MODULE, Path, Prim, Rhs, Source, Type, vars,
+    Atom, Base, Bound, Constraint, Ctor, Decl, Descriptor, ExitTag, Expr, FieldReads, HOST_MODULE,
+    Label, LoopSource, MapOp, Name, PRELUDE_MODULE, Path, Prim, Rhs, Source, Type, field_reads,
+    vars,
 };
 use una_syntax::Span;
 
@@ -1616,6 +1617,43 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.unheld(*value, env, &later, &[]).then_some(position)
     }
 
+    /// Whether `let x = r.f`, with `r` the record `atom` names and `index` the position of `f`,
+    /// may take the field out of the record before `rest` (#3065): the scope owns the record's
+    /// word since `catch` was installed, so a failure releases it and nothing after the failure
+    /// reads it, and every binding of that word, the one in use and its aliases, is not pinned
+    /// (no `when` arm, `let (...)` or loop borrows from it) and reads neither the record whole
+    /// nor its field `f` in `rest`. Other fields of it may still be read. At run time the field
+    /// moves only when nothing else holds the record (`una_rt_take_field`), and is retained
+    /// otherwise.
+    fn takes_field(
+        &self,
+        atom: &Atom,
+        index: usize,
+        env: &Env,
+        scope: &Scope,
+        catch: &Catch,
+        rest: &Expr,
+    ) -> bool {
+        let Atom::Var(name) = atom else {
+            return false;
+        };
+        let Some((value, _)) = env.get(name.as_str()) else {
+            return false;
+        };
+        if !scope
+            .iter()
+            .skip(catch.base)
+            .any(|(owned, _)| owned == value)
+        {
+            return false;
+        }
+        let mut reads = FieldReads::default();
+        field_reads(rest, &mut reads);
+        env.iter()
+            .filter(|(_, (word, _))| word == value)
+            .all(|(name, _)| !self.pinned.contains(name) && !reads.reads_field(name, index))
+    }
+
     /// Whether no binding holds `word` after this point: every name bound to it, the one in
     /// use and its aliases, is dead in `later`, not pinned, and not named by `args` (#181). A
     /// `let` of another binding at its last use shares the word, so a dead name and a live
@@ -3114,6 +3152,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
             Rhs::Construct { ctor, args, .. } => self.construct(ctor, args, env),
             Rhs::Field { value, index, .. } => {
                 let (record, _) = self.atom(value, env)?;
+                // A field nothing reads again, of a record the scope owns, moves out of it when
+                // nothing else holds the record (#3065).
+                if self.takes_field(value, *index, env, scope, catch, rest) {
+                    let at = i64::try_from(*index).map_err(crate::internal)?;
+                    let at = self.builder.ins().iconst(types::I64, at);
+                    return self.call("una_rt_take_field", &[record, at]);
+                }
                 let field = self.field(record, *index)?;
                 self.retain(field, kind(ty)?);
                 Ok(field)
