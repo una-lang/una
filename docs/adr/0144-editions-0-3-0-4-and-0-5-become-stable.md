@@ -462,3 +462,121 @@ The text of §5.1 of the formal coverage statement (issue #2914), with its place
 - That the solver pin works as the review states (`spec/12 §9` rule 1, `spec/13 §7`, U5003); this record relies on the review's reading.
 - That `docs/validation/` is the right tracked home for hunt round records: it holds release summaries today (`docs/validation/<version>.md`); issue #2907 may choose `docs/plan/` instead, as long as the path is tracked on `main`.
 - No cargo, no `gh`, no gate and no hunt was run for this record.
+
+## Amendment (2026-12-17): releases when ready, not weekly; the record's dates are deadlines or earliest dates, and its durations are times (the definition of a release, rules 1, 13 and 15a, gates G6, G8 and G9, change C16, Owner decisions 117, 119 and 123, #3270)
+
+- Status: Accepted (2026-12-18) by the Owner, decision 123, with the recommended answer to each question put with it; item 8 is one of those answers. Records Owner decision 117 of 2026-12-17, items 6, 7 and 8 (an increment is done when its compiler cards are done; the candidate run starts by day or by night; release when ready, with no weekly cadence), with decision 116 item 6, decision 119 (A4 and A6) and decision 123 item 2 (G8 over the shipped targets, item 9). Written on 2026-12-17 for #3270. The accepted text of this record above this amendment is unchanged; where they differ, this amendment governs.
+- Issue: #3270.
+
+**Why.** The Owner decided on 2026-12-17 that a release is cut as soon as the cards of its increment are done, on any day, with no weekly cadence: "if it takes one hour to finish a whole release, then let it be released in one hour".
+
+This record does three things that no longer fit:
+- it defines "a release" as a weekly stable increment;
+- it dates its releases on the weekly Friday calendar of decisions 29, 37, 39 and 77;
+- it counts weeks as increments in rule 13, and ties the flip to a night run and to the daily train, which decision 119 defers to 1.0.
+
+Under the new cadence these readings either say nothing or shorten what they protect. This amendment restates each one in dates or in times, so that no duration this record gives users or its evidence becomes shorter.
+
+**The change.**
+
+1. **A release.**
+   - **Old (section B, :140):** "'A release' is a weekly stable increment, gated with a PASS release record and tagged by the Owner."
+   - **Reads:** "'A release' is a stable increment, gated with a PASS release record and tagged by the Owner. It is cut on any day, as soon as the una compiler cards of its increment are done (Owner decisions 116 item 6, 117 items 6 and 8). An increment that does not change the product is not tagged and is not a release (decision 119, A6)."
+   - **Old (C1, :69):** "the previous weekly tag's `una`". **Reads:** "the previous release's `una`".
+   - **Old (C7, :75):** "at least one weekly stable release". **Reads:** "at least one release".
+   - **Old (C7, :75):** "Only weekly stable tags count as releases or as 'the previous tag'". **Reads:** "Only the tags of releases count as releases or as 'the previous tag'".
+   - A nightly-channel tag stays outside the definition, as before.
+
+2. **The stabilizing release (rule 1, :131).**
+   - **Old:** "Editions `0.3`, `0.4` and `0.5` become stable at release **v0.7.2**, the increment R0.7.2 of `main` (release PR on Friday 2027-02-26, tag by the Owner), if gates G1 to G9 of section B hold on its gated commit. Otherwise they become stable at the release that rule 13 names."
+   - **Reads:** "Editions `0.3`, `0.4` and `0.5` become stable at the first release, R0.7.2 or later, whose gated commit is no earlier than 2027-02-26 and at which gates G1 to G9 of section B hold (tag by the Owner). An increment released earlier ships these editions as previews. If a gate does not hold, they become stable at the release that rule 13 names."
+   - No ready release is held back for this date. The date only bounds which release may be the stabilizing one. That keeps the public wording "the end of February 2027 at the earliest" (Deciders, :13) and the arithmetic of ADR 0145.
+
+3. **The calendar in this record.**
+   - **What the dates mean.** Each pair of a version and a date in this record comes from the weekly calendar of decision 77. Each date is a deadline or an earliest date, with no condition. Each version is the planned label of an increment. When a label and a date part, the date governs.
+   - **Counts are planning.** Counts derived from the calendar are not floors: "four January releases" (:220), "three releases" (:440), and "v0.6.6, v0.7.0 and v0.7.1" as the quiet releases (:13, :257). The floor is G9's "at least one release" (:253). The ranges that set the scope of a check are restated in item 4.
+   - **Deciders (:13).** Stays as written. It records decision 77's plan, read as this item says.
+   - **Related (:18).**
+     - **Old:** "retirement at v0.9.0 (2027-04-16) at the earliest, the warning U7017 from v0.7.3".
+     - **Reads:** "retirement at v0.9.0 at the earliest and not before 2027-04-16, the warning U7017 from the first release after the stabilizing release".
+   - **Plain words, "How long" (:33).**
+     - **Old:** "until **v0.9.0 (2027-04-16) at the earliest**" and "From v0.7.3, every release warns about it."
+     - **Reads:** "until **v0.9.0 at the earliest, and not before 2027-04-16**" and "From the first release after the stabilizing release, every release warns about it."
+   - **Plain words, "When" (:34).**
+     - **Old:** "At v0.7.2 (2027-02-26) at the earliest".
+     - **Reads:** "At v0.7.2 at the earliest, and not before 2027-02-26".
+   - **G6, Deadline (:220).**
+     - **Old:** "First run at v0.6.1 against v0.6.0, so it has four January releases to settle."
+     - **Reads:** "First run at v0.6.1 against v0.6.0, and no later than 2027-01-01, so that it runs for at least four weeks before the planned start of the quiet period."
+     - This is a deadline, as before, not a condition of the gate.
+   - **G9, the planned slot (:257).**
+     - **Old:** "The last changing release is v0.6.5 (2027-01-29). The quiet releases are v0.6.6, v0.7.0 and v0.7.1. The stabilizing release is v0.7.2 (2027-02-26), 28 days later: the minimum, with no slack. The slot holds only if v0.7.2's release PR merges no earlier in the day than v0.6.5's did, and if saturation holds by v0.6.5's gated commit."
+     - **Reads:** "The plan is: last changing release v0.6.5 (2027-01-29); quiet releases v0.6.6, v0.7.0 and v0.7.1; stabilizing release v0.7.2 (2027-02-26), 28 days later, with no slack. These labels and dates are planning. The stabilizing release is the release that rule 1 names, as this amendment's item 2 reads it, and the length of the period is G9's, by the committer times of the commits on `main`."
+   - **How long they are served (:308).**
+     - **Old:** "(v0.9.0, 2027-04-16, at the earliest, …".
+     - **Reads:** "(v0.9.0 at the earliest, and not before 2027-04-16, …".
+
+4. **The scope of G6 and G9 (the quiet period).**
+   - **G6, how it is confirmed (:218).**
+     - **Old:** "The release record of each of v0.6.6, v0.7.0, v0.7.1 and v0.7.2 shows `preview` PASS, with zero differences in these editions (at v0.7.2, only the flip), …"
+     - **Reads:** "The release record of each release whose gated commit falls in the quiet period, and of the stabilizing release, shows `preview` PASS, with zero differences in these editions (at the stabilizing release, only the flip), …"
+     - The rest of the sentence is unchanged.
+   - **G9, how it is confirmed (:259).**
+     - **Old:** "The fragments of v0.6.6 to v0.7.2 on the gated commit name none of these editions".
+     - **Reads:** "The fragments of every release whose gated commit falls in the quiet period, and of the stabilizing release, on the gated commit, name none of these editions".
+   - **G9 (:260).** "G6 found zero differences for each of those releases" is unchanged. "Those releases" is the set of :259 as read above.
+   - **Appendix B, header (:433).**
+     - **Old:** "Up to v0.7.1 (note 1)". **Reads:** "Up to note 1 (rule 15a)".
+   - **Appendix B, row G6 (:440).**
+     - **Old:** "`preview` PASS for v0.6.6, v0.7.0, v0.7.1; corpus size; volatile list SHA-256; log SHA-256 | three releases | v0.7.2 (flip only)".
+     - **Reads:** "`preview` PASS for each release whose gated commit falls in the quiet period; corpus size; volatile list SHA-256; log SHA-256 | those releases up to note 1 | the stabilizing release (flip only)".
+   - **Appendix B, row G9 (:443).**
+     - **Old:** "Fragment fields of v0.6.6 to v0.7.2; … | v0.6.6 to v0.7.1 | v0.7.2".
+     - **Reads:** "Fragment fields of every release whose gated commit falls in the quiet period, and of the stabilizing release; … | those releases up to note 1 | the stabilizing release".
+
+5. **When a check fails (rule 13).**
+   - **Old (:271):** "With weekly increments, that is X plus four at the earliest. For example, a fix in v0.6.6 (2027-02-05) moves the release to v0.7.3 (2027-03-05) at the earliest."
+   - **Reads:** "The number of increments between X and the new release is not fixed. For example, a fix in a release whose gated commit is on 2027-02-05 moves the stabilizing release to the first release, no earlier than 2027-03-05, whose gated commit is at least 28 × 24 h and at least one release after that gated commit, and at which every gate holds."
+   - **Old (:272):** "ADR 0145's retirement release moves by the same number of weeks (ADR 0145 rule 2), by its own dated note."
+   - **Reads:** "ADR 0145's retirement release moves with it, because ADR 0145's floors (a) and (b) are times measured from the stabilizing release and from the first release with the warning (ADR 0145 rule 2, its amendment of 2026-12-17). A dated note on ADR 0145 still names it."
+   - **Old (Consequences, :354):** "the date moves by whole weeks (rule 13)".
+   - **Reads:** "the date moves by at least the time rule 13 gives".
+
+6. **Evidence note 1 (rule 15a).**
+   - **Old (:276):** "**Note 1,** by 2027-02-19 (R0.7.1): every row of Appendix B with its evidence up to the gated commit of v0.7.1, with commit SHAs and SHA-256 of logs."
+   - **Reads:** "**Note 1,** by 2027-02-19: every row of Appendix B with its evidence up to the gated commit of the latest release before the note, with commit SHAs and SHA-256 of logs. If the stabilizing release's gated commit is later than 2027-02-26, a further dated evidence note brings every row up to the latest release before it, no later than 7 × 24 h before that gated commit."
+   - **Old (Date line, :12):** "one by 2027-02-19 (increment R0.7.1)". **Reads:** "one by 2027-02-19, with a further one under rule 15a if the stabilizing release is later".
+   - **Old (C9, :77):** "one with the evidence up to v0.7.1, by 2027-02-19". **Reads:** "one with the evidence up to the latest release before it, by 2027-02-19".
+   - **Old (Implementation plan step 5, :391):** "Evidence note 1 by 2027-02-19 (R0.7.1)". **Reads:** "Evidence note 1 by 2027-02-19 (rule 15a, as this amendment's item 6 reads it)".
+
+7. **The candidate run replaces the night run and the train (change C16, G9, rule 13, Implementation plan step 6).**
+   - **Old (C16, :84):** "after the night run on the commit before it is green". **Reads:** "after the candidate run on the commit before it, by day or by night, is green".
+   - **Old (G9, :264):** "A red night that skips a day's train does not restart the period." **Reads:** "A red candidate run that holds a release does not restart the period."
+   - **Rule 13, the flip (:270).**
+     - "night run" reads "candidate run, by day or by night", in both places.
+     - **Old:** "If the night run of the flip commit is red, process v6 applies: the train skips, the flip is reverted first, and the date moves by this rule."
+     - **Reads:** "If the candidate run of the flip commit is red, the flip is reverted first, the release waits, and the date moves by this rule."
+   - **Implementation plan step 6.**
+     - **Old (:394):** "after a green night on the commit before it". **Reads:** "after a green candidate run on the commit before it".
+     - **Old (:396):** "The night run validates the flip commit". **Reads:** "The candidate run validates the flip commit".
+   - **The basis.** Decision 117 item 7 says the candidate run starts as soon as the increment's work is done, by day or by night. Decision 119 A4 makes revert first the rule. Decision 119 A6 defers the daily train to 1.0.
+   - **No gate changes.** The candidate run is the full release gate set, and its timing gates still need a quiet Mac (decision 117 item 7).
+   - **G8 changes only as item 9 says.** G8's rounds (the hunt's nightly exploratory run, :237, :240, :245) are unchanged.
+
+8. **The differential through the quiet period (G6 and G9).** In every span of 7 × 24 h of the quiet period, at least one run of the `preview` gate by `scripts/release-gates.sh`, on a head of `main` against the latest release, finds zero differences in these editions. A release's own run counts. A run that finds a difference restarts G9 at the release that ships the change, as G9's restarts do (:254). Each run's log and its SHA-256 are cited by evidence note 1 or note 2.
+9. **G8 and the shipped targets (Owner decision 123, item 2).** G8 reads over the shipped targets of `scripts/release-targets.txt` (today `aarch64-apple-darwin` only): it requires the hunt on each shipped target, and `hunt-linux-arm64` returns with Linux (ADR 0124, amendment of 2026-12-17). The hunt keeps running on the Mac at each candidate.
+
+**What does not change.**
+- Gates G1 to G9, except as items 8 and 9 say, and every threshold: 14 rounds and 2 sweeps at least a week apart, and the quiet period of at least 28 × 24 h with at least one release, gated commit to gated commit.
+- No gate is waived (rule 13). Security comes before schedule (rule 14).
+- The frozen surface (rule 16) and the evidence the gate checks (rule 19).
+- A nightly-channel tag is never a release.
+- Note 2 is signed by the Owner before the tag. Tags, releases and publication stay the Owner's alone.
+- Solver `unknown` stays an error. A persistent wall-clock `unknown` makes the differential INCOMPLETE.
+
+**Cost.**
+- No algorithm, run-time work or binary changes.
+- No release is held for a date. The stabilizing release is the first release that meets rule 1's earliest date and every gate.
+- No duration this record gives users or its evidence becomes shorter.
+- An extra evidence note is needed if the stabilizing release comes after 2027-02-26.
+- Item 8 costs at most one `preview` run, one pass over the G6 corpus, in each span of 7 × 24 h of the quiet period with no release.

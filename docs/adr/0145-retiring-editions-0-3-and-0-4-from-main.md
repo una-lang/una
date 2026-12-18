@@ -571,3 +571,90 @@ Changes made in the companion records for these fixes:
 - **The hunt's operator-to-edition map** was read only from the comments of `families/__init__.py`; the per-family names (B, Q, D, Y, W, N) follow the stabilizing record and the hunt plan.
 - **Board states** for the R0.8 protocol and GADT cards (question B) were not read.
 - No cargo, no `gh`, no gate and no hunt was run for this record or its revision.
+
+## Amendment (2026-12-17): releases when ready, not weekly; the floors are times (rules 1, 2, 7, 12 and 16b, §5, Owner decision 117, #3270)
+
+- Status: Accepted (2026-12-18) by the Owner, decision 123, with the recommended answer to each question put with it. Records Owner decision 117 of 2026-12-17, item 8 (release when ready, with no weekly cadence; "ADR 0145's floor becomes a time in weeks"), with decision 116 item 6 and decision 119 (A6). Item 3 reads floor (a) more strictly than the accepted text, from the publication of the stabilizing release rather than an unstated point; the Owner confirmed that reading with the signature. Written on 2026-12-17 for #3270. The accepted text of this record above this amendment is unchanged; where they differ, this amendment governs.
+- Issue: #3270.
+
+**Why.** Rule 2 counts the warning window in "weekly stable releases" and dates the retirement release on a Friday of the weekly calendar. With releases cut when ready, six releases can come in six days or in six months. A count of releases then no longer gives users the six weeks of warning that decision 80 chose. The Owner asked that the floor become a time in weeks with the same total duration.
+
+On the weekly calendar the two windows were:
+- **Warning:** six releases with the warning (v0.7.3 on 2027-03-05 to v0.8.4 on 2027-04-09) and the retirement at v0.9.0 (2027-04-16), so 6 weeks from the first warning release to the retirement release.
+- **Stable life under floor (a):** 7 weeks (v0.7.2 on 2027-02-26 to 2027-04-16).
+
+**The change.**
+
+1. **What counts as a release (rule 2).**
+   - **Old (:84):** "Every count of releases here counts **weekly stable increments only**, tagged by the Owner from a PASS release record, as ADR 0144 defines 'a release'."
+   - **Reads:** "Every count of releases here counts **releases only**, as ADR 0144 defines 'a release' in its amendment of 2026-12-17: stable increments cut when their compiler cards are done, tagged by the Owner from a PASS release record, and only when the product changed."
+   - **Old (rule 2 (d), :88, and question A option 3, :470):** "the first weekly stable increment after v1.0.0". **Reads:** "the first release after v1.0.0".
+2. **How a time in weeks is measured (new).**
+   - **The rule.** A time of N weeks from release A to release B holds when the committer time of B's gated commit on `main` is at least N × 7 × 24 h after A's publication.
+   - **The source of A's publication time.** The publication time of A's GitHub release, as the Owner publishes it. The dated note on this record that names the retirement release records that time and A's tag, so the floor can be checked.
+   - **Why it is not weaker.** For a given pair of releases, the time from A's publication to B's gated commit is shorter than the time between their gated commits. A floor on it is therefore stricter than the gated-commit measure the weekly calendar implied. B is published after its gated commit. So the time a user has between the two publications is never less than N weeks, however long a validation or a tag waits.
+3. **Floor (a).**
+   - **Old (:85):** "(a) at least 7 weeks have passed since the release that makes edition `0.5` stable (ADR 0144), so that users have a stable edition to move to;"
+   - **Reads:** "(a) at least 7 weeks, measured as this amendment's item 2, from the release that makes edition `0.5` stable (ADR 0144) to the retirement release, so that users have a stable edition to move to;"
+4. **Floor (b).**
+   - **Old (:86):** "(b) at least 6 weeks have passed, and at least 6 weekly stable releases have shipped both the warning of §5 and `una migrate --to 0.5` (§6);"
+   - **Reads:** "(b) at least 6 weeks, measured as this amendment's item 2, from the first release that ships both the warning of §5 and `una migrate --to 0.5` (§6) to the retirement release, and every release from that one to the last release before the retirement release ships both;"
+5. **The earliest date (rule 1, the plain words, Decisions item 2).**
+   - **Old (rule 1, :83):** "(increment R0.9.0, release PR on Friday 2027-04-16)". **Reads:** "(increment R0.9.0, with its gated commit no earlier than 2027-04-16)".
+   - **Old (plain words, :27):** "**v0.9.0 (Friday 2027-04-16)** at the earliest". **Reads:** "**v0.9.0 at the earliest, and not before 2027-04-16**".
+   - **Old (Decisions item 2, :438):** "v0.9.0 (2027-04-16), with the floors of rule 2." **Reads:** "v0.9.0 at the earliest, and not before 2027-04-16, with the floors of rule 2."
+   - The retirement release is the first release, at v0.9.0 or later and with its gated commit no earlier than 2027-04-16, at which every floor of rule 2 holds. No ready release is held for it: a release before that point serves editions `0.3` and `0.4` as before.
+6. **When ADR 0144's release moves (rule 2, last paragraph, :92).**
+   - **Old:** "If ADR 0144's release moves under its rule 13, this release moves by the same number of weeks".
+   - **Reads:** "If ADR 0144's release moves under its rule 13, this release moves with it, because floors (a) and (b) are measured from it and from the release after it".
+   - A dated note on this record, signed by the Owner, still names it.
+7. **The window as stated to users.**
+   - **Old (plain words, :29):** "That gives at least six weekly releases of warning." **Reads:** "That gives at least six weeks of warning."
+   - **Old (Decisions item 3, :439):** "At least 6 weeks and 6 releases (rule 2 (b)), counted in weekly stable releases only."
+   - **Reads:** "At least 6 weeks of warning (rule 2 (b)), measured as this amendment's item 2, counting releases only, never nightly-channel tags."
+8. **The calendar in this record.**
+   - **What the dates mean.** Each pair of a version and a date in this record comes from the weekly calendar of decisions 29, 37 and 39. Each date is a deadline or an earliest date. Each version is the planned label of an increment. When a label and a date part, the date governs.
+   - **The v0.7.3 labels.** "v0.7.3" in rule 12 (:180), rule 16b (:253), the §5 heading (:142), :194, the card steps (:347, :360) and Decisions item 5 (:441) reads "the first release after the stabilizing release (planned v0.7.3)". Rule 12 already defines it that way (:180).
+     - **Old (:29):** "From v0.7.3 (2027-03-05)". **Reads:** "From the first release after the stabilizing release (planned v0.7.3)".
+   - **The maturity gate in increments.** "the weeks of the maturity gate" (:32, :377) and "the gate's weeks" (:127, :449, :473) read "the increments of the maturity gate", as rule 2 (d) already states it (:88).
+   - **Old (Costs, :407):** "rule 2 (e) may move the retirement by one or more weeks". **Reads:** "rule 2 (e) may move the retirement by one or more increments".
+9. **The warning and the `retiring:` line name an earliest release (§5, rules 9 to 12).**
+   - **The problem.** Labels no longer map to dates. When the U7017 text and `retiring:` are built (0145:146, :171), the version of the retirement release can be unknown. If v0.9.0 is cut before 2027-04-16, or before the floors hold, the text "from v0.9.0 no release serves it" (:152, :161) would be false.
+   - **Old (:149):** "edition 0.4 is retired at v0.9.0 (ADR 0145)".
+   - **Reads:** "edition 0.4 is retired at v0.9.0 at the earliest, not before 2027-04-16 (ADR 0145)".
+   - **Old (:152):** "= note: until v0.9.0 every release serves edition 0.4 unchanged; from v0.9.0 no release serves it or fixes it".
+   - **Reads:** "= note: every release before the retirement release serves edition 0.4 unchanged; from it, no release serves it or fixes it".
+   - :158 and :161 read the same way.
+   - **Old (:171):** "`retiring: 0.3, 0.4 (v0.9.0)`".
+   - **Reads:** "`retiring: 0.3, 0.4 (v0.9.0 at the earliest, not before 2027-04-16)`".
+   - **`una.version/1`.** `"release"` stays a version, as :171 requires ("never a phrase"). Each entry gains two additive keys under ADR 0121 rule 7:
+     - `"not_before"`, the earliest date;
+     - `"earliest"`, `true` until a dated note on this record, signed by the Owner, names the retirement release.
+   - **Once that note names the release,** the text names it, and drops "at the earliest" and the date.
+10. **§2 and the history.**
+    - **§2.** The options table and the "Risk" list (:97-123) count weekly increments of the planned calendar. They stay as the record of decision 80.
+      - The table's "Stable life" column is read in weeks.
+      - Its "Releases with the warning" column is read as weeks of warning. Option (c) gives 7 and 6, which floors (a) and (b) now keep as times.
+      - The risk dates (:121-123) and the R0.8 dates (:38) are planned dates, not floors.
+    - **Other history.** These stay as written:
+      - the alternative "No warning, only the changelog" (:425);
+      - question A option 1, which was not chosen (:466);
+      - review rows M6 and L1 (:536, :538);
+      - "What was not verified" (:565).
+
+**What does not change.**
+- Floors (c) to (f).
+- Rule 2 (d): the cutoff at the first increment of the 1.0 maturity gate (#2680), and the Owner's note before v1.0.0 is tagged.
+- Rule 2 (e): a late fix moves the retirement by one increment, with no limit, and never ships R9 without the fix.
+- U7017 starts at the first release after the stabilizing release (§5 rule 12). It never changes an exit code.
+- After the retirement, no release fixes `0.3` or `0.4`.
+- A nightly-channel tag never counts.
+- No floor is waived to keep a date.
+- Edition `0.5` is unaffected.
+- Tags, releases and publication stay the Owner's alone.
+
+**Cost.**
+- No algorithm, run-time work or binary changes. Item 9 changes text and adds two keys to the `una.version/1` output (card R4, #2937).
+- **Users.** Stable life is at least 7 weeks, and warning at least 6 weeks, from publication to the retirement's gated commit. That is at least what the weekly calendar gave. Fewer releases may carry the warning, but every release in the window carries it, and every user has the same six weeks.
+- **The date.** Floor (a) starts at the stabilizing release's publication, which comes after its gated commit, so the retirement's gated commit cannot be on 2027-04-16. It falls at least 7 weeks after that publication. For example, a stabilizing release gated on Friday 2027-02-26 and published on Saturday 2027-02-27 puts the earliest retirement on 2027-04-17.
+- **Rule 2 (d).** If increments ship faster than one a week, the first increment of the maturity gate (#2680) may come sooner in calendar time while floors (a) and (b) keep their weeks. Rule 2 (d) can then send the retirement past v1.0.0 with a smaller slip than the five weeks of §2 (:123). That lengthens the stable life of `0.3` and `0.4`, and it keeps four editions on `main` until then. Rule 2 (d) is not changed: the cutoff stays at the first increment of #2680, which errs toward a longer stable life.

@@ -537,3 +537,24 @@ In the Target, Question 3, rule 16, rule 18 and the Glossary, "the promise of ed
 In rule 2, "The edition is the switch", the last sentence, "A single file keeps edition `0.1`", which this record's amendment of 2026-12-01 reads as "a single file has the edition that ADR 0140 rule 10 names", reads: "A single file with no manifest in the directories that `spec/30 §1` rule 4 searches has the default edition: `0.1`, and from the release that ADR 0140 rule 1 names, the edition that ADR 0140 rule 10 names. A single file named to a command, with a manifest above it that the search finds, is checked in that manifest's edition, so a construct of a preview edition is available to it exactly when it is available to the package that encloses it, and it takes nothing else from that manifest. No preview construct reaches a file by any other route." The same reading applies to every preview edition (amendment of 2026-11-06).
 
 What does not change: the terms of a preview edition; the second opt-in of rule 2 (a), since a single file declares no trusted module and no grant, and reads none from the manifest above it; the stabilizing record; the quiet period.
+
+## Amendment (2026-12-17, Accepted): "the previous weekly release" in the differential of the amendment of 2026-12-10 (ADR 0144)
+
+- Status: Accepted by the Owner on 2026-12-18 (decision 123), with ADR 0144's amendment of 2026-12-17. Written on 2026-12-17 for #3270. The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs. It applies to this record ADR 0144's amendment of the same date, which records Owner decision 117 of 2026-12-17, item 8 (release when ready, with no weekly cadence).
+- Issue: #3270.
+
+**Why.** Item 3 of this record's amendment of 2026-12-10 (ADR 0144's Appendix A) names one binary of the differential as "the previous weekly release's `una`". Releases are no longer weekly. ADR 0144's amendment of 2026-12-17 defines "a release" without a cadence.
+
+**The change.**
+- **Old (amendment of 2026-12-10, item 3):** "the previous weekly release's `una` and the candidate's run on the union of the conformance cases of both …"
+- **Reads:** "the previous release's `una` and the candidate's run on the union of the conformance cases of both …"
+- Here "a release" is as ADR 0144 defines it in its amendment of 2026-12-17: a stable increment cut when its compiler cards are done, gated with a PASS release record and tagged by the Owner, and only when the product changed. A nightly-channel tag is not one.
+
+**What does not change.**
+- The quiet period of rule 15: at least four weeks and at least one release.
+- Item 1 of the amendment of 2026-12-10: at least 28 × 24 h, gated commit to gated commit.
+- The differential's corpus, its byte-for-byte comparison and its volatile list.
+- A persistent wall-clock `unknown` makes the gate INCOMPLETE.
+- Rules 1 to 20, as the earlier amendments and notes read them.
+
+**Cost.** Not applicable: no algorithm and no run-time or check-time work.
