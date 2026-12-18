@@ -463,10 +463,10 @@ The text of §5.1 of the formal coverage statement (issue #2914), with its place
 - That `docs/validation/` is the right tracked home for hunt round records: it holds release summaries today (`docs/validation/<version>.md`); issue #2907 may choose `docs/plan/` instead, as long as the path is tracked on `main`.
 - No cargo, no `gh`, no gate and no hunt was run for this record.
 
-## Amendment (2026-12-17): releases when ready, not weekly; the record's dates are deadlines or earliest dates, and its durations are times (the definition of a release, rules 1, 13 and 15a, gates G6, G8 and G9, change C16, Owner decisions 117, 119 and 123, #NNNN)
+## Amendment (2026-12-17): releases when ready, not weekly; the record's dates are deadlines or earliest dates, and its durations are times (the definition of a release, rules 1, 13 and 15a, gates G6, G8 and G9, change C16, Owner decisions 117, 119 and 123, #3270)
 
-- Status: Accepted (2026-12-18) by the Owner, decision 123, with the recommended answer to each question put with it; item 8 is one of those answers. Records Owner decision 117 of 2026-12-17, items 6, 7 and 8 (an increment is done when its compiler cards are done; the candidate run starts by day or by night; release when ready, with no weekly cadence), with decision 116 item 6, decision 119 (A4 and A6) and decision 123 item 2 (G8 over the shipped targets, item 9). Written on 2026-12-17 for #NNNN. The accepted text of this record above this amendment is unchanged; where they differ, this amendment governs.
-- Issue: #NNNN.
+- Status: Accepted (2026-12-18) by the Owner, decision 123, with the recommended answer to each question put with it; item 8 is one of those answers. Records Owner decision 117 of 2026-12-17, items 6, 7 and 8 (an increment is done when its compiler cards are done; the candidate run starts by day or by night; release when ready, with no weekly cadence), with decision 116 item 6, decision 119 (A4 and A6) and decision 123 item 2 (G8 over the shipped targets, item 9). Written on 2026-12-17 for #3270. The accepted text of this record above this amendment is unchanged; where they differ, this amendment governs.
+- Issue: #3270.
 
 **Why.** The Owner decided on 2026-12-17 that a release is cut as soon as the cards of its increment are done, on any day, with no weekly cadence: "if it takes one hour to finish a whole release, then let it be released in one hour".
 

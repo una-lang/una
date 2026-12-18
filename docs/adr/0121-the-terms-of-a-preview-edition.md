@@ -540,8 +540,8 @@ What does not change: the terms of a preview edition; the second opt-in of rule 
 
 ## Amendment (2026-12-17, Accepted): "the previous weekly release" in the differential of the amendment of 2026-12-10 (ADR 0144)
 
-- Status: Accepted by the Owner on 2026-12-18 (decision 123), with ADR 0144's amendment of 2026-12-17. Written on 2026-12-17 for #NNNN. The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs. It applies to this record ADR 0144's amendment of the same date, which records Owner decision 117 of 2026-12-17, item 8 (release when ready, with no weekly cadence).
-- Issue: #NNNN.
+- Status: Accepted by the Owner on 2026-12-18 (decision 123), with ADR 0144's amendment of 2026-12-17. Written on 2026-12-17 for #3270. The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs. It applies to this record ADR 0144's amendment of the same date, which records Owner decision 117 of 2026-12-17, item 8 (release when ready, with no weekly cadence).
+- Issue: #3270.
 
 **Why.** Item 3 of this record's amendment of 2026-12-10 (ADR 0144's Appendix A) names one binary of the differential as "the previous weekly release's `una`". Releases are no longer weekly. ADR 0144's amendment of 2026-12-17 defines "a release" without a cadence.
 

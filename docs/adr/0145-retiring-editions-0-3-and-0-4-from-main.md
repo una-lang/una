@@ -572,10 +572,10 @@ Changes made in the companion records for these fixes:
 - **Board states** for the R0.8 protocol and GADT cards (question B) were not read.
 - No cargo, no `gh`, no gate and no hunt was run for this record or its revision.
 
-## Amendment (2026-12-17): releases when ready, not weekly; the floors are times (rules 1, 2, 7, 12 and 16b, §5, Owner decision 117, #NNNN)
+## Amendment (2026-12-17): releases when ready, not weekly; the floors are times (rules 1, 2, 7, 12 and 16b, §5, Owner decision 117, #3270)
 
-- Status: Accepted (2026-12-18) by the Owner, decision 123, with the recommended answer to each question put with it. Records Owner decision 117 of 2026-12-17, item 8 (release when ready, with no weekly cadence; "ADR 0145's floor becomes a time in weeks"), with decision 116 item 6 and decision 119 (A6). Item 3 reads floor (a) more strictly than the accepted text, from the publication of the stabilizing release rather than an unstated point; the Owner confirmed that reading with the signature. Written on 2026-12-17 for #NNNN. The accepted text of this record above this amendment is unchanged; where they differ, this amendment governs.
-- Issue: #NNNN.
+- Status: Accepted (2026-12-18) by the Owner, decision 123, with the recommended answer to each question put with it. Records Owner decision 117 of 2026-12-17, item 8 (release when ready, with no weekly cadence; "ADR 0145's floor becomes a time in weeks"), with decision 116 item 6 and decision 119 (A6). Item 3 reads floor (a) more strictly than the accepted text, from the publication of the stabilizing release rather than an unstated point; the Owner confirmed that reading with the signature. Written on 2026-12-17 for #3270. The accepted text of this record above this amendment is unchanged; where they differ, this amendment governs.
+- Issue: #3270.
 
 **Why.** Rule 2 counts the warning window in "weekly stable releases" and dates the retirement release on a Friday of the weekly calendar. With releases cut when ready, six releases can come in six days or in six months. A count of releases then no longer gives users the six weeks of warning that decision 80 chose. The Owner asked that the floor become a time in weeks with the same total duration.
 
