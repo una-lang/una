@@ -7,65 +7,125 @@ use crate::{Atom, Bound, Expr, LoopSource, Rhs, Source};
 
 /// Every binder that `expr` reads, in it and in the lambdas it makes.
 pub fn vars(expr: &Expr, out: &mut BTreeSet<String>) {
-    let atoms = |list: &[Atom], out: &mut BTreeSet<String>| {
+    visit(expr, &mut |name, _| {
+        out.insert(name.to_owned());
+    });
+}
+
+/// Every binder that `rhs` reads, in it and in the lambdas and predicates it makes.
+pub fn rhs_vars(rhs: &Rhs, out: &mut BTreeSet<String>) {
+    visit_rhs(rhs, &mut |name, _| {
+        out.insert(name.to_owned());
+    });
+}
+
+/// How an expression reads its binders, apart from field reads (#3065): the binders it reads
+/// whole, and the fields it reads of each record binder, by position. A binder in neither is
+/// not read at all. A read is a field read only as the record of `a.f` in code that runs in
+/// place; anything a lambda, a `checked` predicate or a task captures is read whole, since the
+/// capture holds the whole value (and `start` walks it for the reply rights it moves, `spec/31
+/// §1` rule 3 item 2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldReads {
+    /// The binders read whole.
+    pub whole: BTreeSet<String>,
+    /// The record binders read as `a.f`, with the position of `f`.
+    pub fields: BTreeSet<(String, usize)>,
+}
+
+impl FieldReads {
+    /// Whether the binder `name` is read whole, or its field at `index` is read.
+    pub fn reads_field(&self, name: &str, index: usize) -> bool {
+        self.whole.contains(name) || self.fields.contains(&(name.to_owned(), index))
+    }
+}
+
+/// How `expr` reads its binders, in it and in the lambdas, predicates and tasks it makes: each
+/// read is whole, but for the record of `a.f` outside a lambda, a predicate or a task, a read of
+/// that field alone (#3065). O(size of `expr`).
+pub fn field_reads(expr: &Expr, out: &mut FieldReads) {
+    visit(expr, &mut |name, field| match field {
+        Some(index) => {
+            out.fields.insert((name.to_owned(), index));
+        }
+        None => {
+            out.whole.insert(name.to_owned());
+        }
+    });
+}
+
+/// Calls `read` with each binder `expr` reads, in it and in the lambdas, predicates and tasks it
+/// makes, and with the position of the field when the read is the record of `a.f` in code that
+/// runs in place: a read inside a lambda, a `checked` predicate or a task ([`captured`]) is whole.
+fn visit(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
+    let atoms = |list: &[Atom], read: &mut dyn FnMut(&str, Option<usize>)| {
         for atom in list {
             if let Atom::Var(name) = atom {
-                out.insert(name.clone());
+                read(name, None);
             }
         }
     };
     match expr {
-        Expr::Atom { atom, .. } => atoms(std::slice::from_ref(atom), out),
+        Expr::Atom { atom, .. } => atoms(std::slice::from_ref(atom), read),
         Expr::Let { value, body, .. } => {
             match value.as_ref() {
-                Bound::Rhs(rhs) => rhs_vars(rhs, out),
-                Bound::Expr(inner) => vars(inner, out),
+                Bound::Rhs(rhs) => visit_rhs(rhs, read),
+                Bound::Expr(inner) => visit(inner, read),
             }
-            vars(body, out);
+            visit(body, read);
         }
         Expr::If {
             cond,
             then,
             otherwise,
         } => {
-            atoms(std::slice::from_ref(cond), out);
-            vars(then, out);
-            vars(otherwise, out);
+            atoms(std::slice::from_ref(cond), read);
+            visit(then, read);
+            visit(otherwise, read);
         }
         Expr::Case {
             scrutinee,
             arms,
             otherwise,
         } => {
-            atoms(std::slice::from_ref(scrutinee), out);
+            atoms(std::slice::from_ref(scrutinee), read);
             for arm in arms {
-                vars(&arm.body, out);
+                visit(&arm.body, read);
             }
             if let Some(otherwise) = otherwise {
-                vars(otherwise, out);
+                visit(otherwise, read);
             }
         }
-        Expr::Fail { args, .. } => atoms(args, out),
-        Expr::Exit { state, .. } => atoms(state, out),
+        Expr::Fail { args, .. } => atoms(args, read),
+        Expr::Exit { state, .. } => atoms(state, read),
         Expr::Handle { body, handler, .. } => {
-            vars(body, out);
-            vars(handler, out);
+            visit(body, read);
+            visit(handler, read);
         }
-        Expr::Attempt { body, .. } => vars(body, out),
+        Expr::Attempt { body, .. } => visit(body, read),
         Expr::Within { deadline, body, .. } => {
-            atoms(std::slice::from_ref(deadline), out);
-            vars(body, out);
+            atoms(std::slice::from_ref(deadline), read);
+            visit(body, read);
         }
         Expr::Tasks { bound, body, .. } => {
             if let Some((bound, _)) = bound {
-                atoms(std::slice::from_ref(bound), out);
+                atoms(std::slice::from_ref(bound), read);
             }
-            vars(body, out);
+            visit(body, read);
         }
-        Expr::Start { task, .. } | Expr::Quiet { body: task, .. } => vars(task, out),
+        // A task captures what it reads, whole (`spec/27 §7`), and `start` walks the captures for
+        // the reply rights it moves (`spec/31 §1` rule 3 item 2): a field read there is a whole
+        // read (#3065).
+        Expr::Start { task, rights, .. } => {
+            for name in rights {
+                read(name, None);
+            }
+            captured(task, read);
+        }
+        Expr::Quiet { body, .. } => visit(body, read),
         Expr::LetTuple { value, body, .. } => {
-            atoms(std::slice::from_ref(value), out);
-            vars(body, out);
+            atoms(std::slice::from_ref(value), read);
+            visit(body, read);
         }
         Expr::Loop {
             source,
@@ -75,88 +135,98 @@ pub fn vars(expr: &Expr, out: &mut BTreeSet<String>) {
             ..
         } => {
             match source.as_ref() {
-                LoopSource::List(list) => atoms(std::slice::from_ref(list), out),
+                LoopSource::List(list) => atoms(std::slice::from_ref(list), read),
                 LoopSource::Range { low, high, .. } => {
-                    atoms(std::slice::from_ref(low), out);
-                    atoms(std::slice::from_ref(high), out);
+                    atoms(std::slice::from_ref(low), read);
+                    atoms(std::slice::from_ref(high), read);
                 }
-                LoopSource::Until { cond, .. } => vars(cond, out),
+                LoopSource::Until { cond, .. } => visit(cond, read),
                 LoopSource::Ever { within } => {
                     if let Some((deadline, _)) = within {
-                        atoms(std::slice::from_ref(deadline), out);
+                        atoms(std::slice::from_ref(deadline), read);
                     }
                 }
             }
-            atoms(init, out);
-            vars(body, out);
+            atoms(init, read);
+            visit(body, read);
             if let Some(on_stop) = on_stop {
-                vars(&on_stop.body, out);
+                visit(&on_stop.body, read);
             }
         }
         Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
             for task in tasks {
-                vars(task, out);
+                captured(task, read);
             }
         }
         Expr::TogetherFor { source, task, .. } => {
             match source.as_ref() {
-                LoopSource::List(list) => atoms(std::slice::from_ref(list), out),
+                LoopSource::List(list) => atoms(std::slice::from_ref(list), read),
                 LoopSource::Range { low, high, .. } => {
-                    atoms(std::slice::from_ref(low), out);
-                    atoms(std::slice::from_ref(high), out);
+                    atoms(std::slice::from_ref(low), read);
+                    atoms(std::slice::from_ref(high), read);
                 }
-                LoopSource::Until { cond, .. } => vars(cond, out),
+                LoopSource::Until { cond, .. } => visit(cond, read),
                 LoopSource::Ever { within } => {
                     if let Some((deadline, _)) = within {
-                        atoms(std::slice::from_ref(deadline), out);
+                        atoms(std::slice::from_ref(deadline), read);
                     }
                 }
             }
-            vars(task, out);
+            captured(task, read);
         }
         Expr::With { source, body, .. } => {
             if let Source::Handler { args, .. } = source {
-                atoms(args, out);
+                atoms(args, read);
             }
-            vars(body, out);
+            visit(body, read);
         }
         Expr::Unreachable { .. } => {}
     }
 }
 
-/// Every binder that `rhs` reads, in it and in the lambdas and predicates it makes.
-pub fn rhs_vars(rhs: &Rhs, out: &mut BTreeSet<String>) {
-    let mut add = |atom: &Atom| {
+/// [`visit`] of a right-hand side.
+fn visit_rhs(rhs: &Rhs, read: &mut dyn FnMut(&str, Option<usize>)) {
+    let add = |atom: &Atom, read: &mut dyn FnMut(&str, Option<usize>)| {
         if let Atom::Var(name) = atom {
-            out.insert(name.clone());
+            read(name, None);
         }
     };
     match rhs {
-        Rhs::Atom(atom) => add(atom),
+        Rhs::Atom(atom) => add(atom, read),
         Rhs::Prim { args, .. }
         | Rhs::Call { args, .. }
         | Rhs::Op { args, .. }
         | Rhs::Construct { args, .. }
         | Rhs::List(args)
-        | Rhs::Tuple(args) => args.iter().for_each(add),
+        | Rhs::Tuple(args) => args.iter().for_each(|arg| add(arg, read)),
         Rhs::Apply { callee, args, .. } => {
-            add(callee);
-            args.iter().for_each(add);
+            add(callee, read);
+            args.iter().for_each(|arg| add(arg, read));
         }
-        Rhs::Field { value, .. } => add(value),
-        Rhs::Declassify { arg, .. } => add(arg),
+        Rhs::Field { value, index, .. } => {
+            if let Atom::Var(name) = value {
+                read(name, Some(*index));
+            }
+        }
+        Rhs::Declassify { arg, .. } => add(arg, read),
         Rhs::Checked {
             value,
             args,
             predicate,
             ..
         } => {
-            add(value);
-            args.iter().for_each(add);
-            vars(predicate, out);
+            add(value, read);
+            args.iter().for_each(|arg| add(arg, read));
+            captured(predicate, read);
         }
-        Rhs::Lambda { body, .. } => vars(body, out),
+        Rhs::Lambda { body, .. } => captured(body, read),
     }
+}
+
+/// [`visit`] of the body of a lambda, a `checked` predicate or a task, which captures what it
+/// reads: every read there, a field read too, is a read of the whole binder (#3065).
+fn captured(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
+    visit(expr, &mut |name, _| read(name, None));
 }
 
 /// Every binder that `expr` introduces, in it and in the lambdas and predicates it makes. Core

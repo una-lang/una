@@ -1942,6 +1942,21 @@ impl<'p, 'w> Machine<'p, 'w> {
         )
     }
 
+    /// How `expr` reads its binders: whole, or one field at a time (#3065).
+    fn field_reads(&mut self, expr: &'p Expr) -> Rc<una_core::FieldReads> {
+        Rc::clone(
+            self.run
+                .field_reads
+                .borrow_mut()
+                .entry(std::ptr::from_ref(expr))
+                .or_insert_with(|| {
+                    let mut reads = una_core::FieldReads::default();
+                    una_core::field_reads(expr, &mut reads);
+                    Rc::new(reads)
+                }),
+        )
+    }
+
     /// The names `expr` binds.
     fn binders(&mut self, expr: &'p Expr) -> Rc<BTreeSet<&'p str>> {
         Rc::clone(
@@ -1970,6 +1985,55 @@ impl<'p, 'w> Machine<'p, 'w> {
             .all(|(expr, rebound)| rebound.contains(&name) || !self.reads(expr).contains(name));
         self.later = later;
         dead
+    }
+
+    /// Whether the field at `index` of the record bound to `name` is dead once `rest` has
+    /// started: neither `rest` nor what the function evaluates after it reads that field, or
+    /// the record whole; other fields of it may still be read (#3065).
+    fn field_dead_after(&mut self, name: &str, index: usize, rest: &'p Expr) -> bool {
+        if self.field_reads(rest).reads_field(name, index) {
+            return false;
+        }
+        // Taken out and put back rather than cloned, as in `dead_after`.
+        let later = std::mem::take(&mut self.later);
+        let dead = later.iter().all(|(expr, rebound)| {
+            rebound.contains(&name) || !self.field_reads(expr).reads_field(name, index)
+        });
+        self.later = later;
+        dead
+    }
+
+    /// `let x = r.f in rest`, where the record of `r` is held by `r` alone and nothing reads
+    /// `r.f`, or `r` whole, once `rest` has started (`field_dead_after`): the field is taken
+    /// out of the record, which keeps `unit` in its place, so that `x` holds the field's value
+    /// once and its next update happens in place, as for a binding at its last use (#3065,
+    /// #30, #201). An edit `r.f = r.f.append(v)` rebuilds `r` from its other fields and the
+    /// new value, so no code ever reads the `unit` left behind. `None` when the right-hand side
+    /// is not such a read, or the record is held twice: its field is then copied when written.
+    fn takes_field(
+        &mut self,
+        env: &mut Env<'p>,
+        rhs: &'p Rhs,
+        rest: &'p Expr,
+    ) -> Option<Value<'p>> {
+        let Rhs::Field {
+            value: Atom::Var(record),
+            index,
+            ..
+        } = rhs
+        else {
+            return None;
+        };
+        if !self.field_dead_after(record, *index, rest) {
+            return None;
+        }
+        let Some(Value::Data(data)) = env.lookup_mut(record) else {
+            return None;
+        };
+        // The only reference: no other binding, closure, container or task sees the record.
+        let data = Rc::get_mut(data)?;
+        let field = data.fields.get_mut(*index)?;
+        Some(std::mem::replace(field, Value::Unit))
     }
 
     /// The bindings of `init`, the values a loop's state starts from, that nothing reads once
@@ -2245,7 +2309,10 @@ impl<'p, 'w> Machine<'p, 'w> {
                             }
                             None => match self.appends_in_place(env, rhs, body) {
                                 Some(appended) => appended?,
-                                None => self.rhs(env, &caps, rhs, ty)?,
+                                None => match self.takes_field(env, rhs, body) {
+                                    Some(taken) => taken,
+                                    None => self.rhs(env, &caps, rhs, ty)?,
+                                },
                             },
                         },
                         Bound::Expr(inner) => {

@@ -334,6 +334,7 @@ exported! {
     una_rt_list => values::list, ();
     una_rt_map_empty => values::map_empty, ();
     una_rt_field => values::field, (object, index);
+    una_rt_take_field => values::take_field, (object, index);
     una_rt_tag => values::tag, (value);
     una_rt_closure_code => values::closure_code, (value);
     una_rt_count => values::count, (list);

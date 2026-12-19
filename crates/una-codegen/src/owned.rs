@@ -9,7 +9,9 @@
 //! - an owned parameter of a function of the package, or any parameter of a function value,
 //!   which a lambda owns, or the initial state of `fold`;
 //! - the initial state of a loop whose body consumes that state;
-//! - a binding that aliases it (`let b = a`, or the text of `a` as text), which is consumed.
+//! - a binding that aliases it (`let b = a`, or the text of `a` as text), which is consumed;
+//! - a binding of one of its fields (`let b = a.f`), which is consumed: the field may move out
+//!   of the record (#3065).
 //!
 //! Owned parameters of mutually recursive functions are a least fixpoint: every parameter
 //! starts borrowed, and a pass over the package marks the ones whose functions consume them,
@@ -98,6 +100,9 @@ impl<'e> Facts<'e> {
     fn rhs(&mut self, name: &'e str, rhs: &'e Rhs, owned: &BTreeMap<String, Vec<bool>>) {
         match rhs {
             Rhs::Atom(atom) => self.alias(name, Some(atom)),
+            // A field read can take the field out of its record, owned, when nothing else holds
+            // the record (#3065), so the record is consumed when the field is.
+            Rhs::Field { value, .. } => self.alias(name, Some(value)),
             Rhs::Prim {
                 prim: Prim::ToText,
                 args,
