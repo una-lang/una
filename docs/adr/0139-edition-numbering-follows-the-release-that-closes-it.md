@@ -246,3 +246,78 @@ Rule 4's plan for editions `0.1` and `0.2` is ADR 0140. In the Target, "Editions
 **Security.** None of the properties of ADR 0121 rule 17 changes. No nightly is published, so none can be installed in place of a stable release. If the Owner opens a nightly channel, that decision states how a nightly is kept apart from a stable release.
 
 **Cost.** Not applicable: no algorithm and no run-time or check-time work. Comparing two versions under Semantic Versioning is O(n) in their length.
+
+## Amendment (2026-12-18): releases when ready, not weekly or daily; the stabilizing release and the retirement release are named as ADR 0144 and ADR 0145 name them (the amendments of 2026-11-20, 2026-11-30, 2026-12-10 and 2026-12-13, Owner decisions 117, 119 and 123, #3271)
+
+- Status: Accepted (2026-12-18) by the Owner, decision 124. Records Owner decision 123 of 2026-12-18, item 1 (release when ready, confirmed; all communications say so), with decision 117 of 2026-12-17, items 6, 7 and 8 (an increment is done when its una compiler cards are done; the candidate run starts by day or by night; release when ready, with no weekly cadence), and decision 119 (A4 and A6). It aligns this record with ADR 0144's and ADR 0145's amendments of 2026-12-17, signed by decision 123. Written on 2026-12-18 for #3271. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs. No rule of the language, guarantee or check changes with it.
+- Issue: #3271.
+
+**Why.** The Owner decided on 2026-12-17, and confirmed on 2026-12-18, that a release ships as soon as its work is done, "hours or a week", and never waits for a weekday. ADR 0144's amendment of 2026-12-17 defines "a release" without a cadence. It names the stabilizing release as the first release, R0.7.2 or later, whose gated commit is no earlier than 2027-02-26 and at which gates G1 to G9 hold. ADR 0145's amendment of the same date names the retirement release as v0.9.0 at the earliest, and not before 2027-04-16.
+
+This record does three things that no longer fit:
+- it names v0.7.2 as the stabilizing release, with no date, in two governing texts (the amendment of 2026-12-10, items 3 and 7);
+- it names v0.9.0 as the retirement release in the release notes, with no date (the amendment of 2026-12-10, item 4);
+- its recitals describe daily increments, a weekly stable release and a nightly run as the current process.
+
+If v0.7.2 ships before 2027-02-26, items 3 and 7 would name a release that ADR 0144 does not allow to stabilize. This amendment restates each text in ADR 0144's and ADR 0145's terms.
+
+**The change.**
+
+1. **Daily increments (the amendment of 2026-11-20, Why, :128). A recital.**
+   - **Old:** "Since 2026-11-18 the board splits each release R0.N into daily increments, and each increment is one published release (`ops/coordination/ROADMAP-INCREMENTS-2026-11-18.md`)."
+   - **Reads:** "From 2026-11-18 the board split each release R0.N into increments, planned then as daily and later as weekly. Each increment that changes the product is one published release (`ops/coordination/ROADMAP-INCREMENTS-2026-11-18.md`). Since Owner decisions 117 and 123 (2026-12-17 and 2026-12-18), an increment is released as soon as its una compiler cards are done, on any day, with no cadence."
+   - Rule 1's numbering is unchanged: increment R0.N.k publishes `v0.N.k` (:132).
+
+2. **The nightly run in the Security of the amendment of 2026-11-30 (:171). A recital that reads like a rule.**
+   - **Old:** "A fix is never held back for a line, and no release is published from a branch whose gates no nightly run checks."
+   - **Reads:** "A fix is never held back for a line, and no release is published from a branch other than `main`. Every release's gates are the candidate run of `scripts/release-gates.sh` on its gated commit of `main`, by day or by night, as ADR 0144's amendment of 2026-12-17 (item 7) reads it."
+   - **The basis.** Decision 117 item 7: the candidate run starts as soon as the increment's work is done, by day or by night. Decision 119 A6 defers the nightly channel and the daily train to 1.0. The binding rule of that amendment, item 1 (:155), is unchanged: every release is a tag on a commit of `main` that passed the release gates.
+
+3. **Decision 77's slot (the amendment of 2026-12-10, Why, :189). A recital.**
+   - **Old:** "Decision 77 sets the release slot: the last release that changes them is v0.6.5 (2027-01-29), and the stabilizing release is v0.7.2 (2027-02-26), an increment of release R0.7, at the earliest."
+   - **Reads:** "Decision 77 set the release slot on the weekly calendar: the last release that changes them planned as v0.6.5 (2027-01-29), and the stabilizing release planned as v0.7.2 (2027-02-26), an increment of release R0.7, at the earliest. Since ADR 0144's amendment of 2026-12-17, these labels and dates are planning: each date is a deadline or an earliest date, and each version is a planned label. The stabilizing release is the release that ADR 0144 rule 1 names, as that amendment's item 2 reads it."
+   - It stays as the record of decision 77, read as this item says, as ADR 0144's amendment (item 3) reads the same calendar in ADR 0144.
+
+4. **The stabilizing release of editions `0.3`, `0.4` and `0.5` (the amendment of 2026-12-10, item 3, :195). Binds.**
+   - **Old:** "The release that makes them stable is v0.7.2, if every check of their stabilizing record (ADR 0144) holds on its gated commit. If a check does not hold, it is the first later increment at which every check holds, named by a dated note on ADR 0144 under its rule 13."
+   - **Reads:** "The release that makes them stable is the first release, R0.7.2 or later, whose gated commit is no earlier than 2027-02-26 and at which every check of their stabilizing record (ADR 0144) holds on its gated commit: ADR 0144 rule 1, as its amendment of 2026-12-17 (item 2) reads it. If a check does not hold, it is the release that ADR 0144 rule 13 names, as that amendment (item 5) reads it, named by a dated note on ADR 0144."
+   - **Old (the R0.7 row of the table of rule 6, same item):** "R0.7 | `v0.7.0` to `v0.7.k` | none created; increment v0.7.2 is planned to make editions `0.3`, `0.4` and `0.5` stable (ADR 0144) | A toolchain release".
+   - **Reads:** "R0.7 | `v0.7.0` to `v0.7.k` | none created; the first release, R0.7.2 or later and no earlier than 2027-02-26, at which every gate of ADR 0144 holds makes editions `0.3`, `0.4` and `0.5` stable (planned: v0.7.2; ADR 0144) | A toolchain release".
+   - No ready release is held back for 2027-02-26. The date bounds only which release may be the stabilizing one, as ADR 0144's amendment (item 2) says.
+   - The row follows the stabilizing release, whatever its increment (Owner decision 124): if that release is an increment of a later release than R0.7, the statement on editions `0.3`, `0.4` and `0.5` moves to that release's row of the table of rule 6, and the R0.7 row keeps "none created".
+
+5. **`docs/release-gates.md` rule 5 (the amendment of 2026-12-10, item 7, :205). Binds.**
+   - **Old (one sentence of the replacement text):** "Increment v0.7.2 is planned to make editions `0.3`, `0.4` and `0.5` stable (ADR 0144)."
+   - **Reads:** "Editions `0.3`, `0.4` and `0.5` become stable at the first release, R0.7.2 or later, whose gated commit is no earlier than 2027-02-26 and at which every gate of ADR 0144 holds (ADR 0144 rule 1, as its amendment of 2026-12-17 reads it; planned: v0.7.2)."
+   - The rest of item 7's text is unchanged. `docs/release-gates.md` rule 5 (release-gates.md:34 on `main`) takes item 7's text with this sentence in place of the old one.
+
+6. **Decision 40's weekly stable release (the amendment of 2026-12-13, Status, :228). A recital.**
+   - **Old:** "decision 40 chose a daily nightly channel `v0.N.k-nightly.<date>` beside a weekly stable release and kept this record's numbering".
+   - **Reads:** "decision 40 chose a daily nightly channel `v0.N.k-nightly.<date>` beside a weekly stable release and kept this record's numbering. Owner decisions 117 and 123 (2026-12-17 and 2026-12-18) replace the weekly stable release: a release ships when it is ready. Decision 119 A6 defers the nightly channel and the daily train (#2694) to 1.0."
+   - The record of decision 40 stays as written, read as this item says. The Issue line (:229) keeps "#2694 (the daily train)" as a card label.
+
+7. **Decision 40, again (the amendment of 2026-12-13, Why, :231). A recital.**
+   - **Old:** "Decision 40 chose a daily nightly channel beside the weekly stable release; whether such a channel opens is now a new Owner decision (item 4), but its versions would need a form that no stable version can take and that orders correctly against the stable ones."
+   - **Reads:** "Decision 40 chose a daily nightly channel beside a weekly stable release. Releases are no longer weekly: they ship when ready (Owner decisions 117 and 123). Whether such a channel opens is a new Owner decision (item 4), deferred to 1.0 by decision 119 A6, but its versions would need a form that no stable version can take and that orders correctly against the stable ones."
+   - The form of item 1 holds whatever the cadence of the stable releases.
+
+8. **The retirement release in the release notes (the amendment of 2026-12-10, item 4, :200). Binds. Outside the inventory's 7 hits.**
+   - **Old:** "so that the release notes of the stabilizing release state the retirement release (v0.9.0 at the earliest) with the stabilization."
+   - **Reads:** "so that the release notes of the stabilizing release state the retirement release (v0.9.0 at the earliest, and not before 2027-04-16, as ADR 0145's amendment of 2026-12-17, item 5, names it) with the stabilization."
+   - This uses the wording that ADR 0145's amendment (items 5 and 9, default Q2, signed by decision 123) gives users.
+
+**What does not change.**
+- Rules 1 to 8 and their numbering: increment R0.N.k publishes `v0.N.k`, a tag on `main`. A number that no release carries is a gap, not an error (:132).
+- No release lines and no backports (the amendment of 2026-11-30). Only `main` is long-lived.
+- The two meanings of "closes", and any increment may make an edition stable (the amendment of 2026-12-10, items 1 and 2).
+- Rule 4: at most two editions on `main`. Editions `0.3` and `0.4` leave only by ADR 0145.
+- The promise of ADR 0121 rule 16 for a stable edition, and rule 17 for every release.
+- The nightly form `v0.N.k-nightly.YYYYMMDD` stays reserved. No nightly is built, tagged or published, and a nightly never counts as a release.
+- Every gate of ADR 0144, and every floor of ADR 0145. No gate is waived to keep a date.
+- Tags, releases and publication stay the Owner's alone.
+
+**Security.** None of the properties of ADR 0121 rule 17 changes. Every release still needs every release gate PASS on its gated commit of `main`, from its candidate run. No release is published from a branch other than `main`. A security fix ships in the next release from `main`, and with releases when ready that release can come sooner.
+
+**Cost.** Not applicable: no algorithm and no run-time or check-time work.
+
+**The documents.** `docs/release-gates.md` rule 5 takes item 5's sentence in the same pull request. The vendored copy of this record on the website follows with the next release's docs bundle.
