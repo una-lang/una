@@ -144,20 +144,26 @@ fn appends_through_a_record_field_take_linear_time_in_the_interpreter() {
     }
 }
 
-/// The copies of lists, maps and texts the debug runtime reports on `stderr`, 0 when it reports
-/// none (a release runtime reports nothing).
-fn copied(stderr: &[u8]) -> u64 {
+/// The copies of lists, maps and texts the debug runtime reports on `stderr`, or `None` when it
+/// reports none. Every program here copies the list it starts from once, so the debug runtime
+/// always reports; a release runtime, which `cargo test --release` links, reports nothing.
+fn copied(stderr: &[u8]) -> Option<u64> {
     String::from_utf8_lossy(stderr)
         .lines()
         .find_map(|line| line.split("copied: ").nth(1))
         .and_then(|count| count.trim().parse().ok())
-        .unwrap_or(0)
 }
 
 #[test]
 fn appends_through_a_record_field_copy_no_list_per_append_in_native_code() {
-    // At 1,000, 4,000 and 16,000 appends, each form copies the same number of lists, at most
-    // the one the record starts from: never one per append. The output is the interpreter's.
+    // At 1,000, 4,000 and 16,000 appends, each form copies exactly one list, the one the record
+    // starts from: never one per append. The output is the interpreter's. The count is read
+    // from the debug runtime's report, which must be there: a missing report is never read as
+    // no copy. A release runtime reports no count, so there only the outputs are compared.
+    let counted = cfg!(debug_assertions);
+    if !counted {
+        eprintln!("note: a release runtime reports no copies; only the outputs are compared");
+    }
     for (form, step) in FORMS {
         let mut counts = Vec::new();
         for n in [1_000, 4_000, 16_000] {
@@ -185,11 +191,18 @@ fn appends_through_a_record_field_copy_no_list_per_append_in_native_code() {
                 format!("{n}\n"),
                 "{form} {n}"
             );
-            counts.push(copied(&output.stderr));
+            if counted {
+                let count = copied(&output.stderr);
+                assert!(
+                    count.is_some(),
+                    "{form} {n}: the debug runtime reported no copy count: {output:?}"
+                );
+                counts.push(count);
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
         assert!(
-            counts.iter().all(|&count| count <= 1),
+            counts.iter().all(|&count| count == Some(1)),
             "{form}: lists copied at 1,000, 4,000 and 16,000 appends: {counts:?}"
         );
     }

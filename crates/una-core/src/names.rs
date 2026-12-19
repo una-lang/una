@@ -20,8 +20,11 @@ pub fn rhs_vars(rhs: &Rhs, out: &mut BTreeSet<String>) {
 }
 
 /// How an expression reads its binders, apart from field reads (#3065): the binders it reads
-/// whole, as an atom anywhere but as the record of `a.f`, and the fields it reads of each
-/// record binder, by position. A binder in neither is not read at all.
+/// whole, and the fields it reads of each record binder, by position. A binder in neither is
+/// not read at all. A read is a field read only as the record of `a.f` in code that runs in
+/// place; anything a lambda, a `checked` predicate or a task captures is read whole, since the
+/// capture holds the whole value (and `start` walks it for the reply rights it moves, `spec/31
+/// §1` rule 3 item 2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldReads {
     /// The binders read whole.
@@ -37,8 +40,9 @@ impl FieldReads {
     }
 }
 
-/// How `expr` reads its binders, in it and in the lambdas and predicates it makes: each read is
-/// whole, but for the record of `a.f`, a read of that field alone (#3065). O(size of `expr`).
+/// How `expr` reads its binders, in it and in the lambdas, predicates and tasks it makes: each
+/// read is whole, but for the record of `a.f` outside a lambda, a predicate or a task, a read of
+/// that field alone (#3065). O(size of `expr`).
 pub fn field_reads(expr: &Expr, out: &mut FieldReads) {
     visit(expr, &mut |name, field| match field {
         Some(index) => {
@@ -50,8 +54,9 @@ pub fn field_reads(expr: &Expr, out: &mut FieldReads) {
     });
 }
 
-/// Calls `read` with each binder `expr` reads, in it and in the lambdas and predicates it
-/// makes, and with the position of the field when the read is the record of `a.f`.
+/// Calls `read` with each binder `expr` reads, in it and in the lambdas, predicates and tasks it
+/// makes, and with the position of the field when the read is the record of `a.f` in code that
+/// runs in place: a read inside a lambda, a `checked` predicate or a task ([`captured`]) is whole.
 fn visit(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
     let atoms = |list: &[Atom], read: &mut dyn FnMut(&str, Option<usize>)| {
         for atom in list {
@@ -108,7 +113,16 @@ fn visit(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
             }
             visit(body, read);
         }
-        Expr::Start { task, .. } | Expr::Quiet { body: task, .. } => visit(task, read),
+        // A task captures what it reads, whole (`spec/27 §7`), and `start` walks the captures for
+        // the reply rights it moves (`spec/31 §1` rule 3 item 2): a field read there is a whole
+        // read (#3065).
+        Expr::Start { task, rights, .. } => {
+            for name in rights {
+                read(name, None);
+            }
+            captured(task, read);
+        }
+        Expr::Quiet { body, .. } => visit(body, read),
         Expr::LetTuple { value, body, .. } => {
             atoms(std::slice::from_ref(value), read);
             visit(body, read);
@@ -141,7 +155,7 @@ fn visit(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
         }
         Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
             for task in tasks {
-                visit(task, read);
+                captured(task, read);
             }
         }
         Expr::TogetherFor { source, task, .. } => {
@@ -158,7 +172,7 @@ fn visit(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
                     }
                 }
             }
-            visit(task, read);
+            captured(task, read);
         }
         Expr::With { source, body, .. } => {
             if let Source::Handler { args, .. } = source {
@@ -203,10 +217,16 @@ fn visit_rhs(rhs: &Rhs, read: &mut dyn FnMut(&str, Option<usize>)) {
         } => {
             add(value, read);
             args.iter().for_each(|arg| add(arg, read));
-            visit(predicate, read);
+            captured(predicate, read);
         }
-        Rhs::Lambda { body, .. } => visit(body, read),
+        Rhs::Lambda { body, .. } => captured(body, read),
     }
+}
+
+/// [`visit`] of the body of a lambda, a `checked` predicate or a task, which captures what it
+/// reads: every read there, a field read too, is a read of the whole binder (#3065).
+fn captured(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
+    visit(expr, &mut |name, _| read(name, None));
 }
 
 /// Every binder that `expr` introduces, in it and in the lambdas and predicates it makes. Core

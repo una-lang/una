@@ -1,0 +1,49 @@
+module srv
+
+import std.host (Exchange, HttpServer, Reply, ServeError)
+
+pub kind Job
+  ex: internal Exchange
+  n: internal Int
+
+--- What a failure of `reply` says.
+said(outcome: internal Result[Unit, internal ServeError]) -> internal Text
+=
+  when outcome
+    is Ok(done) -> "sent"
+    is Err(failure) ->
+      when failure
+        is BadReply -> "bad reply"
+        is NotHeld -> "not held"
+        is Interrupted -> "interrupted"
+        is TimedOut -> "timed out"
+        is Closed -> "closed"
+
+--- Nothing, from `n`.
+idle(n: internal Int) -> Unit = unit
+
+--- Reads `job.ex`, then starts a closure that captures `job` and reads only `job.n`, then replies.
+go(exchange: internal Exchange) -> internal Text
+  uses @server: HttpServer[reply]
+=
+  let job = Job(ex: exchange, n: 1)
+  let e = job.ex
+  let f = fn() -> idle(n: job.n)
+  tasks
+    start f()
+  let sent = attempt @server.reply(to: e.right,
+    reply: Reply(status: 200, headers: [], body: "from main")
+  )
+  said(sent)
+
+--- `start` moves every reply right reachable from what its task captures (`spec/31 §1` rule 3
+--- item 2): the record `job` whole, although the task reads only `job.n`, so the right in
+--- `job.ex` moves to the task, which ends holding it, and `main`'s reply is `NotHeld` (#3065).
+pub main() -> Unit
+  uses @server: HttpServer[next, reply, close]
+=
+  let next = attempt @server.next()
+  let answered = when next
+    is Ok(exchange) -> go(exchange)
+    is Err(failure) -> "none"
+  @server.close()

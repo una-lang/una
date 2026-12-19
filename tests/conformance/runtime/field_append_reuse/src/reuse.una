@@ -1,4 +1,4 @@
--- test: a list held in a record field and appended to through the field is updated in place only when the record has no other holder, and no other name ever sees the change: a record rebuilt, a field assigned and a record passed by `edit` grow the list, while an alias, a closure, a list holding the record, an earlier read of the field, a record read again in each iteration of a loop, and a caller that reads the record after a failure keep their values, in both engines (#3065, spec/17 §7)
+-- test: a list held in a record field and appended to through the field is updated in place only when the record has no other holder, and no other name ever sees the change: a record rebuilt, a field assigned and a record passed by `edit` grow the list, while an alias, a closure, a list holding the record, an earlier read of the field, a record read again in each iteration of a loop, a caller that reads the record after a failure, a `for until` condition, a `together` branch, a nested record, a lambda called twice, a `skip` and a loop that fails after an earlier iteration's update keep their values, in both engines (#3065, spec/17 §7)
 -- spec: spec/17 §7
 -- grant: console
 -- expect: run-output "rebuilt: 4 4"
@@ -12,11 +12,24 @@
 -- expect: run-output "failed: 1 [7]"
 -- expect: run-output "failed before: 1 [7]"
 -- expect: run-output "other field: 2 5"
+-- expect: run-output "until: 4"
+-- expect: run-output "together: 2 1"
+-- expect: run-output "nested: 2 1"
+-- expect: run-output "nested2: [0, 1, 2] 1"
+-- expect: run-output "lambda: 2 2 1"
+-- expect: run-output "skip: [0, 0, 1, 3]"
+-- expect: run-output "loopfail: 1 4"
+-- expect: run-output "edit field: [7] 1"
+-- expect: run-output "edit ok: [7, 0, 1, 2] 1"
 module reuse
 
 pub kind Holder
   items: List[Int]
   count: Int
+
+pub kind Outer
+  inner: Holder
+  tag: Int
 
 pub kind Limit = | Full
 
@@ -49,6 +62,24 @@ grow_checked(edit box: Holder, item: Int) -> Unit
   const allowed = limited(item)
     if error pass
   box.items = items.append(item: allowed)
+
+--- Appends 0 up to `n` to `box`, failing past 9.
+fill(edit box: Holder, n: Int) -> Unit
+  fails Limit
+=
+  for i in 0..<n
+    box.items = box.items.append(item: i)
+    const k = limited(i)
+      if error pass
+    box.count = box.count + k
+
+--- Appends to a local record in a loop that fails, reading it after the failure.
+local(n: Int) -> Int
+=
+  var s = Holder(items: [0], count: 0)
+  fill(edit s, n: n)
+    if error use unit
+  s.items.len
 
 pub main() -> Unit
   uses @console: Console[print]
@@ -101,3 +132,43 @@ pub main() -> Unit
   const count = o.count
   o.items = o.items.append(item: count)
   @console.print("other field: {o.items.len} {o.count}")
+  var u = Holder(items: [0], count: 0)
+  var left: Nat = 10
+  for until u.items.len >= 4 decreases left
+    if left == 0
+      stop
+    left = left - 1
+    u.items = u.items.append(item: 1)
+  @console.print("until: {u.items.len}")
+  var t = Holder(items: [0], count: 0)
+  together
+    const x = t.items.append(item: 1)
+    const y = t.items.len
+  @console.print("together: {x.len} {y}")
+  var n1 = Outer(inner: Holder(items: [0], count: 0), tag: 1)
+  const inner_kept = n1.inner
+  n1.inner.items = n1.inner.items.append(item: 1)
+  @console.print("nested: {n1.inner.items.len} {inner_kept.items.len}")
+  var n2 = Outer(inner: Holder(items: [0], count: 0), tag: 1)
+  n2.inner.items = n2.inner.items.append(item: 1)
+  n2.inner.items = n2.inner.items.append(item: 2)
+  @console.print("nested2: {n2.inner.items} {n2.tag}")
+  const cap = Holder(items: [0], count: 0)
+  const appended = fn(k: Int) -> cap.items.append(item: k).len
+  @console.print("lambda: {appended(1)} {appended(2)} {cap.items.len}")
+  var q = Holder(items: [0], count: 0)
+  for i in 0..<4
+    const snapshot = q.items
+    if i == 2
+      skip
+    q.items = snapshot.append(item: i)
+  @console.print("skip: {q.items}")
+  @console.print("loopfail: {local(12)} {local(3)}")
+  var e = Outer(inner: Holder(items: [7], count: 0), tag: 1)
+  fill(edit e.inner, n: 12)
+    if error use unit
+  @console.print("edit field: {e.inner.items} {e.tag}")
+  var e3 = Outer(inner: Holder(items: [7], count: 0), tag: 1)
+  fill(edit e3.inner, n: 3)
+    if error use unit
+  @console.print("edit ok: {e3.inner.items} {e3.tag}")
