@@ -189,6 +189,7 @@ Every component is compiled by `rustc` at the version that `rust-toolchain.toml`
 
 - **A bug can cause:** an archive that is not what its source determines, or one that reveals the build environment. Two Low advisories were of the second kind (UNA-SA-007, build paths in executables, and UNA-SA-014, account names in archives).
 - **Guards:** the reproducible gate rebuilds the archives and compares their digests; every archive has a SHA-256 file; the gate summary is checked against a privacy pattern before it can be published.
+- **Integer overflow checks (#3277):** `scripts/release.sh` builds the shipped `una` with the Cargo profile `release-toolchain`, the release profile with `overflow-checks = true`, so arithmetic of the checker and the verifier that overflows panics instead of wrapping, as it does under test; it refuses build flags and profile settings that would turn the checks off. The runtime that `una` embeds keeps the release profile, so compiled programs are unchanged. `crates/una-cli/tests/release_gates.rs` guards both.
 - **Open gaps:** no signature or provenance statement accompanies an archive, so a downloader can check a digest but not who built it from which commit.
 
 ### 3.10 The proof cache

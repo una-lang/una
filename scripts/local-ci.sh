@@ -352,7 +352,7 @@ pack() {
     step pack "Pack the release archive of $target" scripts/release.sh "$target"
     # The release `una` just packed, and examples/hello that it links, ask the dynamic loader
     # only for what scripts/load-commands.txt lists (#1103).
-    step load-commands "Load commands" scripts/load-commands.sh "$root/target/release-remapped/release/una"
+    step load-commands "Load commands" scripts/load-commands.sh "$root/target/release-remapped/release-toolchain/una"
     # Under emulation the check runs the packed `una` with one verifier thread, as the serial
     # tests do (#286): a `una run` that starts several solver processes from many threads at once
     # can deadlock inside the translator (#1133). The check's own time limits and single retry

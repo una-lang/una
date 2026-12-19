@@ -65,7 +65,7 @@ fn artifact(dir: &Path, leg: &str, commit: &str, manifest: &[(&str, &str)], tamp
             printf 'archive' > "$name"
             sum "$name" > "$name.sha256"
             printf 'archive=%s\narchive_sha256=%s\n' "$name" "$(sum "$name" | cut -d ' ' -f 1)" >> "$leg.manifest"
-            printf 'output: /work/target/release-remapped/release/deps/una\n' > una.link-trace
+            printf 'output: /work/target/release-remapped/release-toolchain/deps/una\n' > una.link-trace
         fi
         grep -q '^log_sha256=' "$leg.manifest" \
             || echo "log_sha256=$(sum "$leg.log" | cut -d ' ' -f 1)" >> "$leg.manifest"
