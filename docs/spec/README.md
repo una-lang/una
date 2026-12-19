@@ -21,7 +21,7 @@ A preview edition is governed by ADR 0121, which its amendment of 2026-11-06 ext
 - A form whose meaning changes gets a new form. The old form is then U7007, "this form of edition `0.N` changed in release X", with the new form as its repair (ADR 0121 rules 4, 5 and 19).
 - Each release that changes a preview edition lists every change under the changelog heading "Edition `0.N` preview: changes that may need edits" (ADR 0121 rule 6).
 - `una --version` names the editions that are previews, on its `preview:` line.
-- A preview edition becomes stable by the stabilizing record of ADR 0121 rule 15. From then on it has the promise of a stable edition. ADR 0144 (accepted, with its amendment of 2026-12-17) is that record for editions `0.3`, `0.4` and `0.5`: they become stable at the first release, R0.7.2 or later, whose gated commit is no earlier than 2027-02-26 and at which gates G1 to G9 of that record hold. An increment released earlier ships these editions as previews.
+- A preview edition becomes stable by the stabilizing record of ADR 0121 rule 15. From then on it has the promise of a stable edition. ADR 0144 (accepted, with its amendment of 2026-12-17) is that record for editions `0.3`, `0.4` and `0.5`. Its rule 1, as item 2 of that amendment reads it: "Editions `0.3`, `0.4` and `0.5` become stable at the first release, R0.7.2 or later, whose gated commit is no earlier than 2027-02-26 and at which gates G1 to G9 of section B hold (tag by the Owner). An increment released earlier ships these editions as previews. If a gate does not hold, they become stable at the release that rule 13 names."
 
 Chapter 32 is a draft: no part of it is normative until the phase that implements it lands (ADR 0127 rule 34).
 
