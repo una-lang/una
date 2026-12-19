@@ -71,6 +71,28 @@ for config in "$root/.cargo/config.toml" "$root/.cargo/config" "$cargo_home/conf
         exit 2
     fi
 done
+# `una` is built with integer overflow checks on, by the profile release-toolchain of Cargo.toml
+# (#3277). A rustc flag (`-C overflow-checks=off`, which comes after the profile's) or a setting
+# of that profile in the environment or a cargo configuration file could turn them off, so a
+# release refuses each.
+for flags in "${RUSTFLAGS:-}" "${CARGO_ENCODED_RUSTFLAGS:-}" "${CARGO_BUILD_RUSTFLAGS:-}"; do
+    case $flags in
+    *overflow-checks* | *overflow_checks*)
+        echo "error: the build flags set overflow-checks, which the shipped una is built with on (#3277)" >&2
+        exit 2
+        ;;
+    esac
+done
+if env | grep -q '^CARGO_PROFILE_RELEASE_TOOLCHAIN_'; then
+    echo "error: the environment sets CARGO_PROFILE_RELEASE_TOOLCHAIN_*, which would change the profile of the shipped una (#3277)" >&2
+    exit 2
+fi
+for config in "$root/.cargo/config.toml" "$root/.cargo/config" "$cargo_home/config.toml" "$cargo_home/config"; do
+    if [ -f "$config" ] && grep -q -E 'release-toolchain|overflow-checks' "$config"; then
+        echo "error: $config sets the profile release-toolchain or overflow-checks, which would change the profile of the shipped una (#3277)" >&2
+        exit 2
+    fi
+done
 RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$root=/una --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$sysroot=/rust"
 # The Z3 built into the release una (ADR 0124 rules 1 and 18): the library whose digest
 # supply-chain/z3.lock records for this target, taken from the cache by that digest, never
@@ -229,16 +251,22 @@ esac
 case $target in
     *-linux-*) scripts/check-toolchain.sh "$target" || exit 2 ;;
 esac
-cargo build --release --locked --target-dir "$built" --package una-cli
+# `una` itself is built with the profile release-toolchain of Cargo.toml (#3277): the release
+# profile with integer overflow checks on, so that the checker's and the verifier's arithmetic
+# panics on overflow in the shipped toolchain as it does under test. The runtime above keeps
+# the release profile, so compiled programs keep their semantics and speed. Cargo writes the
+# profile's output to $built/release-toolchain.
+cargo build --profile release-toolchain --locked --target-dir "$built" --package una-cli
+una_built="$built/release-toolchain/una"
 # The trace of the link that wrote this `una`: exactly one trace names a file that is it byte
-# for byte (cargo copies or links rustc's output to release/una).
+# for byte (cargo copies or links rustc's output to release-toolchain/una).
 case $target in
     *-linux-*)
         una_trace=
         for linked_trace in "$UNA_LINK_TRACE_DIR"/link.*; do
             [ -f "$linked_trace" ] || continue
             linked=$(sed -n '1s/^output: //p' "$linked_trace")
-            if [ -n "$linked" ] && [ -f "$linked" ] && cmp -s "$linked" "$built/release/una"; then
+            if [ -n "$linked" ] && [ -f "$linked" ] && cmp -s "$linked" "$una_built"; then
                 [ -z "$una_trace" ] || { echo "error: two link traces of $UNA_LINK_TRACE_DIR name the release una" >&2; exit 2; }
                 una_trace=$linked_trace
             fi
@@ -252,7 +280,7 @@ name="una-$version-$target"
 out="$root/target/release-archives"
 rm -rf "${out:?}/$name" "$out/$name.tar.gz" "$out/$name.tar.gz.sha256"
 mkdir -p "$out/$name/docs/guide"
-cp "$built/release/una" LICENSE README.md "$out/$name/"
+cp "$una_built" LICENSE README.md "$out/$name/"
 # The guides, at the paths the README links, so the archive alone teaches Una (#410, N-65); the
 # tutorial and the known limits too, which the README and Getting started link relatively (#2614).
 cp docs/guide/first-program.md docs/guide/getting-started.md docs/guide/known-limits.md \

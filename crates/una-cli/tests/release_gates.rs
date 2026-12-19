@@ -3457,6 +3457,16 @@ fn release_and_check_release_refuse_a_target_that_is_not_shipped() {
 /// cache it searches, `dev` the UNA_Z3_LIB of the caller (unset when `None`), and the caller's
 /// UNA_EMBED_Z3 and UNA_EMBED_Z3_SHA256 are a stale pair it must replace. Returns its output.
 fn release_with_fake_cargo(dir: &Path, z3_cache: &Path, dev: Option<&Path>) -> Output {
+    release_with_fake_cargo_env(dir, z3_cache, dev, &[])
+}
+
+/// `release_with_fake_cargo`, with the variables of `env` set last.
+fn release_with_fake_cargo_env(
+    dir: &Path,
+    z3_cache: &Path,
+    dev: Option<&Path>,
+    env: &[(&str, &str)],
+) -> Output {
     let host = host_target();
     release_tree(dir, &["release.sh"], &format!("{host}\n"));
     std::fs::create_dir_all(dir.join("supply-chain")).unwrap();
@@ -3500,6 +3510,7 @@ fn release_with_fake_cargo(dir: &Path, z3_cache: &Path, dev: Option<&Path>) -> O
         Some(dev) => command.env("UNA_Z3_LIB", dev),
         None => command.env_remove("UNA_Z3_LIB"),
     };
+    command.envs(env.iter().copied());
     command.output().unwrap()
 }
 
@@ -3542,6 +3553,104 @@ fn release_builds_with_the_embedded_z3_alone_whatever_the_callers_environment() 
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("holds the Z3 library"), "{stderr}");
     assert!(!dir.join("cargo-env").exists(), "cargo ran: {stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
+/// The settings of the section `[name]` of a TOML file, as (key, value) pairs in their order,
+/// comments and blank lines left out; `None` when the file has no such section.
+fn toml_section(text: &str, name: &str) -> Option<Vec<(String, String)>> {
+    let header = format!("[{name}]");
+    let mut lines = text.lines().map(str::trim);
+    lines.find(|line| *line == header)?;
+    Some(
+        lines
+            .take_while(|line| !line.starts_with('['))
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(|line| {
+                let (key, value) = line.split_once('=').unwrap();
+                (key.trim().to_owned(), value.trim().to_owned())
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn the_shipped_una_is_built_with_integer_overflow_checks_on() {
+    // #3277: the shipped `una` is built with the profile release-toolchain, which is the release
+    // profile with integer overflow checks on and nothing else changed, so the checker's and the
+    // verifier's arithmetic panics on overflow as it does under test; the runtime it embeds keeps
+    // the release profile, so compiled programs keep their semantics and speed.
+    let manifest = std::fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    let profile = toml_section(&manifest, "profile.release-toolchain")
+        .expect("Cargo.toml defines [profile.release-toolchain]");
+    let expected = [("inherits", "\"release\""), ("overflow-checks", "true")]
+        .map(|(key, value)| (key.to_owned(), value.to_owned()));
+    assert_eq!(
+        profile, expected,
+        "[profile.release-toolchain] is the release profile with overflow-checks = true, and nothing else"
+    );
+    // No per-package or build-script section of the profile can turn the checks off again.
+    assert!(
+        !manifest
+            .lines()
+            .any(|line| line.trim().starts_with("[profile.release-toolchain.")),
+        "Cargo.toml overrides [profile.release-toolchain] for some packages"
+    );
+    // release.sh builds the runtime with the release profile and una-cli with this one, once each,
+    // and packs the una that this build wrote.
+    let release = std::fs::read_to_string(root().join("scripts/release.sh")).unwrap();
+    let builds: Vec<&str> = release
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("cargo build"))
+        .collect();
+    assert_eq!(
+        builds,
+        [
+            "cargo build --release --locked --target-dir \"$built\" --package una-rt",
+            "cargo build --profile release-toolchain --locked --target-dir \"$built\" --package una-cli",
+        ],
+        "scripts/release.sh builds una-rt with --release and una-cli with --profile release-toolchain"
+    );
+    assert!(release.contains("una_built=\"$built/release-toolchain/una\""));
+    assert!(release.contains("cp \"$una_built\" LICENSE README.md \"$out/$name/\""));
+    assert!(
+        !release.contains("$built/release/una"),
+        "scripts/release.sh still reads the una of the release profile"
+    );
+    // scripts/local-ci.sh's release leg holds that same una to the load-command lists.
+    let local_ci = std::fs::read_to_string(root().join("scripts/local-ci.sh")).unwrap();
+    assert!(local_ci.contains(
+        "scripts/load-commands.sh \"$root/target/release-remapped/release-toolchain/una\""
+    ));
+    assert!(!local_ci.contains("release-remapped/release/una"));
+}
+
+#[test]
+fn release_refuses_settings_that_turn_the_overflow_checks_of_una_off() {
+    // #3277: a rustc flag that comes after the profile's, or a setting of the profile in the
+    // environment, would build the shipped una without overflow checks; release.sh refuses each
+    // before any build.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("release-overflow-checks");
+    let cache = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("release-overflow-checks-cache");
+    for (name, value) in [
+        ("RUSTFLAGS", "-C overflow-checks=off"),
+        ("CARGO_ENCODED_RUSTFLAGS", "-Coverflow-checks=no"),
+        ("CARGO_BUILD_RUSTFLAGS", "-C overflow_checks=off"),
+        ("CARGO_PROFILE_RELEASE_TOOLCHAIN_OVERFLOW_CHECKS", "false"),
+        ("CARGO_PROFILE_RELEASE_TOOLCHAIN_INHERITS", "dev"),
+    ] {
+        let _ = std::fs::remove_dir_all(&dir);
+        let output = release_with_fake_cargo_env(&dir, &cache, None, &[(name, value)]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{name}={value}: {stderr}");
+        assert!(stderr.contains("#3277"), "{name}={value}: {stderr}");
+        assert!(
+            !dir.join("cargo-env").exists(),
+            "{name}={value}: cargo ran: {stderr}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&cache);
 }

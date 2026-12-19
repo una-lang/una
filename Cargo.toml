@@ -132,3 +132,13 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+
+# The shipped `una` (#3277): `scripts/release.sh` builds una-cli with this profile, which is the
+# release profile with integer overflow checks on, so that arithmetic of the checker and the
+# verifier that overflows panics in the shipped toolchain as it does under test, instead of
+# wrapping. Every other setting is inherited from `release`. The runtime that `una` embeds
+# (`una-rt`, `libuna_rt.a`) is still built with `--release`, so compiled programs keep their
+# semantics and speed. `crates/una-cli/tests/release_gates.rs` guards both.
+[profile.release-toolchain]
+inherits = "release"
+overflow-checks = true
