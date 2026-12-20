@@ -11093,3 +11093,160 @@ fn constructor_arguments_run_in_declaration_order_natively() {
         let _ = std::fs::remove_dir_all(&scratch);
     }
 }
+
+/// The values of `int` at its edges and around 0, the halves of its range, and two
+/// alternating bit patterns: the grid of [`the_inline_fixed_methods_equal_the_interpreter_s_bit_for_bit_rule_1_4`].
+fn fixed_edges(int: una_core::IntType) -> Vec<i128> {
+    let (least, greatest) = (int.least(), int.greatest());
+    let modulus = 1_i128 << int.bits();
+    let pattern = |byte: i128| {
+        let mut bits = 0;
+        for _ in 0..int.bits() / 8 {
+            bits = (bits << 8) | byte;
+        }
+        if bits > greatest {
+            bits - modulus
+        } else {
+            bits
+        }
+    };
+    let mut values: Vec<i128> = [
+        least,
+        least + 1,
+        least / 2,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        greatest / 2,
+        greatest / 2 + 1,
+        greatest - 1,
+        greatest,
+        pattern(0x55),
+        pattern(0xaa),
+    ]
+    .into_iter()
+    .filter(|v| least <= *v && *v <= greatest)
+    .collect();
+    values.sort_unstable();
+    values.dedup();
+    values
+}
+
+/// ADR 0107 rules 1 and 4, P1: the methods of `spec/18 §5` on the six types of 32 bits or fewer,
+/// which native code computes raw and inline, give the interpreter's result bit for bit
+/// (`una_interp::fixed_method`, the reference semantics), over the edges of each type, every pair
+/// of operands, and every shift amount in `0` to `w - 1`. Each method runs with a raw receiver
+/// (the result of another method) and a second operand unboxed from a list's word, and again
+/// with the receiver unboxed and the operand raw, so both the raw path and the unboxing are
+/// held to the reference.
+#[test]
+fn the_inline_fixed_methods_equal_the_interpreter_s_bit_for_bit_rule_1_4() {
+    use una_core::bigint::BigInt;
+    use una_core::{FixedOp, IntType};
+    let binary = [
+        FixedOp::WrappingAdd,
+        FixedOp::WrappingSub,
+        FixedOp::WrappingMul,
+        FixedOp::SaturatingAdd,
+        FixedOp::SaturatingSub,
+        FixedOp::SaturatingMul,
+        FixedOp::BitAnd,
+        FixedOp::BitOr,
+        FixedOp::BitXor,
+    ];
+    let label = |op: FixedOp| {
+        if matches!(op, FixedOp::BitAnd | FixedOp::BitOr | FixedOp::BitXor) {
+            "mask"
+        } else {
+            "by"
+        }
+    };
+    let reference = |op: FixedOp, int: IntType, a: i128, b: i128| {
+        una_interp::fixed_method(op, int, &BigInt::from(a), &BigInt::from(b))
+            .unwrap()
+            .to_string()
+    };
+    let raw_types = [
+        IntType::I8,
+        IntType::I16,
+        IntType::I32,
+        IntType::U8,
+        IntType::U16,
+        IntType::U32,
+    ];
+    let mut source = String::from("module grid\n");
+    let mut main = String::from("\npub main() -> Unit\n  uses @console: Console[print]\n=\n");
+    let mut expected = String::new();
+    for int in raw_types {
+        let name = int.as_str();
+        let lower = name.to_lowercase();
+        let edges = fixed_edges(int);
+        // One append per edge keeps each line short, as canonical form requires.
+        main.push_str(&format!("  var xs_{lower}: List[{name}] = []\n"));
+        for edge in &edges {
+            main.push_str(&format!("  xs_{lower} = xs_{lower}.append(item: {edge})\n"));
+        }
+        main.push_str(&format!("  grid_{lower}(xs_{lower})\n"));
+        source.push_str(&format!(
+            "\ngrid_{lower}(xs: List[{name}]) -> Unit\n  uses @console: Console[print]\n=\n  for a in xs\n    const ra = a.bit_or(mask: 0)\n    const na = ra.bit_not()\n    const nb = a.bit_not()\n    @console.print(\"{name} bit_not {{a}} {{na}} {{nb}}\")\n    for b in xs\n      const rb = b.bit_xor(mask: 0)\n"
+        ));
+        for (index, op) in binary.iter().enumerate() {
+            let method = op.as_str();
+            let word = label(*op);
+            source.push_str(&format!(
+                "      const r{index} = ra.{method}({word}: b)\n      const q{index} = a.{method}({word}: rb)\n      @console.print(\"{name} {method} {{a}} {{b}} {{r{index}}} {{q{index}}}\")\n"
+            ));
+        }
+        source.push_str(&format!(
+            "    for n in 0..<{}\n      const sr = ra.shift_right(by: n)\n      const sl = ra.wrapping_shift_left(by: n)\n      const tr = a.shift_right(by: n)\n      const tl = a.wrapping_shift_left(by: n)\n      @console.print(\"{name} shift {{a}} {{n}} {{sr}} {{sl}} {{tr}} {{tl}}\")\n",
+            int.bits()
+        ));
+        for &a in &edges {
+            let not = reference(FixedOp::BitNot, int, a, 0);
+            expected.push_str(&format!("{name} bit_not {a} {not} {not}\n"));
+            for &b in &edges {
+                for op in binary {
+                    let r = reference(op, int, a, b);
+                    expected.push_str(&format!("{name} {} {a} {b} {r} {r}\n", op.as_str()));
+                }
+            }
+            for n in 0..i128::from(int.bits()) {
+                let right = reference(FixedOp::ShiftRight, int, a, n);
+                let left = reference(FixedOp::WrappingShiftLeft, int, a, n);
+                expected.push_str(&format!(
+                    "{name} shift {a} {n} {right} {left} {right} {left}\n"
+                ));
+            }
+        }
+    }
+    source.push_str(&main);
+    let dir = ita_package(
+        "fixed_grid",
+        "\nrun\n  entry grid\n  grants\n    console\n",
+        &[("src/grid.una", &source)],
+    );
+    let built = una(&dir, &["build", "."]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}\n{source}");
+    let run = Command::new(dir.join("target/una/fixed_grid"))
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    let output = String::from_utf8_lossy(&run.stdout);
+    let differing: Vec<(&str, &str)> = output
+        .lines()
+        .zip(expected.lines())
+        .filter(|(got, want)| got != want)
+        .take(20)
+        .collect();
+    assert!(
+        differing.is_empty() && output.lines().count() == expected.lines().count(),
+        "the native grid differs from `fixed_method` ({} lines, {} expected), first (got, \
+         expected): {differing:#?}",
+        output.lines().count(),
+        expected.lines().count()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

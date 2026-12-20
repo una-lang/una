@@ -513,6 +513,24 @@ struct Lowerer<'e, 'p, 'b> {
     /// in the [`Env`]. The scope owns the payload; the tag is never counted, and is never a
     /// word of type `Option`: [`Lowerer::atom`] and [`Lowerer::counted_closure`] refuse it.
     unboxed: BTreeMap<Value, Unboxed>,
+    /// The raw fixed-width values lowered so far (ADR 0107 rules 1 and 4, P1), by the canonical
+    /// word that their binder holds in the [`Env`]: a method of `spec/18 §5` on a type of 32
+    /// bits or fewer, outside `exact` code, computes its result raw ([`fixed_raw`]) and makes
+    /// that word beside it. Another such method reads the raw value here instead of untagging
+    /// the word; every other use reads the word, through [`Lowerer::atom`], which tests its
+    /// range first ([`Lowerer::raw_operand`] untags a word it does not find here).
+    raw: BTreeMap<Value, Raw>,
+}
+
+/// A raw fixed-width value of P1 of ADR 0107 rules 1 and 4: an integer of `int`, a type of 32
+/// bits or fewer, held in a 64-bit Cranelift value as the integer itself, sign-extended for a
+/// signed type and zero-extended for an unsigned one, with no tag.
+#[derive(Clone, Copy)]
+struct Raw {
+    /// The value, as the 64-bit integer it is.
+    value: Value,
+    /// Its type, whose range the boxing of the value tests (ADR 0107 rule 9, ruling D-A1).
+    int: una_core::IntType,
 }
 
 /// The payload of an unboxed option of step A (ADR 0107 amendment of 2026-12-20, rule 3a):
@@ -550,6 +568,7 @@ pub(crate) fn function<'p>(
         entered_raised: Vec::new(),
         unboxable,
         unboxed: BTreeMap::new(),
+        raw: BTreeMap::new(),
     };
     let mut env = Env::new();
     if let Some((values, caps)) = &body.this {
@@ -3057,6 +3076,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     let ty = self.atom_type(a, env);
                     return self.unboxed_equal(*prim, a_option, b_option, &ty);
                 }
+                // ADR 0107 rules 1 and 4, P1: a method of `spec/18 §5` on a type of 32 bits or
+                // fewer, outside `exact` code, computes raw and inline, with no runtime call.
+                if let Prim::Fixed(op, int) = *prim
+                    && raw_type(int)
+                    && !self.exact
+                {
+                    return self.fixed_inline(op, int, args, env, *span);
+                }
                 // On values of a constrained type parameter, comparisons and `to_int()` read the
                 // parameter's type descriptor (`spec/20 §7`).
                 if let Some(desc) = args
@@ -3427,6 +3454,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     return Err(internal(format!(
                         "the unboxed option `{name}` is used as a word"
                     )));
+                }
+                // ADR 0107 rule 4, P1: the word of a raw value is its boxing, tested at each
+                // word use against its type's range (rule 9, ruling D-A1, in every build until
+                // #1980): a failed test is the internal fault of generated code.
+                if let Some(raw) = self.raw.get(value).copied() {
+                    let inside = self.small_in(*value, raw.int.least(), raw.int.greatest());
+                    self.builder.ins().trapz(inside, TRAP);
                 }
                 (*value, kind(ty)?)
             }
@@ -4898,6 +4932,83 @@ impl<'p> Lowerer<'_, 'p, '_> {
         small_in_word(&mut self.builder, a, least, greatest)
     }
 
+    /// The method `op` of `spec/18 §5` on operands of `int`, a type of 32 bits or fewer,
+    /// outside `exact` code (ADR 0107 rules 1 and 4, P1): computed raw by [`fixed_raw`], with no
+    /// runtime call, and returned as its canonical word, the tagged integer, which the
+    /// [`Lowerer::raw`] map ties to the raw result. A shift's amount, an `Int` word, is tested
+    /// first, as before: outside `0` to `w - 1` the run aborts at `span` with the interpreter's
+    /// message (#2461). O(1): a few instructions and no branch past that test.
+    fn fixed_inline(
+        &mut self,
+        op: una_core::FixedOp,
+        int: una_core::IntType,
+        args: &[Atom],
+        env: &Env,
+        span: Span,
+    ) -> Result<Value, CodegenError> {
+        let [receiver, rest @ ..] = args else {
+            return Err(internal(format!("`{}` lacks its receiver", op.as_str())));
+        };
+        let second = if op.shift() {
+            let amount = rest
+                .first()
+                .ok_or_else(|| internal(format!("`{}` lacks its amount", op.as_str())))?;
+            let (amount, _) = self.atom(amount, env)?;
+            // A shift by an amount outside the width, which a precondition excludes, aborts
+            // as in the interpreter (#2461).
+            let inside = self.small_in(amount, 0, i128::from(int.bits()) - 1);
+            self.fault_unless(inside, una_core::Fault::Shift(op, int), Some(amount), span);
+            Some(self.builder.ins().sshr_imm_s(amount, 1))
+        } else {
+            match rest.first() {
+                Some(operand) => Some(self.raw_operand(operand, int, env)?),
+                None => None,
+            }
+        };
+        let a = self.raw_operand(receiver, int, env)?;
+        let b = match second {
+            Some(b) => b,
+            None if op == una_core::FixedOp::BitNot => a,
+            None => return Err(internal(format!("`{}` lacks its operand", op.as_str()))),
+        };
+        let value = fixed_raw(&mut self.builder, op, int, a, b);
+        let twice = self.builder.ins().ishl_imm_s(value, 1);
+        let word = self.builder.ins().bor_imm_s(twice, 1);
+        self.raw.insert(word, Raw { value, int });
+        Ok(word)
+    }
+
+    /// The raw value of `atom`, an operand of type `int` of a method that [`fixed_inline`]
+    /// lowers: the raw value a method made, a literal of the range as a constant, or else the
+    /// unboxing of its word (ADR 0107 rule 4), which tests that the word is a small integer of
+    /// the range (rule 9, ruling D-A1, in every build until #1980) and untags it. A failed test
+    /// is the internal fault of generated code: the word is never truncated.
+    ///
+    /// [`fixed_inline`]: Lowerer::fixed_inline
+    fn raw_operand(
+        &mut self,
+        atom: &Atom,
+        int: una_core::IntType,
+        env: &Env,
+    ) -> Result<Value, CodegenError> {
+        if let Atom::Var(name) = atom
+            && let Some((word, _)) = env.get(name.as_str())
+            && let Some(raw) = self.raw.get(word)
+        {
+            return Ok(raw.value);
+        }
+        if let Atom::Int(digits) = atom
+            && let Ok(literal) = digits.parse::<i64>()
+            && (int.least()..=int.greatest()).contains(&i128::from(literal))
+        {
+            return Ok(self.builder.ins().iconst(types::I64, literal));
+        }
+        let (word, _) = self.atom(atom, env)?;
+        let inside = self.small_in(word, int.least(), int.greatest());
+        self.builder.ins().trapz(inside, TRAP);
+        Ok(self.builder.ins().sshr_imm_s(word, 1))
+    }
+
     /// Continues when `ok` is not 0; otherwise aborts the run, or stops the task, at `span` with
     /// U8001 and the interpreter's message of `fault` (`una_rt_fault`, #2461), on a cold path.
     /// `amount` is a shift's amount word, for the message. One branch on the path taken.
@@ -5739,6 +5850,99 @@ fn exact_in_tagged(prim: Prim, int: una_core::IntType) -> bool {
     corners
         .iter()
         .all(|corner| TAGGED.0 <= *corner && *corner <= TAGGED.1)
+}
+
+/// Whether a value of `int` is raw in P1 of ADR 0107 rules 1 and 4: a type of 32 bits or fewer,
+/// `I8` to `I32` and `U8` to `U32`, whose every value fits a tagged word, so that its boxing
+/// never allocates (`spec/18 §7`). `I64` and `U64` keep the runtime's methods.
+fn raw_type(int: una_core::IntType) -> bool {
+    int.bits() <= 32
+}
+
+/// The method `op` of `spec/18 §5` on the raw values `a` and `b` of `int`, a type of 32 bits or
+/// fewer ([`raw_type`]), as a raw value of `int` (ADR 0107 rule 1: one or two instructions, no
+/// runtime call, no arbitrary-precision integer). `b` is the second operand, or the shift's
+/// amount, already tested to lie in `0` to `w - 1`; `bit_not` ignores it.
+///
+/// A raw value of `int` is its integer in 64 bits: sign-extended when `int` is signed,
+/// zero-extended otherwise. Each operand is below `2^32` in magnitude, so a sum or difference
+/// is exact in 64 bits, and so is a product of two signed values (at most `2^62`) or of two
+/// unsigned values read as unsigned (below `2^64`). Then:
+/// - the wrapping methods, the bit methods and `wrapping_shift_left` keep the low `w` bits of
+///   the 64-bit result, which are those of the exact result reduced modulo `2^w`;
+/// - the saturating methods clamp the exact result to `[lo, hi]`, as signed integers, but
+///   `saturating_mul` on an unsigned type, whose product can pass `2^63`, clamps the unsigned
+///   product to `hi` (it is never below 0);
+/// - `shift_right` is the arithmetic shift of a signed value, which rounds toward negative
+///   infinity, and the logical shift of an unsigned one.
+///
+/// Every result then ends in a normalize, a reduction to `w` bits and the extension of the
+/// type's sign, so it is a raw value of `int` again. O(1), with no branch.
+fn fixed_raw(
+    builder: &mut FunctionBuilder<'_>,
+    op: una_core::FixedOp,
+    int: una_core::IntType,
+    a: Value,
+    b: Value,
+) -> Value {
+    use una_core::FixedOp;
+    let signed = int.signed();
+    let clamp = |builder: &mut FunctionBuilder<'_>, exact: Value| {
+        let least = i64::try_from(int.least()).unwrap_or(i64::MIN);
+        let greatest = i64::try_from(int.greatest()).unwrap_or(i64::MAX);
+        let least = builder.ins().iconst(types::I64, least);
+        let greatest = builder.ins().iconst(types::I64, greatest);
+        let below = builder.ins().smin(exact, greatest);
+        builder.ins().smax(below, least)
+    };
+    let result = match op {
+        FixedOp::WrappingAdd => builder.ins().iadd(a, b),
+        FixedOp::WrappingSub => builder.ins().isub(a, b),
+        FixedOp::WrappingMul => builder.ins().imul(a, b),
+        FixedOp::SaturatingAdd => {
+            let exact = builder.ins().iadd(a, b);
+            clamp(builder, exact)
+        }
+        FixedOp::SaturatingSub => {
+            let exact = builder.ins().isub(a, b);
+            clamp(builder, exact)
+        }
+        FixedOp::SaturatingMul if signed => {
+            let exact = builder.ins().imul(a, b);
+            clamp(builder, exact)
+        }
+        FixedOp::SaturatingMul => {
+            let exact = builder.ins().imul(a, b);
+            let greatest = i64::try_from(int.greatest()).unwrap_or(i64::MAX);
+            let greatest = builder.ins().iconst(types::I64, greatest);
+            builder.ins().umin(exact, greatest)
+        }
+        FixedOp::BitAnd => builder.ins().band(a, b),
+        FixedOp::BitOr => builder.ins().bor(a, b),
+        FixedOp::BitXor => builder.ins().bxor(a, b),
+        FixedOp::BitNot => builder.ins().bnot(a),
+        FixedOp::ShiftRight if signed => builder.ins().sshr(a, b),
+        FixedOp::ShiftRight => builder.ins().ushr(a, b),
+        FixedOp::WrappingShiftLeft => builder.ins().ishl(a, b),
+    };
+    normalize(builder, int, result)
+}
+
+/// The raw value of `int`, a type of 32 bits or fewer, whose bits are the low `w` bits of
+/// `value`: reduced to `w` bits, then sign-extended for a signed type and zero-extended for an
+/// unsigned one. Two instructions.
+fn normalize(builder: &mut FunctionBuilder<'_>, int: una_core::IntType, value: Value) -> Value {
+    let narrow = match int.bits() {
+        8 => types::I8,
+        16 => types::I16,
+        _ => types::I32,
+    };
+    let low = builder.ins().ireduce(narrow, value);
+    if int.signed() {
+        builder.ins().sextend(types::I64, low)
+    } else {
+        builder.ins().uextend(types::I64, low)
+    }
 }
 
 /// The least and the greatest integer of a tagged word, `2v + 1` in 64 bits.
@@ -6919,5 +7123,303 @@ mod tests {
             ),
         );
         assert_eq!(unboxable(&lambda), none);
+    }
+
+    /// The function of no parameter that returns the raw value [`fixed_raw`] computes for `op`
+    /// on the constant raw values `a` and `b` of `int`, or the same function of two parameters
+    /// without `operands`; with `optimized`, after the mid-end of `una build` (opt level
+    /// `speed`), which folds constants.
+    fn raw_function(
+        op: una_core::FixedOp,
+        int: IntType,
+        operands: Option<(i64, i64)>,
+        optimized: bool,
+    ) -> cranelift_codegen::ir::Function {
+        use cranelift_codegen::Context;
+        use cranelift_codegen::control::ControlPlane;
+        use cranelift_codegen::ir::{Function, Signature, UserFuncName};
+        use cranelift_frontend::FunctionBuilderContext;
+
+        let isa = crate::isa().unwrap();
+        let mut signature = Signature::new(isa.default_call_conv());
+        if operands.is_none() {
+            signature.params.push(AbiParam::new(types::I64));
+            signature.params.push(AbiParam::new(types::I64));
+        }
+        signature.returns.push(AbiParam::new(types::I64));
+        let mut func = Function::with_name_signature(UserFuncName::user(0, 0), signature);
+        let mut context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut func, &mut context);
+            let block = builder.create_block();
+            builder.append_block_params_for_function_params(block);
+            builder.switch_to_block(block);
+            builder.seal_block(block);
+            let (a, b) = match operands {
+                Some((a, b)) => (
+                    builder.ins().iconst(types::I64, a),
+                    builder.ins().iconst(types::I64, b),
+                ),
+                None => {
+                    let params = builder.block_params(block);
+                    (params[0], params[1])
+                }
+            };
+            let result = fixed_raw(&mut builder, op, int, a, b);
+            builder.ins().return_(&[result]);
+            builder.finalize(isa.frontend_config());
+        }
+        if !optimized {
+            return func;
+        }
+        let mut context = Context::for_function(func);
+        context
+            .optimize(isa.as_ref(), &mut ControlPlane::default())
+            .unwrap();
+        context.func
+    }
+
+    /// The raw value [`fixed_raw`] gives for `op` on the raw values `a` and `b` of `int`, as
+    /// the mid-end of `una build` folds it: the 64-bit semantics of the instructions it emits,
+    /// without running them.
+    fn raw_folded(op: una_core::FixedOp, int: IntType, a: i64, b: i64) -> i64 {
+        use cranelift_codegen::ir::InstructionData;
+        let func = raw_function(op, int, Some((a, b)), true);
+        let entry = func.layout.entry_block().unwrap();
+        let last = func.layout.last_inst(entry).unwrap();
+        let returned = func.dfg.inst_args(last)[0];
+        let defined = func.dfg.value_def(returned).unwrap_inst();
+        match func.dfg.insts[defined] {
+            InstructionData::UnaryImm { imm, .. } => imm.bits(),
+            _ => panic!(
+                "{op:?} on {int:?} at ({a}, {b}) is not folded to a constant:\n{}",
+                func.display()
+            ),
+        }
+    }
+
+    /// The contract of `op` on `int` at `a` and `b` (`spec/18 §5`), computed exactly as the
+    /// spec states it, on `i128`: the exact result reduced into the range modulo `2^w`, or
+    /// clamped to it; the bit methods on the `w` bits of two's complement; `shift_right` as
+    /// division by `2^n` rounding toward negative infinity.
+    fn contract(op: una_core::FixedOp, int: IntType, a: i128, b: i128) -> i128 {
+        use una_core::FixedOp;
+        let modulus = 1_i128 << int.bits();
+        let wrap = |x: i128| {
+            let r = x.rem_euclid(modulus);
+            if r > int.greatest() { r - modulus } else { r }
+        };
+        let clamp = |x: i128| x.clamp(int.least(), int.greatest());
+        let bits = |x: i128| x.rem_euclid(modulus);
+        match op {
+            FixedOp::WrappingAdd => wrap(a + b),
+            FixedOp::WrappingSub => wrap(a - b),
+            FixedOp::WrappingMul => wrap(a * b),
+            FixedOp::SaturatingAdd => clamp(a + b),
+            FixedOp::SaturatingSub => clamp(a - b),
+            FixedOp::SaturatingMul => clamp(a * b),
+            FixedOp::BitAnd => wrap(bits(a) & bits(b)),
+            FixedOp::BitOr => wrap(bits(a) | bits(b)),
+            FixedOp::BitXor => wrap(bits(a) ^ bits(b)),
+            FixedOp::BitNot => wrap(modulus - 1 - bits(a)),
+            FixedOp::ShiftRight => a.div_euclid(1_i128 << b),
+            FixedOp::WrappingShiftLeft => wrap(a << b),
+        }
+    }
+
+    /// The values of `int` at its edges and around 0, the halves of its range, and two
+    /// alternating bit patterns.
+    fn raw_edges(int: IntType) -> Vec<i128> {
+        let (least, greatest) = (int.least(), int.greatest());
+        let modulus = 1_i128 << int.bits();
+        let pattern = |byte: i128| {
+            let mut bits = 0;
+            for _ in 0..int.bits() / 8 {
+                bits = (bits << 8) | byte;
+            }
+            if bits > greatest {
+                bits - modulus
+            } else {
+                bits
+            }
+        };
+        let mut values: Vec<i128> = [
+            least,
+            least + 1,
+            least / 2,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            greatest / 2,
+            greatest / 2 + 1,
+            greatest - 1,
+            greatest,
+            pattern(0x55),
+            pattern(0xaa),
+        ]
+        .into_iter()
+        .filter(|v| least <= *v && *v <= greatest)
+        .collect();
+        values.sort_unstable();
+        values.dedup();
+        values
+    }
+
+    /// ADR 0107 rules 1 and 4, P1: each inline method of `spec/18 §5` gives the contract's
+    /// result, bit for bit, as a raw value of its type, over the edges of the six raw types,
+    /// every pair of operands, and every shift amount in `0` to `w - 1`. The edges include
+    /// `U32` `saturating_mul` of its greatest value by itself (an unsigned clamp), a signed
+    /// `shift_right` of negative values, `wrapping_shift_left` into the sign bit, and `bit_not`
+    /// on unsigned types.
+    #[test]
+    fn each_inline_fixed_method_gives_its_contract_on_every_raw_type_rule_1_4() {
+        use una_core::FixedOp;
+        let mut checked = 0;
+        for int in IntType::ALL.into_iter().filter(|int| raw_type(*int)) {
+            let edges = raw_edges(int);
+            for op in FixedOp::ALL {
+                let seconds: Vec<i128> = if op.shift() {
+                    (0..i128::from(int.bits())).collect()
+                } else if op == FixedOp::BitNot {
+                    vec![0]
+                } else {
+                    edges.clone()
+                };
+                for &a in &edges {
+                    for &b in &seconds {
+                        let expected = contract(op, int, a, b);
+                        assert!(
+                            int.least() <= expected && expected <= int.greatest(),
+                            "{op:?} on {int:?} at ({a}, {b}): the contract left the range"
+                        );
+                        let got = raw_folded(
+                            op,
+                            int,
+                            i64::try_from(a).unwrap(),
+                            i64::try_from(b).unwrap(),
+                        );
+                        assert_eq!(i128::from(got), expected, "{op:?} on {int:?} at ({a}, {b})");
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 10_000, "{checked} cases");
+    }
+
+    #[test]
+    fn the_contract_model_agrees_with_the_spec_examples_rule_1_4() {
+        // The examples of `tests/conformance/runtime/fixed_width_methods`, which the
+        // interpreter prints, hold the model to `spec/18 §5` independently of the grid.
+        use una_core::FixedOp;
+        assert_eq!(contract(FixedOp::WrappingAdd, IntType::U8, 250, 10), 4);
+        assert_eq!(contract(FixedOp::SaturatingAdd, IntType::U8, 250, 10), 255);
+        assert_eq!(contract(FixedOp::BitAnd, IntType::U8, 250, 15), 10);
+        assert_eq!(contract(FixedOp::WrappingSub, IntType::I8, -128, 1), 127);
+        assert_eq!(contract(FixedOp::ShiftRight, IntType::I8, -128, 1), -64);
+        assert_eq!(
+            contract(FixedOp::WrappingShiftLeft, IntType::I8, -128, 1),
+            0
+        );
+        assert_eq!(contract(FixedOp::BitNot, IntType::I8, -128, 0), 127);
+        assert_eq!(contract(FixedOp::WrappingMul, IntType::U8, 250, 2), 244);
+        assert_eq!(contract(FixedOp::SaturatingMul, IntType::I8, -128, 2), -128);
+        assert_eq!(contract(FixedOp::BitXor, IntType::U8, 250, 255), 5);
+        let top = i128::from(u32::MAX);
+        assert_eq!(
+            contract(FixedOp::SaturatingMul, IntType::U32, top, top),
+            top
+        );
+        assert_eq!(contract(FixedOp::ShiftRight, IntType::I32, -1, 31), -1);
+        assert_eq!(contract(FixedOp::BitNot, IntType::U16, 0, 0), 65535);
+    }
+
+    #[test]
+    fn an_inline_fixed_method_is_a_few_instructions_and_no_call_rule_1_4() {
+        // ADR 0107 rule 1: one or two instructions, then the normalize; `U32`
+        // `saturating_mul` clamps its product as an unsigned integer.
+        use una_core::FixedOp;
+        let shapes: [(FixedOp, IntType, &[&str]); 5] = [
+            (
+                FixedOp::WrappingAdd,
+                IntType::U8,
+                &[
+                    "iadd v0, v1",
+                    "ireduce.i8 v2",
+                    "uextend.i64 v3",
+                    "return v4",
+                ],
+            ),
+            (
+                FixedOp::SaturatingMul,
+                IntType::U32,
+                &[
+                    "imul v0, v1",
+                    "iconst.i64 0xffff_ffff",
+                    "umin v2, v3",
+                    "ireduce.i32 v4",
+                    "uextend.i64 v5",
+                    "return v6",
+                ],
+            ),
+            (
+                FixedOp::ShiftRight,
+                IntType::I16,
+                &[
+                    "sshr v0, v1",
+                    "ireduce.i16 v2",
+                    "sextend.i64 v3",
+                    "return v4",
+                ],
+            ),
+            (
+                FixedOp::ShiftRight,
+                IntType::U16,
+                &[
+                    "ushr v0, v1",
+                    "ireduce.i16 v2",
+                    "uextend.i64 v3",
+                    "return v4",
+                ],
+            ),
+            (
+                FixedOp::BitNot,
+                IntType::U32,
+                &["bnot v0", "ireduce.i32 v2", "uextend.i64 v3", "return v4"],
+            ),
+        ];
+        for (op, int, expected) in shapes {
+            let lowered = raw_function(op, int, None, false);
+            assert_eq!(
+                instructions(&lowered),
+                expected,
+                "{op:?} on {int:?}:\n{}",
+                lowered.display()
+            );
+        }
+        // Every method of every raw type, before the mid-end: no call, no branch.
+        for int in IntType::ALL.into_iter().filter(|int| raw_type(*int)) {
+            for op in FixedOp::ALL {
+                let lowered = raw_function(op, int, None, false);
+                let text = lowered.display().to_string();
+                assert!(
+                    !text.contains("call") && !text.contains("brif") && !text.contains("jump"),
+                    "{op:?} on {int:?}:\n{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_types_of_32_bits_or_fewer_are_raw_rule_1_4() {
+        for int in IntType::ALL {
+            assert_eq!(raw_type(int), int.bits() <= 32, "{int:?}");
+            // Every value of a raw type fits a tagged word, so its boxing never allocates.
+            if raw_type(int) {
+                assert!(TAGGED.0 <= int.least() && int.greatest() <= TAGGED.1);
+            }
+        }
     }
 }

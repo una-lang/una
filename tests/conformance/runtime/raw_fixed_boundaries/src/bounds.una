@@ -1,0 +1,501 @@
+-- test: a raw fixed-width value of 32 bits or fewer, the result of a method, keeps its value where it meets a uniform word (ADR 0107 rule 4): a generic function, a closure's capture and parameter, a map key, a list, rendering, JSON, a handler instance's cell, an operation's argument in the trace, a failure's payload, tasks, and the arms of `when`, at the least and the greatest value of each of the six types, in both engines
+-- spec: spec/16 §5
+-- grant: console
+-- expect: run-output "I8 generic: -128 127"
+-- expect: run-output "I8 closure: -1 127 [-1, 0]"
+-- expect: run-output "I8 map: {-128: \"lo\", 127: \"hi\"} Some(\"hi\") true"
+-- expect: run-output "I8 list: [-128, 127] true [-128, 127, -128] Some(-128)"
+-- expect: run-output "I8 text: -128 127 PairI8(low: -128, high: 127) Some(127) true"
+-- expect: run-output "I8 json: -128 127 true true"
+-- expect: run-output "I8 cell: 127 true"
+-- expect: run-output "I8 failure: PastI8 -128"
+-- expect: run-output "I8 tasks: -128 127 [-128, 127]"
+-- expect: run-output "I8 when: top low past"
+-- expect: run-output "I16 generic: -32768 32767"
+-- expect: run-output "I16 closure: -1 32767 [-1, 0]"
+-- expect: run-output "I16 map: {-32768: \"lo\", 32767: \"hi\"} Some(\"hi\") true"
+-- expect: run-output "I16 list: [-32768, 32767] true [-32768, 32767, -32768] Some(-32768)"
+-- expect: run-output "I16 text: -32768 32767 PairI16(low: -32768, high: 32767) Some(32767) true"
+-- expect: run-output "I16 json: -32768 32767 true true"
+-- expect: run-output "I16 cell: 32767 true"
+-- expect: run-output "I16 failure: PastI16 -32768"
+-- expect: run-output "I16 tasks: -32768 32767 [-32768, 32767]"
+-- expect: run-output "I16 when: top low past"
+-- expect: run-output "I32 generic: -2147483648 2147483647"
+-- expect: run-output "I32 closure: -1 2147483647 [-1, 0]"
+-- expect: run-output "I32 map: {-2147483648: \"lo\", 2147483647: \"hi\"} Some(\"hi\") true"
+-- expect: run-output "I32 list: [-2147483648, 2147483647] true [-2147483648, 2147483647, -2147483648] Some(-2147483648)"
+-- expect: run-output "I32 text: -2147483648 2147483647 PairI32(low: -2147483648, high: 2147483647) Some(2147483647) true"
+-- expect: run-output "I32 json: -2147483648 2147483647 true true"
+-- expect: run-output "I32 cell: 2147483647 true"
+-- expect: run-output "I32 failure: PastI32 -2147483648"
+-- expect: run-output "I32 tasks: -2147483648 2147483647 [-2147483648, 2147483647]"
+-- expect: run-output "I32 when: top low past"
+-- expect: run-output "U8 generic: 0 255"
+-- expect: run-output "U8 closure: 255 255 [255, 0]"
+-- expect: run-output "U8 map: {0: \"lo\", 255: \"hi\"} Some(\"hi\") true"
+-- expect: run-output "U8 list: [0, 255] true [0, 255, 0] Some(0)"
+-- expect: run-output "U8 text: 0 255 PairU8(low: 0, high: 255) Some(255) true"
+-- expect: run-output "U8 json: 0 255 true true"
+-- expect: run-output "U8 cell: 255 true"
+-- expect: run-output "U8 failure: PastU8 0"
+-- expect: run-output "U8 tasks: 0 255 [0, 255]"
+-- expect: run-output "U8 when: top zero past"
+-- expect: run-output "U16 generic: 0 65535"
+-- expect: run-output "U16 closure: 65535 65535 [65535, 0]"
+-- expect: run-output "U16 map: {0: \"lo\", 65535: \"hi\"} Some(\"hi\") true"
+-- expect: run-output "U16 list: [0, 65535] true [0, 65535, 0] Some(0)"
+-- expect: run-output "U16 text: 0 65535 PairU16(low: 0, high: 65535) Some(65535) true"
+-- expect: run-output "U16 json: 0 65535 true true"
+-- expect: run-output "U16 cell: 65535 true"
+-- expect: run-output "U16 failure: PastU16 0"
+-- expect: run-output "U16 tasks: 0 65535 [0, 65535]"
+-- expect: run-output "U16 when: top zero past"
+-- expect: run-output "U32 generic: 0 4294967295"
+-- expect: run-output "U32 closure: 4294967295 4294967295 [4294967295, 0]"
+-- expect: run-output "U32 map: {0: \"lo\", 4294967295: \"hi\"} Some(\"hi\") true"
+-- expect: run-output "U32 list: [0, 4294967295] true [0, 4294967295, 0] Some(0)"
+-- expect: run-output "U32 text: 0 4294967295 PairU32(low: 0, high: 4294967295) Some(4294967295) true"
+-- expect: run-output "U32 json: 0 4294967295 true true"
+-- expect: run-output "U32 cell: 4294967295 true"
+-- expect: run-output "U32 failure: PastU32 0"
+-- expect: run-output "U32 tasks: 0 4294967295 [0, 4294967295]"
+-- expect: run-output "U32 when: top zero past"
+module bounds
+
+pub kind Edge = PastI8(value: I8) | PastI16(value: I16) | PastI32(value: I32) | PastU8(value: U8) | PastU16(value: U16) | PastU32(value: U32)
+
+pub kind PairI8
+  low: I8
+  high: I8
+
+pub kind PairI16
+  low: I16
+  high: I16
+
+pub kind PairI32
+  low: I32
+  high: I32
+
+pub kind PairU8
+  low: U8
+  high: U8
+
+pub kind PairU16
+  low: U16
+  high: U16
+
+pub kind PairU32
+  low: U32
+  high: U32
+
+--- A cell that holds a `I8`.
+pub capability HeldI8
+  op get() -> I8
+  op same(value: I8) -> Bool
+
+pub handler holding_i8(stored: I8) for HeldI8
+  op get() = stored
+  op same(value) = value == stored
+
+--- A cell that holds a `I16`.
+pub capability HeldI16
+  op get() -> I16
+  op same(value: I16) -> Bool
+
+pub handler holding_i16(stored: I16) for HeldI16
+  op get() = stored
+  op same(value) = value == stored
+
+--- A cell that holds a `I32`.
+pub capability HeldI32
+  op get() -> I32
+  op same(value: I32) -> Bool
+
+pub handler holding_i32(stored: I32) for HeldI32
+  op get() = stored
+  op same(value) = value == stored
+
+--- A cell that holds a `U8`.
+pub capability HeldU8
+  op get() -> U8
+  op same(value: U8) -> Bool
+
+pub handler holding_u8(stored: U8) for HeldU8
+  op get() = stored
+  op same(value) = value == stored
+
+--- A cell that holds a `U16`.
+pub capability HeldU16
+  op get() -> U16
+  op same(value: U16) -> Bool
+
+pub handler holding_u16(stored: U16) for HeldU16
+  op get() = stored
+  op same(value) = value == stored
+
+--- A cell that holds a `U32`.
+pub capability HeldU32
+  op get() -> U32
+  op same(value: U32) -> Bool
+
+pub handler holding_u32(stored: U32) for HeldU32
+  op get() = stored
+  op same(value) = value == stored
+
+--- `x`, through generic code.
+same[T](x: T) -> T = x
+
+--- `x` when `first`, else `y`, through generic code.
+pick[T](x: T, y: T, first: Bool) -> T = if first then x else y
+
+--- The variant and payload of a failure.
+shown(e: Edge) -> Text
+=
+  when e
+    is PastI8(value) -> "PastI8 {value}"
+    is PastI16(value) -> "PastI16 {value}"
+    is PastI32(value) -> "PastI32 {value}"
+    is PastU8(value) -> "PastU8 {value}"
+    is PastU16(value) -> "PastU16 {value}"
+    is PastU32(value) -> "PastU32 {value}"
+
+--- Fails with the raw value `a` as its payload.
+fail_i8(a: I8) -> Int
+  fails Edge
+=
+  const r = a.bit_or(mask: 0)
+  fail PastI8(value: r)
+
+--- The rule 4 boundaries of the raw values `a`, the least `I8`, and `b`, the greatest.
+bounds_i8(lo: I8, hi: I8) -> Unit
+  uses @console: Console[print]
+=
+  const a = lo.bit_or(mask: 0)
+  const b = hi.bit_and(mask: hi)
+  @console.print("I8 generic: {same(a)} {pick(a, y: b, first: false)}")
+  const plus = fn(k: I8) -> k.wrapping_add(by: a)
+  const get = fn() -> b
+  const flipped = [a, b].map(each: fn(k) -> k.bit_xor(mask: b))
+  @console.print("I8 closure: {plus(b)} {get()} {flipped}")
+  const empty: Map[I8, Text] = empty_map()
+  const m = empty.with(key: b, value: "hi").with(key: a, value: "lo")
+  const found = m.get(key: hi)
+  @console.print("I8 map: {m} {found} {m.has(key: lo)}")
+  const l = [a, b]
+  const longer = l.append(item: a)
+  @console.print("I8 list: {l} {l == [lo, hi]} {longer} {longer.at(index: 2)}")
+  const p = PairI8(low: a, high: b)
+  @console.print("I8 text: {a} {b} {p} {Some(b)} {p == PairI8(low: lo, high: hi)}")
+  const j = Number(value: a.to_int())
+  const k = Number(value: b.to_int())
+  @console.print("I8 json: {j.to_json()} {k.to_json()} {a.to_int() == -128} {b.to_int() == 127}")
+  const cell = @held.get() with @held = holding_i8(b)
+  const held = @held.same(value: a) with @held = holding_i8(a)
+  @console.print("I8 cell: {cell} {held}")
+  const failed = attempt fail_i8(a)
+  const payload = when failed
+    is Ok(v) -> "ok"
+    is Err(e) -> shown(e)
+  @console.print("I8 failure: {payload}")
+  together
+    const x = same(a)
+    const y = pick(a, y: b, first: false)
+  const each = together for v in [a, b]
+    v.bit_xor(mask: 0)
+  @console.print("I8 tasks: {x} {y} {each}")
+  const top = when b
+    is 127 -> "top"
+    else -> "other"
+  const least = when a
+    in -128..<0 -> "low"
+    else -> "zero"
+  const inside = when b
+    in -128..<127 -> "inside"
+    else -> "past"
+  @console.print("I8 when: {top} {least} {inside}")
+
+--- Fails with the raw value `a` as its payload.
+fail_i16(a: I16) -> Int
+  fails Edge
+=
+  const r = a.bit_or(mask: 0)
+  fail PastI16(value: r)
+
+--- The rule 4 boundaries of the raw values `a`, the least `I16`, and `b`, the greatest.
+bounds_i16(lo: I16, hi: I16) -> Unit
+  uses @console: Console[print]
+=
+  const a = lo.bit_or(mask: 0)
+  const b = hi.bit_and(mask: hi)
+  @console.print("I16 generic: {same(a)} {pick(a, y: b, first: false)}")
+  const plus = fn(k: I16) -> k.wrapping_add(by: a)
+  const get = fn() -> b
+  const flipped = [a, b].map(each: fn(k) -> k.bit_xor(mask: b))
+  @console.print("I16 closure: {plus(b)} {get()} {flipped}")
+  const empty: Map[I16, Text] = empty_map()
+  const m = empty.with(key: b, value: "hi").with(key: a, value: "lo")
+  const found = m.get(key: hi)
+  @console.print("I16 map: {m} {found} {m.has(key: lo)}")
+  const l = [a, b]
+  const longer = l.append(item: a)
+  @console.print("I16 list: {l} {l == [lo, hi]} {longer} {longer.at(index: 2)}")
+  const p = PairI16(low: a, high: b)
+  @console.print("I16 text: {a} {b} {p} {Some(b)} {p == PairI16(low: lo, high: hi)}")
+  const j = Number(value: a.to_int())
+  const k = Number(value: b.to_int())
+  @console.print("I16 json: {j.to_json()} {k.to_json()} {a.to_int() == -32768} {b.to_int() == 32767}")
+  const cell = @held.get() with @held = holding_i16(b)
+  const held = @held.same(value: a) with @held = holding_i16(a)
+  @console.print("I16 cell: {cell} {held}")
+  const failed = attempt fail_i16(a)
+  const payload = when failed
+    is Ok(v) -> "ok"
+    is Err(e) -> shown(e)
+  @console.print("I16 failure: {payload}")
+  together
+    const x = same(a)
+    const y = pick(a, y: b, first: false)
+  const each = together for v in [a, b]
+    v.bit_xor(mask: 0)
+  @console.print("I16 tasks: {x} {y} {each}")
+  const top = when b
+    is 32767 -> "top"
+    else -> "other"
+  const least = when a
+    in -32768..<0 -> "low"
+    else -> "zero"
+  const inside = when b
+    in -32768..<32767 -> "inside"
+    else -> "past"
+  @console.print("I16 when: {top} {least} {inside}")
+
+--- Fails with the raw value `a` as its payload.
+fail_i32(a: I32) -> Int
+  fails Edge
+=
+  const r = a.bit_or(mask: 0)
+  fail PastI32(value: r)
+
+--- The rule 4 boundaries of the raw values `a`, the least `I32`, and `b`, the greatest.
+bounds_i32(lo: I32, hi: I32) -> Unit
+  uses @console: Console[print]
+=
+  const a = lo.bit_or(mask: 0)
+  const b = hi.bit_and(mask: hi)
+  @console.print("I32 generic: {same(a)} {pick(a, y: b, first: false)}")
+  const plus = fn(k: I32) -> k.wrapping_add(by: a)
+  const get = fn() -> b
+  const flipped = [a, b].map(each: fn(k) -> k.bit_xor(mask: b))
+  @console.print("I32 closure: {plus(b)} {get()} {flipped}")
+  const empty: Map[I32, Text] = empty_map()
+  const m = empty.with(key: b, value: "hi").with(key: a, value: "lo")
+  const found = m.get(key: hi)
+  @console.print("I32 map: {m} {found} {m.has(key: lo)}")
+  const l = [a, b]
+  const longer = l.append(item: a)
+  @console.print("I32 list: {l} {l == [lo, hi]} {longer} {longer.at(index: 2)}")
+  const p = PairI32(low: a, high: b)
+  @console.print("I32 text: {a} {b} {p} {Some(b)} {p == PairI32(low: lo, high: hi)}")
+  const j = Number(value: a.to_int())
+  const k = Number(value: b.to_int())
+  @console.print("I32 json: {j.to_json()} {k.to_json()} {a.to_int() == -2147483648} {b.to_int() == 2147483647}")
+  const cell = @held.get() with @held = holding_i32(b)
+  const held = @held.same(value: a) with @held = holding_i32(a)
+  @console.print("I32 cell: {cell} {held}")
+  const failed = attempt fail_i32(a)
+  const payload = when failed
+    is Ok(v) -> "ok"
+    is Err(e) -> shown(e)
+  @console.print("I32 failure: {payload}")
+  together
+    const x = same(a)
+    const y = pick(a, y: b, first: false)
+  const each = together for v in [a, b]
+    v.bit_xor(mask: 0)
+  @console.print("I32 tasks: {x} {y} {each}")
+  const top = when b
+    is 2147483647 -> "top"
+    else -> "other"
+  const least = when a
+    in -2147483648..<0 -> "low"
+    else -> "zero"
+  const inside = when b
+    in -2147483648..<2147483647 -> "inside"
+    else -> "past"
+  @console.print("I32 when: {top} {least} {inside}")
+
+--- Fails with the raw value `a` as its payload.
+fail_u8(a: U8) -> Int
+  fails Edge
+=
+  const r = a.bit_or(mask: 0)
+  fail PastU8(value: r)
+
+--- The rule 4 boundaries of the raw values `a`, the least `U8`, and `b`, the greatest.
+bounds_u8(lo: U8, hi: U8) -> Unit
+  uses @console: Console[print]
+=
+  const a = lo.bit_or(mask: 0)
+  const b = hi.bit_and(mask: hi)
+  @console.print("U8 generic: {same(a)} {pick(a, y: b, first: false)}")
+  const plus = fn(k: U8) -> k.wrapping_add(by: a)
+  const get = fn() -> b
+  const flipped = [a, b].map(each: fn(k) -> k.bit_xor(mask: b))
+  @console.print("U8 closure: {plus(b)} {get()} {flipped}")
+  const empty: Map[U8, Text] = empty_map()
+  const m = empty.with(key: b, value: "hi").with(key: a, value: "lo")
+  const found = m.get(key: hi)
+  @console.print("U8 map: {m} {found} {m.has(key: lo)}")
+  const l = [a, b]
+  const longer = l.append(item: a)
+  @console.print("U8 list: {l} {l == [lo, hi]} {longer} {longer.at(index: 2)}")
+  const p = PairU8(low: a, high: b)
+  @console.print("U8 text: {a} {b} {p} {Some(b)} {p == PairU8(low: lo, high: hi)}")
+  const j = Number(value: a.to_int())
+  const k = Number(value: b.to_int())
+  @console.print("U8 json: {j.to_json()} {k.to_json()} {a.to_int() == 0} {b.to_int() == 255}")
+  const cell = @held.get() with @held = holding_u8(b)
+  const held = @held.same(value: a) with @held = holding_u8(a)
+  @console.print("U8 cell: {cell} {held}")
+  const failed = attempt fail_u8(a)
+  const payload = when failed
+    is Ok(v) -> "ok"
+    is Err(e) -> shown(e)
+  @console.print("U8 failure: {payload}")
+  together
+    const x = same(a)
+    const y = pick(a, y: b, first: false)
+  const each = together for v in [a, b]
+    v.bit_xor(mask: 0)
+  @console.print("U8 tasks: {x} {y} {each}")
+  const top = when b
+    is 255 -> "top"
+    else -> "other"
+  const least = when a
+    in 0..<0 -> "low"
+    else -> "zero"
+  const inside = when b
+    in 0..<255 -> "inside"
+    else -> "past"
+  @console.print("U8 when: {top} {least} {inside}")
+
+--- Fails with the raw value `a` as its payload.
+fail_u16(a: U16) -> Int
+  fails Edge
+=
+  const r = a.bit_or(mask: 0)
+  fail PastU16(value: r)
+
+--- The rule 4 boundaries of the raw values `a`, the least `U16`, and `b`, the greatest.
+bounds_u16(lo: U16, hi: U16) -> Unit
+  uses @console: Console[print]
+=
+  const a = lo.bit_or(mask: 0)
+  const b = hi.bit_and(mask: hi)
+  @console.print("U16 generic: {same(a)} {pick(a, y: b, first: false)}")
+  const plus = fn(k: U16) -> k.wrapping_add(by: a)
+  const get = fn() -> b
+  const flipped = [a, b].map(each: fn(k) -> k.bit_xor(mask: b))
+  @console.print("U16 closure: {plus(b)} {get()} {flipped}")
+  const empty: Map[U16, Text] = empty_map()
+  const m = empty.with(key: b, value: "hi").with(key: a, value: "lo")
+  const found = m.get(key: hi)
+  @console.print("U16 map: {m} {found} {m.has(key: lo)}")
+  const l = [a, b]
+  const longer = l.append(item: a)
+  @console.print("U16 list: {l} {l == [lo, hi]} {longer} {longer.at(index: 2)}")
+  const p = PairU16(low: a, high: b)
+  @console.print("U16 text: {a} {b} {p} {Some(b)} {p == PairU16(low: lo, high: hi)}")
+  const j = Number(value: a.to_int())
+  const k = Number(value: b.to_int())
+  @console.print("U16 json: {j.to_json()} {k.to_json()} {a.to_int() == 0} {b.to_int() == 65535}")
+  const cell = @held.get() with @held = holding_u16(b)
+  const held = @held.same(value: a) with @held = holding_u16(a)
+  @console.print("U16 cell: {cell} {held}")
+  const failed = attempt fail_u16(a)
+  const payload = when failed
+    is Ok(v) -> "ok"
+    is Err(e) -> shown(e)
+  @console.print("U16 failure: {payload}")
+  together
+    const x = same(a)
+    const y = pick(a, y: b, first: false)
+  const each = together for v in [a, b]
+    v.bit_xor(mask: 0)
+  @console.print("U16 tasks: {x} {y} {each}")
+  const top = when b
+    is 65535 -> "top"
+    else -> "other"
+  const least = when a
+    in 0..<0 -> "low"
+    else -> "zero"
+  const inside = when b
+    in 0..<65535 -> "inside"
+    else -> "past"
+  @console.print("U16 when: {top} {least} {inside}")
+
+--- Fails with the raw value `a` as its payload.
+fail_u32(a: U32) -> Int
+  fails Edge
+=
+  const r = a.bit_or(mask: 0)
+  fail PastU32(value: r)
+
+--- The rule 4 boundaries of the raw values `a`, the least `U32`, and `b`, the greatest.
+bounds_u32(lo: U32, hi: U32) -> Unit
+  uses @console: Console[print]
+=
+  const a = lo.bit_or(mask: 0)
+  const b = hi.bit_and(mask: hi)
+  @console.print("U32 generic: {same(a)} {pick(a, y: b, first: false)}")
+  const plus = fn(k: U32) -> k.wrapping_add(by: a)
+  const get = fn() -> b
+  const flipped = [a, b].map(each: fn(k) -> k.bit_xor(mask: b))
+  @console.print("U32 closure: {plus(b)} {get()} {flipped}")
+  const empty: Map[U32, Text] = empty_map()
+  const m = empty.with(key: b, value: "hi").with(key: a, value: "lo")
+  const found = m.get(key: hi)
+  @console.print("U32 map: {m} {found} {m.has(key: lo)}")
+  const l = [a, b]
+  const longer = l.append(item: a)
+  @console.print("U32 list: {l} {l == [lo, hi]} {longer} {longer.at(index: 2)}")
+  const p = PairU32(low: a, high: b)
+  @console.print("U32 text: {a} {b} {p} {Some(b)} {p == PairU32(low: lo, high: hi)}")
+  const j = Number(value: a.to_int())
+  const k = Number(value: b.to_int())
+  @console.print("U32 json: {j.to_json()} {k.to_json()} {a.to_int() == 0} {b.to_int() == 4294967295}")
+  const cell = @held.get() with @held = holding_u32(b)
+  const held = @held.same(value: a) with @held = holding_u32(a)
+  @console.print("U32 cell: {cell} {held}")
+  const failed = attempt fail_u32(a)
+  const payload = when failed
+    is Ok(v) -> "ok"
+    is Err(e) -> shown(e)
+  @console.print("U32 failure: {payload}")
+  together
+    const x = same(a)
+    const y = pick(a, y: b, first: false)
+  const each = together for v in [a, b]
+    v.bit_xor(mask: 0)
+  @console.print("U32 tasks: {x} {y} {each}")
+  const top = when b
+    is 4294967295 -> "top"
+    else -> "other"
+  const least = when a
+    in 0..<0 -> "low"
+    else -> "zero"
+  const inside = when b
+    in 0..<4294967295 -> "inside"
+    else -> "past"
+  @console.print("U32 when: {top} {least} {inside}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  bounds_i8(-128, hi: 127)
+  bounds_i16(-32768, hi: 32767)
+  bounds_i32(-2147483648, hi: 2147483647)
+  bounds_u8(0, hi: 255)
+  bounds_u16(0, hi: 65535)
+  bounds_u32(0, hi: 4294967295)

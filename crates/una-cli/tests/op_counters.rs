@@ -14,6 +14,8 @@
 //!   `docs/adr/evidence/`, built as they are, with the size of their `main` replaced;
 //! - ADR 0108's kernels k5, k6, k6c and k7, whose kit is C only, written here in Una from the
 //!   ADR's Evidence (k1 is ADR 0107's);
+//! - FNV-1a over 32 bits of a `List[U8]` (ADR 0107 rules 1 and 4, P1), whose `U32` methods
+//!   are inline and call no `una_rt_fixed`;
 //! - the minimal shapes of #3161 (`at` then `or_else` over a `List[Int]`), #3162 (`==` on
 //!   `Option[U8]`) and an append to a list in a record field across calls (#3026, #3065);
 //! - kernels 2 to 4 of the ADR 0107 amendment of 2026-12-20, item 12: `at` then `or_else` over a
@@ -543,7 +545,7 @@ fn adr_0107_k2() {
                 "objects allocated: 3503",
                 "retains: 3500",
                 "releases: 7001",
-                "runtime calls: 22029",
+                "runtime calls: 21029",
                 "runtime calls to una_rt_append_owned: 1000",
                 "runtime calls to una_rt_budget: 2000",
                 "runtime calls to una_rt_console_print: 1",
@@ -553,7 +555,7 @@ fn adr_0107_k2() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 4000",
-                "runtime calls to una_rt_fixed: 3000",
+                "runtime calls to una_rt_fixed: 2000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_literal: 1",
                 "runtime calls to una_rt_int_text: 1",
@@ -574,7 +576,7 @@ fn adr_0107_k2() {
                 "objects allocated: 35048",
                 "retains: 35043",
                 "releases: 70089",
-                "runtime calls: 220117",
+                "runtime calls: 210117",
                 "runtime calls to una_rt_append_owned: 10000",
                 "runtime calls to una_rt_budget: 20000",
                 "runtime calls to una_rt_console_print: 1",
@@ -584,7 +586,7 @@ fn adr_0107_k2() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 40000",
-                "runtime calls to una_rt_fixed: 30000",
+                "runtime calls to una_rt_fixed: 20000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_literal: 1",
                 "runtime calls to una_rt_int_text: 1",
@@ -1213,6 +1215,29 @@ pub main() -> Unit
   @console.print(\"{sum_options(xs)}\")
 ";
 
+/// ADR 0107 rules 1 and 4, P1: FNV-1a over 32 bits of a `List[U8]`, whose `bit_xor` and
+/// `wrapping_mul` on `U32` native code computes raw and inline, with no `una_rt_fixed` call.
+const HASH_U32: &str = "module main
+
+--- FNV-1a over 32 bits of the bytes of `xs`.
+hash(xs: List[U8]) -> U32
+=
+  var h: U32 = 2166136261
+  for x in xs
+    h = h.bit_xor(mask: x.to_u32()).wrapping_mul(by: 16777619)
+  h
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var xs: List[U8] = []
+  var x: U8 = 0
+  for i in 0..<SIZE
+    xs = xs.append(item: x)
+    x = x.wrapping_add(by: 7)
+  @console.print(\"{hash(xs)}\")
+";
+
 /// #3026, #3065: an append to a list in a record field, by a function that takes the record by
 /// `edit`, once per call.
 const FIELD_APPEND: &str = "module main
@@ -1324,7 +1349,7 @@ fn equality_of_option_u8() {
                 "objects allocated: 3007",
                 "retains: 4003",
                 "releases: 7009",
-                "runtime calls: 32037",
+                "runtime calls: 30037",
                 "runtime calls to una_rt_append_owned: 2000",
                 "runtime calls to una_rt_at_read: 2000",
                 "runtime calls to una_rt_budget: 2000",
@@ -1335,7 +1360,6 @@ fn equality_of_option_u8() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 5000",
-                "runtime calls to una_rt_fixed: 2000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_leave: 1000",
@@ -1356,7 +1380,7 @@ fn equality_of_option_u8() {
                 "objects allocated: 30007",
                 "retains: 40003",
                 "releases: 70009",
-                "runtime calls: 320037",
+                "runtime calls: 300037",
                 "runtime calls to una_rt_append_owned: 20000",
                 "runtime calls to una_rt_at_read: 20000",
                 "runtime calls to una_rt_budget: 20000",
@@ -1367,7 +1391,6 @@ fn equality_of_option_u8() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 50000",
-                "runtime calls to una_rt_fixed: 20000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_leave: 10000",
@@ -1478,7 +1501,7 @@ fn at_or_else_over_a_list_of_u8() {
                 "objects allocated: 2005",
                 "retains: 2002",
                 "releases: 4006",
-                "runtime calls: 18028",
+                "runtime calls: 17028",
                 "runtime calls to una_rt_append_owned: 1000",
                 "runtime calls to una_rt_at_read: 1998",
                 "runtime calls to una_rt_budget: 1999",
@@ -1489,7 +1512,6 @@ fn at_or_else_over_a_list_of_u8() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 2999",
-                "runtime calls to una_rt_fixed: 1000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_leave: 1",
@@ -1511,7 +1533,7 @@ fn at_or_else_over_a_list_of_u8() {
                 "objects allocated: 20005",
                 "retains: 20002",
                 "releases: 40006",
-                "runtime calls: 180028",
+                "runtime calls: 170028",
                 "runtime calls to una_rt_append_owned: 10000",
                 "runtime calls to una_rt_at_read: 19998",
                 "runtime calls to una_rt_budget: 19999",
@@ -1522,7 +1544,6 @@ fn at_or_else_over_a_list_of_u8() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 29999",
-                "runtime calls to una_rt_fixed: 10000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_leave: 1",
@@ -1791,7 +1812,70 @@ fn at_or_else_allocates_no_option_per_read_at_the_signed_sizes() {
         source: Source::Shape(SUM_PAIRS),
         sizes: [0, 0],
         output: ["", ""],
-        counts: [&[], &[]],
+        counts: [
+            &[
+                "objects allocated: 2006",
+                "retains: 2002",
+                "releases: 4007",
+                "runtime calls: 16035",
+                "runtime calls to una_rt_append_owned: 1000",
+                "runtime calls to una_rt_budget: 2000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_count: 1",
+                "runtime calls to una_rt_data: 2002",
+                "runtime calls to una_rt_enter: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 4000",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 1",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 3003",
+                "runtime calls to una_rt_release: 3007",
+                "runtime calls to una_rt_retain: 1001",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_take_field: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+            &[
+                "objects allocated: 20006",
+                "retains: 20002",
+                "releases: 40007",
+                "runtime calls: 160035",
+                "runtime calls to una_rt_append_owned: 10000",
+                "runtime calls to una_rt_budget: 20000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_count: 1",
+                "runtime calls to una_rt_data: 20002",
+                "runtime calls to una_rt_enter: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 40000",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 1",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 30003",
+                "runtime calls to una_rt_release: 30007",
+                "runtime calls to una_rt_retain: 10001",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_take_field: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+        ],
     };
     let mut besides = Vec::new();
     for size in [100_000_usize, 1_000_000, 10_000_000] {
@@ -1835,7 +1919,70 @@ fn equality_of_two_at_results_allocates_no_option_at_the_signed_sizes() {
         source: Source::Shape(SAME_AT_IJ),
         sizes: [0, 0],
         output: ["", ""],
-        counts: [&[], &[]],
+        counts: [
+            &[
+                "objects allocated: 2006",
+                "retains: 2002",
+                "releases: 4007",
+                "runtime calls: 16035",
+                "runtime calls to una_rt_append_owned: 1000",
+                "runtime calls to una_rt_budget: 2000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_count: 1",
+                "runtime calls to una_rt_data: 2002",
+                "runtime calls to una_rt_enter: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 4000",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 1",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 3003",
+                "runtime calls to una_rt_release: 3007",
+                "runtime calls to una_rt_retain: 1001",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_take_field: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+            &[
+                "objects allocated: 20006",
+                "retains: 20002",
+                "releases: 40007",
+                "runtime calls: 160035",
+                "runtime calls to una_rt_append_owned: 10000",
+                "runtime calls to una_rt_budget: 20000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_count: 1",
+                "runtime calls to una_rt_data: 20002",
+                "runtime calls to una_rt_enter: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 40000",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 1",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 30003",
+                "runtime calls to una_rt_release: 30007",
+                "runtime calls to una_rt_retain: 10001",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_take_field: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+        ],
     };
     let mut besides = Vec::new();
     for size in [100_000_usize, 1_000_000, 10_000_000] {
@@ -1878,4 +2025,78 @@ fn equality_of_two_at_results_allocates_no_option_at_the_signed_sizes() {
         besides.windows(2).all(|pair| pair[0].1 == pair[1].1),
         "the objects allocated besides una_rt_data grow with the size: {besides:?}"
     );
+}
+
+#[test]
+fn a_u32_hash_calls_no_fixed_width_method_of_the_runtime_rule_1_4() {
+    check(&Kernel {
+        name: "hash_u32",
+        source: Source::Shape(HASH_U32),
+        sizes: [1_000, 10_000],
+        output: ["403437717\n", "3557633605\n"],
+        counts: [
+            &[
+                "objects allocated: 2006",
+                "retains: 2002",
+                "releases: 4007",
+                "runtime calls: 16035",
+                "runtime calls to una_rt_append_owned: 1000",
+                "runtime calls to una_rt_budget: 2000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_count: 1",
+                "runtime calls to una_rt_data: 2002",
+                "runtime calls to una_rt_enter: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 4000",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 1",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 3003",
+                "runtime calls to una_rt_release: 3007",
+                "runtime calls to una_rt_retain: 1001",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_take_field: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+            &[
+                "objects allocated: 20006",
+                "retains: 20002",
+                "releases: 40007",
+                "runtime calls: 160035",
+                "runtime calls to una_rt_append_owned: 10000",
+                "runtime calls to una_rt_budget: 20000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_count: 1",
+                "runtime calls to una_rt_data: 20002",
+                "runtime calls to una_rt_enter: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 40000",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 1",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 30003",
+                "runtime calls to una_rt_release: 30007",
+                "runtime calls to una_rt_retain: 10001",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_take_field: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+        ],
+    });
 }

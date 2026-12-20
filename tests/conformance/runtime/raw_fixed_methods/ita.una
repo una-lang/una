@@ -1,0 +1,8 @@
+ita raw_fixed_methods
+  version 0.1.0
+  edition 0.5
+
+run
+  entry methods
+  grants
+    console
