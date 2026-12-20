@@ -56,7 +56,7 @@ Status: Normative. Introduced in v0.2 (ADR 0055); current for the release that s
 
 The representation is not observable; these rules fix what the runtime library `una-rt`, which every executable links, provides.
 
-1. **Values.** Heap values (records, variants with payloads, lists, `Text`, arbitrary-precision integers, closures) are reference counted, non-atomically.
+1. **Values.** Heap values (records, variants with payloads, lists, `Text`, arbitrary-precision integers, closures) are reference counted, non-atomically. (v0.6, ADR 0107 amendment of 2026-12-20, #3161.) An `Option` of `Int`, of a fixed-width type or of `Bool`, at a position where its type is concrete, MAY be held outside the heap. Wherever it meets a uniform position (a generic position, a list or map element, a field, a closure, a failure's payload, a task copy, or the runtime), it is a heap value. The native backend adopts this layout in steps (ADR 0107 rule 12, as amended); until a step lands, the values it covers stay heap values.
    - A value is freed when its last reference is released.
    - Values are immutable, and the language has no mutable aliasing, so no reference cycle can form, and nothing leaks.
    - `Text` is UTF-8.

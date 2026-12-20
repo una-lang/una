@@ -198,6 +198,10 @@ So, plainly: this decision is expected to close the gap for small records in mon
 
 **C. Flat variants with payloads**, as a tag cell plus the largest variant's cells. Deferred: each variant has its own marks, so a release or copy switches on the tag, and `Option[Point]`, the most useful case, is a generic kind, whose single compiled copy (ADR 0062 rule 11) needs it boxed anyway. Its gain depends on #752.
 
+Note (2026-12-20): ADR 0107's amendment of 2026-12-20 (rule 3a) takes up Alternative C for one case: an `Option` of a word-sized type, at a position where its type is concrete. For that case only, :33, :96, :179, :182, :191 and this alternative read through that amendment. Everywhere else they stand.
+- That case does not need #752. It covers concrete sites only, and it boxes the value at every uniform position, so the single compiled copy (ADR 0062 rule 11) is kept.
+- `Result`, `Option` of a record such as `Option[Point]`, and variants of user kinds stay deferred, as this alternative and :182 say.
+
 **D. No limit on cells.** Not chosen: a large record copied by value costs O(f) per copy where a handle costs O(1), and spills grow the frame. The limit keeps every operation O(1).
 
 **E. Box on every crossing, without the companion.** Simpler. Not chosen: a value passed k times to generic code would allocate k times, more than under ADR 0107, and scaling tests that count allocations would fail. Dropping the companion at every edit fails the same way, on a loop that edits a record and passes it to generic code each iteration, which ADR 0107 runs with one allocation.

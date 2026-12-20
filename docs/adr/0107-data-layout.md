@@ -280,3 +280,264 @@ Note (2026-10-16): `F64` (ADR 0114) has a raw representation: a raw cell marked 
 ## Note (2026-10-31): read through ADR 0106's amendment (#1311)
 
 ADR 0106's amendment of 2026-10-31 withdraws the C-emitting backend: the release path of `una build --release` is Una's own code generation over Core IR, under that amendment's requirements RP-1 to RP-10. No rule of this record changes, and rules 1 to 7 bind the release path as they bind Cranelift (RP-2, RP-7). Its C passages read through that amendment: the Target line and the Context (an optimized backend "that emits C"), rule 1's and rule 11's "C backend", rule 2's "C without undefined behavior" and cross-language link-time optimization (the release representation, defined at every input, RP-5), rule 2's generated header and `_Static_assert` and rule 11's layout-assertion test (the layout facts asserted on the runtime's side and in the code generator and tested against each other, RP-7), rule 6's C locals and returned struct, rule 7's "C signatures" and C type names (the release path's calling convention, with machine types of those widths), rule 11's sanitizer test over the C backend (OQ-8, #1307), the Evidence's "once a backend emits that code", the Consequences and Alternative D. The C programs of the Evidence (`docs/adr/evidence/0107/c/`) stay measurement records that `una` never builds. `docs/plan/c-emission-inventory.md` lists each passage by line.
+
+## Amendment (2026-12-20): `Option` of a word-sized type off the heap, and inline `at` and `or_else` (#3161)
+
+- Amends:
+  - rules 1, 3, 4, 5, 6, 7 item 3, 9, 11 and 12 of this record;
+  - `spec/16 §4` rule 1;
+  - ADR 0108, through a dated note on Alternative C.
+- Status:
+  - Accepted (2026-12-20) by the Owner, decision 127. Records #3161. Written on 2026-12-20.
+  - Context: Owner decision 126 of 2026-12-20 sets the pace of the v0.6.x work. Decision 90 item 4 says security is not traded for speed.
+  - The accepted text of this record above this amendment, and its notes, do not change. Where they differ, this amendment governs.
+  - No edition changes. The representation is not observable (`spec/16 §4`).
+  - No program output, failure or trace changes, with one exception. Where the stack budget binds before `--max-depth`, U6003 can fire at a smaller depth (rule 3a, "The memory budget and the stack"). ADR 0108 calls this "a known risk of regression, not a non-change" (0108:89, :189). ADR 0102 rule 7 says the same of frame size (0102:68).
+- Issue: #3161. Related: #3162 (the inline comparison), #1497 (rule 6), #1982 (the allocation counter).
+- Line cites: `:N` is line N of this record; `0108:N` is line N of ADR 0108, and so for other ADRs by number; `spec/16:N` is line N of that chapter. `values.rs` and `ffi.rs` are in `crates/una-rt/src/`, and `lower.rs` is in `crates/una-codegen/src/`. Every cite is a line of `main` at commit e9ad01a5e, where this amendment was written.
+
+**Why.**
+- #3161 reports a Levenshtein baseline (una-bench#60, 2026-12-12, Una 0.5.5). Native Una ran it about 310x slower than Rust.
+- The profile in #3161 shows:
+  - calls to `una_rt_at`: about 12% of the samples;
+  - releasing values: about 45%, a large share of it the `Some` objects that `at` makes;
+  - the system allocator: 43% of the leaf time.
+  - These figures are the card's. This amendment does not reproduce them.
+- Today each read of `xs.at(index: i).or_else(default: 0)` costs:
+  - a `BigInt` for the index (values.rs:796, :3396);
+  - a heap object for `Some` (values.rs:2779-2783);
+  - a runtime call for `or_else` (values.rs:3583);
+  - a release.
+- Rule 3 alone (:87, "Construction is one allocation") would still leave one allocation per read. ADR 0108's Gate 2 table gives "variants with payloads, generic kinds (`Option[Point]`)" "ADR 0107's costs" (0108:179). It says the decision "does not close it for `Option` or `Result`" (0108:182).
+- ADR 0108 deferred variants with payloads (0108:36, Alternative C at 0108:199), because `Option[Point]` "is a generic kind, whose single compiled copy (ADR 0062 rule 11) needs it boxed anyway."
+- This amendment applies ADR 0108's method to one case: an `Option` whose payload is one word, at a position where its type is concrete. The value is unboxed there. It is boxed wherever it meets a uniform position. Generic code is not touched.
+
+**The change.**
+
+1. **Rule 1, the table (:53), and the sentence at :43.**
+   - **Old (:53):** "`Text`, `List`, `Map`, closure, record, variant with a payload, tuple | handle (rule 2) | 64 bits".
+   - **Reads:** "`Text`, `List`, `Map`, closure, record, variant with a payload, tuple | handle (rule 2), except an unboxed option (rule 3a) | 64 bits".
+   - **A new row after :53:** "`Option[S]` with `S` in rule 3a's set, at an unboxed position (rule 3a) | unboxed option: a tag, a payload and a companion | three values of 64 bits at most".
+   - **Old (:43):** "The lowering decides it from the type alone, so the Cranelift backend and the C backend derive the same one."
+   - **Reads:** "The lowering decides it from the type alone. For an unboxed option of rule 3a, it decides from the type and the position, as ADR 0108 does for a flat record (0108:21, :50). So both backends derive the same one."
+
+2. **A new rule 3a, after rule 3 (after :91).**
+
+   > **3a. Options of word-sized values off the heap.**
+   >
+   > - **Which types.** `Option[S]`, where `S` is one of:
+   >   - `Int`, refined or not (:47). The form depends on the type, not on the value's size. A promoted `Int` is a payload too: a handle in a word.
+   >   - `I8`, `I16`, `I32`, `I64`, `U8`, `U16`, `U32` or `U64`, refined or not;
+   >   - `Bool`;
+   >   - a measured type (ADR 0104) whose magnitude is one of these (:51).
+   >
+   >   Other types are not in the set. That includes `Decimal`, `F32` and `F64`.
+   >   The type must be **concrete**: it names no type parameter at the position being lowered. Inside a generic body, `Option[T]` stays a word (rule 4), as before.
+   > - **The form.** An unboxed option is three values:
+   >   1. the **tag**: 0 for `Some` and 1 for `None`. It is the variant's index, the same index that the immediate `(index << 1) | 1` encodes.
+   >   2. the **payload**: under `Some`, the value in the representation the lowering gives `S` at that point. Today that is a word (lower.rs:162-164; `spec/18 §7`). Once rule 1 lands, it is rule 1's raw form. Under `None`, the payload is 0, and it is never read, retained or released.
+   >   3. the **companion**: 0, or a handle to an object of rule 3's `Option` layout that holds the same value.
+   > - **Unboxed positions:**
+   >   - a local, and an item of a loop's state (rule 6);
+   >   - a parameter or a result of a function whose type for it is concrete. It is passed and returned as its three values (item 6);
+   >   - the result of the inline `at` of rule 5a, and the operand of the inline `or_else`;
+   >   - the scrutinee of `is_some`, `is` and `when`.
+   > - **Uniform positions.** An unboxed option is **boxed** at each of these:
+   >   - a generic function or kind, and a closure's environment;
+   >   - a handler's cells;
+   >   - a list or map element, and a field of a record or variant. Each is a word cell, as ADR 0108 stores a flat field (0108:46);
+   >   - a failure's payload (:141; `spec/16 §4` rule 3);
+   >   - a task's copy at the fork and the join;
+   >   - a value that the runtime renders, compares, orders, uses as a map key or encodes as JSON.
+   > - **Functions used as values.** A function with a parameter or result of this rule that is used as a value is reached through an adapter. The adapter unboxes, calls and boxes, as for a raw parameter (:100).
+   > - **Reading the tag.** `is_some`, `is` and `when` read the tag value directly. A `Some(x)` arm binds the payload, borrowed from the option. Nothing is boxed.
+   > - **Boxing.**
+   >   - With a companion, boxing retains the companion.
+   >   - At the last use of a value that owns its companion, boxing moves it instead.
+   >   - A borrowed companion is always retained, never moved (0108:55).
+   >   - With no companion, boxing makes one object of rule 3's `Option` layout. It is the object that rule 3 makes for that value. A raw payload is boxed by rule 4, canonically (:98). The new object becomes the companion.
+   >   - So a value is boxed at most once.
+   > - **Unboxing** a word into an unboxed position. It happens only after rule 2 lands (rule 12, step B).
+   >   - The word `NONE` is `None`.
+   >   - Any other odd word is an internal fault. The run aborts, as under :99.
+   >   - An even word is read through rule 2's checked read of its tag and cell 0.
+   >   - A failed read is an internal fault. An object that is not `Some` with one cell is also an internal fault. Neither ever reads as `Some`.
+   >   - A raw payload is unboxed by rule 4, which fails closed (:99). A word payload is retained.
+   >   - The word becomes the companion. It is retained when the code borrowed it (0108:50).
+   >   - So reading an option from a list or a field, and passing it to generic code, is a retain, never an allocation.
+   > - **Counts.**
+   >   - A payload that is a word is counted, as cell 0 of the object would be. That includes a promoted `Int`, `I64` or `U64`. A payload is never counted only when it is in rule 1's raw form (:181).
+   >   - Borrow inference (`spec/16 §4` rule 7) applies to each value separately: the payload and the companion (0108:82).
+   >   - At the option's last use, the lowering releases what the option owns, or moves it. That is the payload under `Some` when it is a word, and the companion when it is not 0.
+   >   - An unboxed option is never edited in place. A new option is three new values. The old companion is released when it is owned.
+   >   - On a failure, the callee releases the payload and the companion that it owns. The caller never reads the result slots of a failure (:132; 0108:83).
+   > - **Tasks.** A companion is a handle of its thread's heap. It never crosses a fork or a join (0108:61).
+   >   - Boxing for a task's capture retains and never moves (`spec/16 §4` rule 7, spec/16:73).
+   >   - The runtime copies the boxed form. The other task receives a word of its own heap. If it unboxes it, that word becomes its companion.
+   > - **Never more allocations than rule 3.** On every path, a program allocates no more `Option` objects than under rule 3:
+   >   - Rule 3 allocates once at each `Some` construction.
+   >   - An unboxed option allocates only at its first boxing without a companion.
+   >   - An option unboxed from a word never allocates when it is boxed again.
+   >   - The allocation tests (rule 11) check this.
+   > - **Canonical results.** Boxing makes the object that rule 3 would make. So the runtime's equality, ordering, rendering, JSON, map keys and copies see the same value. To compare two unboxed options of the same `S` without boxing them:
+   >   1. compare the tags in their index order;
+   >   2. then, under `Some`, compare the payloads under `S`. Raw payloads compare as integers of `S`. Words compare through the runtime's comparison of words.
+   >
+   >   This is the order of ADR 0108's comparison of unboxed cells (0108:73). #3162 emits this comparison inline. Until it does, `==` on two unboxed options boxes both, and the runtime compares the boxed forms.
+   > - **The lowering never mixes the forms.** The lowering never passes an unboxed option's tag, payload or companion where a word of type `Option` is expected. It never applies the variant-tag test (lower.rs:3678-3686, which reads any odd word as a variant without a payload) to a payload. Rule 9 adds debug assertions for this (item 7).
+   > - **The memory budget and the stack.**
+   >   - The heap budget sees fewer bytes. An option that is never boxed costs no heap bytes. A boxed option costs what rule 3's object costs.
+   >   - A frame grows by at most 16 bytes for each unboxed option live across a call: three values instead of one handle.
+   >   - Where the stack budget binds before `--max-depth`, U6003 can then fire at a smaller depth (0108:89; 0102:68). This is a known risk of regression, not a non-change.
+
+3. **Rule 3, generic kinds (:91).**
+   - **Old:** "A generic kind (for example `Option[T]`, `Result[T, E]`) has one layout for all its instantiations, with a word cell for each field whose type mentions a parameter. Its code stays compiled once."
+   - **Reads:** the same two sentences, followed by: "Every heap object of the kind has this layout. Rule 3a adds a form off the heap, for an `Option` of a word-sized type at an unboxed position only. That form is boxed to this layout wherever it meets a uniform position."
+
+4. **Rule 4, the uniform word (:95).**
+   - **Old:** "Generic functions, generic kinds' parameter fields, closures and the runtime's generic operations (`map`, `fold`, `sort`, a map's keys and values, `{x}` rendering) keep the uniform word of today: ADR 0062 rule 11 and ADR 0066's single compiled copy do not change."
+   - **Reads:** the same sentence, followed by: "An unboxed option (rule 3a) is boxed where it meets any of them. It is unboxed where a word of a concrete `Option` type meets an unboxed position. Rule 3a's boxing, unboxing and adapter are added to this rule's conversions."
+   - Rule 4's list of heap objects that hold words only (:105) does not change. An unboxed option is not a heap object. Its boxed form is an object of rule 3.
+
+5. **A new rule 5a, `at` and `or_else` at a concrete site (after rule 5, after :120).**
+
+   > **5a. `at` and `or_else` inline.** This rule covers a call of the prelude's `at[T]` (`spec/14 §1`) whose `T` is concrete and in rule 3a's set. At such a call, the result is an unboxed option. The lowering emits the read instead of a call to `una_rt_at`.
+   >
+   > - **The index.** A tagged `Int` index is untagged first. A negative index then fails the unsigned compare, as rule 5 says (:113). An index that is not tagged (a promoted `Int`) goes to today's runtime path. It is never truncated.
+   > - **The read before rules 2 and 5 land (step A).**
+   >   - One runtime call returns two words: whether the index is in bounds, and the element.
+   >   - Compiled code already returns two words this way, through `Returned` (ffi.rs:855-866). The lowering already imports signatures with two results (lower.rs:2606-2607, :3483-3484).
+   >   - The two-word return is checked on each target, as `together_two_words` checks `Returned` (ffi.rs:860).
+   >   - The call makes no object. Its index test is today's, but it reads a tagged index with no `BigInt`.
+   >   - It returns the element with one reference, which the caller owns, as `some` takes one today (values.rs:2778-2781). Under `None` it returns 0.
+   > - **The read after rules 2 and 5 land (step C).**
+   >   - It is rule 5's checked access (:113): rule 2's handle checks with the list's layout id, then `i < length`, unsigned.
+   >   - It applies to a packed list and to a list of words. Rule 5 gives a list of words its own layout id (:111).
+   >   - A word element is retained, so the option owns its payload.
+   >   - A failed handle or layout check goes to today's runtime path. That path counts the fault and answers as today (:73).
+   > - **The bounds compare is the result.** By `spec/14` (spec/14:26, :77), `at` is `Some` of the element when `0 <= index < xs.len`, and `None` otherwise. The compare decides the tag. So no proof can elide it, and it stays in every build. ADR 0112 does not change: memory-safety checks, inline and runtime bounds included, "stay, always" (0112:46).
+   > - **`or_else`.** At a call of `or_else[T]` whose `o` is an unboxed option:
+   >   - The result is the payload under `Some`, and `default` under `None`. A select replaces the call.
+   >   - The result holds one reference, as the result of `una_rt_or_else` does today. The operand that is not chosen is released at its last use.
+   >   - `default` is evaluated before the call whatever `o` is, as `spec/14` (spec/14:85) requires. The select does not change that order.
+   > - **Generic sites do not change.** In a generic body, or where `T` is not in rule 3a's set, the lowering keeps calling `una_rt_at` and `una_rt_or_else`.
+   >
+   > **Why this is not a second compiled copy.**
+   > - `at` and `or_else` are built-ins of the prelude. The runtime implements them in `una-rt` (lower.rs:3825, :3831). They are not Una functions that the compiler compiles once.
+   > - The lowering already expands some built-ins at their call site, for example `is_some` and `is_ok` (lower.rs:3769-3772). Rule 5 (:113) already specifies an inline index read. It is not implemented on `main` when this amendment is written.
+   > - Expanding a **first-order** built-in at a site whose types are concrete compiles no Una function twice. So ADR 0062 rule 11 (0062:69), ADR 0066 (0066:24, :93) and Alternative B of this record (:270) hold.
+   > - Higher-order built-ins (`map`, `fold`, `filter`, `first_where`) are not covered here. Their call-site specialization stays with #752 (:248).
+   > - Whole-program monomorphization stays with #2572, under its own decision.
+
+6. **Rule 6 (:126) and rule 7 item 3 (:140).**
+   - Rule 6: a loop's state carries an unboxed option as its three values, in block parameters.
+   - This amends rule 7 item 3, which passes every variant by handle. An unboxed option is passed and returned as its three values, by value, in the result struct of rule 7 item 4. ADR 0108 made the same change for flat records (0108:45).
+   - On a failure, rule 3a's "Counts" applies (:132; 0108:83).
+
+7. **Rule 9, debug checks (after :159).** At each boxing and unboxing, and at each use of the tag, a debug build asserts:
+   - that the tag is 0 or 1;
+   - that the payload is 0 under `None`;
+   - at a boxing with a companion, that the companion holds the same tag and cell 0 as the value, and that it passes rule 2's checks (as 0108:101);
+   - at an unboxing, that the word is `NONE` or a live `Some` object with one cell.
+
+   So a lowering bug fails a test and does not compute silently (:159).
+
+8. **Rule 11, tests (after :194).** The equivalence suite (`spec/16 §5`) gains cases where an unboxed option:
+   - crosses each uniform position of rule 3a and comes back;
+   - is rendered (`{o}`), compared, ordered, used as a map key and encoded as JSON, both unboxed and boxed;
+   - is captured by a closure, and copied into a task at the fork and the join;
+   - is the payload of a failure, and leaves a loop on a failure;
+   - is the parameter or result of a function that is used as a value (the adapter);
+   - is matched by `when`, `is` and `is_some`;
+   - comes from `at` with an index of -1, 0, `len - 1`, `len`, 2^62 - 1, 2^62, -2^62 and -2^62 - 1. Of these, 2^62 and -2^62 - 1 are promoted, and 2^62 - 1 and -2^62 sit at the tagged edge;
+   - is an `Option[Int]` with a promoted payload, read by `at`, then kept across a `set` in place at that index (`spec/16 §4` rule 7, spec/16:72), then used;
+   - is an `Option[I64]` or `Option[U64]` with a payload beyond 63 bits that crosses into generic code. This makes two allocations at its first boxing: the promoted integer (rule 4) and the `Option` object (rule 3a). That is as many as rule 3 makes at construction;
+   - is nested: `Option[Option[Int]]`. The outer type is not in rule 3a's set, so it stays a handle. The inner option is boxed in it.
+
+   A **frame test** is added, as in 0108:127. A recursion that carries unboxed options reaches the same `--max-depth` as with boxed ones. Where the stack budget binds, the worst case is measured and reported as a number.
+   The allocation tests are in item 12.
+
+9. **`spec/16 §4` rule 1 (spec/16:59).**
+   - **Old:** "**Values.** Heap values (records, variants with payloads, lists, `Text`, arbitrary-precision integers, closures) are reference counted, non-atomically."
+   - **Reads:** the same sentence, followed by: "(v0.6, ADR 0107 amendment of 2026-12-20, #3161.) An `Option` of `Int`, of a fixed-width type or of `Bool`, at a position where its type is concrete, MAY be held outside the heap. Wherever it meets a uniform position (a generic position, a list or map element, a field, a closure, a failure's payload, a task copy, or the runtime), it is a heap value. The native backend adopts this layout in steps (ADR 0107 rule 12, as amended); until a step lands, the values it covers stay heap values."
+   - `spec/16` marks later additions "inline by version or edition" (spec/16:3), as in "(v0.2, ADR 0065.)" (spec/16:70).
+   - The rule's sub-items (spec/16:60-62) do not change. Rule 6 (spec/16:70, the copies at a task's fork and join) does not change: a task copies the boxed form.
+
+10. **A dated note on ADR 0108, after Alternative C (0108:199).**
+    > Note (2026-12-20): ADR 0107's amendment of 2026-12-20 (rule 3a) takes up Alternative C for one case: an `Option` of a word-sized type, at a position where its type is concrete. For that case only, :33, :96, :179, :182, :191 and this alternative read through that amendment. Everywhere else they stand.
+    > - That case does not need #752. It covers concrete sites only, and it boxes the value at every uniform position, so the single compiled copy (ADR 0062 rule 11) is kept.
+    > - `Result`, `Option` of a record such as `Option[Point]`, and variants of user kinds stay deferred, as this alternative and :182 say.
+
+11. **Rule 12, the order of work (:198).** Each step is its own pull request, with the equivalence suite green.
+    - **Step A.** It needs none of rules 2, 3, 5 and 6, and none of ADR 0108's machinery.
+      - `at` reads a tagged index with no `BigInt`.
+      - Rule 5a uses the runtime read that returns two words.
+      - The `or_else` is inline.
+      - An `at` result stays unboxed only in a local of one function, and only when every use of it is an unboxed use: the inline `or_else`, `is_some`, `is` or `when`, or `==` once #3162 emits its inline form. It has no companion.
+      - Otherwise the lowering boxes it at the `at`: one allocation, as today.
+      - No word is unboxed in step A. So step A never allocates more than today, and it adds no companion before rule 2.
+    - **Step B.** It comes after rule 2, rule 6 (#1497) and ADR 0108's steps (0108:131).
+      - It brings rule 3a in full: companions, loop state, parameters and results, and unboxing from words.
+      - This is new lowering work. Today a binding is one Cranelift value (lower.rs:387).
+    - **Step C.** It comes after rule 5: rule 5a's inline read.
+    - **The release path.** It is not on `main` when this amendment is written. When it lands, it implements rules 3a and 5a under RP-2 and RP-7. The note at :280-282 binds rules 1 to 7 to it, and the Target line (:7) names both backends.
+
+12. **The measurement (rule 11's scaling tests).**
+    - **Kernels.** Each runs at 10^5, 10^6 and 10^7 iterations. The tests count allocations; they do not time.
+      1. **k-at.** The `sum_pairs` of #3161 over a `List[Int]`: `xs.at(index: i).or_else(default: 0)` twice per iteration.
+         - After step A: 0 `Option` allocations in the loop. The loop's state tuple still makes one allocation per iteration (lower.rs:1315-1322, :1340).
+         - After rule 6 (#1497): **0 allocations in the loop.**
+      2. The same over a `List[U8]` and a `List[Bool]`: the same counts.
+      3. An option from `at`, passed to a generic function k times: **at most 1 allocation per iteration, whatever k.** After step A, that allocation is the boxing at the `at`. After step B, it is the first boxing.
+      4. An option read from a `List[Option[Int]]` and passed to generic code: **0**. In step A it stays a word. In step B the word is its companion.
+      5. `xs.at(index: i) == ys.at(index: j)` over a `List[U8]`: **0**, once #3162 emits the inline comparison of rule 3a.
+    - **After each run,** `live()` is 0 after `main` returns, and `faults()` is 0.
+    - **The counters.**
+      - On `main` when this amendment is written, the runtime has `live` (values.rs:711), `copies` (:720), `snapshot_words` (:730), `fallbacks` (:736) and `faults` (:774). It has no allocation counter.
+      - #1982 adds one: native operation counters per kernel (runtime calls, allocations, retains) as deterministic performance tests. It is planned for R0.6.0. It is not on `main` yet. It merges before step A's pull request, so the acceptance is measured, not asserted.
+      - The acceptance of #3161 is the #1982 count of 0 allocations for an `at`+`or_else` loop over a `List[Int]`. Kernel 1 meets it after step A and rule 6.
+    - **Time.** A later pre-registered run of the una-bench#60 workload, as the acceptance of #3161 says. This amendment does not predict its result.
+
+**Cost.**
+
+| Operation | Today (`main`) | Step A | Steps B and C |
+|---|---|---|---|
+| `xs.at(index: i)` on a `List[Int]` | 1 call, a `BigInt`, 1 object (a slot and a `Vec`) | 1 call, no object, no `BigInt` | step C, inline: a bit test, 1 `clz`, 3 compares, 3 to 4 loads (:168), then an unsigned length compare (:113). No call. |
+| `.or_else(default: d)` on it | 1 call, 1 retain, then a release of the `Some` object | a select, no call | a select, no call |
+| an option from `at`, into generic code | (already a word) | 1 allocation at the `at`, as today | 1 allocation at its first boxing, then a retain |
+| an option read from a field or list, into generic code | 1 retain | 1 retain (it stays a word) | 1 retain (the companion) |
+
+**Complexity.**
+- Every operation keeps its order. `at` and `or_else` stay O(1) (spec/14:183, :195). Boxing and unboxing are O(1) per crossing.
+- Space falls: an option that is never boxed costs no heap bytes. A frame grows by at most 16 bytes per unboxed option live across a call.
+- No choice is quadratic.
+
+**What does not change.**
+- ADR 0062 rule 11 and ADR 0066: a generic function, a higher-order function and a constrained function are each compiled once.
+- Rule 3's single layout for every heap object of a generic kind.
+- Rule 2's handle checks; the list and text bounds checks (:182); the heap budget; and the debug counters (:157).
+- ADR 0112: this amendment elides no check, in any build.
+- The interpreter.
+- `spec/14`: the meaning of `at` (spec/14:77) and of `or_else` (spec/14:85), and their costs (spec/14:183, :195).
+
+**Known regression risk.** Frames grow by up to 16 bytes per unboxed option live across a call. Where the stack budget binds before `--max-depth`, a program at the edge of it can abort with U6003 where it ran before, as ADR 0108 states for flat records (0108:189). The frame test of item 8 measures it.
+
+**Security.**
+- No safety property changes. Every bounds compare stays, because it is the result of `at`. A failed handle or layout check takes today's runtime path (:73).
+- Unboxing fails closed:
+  - A raw payload is unboxed by rule 4 (:99), once rule 1 lands.
+  - An odd word other than `NONE` is an internal fault (rule 3a).
+  - A failed read is an internal fault (rule 3a).
+- The new risk is a counting or lowering bug. Such a bug could hand over a payload or a tag where a word of type `Option` is expected, or leave a stale handle.
+  - **After rule 2 lands,** such a word fails rule 2's checks, or it reads a live object of the expected layout and generation: memory safe (:60, :76).
+  - **Before rule 2 lands (step A),** today's handle decode has no generation. `is_handle` is `word & 1 == 0 && word != 0` (values.rs:480). `slot` is `(word >> 1) - 1` (values.rs:486). A release build reuses a freed slot at once (`heap.free.pop_back()`, values.rs:508).
+    - So an even word misread as a handle, or a stale one after a miscount, reads the live object in that slot, if there is one. That is memory safe, but it is a silent wrong value that can cross labels (:63).
+    - Today's runtime also answers silently. `tag` gives 0, which is `Some`, for a dead handle or an object that is not `Data` (values.rs:1145-1149). `field` gives 0 in the same cases (values.rs:1110-1114). No fault is counted.
+    - A misread odd word gives a wrong tag.
+  - For this reason, step A has no companion and unboxes no word. Its new values are a tag, a payload that the runtime returns retained, and a select.
+  - The guards in step A are:
+    - the debug quarantine of freed slots (values.rs:506-510, #201);
+    - the debug assertions of rule 9 (item 7);
+    - the equivalence suite run in debug builds.
+  - This is stated as a risk, not a proof.
+- **Timing.** Timing and memory access patterns that depend on a `secret` index stay out of model (ADR 0120 IF8, 0120:643). ADR 0119 says "nothing in Una promises constant time (ADR 0116, Security)" (0119:626). This amendment claims no constant-time property, and it removes none.
