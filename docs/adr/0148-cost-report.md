@@ -1,6 +1,6 @@
 # 0148. A per-function cost report for programs
 
-- Status: Accepted (2026-12-20) by the Owner, decision 141.
+- Status: Accepted (2026-12-20) by the Owner, decision 141. The dated amendments of ADR 0124 and ADR 0107 that it needs were signed by the Owner on 2026-12-20, decision 146.
 - Date: 2026-12-20
 - Deciders: the Owner.
 - Resolves: una#3107.
@@ -17,7 +17,7 @@
   - ADR 0124: Question 7 (`--debuggable`, 0124:115-125), rule 28 (what is recorded, 0124:318) and rule 29 (determinism, 0124:319).
   - una#1982 (operation counters of a debug build) and una#3144 (`--timings`).
 - Amends:
-  - Dated amendments of ADR 0124 rule 29 and, under design N1, of ADR 0107 §9, signed with this ADR.
+  - Dated amendments of ADR 0124 rule 29 and, under design N1, of ADR 0107 §9, signed by Owner decision 146 and landed with this ADR.
   - `spec/13 §5`: `una run --cost-report <file>` and `--allow-labeled-costs`, and a new command, `una costs <file>`.
   - `spec/13`: a new section for the schema `una.costs/1`.
   - `spec/13 §6` `out_of_model` (spec/13:430): one new entry, worded as in `spec/07 §1`.
@@ -324,7 +324,7 @@ The version lives in the `schema` string, as for every Agent ABI shape (0076:11)
 - Under N1, every executable pays one increment per allocation, which is measured and stated.
 - The model gains one documented out-of-model channel. Packages with labeled data are refused unless the operator opts in.
 - An instrumented build is slower, and its time is not the release time. It cannot run without `--cost-report`.
-- **Amendments.** This record needs the dated amendments of ADR 0124 rule 29 and ADR 0107 §9 (signed with this ADR). If the measurement of §8.3 makes N2 replace N1, N2's changes to the runtime built into `una` and to the trusted base go through their own dated amendment, which the Owner signs.
+- **Amendments.** This record needs the dated amendments of ADR 0124 rule 29 and ADR 0107 §9 (signed by Owner decision 146). If the measurement of §8.3 makes N2 replace N1, N2's changes to the runtime built into `una` and to the trusted base go through their own dated amendment, which the Owner signs.
 - **The spec changes land with the implementation, not with this record.** The changes this record lists under "Amends" in `spec/13 §5`, `§6` and the new section for `una.costs/1`, in `spec/07 §1`, and in `spec/16 §2`, `§3` and `§6` rule 5 are made in the same change as the implementation (CLAUDE.md, "Changing the spec"). Until then the spec describes `una` without the report.
 
 ## Alternatives considered

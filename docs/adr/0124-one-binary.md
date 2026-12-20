@@ -946,3 +946,18 @@ This amendment states what rule 1, rule 31 and the three amendments above mean u
 - **Linux users:** they get no new release, and so no later fix, security fixes included, until a Linux target returns. Fixes are never backported.
 - **Windows users of the WSL 2 route:** the same applies.
 - **The Linux confinement code:** the tracking run still exercises it on x86-64. On arm64 Linux nothing exercises it before v1.0.
+
+## Amendment (2026-12-20): `--instrument-costs` is a build input, and `una.build/1` gains `instrument_costs` (rule 29, Owner decision 141, #3107)
+
+- Status: Accepted (2026-12-20) by the Owner, decision 146. Records Owner decision 141 of 2026-12-20, which accepted ADR 0148 (a per-function cost report for programs). Written on 2026-12-20 for #3107. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Issue: #3107.
+
+**Why.** ADR 0148 adds `una build --instrument-costs`, which writes an executable whose runs can write a cost report (ADR 0148 §2). The flag changes the executable's bytes, so rule 29 must name it as an input. Rule 29 also says "`una.build/1` keeps its keys", and ADR 0148 §7.5 records the flag in that document.
+
+**The change.** In rule 29:
+1. "The executable is a function of the inputs' bytes, the `una` version, the output's file name and `--debuggable`" reads "The executable is a function of the inputs' bytes, the `una` version, the output's file name, `--debuggable` and `--instrument-costs`".
+2. "`una.build/1` keeps its keys" reads "`una.build/1` keeps its keys and gains one, `instrument_costs`, a boolean that is `true` exactly when the build used `--instrument-costs`". The key is added (ADR 0076 rule 1), and the schema stays `una.build/1`.
+
+**What does not change.** The rest of rule 29: the fixed order of inputs, sections and symbols, and parallel work writing to fixed offsets. `una.report/3`, whose `native.debuggable` describes `una` and not one build (ADR 0148 §7.5). The hardened runtime and Question 7: no debugger or profiler attaches to an instrumented executable unless it is also built with `--debuggable`.
+
+**Cost.** None at run time. Reading one more flag at build time is O(1).
