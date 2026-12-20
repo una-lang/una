@@ -44,6 +44,7 @@ These limits are those of [`spec/28`](../spec/28-collections.md) and [`spec/29`]
 
 - **No range with float or decimal bounds.** `x in 0.5..1.0` is a syntax error (U0101, "expected an integer"), and so is `Decimal[2] in 0.00..100.00`; a range with integer bounds over an `F64` is U2001. Write the bound as a refinement with `where` (`spec/29`, "What has landed", and §16 rule 14).
 - **Steps not landed yet.** `spec/29` lists, in each section, what is still refused until a later step: `simd required`, `to_finite`, and the `F32` and complex element types of dense values (§17, "What has landed"); the conversions between `Decimal[s]` and `F32` (§16 rule 14, §18 rule 15); and the hash of a complex value and complex elements of dense values (§19 rule 10).
+- **A list inside a `Map` value or a `List` element is copied by `append`.** The container still holds the list when `append` runs, so n appends to such lists that grow to O(n) items cost O(n²), with `get` and `set` and with `update` alike. Build each list in a `var` of its own and store it once, as the collections page shows. In-place update is tracked in [una#3063](https://github.com/una-lang/una/issues/3063) and is not shipped.
 - **Few methods in contracts.** In a contract, a `where` clause or a predicate, a `HashMap` or a `HashSet` offers only `.len` and `has`: its other methods there are U2014 (`spec/28 §7` rule 8).
 
 ### Products of two variables

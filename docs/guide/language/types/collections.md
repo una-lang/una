@@ -442,6 +442,96 @@ pub main() -> Unit
 
 The hash map lists the routes in the order they first appeared; the `Map` lists its buckets in key order. The lambda given as `change` reads `ms`, a `const` of the loop body. The mean is an integer division, so 610 / 3 prints 203. The `if s.count > 0` is what proves the division safe: the verifier does not know what the map holds.
 
+### Lists inside a map or a list: grow each one once
+
+The adjacency lists of a transit network, from a list of links: for each stop, the stops it links to. A first draft reads the list of a stop with `get`, appends, and stores it back with `set`. That draft is correct, and it is quadratic today. The map still holds the list when `append` runs, so the list has two holders and `append` copies it. A list held in a `Map` value or in a `List` element is not updated in place yet, so n appends to lists that grow to O(n) items cost O(n²) in all. `update` does not avoid this today: it takes the same steps, and the same copy shows in its timings. The tracking card is [una#3063](https://github.com/una-lang/una/issues/3063), and until it is closed this page shows the form that stays linear. A `var` list grows in amortized O(1), so build each list in a `var` of its own, and put it into the map once, finished.
+
+`ita.una`
+
+```una
+ita network
+  version 0.1.0
+  edition 0.5
+
+run
+  entry network
+  grants
+    console
+```
+
+`src/network.una`
+
+```una
+module network
+
+pub kind Link
+  start: Int in 0..999
+  end: Int in 0..999
+
+const stride: Int = 1000
+
+-- The direct form: read the list of a stop, append, store it again. The map
+-- still holds the list when `append` runs, so each call copies it: n links
+-- cost O(n^2) while a stop has O(n) neighbours.
+pub neighbours_direct(links: List[Link]) -> Map[Int, List[Int]]
+=
+  var by_stop: Map[Int, List[Int]] = empty_map()
+  for link in links
+    const row = by_stop.get(key: link.start).or_else(default: [])
+    edit by_stop.set(key: link.start, value: row.append(item: link.end))
+  by_stop
+
+-- The linear form: one code `start * 1000 + end` per link, sorted, then one
+-- pass. The list of the current stop is a `var` of its own, which `append`
+-- grows in place, and each finished list goes into the map once: O(n log n)
+-- for the sort, O(n) for the pass. Each branch of the `if` ends with its own
+-- update of `row`; an update after the `if` would copy the list.
+pub neighbours(links: List[Link]) -> Map[Int, List[Int]]
+=
+  var codes: List[Int] = []
+  for link in links
+    codes = codes.append(item: link.start * stride + link.end)
+  var by_stop: Map[Int, List[Int]] = empty_map()
+  var stop = -1
+  var row: List[Int] = []
+  for code in codes.sort()
+    if code / stride == stop
+      row = row.append(item: code mod stride)
+    else
+      if stop >= 0
+        edit by_stop.set(key: stop, value: row)
+      stop = code / stride
+      row = [code mod stride]
+  if stop >= 0
+    edit by_stop.set(key: stop, value: row)
+  by_stop
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const links = [Link(start: 7, end: 3), Link(start: 3, end: 7), Link(start: 3, end: 12),
+    Link(start: 12, end: 3), Link(start: 7, end: 12), Link(start: 12, end: 7)
+  ]
+  const fast = neighbours(links)
+  @console.print("{fast}")
+  @console.print("same as the direct form: {fast == neighbours_direct(links)}")
+```
+
+`una run` prints:
+
+```text
+{3: [7, 12], 7: [3, 12], 12: [3, 7]}
+same as the direct form: true
+```
+
+`neighbours` codes each link as `start * 1000 + end`, sorts the codes, and walks them once. Links of one stop are next to each other, so the walk grows `row`, the list of the current stop, and stores it with one `set` when the stop changes. Three rules keep it linear:
+
+- **Do not append into the map.** Collecting the lists in a map by appending per key, and assembling them at the end, is still quadratic: every append copies the list the map holds.
+- **End each branch with its own update.** An `append` in one branch of an `if`, followed by another update of `row` after the `if`, copies the list ([una#3026](https://github.com/una-lang/una/issues/3026)). In `neighbours` each branch updates `row` last.
+- **Do not rely on taking the list out by hand.** Reading the list, storing `[]` in its slot, then appending and storing it back is linear in `una run`, but a built executable still copies the list. It is not a pattern.
+
+When the keys are few and known, as the severities of a log, a `var` list per key avoids the map and the sort. On a machine with `una` 0.5.7, with 4 stops and n links (n = 8,000, 16,000 and 32,000), each doubling of n multiplied the time of `neighbours_direct` by 3 to 4 in a built executable, and the time of `neighbours` by less than 2 (0.014, 0.023 and 0.038 s against 0.049, 0.153 and 0.567 s). In-place update of such a list is planned, not shipped, and this page changes when it is.
+
 ### A priority queue: shortest travel times
 
 Dijkstra's algorithm: the town with the least known travel time is settled next. A `PriorityQueue` built by `lowest_first()` gives it in O(log n).
