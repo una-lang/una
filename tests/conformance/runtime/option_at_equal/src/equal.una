@@ -1,0 +1,296 @@
+-- test: `==` and `!=` of two `Option`s read by `at` give the same answers natively, where they compare inline off the heap, as in the interpreter: equal and unequal `Some`, `Some` against `None` both ways, `None` against `None`, promoted `Int` payloads equal by value in distinct objects, the edges of the tagged range, the extremes of `I64` and `U64`, `Bool`, `U8`, `I8`, `U32` and `I32`, and the edges of the index; and so do the mixed and ineligible forms, which keep the heap form (ADR 0107 amendment of 2026-12-20, rule 3a "Canonical results", rule 11 item 8, rule 12 step A)
+-- spec: spec/16 §5
+-- grant: console
+-- expect: run-output "ints true/false false/true false/true false/true true/false true/false true/false false/true false/true true/false true/false false/true false/true false/true"
+-- expect: run-output "indices true/false true/false true/false true/false false/true true/false false/true true/false"
+-- expect: run-output "chained true true false"
+-- expect: run-output "wide true/false true/false false/true false/true true/false"
+-- expect: run-output "unsigned true/false true/false false/true false/true true/false"
+-- expect: run-output "flags true/false false/true false/true true/false false/true false/true true/false"
+-- expect: run-output "bytes true/false true/false false/true false/true false/true true/false"
+-- expect: run-output "signed bytes true/false true/false false/true false/true false/true"
+-- expect: run-output "halves true/false false/true false/true false/true"
+-- expect: run-output "signed halves true/false true/false false/true false/true"
+-- expect: run-output "mixed true false true false false true"
+-- expect: run-output "kept Some(4611686018427387904) true 4611686018427387904 9"
+-- expect: run-output "captured true false true"
+-- expect: run-output "tasks true false"
+-- expect: run-output "chain with a parameter false true"
+-- expect: run-output "others true false true false"
+module equal
+
+--- A promoted integer made at run time, in an object of its own at each call.
+promoted(n: Int) -> Int = n + 1
+
+--- `==` and `!=` of `xs.at(index: i)` and `ys.at(index: j)`, as `==/!=`.
+int_pair(xs: List[Int], ys: List[Int], i: Int, j: Int) -> Text
+=
+  const same = xs.at(index: i) == ys.at(index: j)
+  const differ = xs.at(index: i) != ys.at(index: j)
+  "{same}/{differ}"
+
+--- `int_pair` at each pair of `firsts` and `seconds`, in order.
+int_pairs(label: Text, xs: List[Int], ys: List[Int], firsts: List[Int], seconds: List[Int]) -> Text
+=
+  var out = label
+  for k in 0..<firsts.len
+    const i = firsts.at(index: k).or_else(default: 0)
+    const j = seconds.at(index: k).or_else(default: 0)
+    out = "{out} {int_pair(xs, ys, i: i, j: j)}"
+  out
+
+--- Three options compared in a chain, all read by `at`: `o == p` and `p == q`.
+chained(xs: List[Int], ys: List[Int]) -> Text
+=
+  const o = xs.at(index: 0)
+  const p = ys.at(index: 0)
+  const q = xs.at(index: 1)
+  const first = o == p
+  const second = p != q
+  const third = q == o
+  "chained {first} {second} {third}"
+
+--- `==` and `!=` over a `List[I64]`.
+wide_pair(xs: List[I64], ys: List[I64], i: Int, j: Int) -> Text
+=
+  const same = xs.at(index: i) == ys.at(index: j)
+  const differ = xs.at(index: i) != ys.at(index: j)
+  "{same}/{differ}"
+
+--- `==` and `!=` over a `List[U64]`.
+unsigned_pair(xs: List[U64], ys: List[U64], i: Int, j: Int) -> Text
+=
+  const same = xs.at(index: i) == ys.at(index: j)
+  const differ = xs.at(index: i) != ys.at(index: j)
+  "{same}/{differ}"
+
+--- `==` and `!=` over a `List[Bool]`.
+flag_pair(xs: List[Bool], ys: List[Bool], i: Int, j: Int) -> Text
+=
+  const same = xs.at(index: i) == ys.at(index: j)
+  const differ = xs.at(index: i) != ys.at(index: j)
+  "{same}/{differ}"
+
+--- `==` and `!=` over a `List[U8]`.
+byte_pair(xs: List[U8], ys: List[U8], i: Int, j: Int) -> Text
+=
+  const same = xs.at(index: i) == ys.at(index: j)
+  const differ = xs.at(index: i) != ys.at(index: j)
+  "{same}/{differ}"
+
+--- `==` and `!=` over a `List[I8]`.
+signed_byte_pair(xs: List[I8], ys: List[I8], i: Int, j: Int) -> Text
+=
+  const same = xs.at(index: i) == ys.at(index: j)
+  const differ = xs.at(index: i) != ys.at(index: j)
+  "{same}/{differ}"
+
+--- `==` and `!=` over a `List[U32]`.
+half_pair(xs: List[U32], ys: List[U32], i: Int, j: Int) -> Text
+=
+  const same = xs.at(index: i) == ys.at(index: j)
+  const differ = xs.at(index: i) != ys.at(index: j)
+  "{same}/{differ}"
+
+--- `==` and `!=` over a `List[I32]`.
+signed_half_pair(xs: List[I32], ys: List[I32], i: Int, j: Int) -> Text
+=
+  const same = xs.at(index: i) == ys.at(index: j)
+  const differ = xs.at(index: i) != ys.at(index: j)
+  "{same}/{differ}"
+
+--- An option from `at` compared with a parameter, with `Some(3)` and with `None`: the heap
+--- form, both sides.
+mixed(xs: List[Int], o: Option[Int]) -> Text
+=
+  const a = xs.at(index: 0) == o
+  const b = xs.at(index: 1) == o
+  const c = xs.at(index: 2) == Some(3)
+  const d = xs.at(index: 2) != Some(3)
+  const e = xs.at(index: 0) == None
+  const f = xs.at(index: 9) == None
+  "mixed {a} {b} {c} {d} {e} {f}"
+
+--- An option compared, then rendered and matched: a word use beside `==` keeps the heap form.
+kept(xs: List[Int], ys: List[Int]) -> Text
+=
+  const o = xs.at(index: 3)
+  const same = o == ys.at(index: 3)
+  const w = when o
+    is Some(x) -> x
+    is None -> 9
+  "kept {o} {same} {w} {xs.at(index: 9).or_else(default: 9)}"
+
+--- Options captured by a lambda and compared in it, and two options compared inside a lambda
+--- that reads them itself.
+captured(xs: List[Int], ys: List[Int]) -> Text
+=
+  const o = xs.at(index: 0)
+  const p = ys.at(index: 0)
+  const f = fn(d: Int) -> o == p and d > 0
+  const g = fn(i: Int) -> xs.at(index: i) == ys.at(index: i)
+  "captured {f(1)} {f(0)} {g(3)}"
+
+--- Options that two tasks compare.
+tasks(xs: List[Int], ys: List[Int]) -> Text
+=
+  const o = xs.at(index: 3)
+  const p = ys.at(index: 3)
+  together
+    const a = o == p
+    const b = o != p
+  "tasks {a} {b}"
+
+--- A chain whose end is a parameter: `o == p` and `p == r`, so neither is unboxed.
+chain_with_a_parameter(xs: List[Int], ys: List[Int], r: Option[Int]) -> Text
+=
+  const o = xs.at(index: 0)
+  const p = ys.at(index: 1)
+  const first = o == p
+  const second = p == r
+  "chain with a parameter {first} {second}"
+
+--- Options whose payload is not in rule 3a's set, or is itself an option.
+others() -> Text
+=
+  const nested: List[Option[Int]] = [Some(4), None]
+  const again: List[Option[Int]] = [Some(4), Some(5)]
+  const a = nested.at(index: 0) == again.at(index: 0)
+  const b = nested.at(index: 1) == again.at(index: 1)
+  const prices: List[Decimal[2]] = [19.99, -0.05]
+  const fares: List[Decimal[2]] = [19.99, 0.05]
+  const c = prices.at(index: 0) == fares.at(index: 0)
+  const d = prices.at(index: 1) == fares.at(index: 1)
+  "others {a} {b} {c} {d}"
+
+--- The payloads: equal and unequal `Some`, `Some` against `None` both ways, `None` against
+--- `None`, then the tagged and promoted edges against each other (`xs` and `ys` of `main`).
+ints(xs: List[Int], ys: List[Int]) -> Text
+=
+  const firsts = [0, 1, 0, 9, 9, 2, 3, 2, 3, 4, 5, 4, 3, 5]
+  const seconds = [0, 1, 9, 0, 9, 2, 3, 3, 2, 4, 5, 5, 5, 9]
+  int_pairs("ints", xs, ys, firsts, seconds)
+
+--- The edges of the index: -1, the length, 2^62 - 1, 2^62, -2^62 and -2^62 - 1, against each
+--- other and against items.
+indices(xs: List[Int], ys: List[Int]) -> Text
+=
+  const firsts = [-1, 6, 4611686018427387903, 4611686018427387904, -4611686018427387904,
+    -4611686018427387905, 5, 4611686018427387904
+  ]
+  const seconds = [-1, 6, 4611686018427387904, -4611686018427387905, 0, 4611686018427387903, 6, -1]
+  int_pairs("indices", xs, ys, firsts, seconds)
+
+--- `I64`: its extremes, past 63 bits, then 0 against 1, then two reads past the end.
+wide() -> Text
+=
+  const xs: List[I64] = [9223372036854775807, -9223372036854775808, 0]
+  const ys: List[I64] = [9223372036854775807, -9223372036854775808, 1]
+  const a = wide_pair(xs, ys, i: 0, j: 0)
+  const b = wide_pair(xs, ys, i: 1, j: 1)
+  const c = wide_pair(xs, ys, i: 0, j: 1)
+  const d = wide_pair(xs, ys, i: 2, j: 2)
+  const e = wide_pair(xs, ys, i: 5, j: 5)
+  "wide {a} {b} {c} {d} {e}"
+
+--- `U64`: its extremes, past 63 bits, then `Some(0)` against `None`, then two reads past the end.
+unsigned() -> Text
+=
+  const xs: List[U64] = [18446744073709551615, 9223372036854775808, 0]
+  const ys: List[U64] = [18446744073709551615, 9223372036854775808, 1]
+  const a = unsigned_pair(xs, ys, i: 0, j: 0)
+  const b = unsigned_pair(xs, ys, i: 1, j: 1)
+  const c = unsigned_pair(xs, ys, i: 0, j: 1)
+  const d = unsigned_pair(xs, ys, i: 2, j: 5)
+  const e = unsigned_pair(xs, ys, i: 5, j: 5)
+  "unsigned {a} {b} {c} {d} {e}"
+
+--- `Bool`: the four pairs, then `Some(false)`, whose payload is 0, against `None` both ways,
+--- then two reads past the end.
+flags() -> Text
+=
+  const xs: List[Bool] = [true, false]
+  const ys: List[Bool] = [true, false]
+  const a = flag_pair(xs, ys, i: 0, j: 0)
+  const b = flag_pair(xs, ys, i: 0, j: 1)
+  const c = flag_pair(xs, ys, i: 1, j: 0)
+  const d = flag_pair(xs, ys, i: 1, j: 1)
+  const e = flag_pair(xs, ys, i: 1, j: 2)
+  const f = flag_pair(xs, ys, i: 2, j: 1)
+  const g = flag_pair(xs, ys, i: 2, j: 2)
+  "flags {a} {b} {c} {d} {e} {f} {g}"
+
+--- `U8`: its edges, then `Some(0)` against `None` both ways, then two reads past the end.
+bytes() -> Text
+=
+  const xs: List[U8] = [0, 255, 255]
+  const ys: List[U8] = [0, 255, 254]
+  const a = byte_pair(xs, ys, i: 0, j: 0)
+  const b = byte_pair(xs, ys, i: 1, j: 1)
+  const c = byte_pair(xs, ys, i: 2, j: 2)
+  const d = byte_pair(xs, ys, i: 0, j: 3)
+  const e = byte_pair(xs, ys, i: 3, j: 0)
+  const f = byte_pair(xs, ys, i: 3, j: 3)
+  "bytes {a} {b} {c} {d} {e} {f}"
+
+--- `I8`: its edges, -1 against 1, then a read past the end.
+signed_bytes() -> Text
+=
+  const xs: List[I8] = [-128, 127, -1]
+  const ys: List[I8] = [-128, 127, 1]
+  const a = signed_byte_pair(xs, ys, i: 0, j: 0)
+  const b = signed_byte_pair(xs, ys, i: 1, j: 1)
+  const c = signed_byte_pair(xs, ys, i: 2, j: 2)
+  const d = signed_byte_pair(xs, ys, i: 0, j: 1)
+  const e = signed_byte_pair(xs, ys, i: 3, j: 0)
+  "signed bytes {a} {b} {c} {d} {e}"
+
+--- `U32`: its edges, and `Some(0)` against `None`.
+halves() -> Text
+=
+  const xs: List[U32] = [4294967295, 0]
+  const ys: List[U32] = [4294967295, 1]
+  const a = half_pair(xs, ys, i: 0, j: 0)
+  const b = half_pair(xs, ys, i: 1, j: 3)
+  const c = half_pair(xs, ys, i: 1, j: 1)
+  const d = half_pair(xs, ys, i: 0, j: 1)
+  "halves {a} {b} {c} {d}"
+
+--- `I32`: its edges, and a read past the end.
+signed_halves() -> Text
+=
+  const xs: List[I32] = [-2147483648, 2147483647]
+  const ys: List[I32] = [-2147483648, 2147483647]
+  const a = signed_half_pair(xs, ys, i: 0, j: 0)
+  const b = signed_half_pair(xs, ys, i: 1, j: 1)
+  const c = signed_half_pair(xs, ys, i: 0, j: 1)
+  const d = signed_half_pair(xs, ys, i: 2, j: 0)
+  "signed halves {a} {b} {c} {d}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  -- The tagged edges, 2^62 - 1 and -2^62, and the promoted ones, 2^62 and -2^62 - 1, made
+  -- at run time in `ys` so that each is an object of its own.
+  const xs = [1, 2, 4611686018427387903, 4611686018427387904, -4611686018427387904,
+    -4611686018427387905
+  ]
+  const ys = [1, 3, promoted(4611686018427387902), promoted(4611686018427387903),
+    promoted(-4611686018427387905), promoted(-4611686018427387906)
+  ]
+  @console.print(ints(xs, ys))
+  @console.print(indices(xs, ys))
+  @console.print(chained(xs, ys))
+  @console.print(wide())
+  @console.print(unsigned())
+  @console.print(flags())
+  @console.print(bytes())
+  @console.print(signed_bytes())
+  @console.print(halves())
+  @console.print(signed_halves())
+  @console.print(mixed([1, 2, 3], o: Some(1)))
+  @console.print(kept(xs, ys))
+  @console.print(captured(xs, ys))
+  @console.print(tasks(xs, ys))
+  @console.print(chain_with_a_parameter(xs, ys, r: Some(3)))
+  @console.print(others())

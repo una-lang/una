@@ -29,9 +29,11 @@
 //!
 //! **Unboxed options** (ADR 0107 amendment of 2026-12-20, rule 12 step A, #3161). A `let` of
 //! the prelude's `at` over a list of a word-sized type, whose every use in the body is
-//! `or_else`, `is_some` or a `case` ([`unboxable_at_results`]), holds no `Option` object: its
-//! binder holds the tag, and the scope owns the payload, which a `Some(x)` arm binds as `x`.
-//! Any other use keeps today's heap option.
+//! `or_else`, `is_some`, a `case`, or `==` and `!=` with another such option
+//! ([`unboxable_at_results`], #3162), holds no `Option` object: its binder holds the tag, and
+//! the scope owns the payload, which a `Some(x)` arm binds as `x`. Two such options compare
+//! inline, by rule 3a's "Canonical results" ([`Lowerer::unboxed_equal`]). Any other use keeps
+//! today's heap option.
 //!
 //! **Failures** are returned values (`spec/16 §4` rule 3). A body returns its value and a flag,
 //! 1 when the value is a failure. A failure releases what the code owns since the innermost
@@ -3043,6 +3045,18 @@ impl<'p> Lowerer<'_, 'p, '_> {
             Rhs::Prim {
                 prim, args, span, ..
             } => {
+                // ADR 0107 amendment of 2026-12-20, rule 3a, "Canonical results" (#3162): `==`
+                // and `!=` of two unboxed options compare them inline, unboxed and borrowed.
+                // `unboxable_at_results` unboxes the two sides of such a comparison together,
+                // so one side unboxed alone is a mixed form, which `atom` refuses below.
+                if matches!(prim, Prim::Eq | Prim::Ne)
+                    && let [a, b] = args.as_slice()
+                    && let Some(a_option) = self.unboxed_of(a, env)
+                    && let Some(b_option) = self.unboxed_of(b, env)
+                {
+                    let ty = self.atom_type(a, env);
+                    return self.unboxed_equal(*prim, a_option, b_option, &ty);
+                }
                 // On values of a constrained type parameter, comparisons and `to_int()` read the
                 // parameter's type descriptor (`spec/20 §7`).
                 if let Some(desc) = args
@@ -3672,6 +3686,60 @@ impl<'p> Lowerer<'_, 'p, '_> {
     fn check_unboxed(&mut self, tag: Value, payload: Value) {
         let wrong = unboxed_fault(&mut self.builder, tag, payload);
         self.builder.ins().trapnz(wrong, TRAP);
+    }
+
+    /// `a == b`, or `a != b` for `Prim::Ne`, of two unboxed options of type `ty`, as a `Bool`
+    /// word, inline (ADR 0107 amendment of 2026-12-20, rule 3a, "Canonical results", #3162):
+    /// the tags first, then, under `Some`, the payloads. Each tag is checked first (rule 9
+    /// item 7). Both options are borrowed: nothing is retained, moved or released.
+    ///
+    /// - A payload whose word is its value ([`payload_words_compare`]) compares as a word.
+    ///   Under `None` it is 0 on both sides, so the tags and the payloads compare at once.
+    /// - Any other payload is an `Int`, `I64` or `U64` word, which may be a promoted handle.
+    ///   Under two `Some` it compares through [`Lowerer::compare_ints`]: inline when both
+    ///   are tagged, by the runtime's order of integers otherwise, so two handles of one value
+    ///   are equal. Otherwise the options are equal when their tags are.
+    ///
+    /// O(1) on the inline path; a promoted payload costs the runtime's comparison.
+    fn unboxed_equal(
+        &mut self,
+        prim: Prim,
+        (a_tag, a): (Value, Unboxed),
+        (b_tag, b): (Value, Unboxed),
+        ty: &Type,
+    ) -> Result<Value, CodegenError> {
+        self.check_unboxed(a_tag, a.payload);
+        self.check_unboxed(b_tag, b.payload);
+        let same = self.builder.ins().icmp(IntCC::Equal, a_tag, b_tag);
+        let equal = if !self.exact && payload_words_compare(ty) {
+            let payloads = self.builder.ins().icmp(IntCC::Equal, a.payload, b.payload);
+            let both = self.builder.ins().band(same, payloads);
+            self.flag(both)
+        } else {
+            let some = self.builder.create_block();
+            let other = self.builder.create_block();
+            let done = self.join();
+            // The tags are 0 or 1 (checked above), so their union is 0 under two `Some`.
+            let tags = self.builder.ins().bor(a_tag, b_tag);
+            let both_some = self.builder.ins().icmp_imm_s(IntCC::Equal, tags, 0);
+            self.builder.ins().brif(both_some, some, &[], other, &[]);
+
+            self.builder.switch_to_block(some);
+            let value = self.compare_ints(IntCC::Equal, a.payload, b.payload)?;
+            self.builder.ins().jump(done, &[value.into()]);
+
+            self.builder.switch_to_block(other);
+            let value = self.flag(same);
+            self.builder.ins().jump(done, &[value.into()]);
+
+            self.builder.switch_to_block(done);
+            self.param(done)?
+        };
+        Ok(if prim == Prim::Ne {
+            self.builder.ins().bxor_imm_s(equal, 1)
+        } else {
+            equal
+        })
     }
 
     /// The borrowed word of field, item or captured value `index` of `object`.
@@ -5129,13 +5197,45 @@ fn unboxed_kind(ty: &Type) -> Option<Kind> {
     }
 }
 
+/// Whether two payloads of `ty`, an unboxed option's type, are equal exactly when their words
+/// are (ADR 0107 amendment of 2026-12-20, rule 3a, "Canonical results", #3162): a `Bool`, whose
+/// word is 0 or 1, or an integer type whose every value fits a tagged word, from `I8` to `I32`
+/// and from `U8` to `U32`. Such a value is always tagged, never a handle (`spec/16 §4` rule 2;
+/// `int_word` of `una-rt`, EL-2a of ADR 0112). An `Int`, refined or not, an `I64` and a `U64`
+/// may hold a promoted handle, which only the runtime's order of integers compares by value.
+fn payload_words_compare(ty: &Type) -> bool {
+    let Type::Base {
+        base: Base::Named { args, .. },
+        ..
+    } = ty
+    else {
+        return false;
+    };
+    match args.as_slice() {
+        [
+            Type::Base {
+                base: Base::Bool, ..
+            },
+        ] => true,
+        [payload] => range::machine_width(&range::unrefined(payload)),
+        _ => false,
+    }
+}
+
 /// The binders of `body` whose value can stay an unboxed option in step A of ADR 0107 rule 12
 /// (amendment of 2026-12-20, rules 3a and 5a): each is bound once in `body`, lambdas included,
 /// by a `let` of the prelude's `at` whose type [`unboxed_kind`] takes, and every use of it is
 /// unboxed: the option of `or_else` (but as its own default), of `is_some`, or the scrutinee of
-/// a `case`, which `is` and `when` elaborate to. Any other use is a word use, and so is every
-/// use inside a lambda, a `checked` predicate or a task, which capture the option whole: the
-/// binder then keeps today's heap option. One pass over `body`, O(size of `body`).
+/// a `case`, which `is` and `when` elaborate to, or a side of `==` or `!=` whose other side is
+/// unboxed too (rule 3a, "Canonical results", #3162). Any other use is a word use, and so is
+/// every use inside a lambda, a `checked` predicate or a task, which capture the option whole:
+/// the binder then keeps today's heap option.
+///
+/// The two sides of a comparison are unboxed together or not at all: after the walk, a
+/// worklist removes each name compared with a name that is not unboxed (a parameter, a call's
+/// result, a constructed option, a name with a word use), and then the names compared with
+/// it, so a mixed comparison keeps both sides on the heap. One pass over `body`, then each
+/// comparison at most twice: O(size of `body`), with the sets' logarithm.
 fn unboxable_at_results(body: &Expr) -> BTreeSet<String> {
     let mut walk = Unboxable::default();
     walk.expr(body, false);
@@ -5143,11 +5243,31 @@ fn unboxable_at_results(body: &Expr) -> BTreeSet<String> {
         candidates,
         bound,
         words,
+        compared,
     } = walk;
-    candidates
+    let mut unboxed: BTreeSet<String> = candidates
         .into_iter()
         .filter(|name| bound.get(name) == Some(&1) && !words.contains(name))
-        .collect()
+        .collect();
+    let mut partners: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (a, b) in &compared {
+        partners.entry(a).or_default().push(b);
+        partners.entry(b).or_default().push(a);
+    }
+    // Each name enters the worklist at most once: boxed from the start, or when it is removed.
+    let mut boxed: Vec<&str> = partners
+        .keys()
+        .copied()
+        .filter(|name| !unboxed.contains(*name))
+        .collect();
+    while let Some(name) = boxed.pop() {
+        for &partner in partners.get(name).into_iter().flatten() {
+            if unboxed.remove(partner) {
+                boxed.push(partner);
+            }
+        }
+    }
+    unboxed
 }
 
 /// What [`unboxable_at_results`] gathers in its walk.
@@ -5159,6 +5279,9 @@ struct Unboxable {
     bound: BTreeMap<String, usize>,
     /// The names used as words.
     words: BTreeSet<String>,
+    /// The pairs of names that `==` or `!=` compares outside any capture, which stay unboxed
+    /// only together (#3162).
+    compared: Vec<(String, String)>,
 }
 
 impl Unboxable {
@@ -5340,6 +5463,20 @@ impl Unboxable {
                     }
                     ("is_some", [option]) => self.unboxed_use(option, captured),
                     _ => self.words(args),
+                }
+            }
+            // Two names compared by `==` or `!=` outside any capture: a pair, which
+            // [`unboxable_at_results`] unboxes together or not at all (#3162). A side that is
+            // not a name makes the other a word use.
+            Rhs::Prim {
+                prim: Prim::Eq | Prim::Ne,
+                args,
+                ..
+            } if !captured => {
+                if let [Atom::Var(a), Atom::Var(b)] = args.as_slice() {
+                    self.compared.push((a.clone(), b.clone()));
+                } else {
+                    self.words(args);
                 }
             }
             Rhs::Call { args, .. }
@@ -6514,23 +6651,15 @@ mod tests {
         ] {
             assert_eq!(unboxable(&read_then(inner, vec![or_else(zero())])), none);
         }
-        // Its own default, `==`, a generic call, a returned option and a capture are word uses.
+        // Its own default, a generic call, a returned option and a capture are word uses.
         let own = read_then(Base::Int, vec![or_else(var("o"))]);
         assert_eq!(unboxable(&own), none);
+        // `==` of the option with itself compares two unboxed sides (#3162).
         let compared = read_then(
             Base::Int,
-            vec![(
-                "v",
-                base(Base::Bool),
-                Rhs::Prim {
-                    prim: Prim::Eq,
-                    args: vec![var("o"), var("o")],
-                    arg_spans: Vec::new(),
-                    span: span(),
-                },
-            )],
+            vec![("v", base(Base::Bool), compare(Prim::Eq, "o", "o"))],
         );
-        assert_eq!(unboxable(&compared), none);
+        assert_eq!(unboxable(&compared), ["o"]);
         let generic = read_then(
             Base::Int,
             vec![(
@@ -6587,5 +6716,208 @@ mod tests {
             ],
         );
         assert_eq!(unboxable(&twice), none);
+    }
+
+    /// `a == b`, or `a != b` for `Prim::Ne`.
+    fn compare(prim: Prim, a: &str, b: &str) -> Rhs {
+        Rhs::Prim {
+            prim,
+            args: vec![var(a), var(b)],
+            arg_spans: Vec::new(),
+            span: span(),
+        }
+    }
+
+    /// `let name: Option[inner] = at(xs, 0) in body`.
+    fn read(name: &str, inner: Base, body: Expr) -> Expr {
+        bind(
+            name,
+            option_of(inner),
+            prelude_call("at", vec![var("xs"), Atom::Int("0".to_owned())]),
+            body,
+        )
+    }
+
+    /// `let flag: Bool = compare(prim, a, b) in body`.
+    fn compared(flag: &str, prim: Prim, (a, b): (&str, &str), body: Expr) -> Expr {
+        bind(flag, base(Base::Bool), compare(prim, a, b), body)
+    }
+
+    /// The pairs of #3162 (ADR 0107 amendment of 2026-12-20, rule 3a, "Canonical results"):
+    /// two `at` results that `==` or `!=` compares are unboxed together, and a comparison with
+    /// anything that is not unboxed (a parameter, a call's result, a constructed option, a
+    /// literal, an option with a word use, a type outside rule 3a's set, a capture) keeps both
+    /// sides, and every option compared with them in turn, on the heap.
+    #[test]
+    fn only_options_compared_with_unboxed_options_are_unboxed_3162() {
+        let none: Vec<String> = Vec::new();
+        let flag = || returned(var("v"));
+        // Two reads compared by `==` and `!=`, over each payload type of the set.
+        for inner in [
+            Base::Int,
+            Base::Bool,
+            Base::Fixed(IntType::U8),
+            Base::Fixed(IntType::I64),
+            Base::Fixed(IntType::U64),
+        ] {
+            let pair = read(
+                "o",
+                inner.clone(),
+                read(
+                    "p",
+                    inner,
+                    compared(
+                        "v",
+                        Prim::Eq,
+                        ("o", "p"),
+                        compared("w", Prim::Ne, ("p", "o"), flag()),
+                    ),
+                ),
+            );
+            assert_eq!(unboxable(&pair), ["o", "p"]);
+        }
+        // A parameter, a call's result and a constructed option.
+        let parameter = read("o", Base::Int, compared("v", Prim::Eq, ("o", "q"), flag()));
+        assert_eq!(unboxable(&parameter), none);
+        let called = bind(
+            "c",
+            option_of(Base::Int),
+            Rhs::Call {
+                function: Path {
+                    module: "main".to_owned(),
+                    name: "make".to_owned(),
+                },
+                type_args: Vec::new(),
+                args: Vec::new(),
+                arg_spans: Vec::new(),
+                span: span(),
+            },
+            read("o", Base::Int, compared("v", Prim::Eq, ("c", "o"), flag())),
+        );
+        assert_eq!(unboxable(&called), none);
+        let constructed = bind(
+            "c",
+            option_of(Base::Int),
+            Rhs::Construct {
+                ctor: Ctor {
+                    kind: Path {
+                        module: PRELUDE_MODULE.to_owned(),
+                        name: "Option".to_owned(),
+                    },
+                    name: "Some".to_owned(),
+                    index: 0,
+                },
+                args: vec![Atom::Int("3".to_owned())],
+                arg_spans: Vec::new(),
+            },
+            read("o", Base::Int, compared("v", Prim::Ne, ("o", "c"), flag())),
+        );
+        assert_eq!(unboxable(&constructed), none);
+        let literal = read(
+            "o",
+            Base::Int,
+            bind(
+                "v",
+                base(Base::Bool),
+                Rhs::Prim {
+                    prim: Prim::Eq,
+                    args: vec![var("o"), Atom::Int("3".to_owned())],
+                    arg_spans: Vec::new(),
+                    span: span(),
+                },
+                flag(),
+            ),
+        );
+        assert_eq!(unboxable(&literal), none);
+        // A word use of one side, after the comparison, boxes both.
+        let returned_side = read(
+            "o",
+            Base::Int,
+            read(
+                "p",
+                Base::Int,
+                compared("v", Prim::Eq, ("o", "p"), returned(var("p"))),
+            ),
+        );
+        assert_eq!(unboxable(&returned_side), none);
+        // A chain: o == p, p == q. Unboxed whole, or boxed whole when its end is a parameter or
+        // has a word use.
+        let chain = |last: Expr, end: &str| {
+            read(
+                "o",
+                Base::Int,
+                read(
+                    "p",
+                    Base::Int,
+                    read(
+                        "q",
+                        Base::Int,
+                        compared(
+                            "v",
+                            Prim::Eq,
+                            ("o", "p"),
+                            compared("w", Prim::Eq, ("p", end), last),
+                        ),
+                    ),
+                ),
+            )
+        };
+        assert_eq!(unboxable(&chain(flag(), "q")), ["o", "p", "q"]);
+        assert_eq!(unboxable(&chain(flag(), "param")), ["q"]);
+        assert_eq!(unboxable(&chain(returned(var("q")), "q")), none);
+        // Two separate pairs: one boxed by a parameter, the other unboxed.
+        let separate = read(
+            "o",
+            Base::Int,
+            read(
+                "p",
+                Base::Int,
+                read(
+                    "r",
+                    Base::Int,
+                    compared(
+                        "v",
+                        Prim::Eq,
+                        ("o", "p"),
+                        compared("w", Prim::Eq, ("r", "param"), flag()),
+                    ),
+                ),
+            ),
+        );
+        assert_eq!(unboxable(&separate), ["o", "p"]);
+        // Types outside rule 3a's set: `Decimal` and `Option[Option[Int]]`.
+        let nested = Base::Named {
+            module: PRELUDE_MODULE.to_owned(),
+            name: "Option".to_owned(),
+            args: vec![base(Base::Int)],
+        };
+        for inner in [Base::Decimal(2), nested] {
+            let outside = read(
+                "o",
+                inner.clone(),
+                read("p", inner, compared("v", Prim::Eq, ("o", "p"), flag())),
+            );
+            assert_eq!(unboxable(&outside), none);
+        }
+        // A comparison inside a lambda captures both options.
+        let lambda = read(
+            "o",
+            Base::Int,
+            read(
+                "p",
+                Base::Int,
+                bind(
+                    "f",
+                    base(Base::Int),
+                    Rhs::Lambda {
+                        params: Vec::new(),
+                        body: Box::new(compared("v", Prim::Eq, ("o", "p"), flag())),
+                        function: None,
+                    },
+                    returned(var("f")),
+                ),
+            ),
+        );
+        assert_eq!(unboxable(&lambda), none);
     }
 }
