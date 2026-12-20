@@ -4,7 +4,7 @@
 - Date: 2026-12-20
 - Deciders: the Owner.
 - Resolves: una#3107.
-- Target: no edition. This is toolchain only; no program, output, failure or trace of a run without the report changes.
+- Target: no edition. This is toolchain only.
 - Release: R0.6.0 (Owner decision 90 item 6, which moves performance cards into R0.6.x).
 - Choices made at acceptance (decision 141):
   - **Labeled data** (§7.4): `--cost-report` is refused for a package with any label above `public`, unless the operator gives `--allow-labeled-costs`; the report then says `"labeled_data": true`.
@@ -25,7 +25,6 @@
   - `spec/16 §2`: the build flag `--instrument-costs`, and in rule 5 (spec/16:19-25) the `instrument_costs` key of `una.build/1`.
   - `spec/16 §3`: the executable's `--cost-report <file>` and `--allow-labeled-costs`, next to `--trace` (rule 4, spec/16:53).
   - `spec/16 §6` rule 5 (spec/16:96), determinism: `--instrument-costs` becomes a build input.
-  - The spec changes land with the implementation (Consequences).
 - Line cites: `spec/NN:N` is line N of that chapter of `docs/spec/`; `0124:N` is line N of ADR 0124, and so for other ADRs by number. `machine.rs`, `value.rs` and `clock.rs` are in `crates/una-interp/src/`; `values.rs` and `runtime.rs` in `crates/una-rt/src/`; `args.rs`, `build.rs` and `main.rs` in `crates/una-cli/src/`. Every cite is a line of `main` at commit 25d603b42, where this record was drafted, unless it names another commit.
 
 ## Context
@@ -245,7 +244,7 @@ The version lives in the `schema` string, as for every Agent ABI shape (0076:11)
    - The marker is per report, not per function. A per-function marker built from header labels would miss calls under a raised program counter, deep labels, labeled answers of operations, and lambdas. `false` would then look safe when it is not.
    - The checker fact this needs is not confirmed. `Header` (`crates/una-check/src/types/mod.rs:456`) holds `result_labels`, the ADR 0067 result summary (:476-478), and does not hold parameter labels. The implementation PR names the fact it uses.
 5. **The build record.**
-   - `una build --json` records `"instrument_costs": true` in `una.build/1` (`spec/16 §2` rule 5), and `false` otherwise; the key is always present. This is an added key (0076:39). ADR 0124 rule 29 says "`una.build/1` keeps its keys" (0124:319), so the amendment of rule 29 says the key is added.
+   - `una build --json` records `"instrument_costs": true` in `una.build/1` (`spec/16 §2` rule 5). This is an added key (0076:39). ADR 0124 rule 29 says "`una.build/1` keeps its keys" (0124:319), so the amendment of rule 29 says the key is added.
    - `una report` is not changed. Its `native.debuggable` describes what an executable built *without* `--debuggable` allows (spec/13:428). It is a property of `una`, not a record of one build's flags.
 6. **No new authority.** The operator names the file on the command line. The program gets no capability to write it. ADR 0124's hardened runtime is unchanged, and no profiler attaches.
 
@@ -293,7 +292,7 @@ The version lives in the `schema` string, as for every Agent ABI shape (0076:11)
   - Its scope is debug builds, run totals on stderr under `UNA_DEBUG_COUNTERS`, and deterministic performance tests per kernel (Context, item 2).
   - #3107 is per function, written to a file under a versioned schema, from instrumented builds.
   - Both count allocations at `values::alloc`. Under N1, #1982 may read the counter of §9.
-  - `totals.allocations` is the run-wide counter at the end of the run. On a debug build of `una-rt`, which the tests link (`runtime.rs:2805`), it MUST equal the #1982 allocation total on the same run, and a test checks it. A release `una` has no #1982 total to compare. The sum of the per-function counts can be smaller: it leaves out allocations made while no function is innermost (§4.4).
+  - **#1982 is merged:** on a debug build of `una-rt`, which the tests link (`runtime.rs:2805`), the native `totals.allocations` of this report MUST equal the #1982 allocation total on the same run, and a test checks it. A release `una` has no #1982 total to compare.
 - **#3144.**
   - Its scope is the compiler's phases under `una check` and `una build`. It does not measure the program.
   - It has a separate flag and schema, `una.timings/1` (`spec/13 §5`).
@@ -325,7 +324,6 @@ The version lives in the `schema` string, as for every Agent ABI shape (0076:11)
 - The model gains one documented out-of-model channel. Packages with labeled data are refused unless the operator opts in.
 - An instrumented build is slower, and its time is not the release time. It cannot run without `--cost-report`.
 - **Amendments.** This record needs the dated amendments of ADR 0124 rule 29 and ADR 0107 §9 (signed by Owner decision 146). If the measurement of §8.3 makes N2 replace N1, N2's changes to the runtime built into `una` and to the trusted base go through their own dated amendment, which the Owner signs.
-- **The spec changes land with the implementation, not with this record.** The changes this record lists under "Amends" in `spec/13 §5`, `§6` and the new section for `una.costs/1`, in `spec/07 §1`, and in `spec/16 §2`, `§3` and `§6` rule 5 are made in the same change as the implementation (CLAUDE.md, "Changing the spec"). Until then the spec describes `una` without the report.
 
 ## Alternatives considered
 
