@@ -213,3 +213,7 @@ Note (2026-10-16): an `F64` field of an unboxed record is canonical when stored 
 ## Note (2026-10-31): read through ADR 0106's amendment (#1311)
 
 ADR 0106's amendment of 2026-10-31 withdraws the C-emitting backend: the release path of `una build --release` is Una's own code generation over Core IR, under that amendment's requirements RP-1 to RP-10. No rule of this record changes. Its C passages read through that amendment: rule 2's "C locals" and "never a C struct parameter, so the C signatures stay scalar" (the release path's convention: cells as separate scalar arguments, RP-2), the Evidence's compiler flags and "once a backend emits this code (#522)" (the release path, #1305 and #1306), and the Consequences' "C signatures". The C programs of the Evidence (`docs/adr/evidence/0108/c/`) stay measurement records that `una` never builds. `docs/plan/c-emission-inventory.md` lists each passage by line.
+
+## Amendment (2026-12-20): when the steps of §10 may start (Owner decision 135)
+
+§10's "After ADR 0107's steps (its rule 12)" reads: after ADR 0107's rule 1 with rule 4, rule 6, and rules 2 and 3 have landed. ADR 0108's steps do not wait for rule 5 (packed lists), which none of them uses. Their order among themselves, and the rule that each is its own pull request with the equivalence suite and the allocation test green, are unchanged.

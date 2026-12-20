@@ -541,3 +541,7 @@ ADR 0106's amendment of 2026-10-31 withdraws the C-emitting backend: the release
     - the equivalence suite run in debug builds.
   - This is stated as a risk, not a proof.
 - **Timing.** Timing and memory access patterns that depend on a `secret` index stay out of model (ADR 0120 IF8, 0120:643). ADR 0119 says "nothing in Una promises constant time (ADR 0116, Security)" (0119:626). This amendment claims no constant-time property, and it removes none.
+
+## Amendment (2026-12-20): the order of work of rule 12 (Owner decision 135)
+
+Rule 12's steps keep their content, and each stays its own pull request with the equivalence suite green. Their order changes in one point: rule 6 (multiple values) MAY land before, after or between the pull requests of rule 1 with rule 4, since neither depends on the other. Rule 6 carries each loop item in its representation of rule 1, which is today's word until rule 1 lands (rule 6). Rules 2 and 3 still come after both, and rule 5 after rules 2 and 3. The amendment of 2026-12-20 for #3161 is unchanged: its step B comes after rule 2, rule 6 and ADR 0108's steps, and its step C after rule 5.
