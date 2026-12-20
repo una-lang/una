@@ -481,7 +481,7 @@ pub neighbours_direct(links: List[Link]) -> Map[Int, List[Int]]
     edit by_stop.set(key: link.start, value: row.append(item: link.end))
   by_stop
 
--- The linear form: one code `from * 1000 + to` per link, sorted, then one
+-- The linear form: one code `start * 1000 + end` per link, sorted, then one
 -- pass. The list of the current stop is a `var` of its own, which `append`
 -- grows in place, and each finished list goes into the map once: O(n log n)
 -- for the sort, O(n) for the pass. Each branch of the `if` ends with its own
