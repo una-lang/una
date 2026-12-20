@@ -1,0 +1,468 @@
+-- test: the twelve methods of spec/18 §5 on the six types of 32 bits or fewer, which native code computes raw and inline (ADR 0107 rules 1 and 4), give the contract's result at the edges of each type: every pair of edge operands, shifts by 0, 1 and w - 1, and a raw receiver, in both engines
+-- spec: spec/18 §5
+-- grant: console
+-- expect: run-output "I8 wrapping_add: 0 1 127 -128 -127 -2 -1 1 2 -128 -127 -126 -1 0 127 -128 -2 -1 0 125 126 -128 -127 -1 0 1 126 127 -127 -126 0 1 2 127 -128 -2 -1 125 126 127 -4 -3 -1 0 126 127 -128 -3 -2"
+-- expect: run-output "I8 wrapping_sub: 0 -1 -127 -128 127 2 1 1 0 -126 -127 -128 3 2 127 126 0 -1 -2 -127 -128 -128 127 1 0 -1 -126 -127 -127 -128 2 1 0 -125 -126 -2 -3 127 126 125 0 -1 -1 -2 -128 127 126 1 0"
+-- expect: run-output "I8 wrapping_mul: 0 -128 -128 0 -128 0 -128 -128 1 127 0 -127 126 -1 -128 127 1 0 -1 -126 -127 0 0 0 0 0 0 0 -128 -127 -1 0 1 126 127 0 126 -126 0 126 4 -126 -128 -1 -127 0 127 -126 1"
+-- expect: run-output "I8 saturating_add: -128 -128 -128 -128 -127 -2 -1 -128 -128 -128 -127 -126 -1 0 -128 -128 -2 -1 0 125 126 -128 -127 -1 0 1 126 127 -127 -126 0 1 2 127 127 -2 -1 125 126 127 127 127 -1 0 126 127 127 127 127"
+-- expect: run-output "I8 saturating_sub: 0 -1 -127 -128 -128 -128 -128 1 0 -126 -127 -128 -128 -128 127 126 0 -1 -2 -127 -128 127 127 1 0 -1 -126 -127 127 127 2 1 0 -125 -126 127 127 127 126 125 0 -1 127 127 127 127 126 1 0"
+-- expect: run-output "I8 saturating_mul: 127 127 127 0 -128 -128 -128 127 127 127 0 -127 -128 -128 127 127 1 0 -1 -126 -127 0 0 0 0 0 0 0 -128 -127 -1 0 1 126 127 -128 -128 -126 0 126 127 127 -128 -128 -127 0 127 127 127"
+-- expect: run-output "I8 bit_and: -128 -128 -128 0 0 0 0 -128 -127 -127 0 1 0 1 -128 -127 -1 0 1 126 127 0 0 0 0 0 0 0 0 1 1 0 1 0 1 0 0 126 0 0 126 126 0 1 127 0 1 126 127"
+-- expect: run-output "I8 bit_or: -128 -127 -1 -128 -127 -2 -1 -127 -127 -1 -127 -127 -1 -1 -1 -1 -1 -1 -1 -1 -1 -128 -127 -1 0 1 126 127 -127 -127 -1 1 1 127 127 -2 -1 -1 126 127 126 127 -1 -1 -1 127 127 127 127"
+-- expect: run-output "I8 bit_xor: 0 1 127 -128 -127 -2 -1 1 0 126 -127 -128 -1 -2 127 126 0 -1 -2 -127 -128 -128 -127 -1 0 1 126 127 -127 -128 -2 1 0 127 126 -2 -1 -127 126 127 0 1 -1 -2 -128 127 126 1 0"
+-- expect: run-output "I8 bit_not: 127 126 0 -1 -2 -127 -128"
+-- expect: run-output "I8 shift_right: -128 -64 -1 -127 -64 -1 -1 -1 -1 0 0 0 1 0 0 126 63 0 127 63 0"
+-- expect: run-output "I8 wrapping_shift_left: -128 0 0 -127 2 -128 -1 -2 -128 0 0 0 1 2 -128 126 -4 0 127 -2 -128"
+-- expect: run-output "I16 wrapping_add: 0 1 32767 -32768 -32767 -2 -1 1 2 -32768 -32767 -32766 -1 0 32767 -32768 -2 -1 0 32765 32766 -32768 -32767 -1 0 1 32766 32767 -32767 -32766 0 1 2 32767 -32768 -2 -1 32765 32766 32767 -4 -3 -1 0 32766 32767 -32768 -3 -2"
+-- expect: run-output "I16 wrapping_sub: 0 -1 -32767 -32768 32767 2 1 1 0 -32766 -32767 -32768 3 2 32767 32766 0 -1 -2 -32767 -32768 -32768 32767 1 0 -1 -32766 -32767 -32767 -32768 2 1 0 -32765 -32766 -2 -3 32767 32766 32765 0 -1 -1 -2 -32768 32767 32766 1 0"
+-- expect: run-output "I16 wrapping_mul: 0 -32768 -32768 0 -32768 0 -32768 -32768 1 32767 0 -32767 32766 -1 -32768 32767 1 0 -1 -32766 -32767 0 0 0 0 0 0 0 -32768 -32767 -1 0 1 32766 32767 0 32766 -32766 0 32766 4 -32766 -32768 -1 -32767 0 32767 -32766 1"
+-- expect: run-output "I16 saturating_add: -32768 -32768 -32768 -32768 -32767 -2 -1 -32768 -32768 -32768 -32767 -32766 -1 0 -32768 -32768 -2 -1 0 32765 32766 -32768 -32767 -1 0 1 32766 32767 -32767 -32766 0 1 2 32767 32767 -2 -1 32765 32766 32767 32767 32767 -1 0 32766 32767 32767 32767 32767"
+-- expect: run-output "I16 saturating_sub: 0 -1 -32767 -32768 -32768 -32768 -32768 1 0 -32766 -32767 -32768 -32768 -32768 32767 32766 0 -1 -2 -32767 -32768 32767 32767 1 0 -1 -32766 -32767 32767 32767 2 1 0 -32765 -32766 32767 32767 32767 32766 32765 0 -1 32767 32767 32767 32767 32766 1 0"
+-- expect: run-output "I16 saturating_mul: 32767 32767 32767 0 -32768 -32768 -32768 32767 32767 32767 0 -32767 -32768 -32768 32767 32767 1 0 -1 -32766 -32767 0 0 0 0 0 0 0 -32768 -32767 -1 0 1 32766 32767 -32768 -32768 -32766 0 32766 32767 32767 -32768 -32768 -32767 0 32767 32767 32767"
+-- expect: run-output "I16 bit_and: -32768 -32768 -32768 0 0 0 0 -32768 -32767 -32767 0 1 0 1 -32768 -32767 -1 0 1 32766 32767 0 0 0 0 0 0 0 0 1 1 0 1 0 1 0 0 32766 0 0 32766 32766 0 1 32767 0 1 32766 32767"
+-- expect: run-output "I16 bit_or: -32768 -32767 -1 -32768 -32767 -2 -1 -32767 -32767 -1 -32767 -32767 -1 -1 -1 -1 -1 -1 -1 -1 -1 -32768 -32767 -1 0 1 32766 32767 -32767 -32767 -1 1 1 32767 32767 -2 -1 -1 32766 32767 32766 32767 -1 -1 -1 32767 32767 32767 32767"
+-- expect: run-output "I16 bit_xor: 0 1 32767 -32768 -32767 -2 -1 1 0 32766 -32767 -32768 -1 -2 32767 32766 0 -1 -2 -32767 -32768 -32768 -32767 -1 0 1 32766 32767 -32767 -32768 -2 1 0 32767 32766 -2 -1 -32767 32766 32767 0 1 -1 -2 -32768 32767 32766 1 0"
+-- expect: run-output "I16 bit_not: 32767 32766 0 -1 -2 -32767 -32768"
+-- expect: run-output "I16 shift_right: -32768 -16384 -1 -32767 -16384 -1 -1 -1 -1 0 0 0 1 0 0 32766 16383 0 32767 16383 0"
+-- expect: run-output "I16 wrapping_shift_left: -32768 0 0 -32767 2 -32768 -1 -2 -32768 0 0 0 1 2 -32768 32766 -4 0 32767 -2 -32768"
+-- expect: run-output "I32 wrapping_add: 0 1 2147483647 -2147483648 -2147483647 -2 -1 1 2 -2147483648 -2147483647 -2147483646 -1 0 2147483647 -2147483648 -2 -1 0 2147483645 2147483646 -2147483648 -2147483647 -1 0 1 2147483646 2147483647 -2147483647 -2147483646 0 1 2 2147483647 -2147483648 -2 -1 2147483645 2147483646 2147483647 -4 -3 -1 0 2147483646 2147483647 -2147483648 -3 -2"
+-- expect: run-output "I32 wrapping_sub: 0 -1 -2147483647 -2147483648 2147483647 2 1 1 0 -2147483646 -2147483647 -2147483648 3 2 2147483647 2147483646 0 -1 -2 -2147483647 -2147483648 -2147483648 2147483647 1 0 -1 -2147483646 -2147483647 -2147483647 -2147483648 2 1 0 -2147483645 -2147483646 -2 -3 2147483647 2147483646 2147483645 0 -1 -1 -2 -2147483648 2147483647 2147483646 1 0"
+-- expect: run-output "I32 wrapping_mul: 0 -2147483648 -2147483648 0 -2147483648 0 -2147483648 -2147483648 1 2147483647 0 -2147483647 2147483646 -1 -2147483648 2147483647 1 0 -1 -2147483646 -2147483647 0 0 0 0 0 0 0 -2147483648 -2147483647 -1 0 1 2147483646 2147483647 0 2147483646 -2147483646 0 2147483646 4 -2147483646 -2147483648 -1 -2147483647 0 2147483647 -2147483646 1"
+-- expect: run-output "I32 saturating_add: -2147483648 -2147483648 -2147483648 -2147483648 -2147483647 -2 -1 -2147483648 -2147483648 -2147483648 -2147483647 -2147483646 -1 0 -2147483648 -2147483648 -2 -1 0 2147483645 2147483646 -2147483648 -2147483647 -1 0 1 2147483646 2147483647 -2147483647 -2147483646 0 1 2 2147483647 2147483647 -2 -1 2147483645 2147483646 2147483647 2147483647 2147483647 -1 0 2147483646 2147483647 2147483647 2147483647 2147483647"
+-- expect: run-output "I32 saturating_sub: 0 -1 -2147483647 -2147483648 -2147483648 -2147483648 -2147483648 1 0 -2147483646 -2147483647 -2147483648 -2147483648 -2147483648 2147483647 2147483646 0 -1 -2 -2147483647 -2147483648 2147483647 2147483647 1 0 -1 -2147483646 -2147483647 2147483647 2147483647 2 1 0 -2147483645 -2147483646 2147483647 2147483647 2147483647 2147483646 2147483645 0 -1 2147483647 2147483647 2147483647 2147483647 2147483646 1 0"
+-- expect: run-output "I32 saturating_mul: 2147483647 2147483647 2147483647 0 -2147483648 -2147483648 -2147483648 2147483647 2147483647 2147483647 0 -2147483647 -2147483648 -2147483648 2147483647 2147483647 1 0 -1 -2147483646 -2147483647 0 0 0 0 0 0 0 -2147483648 -2147483647 -1 0 1 2147483646 2147483647 -2147483648 -2147483648 -2147483646 0 2147483646 2147483647 2147483647 -2147483648 -2147483648 -2147483647 0 2147483647 2147483647 2147483647"
+-- expect: run-output "I32 bit_and: -2147483648 -2147483648 -2147483648 0 0 0 0 -2147483648 -2147483647 -2147483647 0 1 0 1 -2147483648 -2147483647 -1 0 1 2147483646 2147483647 0 0 0 0 0 0 0 0 1 1 0 1 0 1 0 0 2147483646 0 0 2147483646 2147483646 0 1 2147483647 0 1 2147483646 2147483647"
+-- expect: run-output "I32 bit_or: -2147483648 -2147483647 -1 -2147483648 -2147483647 -2 -1 -2147483647 -2147483647 -1 -2147483647 -2147483647 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2147483648 -2147483647 -1 0 1 2147483646 2147483647 -2147483647 -2147483647 -1 1 1 2147483647 2147483647 -2 -1 -1 2147483646 2147483647 2147483646 2147483647 -1 -1 -1 2147483647 2147483647 2147483647 2147483647"
+-- expect: run-output "I32 bit_xor: 0 1 2147483647 -2147483648 -2147483647 -2 -1 1 0 2147483646 -2147483647 -2147483648 -1 -2 2147483647 2147483646 0 -1 -2 -2147483647 -2147483648 -2147483648 -2147483647 -1 0 1 2147483646 2147483647 -2147483647 -2147483648 -2 1 0 2147483647 2147483646 -2 -1 -2147483647 2147483646 2147483647 0 1 -1 -2 -2147483648 2147483647 2147483646 1 0"
+-- expect: run-output "I32 bit_not: 2147483647 2147483646 0 -1 -2 -2147483647 -2147483648"
+-- expect: run-output "I32 shift_right: -2147483648 -1073741824 -1 -2147483647 -1073741824 -1 -1 -1 -1 0 0 0 1 0 0 2147483646 1073741823 0 2147483647 1073741823 0"
+-- expect: run-output "I32 wrapping_shift_left: -2147483648 0 0 -2147483647 2 -2147483648 -1 -2 -2147483648 0 0 0 1 2 -2147483648 2147483646 -4 0 2147483647 -2 -2147483648"
+-- expect: run-output "U8 wrapping_add: 0 1 2 128 254 255 1 2 3 129 255 0 2 3 4 130 0 1 128 129 130 0 126 127 254 255 0 126 252 253 255 0 1 127 253 254"
+-- expect: run-output "U8 wrapping_sub: 0 255 254 128 2 1 1 0 255 129 3 2 2 1 0 130 4 3 128 127 126 0 130 129 254 253 252 126 0 255 255 254 253 127 1 0"
+-- expect: run-output "U8 wrapping_mul: 0 0 0 0 0 0 0 1 2 128 254 255 0 2 4 0 252 254 0 128 0 0 0 128 0 254 252 0 4 2 0 255 254 128 2 1"
+-- expect: run-output "U8 saturating_add: 0 1 2 128 254 255 1 2 3 129 255 255 2 3 4 130 255 255 128 129 130 255 255 255 254 255 255 255 255 255 255 255 255 255 255 255"
+-- expect: run-output "U8 saturating_sub: 0 0 0 0 0 0 1 0 0 0 0 0 2 1 0 0 0 0 128 127 126 0 0 0 254 253 252 126 0 0 255 254 253 127 1 0"
+-- expect: run-output "U8 saturating_mul: 0 0 0 0 0 0 0 1 2 128 254 255 0 2 4 255 255 255 0 128 255 255 255 255 0 254 255 255 255 255 0 255 255 255 255 255"
+-- expect: run-output "U8 bit_and: 0 0 0 0 0 0 0 1 0 0 0 1 0 0 2 0 2 2 0 0 0 128 128 128 0 0 2 128 254 254 0 1 2 128 254 255"
+-- expect: run-output "U8 bit_or: 0 1 2 128 254 255 1 1 3 129 255 255 2 3 2 130 254 255 128 129 130 128 254 255 254 255 254 254 254 255 255 255 255 255 255 255"
+-- expect: run-output "U8 bit_xor: 0 1 2 128 254 255 1 0 3 129 255 254 2 3 0 130 252 253 128 129 130 0 126 127 254 255 252 126 0 1 255 254 253 127 1 0"
+-- expect: run-output "U8 bit_not: 255 254 253 127 1 0"
+-- expect: run-output "U8 shift_right: 0 0 0 1 0 0 2 1 0 128 64 1 254 127 1 255 127 1"
+-- expect: run-output "U8 wrapping_shift_left: 0 0 0 1 2 128 2 4 0 128 0 0 254 252 0 255 254 128"
+-- expect: run-output "U16 wrapping_add: 0 1 2 32768 65534 65535 1 2 3 32769 65535 0 2 3 4 32770 0 1 32768 32769 32770 0 32766 32767 65534 65535 0 32766 65532 65533 65535 0 1 32767 65533 65534"
+-- expect: run-output "U16 wrapping_sub: 0 65535 65534 32768 2 1 1 0 65535 32769 3 2 2 1 0 32770 4 3 32768 32767 32766 0 32770 32769 65534 65533 65532 32766 0 65535 65535 65534 65533 32767 1 0"
+-- expect: run-output "U16 wrapping_mul: 0 0 0 0 0 0 0 1 2 32768 65534 65535 0 2 4 0 65532 65534 0 32768 0 0 0 32768 0 65534 65532 0 4 2 0 65535 65534 32768 2 1"
+-- expect: run-output "U16 saturating_add: 0 1 2 32768 65534 65535 1 2 3 32769 65535 65535 2 3 4 32770 65535 65535 32768 32769 32770 65535 65535 65535 65534 65535 65535 65535 65535 65535 65535 65535 65535 65535 65535 65535"
+-- expect: run-output "U16 saturating_sub: 0 0 0 0 0 0 1 0 0 0 0 0 2 1 0 0 0 0 32768 32767 32766 0 0 0 65534 65533 65532 32766 0 0 65535 65534 65533 32767 1 0"
+-- expect: run-output "U16 saturating_mul: 0 0 0 0 0 0 0 1 2 32768 65534 65535 0 2 4 65535 65535 65535 0 32768 65535 65535 65535 65535 0 65534 65535 65535 65535 65535 0 65535 65535 65535 65535 65535"
+-- expect: run-output "U16 bit_and: 0 0 0 0 0 0 0 1 0 0 0 1 0 0 2 0 2 2 0 0 0 32768 32768 32768 0 0 2 32768 65534 65534 0 1 2 32768 65534 65535"
+-- expect: run-output "U16 bit_or: 0 1 2 32768 65534 65535 1 1 3 32769 65535 65535 2 3 2 32770 65534 65535 32768 32769 32770 32768 65534 65535 65534 65535 65534 65534 65534 65535 65535 65535 65535 65535 65535 65535"
+-- expect: run-output "U16 bit_xor: 0 1 2 32768 65534 65535 1 0 3 32769 65535 65534 2 3 0 32770 65532 65533 32768 32769 32770 0 32766 32767 65534 65535 65532 32766 0 1 65535 65534 65533 32767 1 0"
+-- expect: run-output "U16 bit_not: 65535 65534 65533 32767 1 0"
+-- expect: run-output "U16 shift_right: 0 0 0 1 0 0 2 1 0 32768 16384 1 65534 32767 1 65535 32767 1"
+-- expect: run-output "U16 wrapping_shift_left: 0 0 0 1 2 32768 2 4 0 32768 0 0 65534 65532 0 65535 65534 32768"
+-- expect: run-output "U32 wrapping_add: 0 1 2 2147483648 4294967294 4294967295 1 2 3 2147483649 4294967295 0 2 3 4 2147483650 0 1 2147483648 2147483649 2147483650 0 2147483646 2147483647 4294967294 4294967295 0 2147483646 4294967292 4294967293 4294967295 0 1 2147483647 4294967293 4294967294"
+-- expect: run-output "U32 wrapping_sub: 0 4294967295 4294967294 2147483648 2 1 1 0 4294967295 2147483649 3 2 2 1 0 2147483650 4 3 2147483648 2147483647 2147483646 0 2147483650 2147483649 4294967294 4294967293 4294967292 2147483646 0 4294967295 4294967295 4294967294 4294967293 2147483647 1 0"
+-- expect: run-output "U32 wrapping_mul: 0 0 0 0 0 0 0 1 2 2147483648 4294967294 4294967295 0 2 4 0 4294967292 4294967294 0 2147483648 0 0 0 2147483648 0 4294967294 4294967292 0 4 2 0 4294967295 4294967294 2147483648 2 1"
+-- expect: run-output "U32 saturating_add: 0 1 2 2147483648 4294967294 4294967295 1 2 3 2147483649 4294967295 4294967295 2 3 4 2147483650 4294967295 4294967295 2147483648 2147483649 2147483650 4294967295 4294967295 4294967295 4294967294 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295"
+-- expect: run-output "U32 saturating_sub: 0 0 0 0 0 0 1 0 0 0 0 0 2 1 0 0 0 0 2147483648 2147483647 2147483646 0 0 0 4294967294 4294967293 4294967292 2147483646 0 0 4294967295 4294967294 4294967293 2147483647 1 0"
+-- expect: run-output "U32 saturating_mul: 0 0 0 0 0 0 0 1 2 2147483648 4294967294 4294967295 0 2 4 4294967295 4294967295 4294967295 0 2147483648 4294967295 4294967295 4294967295 4294967295 0 4294967294 4294967295 4294967295 4294967295 4294967295 0 4294967295 4294967295 4294967295 4294967295 4294967295"
+-- expect: run-output "U32 bit_and: 0 0 0 0 0 0 0 1 0 0 0 1 0 0 2 0 2 2 0 0 0 2147483648 2147483648 2147483648 0 0 2 2147483648 4294967294 4294967294 0 1 2 2147483648 4294967294 4294967295"
+-- expect: run-output "U32 bit_or: 0 1 2 2147483648 4294967294 4294967295 1 1 3 2147483649 4294967295 4294967295 2 3 2 2147483650 4294967294 4294967295 2147483648 2147483649 2147483650 2147483648 4294967294 4294967295 4294967294 4294967295 4294967294 4294967294 4294967294 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295"
+-- expect: run-output "U32 bit_xor: 0 1 2 2147483648 4294967294 4294967295 1 0 3 2147483649 4294967295 4294967294 2 3 0 2147483650 4294967292 4294967293 2147483648 2147483649 2147483650 0 2147483646 2147483647 4294967294 4294967295 4294967292 2147483646 0 1 4294967295 4294967294 4294967293 2147483647 1 0"
+-- expect: run-output "U32 bit_not: 4294967295 4294967294 4294967293 2147483647 1 0"
+-- expect: run-output "U32 shift_right: 0 0 0 1 0 0 2 1 0 2147483648 1073741824 1 4294967294 2147483647 1 4294967295 2147483647 1"
+-- expect: run-output "U32 wrapping_shift_left: 0 0 0 1 2 2147483648 2 4 0 2147483648 0 0 4294967294 4294967292 0 4294967295 4294967294 2147483648"
+-- expect: run-output "edges: 4294967295 -128 -1 255 -1 65535"
+module methods
+
+--- The cases named at the edges: `U32` `saturating_mul` of its greatest value by itself,
+--- clamped as an unsigned integer; a shift into the sign bit; a signed shift of -1; `bit_not`
+--- of 0 on `U8`; the least `I8` less one, saturated, then 127 added; `bit_not` of 0 on `U16`.
+edges(top: U32, one: I8, least: I8, zero: U8, small: U16) -> Text
+=
+  const a = top.saturating_mul(by: top)
+  const b = one.wrapping_shift_left(by: 7)
+  const c = least.bit_or(mask: 0).shift_right(by: 7)
+  const d = zero.bit_not()
+  const e = least.saturating_sub(by: one).wrapping_add(by: 127)
+  const f = small.bit_not()
+  "{a} {b} {c} {d} {e} {f}"
+
+--- The twelve methods over every pair of `xs`, each receiver raw (the result of another
+--- method) and each operand a word of the list: one line per method.
+methods_i8(xs: List[I8]) -> Unit
+  uses @console: Console[print]
+=
+  var wrapping_add = ""
+  var wrapping_sub = ""
+  var wrapping_mul = ""
+  var saturating_add = ""
+  var saturating_sub = ""
+  var saturating_mul = ""
+  var bit_and = ""
+  var bit_or = ""
+  var bit_xor = ""
+  var bit_not = ""
+  var shift_right = ""
+  var wrapping_shift_left = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const n = r.bit_not()
+    bit_not = "{bit_not} {n}"
+    const sr0 = r.shift_right(by: 0)
+    const sl0 = r.wrapping_shift_left(by: 0)
+    const sr1 = r.shift_right(by: 1)
+    const sl1 = r.wrapping_shift_left(by: 1)
+    const sr2 = r.shift_right(by: 7)
+    const sl2 = r.wrapping_shift_left(by: 7)
+    shift_right = "{shift_right} {sr0} {sr1} {sr2}"
+    wrapping_shift_left = "{wrapping_shift_left} {sl0} {sl1} {sl2}"
+    for b in xs
+      const v0 = r.wrapping_add(by: b)
+      wrapping_add = "{wrapping_add} {v0}"
+      const v1 = r.wrapping_sub(by: b)
+      wrapping_sub = "{wrapping_sub} {v1}"
+      const v2 = r.wrapping_mul(by: b)
+      wrapping_mul = "{wrapping_mul} {v2}"
+      const v3 = r.saturating_add(by: b)
+      saturating_add = "{saturating_add} {v3}"
+      const v4 = r.saturating_sub(by: b)
+      saturating_sub = "{saturating_sub} {v4}"
+      const v5 = r.saturating_mul(by: b)
+      saturating_mul = "{saturating_mul} {v5}"
+      const v6 = r.bit_and(mask: b)
+      bit_and = "{bit_and} {v6}"
+      const v7 = r.bit_or(mask: b)
+      bit_or = "{bit_or} {v7}"
+      const v8 = r.bit_xor(mask: b)
+      bit_xor = "{bit_xor} {v8}"
+  @console.print("I8 wrapping_add:{wrapping_add}")
+  @console.print("I8 wrapping_sub:{wrapping_sub}")
+  @console.print("I8 wrapping_mul:{wrapping_mul}")
+  @console.print("I8 saturating_add:{saturating_add}")
+  @console.print("I8 saturating_sub:{saturating_sub}")
+  @console.print("I8 saturating_mul:{saturating_mul}")
+  @console.print("I8 bit_and:{bit_and}")
+  @console.print("I8 bit_or:{bit_or}")
+  @console.print("I8 bit_xor:{bit_xor}")
+  @console.print("I8 bit_not:{bit_not}")
+  @console.print("I8 shift_right:{shift_right}")
+  @console.print("I8 wrapping_shift_left:{wrapping_shift_left}")
+
+--- The twelve methods over every pair of `xs`, each receiver raw (the result of another
+--- method) and each operand a word of the list: one line per method.
+methods_i16(xs: List[I16]) -> Unit
+  uses @console: Console[print]
+=
+  var wrapping_add = ""
+  var wrapping_sub = ""
+  var wrapping_mul = ""
+  var saturating_add = ""
+  var saturating_sub = ""
+  var saturating_mul = ""
+  var bit_and = ""
+  var bit_or = ""
+  var bit_xor = ""
+  var bit_not = ""
+  var shift_right = ""
+  var wrapping_shift_left = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const n = r.bit_not()
+    bit_not = "{bit_not} {n}"
+    const sr0 = r.shift_right(by: 0)
+    const sl0 = r.wrapping_shift_left(by: 0)
+    const sr1 = r.shift_right(by: 1)
+    const sl1 = r.wrapping_shift_left(by: 1)
+    const sr2 = r.shift_right(by: 15)
+    const sl2 = r.wrapping_shift_left(by: 15)
+    shift_right = "{shift_right} {sr0} {sr1} {sr2}"
+    wrapping_shift_left = "{wrapping_shift_left} {sl0} {sl1} {sl2}"
+    for b in xs
+      const v0 = r.wrapping_add(by: b)
+      wrapping_add = "{wrapping_add} {v0}"
+      const v1 = r.wrapping_sub(by: b)
+      wrapping_sub = "{wrapping_sub} {v1}"
+      const v2 = r.wrapping_mul(by: b)
+      wrapping_mul = "{wrapping_mul} {v2}"
+      const v3 = r.saturating_add(by: b)
+      saturating_add = "{saturating_add} {v3}"
+      const v4 = r.saturating_sub(by: b)
+      saturating_sub = "{saturating_sub} {v4}"
+      const v5 = r.saturating_mul(by: b)
+      saturating_mul = "{saturating_mul} {v5}"
+      const v6 = r.bit_and(mask: b)
+      bit_and = "{bit_and} {v6}"
+      const v7 = r.bit_or(mask: b)
+      bit_or = "{bit_or} {v7}"
+      const v8 = r.bit_xor(mask: b)
+      bit_xor = "{bit_xor} {v8}"
+  @console.print("I16 wrapping_add:{wrapping_add}")
+  @console.print("I16 wrapping_sub:{wrapping_sub}")
+  @console.print("I16 wrapping_mul:{wrapping_mul}")
+  @console.print("I16 saturating_add:{saturating_add}")
+  @console.print("I16 saturating_sub:{saturating_sub}")
+  @console.print("I16 saturating_mul:{saturating_mul}")
+  @console.print("I16 bit_and:{bit_and}")
+  @console.print("I16 bit_or:{bit_or}")
+  @console.print("I16 bit_xor:{bit_xor}")
+  @console.print("I16 bit_not:{bit_not}")
+  @console.print("I16 shift_right:{shift_right}")
+  @console.print("I16 wrapping_shift_left:{wrapping_shift_left}")
+
+--- The twelve methods over every pair of `xs`, each receiver raw (the result of another
+--- method) and each operand a word of the list: one line per method.
+methods_i32(xs: List[I32]) -> Unit
+  uses @console: Console[print]
+=
+  var wrapping_add = ""
+  var wrapping_sub = ""
+  var wrapping_mul = ""
+  var saturating_add = ""
+  var saturating_sub = ""
+  var saturating_mul = ""
+  var bit_and = ""
+  var bit_or = ""
+  var bit_xor = ""
+  var bit_not = ""
+  var shift_right = ""
+  var wrapping_shift_left = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const n = r.bit_not()
+    bit_not = "{bit_not} {n}"
+    const sr0 = r.shift_right(by: 0)
+    const sl0 = r.wrapping_shift_left(by: 0)
+    const sr1 = r.shift_right(by: 1)
+    const sl1 = r.wrapping_shift_left(by: 1)
+    const sr2 = r.shift_right(by: 31)
+    const sl2 = r.wrapping_shift_left(by: 31)
+    shift_right = "{shift_right} {sr0} {sr1} {sr2}"
+    wrapping_shift_left = "{wrapping_shift_left} {sl0} {sl1} {sl2}"
+    for b in xs
+      const v0 = r.wrapping_add(by: b)
+      wrapping_add = "{wrapping_add} {v0}"
+      const v1 = r.wrapping_sub(by: b)
+      wrapping_sub = "{wrapping_sub} {v1}"
+      const v2 = r.wrapping_mul(by: b)
+      wrapping_mul = "{wrapping_mul} {v2}"
+      const v3 = r.saturating_add(by: b)
+      saturating_add = "{saturating_add} {v3}"
+      const v4 = r.saturating_sub(by: b)
+      saturating_sub = "{saturating_sub} {v4}"
+      const v5 = r.saturating_mul(by: b)
+      saturating_mul = "{saturating_mul} {v5}"
+      const v6 = r.bit_and(mask: b)
+      bit_and = "{bit_and} {v6}"
+      const v7 = r.bit_or(mask: b)
+      bit_or = "{bit_or} {v7}"
+      const v8 = r.bit_xor(mask: b)
+      bit_xor = "{bit_xor} {v8}"
+  @console.print("I32 wrapping_add:{wrapping_add}")
+  @console.print("I32 wrapping_sub:{wrapping_sub}")
+  @console.print("I32 wrapping_mul:{wrapping_mul}")
+  @console.print("I32 saturating_add:{saturating_add}")
+  @console.print("I32 saturating_sub:{saturating_sub}")
+  @console.print("I32 saturating_mul:{saturating_mul}")
+  @console.print("I32 bit_and:{bit_and}")
+  @console.print("I32 bit_or:{bit_or}")
+  @console.print("I32 bit_xor:{bit_xor}")
+  @console.print("I32 bit_not:{bit_not}")
+  @console.print("I32 shift_right:{shift_right}")
+  @console.print("I32 wrapping_shift_left:{wrapping_shift_left}")
+
+--- The twelve methods over every pair of `xs`, each receiver raw (the result of another
+--- method) and each operand a word of the list: one line per method.
+methods_u8(xs: List[U8]) -> Unit
+  uses @console: Console[print]
+=
+  var wrapping_add = ""
+  var wrapping_sub = ""
+  var wrapping_mul = ""
+  var saturating_add = ""
+  var saturating_sub = ""
+  var saturating_mul = ""
+  var bit_and = ""
+  var bit_or = ""
+  var bit_xor = ""
+  var bit_not = ""
+  var shift_right = ""
+  var wrapping_shift_left = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const n = r.bit_not()
+    bit_not = "{bit_not} {n}"
+    const sr0 = r.shift_right(by: 0)
+    const sl0 = r.wrapping_shift_left(by: 0)
+    const sr1 = r.shift_right(by: 1)
+    const sl1 = r.wrapping_shift_left(by: 1)
+    const sr2 = r.shift_right(by: 7)
+    const sl2 = r.wrapping_shift_left(by: 7)
+    shift_right = "{shift_right} {sr0} {sr1} {sr2}"
+    wrapping_shift_left = "{wrapping_shift_left} {sl0} {sl1} {sl2}"
+    for b in xs
+      const v0 = r.wrapping_add(by: b)
+      wrapping_add = "{wrapping_add} {v0}"
+      const v1 = r.wrapping_sub(by: b)
+      wrapping_sub = "{wrapping_sub} {v1}"
+      const v2 = r.wrapping_mul(by: b)
+      wrapping_mul = "{wrapping_mul} {v2}"
+      const v3 = r.saturating_add(by: b)
+      saturating_add = "{saturating_add} {v3}"
+      const v4 = r.saturating_sub(by: b)
+      saturating_sub = "{saturating_sub} {v4}"
+      const v5 = r.saturating_mul(by: b)
+      saturating_mul = "{saturating_mul} {v5}"
+      const v6 = r.bit_and(mask: b)
+      bit_and = "{bit_and} {v6}"
+      const v7 = r.bit_or(mask: b)
+      bit_or = "{bit_or} {v7}"
+      const v8 = r.bit_xor(mask: b)
+      bit_xor = "{bit_xor} {v8}"
+  @console.print("U8 wrapping_add:{wrapping_add}")
+  @console.print("U8 wrapping_sub:{wrapping_sub}")
+  @console.print("U8 wrapping_mul:{wrapping_mul}")
+  @console.print("U8 saturating_add:{saturating_add}")
+  @console.print("U8 saturating_sub:{saturating_sub}")
+  @console.print("U8 saturating_mul:{saturating_mul}")
+  @console.print("U8 bit_and:{bit_and}")
+  @console.print("U8 bit_or:{bit_or}")
+  @console.print("U8 bit_xor:{bit_xor}")
+  @console.print("U8 bit_not:{bit_not}")
+  @console.print("U8 shift_right:{shift_right}")
+  @console.print("U8 wrapping_shift_left:{wrapping_shift_left}")
+
+--- The twelve methods over every pair of `xs`, each receiver raw (the result of another
+--- method) and each operand a word of the list: one line per method.
+methods_u16(xs: List[U16]) -> Unit
+  uses @console: Console[print]
+=
+  var wrapping_add = ""
+  var wrapping_sub = ""
+  var wrapping_mul = ""
+  var saturating_add = ""
+  var saturating_sub = ""
+  var saturating_mul = ""
+  var bit_and = ""
+  var bit_or = ""
+  var bit_xor = ""
+  var bit_not = ""
+  var shift_right = ""
+  var wrapping_shift_left = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const n = r.bit_not()
+    bit_not = "{bit_not} {n}"
+    const sr0 = r.shift_right(by: 0)
+    const sl0 = r.wrapping_shift_left(by: 0)
+    const sr1 = r.shift_right(by: 1)
+    const sl1 = r.wrapping_shift_left(by: 1)
+    const sr2 = r.shift_right(by: 15)
+    const sl2 = r.wrapping_shift_left(by: 15)
+    shift_right = "{shift_right} {sr0} {sr1} {sr2}"
+    wrapping_shift_left = "{wrapping_shift_left} {sl0} {sl1} {sl2}"
+    for b in xs
+      const v0 = r.wrapping_add(by: b)
+      wrapping_add = "{wrapping_add} {v0}"
+      const v1 = r.wrapping_sub(by: b)
+      wrapping_sub = "{wrapping_sub} {v1}"
+      const v2 = r.wrapping_mul(by: b)
+      wrapping_mul = "{wrapping_mul} {v2}"
+      const v3 = r.saturating_add(by: b)
+      saturating_add = "{saturating_add} {v3}"
+      const v4 = r.saturating_sub(by: b)
+      saturating_sub = "{saturating_sub} {v4}"
+      const v5 = r.saturating_mul(by: b)
+      saturating_mul = "{saturating_mul} {v5}"
+      const v6 = r.bit_and(mask: b)
+      bit_and = "{bit_and} {v6}"
+      const v7 = r.bit_or(mask: b)
+      bit_or = "{bit_or} {v7}"
+      const v8 = r.bit_xor(mask: b)
+      bit_xor = "{bit_xor} {v8}"
+  @console.print("U16 wrapping_add:{wrapping_add}")
+  @console.print("U16 wrapping_sub:{wrapping_sub}")
+  @console.print("U16 wrapping_mul:{wrapping_mul}")
+  @console.print("U16 saturating_add:{saturating_add}")
+  @console.print("U16 saturating_sub:{saturating_sub}")
+  @console.print("U16 saturating_mul:{saturating_mul}")
+  @console.print("U16 bit_and:{bit_and}")
+  @console.print("U16 bit_or:{bit_or}")
+  @console.print("U16 bit_xor:{bit_xor}")
+  @console.print("U16 bit_not:{bit_not}")
+  @console.print("U16 shift_right:{shift_right}")
+  @console.print("U16 wrapping_shift_left:{wrapping_shift_left}")
+
+--- The twelve methods over every pair of `xs`, each receiver raw (the result of another
+--- method) and each operand a word of the list: one line per method.
+methods_u32(xs: List[U32]) -> Unit
+  uses @console: Console[print]
+=
+  var wrapping_add = ""
+  var wrapping_sub = ""
+  var wrapping_mul = ""
+  var saturating_add = ""
+  var saturating_sub = ""
+  var saturating_mul = ""
+  var bit_and = ""
+  var bit_or = ""
+  var bit_xor = ""
+  var bit_not = ""
+  var shift_right = ""
+  var wrapping_shift_left = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const n = r.bit_not()
+    bit_not = "{bit_not} {n}"
+    const sr0 = r.shift_right(by: 0)
+    const sl0 = r.wrapping_shift_left(by: 0)
+    const sr1 = r.shift_right(by: 1)
+    const sl1 = r.wrapping_shift_left(by: 1)
+    const sr2 = r.shift_right(by: 31)
+    const sl2 = r.wrapping_shift_left(by: 31)
+    shift_right = "{shift_right} {sr0} {sr1} {sr2}"
+    wrapping_shift_left = "{wrapping_shift_left} {sl0} {sl1} {sl2}"
+    for b in xs
+      const v0 = r.wrapping_add(by: b)
+      wrapping_add = "{wrapping_add} {v0}"
+      const v1 = r.wrapping_sub(by: b)
+      wrapping_sub = "{wrapping_sub} {v1}"
+      const v2 = r.wrapping_mul(by: b)
+      wrapping_mul = "{wrapping_mul} {v2}"
+      const v3 = r.saturating_add(by: b)
+      saturating_add = "{saturating_add} {v3}"
+      const v4 = r.saturating_sub(by: b)
+      saturating_sub = "{saturating_sub} {v4}"
+      const v5 = r.saturating_mul(by: b)
+      saturating_mul = "{saturating_mul} {v5}"
+      const v6 = r.bit_and(mask: b)
+      bit_and = "{bit_and} {v6}"
+      const v7 = r.bit_or(mask: b)
+      bit_or = "{bit_or} {v7}"
+      const v8 = r.bit_xor(mask: b)
+      bit_xor = "{bit_xor} {v8}"
+  @console.print("U32 wrapping_add:{wrapping_add}")
+  @console.print("U32 wrapping_sub:{wrapping_sub}")
+  @console.print("U32 wrapping_mul:{wrapping_mul}")
+  @console.print("U32 saturating_add:{saturating_add}")
+  @console.print("U32 saturating_sub:{saturating_sub}")
+  @console.print("U32 saturating_mul:{saturating_mul}")
+  @console.print("U32 bit_and:{bit_and}")
+  @console.print("U32 bit_or:{bit_or}")
+  @console.print("U32 bit_xor:{bit_xor}")
+  @console.print("U32 bit_not:{bit_not}")
+  @console.print("U32 shift_right:{shift_right}")
+  @console.print("U32 wrapping_shift_left:{wrapping_shift_left}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  methods_i8([-128, -127, -1, 0, 1, 126, 127])
+  methods_i16([-32768, -32767, -1, 0, 1, 32766, 32767])
+  methods_i32([-2147483648, -2147483647, -1, 0, 1, 2147483646, 2147483647])
+  methods_u8([0, 1, 2, 128, 254, 255])
+  methods_u16([0, 1, 2, 32768, 65534, 65535])
+  methods_u32([0, 1, 2, 2147483648, 4294967294, 4294967295])
+  const top: U32 = 4294967295
+  @console.print("edges: {edges(top, one: 1, least: -128, zero: 0, small: 0)}")

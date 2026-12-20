@@ -1,0 +1,8 @@
+ita raw_fixed_boundaries
+  version 0.1.0
+  edition 0.5
+
+run
+  entry bounds
+  grants
+    console

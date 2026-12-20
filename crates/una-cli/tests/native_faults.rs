@@ -340,6 +340,39 @@ fn a_shift_outside_the_width_faults_in_both_engines() {
     );
 }
 
+/// ADR 0107 rules 1 and 4, P1: a shift of a raw receiver, the result of another method, on
+/// each type of 32 bits or fewer, which native code computes inline: the amount is tested
+/// first, as on the runtime's path, so an amount of `w` faults with the interpreter's message.
+#[test]
+fn a_shift_by_the_width_of_a_raw_value_faults_in_both_engines_rule_1_4() {
+    for (int, bits, method, below, result) in [
+        ("I8", 8, "shift_right", "-1", "-1"),
+        ("I16", 16, "wrapping_shift_left", "1", "-32768"),
+        ("I32", 32, "shift_right", "-2147483648", "-1"),
+        ("U8", 8, "wrapping_shift_left", "255", "128"),
+        ("U16", 16, "shift_right", "65535", "1"),
+        ("U32", 32, "wrapping_shift_left", "4294967295", "2147483648"),
+    ] {
+        let helper =
+            format!("shift(x: {int}, n: Int) -> {int} = x.bit_or(mask: 0).{method}(by: n)\n");
+        let last = bits - 1;
+        agree(
+            &format!("raw-shift-{}", int.to_lowercase()),
+            &module(
+                &helper,
+                &[
+                    &format!("\"{{shift({below}, n: {last})}}\""),
+                    &format!("\"{{shift({below}, n: {bits})}}\""),
+                ],
+            ),
+            &format!("{result}\n"),
+            Some(&format!(
+                "`{method}` by {bits}, outside `0` to `{last}`, which a precondition excludes"
+            )),
+        );
+    }
+}
+
 const RESCALE: &str = "tenths(x: Decimal[2]) -> Decimal[1] = x.rescale_exact(scale: 1)\n";
 
 #[test]
