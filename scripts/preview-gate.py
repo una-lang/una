@@ -23,6 +23,11 @@ What it reads, at BASE and at the candidate:
   crates/una-cli/tests/common/hermetic.rs  the edition of a loose case (the test seal, SEAL)
   crates/una-project/src/ledger.rs         the ledger's constructs and unsettled points
   CHANGELOG.md and changelog.d/            the rule 6 entries of the window
+  crates/una-project/src/manifest.rs       `Edition::is_preview`: the gate has only its preview
+                                           mode, so an edition of G6 that is no longer a preview
+                                           there, at BASE or at the candidate, or a function the
+                                           gate cannot read, stops it (exit 2): the stable mode of
+                                           ADR 0144 rule 19 is not built yet
 
 The rule, per case of a preview edition at BASE (the editions that BASE or the candidate marks
 as a preview):
@@ -63,19 +68,30 @@ justifies a difference of behavior.
 Cost: stage 1 is O(c + b) for c cases and b bytes of directive blocks read, one hash-map lookup
 per case; stage 2 is O(p) for p corpus programs, times two binaries.
 
+Fail closed (review of #3385): a command whose output is not the `una` JSON document of its kind
+makes its program INCOMPLETE (differential.py); while a part of the corpus of G6 item 2 is not
+built (`MISSING_CORPUS`: the hunt's fixed slice), stage 2 is INCOMPLETE, never PASS; and with
+--base-una-override (the previous release's `una` is not its digest-checked archive), the binary
+must report, in `una --json --version`, the base's version and either a commit that is the base
+tag's or a SHA-256 that docs/validation/<version>.md at the tag records; otherwise the run is
+unchecked, which is INCOMPLETE, never PASS.
+
 Usage:
   scripts/preview-gate.py [--repo DIR] [--base TAG] [--candidate REV]
-                          (--base-una PATH --candidate-una PATH [--jobs N] | --expectations-only)
+                          (--base-una PATH [--base-una-override] --candidate-una PATH [--jobs N]
+                           | --expectations-only)
   scripts/preview-gate.py --print-base [--repo DIR] [--candidate REV]
   scripts/preview-gate.py --self-test
 Exit code: 0 PASS, 1 FAIL, 2 could not compare (a usage error or an input that cannot be read),
-3 INCOMPLETE (a wall-clock `unknown` or a time-out persisted after one re-run). With
+3 INCOMPLETE (a wall-clock `unknown` or a time-out persisted after one re-run, a command gave no
+`una` document, a part of the corpus is missing, or the previous `una` is unchecked). With
 --expectations-only, stage 2 does not run and the result is never a PASS of the gate: it exits 0
 on a stage 1 PASS and says that stage 2 did not run.
 """
 
 import argparse
 import collections
+import hashlib
 import json
 import os
 import re
@@ -94,6 +110,10 @@ CHANGES = CONFORMANCE + "/preview-changes.toml"
 SPEC = "docs/spec/13-diagnostics-and-abi.md"
 SEAL = "crates/una-cli/tests/common/hermetic.rs"
 LEDGER = "crates/una-project/src/ledger.rs"
+MANIFEST = "crates/una-project/src/manifest.rs"
+# The parts of the corpus of ADR 0144 G6 item 2 that are not built yet. While one is listed, stage
+# 2 is INCOMPLETE, never PASS, and its result line names it (M1 of the review of #3385).
+MISSING_CORPUS = ("the hunt's fixed slice (ADR 0144 G6 item 2), not built yet",)
 SCHEMA = "una.preview-changes/1"
 KINDS = ("u7007", "unsettled", "fix", "stricter", "reformat")
 EDITIONS = ("0.3", "0.4", "0.5")  # ADR 0144: the editions of G6, previews or not
@@ -176,6 +196,61 @@ class Tree:
 
 def preview_editions(tree):
     return set(PREVIEW_MARK.findall(tree.text(SPEC)))
+
+
+# `Edition::is_preview`, read as scripts/adr-classification.py reads it (#3361).
+IS_PREVIEW = re.compile(r"fn is_preview\(self\) -> bool \{(.*?)\n    \}", re.DOTALL)
+TRUE_ARM = re.compile(r"((?:Edition::V\d+_\d+\s*\|?\s*)+)=>\s*true")
+
+
+def preview_mode(tree):
+    """Stops the gate unless `Edition::is_preview` returns true for every edition of G6 at this
+    revision: the gate has only the preview mode, and the stable mode of ADR 0144 rule 19 (only
+    its evidence-checked kinds) is not built yet. A function it cannot read stops it too."""
+    text = tree.text(MANIFEST, required=False)
+    body = IS_PREVIEW.search(text or "")
+    arms = TRUE_ARM.findall(body.group(1)) if body else []
+    stable = "cannot be read"
+    if len(arms) == 1:
+        previews = set(re.findall(r"V(\d+)_(\d+)", arms[0]))
+        missing = [e for e in EDITIONS if tuple(e.split(".")) not in previews]
+        if not missing:
+            return
+        stable = "returns false for " + ", ".join(missing)
+    raise Unreadable(f"{tree.rev}: `Edition::is_preview` ({MANIFEST}) {stable}; the gate has only "
+                     "its preview mode, and the stable mode of ADR 0144 rule 19 is not built yet")
+
+
+def check_override(repo, base_tag, base_commit, una):
+    """None when a `una` that stands in for the previous release's archive is tied to its tag;
+    otherwise why it is unchecked (M3 of the review of #3385). It must report the tag's version in
+    `una --json --version`, and either a commit that is the tag's or a SHA-256 of its file that
+    docs/validation/<version>.md at the tag records."""
+    version = base_tag[1:]
+    try:
+        proc = subprocess.run([una, "--json", "--version"], capture_output=True, timeout=60,
+                              stdin=subprocess.DEVNULL)
+        doc = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        doc = None
+    if not isinstance(doc, dict) or doc.get("schema") != "una.version/1":
+        return "`una --json --version` gave no una.version/1 document"
+    if doc.get("version") != version:
+        return f"it reports version {doc.get('version')!r}, not {version!r} of {base_tag}"
+    commit = doc.get("commit")
+    if commit is not None:
+        if isinstance(commit, str) and len(commit) >= 7 and base_commit.startswith(commit):
+            return None
+        return f"it reports commit {commit!r}, not {base_commit} of {base_tag}"
+    with open(una, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    record = git(repo, "show", f"{base_tag}:docs/validation/{version}.md").decode("utf-8", "replace") \
+        if subprocess.run(["git", "-C", repo, "cat-file", "-e", f"{base_tag}:docs/validation/{version}.md"],
+                          capture_output=True).returncode == 0 else ""
+    if digest in record:
+        return None
+    return (f"it reports no commit, and docs/validation/{version}.md at {base_tag} does not record "
+            f"its sha256 {digest}, so it cannot be tied to {base_tag}")
 
 
 def loose_edition(tree):
@@ -383,11 +458,16 @@ def previous_release(repo, candidate):
     return best[1]
 
 
-def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None):
+def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, missing=MISSING_CORPUS,
+            override=False):
     """Returns (log lines, failures, incomplete). With `binaries`, a pair of paths (the previous
-    release's `una` and the candidate's), stage 2 runs too."""
+    release's `una` and the candidate's), stage 2 runs too; `missing` names the parts of the
+    corpus not built, and `override` says that the previous `una` is not the digest-checked
+    archive of the base tag."""
     base, cand = Tree(repo, base_rev), Tree(repo, cand_rev)
     log = [f"preview gate: base {base_rev} ({base.commit}), candidate {cand.commit}"]
+    preview_mode(base)
+    preview_mode(cand)
     scope = preview_editions(base) | preview_editions(cand) | set(EDITIONS)
     log.append("editions compared: " + ", ".join(sorted(scope)))
     started = time.monotonic()
@@ -443,6 +523,14 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None):
         log.append("stage 2, differential: differences per edition: "
                    + ", ".join(f"{e}: {per_edition.get(e, 0)} of {n}" for e, n in sorted(sizes.items()))
                    + f"; incomplete {len(incomplete)}; {time.monotonic() - started:.1f} s")
+        incomplete += [f"the corpus lacks {part}" for part in missing]
+        if override:
+            why = check_override(repo, base_rev, base.commit, binaries[0])
+            if why:
+                incomplete.append(f"unchecked: the previous release's una {binaries[0]} is not its "
+                                  f"digest-checked archive, and {why}")
+            else:
+                log.append(f"previous una: {binaries[0]} reports {base_rev}'s version and is tied to it")
     used = {}
     for entry in sorted(entries):
         e = dict(entry)
@@ -503,9 +591,9 @@ def excerpt(detail, limit=600):
             f"candidate: ...{b[start:start + limit // 2]}...")
 
 
-def check_codes(outputs):
-    doc = outputs.get("check", {}).get("output", {})
-    return collections.Counter(d.get("code") for d in doc.get("diagnostics", []) if isinstance(d, dict))
+def check_codes(detail, side):
+    """The error codes of `una check` on the program, warnings left out (rule 5)."""
+    return collections.Counter(detail["errors"][side])
 
 
 def check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog):
@@ -526,7 +614,7 @@ def check_difference(e, edition, detail, names, unsettled, base_unsettled, chang
     if kind == "u7007":
         if e["ref"] not in names:
             return "not a construct of the ledger"
-        if "U7007" not in check_codes(detail["candidate"]):
+        if "U7007" not in check_codes(detail, "candidate"):
             return "the candidate's `una check` does not report U7007 on it"
         return None
     if kind == "unsettled":
@@ -535,7 +623,7 @@ def check_difference(e, edition, detail, names, unsettled, base_unsettled, chang
         if e["ref"] not in base_unsettled:
             return "not an unsettled point at the base: a point is declared only when its construct lands (rule 5)"
         return None
-    before, after = check_codes(detail["base"]), check_codes(detail["candidate"])
+    before, after = check_codes(detail, "base"), check_codes(detail, "candidate")
     if not after or before - after or sum(after.values()) <= sum(before.values()):
         return (f"not stricter: `una check` reports {sorted(before.elements())} with the previous "
                 f"binary and {sorted(after.elements())} with the candidate's")
@@ -591,6 +679,9 @@ def main(argv):
     parser.add_argument("--candidate", default="HEAD")
     parser.add_argument("--base-una", help="the previous release's una (stage 2)")
     parser.add_argument("--candidate-una", help="the candidate's una (stage 2)")
+    parser.add_argument("--base-una-override", action="store_true",
+                        help="--base-una is not the base's digest-checked archive: check that it is "
+                             "tied to the tag, or the run is unchecked (never PASS)")
     parser.add_argument("--jobs", type=int, default=2, help="programs run at once in stage 2")
     parser.add_argument("--volatile", help="the volatile list (default: scripts/preview-gate/volatile.txt)")
     parser.add_argument("--expectations-only", action="store_true",
@@ -628,7 +719,7 @@ def main(argv):
                            base_commit, cand_commit]).returncode != 0:
             raise Unreadable(f"{base} is not an ancestor of {cand_commit}")
         log, failures, incomplete = compare(args.repo, base, cand_commit, binaries, args.jobs,
-                                            args.volatile)
+                                            args.volatile, override=args.base_una_override)
     except Unreadable as error:
         print(f"preview gate: COULD NOT COMPARE: {error}")
         return 2
@@ -642,7 +733,10 @@ def main(argv):
         print(f"preview gate: FAIL ({len(failures)} unjustified; {elapsed})")
         return 1
     if incomplete:
-        print(f"preview gate: INCOMPLETE ({len(incomplete)} programs; {elapsed})")
+        named = [i for i in incomplete if i.startswith(("the corpus lacks ", "unchecked: "))]
+        print(f"preview gate: INCOMPLETE ({len(incomplete) - len(named)} programs"
+              + "".join(f"; {'the previous una is unchecked' if i.startswith('unchecked') else i}" for i in named)
+              + f"; {elapsed})")
         return 3
     if binaries is None:
         print(f"preview gate: stage 1 PASS; stage 2 did not run, so this is not a PASS of the gate ({elapsed})")
@@ -689,6 +783,12 @@ def self_test():
         write(LEDGER, 'const A: &[Unsettled] = &[Unsettled {\n    name: "the order",\n    reason: "r",\n}];\n'
                       'pub static LEDGER = [\n    Entry {\n        name: "for ever",\n    },\n];\n')
         write("CHANGELOG.md", "# Changelog\n\n## Unreleased\n")
+        def is_preview(stable, preview):
+            return ("impl Edition {\n    pub fn is_preview(self) -> bool {\n        match self {\n"
+                    f"            {stable} => false,\n            {preview} => true,\n"
+                    "        }\n    }\n}\n")
+        write(MANIFEST, is_preview("Edition::V0_1 | Edition::V0_2",
+                                   "Edition::V0_3 | Edition::V0_4 | Edition::V0_5"))
         write(CHANGES, changes())
         write(CONFORMANCE + "/types/loose.una", case(["ok"]))
         manifest = "ita c\n  version 0.1.0\n  edition 0.4\n"
@@ -894,6 +994,17 @@ def self_test():
             write(CHANGES, "schema = 1\n")
         scenario("an unreadable preview-changes.toml", False, bad_toml)
 
+        # M2 of the review of #3385: the stable mode of ADR 0144 rule 19 is not built, so an
+        # edition of G6 that is no longer a preview, or an unreadable `is_preview`, stops the gate.
+        scenario("an edition of G6 no longer a preview in `is_preview` stops the gate", False,
+                 lambda: write(MANIFEST, is_preview("Edition::V0_1 | Edition::V0_2 | Edition::V0_5",
+                                                    "Edition::V0_3 | Edition::V0_4")))
+        scenario("an `is_preview` the gate cannot read stops it", False,
+                 lambda: write(MANIFEST, "impl Edition {}\n"))
+        scenario("`is_preview` with an edition added after G6's passes", True,
+                 lambda: write(MANIFEST, is_preview("Edition::V0_1 | Edition::V0_2",
+                                                    "Edition::V0_3 | Edition::V0_4 | Edition::V0_5 | Edition::V0_6")))
+
         # --- stage 2, the differential (ADR 0144 G6, its Conformance list) ----------------------
         # Two stand-in binaries, `old` and `new`, read what each command prints from the file that
         # FAKE_BEHAVIOR names, by the key of the program (a `-- key:` comment in its source) and
@@ -906,6 +1017,12 @@ def self_test():
             "import json, os, re, sys, hashlib\n"
             "ROLE = %r\n"
             "cmd = sys.argv[2]\n"
+            "if cmd == '--version':\n"
+            "    doc = {'schema': 'una.version/1', 'version': os.environ.get('FAKE_VERSION', '0.6.0')}\n"
+            "    if os.environ.get('FAKE_COMMIT'):\n"
+            "        doc['commit'] = os.environ['FAKE_COMMIT']\n"
+            "    print(json.dumps(doc))\n"
+            "    sys.exit(0)\n"
             "src = ''\n"
             "for base, _, names in os.walk('.'):\n"
             "    for n in sorted(names):\n"
@@ -921,6 +1038,10 @@ def self_test():
             "           'run': {'schema': 'una.run/1', 'status': 'ok', 'output': [], 'trace': []},\n"
             "           'test': {'schema': 'una.test/2', 'tests': []}}\n"
             "out = beh.get(key, {}).get(cmd, {}).get(ROLE, default[cmd])\n"
+            "if isinstance(out, dict) and 'raw' in out:\n"
+            "    sys.stdout.write(out['raw'])\n"
+            "    sys.stderr.write(out.get('stderr', ''))\n"
+            "    sys.exit(out['exit'])\n"
             "if out == 'wallclock-once':\n"
             "    mark = os.path.join(os.environ['FAKE_STATE'], ROLE + '-' + key)\n"
             "    out = default[cmd] if os.path.exists(mark) else 'wallclock'\n"
@@ -938,8 +1059,14 @@ def self_test():
             binaries.append(path)
         os.environ["FAKE_STATE"] = fake
         behavior_file = os.path.join(fake, "behavior.json")
+        # H1 of the review of #3385: a broken binary, which prints nothing and exits 2.
+        broken = os.path.join(fake, "broken")
+        with open(broken, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 2\n")
+        os.chmod(broken, 0o755)
 
-        def scenario2(name, expected, behavior, edits=lambda: None):
+        def scenario2(name, expected, behavior, edits=lambda: None, bins=None, missing=(),
+                      override=False, env=None, want_log=None):
             with open(behavior_file, "w", encoding="utf-8") as f:
                 json.dump(behavior, f)
             os.environ["FAKE_BEHAVIOR"] = behavior_file
@@ -951,24 +1078,35 @@ def self_test():
             edits()
             sh("add", "-A", "--", ".", ":!.fake")
             sh("commit", "-q", "--allow-empty", "-m", name)
+            saved = {k: os.environ.get(k) for k in (env or {})}
+            os.environ.update(env or {})
+            log, incomplete = [], []
             try:
-                _, failures, incomplete = compare(tmp, previous_release(tmp, "HEAD"), "HEAD",
-                                                  tuple(binaries), 2, differential.VOLATILE)
+                log, failures, incomplete = compare(tmp, previous_release(tmp, "HEAD"), "HEAD",
+                                                    tuple(bins or binaries), 2, differential.VOLATILE,
+                                                    missing, override)
                 verdict = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
             except Unreadable as error:
                 failures, verdict = [str(error)], "UNREADABLE"
-            results.append((name, verdict == expected, failures + [f"verdict {verdict}"]))
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            ok = verdict == expected and (want_log is None or any(want_log in line for line in log + incomplete))
+            results.append((name, ok, failures + incomplete + [f"verdict {verdict}"]))
 
         H = f"{CONFORMANCE}/types/h/src/main.una"
-        diag = {"schema": "una.diagnostics/1",
-                "diagnostics": [{"code": "U2001", "message": "m", "primary": {"file": "src/main.una"}}]}
-        diag2 = {"schema": "una.diagnostics/1",
-                 "diagnostics": [{"code": "U2001", "message": "m", "primary": {"file": "src/main.una"}},
-                                 {"code": "U4001", "message": "n", "primary": {"file": "src/main.una"}}]}
+        def d(code, message="m", severity="error"):
+            return {"code": code, "severity": severity, "message": message, "primary": {"file": "src/main.una"}}
+        diag = {"schema": "una.diagnostics/1", "diagnostics": [d("U2001")]}
+        diag2 = {"schema": "una.diagnostics/1", "diagnostics": [d("U2001"), d("U4001", "n")]}
+        diag_warning = {"schema": "una.diagnostics/1", "diagnostics": [d("U2001"), d("U7017", "w", "warning")]}
         scenario2("differential: the same outputs, the volatile linker line apart, pass", "PASS", {})
         scenario2("differential: a message alone differs, which is not compared", "PASS",
                   {"h": {"check": {"old": diag, "new": dict(diag, diagnostics=[
-                      dict(diag["diagnostics"][0], message="another text")])}}})
+                      d("U2001", "another text")])}}})
         scenario2("differential: a trace differs with the same expectations: FAIL", "FAIL",
                   {"h": {"run": {"new": {"schema": "una.run/1", "status": "ok", "output": [],
                                          "trace": [{"seq": 1}]}}}})
@@ -1012,6 +1150,8 @@ def self_test():
                   {"h": {"check": {"old": diag, "new": diag2}}}, justify("stricter", "stricter"))
         scenario2("differential: stricter that drops an error fails", "FAIL",
                   {"h": {"check": {"old": diag2, "new": diag}}}, justify("stricter", "stricter"))
+        scenario2("differential: stricter by an added warning alone fails (rule 5: an added error)", "FAIL",
+                  {"h": {"check": {"old": diag, "new": diag_warning}}}, justify("stricter", "stricter"))
         scenario2("differential: a reformat never justifies a difference", "FAIL",
                   report_differs, justify("reformat", "reformat"))
         scenario2("differential: a justification of no change fails", "FAIL", {}, justify("fix", "soundness fix"))
@@ -1022,6 +1162,70 @@ def self_test():
         scenario2("differential: a package of examples/ whose report differs: FAIL", "FAIL",
                   {"demo": {"report": {"new": {"schema": "una.report/3", "native": {"linker": "x"},
                                                "proven": {"semantic": 1}}}}}, example)
+
+        # M4 of the review of #3385: a package of examples/ with a `run` entry runs too (G6 item
+        # 3); one that grants `serve` is not run, and the log names it.
+        run_differs = {"run": {"new": {"schema": "una.run/1", "status": "ok", "output": ["x"], "trace": []}}}
+        scenario2("differential: a package of examples/ with no run entry is not run", "PASS",
+                  {"demo": run_differs}, example)
+
+        def example_entry():
+            write("examples/demo/ita.una", "ita demo\n  version 0.1.0\n  edition 0.5\n\n"
+                                           "run\n  entry m\n  grants\n    console\n")
+            write("examples/demo/src/main.una", "module m\n-- key: demo\n")
+        scenario2("differential: a package of examples/ with a run entry whose output differs: FAIL",
+                  "FAIL", {"demo": run_differs}, example_entry)
+
+        def example_serve():
+            write("examples/demo/ita.una", "ita demo\n  version 0.1.0\n  edition 0.5\n\n"
+                                           "run\n  entry m\n  grants\n    serve \"http://127.0.0.1:1\"\n")
+            write("examples/demo/src/main.una", "module m\n-- key: demo\n")
+        scenario2("differential: a package of examples/ that serves is not run, and the log says so",
+                  "PASS", {"demo": run_differs}, example_serve,
+                  want_log="not run with `una run`: examples/demo")
+
+        # H1 of the review of #3385: outputs that are not the una document of their command.
+        scenario2("differential: a broken binary (no output, exit 2) as both binaries: INCOMPLETE",
+                  "INCOMPLETE", {}, bins=(broken, broken), want_log="gave no una document")
+        scenario2("differential: non-JSON output from both binaries: INCOMPLETE", "INCOMPLETE",
+                  {"h": {"check": {"old": {"raw": "oops\n", "exit": 0}, "new": {"raw": "oops\n", "exit": 0}}}})
+        scenario2("differential: an internal error (exit 3) in both binaries: INCOMPLETE", "INCOMPLETE",
+                  {"h": {"core": {"old": {"raw": json.dumps(diag), "exit": 3},
+                                  "new": {"raw": json.dumps(diag), "exit": 3}}}})
+        scenario2("differential: another command's document: INCOMPLETE", "INCOMPLETE",
+                  {"h": {"report": {"old": {"raw": '{"schema": "una.core/1"}', "exit": 0},
+                                    "new": {"raw": '{"schema": "una.core/1"}', "exit": 0}}}})
+        refused = {"raw": "", "exit": 2, "stderr": differential.DOCUMENTED_REFUSALS[("core", 2)] + "\n"}
+        scenario2("differential: a documented refusal (core of a program with dependencies) in both passes",
+                  "PASS", {"h": {"core": {"old": refused, "new": refused}}})
+        scenario2("differential: a documented refusal in one binary only: FAIL", "FAIL",
+                  {"h": {"core": {"old": refused}}})
+        scenario2("differential: exit 2 with another line on stderr and no document: INCOMPLETE", "INCOMPLETE",
+                  {"h": {"core": {"old": dict(refused, stderr="error: cannot write HOME\n"),
+                                  "new": dict(refused, stderr="error: cannot write HOME\n")}}})
+        scenario2("differential: a rejection as una.diagnostics with exit 1 is compared and passes", "PASS",
+                  {"h": {"run": {"old": {"raw": json.dumps(diag), "exit": 1},
+                                 "new": {"raw": json.dumps(diag), "exit": 1}}}})
+        scenario2("differential: a program printing `wallclock` is not a wall-clock unknown", "PASS",
+                  {"h": {"run": {"old": {"schema": "una.run/1", "status": "ok", "output": ["wallclock"], "trace": []},
+                                 "new": {"schema": "una.run/1", "status": "ok", "output": ["wallclock"], "trace": []}}}})
+
+        # M1 of the review of #3385: a part of the corpus of G6 item 2 not built is never a PASS.
+        scenario2("differential: the hunt's fixed slice missing from the corpus: INCOMPLETE, named",
+                  "INCOMPLETE", {}, missing=MISSING_CORPUS, want_log="the corpus lacks the hunt's fixed slice")
+
+        # M3 of the review of #3385: a previous una that is not the digest-checked archive.
+        tag_commit = git(tmp, "rev-parse", "v0.6.0^{commit}").decode().strip()
+        scenario2("override: a una of the tag's version and commit passes", "PASS", {},
+                  override=True, env={"FAKE_COMMIT": tag_commit[:12]})
+        scenario2("override: a una that reports no commit and no recorded digest is unchecked", "INCOMPLETE",
+                  {}, override=True, want_log="unchecked:")
+        scenario2("override: a una of another version is unchecked", "INCOMPLETE", {},
+                  override=True, env={"FAKE_VERSION": "0.6.1", "FAKE_COMMIT": tag_commit})
+        scenario2("override: a una of another commit is unchecked", "INCOMPLETE", {},
+                  override=True, env={"FAKE_COMMIT": "0123456789ab"})
+        scenario2("override: a una that gives no version document is unchecked", "INCOMPLETE", {},
+                  bins=(broken, binaries[1]), override=True, want_log="no una.version/1")
 
     bad = [r for r in results if not r[1]]
     for name, ok, failures in results:

@@ -18,7 +18,17 @@ What is compared, per program and binary (G6 item 3): `una --json check` (each d
 code and primary position, never its message), `una --json obligations` (each obligation's
 identity and status), `una --json report` and `una --json core` (whole, minus the volatile
 fields), and, where the program calls for them, `una --json run` (status, output, failure,
-trace) and `una --json test`. The exit code of each command is compared too.
+trace) and `una --json test`. The exit code of each command is compared too. A package of
+`examples/` whose manifest names a `run` entry runs with `una --json run --virtual-time` under the
+grants it declares; one that grants `serve` is not run (it would listen on the network), and the
+log names it.
+
+Every output must be the `una` JSON document of its command (`EXPECTED`), or, with exit code 1 or
+2, a `una.diagnostics/1` document that rejects the program. An empty or non-JSON output, a
+document of another kind, exit code 3 (an internal error), or an exit code that `una` never gives
+(a signal included) makes the program INCOMPLETE, never compared: two binaries that both fail the
+same way would otherwise read as "no change" (ADR 0144 G6; a gate that cannot be confirmed is not
+a PASS).
 
 Solver time (G6 item 5): a program for which a binary reports an `unknown` with reason
 `wallclock`, or whose command runs out of the gate's own time limit, is run once more with that
@@ -52,6 +62,21 @@ PACKAGE_SOURCES = (
     ("hunt-corpus", "scripts/security-hunt/fixtures/corpus", 1),
 )
 CASE_TOKEN = "$CASE"
+# The `una` JSON document of each command (`spec/13 §5`), by its schema's name before the `/`.
+EXPECTED = {"check": "una.diagnostics", "obligations": "una.obligations", "report": "una.report",
+            "core": "una.core", "run": "una.run", "test": "una.test"}
+REJECTION = "una.diagnostics"
+# The exit codes of `una` (crates/una-cli ExitStatus): 0 success, 1 errors in the program or failed
+# tests, 2 a usage or configuration error. 3 is an internal error, never a comparable result.
+DOCUMENTED_EXITS = (0, 1, 2)
+# The refusals that `una` documents with no document on stdout: the command, the exit code and the
+# one line on stderr. Each is compared between the binaries as it is; nothing else without a
+# document passes. `una core` of a program with dependencies (spec/30, "The Core export": refused
+# as a usage error, no schema defined).
+DOCUMENTED_REFUSALS = {
+    ("core", 2): "error: the package has dependencies, whose Core export (`una.core/2`) this release "
+                 "does not write yet",
+}
 
 
 class VolatileError(Exception):
@@ -130,15 +155,56 @@ def project(command, doc):
     return doc
 
 
-Program = collections.namedtuple("Program", "source path edition revision files commands grants")
+Program = collections.namedtuple("Program", "source path edition revision files commands grants options",
+                                 defaults=((),))
 
 
-def wallclock(text):
-    return '"wallclock"' in text
+def wallclock(doc, command=None):
+    """Whether a document holds the solver's `wallclock` reason, as a key or a string value; a
+    run's `output` (the program's own text) is not read."""
+    if isinstance(doc, dict):
+        return any(key == "wallclock" or (not (command == "run" and key == "output") and wallclock(value))
+                   for key, value in doc.items())
+    if isinstance(doc, list):
+        return any(wallclock(item) for item in doc)
+    return doc == "wallclock"
 
 
-def run_command(una, command, directory, grants):
+def document(command, code, text, errors=""):
+    """The `una` JSON document of a command's output, and None; or None and why the output is
+    not one (H1 of the review of #3385: fail closed). A documented refusal (`DOCUMENTED_REFUSALS`)
+    reads as {"refused": its line}."""
+    refusal = DOCUMENTED_REFUSALS.get((command, code))
+    if refusal is not None and not text.strip() and errors.strip() == refusal:
+        return {"refused": refusal}, None
+    if code not in DOCUMENTED_EXITS:
+        what = "an internal error" if code == 3 else (
+            f"signal {-code}" if code < 0 else "a code that `una` never gives")
+        return None, f"exit {code} ({what})"
+    if not text.strip():
+        return None, f"exit {code} and no output"
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        return None, f"exit {code} and an output that is not JSON"
+    schema = doc.get("schema") if isinstance(doc, dict) else None
+    kind = schema.split("/", 1)[0] if isinstance(schema, str) else None
+    if kind == EXPECTED[command] or (code != 0 and kind == REJECTION and doc.get("diagnostics")):
+        return doc, None
+    return None, f"exit {code} and a document of schema {schema!r}, not {EXPECTED[command]}"
+
+
+def error_codes(doc):
+    """The codes of the errors of a document's diagnostics, warnings left out (rule 5: "an added
+    error")."""
+    found = doc.get("diagnostics") if isinstance(doc, dict) else None
+    return sorted(d.get("code") for d in found or [] if isinstance(d, dict) and d.get("severity") == "error")
+
+
+def run_command(una, command, directory, grants, options=()):
     args = [una, "--json", command, "."]
+    if command == "run":
+        args += list(options)
     for grant in grants if command == "run" else ():
         args += ["--grant", grant.replace(CASE_TOKEN, directory)]
     env = dict(os.environ, LC_ALL="C", NO_COLOR="1")
@@ -151,13 +217,13 @@ def run_command(una, command, directory, grants):
     # The longer spelling first: /private/var/... holds /var/... on macOS.
     for root in sorted({directory, os.path.realpath(directory)}, key=len, reverse=True):
         text = text.replace(root, CASE_TOKEN)
-    return proc.returncode, text
+    return proc.returncode, text, proc.stderr.decode("utf-8", "replace")
 
 
 def outputs(una, program, work, blobs):
     """Runs every command of a program with one binary in a directory of its own. Returns
-    (outputs by command, persistent) where persistent says that a wall-clock `unknown` or a
-    time-out remained after one re-run (G6 item 5)."""
+    (outputs by command, None), or (None, why) when a wall-clock `unknown` or a time-out remained
+    after one re-run (G6 item 5), or when a command gave no `una` document of its kind."""
     for attempt in (1, 2):
         directory = tempfile.mkdtemp(prefix="p-", dir=work)
         try:
@@ -168,25 +234,27 @@ def outputs(una, program, work, blobs):
                     f.write(blobs[blob])
             found, unsure = {}, False
             for command in program.commands:
-                result = run_command(una, command, directory, program.grants)
-                if result is None or wallclock(result[1]):
+                result = run_command(una, command, directory, program.grants, program.options)
+                if result is None:
                     unsure = True
                     break
-                found[command] = result
+                doc, problem = document(command, *result)
+                if problem:
+                    return None, f"`una {command}` gave no una document: {problem}"
+                if wallclock(doc, command):
+                    unsure = True
+                    break
+                found[command] = (result[0], doc)  # stderr is never compared
             if not unsure:
-                return found, False
+                return found, None
         finally:
             shutil.rmtree(directory, ignore_errors=True)
-    return None, True
+    return None, "a wall-clock unknown or a time-out persisted after one re-run"
 
 
 def normalize(command, result, rules):
-    code, text = result
-    try:
-        doc = json.loads(text)
-    except ValueError:
-        doc = {"stdout": text}
-    doc = project(command, doc)
+    code, doc = result
+    doc = project(command, json.loads(json.dumps(doc)))
     for rule_command, segments in rules:
         if rule_command == command:
             remove_field(doc, segments)
@@ -215,24 +283,27 @@ def first_difference(a, b, path=""):
 
 def compare_program(program, base_una, cand_una, rules, work, blobs):
     """Returns ("same" | "differ" | "incomplete", detail)."""
-    base, base_unsure = outputs(base_una, program, work, blobs)
-    cand, cand_unsure = outputs(cand_una, program, work, blobs)
-    if base_unsure or cand_unsure:
-        which = " and ".join(n for n, u in (("previous", base_unsure), ("candidate", cand_unsure)) if u)
-        return "incomplete", f"a wall-clock unknown or a time-out persisted after one re-run ({which})"
+    base, base_why = outputs(base_una, program, work, blobs)
+    cand, cand_why = outputs(cand_una, program, work, blobs)
+    if base_why or cand_why:
+        return "incomplete", "; ".join(f"{n}: {w}" for n, w in (("previous", base_why), ("candidate", cand_why))
+                                       if w)
     a = {c: normalize(c, base[c], rules) for c in program.commands}
     b = {c: normalize(c, cand[c], rules) for c in program.commands}
+    errors = {"base": error_codes(base["check"][1]), "candidate": error_codes(cand["check"][1])}
     for command in program.commands:
         if json.dumps(a[command]) != json.dumps(b[command]):
             where = first_difference(a[command], b[command]) or "/"
-            return "differ", {"command": command, "at": where, "base": a, "candidate": b}
+            return "differ", {"command": command, "at": where, "base": a, "candidate": b, "errors": errors}
     return "same", None
 
 
 def commands_for(source, expect):
-    """The commands that a program calls for, and its grants (with `$CASE` for its directory)."""
+    """The commands that a program calls for, its grants (with `$CASE` for its directory) and the
+    options of its `una run`. For a package, `expect` is what its manifest's `run` section
+    declares (`run_section`)."""
     commands = ["check", "obligations", "report", "core"]
-    grants = []
+    grants, options = [], []
     if source == "conformance":
         lines = [line.split(": ", 1)[1] if ": " in line else line for line in expect[0]] + list(expect[1])
         runtime_error = any(line.startswith("expect: error U6") for line in lines)
@@ -254,12 +325,35 @@ def commands_for(source, expect):
         commands.append("run")
         grants.append("console")
     elif source == "examples":
+        if expect == "entry":
+            # G6 item 3: `una run` too, under the grants the manifest declares, on the virtual
+            # clock (ADR 0116), so a `clock` grant reads the same time in both binaries.
+            commands.append("run")
+            options.append("--virtual-time")
         commands.append("test")
-    return tuple(commands), tuple(grants)
+    return tuple(commands), tuple(grants), tuple(options)
+
+
+def run_section(ita):
+    """What the `run` section of an `ita.una` declares: "serve" when it grants `serve` (the
+    program would listen on the network), "entry" when it names an entry, None otherwise."""
+    if ita is None:
+        return None
+    inside, entry, serves = False, False, False
+    for line in ita.splitlines():
+        if line.strip() and not line[0].isspace():
+            inside = line.strip() == "run"
+            continue
+        word = line.strip().split(" ", 1)[0]
+        if inside and word == "entry":
+            entry = True
+        if inside and word == "serve":
+            serves = True
+    return "serve" if serves else "entry" if entry else None
 
 
 def packages(tree, prefix, depth, manifest_edition):
-    """The packages `depth` levels below `prefix`: path -> (edition, files)."""
+    """The packages `depth` levels below `prefix`: path -> (edition, files, run section)."""
     found = collections.defaultdict(dict)
     roots = set()
     for path in tree.blobs:
@@ -282,12 +376,14 @@ def packages(tree, prefix, depth, manifest_edition):
         toml = tree.read(f"{where}/una.toml") if "una.toml" in files else None
         edition = manifest_edition((toml or b"").decode("utf-8", "replace"),
                                    None if ita is None else ita.decode("utf-8", "replace"), where)
-        out[where] = (edition, tuple(sorted(files.items())))
+        out[where] = (edition, tuple(sorted(files.items())),
+                      run_section(None if ita is None else ita.decode("utf-8", "replace")))
     return out
 
 
-def corpus(base, cand, scope, cases, manifest_edition):
-    """The programs of G6 item 2, each once per distinct set of files."""
+def corpus(base, cand, scope, cases, manifest_edition, excluded=None):
+    """The programs of G6 item 2, each once per distinct set of files. `excluded` collects the
+    packages of `examples/` that are not run, and why."""
     programs = []
 
     def add(source, path, versions):
@@ -296,8 +392,11 @@ def corpus(base, cand, scope, cases, manifest_edition):
         if len(present) == 2 and present[0][2] == present[1][2] and present[0][1] == present[1][1]:
             present = [("both",) + present[1][1:]]
         for revision, edition, files, expect in present:
-            commands, grants = commands_for(source, expect)
-            programs.append(Program(source, path, edition, revision, files, commands, grants))
+            commands, grants, options = commands_for(source, expect)
+            if source == "examples" and expect == "serve" and excluded is not None:
+                excluded.append(f"{path} ({revision}): it grants `serve`, so `una run` would listen on "
+                                "the network; checked, reported and tested, not run")
+            programs.append(Program(source, path, edition, revision, files, commands, grants, options))
 
     old, new = cases(base), cases(cand)
     for path in sorted(set(old) | set(new)):
@@ -312,7 +411,7 @@ def corpus(base, cand, scope, cases, manifest_edition):
     for source, prefix, depth in PACKAGE_SOURCES:
         a, b = packages(base, prefix, depth, manifest_edition), packages(cand, prefix, depth, manifest_edition)
         for path in sorted(set(a) | set(b)):
-            versions = [None if path not in t else (rev, t[path][0], t[path][1], ((), ()))
+            versions = [None if path not in t else (rev, t[path][0], t[path][1], t[path][2])
                         for rev, t in (("base", a), ("candidate", b))]
             add(source, path, versions)
     return programs
@@ -326,7 +425,9 @@ def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_
     rules, digest = read_volatile(volatile)
     log.append(f"differential: volatile list {os.path.relpath(volatile, os.path.dirname(os.path.dirname(HERE)))} "
                f"sha256 {digest}, {len(rules)} fields")
-    programs = corpus(base, cand, scope, cases, manifest_edition)
+    excluded = []
+    programs = corpus(base, cand, scope, cases, manifest_edition, excluded)
+    log += [f"differential: not run with `una run`: {e}" for e in excluded]
     counts = collections.Counter(p.edition for p in programs)
     by_source = collections.Counter(p.source for p in programs)
     log.append("differential: programs per edition: "

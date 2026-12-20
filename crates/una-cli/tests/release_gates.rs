@@ -1497,7 +1497,10 @@ fn the_clone_release_tag_is_undone_and_only_in_the_clone() {
 /// with the same expectations fails it; a new case that the previous binary rejects and the
 /// candidate accepts fails it; a byte-identical renamed case passes it; a difference only in a
 /// volatile field or a message passes it; a wall-clock `unknown` that persists after one re-run
-/// makes it INCOMPLETE.
+/// makes it INCOMPLETE. Fail closed (review of #3385): an output that is not its command's `una`
+/// document, a missing part of the corpus, or an unchecked previous `una` makes it INCOMPLETE,
+/// and an edition that `Edition::is_preview` no longer marks stops it; a package of `examples/`
+/// with a `run` entry is run.
 #[test]
 fn the_preview_gate_passes_its_self_test() {
     let output = Command::new("python3")
@@ -1515,7 +1518,7 @@ fn the_preview_gate_passes_its_self_test() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        stdout.contains("preview gate self-test: 57 of 57 passed"),
+        stdout.contains("preview gate self-test: 79 of 79 passed"),
         "{stdout}"
     );
 }

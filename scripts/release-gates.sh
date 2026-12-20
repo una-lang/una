@@ -68,11 +68,17 @@
 #                release's tag and at SHA, read from git, and stage 2, the differential: the
 #                previous release's `una`, from its published archive for this machine's target
 #                checked against the digest in that release's docs/validation/<version>.md (or
-#                UNA_GATES_PREVIEW_UNA), and the product run on the corpus of G6, their outputs
-#                compared minus scripts/preview-gate/volatile.txt. A change or difference that no
-#                entry of tests/conformance/preview-changes.toml added since that tag justifies
-#                FAILs; a wall-clock `unknown` that persists after one re-run makes the gate
-#                could not run (INCOMPLETE, never PASS). UNA_GATES_PREVIEW_BASE names the tag in
+#                UNA_GATES_PREVIEW_UNA: that archive, checked the same way, or a `una` that must
+#                report the tag's version and commit, else the run is unchecked), and the product
+#                run on the corpus of G6, their outputs compared minus
+#                scripts/preview-gate/volatile.txt. A change or difference that no entry of
+#                tests/conformance/preview-changes.toml added since that tag justifies FAILs; a
+#                wall-clock `unknown` that persists after one re-run, an output that is not the
+#                command's `una` document, a part of G6's corpus not built yet (the hunt's fixed
+#                slice) or an unchecked previous `una` makes the gate could not run (INCOMPLETE,
+#                never PASS), and the record's "Preview gate" section names why; an edition of G6
+#                that `Edition::is_preview` no longer marks FAILs it (the stable mode of ADR 0144
+#                rule 19 is not built yet). UNA_GATES_PREVIEW_BASE names the tag in
 #                place of the newest vX.Y.Z ancestor; UNA_GATES_PREVIEW_JOBS the programs run at
 #                once (default 4). Required (Owner decision 83, A3)
 #   docs         scripts/doc-links.py: its self-test, then every link of the repository's
@@ -929,12 +935,14 @@ run() {
         if [ $status = 0 ]; then
             result=PASS
         elif [ $status = 3 ] && [ "$gate" = preview ]; then
-            # A wall-clock `unknown` (or a time-out) that persisted after one re-run (ADR 0144 G6
-            # item 5): INCOMPLETE, never PASS and never "no change". No row, so the verdict is
-            # INCOMPLETE and the exit code 3.
+            # INCOMPLETE (ADR 0144 G6): a wall-clock `unknown` or a time-out that persisted after
+            # one re-run (item 5), an output that is not its command's `una` document, a part of
+            # the corpus not built yet (item 2), or an unchecked previous `una` (item 1). Never
+            # PASS and never "no change". No row, so the verdict is INCOMPLETE and the exit code
+            # 3; the gate's result line, which names why, goes to the record's "Preview gate".
             NOT_RUN+=("$gate")
             [ $ISOLATED = 1 ] && : > "$ROWS/$CURRENT_INDEX"
-            echo "== $gate: COULD NOT RUN (a wall-clock unknown persisted after one re-run, ADR 0144 G6)"
+            echo "== $gate: COULD NOT RUN ($(sed -n 's/^preview gate: INCOMPLETE (\(.*\))$/\1/p' "$log" | tail -1), ADR 0144 G6)"
             return 0
         elif [ $status = 75 ] && [ "$gate" = linux ] && [ -n "${RUN_READS_EVIDENCE:-}" ]; then
             # Timing-channel warnings of the hosted runner (2 of 3 there) that this run's quiet Mac
@@ -1384,12 +1392,25 @@ gate_preview() {
             Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
             *) echo "release gates: FAIL: no release target for $(uname -s)-$(uname -m)"; exit 1 ;;
         esac
-        if [ -n "${UNA_GATES_PREVIEW_UNA:-}" ]; then
+        archive=una-$version-$target.tar.gz
+        override=
+        case ${UNA_GATES_PREVIEW_UNA:-} in
+            "") ;;
+            *"/$archive"|"$archive")
+                # The published archive, fetched before: checked against the digest as below.
+                cp "$UNA_GATES_PREVIEW_UNA" "$dir/$archive" || exit 1
+                echo "release gates: the archive of $base is UNA_GATES_PREVIEW_UNA=$UNA_GATES_PREVIEW_UNA" ;;
+            *)
+                # Any other file: preview-gate.py checks that it reports the tag version and
+                # commit (or a digest docs/validation/$version.md records), or the run is
+                # unchecked, INCOMPLETE and never PASS (M3 of the review of #3385).
+                override=--base-una-override
+                echo "release gates: the una of $base is UNA_GATES_PREVIEW_UNA=$UNA_GATES_PREVIEW_UNA, not its published archive: checked against the tag, or unchecked" ;;
+        esac
+        if [ -n "$override" ]; then
             previous=$UNA_GATES_PREVIEW_UNA
-            echo "release gates: the una of $base is UNA_GATES_PREVIEW_UNA=$previous, not its published archive"
         else
-            archive=una-$version-$target.tar.gz
-            gh release download "$base" --repo "${UNA_GATES_PREVIEW_REPO:-una-lang/una}" \
+            [ -f "$dir/$archive" ] || gh release download "$base" --repo "${UNA_GATES_PREVIEW_REPO:-una-lang/una}" \
                 --pattern "$archive" --dir "$dir" || exit 1
             want=$(git show "$base:docs/validation/$version.md" \
                 | sed -n "s/^| \`$archive\` | \`\([0-9a-f]\{64\}\)\` |\$/\1/p")
@@ -1402,7 +1423,7 @@ gate_preview() {
         fi
         "$previous" --version || exit 1
         "$UNA_PRODUCT" --version || exit 1
-        python3 -B scripts/preview-gate.py --base "$base" --candidate HEAD \
+        python3 -B scripts/preview-gate.py --base "$base" --candidate HEAD $override \
             --base-una "$previous" --candidate-una "$UNA_PRODUCT" --jobs "${UNA_GATES_PREVIEW_JOBS:-4}"' \
         sh "$dir"
 }
@@ -1728,6 +1749,16 @@ print("- Findings: %s; errors: %s" % (len(s["findings"]), len(s["errors"])))
 ' "$OUT/hunt/summary.json" || echo "The hunt summary could not be read."
     else
         echo "None: the hunt gate did not run or did not write its summary."
+    fi
+    echo
+    echo "## Preview gate"
+    echo
+    preview=$(LC_ALL=C sed -n -E 's/^preview gate: ((PASS|FAIL|INCOMPLETE|COULD NOT COMPARE)( .*)?|INCOMPLETE: (the corpus lacks|unchecked:) .*)$/- &/p' \
+        "$OUT/logs/preview.log" 2>/dev/null | tail -5)
+    if [ -z "$preview" ]; then
+        echo "None: the preview gate did not run or wrote no result line."
+    else
+        printf '%s\n' "$preview"
     fi
     echo
     echo "## Docs bundle"
