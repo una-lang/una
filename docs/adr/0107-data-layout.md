@@ -545,3 +545,21 @@ ADR 0106's amendment of 2026-10-31 withdraws the C-emitting backend: the release
 ## Amendment (2026-12-20): the order of work of rule 12 (Owner decision 135)
 
 Rule 12's steps keep their content, and each stays its own pull request with the equivalence suite green. Their order changes in one point: rule 6 (multiple values) MAY land before, after or between the pull requests of rule 1 with rule 4, since neither depends on the other. Rule 6 carries each loop item in its representation of rule 1, which is today's word until rule 1 lands (rule 6). Rules 2 and 3 still come after both, and rule 5 after rules 2 and 3. The amendment of 2026-12-20 for #3161 is unchanged: its step B comes after rule 2, rule 6 and ADR 0108's steps, and its step C after rule 5.
+
+## Amendment (2026-12-20): a run-wide allocation counter in every build (rule 9, Owner decision 141, #3107)
+
+- Status: Accepted (2026-12-20) by the Owner, decision 146. Records Owner decision 141 of 2026-12-20, which accepted ADR 0148 (a per-function cost report for programs) with its design N1. Written on 2026-12-20 for #3107. The accepted text of this record above this amendment, its note and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Issue: #3107.
+
+**Why.** ADR 0148 counts the heap objects each function makes. Under its design N1, instrumented code reads one run-wide allocation counter of the shipped runtime at a function's entry, before and after each call, and at its exit, and credits each difference to the innermost function (ADR 0148 §9). The runtime every executable links must therefore keep that counter in every build, as it keeps `copies`. Rule 9 lists the counters the runtime keeps.
+
+**The change.** Rule 9's first item gains a fifth counter:
+- **`allocations`** is the number of objects the runtime allocates at `values::alloc`. It is counted in every build, release builds included, as `copies` is. It lives in the heap state beside `copies`, and the counts of task heaps are added in at the end of the run, as those of `copies` are.
+- No program can read it: no capability, API or value exposes it (ADR 0148 §3.2). It changes no output, failure, trace or exit status.
+- It reaches output only through an operator-requested cost report of an instrumented executable (ADR 0148), or through the debug counters of #1982, which MAY read it in a debug build.
+
+**When it applies, and when it lapses.** ADR 0148 §8.3 measures this counter's cost in executables built without `--instrument-costs` on the una-bench frozen set, as the median ratio with its noise band against the commit before. If that cost shows above noise, ADR 0148's design N2 replaces N1, and this amendment does not apply: the shipped runtime then keeps no such counter, and plain executables pay nothing for the cost report. It binds from the #3107 implementation pull request.
+
+**Cost.** O(1) per allocation, one increment, in every executable; one word of space per heap; O(T) at the end of the run to add in the T task heaps. No operation changes its order.
+
+**What does not change.** Rules 1 to 8 and 10 to 12, and the other counters and the debug checks of rule 9.
