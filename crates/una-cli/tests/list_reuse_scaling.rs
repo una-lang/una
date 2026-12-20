@@ -24,21 +24,18 @@
 //! other binding saw. The other holder is a binding, a record field, a map value or a closure
 //! that captured the list. The output is the same in both engines.
 //!
-//! **Time, the secondary check.** One native shape is timed by its processor time
-//! (`cpu::cpu_output`, #1662), the shortest of three runs per size, and a miss is measured
-//! twice more (#341).
+//! **No time is read** (ADR 0132 rules 17 and 18): a check of every pull request counts copies,
+//! and a wall or processor time belongs to the quiet set of the nightly release gates. The
+//! counts above pin the same O(n) claim deterministically: a copy per turn would show 1,001 and
+//! 10,001 copies, not 1 and 1.
 
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
-#[path = "common/cpu.rs"]
-mod cpu;
 #[path = "common/native_build.rs"]
 mod native_build;
 #[path = "common/pinned_una.rs"]
 mod pinned_una;
-#[path = "common/timing.rs"]
-mod timing;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -476,20 +473,6 @@ fn two_edit_calls_in_a_turn_copy_no_list_in_either_engine() {
 }
 
 #[test]
-fn a_helper_that_sets_then_passes_the_list_on_takes_linear_cpu_time_in_the_interpreter() {
-    // The trie review measured 0.11, 0.34 and 1.14 s at 5,000, 10,000 and 20,000 turns: about
-    // 3.4x per doubling. A linear run takes about 2x; the bound, 3, lies between the two. The
-    // run is timed in this process; the check of the program, whose text has the same size at
-    // every count of turns, falls in the fixed cost, measured at 2 turns.
-    let sizes = [10_000, 20_000];
-    let seconds = |n: usize| {
-        timing::best_of_three(|| timing::timed(|| interpreted_run("helper_set_then_call", n)).1)
-    };
-    let fixed = seconds(2);
-    timing::assert_growth("turns", &sizes, fixed, timing::FLOOR, 3.0, seconds);
-}
-
-#[test]
 fn a_loop_left_by_stop_then_a_set_copies_no_list_and_leaks_nothing() {
     copies_no_list("stopped_then_set");
 }
@@ -531,30 +514,4 @@ fn a_list_kept_by_another_binding_at_each_turn_is_copied_and_keeps_its_value() {
 fn a_list_held_between_two_updates_of_a_turn_is_copied_and_keeps_its_value() {
     // Every turn's `set` updates a list that `before` holds.
     copies_once_per_turn("held_between", |n| n - 1);
-}
-
-#[test]
-fn an_if_that_appends_then_a_set_takes_linear_cpu_time_natively() {
-    // From 20,000 to 40,000 turns, twice the turns take about twice as long; a copy per turn
-    // took about four times (3.7x measured on the card). The bound, 3, lies between the two.
-    let sizes = [20_000, 40_000];
-    let fixed = {
-        let (dir, exe) = built("if_then_set", 2);
-        let seconds = timing::best_of_three(|| cpu::cpu_output(&Command::new(&exe)).1);
-        let _ = std::fs::remove_dir_all(&dir);
-        seconds
-    };
-    let executables: Vec<(PathBuf, PathBuf)> =
-        sizes.iter().map(|&n| built("if_then_set", n)).collect();
-    timing::assert_growth("turns", &sizes, fixed, timing::FLOOR, 3.0, |n| {
-        let at = sizes.iter().position(|&size| size == n).unwrap();
-        timing::best_of_three(|| {
-            let (run, seconds) = cpu::cpu_output(&Command::new(&executables[at].1));
-            assert_eq!(run.status.code(), Some(0), "{run:?}");
-            seconds
-        })
-    });
-    for (dir, _) in &executables {
-        let _ = std::fs::remove_dir_all(dir);
-    }
 }
