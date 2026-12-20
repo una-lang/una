@@ -1,4 +1,4 @@
--- test: an `Option` read by `at` that meets a word use (rendering, a closure, a loop's state, a result, a generic parameter, `==` or a task) keeps the heap form natively, alone or beside `or_else`, `is` and `when` uses of the same option, and gives the interpreter's answers; so do `Option[Option[Int]]` and options of `Decimal`, `F32` and `F64` (ADR 0107 amendment of 2026-12-20, rule 3a, rule 11 item 8, rule 12 step A)
+-- test: an `Option` read by `at` that meets a word use (rendering, a closure, a loop's state, a result, a generic parameter, `==` with an option that keeps the heap form, or a task) keeps the heap form natively, alone or beside `or_else`, `is` and `when` uses of the same option, and gives the interpreter's answers; so do `Option[Option[Int]]` and options of `Decimal`, `F32` and `F64` (ADR 0107 amendment of 2026-12-20, rule 3a, rule 11 item 8, rule 12 step A)
 -- spec: spec/16 §5
 -- grant: console
 -- expect: run-output "rendered Some(4611686018427387904) 4611686018427387904 9223372036854775808"
@@ -46,11 +46,12 @@ carried(xs: List[Int]) -> Text
       o = xs.at(index: i)
   "carried {o.or_else(default: -1)}"
 
---- An option passed to generic code and compared by `==`.
+--- An option passed to generic code, then compared by `==` with an option read by `at`, which
+--- keeps the heap form with it: a mixed comparison boxes both sides (#3162).
 crossed(xs: List[Int], ys: List[Int], i: Int) -> Text
 =
   const o = xs.at(index: i)
-  const same = xs.at(index: i) == ys.at(index: i)
+  const same = o == ys.at(index: i)
   "crossed {value_or(o, d: 7)} {o is Some} {same} {read(xs, i: i).or_else(default: 8)}"
 
 --- An option that two tasks read.

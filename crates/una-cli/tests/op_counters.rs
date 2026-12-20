@@ -18,8 +18,9 @@
 //!   `Option[U8]`) and an append to a list in a record field across calls (#3026, #3065);
 //! - kernels 2 to 4 of the ADR 0107 amendment of 2026-12-20, item 12: `at` then `or_else` over a
 //!   `List[U8]` and a `List[Bool]`, an option from `at` passed to generic code three times, and
-//!   an option read from a `List[Option[Int]]` passed to generic code; and kernel 1 at the
-//!   amendment's sizes, 10^5, 10^6 and 10^7, by its allocations alone.
+//!   an option read from a `List[Option[Int]]` passed to generic code; and kernels 1 and 5
+//!   (`==` of two options read by `at` over a `List[U8]`, #3162) at the amendment's sizes,
+//!   10^5, 10^6 and 10^7, by their allocations alone.
 //!
 //! The counts were observed on aarch64-apple-darwin. Nothing in them is known to depend on the
 //! platform: the generated code's calls follow the lowering, and the objects and references
@@ -1099,6 +1100,29 @@ pub main() -> Unit
   @console.print(\"{same}\")
 ";
 
+/// ADR 0107 amendment of 2026-12-20, item 12, kernel 5: `xs.at(index: i) == ys.at(index: j)`
+/// over a `List[U8]`, with `j` 128 past `i`, so that the last 128 reads of `ys` are `None`.
+const SAME_AT_IJ: &str = "module main
+
+same_at(xs: List[U8], ys: List[U8], i: Int, j: Int) -> Bool = xs.at(index: i) == ys.at(index: j)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var xs: List[U8] = []
+  var ys: List[U8] = []
+  var x: U8 = 0
+  for i in 0..<SIZE
+    xs = xs.append(item: x)
+    ys = ys.append(item: x.wrapping_mul(by: 3))
+    x = x.wrapping_add(by: 7)
+  var same = 0
+  for i in 0..<SIZE
+    if same_at(xs, ys, i, j: i + 128)
+      same = same + 1
+  @console.print(\"{same}\")
+";
+
 /// ADR 0107 amendment of 2026-12-20, item 12, kernel 2: `sum_pairs` over a `List[U8]`.
 const SUM_PAIRS_U8: &str = "module main
 
@@ -1297,17 +1321,16 @@ fn equality_of_option_u8() {
         output: ["8\n", "79\n"],
         counts: [
             &[
-                "objects allocated: 5007",
+                "objects allocated: 3007",
                 "retains: 4003",
-                "releases: 9009",
-                "runtime calls: 36037",
+                "releases: 7009",
+                "runtime calls: 32037",
                 "runtime calls to una_rt_append_owned: 2000",
-                "runtime calls to una_rt_at: 2000",
+                "runtime calls to una_rt_at_read: 2000",
                 "runtime calls to una_rt_budget: 2000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 3002",
                 "runtime calls to una_rt_enter: 1000",
-                "runtime calls to una_rt_equal_at: 1000",
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
@@ -1322,25 +1345,24 @@ fn equality_of_option_u8() {
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
                 "runtime calls to una_rt_push: 6004",
-                "runtime calls to una_rt_release: 7009",
+                "runtime calls to una_rt_release: 5009",
                 "runtime calls to una_rt_retain: 2001",
                 "runtime calls to una_rt_start: 1",
-                "runtime calls to una_rt_stopped: 1003",
+                "runtime calls to una_rt_stopped: 3",
                 "runtime calls to una_rt_take_field: 1004",
                 "runtime calls to una_rt_text_literal: 1",
             ],
             &[
-                "objects allocated: 50007",
+                "objects allocated: 30007",
                 "retains: 40003",
-                "releases: 90009",
-                "runtime calls: 360037",
+                "releases: 70009",
+                "runtime calls: 320037",
                 "runtime calls to una_rt_append_owned: 20000",
-                "runtime calls to una_rt_at: 20000",
+                "runtime calls to una_rt_at_read: 20000",
                 "runtime calls to una_rt_budget: 20000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 30002",
                 "runtime calls to una_rt_enter: 10000",
-                "runtime calls to una_rt_equal_at: 10000",
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
@@ -1355,10 +1377,10 @@ fn equality_of_option_u8() {
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
                 "runtime calls to una_rt_push: 60004",
-                "runtime calls to una_rt_release: 70009",
+                "runtime calls to una_rt_release: 50009",
                 "runtime calls to una_rt_retain: 20001",
                 "runtime calls to una_rt_start: 1",
-                "runtime calls to una_rt_stopped: 10003",
+                "runtime calls to una_rt_stopped: 3",
                 "runtime calls to una_rt_take_field: 10004",
                 "runtime calls to una_rt_text_literal: 1",
             ],
@@ -1790,6 +1812,63 @@ fn at_or_else_allocates_no_option_per_read_at_the_signed_sizes() {
                 .and_then(|n| n.parse().ok())
                 .unwrap_or_else(|| panic!("no `{prefix}` at {size}: {report:?}"))
         };
+        besides.push((
+            size,
+            count("objects allocated: ") - count("runtime calls to una_rt_data: "),
+        ));
+    }
+    assert!(
+        besides.windows(2).all(|pair| pair[0].1 == pair[1].1),
+        "the objects allocated besides una_rt_data grow with the size: {besides:?}"
+    );
+}
+
+/// ADR 0107 amendment of 2026-12-20, item 12, kernel 5 at the signed sizes, 10^5, 10^6 and
+/// 10^7 iterations, counted only: `==` of two options read by `at` over a `List[U8]` makes
+/// **0** `Option` objects (#3162). The objects allocated besides those of `una_rt_data` (the
+/// states and tuples of the loops) are as many at every size, and neither `una_rt_at` nor
+/// `una_rt_equal_at` is called. The output is checked at each size too.
+#[test]
+fn equality_of_two_at_results_allocates_no_option_at_the_signed_sizes() {
+    let kernel = Kernel {
+        name: "same_at_signed",
+        source: Source::Shape(SAME_AT_IJ),
+        sizes: [0, 0],
+        output: ["", ""],
+        counts: [&[], &[]],
+    };
+    let mut besides = Vec::new();
+    for size in [100_000_usize, 1_000_000, 10_000_000] {
+        let (output, report) = run(&kernel, size);
+        // The items as the kernel builds them: `x` steps by 7, wrapping, and `ys` holds 3x.
+        let x = |k: usize| u8::try_from(k * 7 % 256).unwrap();
+        let expected = (0..size)
+            .filter(|&i| i + 128 < size && x(i) == x(i + 128).wrapping_mul(3))
+            .count();
+        assert_eq!(output, format!("{expected}\n"), "same_at at {size}");
+        if !cfg!(debug_assertions) {
+            assert!(
+                report.is_empty(),
+                "a release runtime reported counts: {report:?}"
+            );
+            continue;
+        }
+        let count = |prefix: &str| -> i64 {
+            report
+                .iter()
+                .find_map(|line| line.strip_prefix(prefix))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or_else(|| panic!("no `{prefix}` at {size}: {report:?}"))
+        };
+        for absent in [
+            "runtime calls to una_rt_at: ",
+            "runtime calls to una_rt_equal_at: ",
+        ] {
+            assert!(
+                report.iter().all(|line| !line.starts_with(absent)),
+                "`{absent}` at {size}: {report:?}"
+            );
+        }
         besides.push((
             size,
             count("objects allocated: ") - count("runtime calls to una_rt_data: "),
