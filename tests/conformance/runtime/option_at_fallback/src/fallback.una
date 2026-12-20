@@ -1,0 +1,96 @@
+-- test: an `Option` read by `at` that meets a word use (rendering, a closure, a loop's state, a result, a generic parameter, `==` or a task) keeps the heap form natively, alone or beside `or_else`, `is` and `when` uses of the same option, and gives the interpreter's answers; so do `Option[Option[Int]]` and options of `Decimal`, `F32` and `F64` (ADR 0107 amendment of 2026-12-20, rule 3a, rule 11 item 8, rule 12 step A)
+-- spec: spec/16 §5
+-- grant: console
+-- expect: run-output "rendered Some(4611686018427387904) 4611686018427387904 9223372036854775808"
+-- expect: run-output "rendered None -1 0"
+-- expect: run-output "captured 2 2"
+-- expect: run-output "captured 5 6"
+-- expect: run-output "carried 3"
+-- expect: run-output "crossed 1 true true 1"
+-- expect: run-output "crossed 2 true false 2"
+-- expect: run-output "crossed 5 true false 5"
+-- expect: run-output "tasks 4611686018427387904 4611686018427387904"
+-- expect: run-output "tasks 1 2"
+-- expect: run-output "others 4 -3 -0.05 2.5 0.25"
+module fallback
+
+--- The value of `o`, or `d`: generic, so `o` crosses as a word.
+value_or[T](o: Option[T], d: T) -> T = o.or_else(default: d)
+
+--- The option at `i`, returned whole.
+read(xs: List[Int], i: Int) -> Option[Int] = xs.at(index: i)
+
+--- An option rendered, then read by `or_else` and matched by `when`.
+rendered(xs: List[Int], i: Int) -> Text
+=
+  const o = xs.at(index: i)
+  const v = o.or_else(default: -1)
+  const w = when o
+    is Some(x) -> x * 2
+    is None -> 0
+  "rendered {o} {v} {w}"
+
+--- An option captured by a lambda, and read by `or_else` outside it.
+captured(xs: List[Int], i: Int) -> Text
+=
+  const o = xs.at(index: i)
+  const f = fn(d: Int) -> o.or_else(default: d)
+  "captured {f(5)} {o.or_else(default: 6)}"
+
+--- An option carried as a loop's state.
+carried(xs: List[Int]) -> Text
+=
+  var o = xs.at(index: 0)
+  for i in 1..4
+    if o.or_else(default: 0) < 3
+      o = xs.at(index: i)
+  "carried {o.or_else(default: -1)}"
+
+--- An option passed to generic code and compared by `==`.
+crossed(xs: List[Int], ys: List[Int], i: Int) -> Text
+=
+  const o = xs.at(index: i)
+  const same = xs.at(index: i) == ys.at(index: i)
+  "crossed {value_or(o, d: 7)} {o is Some} {same} {read(xs, i: i).or_else(default: 8)}"
+
+--- An option that two tasks read.
+read_by_tasks(xs: List[Int], i: Int) -> Text
+=
+  const o = xs.at(index: i)
+  together
+    const a = o.or_else(default: 1)
+    const b = value_or(o, d: 2)
+  "tasks {a} {b}"
+
+--- Options whose payload is not in rule 3a's set, or is itself an option.
+others() -> Text
+=
+  const nested: List[Option[Int]] = [Some(4), None]
+  const inner = when nested.at(index: 0)
+    is Some(o) -> o.or_else(default: -1)
+    is None -> -2
+  const missing = nested.at(index: 1).or_else(default: Some(9)).or_else(default: -3)
+  const prices: List[Decimal[2]] = [19.99, -0.05]
+  const price = prices.at(index: 1).or_else(default: 0.00)
+  const singles: List[F32] = [0.5, 1.5]
+  const single = singles.at(index: 2).or_else(default: 2.5)
+  const doubles: List[F64] = [0.25]
+  const double = doubles.at(index: 0).or_else(default: 1.0)
+  "others {inner} {missing} {price} {single} {double}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const xs = [1, 2, 3, 4611686018427387904, 5]
+  const ys = [1, 9, 3, 4611686018427387904]
+  @console.print(rendered(xs, i: 3))
+  @console.print(rendered(xs, i: 9))
+  @console.print(captured(xs, i: 1))
+  @console.print(captured(xs, i: -1))
+  @console.print(carried(xs))
+  @console.print(crossed(xs, ys, i: 0))
+  @console.print(crossed(xs, ys, i: 1))
+  @console.print(crossed(xs, ys, i: 4))
+  @console.print(read_by_tasks(xs, i: 3))
+  @console.print(read_by_tasks(xs, i: 7))
+  @console.print(others())

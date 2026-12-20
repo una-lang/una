@@ -27,6 +27,12 @@
 //! an argument at its last use, or by retaining it otherwise. An owned parameter belongs to
 //! the body's scope, which releases or moves it like a `let` binding.
 //!
+//! **Unboxed options** (ADR 0107 amendment of 2026-12-20, rule 12 step A, #3161). A `let` of
+//! the prelude's `at` over a list of a word-sized type, whose every use in the body is
+//! `or_else`, `is_some` or a `case` ([`unboxable_at_results`]), holds no `Option` object: its
+//! binder holds the tag, and the scope owns the payload, which a `Some(x)` arm binds as `x`.
+//! Any other use keeps today's heap option.
+//!
 //! **Failures** are returned values (`spec/16 §4` rule 3). A body returns its value and a flag,
 //! 1 when the value is a failure. A failure releases what the code owns since the innermost
 //! [`Catch`] was installed, and goes to it: a handling clause, `attempt`, or the body's return.
@@ -497,6 +503,23 @@ struct Lowerer<'e, 'p, 'b> {
     /// For each call of a function entered and not yet left, whether it entered raised: the
     /// leave of [`Lowerer::call_function`] pairs with the enter of [`Lowerer::enter`].
     entered_raised: Vec<bool>,
+    /// The binders of the body whose `at` result stays an unboxed option, a tag and a payload
+    /// (ADR 0107 amendment of 2026-12-20, rules 3a and 5a, rule 12 step A):
+    /// [`unboxable_at_results`].
+    unboxable: BTreeSet<String>,
+    /// The unboxed options lowered so far, by the word of their tag, which their binder holds
+    /// in the [`Env`]. The scope owns the payload; the tag is never counted, and is never a
+    /// word of type `Option`: [`Lowerer::atom`] and [`Lowerer::counted_closure`] refuse it.
+    unboxed: BTreeMap<Value, Unboxed>,
+}
+
+/// The payload of an unboxed option of step A (ADR 0107 amendment of 2026-12-20, rule 3a):
+/// under `Some`, the word of the item, with one reference that the scope owns, under the kind
+/// of the option's type argument; under `None`, 0, which is never counted.
+#[derive(Clone, Copy)]
+struct Unboxed {
+    /// The payload's word.
+    payload: Value,
 }
 
 /// Compiles `body` into `builder`'s function.
@@ -514,6 +537,7 @@ pub(crate) fn function<'p>(
     let stop = builder.create_block();
     let mut pinned = BTreeMap::new();
     borrowed_from(body.body, &mut pinned);
+    let unboxable = unboxable_at_results(body.body);
     let mut lowerer = Lowerer {
         emitter,
         builder,
@@ -522,6 +546,8 @@ pub(crate) fn function<'p>(
         exact: body.exact,
         raised_sites: BTreeSet::new(),
         entered_raised: Vec::new(),
+        unboxable,
+        unboxed: BTreeMap::new(),
     };
     let mut env = Env::new();
     if let Some((values, caps)) = &body.this {
@@ -690,6 +716,22 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     } else {
                         range::unrefined(ty)
                     };
+                    // ADR 0107 rule 5a, step A: an `at` whose every use is unboxed reads its
+                    // tag and payload with one call and no object. The tag stays in `env`, the
+                    // scope owns the payload.
+                    if self.unboxable.contains(name.as_str())
+                        && let Bound::Rhs(Rhs::Call { function, args, .. }) = value.as_ref()
+                        && function.module == PRELUDE_MODULE
+                        && function.name == "at"
+                        && let Some(payload_kind) = unboxed_kind(ty)
+                    {
+                        let (tag, payload) = self.at_unboxed(args, env)?;
+                        self.unboxed.insert(tag, Unboxed { payload });
+                        env.insert(name.clone(), (tag, ty.clone()));
+                        scope.push((payload, payload_kind));
+                        expr = body;
+                        continue;
+                    }
                     let kind = kind(ty)?;
                     let bound = match value.as_ref() {
                         Bound::Rhs(rhs) => self.rhs(rhs, ty, env, scope, catch, body)?,
@@ -732,9 +774,20 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     arms,
                     otherwise,
                 } => {
-                    let (value, _) = self.atom(scrutinee, env)?;
                     let ty = self.atom_type(scrutinee, env);
-                    let tag = self.tag(value)?;
+                    // An unboxed option is matched by its tag, checked first (rule 9 item 7),
+                    // and its `Some` arm binds the payload, borrowed from the option.
+                    let unboxed = self.unboxed_of(scrutinee, env);
+                    let (value, tag) = match unboxed {
+                        Some((tag, option)) => {
+                            self.check_unboxed(tag, option.payload);
+                            (None, tag)
+                        }
+                        None => {
+                            let (value, _) = self.atom(scrutinee, env)?;
+                            (Some(value), self.tag(value)?)
+                        }
+                    };
                     let join = self.join();
                     let mut reached = false;
                     for arm in arms {
@@ -750,7 +803,19 @@ impl<'p> Lowerer<'_, 'p, '_> {
                                 let field_ty =
                                     range::unrefined(&self.field_type(&ty, &arm.ctor, position));
                                 kind(&field_ty)?;
-                                let field = self.field(value, position)?;
+                                let field = match (value, unboxed) {
+                                    (Some(value), _) => self.field(value, position)?,
+                                    (None, Some((_, option)))
+                                        if arm.ctor.index == 0 && position == 0 =>
+                                    {
+                                        option.payload
+                                    }
+                                    _ => {
+                                        return Err(internal(
+                                            "an arm binds a field an unboxed option lacks",
+                                        ));
+                                    }
+                                };
                                 inner.insert(name.clone(), (field, field_ty));
                             }
                         }
@@ -1678,9 +1743,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
         }
         let mut reads = FieldReads::default();
         field_reads(rest, &mut reads);
-        env.iter()
-            .filter(|(_, (word, _))| word == value)
-            .all(|(name, _)| !self.pinned.contains_key(name) && !reads.reads_field(name, index))
+        self.holders(*value, env)
+            .all(|name| !self.pinned.contains_key(name) && !reads.reads_field(name, index))
     }
 
     /// The position in `scope` of the tuple `atom` names, when `let (...) = atom in rest` can
@@ -1712,28 +1776,42 @@ impl<'p> Lowerer<'_, 'p, '_> {
             .map(|(position, _)| position)?;
         let mut later = BTreeSet::new();
         vars(rest, &mut later);
-        env.iter()
-            .filter(|(_, (word, _))| word == value)
-            .all(|(other, _)| {
+        self.holders(*value, env)
+            .all(|other| {
                 !later.contains(other) && (other == name || !self.pinned.contains_key(other))
             })
             .then_some(position)
     }
 
+    /// The names of `env` that hold `word`: those bound to it, and each unboxed option whose
+    /// payload it is (ADR 0107 amendment of 2026-12-20, step A). A `Some(x)` arm binds `x` to
+    /// the payload itself, which the option's entry in the scope owns, so the option holds it
+    /// as long as it is read. O(|env|).
+    fn holders<'a>(&'a self, word: Value, env: &'a Env) -> impl Iterator<Item = &'a String> {
+        env.iter()
+            .filter(move |(_, (value, _))| {
+                *value == word
+                    || self
+                        .unboxed
+                        .get(value)
+                        .is_some_and(|option| option.payload == word)
+            })
+            .map(|(name, _)| name)
+    }
+
     /// Whether no binding holds `word` after this point: every name bound to it, the one in
     /// use and its aliases, is dead in `later`, not pinned, and not named by `args` (#181). A
     /// `let` of another binding at its last use shares the word, so a dead name and a live
-    /// alias can hold the same word.
+    /// alias can hold the same word, and an unboxed option holds its payload
+    /// ([`Lowerer::holders`]).
     fn unheld(&self, word: Value, env: &Env, later: &BTreeSet<String>, args: &[Atom]) -> bool {
-        env.iter()
-            .filter(|(_, (value, _))| *value == word)
-            .all(|(name, _)| {
-                !later.contains(name)
-                    && !self.pinned.contains_key(name)
-                    && !args
-                        .iter()
-                        .any(|arg| matches!(arg, Atom::Var(n) if n == name))
-            })
+        self.holders(word, env).all(|name| {
+            !later.contains(name)
+                && !self.pinned.contains_key(name)
+                && !args
+                    .iter()
+                    .any(|arg| matches!(arg, Atom::Var(n) if n == name))
+        })
     }
 
     /// The entries of `scope` that `inner`, a nested expression, uses for the last time before
@@ -1757,10 +1835,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
             let Some(&(owned, kind)) = scope.get(position) else {
                 break;
             };
-            // Every binding of the word: an alias that did not move shares it.
-            let moves = env
-                .iter()
-                .any(|(name, (value, _))| *value == owned && used.contains(name))
+            // Every binding of the word: an alias that did not move shares it, and an unboxed
+            // option holds its payload.
+            let moves = self.holders(owned, env).any(|name| used.contains(name))
                 && self.unheld(owned, env, &later, &[]);
             if moves {
                 scope.remove(position);
@@ -1845,6 +1922,16 @@ impl<'p> Lowerer<'_, 'p, '_> {
             .filter_map(|key| key.strip_prefix('@'))
             .map(str::to_owned)
             .collect();
+        // Rule 3a: a closure's environment is a uniform position, which takes no unboxed
+        // option in step A.
+        if let Some((name, _)) = captures.iter().find(|(name, _)| {
+            env.get(name)
+                .is_some_and(|(value, _)| self.unboxed.contains_key(value))
+        }) {
+            return Err(internal(format!(
+                "the unboxed option `{name}` is captured as a word"
+            )));
+        }
         let count = captures.len();
         let values: Vec<Value> = captures
             .iter()
@@ -3072,6 +3159,29 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 span,
                 ..
             } => {
+                // ADR 0107 rule 5a, step A: `or_else` and `is_some` on an unboxed option read
+                // its tag, checked first (rule 9 item 7), with no call.
+                if function.module == PRELUDE_MODULE
+                    && matches!(function.name.as_str(), "or_else" | "is_some")
+                    && let Some((tag, option)) =
+                        args.first().and_then(|first| self.unboxed_of(first, env))
+                {
+                    self.check_unboxed(tag, option.payload);
+                    let some = self.builder.ins().icmp_imm_s(IntCC::Equal, tag, 0);
+                    if function.name == "is_some" {
+                        return Ok(self.flag(some));
+                    }
+                    // `default` is an atom, so it was evaluated before the call whatever the
+                    // option is (`spec/14 §1`); the select keeps that order.
+                    let default = args
+                        .get(1)
+                        .ok_or_else(|| internal("`or_else` lacks its default"))?;
+                    let (default, _) = self.atom(default, env)?;
+                    let chosen = self.builder.ins().select(some, option.payload, default);
+                    // As `una_rt_or_else`, the result holds a reference of its own.
+                    self.retain(chosen, kind(ty)?);
+                    return Ok(chosen);
+                }
                 let mut values = Vec::new();
                 for arg in args {
                     values.push(self.atom(arg, env)?.0);
@@ -3297,6 +3407,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let (value, ty) = env
                     .get(name.as_str())
                     .ok_or_else(|| internal(format!("`{name}` is not bound")))?;
+                // Rule 3a: the lowering never passes an unboxed option's tag where a word of
+                // type `Option` is expected.
+                if self.unboxed.contains_key(value) {
+                    return Err(internal(format!(
+                        "the unboxed option `{name}` is used as a word"
+                    )));
+                }
                 (*value, kind(ty)?)
             }
             Atom::Bool(value) => (
@@ -3501,6 +3618,60 @@ impl<'p> Lowerer<'_, 'p, '_> {
     fn call(&mut self, name: &'static str, args: &[Value]) -> Result<Value, CodegenError> {
         self.runtime(name, args)
             .ok_or_else(|| internal(format!("`{name}` returns nothing")))
+    }
+
+    /// The runtime function `name` of `crate::RUNTIME_PAIRS` applied to `args`: its two
+    /// words, which the runtime returns as a `#[repr(C)]` pair of words, in two registers.
+    fn runtime_pair(
+        &mut self,
+        name: &'static str,
+        args: &[Value],
+    ) -> Result<(Value, Value), CodegenError> {
+        let id = *self
+            .emitter
+            .runtime
+            .get(name)
+            .ok_or_else(|| internal(format!("`{name}` is not imported")))?;
+        let callee = self
+            .emitter
+            .module
+            .declare_func_in_func(id, self.builder.func);
+        let call = self.builder.ins().call(callee, args);
+        match *self.builder.inst_results(call) {
+            [first, second] => Ok((first, second)),
+            _ => Err(internal(format!("`{name}` does not return two words"))),
+        }
+    }
+
+    /// `at(xs, index)` read as an unboxed option (ADR 0107 rule 5a, step A): one call of
+    /// `una_rt_at_read`, which makes no object and reads a tagged index with no `BigInt`. Its
+    /// tag, 0 for `Some` and 1 for `None`, and its payload, the item with one reference that
+    /// the caller owns, or 0.
+    fn at_unboxed(&mut self, args: &[Atom], env: &Env) -> Result<(Value, Value), CodegenError> {
+        let [list, index] = args else {
+            return Err(internal("`at` takes a list and an index"));
+        };
+        let (list, _) = self.atom(list, env)?;
+        let (index, _) = self.atom(index, env)?;
+        self.runtime_pair("una_rt_at_read", &[list, index])
+    }
+
+    /// The unboxed option that `atom` names, if it names one: its tag and its payload.
+    fn unboxed_of(&self, atom: &Atom, env: &Env) -> Option<(Value, Unboxed)> {
+        let Atom::Var(name) = atom else {
+            return None;
+        };
+        let (tag, _) = env.get(name.as_str())?;
+        self.unboxed.get(tag).map(|option| (*tag, *option))
+    }
+
+    /// The check at each use of an unboxed option's tag (ADR 0107 amendment of 2026-12-20,
+    /// rule 9 item 7): the tag is 0 or 1, and the payload is 0 under `None`. A failed check
+    /// goes to the internal fault of generated code, the trap that `Expr::Unreachable` lowers
+    /// to, never on. Every build carries it: one test and one conditional trap.
+    fn check_unboxed(&mut self, tag: Value, payload: Value) {
+        let wrong = unboxed_fault(&mut self.builder, tag, payload);
+        self.builder.ins().trapnz(wrong, TRAP);
     }
 
     /// The borrowed word of field, item or captured value `index` of `object`.
@@ -4911,6 +5082,318 @@ fn source_name(name: &str) -> String {
 /// The word of `None`, the variant of `Option` at position 1, without fields.
 const NONE: i64 = (1 << 1) | 1;
 
+/// Whether the tag and payload of an unboxed option break rule 3a's form, as a flag: the tag
+/// is not 0 or 1, or the tag is 1 (`None`) and the payload is not 0 (ADR 0107 amendment of
+/// 2026-12-20, rule 9 item 7). No branch.
+fn unboxed_fault(builder: &mut FunctionBuilder<'_>, tag: Value, payload: Value) -> Value {
+    let wrong_tag = builder.ins().icmp_imm_u(IntCC::UnsignedGreaterThan, tag, 1);
+    let none = builder.ins().icmp_imm_s(IntCC::Equal, tag, 1);
+    let held = builder.ins().icmp_imm_s(IntCC::NotEqual, payload, 0);
+    let wrong_none = builder.ins().band(none, held);
+    builder.ins().bor(wrong_tag, wrong_none)
+}
+
+/// The kind of the payload of `ty`, when `ty` is an `Option` that step A holds unboxed (ADR
+/// 0107 amendment of 2026-12-20, rule 3a, "Which types"): `Option[S]` of the prelude, with `S`
+/// an `Int` or a fixed-width integer, refined or not, or a `Bool`. A measured type reaches the
+/// lowering as its magnitude. `Decimal`, `F32`, `F64` and every other type are not in the set,
+/// and a type parameter is not concrete.
+fn unboxed_kind(ty: &Type) -> Option<Kind> {
+    let Type::Base {
+        base: Base::Named { module, name, args },
+        ..
+    } = ty
+    else {
+        return None;
+    };
+    if module != PRELUDE_MODULE || name != "Option" {
+        return None;
+    }
+    let [Type::Base { base, .. }] = args.as_slice() else {
+        return None;
+    };
+    match base {
+        Base::Int | Base::Fixed(_) => Some(Kind::Int),
+        Base::Bool => Some(Kind::Bool),
+        Base::F64
+        | Base::Decimal(_)
+        | Base::F32
+        | Base::Text
+        | Base::Unit
+        | Base::Hashed
+        | Base::ReplyRight
+        | Base::Named { .. }
+        | Base::Param(_)
+        | Base::Tuple(_)
+        | Base::Unknown => None,
+    }
+}
+
+/// The binders of `body` whose value can stay an unboxed option in step A of ADR 0107 rule 12
+/// (amendment of 2026-12-20, rules 3a and 5a): each is bound once in `body`, lambdas included,
+/// by a `let` of the prelude's `at` whose type [`unboxed_kind`] takes, and every use of it is
+/// unboxed: the option of `or_else` (but as its own default), of `is_some`, or the scrutinee of
+/// a `case`, which `is` and `when` elaborate to. Any other use is a word use, and so is every
+/// use inside a lambda, a `checked` predicate or a task, which capture the option whole: the
+/// binder then keeps today's heap option. One pass over `body`, O(size of `body`).
+fn unboxable_at_results(body: &Expr) -> BTreeSet<String> {
+    let mut walk = Unboxable::default();
+    walk.expr(body, false);
+    let Unboxable {
+        candidates,
+        bound,
+        words,
+    } = walk;
+    candidates
+        .into_iter()
+        .filter(|name| bound.get(name) == Some(&1) && !words.contains(name))
+        .collect()
+}
+
+/// What [`unboxable_at_results`] gathers in its walk.
+#[derive(Default)]
+struct Unboxable {
+    /// The binders of an `at` of a type that step A holds unboxed, outside any capture.
+    candidates: BTreeSet<String>,
+    /// How many times each name is bound.
+    bound: BTreeMap<String, usize>,
+    /// The names used as words.
+    words: BTreeSet<String>,
+}
+
+impl Unboxable {
+    /// A binding of `name`.
+    fn bind(&mut self, name: &str) {
+        *self.bound.entry(name.to_owned()).or_default() += 1;
+    }
+
+    /// A use of `atom` as a word.
+    fn word(&mut self, atom: &Atom) {
+        if let Atom::Var(name) = atom {
+            self.words.insert(name.clone());
+        }
+    }
+
+    /// Uses of `atoms` as words.
+    fn words(&mut self, atoms: &[Atom]) {
+        for atom in atoms {
+            self.word(atom);
+        }
+    }
+
+    /// A use of `atom` where an unboxed option may stand: a word use when `captured`.
+    fn unboxed_use(&mut self, atom: &Atom, captured: bool) {
+        if captured {
+            self.word(atom);
+        }
+    }
+
+    /// The uses and bindings of `expr`; `captured` when a closure or a task holds it.
+    fn expr(&mut self, expr: &Expr, captured: bool) {
+        match expr {
+            Expr::Atom { atom, .. } => self.word(atom),
+            Expr::Let {
+                name,
+                ty,
+                value,
+                body,
+                ..
+            } => {
+                self.bind(name);
+                match value.as_ref() {
+                    Bound::Rhs(rhs) => {
+                        let at = matches!(
+                            rhs,
+                            Rhs::Call { function, .. }
+                                if function.module == PRELUDE_MODULE && function.name == "at"
+                        );
+                        if at && !captured && unboxed_kind(&range::unrefined(ty)).is_some() {
+                            self.candidates.insert(name.clone());
+                        }
+                        self.rhs(rhs, captured);
+                    }
+                    Bound::Expr(inner) => self.expr(inner, captured),
+                }
+                self.expr(body, captured);
+            }
+            Expr::LetTuple {
+                names, value, body, ..
+            } => {
+                for (name, _) in names {
+                    self.bind(name);
+                }
+                self.word(value);
+                self.expr(body, captured);
+            }
+            Expr::Loop {
+                source,
+                var,
+                state,
+                init,
+                body,
+                on_stop,
+                ..
+            } => {
+                self.source(source, captured);
+                self.bind(&var.0);
+                for (name, _) in state {
+                    self.bind(name);
+                }
+                self.words(init);
+                self.expr(body, captured);
+                if let Some(on_stop) = on_stop {
+                    for (name, _) in &on_stop.state {
+                        self.bind(name);
+                    }
+                    self.expr(&on_stop.body, captured);
+                }
+            }
+            Expr::Exit { state, .. } => self.words(state),
+            Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
+                for task in tasks {
+                    self.expr(task, true);
+                }
+            }
+            Expr::TogetherFor {
+                source, var, task, ..
+            } => {
+                self.source(source, true);
+                self.bind(&var.0);
+                self.expr(task, true);
+            }
+            Expr::Tasks { bound, body, .. } => {
+                if let Some((bound, _)) = bound {
+                    self.word(bound);
+                }
+                self.expr(body, true);
+            }
+            Expr::Start { task, rights, .. } => {
+                for name in rights {
+                    self.words.insert(name.clone());
+                }
+                self.expr(task, true);
+            }
+            Expr::Quiet { body, .. } | Expr::Attempt { body, .. } => self.expr(body, captured),
+            Expr::If {
+                cond,
+                then,
+                otherwise,
+            } => {
+                self.word(cond);
+                self.expr(then, captured);
+                self.expr(otherwise, captured);
+            }
+            Expr::Case {
+                scrutinee,
+                arms,
+                otherwise,
+            } => {
+                self.unboxed_use(scrutinee, captured);
+                for arm in arms {
+                    for name in arm.binds.iter().flatten() {
+                        self.bind(name);
+                    }
+                    self.expr(&arm.body, captured);
+                }
+                if let Some(otherwise) = otherwise {
+                    self.expr(otherwise, captured);
+                }
+            }
+            Expr::Fail { args, .. } => self.words(args),
+            Expr::Handle {
+                body,
+                error,
+                handler,
+            } => {
+                self.expr(body, captured);
+                self.bind(error);
+                self.expr(handler, captured);
+            }
+            Expr::Within { deadline, body, .. } => {
+                self.word(deadline);
+                self.expr(body, captured);
+            }
+            Expr::With { source, body, .. } => {
+                match source {
+                    Source::Rebind(_) => {}
+                    Source::Handler { args, .. } => self.words(args),
+                }
+                self.expr(body, captured);
+            }
+            Expr::Unreachable { .. } => {}
+        }
+    }
+
+    /// The uses and bindings of `rhs`; `captured` as for [`Unboxable::expr`].
+    fn rhs(&mut self, rhs: &Rhs, captured: bool) {
+        match rhs {
+            Rhs::Call { function, args, .. } if function.module == PRELUDE_MODULE => {
+                match (function.name.as_str(), args.as_slice()) {
+                    // The option of `or_else`, unless it is its own default too.
+                    ("or_else", [option, default]) => {
+                        if option == default {
+                            self.word(option);
+                        } else {
+                            self.unboxed_use(option, captured);
+                        }
+                        self.word(default);
+                    }
+                    ("is_some", [option]) => self.unboxed_use(option, captured),
+                    _ => self.words(args),
+                }
+            }
+            Rhs::Call { args, .. }
+            | Rhs::Prim { args, .. }
+            | Rhs::Op { args, .. }
+            | Rhs::Construct { args, .. }
+            | Rhs::Tuple(args)
+            | Rhs::List(args) => self.words(args),
+            Rhs::Atom(atom)
+            | Rhs::Field { value: atom, .. }
+            | Rhs::Declassify { arg: atom, .. } => self.word(atom),
+            Rhs::Apply { callee, args, .. } => {
+                self.word(callee);
+                self.words(args);
+            }
+            Rhs::Lambda { params, body, .. } => {
+                for (name, _) in params {
+                    self.bind(name);
+                }
+                self.expr(body, true);
+            }
+            Rhs::Checked {
+                value,
+                it,
+                predicate,
+                args,
+                ..
+            } => {
+                self.word(value);
+                self.words(args);
+                self.bind(it);
+                self.expr(predicate, true);
+            }
+        }
+    }
+
+    /// The uses of what a loop visits; `captured` as for [`Unboxable::expr`].
+    fn source(&mut self, source: &LoopSource, captured: bool) {
+        match source {
+            LoopSource::List(list) => self.word(list),
+            LoopSource::Range { low, high, .. } => {
+                self.word(low);
+                self.word(high);
+            }
+            LoopSource::Until { cond, .. } => self.expr(cond, captured),
+            LoopSource::Ever { within } => {
+                if let Some((deadline, _)) = within {
+                    self.word(deadline);
+                }
+            }
+        }
+    }
+}
+
 /// The bindings other words borrow from in `expr`: the scrutinees of `case`, the tuples of
 /// `let (...)`, and the lists and states that loops visit, in it and in the lambdas it makes,
 /// each with the number of expressions that borrow from it.
@@ -5871,5 +6354,238 @@ mod tests {
         );
         assert_eq!(take(&int("-7"), &var("u")), None);
         assert_eq!(take(&var("u"), &int("0")), None);
+    }
+
+    /// The check of rule 9 item 7 (ADR 0107 amendment of 2026-12-20, D-A1 of #3161): a tag of
+    /// 0, or a tag of 1 with a payload of 0, passes; any other tag, or a `None` with a payload,
+    /// is a fault.
+    #[test]
+    fn the_unboxed_check_takes_exactly_the_forms_of_rule_3a_3161() {
+        for tag in [0_i64, 1, 2, 3, -1, i64::MIN, i64::MAX] {
+            for payload in [0_i64, 1, 2, 21, -1] {
+                let wrong = folded(tag, |builder, tag| {
+                    let payload = builder.ins().iconst(types::I64, payload);
+                    unboxed_fault(builder, tag, payload)
+                });
+                let expected = !(tag == 0 || (tag == 1 && payload == 0));
+                assert_eq!(wrong != 0, expected, "tag {tag}, payload {payload}");
+            }
+        }
+    }
+
+    /// A span for hand-written Core.
+    fn span() -> Span {
+        let mut db = una_syntax::SourceDb::new();
+        Span::new(db.add("walk.una", b""), 0, 0)
+    }
+
+    /// `Option[inner]` of the prelude.
+    fn option_of(inner: Base) -> Type {
+        base(Base::Named {
+            module: PRELUDE_MODULE.to_owned(),
+            name: "Option".to_owned(),
+            args: vec![base(inner)],
+        })
+    }
+
+    fn var(name: &str) -> Atom {
+        Atom::Var(name.to_owned())
+    }
+
+    /// A call of the prelude's `name`.
+    fn prelude_call(name: &str, args: Vec<Atom>) -> Rhs {
+        Rhs::Call {
+            function: Path {
+                module: PRELUDE_MODULE.to_owned(),
+                name: name.to_owned(),
+            },
+            type_args: Vec::new(),
+            args,
+            arg_spans: Vec::new(),
+            span: span(),
+        }
+    }
+
+    /// `let name: ty = rhs in body`.
+    fn bind(name: &str, ty: Type, rhs: Rhs, body: Expr) -> Expr {
+        Expr::Let {
+            name: name.to_owned(),
+            ty,
+            value: Box::new(Bound::Rhs(rhs)),
+            body: Box::new(body),
+            span: span(),
+            written: false,
+        }
+    }
+
+    fn returned(atom: Atom) -> Expr {
+        Expr::Atom { atom, span: span() }
+    }
+
+    /// `let o: Option[inner] = at(xs, 0)`, then `uses` of `o`, then `v`.
+    fn read_then(inner: Base, uses: Vec<(&str, Type, Rhs)>) -> Expr {
+        let mut body = returned(var("v"));
+        for (name, ty, rhs) in uses.into_iter().rev() {
+            body = bind(name, ty, rhs, body);
+        }
+        bind(
+            "o",
+            option_of(inner),
+            prelude_call("at", vec![var("xs"), Atom::Int("0".to_owned())]),
+            body,
+        )
+    }
+
+    fn or_else(default: Atom) -> (&'static str, Type, Rhs) {
+        (
+            "v",
+            base(Base::Int),
+            prelude_call("or_else", vec![var("o"), default]),
+        )
+    }
+
+    fn unboxable(expr: &Expr) -> Vec<String> {
+        unboxable_at_results(expr).into_iter().collect()
+    }
+
+    /// The binders of step A (ADR 0107 amendment of 2026-12-20, rule 12): an `at` of a type in
+    /// rule 3a's set whose every use is `or_else`, `is_some` or a `case`; any word use, a
+    /// capture, a second binding or a type outside the set keeps the heap option.
+    #[test]
+    fn only_an_at_of_a_word_sized_type_used_unboxed_alone_is_unboxed_3161() {
+        let some = Ctor {
+            kind: Path {
+                module: PRELUDE_MODULE.to_owned(),
+                name: "Option".to_owned(),
+            },
+            name: "Some".to_owned(),
+            index: 0,
+        };
+        let case = Expr::Case {
+            scrutinee: var("o"),
+            arms: vec![una_core::Arm {
+                ctor: some,
+                binds: vec![Some("x".to_owned())],
+                body: returned(var("x")),
+            }],
+            otherwise: Some(Box::new(returned(Atom::Int("0".to_owned())))),
+        };
+        let unboxed = bind(
+            "o",
+            option_of(Base::Int),
+            prelude_call("at", vec![var("xs"), Atom::Int("0".to_owned())]),
+            bind(
+                "v",
+                base(Base::Int),
+                prelude_call("or_else", vec![var("o"), Atom::Int("0".to_owned())]),
+                bind(
+                    "b",
+                    base(Base::Bool),
+                    prelude_call("is_some", vec![var("o")]),
+                    case,
+                ),
+            ),
+        );
+        assert_eq!(unboxable(&unboxed), ["o"]);
+        let zero = || Atom::Int("0".to_owned());
+        for inner in [
+            Base::Int,
+            Base::Fixed(IntType::U8),
+            Base::Fixed(IntType::U64),
+        ] {
+            assert_eq!(unboxable(&read_then(inner, vec![or_else(zero())])), ["o"]);
+        }
+        let flag = read_then(
+            Base::Bool,
+            vec![(
+                "v",
+                base(Base::Bool),
+                prelude_call("or_else", vec![var("o"), Atom::Bool(false)]),
+            )],
+        );
+        assert_eq!(unboxable(&flag), ["o"]);
+        let none: Vec<String> = Vec::new();
+        for inner in [
+            Base::Decimal(2),
+            Base::F32,
+            Base::F64,
+            Base::Text,
+            Base::Param("T".to_owned()),
+        ] {
+            assert_eq!(unboxable(&read_then(inner, vec![or_else(zero())])), none);
+        }
+        // Its own default, `==`, a generic call, a returned option and a capture are word uses.
+        let own = read_then(Base::Int, vec![or_else(var("o"))]);
+        assert_eq!(unboxable(&own), none);
+        let compared = read_then(
+            Base::Int,
+            vec![(
+                "v",
+                base(Base::Bool),
+                Rhs::Prim {
+                    prim: Prim::Eq,
+                    args: vec![var("o"), var("o")],
+                    arg_spans: Vec::new(),
+                    span: span(),
+                },
+            )],
+        );
+        assert_eq!(unboxable(&compared), none);
+        let generic = read_then(
+            Base::Int,
+            vec![(
+                "v",
+                base(Base::Int),
+                Rhs::Call {
+                    function: Path {
+                        module: "main".to_owned(),
+                        name: "value_or".to_owned(),
+                    },
+                    type_args: vec![base(Base::Int)],
+                    args: vec![var("o"), zero()],
+                    arg_spans: Vec::new(),
+                    span: span(),
+                },
+            )],
+        );
+        assert_eq!(unboxable(&generic), none);
+        let whole = bind(
+            "o",
+            option_of(Base::Int),
+            prelude_call("at", vec![var("xs"), zero()]),
+            returned(var("o")),
+        );
+        assert_eq!(unboxable(&whole), none);
+        let lambda = read_then(
+            Base::Int,
+            vec![(
+                "v",
+                base(Base::Int),
+                Rhs::Lambda {
+                    params: Vec::new(),
+                    body: Box::new(bind(
+                        "w",
+                        base(Base::Int),
+                        prelude_call("or_else", vec![var("o"), zero()]),
+                        returned(var("w")),
+                    )),
+                    function: None,
+                },
+            )],
+        );
+        assert_eq!(unboxable(&lambda), none);
+        // A name bound twice is never unboxed.
+        let twice = read_then(
+            Base::Int,
+            vec![
+                or_else(zero()),
+                (
+                    "o",
+                    option_of(Base::Int),
+                    prelude_call("at", vec![var("xs"), zero()]),
+                ),
+            ],
+        );
+        assert_eq!(unboxable(&twice), none);
     }
 }

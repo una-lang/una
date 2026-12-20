@@ -1,0 +1,33 @@
+-- test: a recursion that holds an `Option` read by `at` across each recursive call reaches the same maximum call depth natively, where the option stays off the heap, as in the interpreter, and aborts there with U6003 (ADR 0107 amendment of 2026-12-20, rule 11 item 8, the frame test; spec/11 §7)
+-- spec: spec/16 §5
+-- grant: console
+-- expect: run-output "level 0 1"
+-- expect: run-output "level 1000 1"
+-- expect: run-output "level 2000 1"
+-- expect: run-output "level 3000 1"
+-- expect: run-output "level 4000 1"
+-- expect: run-output "level 5000 1"
+-- expect: run-output "level 6000 1"
+-- expect: run-output "level 7000 1"
+-- expect: run-output "level 8000 1"
+-- expect: run-output "level 9000 1"
+-- expect: error U6003 at src/depth.una:25:18
+module depth
+
+--- Recurses without end, printing each thousandth level, with an option of an item of `xs`
+--- live across each call.
+descend(xs: List[Int], level: Int) -> Int
+  uses @console: Console[print]
+=
+  const o = xs.at(index: level mod 4)
+  if level mod 1000 == 0
+    @console.print("level {level} {o.or_else(default: -1)}")
+  const deeper = descend(xs, level: level + 1)
+  deeper + o.or_else(default: 0)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const big = 4611686018427387904 + 1
+  const reached = descend([1, big, 3], level: 0)
+  @console.print("depth {reached}")
