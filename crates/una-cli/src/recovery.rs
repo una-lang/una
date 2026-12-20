@@ -147,11 +147,12 @@ pub(crate) fn canonical_by_declaration(
     kept_text: &str,
     canonical: &str,
     kept: &[Kept],
+    reordered: &[una_fmt::Reordered],
 ) -> Vec<Diagnostic> {
     let mut sources = SourceDb::new();
     let id = sources.add(path, kept_text.as_bytes());
     let mut out = Vec::new();
-    for mut diagnostic in una_fmt::differences(&sources, id, canonical) {
+    for mut diagnostic in una_fmt::differences_with(&sources, id, canonical, reordered) {
         let start = diagnostic.primary.start.line as usize;
         let Some(declaration) = kept
             .iter()

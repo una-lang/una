@@ -13,9 +13,9 @@ mod lines;
 mod rewrite;
 mod spacing;
 
-pub use diff::differences;
-pub use layout::{format, format_with};
-pub use rewrite::Constructors;
+pub use diff::{differences, differences_with};
+pub use layout::{format, format_reporting, format_with};
+pub use rewrite::{Constructors, Reordered};
 
 use una_syntax::{Interner, KeywordSet, SourceDb, lex_in, parse};
 

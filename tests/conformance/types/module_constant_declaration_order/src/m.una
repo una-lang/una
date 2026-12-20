@@ -1,12 +1,13 @@
--- test: a constant's constructor written out of declaration order on a line with a comment is evaluated in declaration order, so the first division by zero reported is the declared field's
+-- test: a constant's constructor written out of declaration order on a line with a comment is evaluated in declaration order, so the first division by zero reported is the declared field's; since ADR 0020's amendment of 2026-12-04 the comment no longer makes the written order canonical, so the line is U7001 too
 -- spec: spec/04 §3
--- expect: error U2041 at src/m.una:12:6
+-- expect: error U7001 at src/m.una:12:1
+-- expect: error U2041 at src/m.una:13:6
 module m
 
 pub kind Point
   x: Int
   y: Int
 
--- The comment inside the call keeps the written order canonical (spec/15 §6).
+-- The comment inside the call no longer keeps the written order canonical (spec/15 §6).
 pub const p: Point = Point(y: 1 / 0, -- written first, evaluated second
   x: 2 / 0)

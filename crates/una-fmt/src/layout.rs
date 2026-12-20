@@ -6,7 +6,7 @@ use una_syntax::ast::File;
 use una_syntax::{Comment, Interner, KeywordSet, Lexed, SourceFile, Token, TokenKind};
 
 use crate::lines::{Line, SourceLines, logical_lines};
-use crate::rewrite::{Constructors, Rewrites, collect};
+use crate::rewrite::{Constructors, Region, Reordered, Rewrites, collect};
 use crate::spacing::Spacer;
 
 /// The canonical form of a file that lexed and parsed without errors (ADR 0020), on its own:
@@ -35,6 +35,19 @@ pub fn format_with(
     interner: &Interner,
     constructors: &Constructors,
 ) -> String {
+    format_reporting(source, lexed, file, interner, constructors).0
+}
+
+/// [`format_with`], with the constructors whose arguments the canonical form puts in the order
+/// of their fields, in source order, for the message of U7001 ([`crate::differences_with`],
+/// ADR 0020, amendment of 2026-12-04, item 6).
+pub fn format_reporting(
+    source: &SourceFile,
+    lexed: &Lexed,
+    file: &File,
+    interner: &Interner,
+    constructors: &Constructors,
+) -> (String, Vec<Reordered>) {
     let lines = logical_lines(&lexed.tokens);
     let rewrites = collect(
         file,
@@ -43,6 +56,7 @@ pub fn format_with(
         &lines,
         interner,
         constructors,
+        lexed.keywords,
     );
     let layout = Layout {
         text: source.text(),
@@ -59,9 +73,14 @@ pub fn format_with(
         lines: &lines,
         rewrites: &rewrites,
         soft_wrap: lexed.keywords >= KeywordSet::V0_4,
+        strict: lexed.keywords >= KeywordSet::V0_3,
         interner,
     };
-    layout.render(file, interner)
+    let text = layout.render(file, interner);
+    let mut reordered = rewrites.reordered;
+    // An inner constructor is found before the one that holds it.
+    reordered.sort_by_key(|constructor| constructor.start);
+    (text, reordered)
 }
 
 /// One line of code in the output: a logical line, or several merged (ADR 0020 rule 4).
@@ -157,8 +176,84 @@ struct Layout<'a> {
     /// (ADR 0125, amendment of 2026-10-25). Editions 0.1 to 0.3 keep each logical line without
     /// comments on one line, whatever its width.
     soft_wrap: bool,
+    /// Whether a line with kept breaks prints a reordered constructor by ADR 0020, amendment
+    /// of 2026-12-04, item 3: editions 0.3 and later, where a comment no longer exempts a
+    /// constructor from declaration order. In editions 0.1 and 0.2 no reordering reaches such
+    /// a line.
+    strict: bool,
     /// The names of the file's words, for the spacing of contextual keywords.
     interner: &'a Interner,
+}
+
+/// The printed lines of a logical line with kept breaks, built token by token and comment by
+/// comment (ADR 0020 rules 2 and 9, amendment of 2026-12-04, item 3).
+struct Printer<'a> {
+    lines: Vec<String>,
+    spacer: Option<Spacer<'a>>,
+    previous: Option<&'a TokenKind>,
+    /// The source line of the last token or comment printed on the current line.
+    source_line: Option<usize>,
+    /// Whether the current line ends with a comment, so that nothing more goes on it.
+    commented: bool,
+}
+
+impl<'a> Printer<'a> {
+    fn new() -> Printer<'a> {
+        Printer {
+            lines: vec![String::new()],
+            spacer: None,
+            previous: None,
+            source_line: None,
+            commented: false,
+        }
+    }
+
+    /// Starts a new printed line, unless the current one is empty.
+    fn newline(&mut self) {
+        if self.lines.last().is_some_and(|line| !line.is_empty()) {
+            self.lines.push(String::new());
+        }
+        self.commented = false;
+    }
+
+    /// Appends `text` to the current line, after one space when `space` and the line is not
+    /// empty.
+    fn push(&mut self, space: bool, text: &str) {
+        match self.lines.last_mut() {
+            Some(line) => {
+                if space && !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(text);
+            }
+            None => self.lines.push(text.to_owned()),
+        }
+    }
+
+    /// Appends a token, with the space of ADR 0020 rule 3 unless it starts its line.
+    fn token(&mut self, kind: &'a TokenKind, text: &str, interner: &'a Interner) {
+        if self.commented {
+            self.newline();
+        }
+        let space = match (self.previous, self.spacer.as_mut()) {
+            (Some(previous), Some(spacer)) => spacer.space(previous, kind),
+            _ => {
+                self.spacer = Some(Spacer::new(kind, interner));
+                false
+            }
+        };
+        self.previous = Some(kind);
+        self.push(space, text);
+    }
+
+    /// Appends a comment, after one space unless it starts its line; it ends its line.
+    fn comment(&mut self, text: &str) {
+        if self.commented {
+            self.newline();
+        }
+        self.push(true, text);
+        self.commented = true;
+    }
 }
 
 fn is_layout(kind: &TokenKind) -> bool {
@@ -168,7 +263,7 @@ fn is_layout(kind: &TokenKind) -> bool {
     )
 }
 
-impl Layout<'_> {
+impl<'a> Layout<'a> {
     fn token_text(&self, index: usize) -> &str {
         self.tokens
             .get(index)
@@ -385,10 +480,11 @@ impl Layout<'_> {
             !output.inside.is_empty() || (self.soft_wrap && output.trailing.is_some());
         // The tokens in printing order, and where each logical line after the first starts in
         // it. Lines that rule 4 merges are joined: the breaks kept are those inside a logical
-        // line, never the ones a merge removes (#2661). A comment inside the line blocks every
-        // merge and every reordering already (`rewrite.rs`); a comment at its end does not, so
-        // a reordering whose parts span source lines is left out where the breaks are kept, or
-        // the parts would be printed on the lines of their source and out of order (#2661).
+        // line, never the ones a merge removes (#2661). In editions 0.1 and 0.2 a comment inside
+        // the line blocks every merge and every reordering already (`rewrite.rs`). From edition
+        // 0.3 a line with kept breaks is printed by `kept_lines`, which reorders a constructor
+        // by ADR 0020's amendment of 2026-12-04, item 3; this sequence then serves only lines
+        // without kept breaks.
         let mut sequence = Vec::new();
         let mut joins = Vec::new();
         for line in self
@@ -451,9 +547,19 @@ impl Layout<'_> {
         }
         let blank = self.source.blank_before(self.source.line(output.start));
         // Edition 0.4: a line without comments wraps at its separators (ADR 0125). Without a
-        // comment, `physical` is one line.
+        // comment, `physical` is one line. From edition 0.3, a line with kept breaks is printed
+        // token by token, so that a constructor out of order is reordered on it (ADR 0020,
+        // amendment of 2026-12-04, items 1 and 3).
         let wrapped = if self.soft_wrap && !keeps_breaks {
             self.wrap(output.depth, &sequence)
+        } else if self.strict && keeps_breaks {
+            Some(
+                self.kept_lines(output)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(rank, text)| (text, output.depth + usize::from(rank > 0)))
+                    .collect(),
+            )
         } else {
             None
         };
@@ -599,6 +705,302 @@ impl Layout<'_> {
             sequence.push(index);
             index += 1;
         }
+    }
+
+    /// The printed lines of `output`, a line with kept breaks of edition 0.3 or later: its
+    /// tokens and comments on their source lines, as rule 2 and rule 9 keep them, with every
+    /// region in canonical order. A constructor whose parentheses sit on one source line is
+    /// reordered in place; any other is printed one argument per line (ADR 0020, amendment of
+    /// 2026-12-04, item 3). The comment at its end ends its last line. Each token and comment
+    /// is printed once; finding the owner of a comment is a binary search: O(t + c log t).
+    fn kept_lines(&self, output: &Output) -> Vec<String> {
+        let mut printer = Printer::new();
+        let mut first = true;
+        for line in self
+            .lines
+            .get(output.first_line..=output.last_line)
+            .unwrap_or_default()
+        {
+            // A merged line joins the one before it (ADR 0020 rule 4): no break there.
+            if !first {
+                printer.source_line = Some(self.source.line(self.start_of(line.first)));
+            }
+            first = false;
+            self.walk(line.first, line.last, None, &mut printer);
+        }
+        if let Some(comment) = output.trailing {
+            printer.comment(self.comment_text(comment));
+        }
+        printer.lines.retain(|line| !line.is_empty());
+        printer.lines
+    }
+
+    /// Prints the tokens `first..=last` with the comments between them, breaking where the
+    /// source breaks, and every region in canonical order. `expanding` is the region whose first
+    /// part starts at `first` and must not expand again.
+    fn walk(&self, first: usize, last: usize, expanding: Option<usize>, printer: &mut Printer<'a>) {
+        let mut index = first;
+        // The end of the last token walked in source order: the comments after it and before
+        // the next token are printed before that token.
+        let mut previous_end: Option<usize> = None;
+        while index <= last {
+            let Some(token) = self.tokens.get(index) else {
+                break;
+            };
+            if is_layout(&token.kind) || self.rewrites.dropped.contains(&index) {
+                index += 1;
+                continue;
+            }
+            let region = self
+                .rewrites
+                .regions
+                .get(&index)
+                .filter(|_| expanding != Some(index));
+            // The comments inside a constructor printed one argument per line are its own.
+            if let Some(end) = previous_end
+                && region.is_none_or(|region| self.splits(index, region).is_none())
+            {
+                self.comments_between(end, token.span.start, printer);
+            }
+            if let Some(region) = region
+                && let Some(next) = self.walk_region(index, region, printer)
+            {
+                previous_end = Some(self.end_of(next - 1));
+                index = next;
+                continue;
+            }
+            self.print_token(index, printer);
+            previous_end = Some(token.span.end);
+            index += 1;
+        }
+    }
+
+    /// Prints the token `index`, on a new line when its source line differs from the last one
+    /// printed (ADR 0020 rule 2).
+    fn print_token(&self, index: usize, printer: &mut Printer<'a>) {
+        let Some(token) = self.tokens.get(index) else {
+            return;
+        };
+        let line = self.source.line(token.span.start);
+        if printer.source_line.is_some_and(|previous| previous != line) {
+            printer.newline();
+        }
+        printer.token(&token.kind, self.token_text(index), self.interner);
+        printer.source_line = Some(line);
+    }
+
+    /// Prints the comments that start in `start..end`, each on its source line.
+    fn comments_between(&self, start: usize, end: usize, printer: &mut Printer<'_>) {
+        let from = self
+            .comments
+            .partition_point(|comment| comment.span.start < start);
+        for (index, comment) in self.comments.iter().enumerate().skip(from) {
+            if comment.span.start >= end {
+                break;
+            }
+            let line = self.source.line(comment.span.start);
+            if printer.source_line.is_some_and(|previous| previous != line) {
+                printer.newline();
+            }
+            printer.comment(self.comment_text(index));
+            printer.source_line = Some(line);
+        }
+    }
+
+    /// Prints the region that starts at the token `index`, and returns the token after what it
+    /// printed, or `None` when the region is printed as the source has it: an import whose
+    /// names span source lines keeps their order (#2661, una#2664).
+    fn walk_region(
+        &self,
+        index: usize,
+        region: &Region,
+        printer: &mut Printer<'a>,
+    ) -> Option<usize> {
+        match self.splits(index, region) {
+            Some((opener, closer)) => {
+                self.one_argument_per_line(index, region, opener, closer, printer);
+                Some(closer + 1)
+            }
+            None if self.one_line(index, region.last) => {
+                // In place: the region's tokens sit on one source line, with no comment
+                // between them.
+                for (position, &(low, high)) in region.parts.iter().enumerate() {
+                    if let Some(&comma) = position
+                        .checked_sub(1)
+                        .and_then(|separator| region.separators.get(separator))
+                    {
+                        self.print_token(comma, printer);
+                    }
+                    self.walk(low, high, Some(index), printer);
+                }
+                Some(region.last + 1)
+            }
+            None => None,
+        }
+    }
+
+    /// Whether the tokens `from` and `to` start on one source line.
+    fn one_line(&self, from: usize, to: usize) -> bool {
+        self.source.line(self.start_of(from)) == self.source.line(self.start_of(to))
+    }
+
+    /// The opener and the closer of the constructor whose arguments are the region at `index`,
+    /// when it is printed one argument per line: its parentheses sit on two source lines, or a
+    /// comment lies between them (ADR 0020, amendment of 2026-12-04, item 3). A comment runs to
+    /// the end of its line, so one between them puts them on two lines.
+    fn splits(&self, index: usize, region: &Region) -> Option<(usize, usize)> {
+        if !region.constructor {
+            return None;
+        }
+        let opener = self.code_before(index)?;
+        let closer = self.code_after(region.last)?;
+        let parenthesized = matches!(
+            self.tokens.get(opener).map(|t| &t.kind),
+            Some(TokenKind::LParen)
+        ) && matches!(
+            self.tokens.get(closer).map(|t| &t.kind),
+            Some(TokenKind::RParen)
+        );
+        (parenthesized && !self.one_line(opener, closer)).then_some((opener, closer))
+    }
+
+    /// Prints the constructor whose arguments are the region at `index`, between the tokens
+    /// `opener` and `closer`, one argument per line in the order of its fields, each with the
+    /// comments it owns (ADR 0020, amendment of 2026-12-04, items 2 and 3). The opener is
+    /// printed already; this prints through the closer.
+    fn one_argument_per_line(
+        &self,
+        index: usize,
+        region: &Region,
+        opener: usize,
+        closer: usize,
+        printer: &mut Printer<'a>,
+    ) {
+        // The arguments in source order, each with its range: its tokens and, but for the
+        // last, the comma after it (item 2).
+        let mut source: Vec<(usize, usize)> = region.parts.clone();
+        source.sort_unstable();
+        let count = source.len();
+        let range_end =
+            |position: usize, high: usize| region.separators.get(position).copied().unwrap_or(high);
+        let owner = |token: usize| {
+            let position = source
+                .partition_point(|&(low, _)| low <= token)
+                .checked_sub(1)?;
+            let (_, high) = *source.get(position)?;
+            (token <= range_end(position, high)).then_some(position)
+        };
+        let mut opener_comment = None;
+        let mut before: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut after: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut closing = Vec::new();
+        let (start, end) = (self.end_of(opener), self.start_of(closer));
+        let from = self
+            .comments
+            .partition_point(|comment| comment.span.start < start);
+        for (comment, item) in self.comments.iter().enumerate().skip(from) {
+            let offset = item.span.start;
+            if offset >= end {
+                break;
+            }
+            // A comment between an argument's first and last tokens is part of its text.
+            let inside = source
+                .iter()
+                .any(|&(low, high)| self.start_of(low) < offset && offset < self.end_of(high));
+            if inside {
+                continue;
+            }
+            let line = self.source.line(offset);
+            let previous = self
+                .token_before(offset)
+                .filter(|&token| self.source.line(self.start_of(token)) == line);
+            match previous {
+                // An end-of-line comment belongs to the range of the token before it.
+                Some(token) if token == opener => opener_comment = Some(comment),
+                // The ranges tile the tokens between the parentheses, so every token has an
+                // owner; a comment is never dropped, so one without would go before the closer.
+                Some(token) => match owner(token).and_then(|position| after.get_mut(position)) {
+                    Some(owned) => owned.push(comment),
+                    None => closing.push(comment),
+                },
+                // A comment line belongs to the range of the token after it.
+                None => match self.code_from(offset) {
+                    Some(token) if token == closer => closing.push(comment),
+                    Some(token) => {
+                        match owner(token).and_then(|position| before.get_mut(position)) {
+                            Some(owned) => owned.push(comment),
+                            None => closing.push(comment),
+                        }
+                    }
+                    None => closing.push(comment),
+                },
+            }
+        }
+        if let Some(comment) = opener_comment {
+            printer.comment(self.comment_text(comment));
+        }
+        printer.newline();
+        let mut last_commented = false;
+        for (position, &(low, high)) in region.parts.iter().enumerate() {
+            let Some(own) = source.iter().position(|&(first, _)| first == low) else {
+                continue;
+            };
+            for &comment in before.get(own).into_iter().flatten() {
+                printer.newline();
+                printer.comment(self.comment_text(comment));
+            }
+            printer.newline();
+            printer.source_line = Some(self.source.line(self.start_of(low)));
+            self.walk(low, high, Some(index), printer);
+            if position + 1 < count
+                && let Some(&comma) = region.separators.get(position)
+                && let Some(token) = self.tokens.get(comma)
+            {
+                printer.token(&token.kind, self.token_text(comma), self.interner);
+            }
+            let comments = after.get(own).map(Vec::as_slice).unwrap_or_default();
+            for (rank, &comment) in comments.iter().enumerate() {
+                if rank > 0 {
+                    printer.newline();
+                }
+                printer.comment(self.comment_text(comment));
+            }
+            last_commented = !comments.is_empty();
+            if position + 1 < count {
+                printer.newline();
+            }
+        }
+        if last_commented || !closing.is_empty() {
+            for &comment in &closing {
+                printer.newline();
+                printer.comment(self.comment_text(comment));
+            }
+            printer.newline();
+        }
+        if let Some(token) = self.tokens.get(closer) {
+            printer.token(&token.kind, self.token_text(closer), self.interner);
+        }
+        printer.source_line = Some(self.source.line(self.start_of(closer)));
+    }
+
+    /// The last token before `index` that is not layout.
+    fn code_before(&self, index: usize) -> Option<usize> {
+        let position = self.code_tokens.partition_point(|&token| token < index);
+        self.code_tokens.get(position.checked_sub(1)?).copied()
+    }
+
+    /// The first token after `index` that is not layout.
+    fn code_after(&self, index: usize) -> Option<usize> {
+        let position = self.code_tokens.partition_point(|&token| token <= index);
+        self.code_tokens.get(position).copied()
+    }
+
+    /// The first token that is not layout and starts at or after `offset`.
+    fn code_from(&self, offset: usize) -> Option<usize> {
+        let position = self
+            .code_tokens
+            .partition_point(|&token| self.start_of(token) < offset);
+        self.code_tokens.get(position).copied()
     }
 
     /// Prints the items with the blank lines of ADR 0020 rule 8.

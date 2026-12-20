@@ -1,0 +1,13 @@
+-- test: a comment line before `)` belongs to the closer and stays before it (ADR 0020, amendment of 2026-12-04, items 2 and 3)
+-- spec: spec/15 §6
+-- expect: error U7001 at src/m.una:10:1
+module m
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub p() -> Point = Point(y: 2,
+  x: 1
+  -- c
+  )

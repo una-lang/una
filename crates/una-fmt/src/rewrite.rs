@@ -9,7 +9,7 @@ use una_syntax::ast::{
     LetValue, Literal, OpClauseKind, PatternKind, RequirementSource, Stmt, TextLit, TextPart,
     VariantExpr,
 };
-use una_syntax::{Comment, Interner, Span, Symbol, Token, TokenKind};
+use una_syntax::{Comment, Interner, KeywordSet, Span, Symbol, Token, TokenKind};
 
 use crate::lines::Line;
 
@@ -22,6 +22,9 @@ pub(crate) struct Region {
     pub(crate) parts: Vec<(usize, usize)>,
     /// The commas between the parts, in source order.
     pub(crate) separators: Vec<usize>,
+    /// Whether the parts are the arguments of a constructor, which a line with kept breaks
+    /// prints by ADR 0020, amendment of 2026-12-04, item 3, from edition 0.3.
+    pub(crate) constructor: bool,
 }
 
 /// Everything the layout changes beyond spacing, indentation, blank lines and comments.
@@ -33,13 +36,35 @@ pub(crate) struct Rewrites {
     pub(crate) dropped: BTreeSet<usize>,
     /// Regions printed in canonical order, by their first token.
     pub(crate) regions: BTreeMap<usize, Region>,
+    /// The constructors whose arguments the regions reorder, an inner one before the one that
+    /// holds it; `format_reporting` sorts them by their start.
+    pub(crate) reordered: Vec<Reordered>,
 }
 
 /// The constructors that the modules of a package declare, so that a file can order the
 /// arguments of the constructors it imports: by module path, the fields of each record kind
 /// and variant declared once in its module, and the variants of each sum kind (ADR 0020 rule 6).
+///
+/// From edition 0.3, the kinds from outside the package are ordered too (ADR 0020, amendment of
+/// 2026-12-04, item 4): those of the prelude and the standard modules of the file's edition
+/// ([`Constructors::add_standard`]) and those of the modules of its dependencies
+/// ([`Constructors::add_mounted`]). Editions 0.1 and 0.2 read only the package's own modules.
 #[derive(Clone, Debug, Default)]
 pub struct Constructors {
+    modules: BTreeMap<Vec<Symbol>, Declared>,
+    /// The prelude and the standard modules of each edition, by its keyword set.
+    standard: BTreeMap<KeywordSet, Standard>,
+    /// The modules of the dependencies, by the path an import names them with: the
+    /// dependency's local name, then the module's own path (ADR 0122 rule 48).
+    mounted: BTreeMap<Vec<Symbol>, Declared>,
+}
+
+/// The constructors of the standard library in one edition.
+#[derive(Clone, Debug, Default)]
+struct Standard {
+    /// What the prelude puts in scope without an import.
+    prelude: Declared,
+    /// The standard modules an import names, by path.
     modules: BTreeMap<Vec<Symbol>, Declared>,
 }
 
@@ -52,6 +77,57 @@ struct Declared {
     variants: BTreeMap<Symbol, Vec<Symbol>>,
 }
 
+impl Declared {
+    /// The constructors `file` declares, its private kinds included when `private`: the
+    /// fields of each record kind and variant declared once in it, and the variants of each sum
+    /// kind. Linear in the number of its declarations, with a logarithmic map insert each.
+    fn of(file: &File, private: bool) -> Declared {
+        let mut count: BTreeMap<Symbol, usize> = BTreeMap::new();
+        let mut declared = Declared::default();
+        for decl in &file.decls {
+            let DeclKind::Kind(kind) = &decl.kind else {
+                continue;
+            };
+            if !private && !kind.public {
+                continue;
+            }
+            *count.entry(kind.name.name).or_default() += 1;
+            match &kind.body {
+                KindBody::Record(record) => {
+                    declared.fields.insert(
+                        kind.name.name,
+                        record.iter().map(|field| field.name.name).collect(),
+                    );
+                }
+                KindBody::Sum(variants) => {
+                    declared.variants.insert(
+                        kind.name.name,
+                        variants.iter().map(|variant| variant.name.name).collect(),
+                    );
+                    for variant in variants {
+                        *count.entry(variant.name.name).or_default() += 1;
+                        declared.fields.insert(
+                            variant.name.name,
+                            variant.fields.iter().map(|field| field.name.name).collect(),
+                        );
+                    }
+                }
+                KindBody::Alias { .. } => {}
+            }
+        }
+        declared
+            .fields
+            .retain(|name, _| count.get(name) == Some(&1));
+        declared
+    }
+
+    /// The module path `file` declares.
+    fn path(file: &File) -> Option<Vec<Symbol>> {
+        let header = file.module.as_ref()?;
+        Some(header.path.segments.iter().map(|s| s.name).collect())
+    }
+}
+
 impl Constructors {
     /// The constructors of `files`, the modules of one package that parsed without errors,
     /// named with one interner. A module path that two files claim is left out.
@@ -59,53 +135,88 @@ impl Constructors {
         let mut modules: BTreeMap<Vec<Symbol>, Declared> = BTreeMap::new();
         let mut claimed: BTreeMap<Vec<Symbol>, usize> = BTreeMap::new();
         for file in files {
-            let Some(header) = &file.module else {
+            let Some(path) = Declared::path(file) else {
                 continue;
             };
-            let path: Vec<Symbol> = header.path.segments.iter().map(|s| s.name).collect();
             *claimed.entry(path.clone()).or_default() += 1;
-            let mut count: BTreeMap<Symbol, usize> = BTreeMap::new();
-            let mut declared = Declared::default();
-            for decl in &file.decls {
-                let DeclKind::Kind(kind) = &decl.kind else {
-                    continue;
-                };
-                *count.entry(kind.name.name).or_default() += 1;
-                match &kind.body {
-                    KindBody::Record(record) => {
-                        declared.fields.insert(
-                            kind.name.name,
-                            record.iter().map(|field| field.name.name).collect(),
-                        );
-                    }
-                    KindBody::Sum(variants) => {
-                        declared.variants.insert(
-                            kind.name.name,
-                            variants.iter().map(|variant| variant.name.name).collect(),
-                        );
-                        for variant in variants {
-                            *count.entry(variant.name.name).or_default() += 1;
-                            declared.fields.insert(
-                                variant.name.name,
-                                variant.fields.iter().map(|field| field.name.name).collect(),
-                            );
-                        }
-                    }
-                    KindBody::Alias { .. } => {}
-                }
-            }
-            declared
-                .fields
-                .retain(|name, _| count.get(name) == Some(&1));
-            modules.insert(path, declared);
+            modules.insert(path, Declared::of(file, true));
         }
         modules.retain(|path, _| claimed.get(path) == Some(&1));
-        Constructors { modules }
+        Constructors {
+            modules,
+            ..Constructors::default()
+        }
+    }
+
+    /// Adds the standard library of the edition whose keyword set is `keywords` (ADR 0020,
+    /// amendment of 2026-12-04, item 4): `prelude`, the prelude as the checker reads it in
+    /// that edition, whose public kinds are in scope without an import except those named in
+    /// `hidden` (the server's kinds, which only an import from `std.host` brings, ADR 0123
+    /// rule 0), and which an import from `std.host` reaches too; and `modules`, the standard
+    /// modules that an import names by their declared path. Named with the interner of the
+    /// files formatted.
+    pub fn add_standard<'f>(
+        &mut self,
+        keywords: KeywordSet,
+        prelude: &File,
+        hidden: &BTreeSet<Symbol>,
+        host: &[Symbol],
+        modules: impl IntoIterator<Item = &'f File>,
+    ) {
+        let all = Declared::of(prelude, false);
+        let mut scope = all.clone();
+        scope.fields.retain(|name, _| !hidden.contains(name));
+        scope.variants.retain(|name, _| !hidden.contains(name));
+        let mut standard = Standard {
+            prelude: scope,
+            modules: BTreeMap::new(),
+        };
+        standard.modules.insert(host.to_vec(), all);
+        for file in modules {
+            if let Some(path) = Declared::path(file) {
+                standard.modules.insert(path, Declared::of(file, false));
+            }
+        }
+        self.standard.insert(keywords, standard);
+    }
+
+    /// Adds `files`, the modules of the dependency that the root mounts as `local`, which
+    /// parsed without errors, named with the interner of the files formatted: an import names
+    /// each of them by `local` and its own path (ADR 0122 rule 48). A path that two files claim
+    /// is left out.
+    pub fn add_mounted<'f>(&mut self, local: Symbol, files: impl IntoIterator<Item = &'f File>) {
+        let mut claimed: BTreeMap<Vec<Symbol>, usize> = BTreeMap::new();
+        let mut mounted = BTreeMap::new();
+        for file in files {
+            let Some(own) = Declared::path(file) else {
+                continue;
+            };
+            let mut path = vec![local];
+            path.extend(own);
+            *claimed.entry(path.clone()).or_default() += 1;
+            mounted.insert(path, Declared::of(file, false));
+        }
+        mounted.retain(|path, _| claimed.get(path) == Some(&1));
+        self.mounted.extend(mounted);
     }
 }
 
+/// A constructor whose arguments the canonical form reorders, for the message of U7001 (ADR
+/// 0020, amendment of 2026-12-04, item 6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reordered {
+    /// The byte offset of its first argument in the file.
+    pub start: usize,
+    /// The byte offset right after its last argument.
+    pub end: usize,
+    /// The constructor's name.
+    pub name: String,
+    /// The labels of its arguments in the order of its fields.
+    pub fields: Vec<String>,
+}
+
 /// The rewrites of `file`, whose tokens, comments and logical lines are given, with the
-/// constructors of its package.
+/// constructors of its package, in the edition whose keyword set is `keywords`.
 pub(crate) fn collect(
     file: &File,
     tokens: &[Token],
@@ -113,12 +224,19 @@ pub(crate) fn collect(
     lines: &[Line],
     interner: &Interner,
     package: &Constructors,
+    keywords: KeywordSet,
 ) -> Rewrites {
+    // ADR 0020, amendment of 2026-12-04, item 7: editions 0.3 to 0.5 order every constructor,
+    // whatever comments its line holds, and the kinds from outside the package too; editions
+    // 0.1 and 0.2 keep rule 6 exactly as it was.
+    let strict = keywords >= KeywordSet::V0_3;
     let mut collector = Collector {
         index: TokenIndex::new(tokens),
         comments,
         lines,
-        constructors: constructors(file, package),
+        constructors: constructors(file, package, strict.then_some(keywords)),
+        strict,
+        interner,
         rewrites: Rewrites::default(),
     };
     for import in &file.imports {
@@ -131,7 +249,8 @@ pub(crate) fn collect(
         // The names of an import are sorted bytewise.
         names.sort_by(|left, right| left.0.cmp(right.0));
         let sorted: Vec<Span> = names.iter().map(|(_, span)| *span).collect();
-        collector.region(&spans, &sorted);
+        // A comment inside an import keeps its names' order until una#2664.
+        collector.region(&spans, &sorted, true);
     }
     for decl in &file.decls {
         collector.decl(&decl.kind, decl.span);
@@ -141,13 +260,26 @@ pub(crate) fn collect(
 
 /// The fields of the constructors `file` can name: the record kinds and variants it declares,
 /// those it imports, and the variants of the sum kinds it imports, when each name comes from
-/// exactly one of them (ADR 0020 rule 6).
-fn constructors(file: &File, package: &Constructors) -> BTreeMap<Symbol, Vec<Symbol>> {
+/// exactly one of them (ADR 0020 rule 6). With `strict`, the keyword set of an edition from
+/// 0.3, also those it imports from a standard module or a dependency's module, and those of
+/// the prelude of that edition that it neither declares nor imports (ADR 0020, amendment of
+/// 2026-12-04, item 4).
+fn constructors(
+    file: &File,
+    package: &Constructors,
+    strict: Option<KeywordSet>,
+) -> BTreeMap<Symbol, Vec<Symbol>> {
+    let standard = strict.and_then(|keywords| package.standard.get(&keywords));
     let mut declared: BTreeMap<Symbol, usize> = BTreeMap::new();
     let mut fields: BTreeMap<Symbol, Vec<Symbol>> = BTreeMap::new();
     for import in &file.imports {
         let path: Vec<Symbol> = import.module.segments.iter().map(|s| s.name).collect();
-        let module = package.modules.get(&path);
+        let module = package.modules.get(&path).or_else(|| {
+            strict?;
+            standard
+                .and_then(|standard| standard.modules.get(&path))
+                .or_else(|| package.mounted.get(&path))
+        });
         for name in &import.names {
             *declared.entry(name.name).or_default() += 1;
             let Some(module) = module else {
@@ -186,6 +318,15 @@ fn constructors(file: &File, package: &Constructors) -> BTreeMap<Symbol, Vec<Sym
                 }
             }
             KindBody::Alias { .. } => {}
+        }
+    }
+    // The prelude's kinds, where the file declares and imports no kind of that name.
+    if let Some(standard) = standard {
+        for (name, known) in &standard.prelude.fields {
+            if !declared.contains_key(name) {
+                declared.insert(*name, 1);
+                fields.insert(*name, known.clone());
+            }
         }
     }
     fields.retain(|name, names| declared.get(name) == Some(&1) && names.len() >= 2);
@@ -246,6 +387,10 @@ struct Collector<'a> {
     comments: &'a [Comment],
     lines: &'a [Line],
     constructors: BTreeMap<Symbol, Vec<Symbol>>,
+    /// Whether the file's edition is 0.3 or later, where a comment no longer exempts a
+    /// constructor from declaration order (ADR 0020, amendment of 2026-12-04, item 1).
+    strict: bool,
+    interner: &'a Interner,
     rewrites: Rewrites,
 }
 
@@ -352,15 +497,16 @@ impl Collector<'_> {
     }
 
     /// Records a region whose parts, spanned by `source` in source order, are printed in the
-    /// order of `canonical`.
-    fn region(&mut self, source: &[Span], canonical: &[Span]) {
+    /// order of `canonical`, unless `exempt` and a comment sits inside its logical line, and
+    /// returns whether it did.
+    fn region(&mut self, source: &[Span], canonical: &[Span], exempt: bool) -> bool {
         if source.len() < 2
             || source == canonical
             || source
                 .first()
-                .is_none_or(|first| self.line_has_comment(first.start))
+                .is_none_or(|first| exempt && self.line_has_comment(first.start))
         {
-            return;
+            return false;
         }
         let range = |span: &Span| {
             Some((
@@ -369,10 +515,10 @@ impl Collector<'_> {
             ))
         };
         let Some(parts) = canonical.iter().map(range).collect::<Option<Vec<_>>>() else {
-            return;
+            return false;
         };
         let Some(ranges) = source.iter().map(range).collect::<Option<Vec<_>>>() else {
-            return;
+            return false;
         };
         let separators: Vec<usize> = ranges
             .iter()
@@ -383,7 +529,7 @@ impl Collector<'_> {
             .iter()
             .all(|&comma| matches!(self.index.kind(comma), Some(TokenKind::Comma)));
         let (Some(&(first, _)), Some(&(_, last))) = (ranges.first(), ranges.last()) else {
-            return;
+            return false;
         };
         if commas {
             self.rewrites.regions.insert(
@@ -392,15 +538,17 @@ impl Collector<'_> {
                     last,
                     parts,
                     separators,
+                    constructor: !exempt,
                 },
             );
         }
+        commas
     }
 
     /// Orders the arguments of a constructor by the declaration of its fields when every one
     /// is labeled or punned (`spec/04 §3.4`, ADR 0020 rule 6).
     fn constructor(&mut self, name: Symbol, args: &[Arg]) {
-        let Some(fields) = self.constructors.get(&name) else {
+        let Some(fields) = self.constructors.get(&name).cloned() else {
             return;
         };
         let mut keyed = Vec::new();
@@ -421,7 +569,23 @@ impl Collector<'_> {
         let source: Vec<Span> = keyed.iter().map(|(_, span)| *span).collect();
         keyed.sort_by_key(|(position, _)| *position);
         let canonical: Vec<Span> = keyed.iter().map(|(_, span)| *span).collect();
-        self.region(&source, &canonical);
+        // Editions 0.1 and 0.2 keep the order on a line with a comment inside (ADR 0020 rule
+        // 6); from edition 0.3 no comment exempts a constructor (amendment of 2026-12-04).
+        if self.region(&source, &canonical, !self.strict)
+            && let (Some(first), Some(last)) = (source.first(), source.last())
+        {
+            let labels = keyed
+                .iter()
+                .filter_map(|(position, _)| fields.get(*position))
+                .map(|field| self.interner.resolve(*field).to_owned())
+                .collect();
+            self.rewrites.reordered.push(Reordered {
+                start: first.start,
+                end: last.end,
+                name: self.interner.resolve(name).to_owned(),
+                fields: labels,
+            });
+        }
     }
 
     fn decl(&mut self, kind: &DeclKind, span: Span) {

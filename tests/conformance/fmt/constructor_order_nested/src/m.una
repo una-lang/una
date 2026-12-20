@@ -1,0 +1,14 @@
+-- test: in edition 0.5, an inner and an outer constructor, both out of order and each with a comment, are both reordered, each argument with the comments it owns (ADR 0020, amendment of 2026-12-04, item 2)
+-- spec: spec/15 §6
+-- expect: error U7001 at src/m.una:12:1
+module m
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub kind Shape = Dot(at: Point, size: Int) | Blank
+
+pub s() -> Shape = Dot(size: 1, -- size
+  at: Point(y: 2, -- inner
+    x: 1))

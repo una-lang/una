@@ -1,0 +1,11 @@
+-- test: in edition 0.5, a comment inside the line does not exempt a constructor from the order of its fields: `Point(y: 2, -- c` / `x: 1)` is U7001, and `una fmt` prints one argument per line, the comment with `y` (ADR 0020, amendment of 2026-12-04, items 1 to 3)
+-- spec: spec/15 §6
+-- expect: error U7001 at src/m.una:10:1
+module m
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub p() -> Point = Point(y: 2, -- a comment
+  x: 1)

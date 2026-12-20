@@ -1,0 +1,5 @@
+module point
+
+pub kind Point
+  x: Int
+  y: Int

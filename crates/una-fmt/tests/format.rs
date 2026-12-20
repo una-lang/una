@@ -409,6 +409,15 @@ fn a_comment_after_a_wrapped_call_keeps_its_line_breaks() {
         decls_0_4(&format!("f() -> Int = g({a},\n  {comment}\n  {b})\n")),
         format!("f() -> Int = g({a},\n  {comment}\n  {b})\n")
     );
+    // A constructor out of order on such a line is printed one argument per line (ADR 0020,
+    // amendment of 2026-12-04, item 3).
+    let kinds = "kind Pair\n  first: Text\n  second: Text\n\n";
+    assert_eq!(
+        decls_0_4(&format!(
+            "{kinds}f() -> Pair = Pair(second: \"{a}\",\n  first: \"{b}\"\n) -- the pair\n"
+        )),
+        format!("{kinds}f() -> Pair = Pair(\n  first: \"{b}\",\n  second: \"{a}\") -- the pair\n")
+    );
 }
 
 #[test]
@@ -659,54 +668,56 @@ fn fixpoint_in(text: &str, keywords: KeywordSet) -> String {
 fn a_trailing_comment_never_makes_a_reordered_or_merged_line_unparsable() {
     // #2661: in editions 0.4 and later a comment at the end of a logical line keeps its source
     // line breaks (ADR 0125 rule 4). A reordering of rule 6 whose arguments span source lines
-    // is then left out, and the lines that rule 4 merges stay joined, or the output would not
-    // parse (`Point(` / `, y: 2` / `x: 1` / `) -- trailing`, and `f() -> Int` / `=` / `1`).
+    // is printed one argument per line (ADR 0020, amendment of 2026-12-04, item 3), and the
+    // lines that rule 4 merges stay joined, or the output would not parse (`Point(` / `, y: 2`
+    // / `x: 1` / `) -- trailing`, and `f() -> Int` / `=` / `1`).
     let kinds = "module t\n\nkind Point\n  x: Int\n  y: Int\n\n";
     let cases = [
-        // After `)`: the arguments keep their order and their lines.
+        // After `)`: one argument per line, the comment after the closer.
         (
             "f() -> Point = Point(y: 2,\n  x: 1) -- trailing\n",
-            "f() -> Point = Point(y: 2,\n  x: 1) -- trailing\n",
+            "f() -> Point = Point(\n  x: 1,\n  y: 2) -- trailing\n",
         ),
         // On one line: rule 6 applies, as before.
         (
             "f() -> Point = Point(y: 2, x: 1) -- trailing\n",
             "f() -> Point = Point(x: 1, y: 2) -- trailing\n",
         ),
-        // After the last argument, after a middle one, after `(`, on its own line: a comment
-        // inside the line blocks the reordering (ADR 0020 rule 2).
+        // After the last argument, after a middle one, after `(`, on its own line: from edition
+        // 0.3 a comment inside the line no longer blocks the reordering; each comment moves
+        // with the argument it belongs to (ADR 0020, amendment of 2026-12-04, items 1 to 3).
         (
             "f() -> Point = Point(y: 2,\n  x: 1 -- last\n)\n",
-            "f() -> Point = Point(y: 2,\n  x: 1 -- last\n  )\n",
+            "f() -> Point = Point(\n  x: 1, -- last\n  y: 2)\n",
         ),
         (
             "f() -> Point = Point(y: 2, -- middle\n  x: 1)\n",
-            "f() -> Point = Point(y: 2, -- middle\n  x: 1)\n",
+            "f() -> Point = Point(\n  x: 1,\n  y: 2 -- middle\n  )\n",
         ),
         (
             "f() -> Point = Point( -- open\n  y: 2, x: 1)\n",
-            "f() -> Point = Point( -- open\n  y: 2, x: 1)\n",
+            "f() -> Point = Point( -- open\n  x: 1,\n  y: 2)\n",
         ),
         (
             "f() -> Point = Point(y: 2,\n  -- own line\n  x: 1)\n",
-            "f() -> Point = Point(y: 2,\n  -- own line\n  x: 1)\n",
+            "f() -> Point = Point(\n  -- own line\n  x: 1,\n  y: 2)\n",
         ),
         // A call that is not a constructor keeps its order anyway.
         (
             "f() -> Int = g(q: 2,\n  p: 1) -- trailing\n",
             "f() -> Int = g(q: 2,\n  p: 1) -- trailing\n",
         ),
-        // Nested: the inner constructor is on one source line and is reordered; the outer one
-        // spans two and keeps its order.
+        // Nested: the inner constructor is on one source line and is reordered in place; the
+        // outer one spans two and is printed one argument per line.
         (
             "f() -> Point = Point(y: Point(y: 1, x: 2).x,\n  x: 3) -- trailing\n",
-            "f() -> Point = Point(y: Point(x: 2, y: 1).x,\n  x: 3) -- trailing\n",
+            "f() -> Point = Point(\n  x: 3,\n  y: Point(x: 2, y: 1).x) -- trailing\n",
         ),
         // Rule 4 merges the body into the short form, the comment at its end.
         ("f() -> Int\n=\n  1 -- one\n", "f() -> Int = 1 -- one\n"),
         (
             "f() -> Point\n=\n  Point(y: 2,\n    x: 1) -- trailing\n",
-            "f() -> Point = Point(y: 2,\n  x: 1) -- trailing\n",
+            "f() -> Point = Point(\n  x: 1,\n  y: 2) -- trailing\n",
         ),
         (
             "f(k: Int) -> Int\n=\n  when k\n    is 1 ->\n      2 -- two\n    else -> 3\n",
@@ -729,5 +740,221 @@ fn a_trailing_comment_never_makes_a_reordered_or_merged_line_unparsable() {
             KeywordSet::V0_3
         ),
         format!("{kinds}f() -> Point = Point(x: 1, y: 2) -- trailing\n")
+    );
+}
+
+/// The canonical form of `text` in `keywords`, knowing `constructors`, after checking that it
+/// parses and that formatting it again changes nothing. `text` and every file of
+/// `constructors` share `interner`.
+fn fixpoint_with(
+    text: &str,
+    keywords: KeywordSet,
+    interner: &mut Interner,
+    constructors: &una_fmt::Constructors,
+) -> String {
+    let once_text = {
+        let mut db = SourceDb::new();
+        let id = db.add("t.una", text.as_bytes());
+        let lexed = lex_in(db.file(id), id, interner, keywords);
+        let parsed = parse(&lexed, id, interner);
+        assert!(
+            lexed.errors.is_empty() && parsed.errors.is_empty(),
+            "{text}"
+        );
+        una_fmt::format_with(db.file(id), &lexed, &parsed.file, interner, constructors)
+    };
+    let mut db = SourceDb::new();
+    let id = db.add("t.una", once_text.as_bytes());
+    let lexed = lex_in(db.file(id), id, interner, keywords);
+    let parsed = parse(&lexed, id, interner);
+    assert!(
+        lexed.errors.is_empty() && parsed.errors.is_empty(),
+        "the canonical form does not parse:\n{once_text}"
+    );
+    let twice = una_fmt::format_with(db.file(id), &lexed, &parsed.file, interner, constructors);
+    assert_eq!(twice, once_text, "not a fixpoint:\n{text}");
+    once_text
+}
+
+/// `text`, which must parse in `keywords`, as a tree named with `interner`.
+fn tree(text: &str, keywords: KeywordSet, interner: &mut Interner) -> una_syntax::ast::File {
+    let mut db = SourceDb::new();
+    let id = db.add("m.una", text.as_bytes());
+    let lexed = lex_in(db.file(id), id, interner, keywords);
+    let parsed = parse(&lexed, id, interner);
+    assert!(
+        lexed.errors.is_empty() && parsed.errors.is_empty(),
+        "{text}"
+    );
+    parsed.file
+}
+
+#[test]
+fn a_comment_does_not_exempt_a_constructor_from_its_order_from_edition_0_3() {
+    // ADR 0020, amendment of 2026-12-04, items 1 to 3 and 7: from edition 0.3 a constructor
+    // out of order is reordered whatever comments its line holds; a constructor whose
+    // parentheses sit on one source line is reordered in place, any other is printed one
+    // argument per line, each comment with the argument it belongs to.
+    let kinds = "module t\n\nkind Point\n  x: Int\n  y: Int\n\nkind Shape = Dot(at: Point, size: Int) | Blank\n\n";
+    let cases = [
+        // The Owner's example: the comment belongs to `y`, so the closer starts its own line.
+        (
+            "f() -> Point = Point(y: 2, -- a comment\n  x: 1)\n",
+            "f() -> Point = Point(\n  x: 1,\n  y: 2 -- a comment\n  )\n",
+        ),
+        // A comment after `(` belongs to the opener.
+        (
+            "f() -> Point = Point( -- c\n  y: 2,\n  x: 1)\n",
+            "f() -> Point = Point( -- c\n  x: 1,\n  y: 2)\n",
+        ),
+        // Comment lines belong to the argument after them.
+        (
+            "f() -> Point = Point(\n  -- the ordinate\n  y: 2,\n  -- the abscissa\n  x: 1)\n",
+            "f() -> Point = Point(\n  -- the abscissa\n  x: 1,\n  -- the ordinate\n  y: 2)\n",
+        ),
+        // A comment line before `)` belongs to the closer.
+        (
+            "f() -> Point = Point(y: 2,\n  x: 1\n  -- c\n  )\n",
+            "f() -> Point = Point(\n  x: 1,\n  y: 2\n  -- c\n  )\n",
+        ),
+        // A comment before a comma belongs to the argument before it.
+        (
+            "f() -> Point = Point(y: 2 -- c\n  , x: 1)\n",
+            "f() -> Point = Point(\n  x: 1,\n  y: 2 -- c\n  )\n",
+        ),
+        // A comment after a middle argument's comma stays after the comma.
+        (
+            "f() -> Point = Point(\n  y: 2,\n  x: 1 -- x\n  )\n",
+            "f() -> Point = Point(\n  x: 1, -- x\n  y: 2)\n",
+        ),
+        // An argument whose value spans lines with a comment inside moves whole.
+        (
+            "f() -> Point = Point(y: 1 +\n  -- c\n  1, x: 1)\n",
+            "f() -> Point = Point(\n  x: 1,\n  y: 1 +\n  -- c\n  1)\n",
+        ),
+        // On one source line, in place, whatever comments the logical line holds.
+        (
+            "f() -> List[Point] = [ -- c\n  Point(y: 2, x: 1)]\n",
+            "f() -> List[Point] = [ -- c\n  Point(x: 1, y: 2)]\n",
+        ),
+        // Nested: each constructor is ordered, each argument with what its range holds.
+        (
+            "f() -> Shape = Dot(size: 1, -- size\n  at: Point(y: 2, -- inner\n    x: 1))\n",
+            "f() -> Shape = Dot(\n  at: Point(\n  x: 1,\n  y: 2 -- inner\n  ),\n  size: 1 -- size\n  )\n",
+        ),
+        // Already in order: the source line breaks stay.
+        (
+            "f() -> Point = Point(x: 1, -- a comment\n  y: 2)\n",
+            "f() -> Point = Point(x: 1, -- a comment\n  y: 2)\n",
+        ),
+        // A call that is not a constructor keeps its order.
+        (
+            "f() -> Int = g(q: 2, -- c\n  p: 1)\n",
+            "f() -> Int = g(q: 2, -- c\n  p: 1)\n",
+        ),
+    ];
+    for edition in [KeywordSet::V0_3, KeywordSet::V0_4, KeywordSet::V0_5] {
+        for (source, expected) in cases {
+            assert_eq!(
+                fixpoint_in(&format!("{kinds}{source}"), edition),
+                format!("{kinds}{expected}"),
+                "{edition:?}: {source}"
+            );
+        }
+    }
+    // Editions 0.1 and 0.2 keep rule 6 as it was: no reordering on a line with a comment
+    // inside (item 7).
+    for edition in [KeywordSet::V0_1, KeywordSet::V0_2] {
+        for (source, _) in cases {
+            let text = format!("{kinds}{source}");
+            let kept = fixpoint_in(&text, edition);
+            assert!(
+                kept.contains(source.lines().next().unwrap_or_default()),
+                "{edition:?}: {source}\n{kept}"
+            );
+        }
+    }
+}
+
+#[test]
+fn kinds_from_outside_the_package_are_ordered_from_edition_0_3() {
+    // ADR 0020, amendment of 2026-12-04, item 4: the kinds of the prelude, of a standard module
+    // and of a dependency's module that a file imports, in editions 0.3 to 0.5 only.
+    let prelude_text = "module prelude\n\npub kind Header\n  name: Text\n  value: Text\n\npub kind Reply\n  status: Int\n  body: Text\n";
+    let dependency_text = "module point\n\npub kind Point\n  x: Int\n  y: Int\n";
+    let own_text = "module shapes.pair\n\npub kind Pair\n  first: Int\n  second: Int\n";
+    let source = "module t\n\nimport dep.point (Point)\nimport shapes.pair (Pair)\nimport std.host (Reply)\n\nh() -> Header = Header(value: \"v\", name: \"n\")\n\nr() -> Reply = Reply(body: \"b\", status: 200)\n\np() -> Point = Point(y: 2, x: 1)\n\nq() -> Pair = Pair(second: 2, first: 1)\n";
+    let ordered = "module t\n\nimport dep.point (Point)\nimport shapes.pair (Pair)\nimport std.host (Reply)\n\nh() -> Header = Header(name: \"n\", value: \"v\")\n\nr() -> Reply = Reply(status: 200, body: \"b\")\n\np() -> Point = Point(x: 1, y: 2)\n\nq() -> Pair = Pair(first: 1, second: 2)\n";
+    // Only the package's own kind is ordered in editions 0.1 and 0.2, as before.
+    let stable = "module t\n\nimport dep.point (Point)\nimport shapes.pair (Pair)\nimport std.host (Reply)\n\nh() -> Header = Header(value: \"v\", name: \"n\")\n\nr() -> Reply = Reply(body: \"b\", status: 200)\n\np() -> Point = Point(y: 2, x: 1)\n\nq() -> Pair = Pair(first: 1, second: 2)\n";
+    for edition in [
+        KeywordSet::V0_1,
+        KeywordSet::V0_2,
+        KeywordSet::V0_3,
+        KeywordSet::V0_4,
+        KeywordSet::V0_5,
+    ] {
+        let mut interner = Interner::new();
+        let own = tree(own_text, edition, &mut interner);
+        let prelude = tree(prelude_text, edition, &mut interner);
+        let dependency = tree(dependency_text, edition, &mut interner);
+        let mut constructors = una_fmt::Constructors::new([&own]);
+        let host = [interner.intern("std"), interner.intern("host")];
+        let hidden = std::collections::BTreeSet::from([interner.intern("Reply")]);
+        constructors.add_standard(edition, &prelude, &hidden, &host, []);
+        let dep = interner.intern("dep");
+        constructors.add_mounted(dep, [&dependency]);
+        let expected = if edition >= KeywordSet::V0_3 {
+            ordered
+        } else {
+            stable
+        };
+        assert_eq!(
+            fixpoint_with(source, edition, &mut interner, &constructors),
+            expected,
+            "{edition:?}"
+        );
+        // A kind the prelude hides is not in scope without its import: left as written.
+        let unimported = "module t\n\nr() -> Reply = Reply(body: \"b\", status: 200)\n";
+        assert_eq!(
+            fixpoint_with(unimported, edition, &mut interner, &constructors),
+            unimported
+        );
+        // A kind the file declares itself wins over the prelude's of the same name.
+        let shadowed = "module t\n\nkind Header\n  value: Text\n  name: Text\n\nh() -> Header = Header(value: \"v\", name: \"n\")\n";
+        assert_eq!(
+            fixpoint_with(shadowed, edition, &mut interner, &constructors),
+            shadowed
+        );
+    }
+}
+
+#[test]
+fn the_message_of_u7001_names_the_order_of_a_reordered_constructor() {
+    // ADR 0020, amendment of 2026-12-04, item 6.
+    let text = "module t\n\nkind Point\n  x: Int\n  y: Int\n\nf() -> Point = Point(y: 2, -- c\n  x: 1)\n\ng() -> Int = 1  \n";
+    let mut db = SourceDb::new();
+    let id = db.add("t.una", text.as_bytes());
+    let mut interner = Interner::new();
+    let lexed = lex_in(db.file(id), id, &mut interner, KeywordSet::V0_5);
+    let parsed = parse(&lexed, id, &interner);
+    let (canonical, reordered) = una_fmt::format_reporting(
+        db.file(id),
+        &lexed,
+        &parsed.file,
+        &interner,
+        &una_fmt::Constructors::default(),
+    );
+    assert_eq!(reordered.len(), 1);
+    let messages: Vec<String> = una_fmt::differences_with(&db, id, &canonical, &reordered)
+        .into_iter()
+        .map(|diagnostic| diagnostic.message)
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "the arguments of `Point` are not in the order of its fields: `x`, `y`",
+            "trailing whitespace on line 10",
+        ]
     );
 }
