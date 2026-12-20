@@ -58,8 +58,9 @@ use crate::{CodegenError, Emitter, describe, range};
 /// The integers a tagged word holds: `[-2^62, 2^62)`.
 const SMALL: std::ops::RangeInclusive<i64> = -(1 << 62)..=(1 << 62) - 1;
 
-/// What a word holds, as far as the code needs to know.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a word holds, as far as the code needs to know. Ordered only to key the cleanup
+/// ladders of the failure paths ([`Lowerer::ladders`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     /// A tagged integer or a handle to a big one.
     Int,
@@ -527,6 +528,15 @@ struct Lowerer<'e, 'p, 'b> {
     /// body's tuple `let t = (items) in t` is lowered as the jump of a `skip` with the items
     /// ([`tail_state`]); where it does not, the tuple is built and unpacked as before.
     tail: bool,
+    /// The cleanup ladders of the failure paths (#3345), shared by every exit of the body: the
+    /// rung keyed `(parent, word, kind)` takes the failure as its one parameter, releases `word`
+    /// under `kind`, and jumps to `parent` with the failure. A catch's block is the root of its
+    /// ladder; the rung of a sequence of owned words is reached from the root through one rung
+    /// per counted word, in the scope's order. [`Lowerer::fail`] jumps once to the rung of the
+    /// words it releases, so the exits that own the same words share their releases: the body
+    /// holds one rung per distinct sequence prefix, not one release per owned word at each
+    /// exit. Only looked up, never iterated, so the rungs are numbered in the lowering's order.
+    ladders: BTreeMap<(Block, Value, Kind), Block>,
 }
 
 /// A raw fixed-width value of P1 of ADR 0107 rules 1 and 4: an integer of `int`, a type of 32
@@ -590,6 +600,7 @@ pub(crate) fn function<'p>(
         unboxed: BTreeMap::new(),
         raw: BTreeMap::new(),
         tail: false,
+        ladders: BTreeMap::new(),
     };
     let mut env = Env::new();
     if let Some((values, caps)) = &body.this {
@@ -2583,14 +2594,48 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
     /// Fails with `failure`, which the code owns: releases what the code owns since `catch` was
     /// installed, and goes to it.
+    ///
+    /// The releases are those of `catch.outer` and then of `scope` since `catch.base`, each
+    /// once, the last owned first, as `spec/16 §4` rule 3 returns a failure through every frame
+    /// with nothing unwound. They run in the rungs of the catch's ladder ([`Lowerer::ladders`]):
+    /// the exit jumps once to the rung of its owned words, made here when no earlier exit made
+    /// it, and each rung releases one word and goes on to the rung of the words before it, down
+    /// to the catch's block. A word that is never counted (`Kind::counted`) has no rung, as its
+    /// release emits nothing. So each exit costs O(1) instructions, and the body holds one rung
+    /// per distinct prefix of the exits' owned sequences, where one release per owned word at
+    /// each exit made the sum of their lengths (#3345). A scope that only grows or shrinks at
+    /// its end between exits, as a body of `n` sequential operations does, gives O(n) rungs
+    /// where the inline releases were O(n^2); a word that moves out from under `j` later words
+    /// makes at most `j` new rungs once, for the next exit. Finding the rung walks the `k` owned
+    /// words, in O(k log r) for `r` rungs, at compile time only; the run executes the same
+    /// releases as before, in the same order.
+    ///
+    /// Every exit that reaches a rung owns its word in scope, so the word's definition
+    /// dominates each of those exits, and so the rung, which only they and the rungs of longer
+    /// sequences through it reach.
     fn fail(&mut self, failure: Value, scope: &Scope, catch: &Catch) {
-        for &(owned, kind) in scope.iter().skip(catch.base).rev() {
-            self.release(owned, kind);
+        let mut rung = catch.block;
+        let mut made = Vec::new();
+        let owned = catch.outer.iter().chain(scope.iter().skip(catch.base));
+        for &(word, kind) in owned.filter(|(_, kind)| kind.counted()) {
+            let parent = rung;
+            rung = match self.ladders.get(&(parent, word, kind)) {
+                Some(&rung) => rung,
+                None => {
+                    let rung = self.builder.create_block();
+                    let passed = self.builder.append_block_param(rung, types::I64);
+                    self.ladders.insert((parent, word, kind), rung);
+                    made.push((rung, passed, parent, word, kind));
+                    rung
+                }
+            };
         }
-        for &(owned, kind) in catch.outer.iter().rev() {
-            self.release(owned, kind);
+        self.builder.ins().jump(rung, &[failure.into()]);
+        for (rung, passed, parent, word, kind) in made {
+            self.builder.switch_to_block(rung);
+            self.release(word, kind);
+            self.builder.ins().jump(parent, &[passed.into()]);
         }
-        self.builder.ins().jump(catch.block, &[failure.into()]);
     }
 
     /// Continues when `failed` is 0, and fails with `value` otherwise.
