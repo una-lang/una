@@ -916,6 +916,30 @@ struct Returned {
     status: i64,
 }
 
+/// What [`una_rt_at_read`] returns: an `Option` that compiled code holds unboxed, as its tag and
+/// its payload (ADR 0107 amendment of 2026-12-20, rule 5a, step A). Two words, which the C
+/// calling conventions of the targets return in two registers, `rax` and `rdx` on x86-64 System
+/// V and `x0` and `x1` on AArch64, Apple's and the standard one alike, as `Returned` crosses
+/// the other way: the generated code declares the call with two `i64` results
+/// (`RUNTIME_PAIRS` of `una-codegen`), which Cranelift reads from those registers. The
+/// equivalence suite checks it on each target (`tests/conformance/runtime/option_at_inline`).
+#[repr(C)]
+pub struct AtRead {
+    /// 0 for `Some`, 1 for `None`.
+    pub tag: i64,
+    /// The item, with one reference that the caller owns, under `Some`; 0 under `None`.
+    pub value: i64,
+}
+
+/// `at(xs, index)` of the prelude, unboxed, for the generated code ([`values::at_read`]): its
+/// tag and payload, with no object.
+#[unsafe(no_mangle)]
+pub extern "C" fn una_rt_at_read(xs: i64, index: i64) -> AtRead {
+    counted!(una_rt_at_read);
+    let (tag, value) = values::at_read(xs, index);
+    AtRead { tag, value }
+}
+
 /// Calls the closure `closure` with `arg` when its lambda takes one, on the thread of a task of
 /// the block at `site` ([`tasks::Invoke`]). The code and its arity are read here, from the
 /// closure, so the call's soundness rests on this module alone (ADR 0058, #424). A word that is

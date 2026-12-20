@@ -1,0 +1,107 @@
+-- test: `at` and `or_else`, `is_some`, `is` and `when` on an `Option` of a word-sized value read from a list give the same answers natively, where it stays off the heap, as in the interpreter: over lists of Int, U8, Bool, I64 and U64, with payloads past 63 bits, indices at the edges of the tagged range, and two distinct returned words (ADR 0107 amendment of 2026-12-20, rules 3a and 5a, rule 11 item 8)
+-- spec: spec/16 §5
+-- grant: console
+-- expect: run-output "reads 99 10 0 99 99 99 99 99 4611686018427387904 -4611686018427387905"
+-- expect: run-output "tests false/false/true true/true/false true/true/false false/false/true false/false/true false/false/true false/false/true false/false/true true/true/false true/true/false"
+-- expect: run-output "when Some(4611686018427387904) Some(0) None -4611686018427387904 none"
+-- expect: run-output "small 462"
+-- expect: run-output "flags 4 2"
+-- expect: run-output "wide 9223372036854775807 -9223372036854775807 -9223372036854775808"
+-- expect: run-output "unsigned 18446744073709551615 18446744073709551615 9223372036854775808"
+module inline
+
+--- The indices that `at` reads: -1, 0, the last, the length, the edges of the tagged range
+--- (2^62 - 1 and -2^62, tagged; 2^62 and -2^62 - 1, promoted), then 1 and 2.
+indices() -> List[Int] = [-1, 0, 3, 4, 4611686018427387903, 4611686018427387904,
+  -4611686018427387904, -4611686018427387905, 1, 2
+]
+
+--- The item at each of `indices()`, or `d`.
+reads(xs: List[Int], d: Int) -> Text
+=
+  var out = "reads"
+  for i in indices()
+    const item = xs.at(index: i).or_else(default: d)
+    out = "{out} {item}"
+  out
+
+--- Whether each of `indices()` reads an item, by `is_some`, by `is Some` and by `is None`.
+tests(xs: List[Int]) -> Text
+=
+  var out = "tests"
+  for i in indices()
+    const some = xs.at(index: i).is_some()
+    const o = xs.at(index: i)
+    const matched = o is Some
+    const p = xs.at(index: i)
+    const absent = p is None
+    out = "{out} {some}/{matched}/{absent}"
+  out
+
+--- The item at `i`, by a `when` with an arm for each variant.
+describe(xs: List[Int], i: Int) -> Text
+=
+  when xs.at(index: i)
+    is Some(x) -> "Some({x})"
+    is None -> "None"
+
+--- The item at `i` plus one, by a `when` with `else`.
+next(xs: List[Int], i: Int) -> Text
+=
+  when xs.at(index: i)
+    is Some(x) -> "{x + 1}"
+    else -> "none"
+
+--- The sum of the items of `xs` and of the default past its end, as `sum_pairs` reads them.
+small(xs: List[U8]) -> Int
+=
+  var total = 0
+  for i in 0..xs.len
+    total = total + xs.at(index: i).or_else(default: 200).to_int()
+  total
+
+--- How many items of `xs` are `true`, and how many reads past its end give the default.
+flags(xs: List[Bool]) -> Text
+=
+  var set = 0
+  var past = 0
+  for i in -1..xs.len
+    const flag = xs.at(index: i).or_else(default: true)
+    if flag
+      set = set + 1
+    if not xs.at(index: i).is_some()
+      past = past + 1
+  "flags {set} {past}"
+
+--- The items of a `List[I64]` past 63 bits, and the default.
+wide(xs: List[I64]) -> Text
+=
+  const a = xs.at(index: 0).or_else(default: 0)
+  const b = xs.at(index: 1).or_else(default: 0)
+  const c = xs.at(index: 2).or_else(default: -9223372036854775808)
+  "wide {a} {b} {c}"
+
+--- The items of a `List[U64]` past 63 bits, and the default.
+unsigned(xs: List[U64]) -> Text
+=
+  const a = xs.at(index: 0).or_else(default: 0)
+  const b = xs.at(index: 5).or_else(default: 18446744073709551615)
+  const c = when xs.at(index: 1)
+    is Some(x) -> x
+    is None -> 0
+  "unsigned {a} {b} {c}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const ints = [10, 4611686018427387904, -4611686018427387905, 0]
+  @console.print(reads(ints, d: 99))
+  @console.print(tests(ints))
+  @console.print("when {describe(ints, i: 1)} {describe(ints, i: 3)} {describe(ints, i: 4)} {next(ints, i: 2)} {next(ints, i: -1)}")
+  const bytes: List[U8] = [0, 7, 255]
+  @console.print("small {small(bytes)}")
+  @console.print(flags([true, false, false, true]))
+  const longs: List[I64] = [9223372036854775807, -9223372036854775807]
+  @console.print(wide(longs))
+  const words: List[U64] = [18446744073709551615, 9223372036854775808]
+  @console.print(unsigned(words))

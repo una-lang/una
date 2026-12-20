@@ -1,0 +1,8 @@
+ita option_at_moves
+  version 0.1.0
+  edition 0.5
+
+run
+  entry moves
+  grants
+    console

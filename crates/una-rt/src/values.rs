@@ -3520,15 +3520,50 @@ pub fn first(xs: i64) -> i64 {
     }
 }
 
+/// The position in a list that the `Int` word `index` names, for `at`: `None` when it is
+/// negative or past `usize`. A tagged word is untagged with no `BigInt`, so a negative index
+/// fails the conversion; any other word is read as [`int_value`] reads it, so a promoted index
+/// is never truncated, and a word that is no `Int` reads as 0, as before (ADR 0107 amendment of
+/// 2026-12-20, rule 5a). O(1) for a tagged word.
+fn list_index(index: i64) -> Option<usize> {
+    if index & 1 == 1 {
+        usize::try_from(index >> 1).ok()
+    } else {
+        usize::try_from(&int_value(index)).ok()
+    }
+}
+
+/// Item `index` of the list `xs`, borrowed: `None` past its end, and for a word that is not a
+/// live handle, which counts a fault as [`with`] does. O(1) for a tagged index.
+fn item_at(xs: i64, index: i64) -> Option<i64> {
+    list_index(index).and_then(|i| with(xs, |object| object.cells().get(i).copied()).flatten())
+}
+
 /// `at(xs, index)` of the prelude.
 pub fn at(xs: i64, index: i64) -> i64 {
-    let item = usize::try_from(&int_value(index))
-        .ok()
-        .and_then(|i| with(xs, |object| object.cells().get(i).copied()).flatten());
-    match item {
+    match item_at(xs, index) {
         Some(item) => some(item),
         None => NONE,
     }
+}
+
+/// `at(xs, index)` of the prelude as an `Option` that compiled code holds unboxed (ADR 0107
+/// amendment of 2026-12-20, rules 3a and 5a, rule 12 step A): its tag, 0 for `Some` and 1 for
+/// `None`, and its payload, the item with one reference that the caller owns under `Some`, else
+/// 0. The answers of [`at`], read the same way, with no `Some` object. O(1), with no `BigInt`
+/// for a tagged index.
+pub fn at_read(xs: i64, index: i64) -> (i64, i64) {
+    let read = match item_at(xs, index) {
+        Some(item) => {
+            retain(item);
+            (0, item)
+        }
+        None => (1, 0),
+    };
+    // Rule 9 item 7: the tag is 0 or 1, and the payload of `None` is 0.
+    debug_assert!(matches!(read.0, 0 | 1), "the tag of an unboxed option");
+    debug_assert!(read.0 == 0 || read.1 == 0, "the payload of an unboxed None");
+    read
 }
 
 /// `append(xs, item)` of the prelude.
@@ -6075,6 +6110,72 @@ mod tests {
         assert_eq!(is_digits(freed), 1);
         assert_eq!(is_json_number(freed), 0);
         assert_eq!(faults(), before + 2);
+    }
+
+    /// `at_read` answers as `at` does, over a grid of words for the list and the index (ADR 0107
+    /// amendment of 2026-12-20, rule 5a): `None` is the tag 1 and the payload 0, `Some(item)`
+    /// the tag 0 and the item, which the caller owns; each counts the same faults, and neither
+    /// leaks. `at_read` is no entry of the `exported!` table, so the fuzzing of #766 does not
+    /// reach it: this test stands in for it.
+    #[test]
+    fn at_read_answers_as_at_over_every_word() {
+        let live_before = live();
+        let promoted = int_word(&(BigInt::from(1) << 70_u32));
+        let ints = list();
+        for word in [n(10), promoted, n(-3), n(0)] {
+            push(ints, word);
+        }
+        let flags = list();
+        for word in [0, 1, 0] {
+            push(flags, word);
+        }
+        let empty = list();
+        let text = text_word("not a list".to_owned());
+        let dead = list();
+        push(dead, n(1));
+        release(dead);
+        let lists = [ints, flags, empty, text, dead, 0, NONE, n(2), -1];
+        let above = int_word(&(BigInt::from(1) << 62_u32));
+        let below = int_word(&(-(BigInt::from(1) << 62_u32) - 1));
+        let edges = [
+            n(-1),
+            n(0),
+            n(1),
+            n(2),
+            n(3),
+            n(4),
+            n((1 << 62) - 1),
+            n(-(1 << 62)),
+            above,
+            below,
+            0,
+            NONE,
+            text,
+            dead,
+            ints,
+        ];
+        for &xs in &lists {
+            for &index in &edges {
+                let before = faults();
+                let option = at(xs, index);
+                let at_faults = faults() - before;
+                let before = faults();
+                let (tag, payload) = at_read(xs, index);
+                assert_eq!(faults() - before, at_faults, "faults of {xs} at {index}");
+                if option == NONE {
+                    assert_eq!((tag, payload), (1, 0), "{xs} at {index}");
+                } else {
+                    assert_eq!(super::tag(option), 0, "{xs} at {index}");
+                    assert_eq!((tag, payload), (0, field(option, 0)), "{xs} at {index}");
+                    release(option);
+                    release(payload);
+                }
+            }
+        }
+        for word in [ints, flags, empty, text, promoted, above, below] {
+            release(word);
+        }
+        assert_eq!(live(), live_before, "a leak");
     }
 
     /// The debug counters of #1982: a call of an entry point, an object and a retain and

@@ -1,0 +1,56 @@
+-- test: a failure inside a `when` arm, and `skip` and `stop`, with an `Option` read by `at` in scope release it natively and give the interpreter's output and failure, with no leak (ADR 0107 amendment of 2026-12-20, rule 3a "Counts", rule 11 item 8; spec/16 §4 rule 3)
+-- spec: spec/16 §5
+-- grant: console
+-- expect: run-output "ok 6"
+-- expect: run-output "too big 4611686018427387911"
+-- expect: run-output "ok 0"
+-- expect: run-output "until 3 3"
+module failures
+
+pub kind Problem = | TooBig(value: Int)
+
+--- The item at `i`, failing with it when it is over `limit`, from inside a `when` arm.
+checked_at(xs: List[Int], i: Int, limit: Int) -> Int
+  fails Problem
+=
+  const o = xs.at(index: i)
+  when o
+    is Some(x) ->
+      if x > limit
+        fail TooBig(value: x)
+      x + o.or_else(default: 0)
+    is None -> 0
+
+--- The sum of the items up to the first over `limit`, the negative ones skipped, with an
+--- option of the item in scope at each `skip` and `stop`.
+until_big(xs: List[Int], limit: Int) -> Int
+=
+  var total = 0
+  for i in 0..<xs.len + 2
+    const o = xs.at(index: i)
+    const item = o.or_else(default: 0)
+    if item < 0
+      skip
+    stop when item > limit or not o.is_some()
+    total = total + item
+  total
+
+--- What a call of `checked_at` gave.
+outcome(xs: List[Int], i: Int, limit: Int) -> Text
+=
+  const tried = attempt checked_at(xs, i: i, limit: limit)
+  when tried
+    is Ok(n) -> "ok {n}"
+    is Err(e) ->
+      when e
+        is TooBig(value) -> "too big {value}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const big = 4611686018427387904 + 7
+  const xs = [3, big, -2, 5]
+  @console.print(outcome(xs, i: 0, limit: 10))
+  @console.print(outcome(xs, i: 1, limit: 10))
+  @console.print(outcome(xs, i: 9, limit: 10))
+  @console.print("until {until_big(xs, limit: 4)} {until_big([1, -1, 2], limit: 9)}")

@@ -413,6 +413,15 @@ fn musl(mut triple: Triple) -> Triple {
     triple
 }
 
+/// The runtime functions the generated code calls that return two words, with their arities:
+/// every parameter is a word (`i64`), and the result is a `#[repr(C)]` pair of words, which
+/// the C calling conventions of the targets return in two registers, as Cranelift reads a call's
+/// two `i64` results (`ffi::AtRead` in `una-rt`).
+const RUNTIME_PAIRS: &[(&str, usize)] = &[
+    // ADR 0107 amendment of 2026-12-20, rule 5a, step A: the tag and payload of `at`.
+    ("una_rt_at_read", 2),
+];
+
 /// The runtime functions the generated code calls, with their arities: every parameter and
 /// result is a word (`i64`), and `false` is no result.
 const RUNTIME: &[(&str, usize, bool)] = &[
@@ -818,6 +827,18 @@ impl<'p> Emitter<'p> {
             if returns {
                 signature.returns.push(AbiParam::new(types::I64));
             }
+            let id = module
+                .declare_function(name, Linkage::Import, &signature)
+                .map_err(internal)?;
+            runtime.insert(name, id);
+        }
+        for &(name, params) in RUNTIME_PAIRS {
+            let mut signature = module.make_signature();
+            for _ in 0..params {
+                signature.params.push(AbiParam::new(types::I64));
+            }
+            signature.returns.push(AbiParam::new(types::I64));
+            signature.returns.push(AbiParam::new(types::I64));
             let id = module
                 .declare_function(name, Linkage::Import, &signature)
                 .map_err(internal)?;
@@ -1431,7 +1452,7 @@ impl<'p> Emitter<'p> {
 
 #[cfg(test)]
 mod tests {
-    use super::RUNTIME;
+    use super::{RUNTIME, RUNTIME_PAIRS};
     use super::{isa_for, musl};
     use cranelift_codegen::Context;
     use cranelift_codegen::ir::{AbiParam, InstBuilder, UserFuncName, types};
@@ -1621,7 +1642,8 @@ mod tests {
     /// Each runtime function that the generated code imports is defined in the runtime's FFI
     /// module (`crates/una-rt/src/ffi.rs`), in its table of entry points (`exported!`) or as a
     /// function of its own, and takes as many words as it gives it: a word more or less would
-    /// link and then read the wrong words (#815).
+    /// link and then read the wrong words (#815). A function of `RUNTIME_PAIRS` returns the
+    /// runtime's pair of words.
     #[test]
     fn the_imported_runtime_functions_take_the_words_the_runtime_exports() {
         let ffi = std::fs::read_to_string(
@@ -1637,7 +1659,10 @@ mod tests {
                 .filter(|param| !param.trim().is_empty())
                 .count()
         };
-        for &(name, params, _) in RUNTIME {
+        let pairs = RUNTIME_PAIRS
+            .iter()
+            .map(|&(name, params)| (name, params, true));
+        for (name, params, _) in RUNTIME.iter().copied().chain(pairs) {
             let entry = format!("\n    {name} => ");
             let function = format!("fn {name}(");
             let found = if let Some(at) = ffi.find(&entry) {
@@ -1647,6 +1672,16 @@ mod tests {
                 ffi.find(&function).map(|at| arity(at + function.len()))
             };
             assert_eq!(found, Some(params), "{name}");
+        }
+        // A function of two words returns the runtime's `#[repr(C)]` pair, never one word.
+        for &(name, _) in RUNTIME_PAIRS {
+            let function = format!("fn {name}(");
+            let header = ffi
+                .find(&function)
+                .and_then(|at| ffi.get(at..))
+                .and_then(|rest| rest.split('{').next())
+                .unwrap_or_default();
+            assert!(header.contains(") -> AtRead"), "{name}: {header}");
         }
     }
 }
