@@ -75,18 +75,50 @@ pub(crate) fn tier_one_cancellable(
     solving: &Solving,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> TierOne {
+    tier_one_phases(package, program, solving, cancel, None)
+}
+
+/// [`tier_one`], timing its phases into `timings` when given, with the number of obligations
+/// and the proof cache's hits and misses (`--timings`, #3144).
+pub(crate) fn tier_one_timed(
+    package: &Package,
+    program: &una_core::Program,
+    solving: &Solving,
+    timings: Option<&crate::timings::Timings>,
+) -> TierOne {
+    tier_one_phases(package, program, solving, None, timings)
+}
+
+/// Tier 1: `obligations`, then `smt`, back to back (`docs/compiler/timings.md`). Without
+/// `timings` no clock is read.
+fn tier_one_phases(
+    package: &Package,
+    program: &una_core::Program,
+    solving: &Solving,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    timings: Option<&crate::timings::Timings>,
+) -> TierOne {
+    use crate::timings::{Phase, lap, split};
+    let since = lap(timings);
     let layout = source_layout(package);
-    let obligations =
-        match on_large_stack(|| una_verify::obligations(program, &package.sources, layout)) {
-            Ok(obligations) => obligations,
-            Err(problem) => {
-                return TierOne {
-                    diagnostics: vec![problem_diagnostic(package, problem)],
-                    verification: None,
-                };
-            }
-        };
+    let generated = on_large_stack(|| una_verify::obligations(program, &package.sources, layout));
+    let since = split(timings, Phase::Obligations, since);
+    let obligations = match generated {
+        Ok(obligations) => obligations,
+        Err(problem) => {
+            return TierOne {
+                diagnostics: vec![problem_diagnostic(package, problem)],
+                verification: None,
+            };
+        }
+    };
+    if let Some(timings) = timings {
+        timings.obligations(obligations.len());
+    }
     if obligations.is_empty() {
+        if let Some(timings) = timings {
+            timings.proof_cache(settings(package, solving).cache.is_some(), 0, 0);
+        }
         return TierOne {
             diagnostics: Vec::new(),
             verification: Some(Verification::default()),
@@ -94,24 +126,33 @@ pub(crate) fn tier_one_cancellable(
     }
     let mut settings = settings(package, solving);
     settings.cancel = cancel;
-    match una_verify::verify(&obligations, &settings) {
-        Ok(outcomes) => TierOne {
-            diagnostics: una_verify::diagnostics(
-                &obligations,
-                &outcomes,
-                &package.sources,
-                package.message_format().kind(),
-            ),
-            verification: Some(Verification {
-                obligations,
-                outcomes,
-            }),
-        },
+    let cache_enabled = settings.cache.is_some();
+    let found = match una_verify::verify(&obligations, &settings) {
+        Ok(outcomes) => {
+            if let Some(timings) = timings {
+                let hits = outcomes.iter().filter(|outcome| outcome.cached).count();
+                timings.proof_cache(cache_enabled, hits, outcomes.len() - hits);
+            }
+            TierOne {
+                diagnostics: una_verify::diagnostics(
+                    &obligations,
+                    &outcomes,
+                    &package.sources,
+                    package.message_format().kind(),
+                ),
+                verification: Some(Verification {
+                    obligations,
+                    outcomes,
+                }),
+            }
+        }
         Err(problem) => TierOne {
             diagnostics: vec![problem_diagnostic(package, problem)],
             verification: None,
         },
-    }
+    };
+    split(timings, Phase::Smt, since);
+    found
 }
 
 /// The diagnostic of a solver that cannot run (U5003) or of a query it rejects (U8001).

@@ -16,8 +16,9 @@ use una_syntax::ast::ClauseKind;
 
 use crate::contract::Modules;
 use crate::runtime::{driven_init, entry_main, rejected_status, takes_stops};
-use crate::verification::tier_one;
-use crate::{ExitStatus, analyze, on_large_stack};
+use crate::timings::{Phase, lap, split, timed};
+use crate::verification::tier_one_timed;
+use crate::{ExitStatus, analyze_timed, on_large_stack};
 
 /// The JSON schema of `una build --json` (`spec/16 §2`).
 const BUILD_SCHEMA: &str = "una.build/1";
@@ -40,6 +41,8 @@ pub(crate) struct BuildOptions<'a> {
     pub(crate) solving: crate::verification::Solving,
     /// The environment variables, for `UNA_RT_LIB` (development builds only, ADR 0124 rule 15).
     pub(crate) environment: crate::Environment<'a>,
+    /// The recorder of `--timings` (#3144), when given.
+    pub(crate) timings: Option<&'a crate::timings::Timings>,
 }
 
 /// `una.build/1`, with keys in the order of `spec/16 §2`.
@@ -60,11 +63,14 @@ pub(crate) fn build_command(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<ExitStatus> {
-    let package = match crate::package::load_in(
-        path,
-        &std::collections::BTreeMap::new(),
-        options.solving.itaoca.as_ref(),
-    ) {
+    let loaded = timed(options.timings, Phase::Load, || {
+        crate::package::load_in(
+            path,
+            &std::collections::BTreeMap::new(),
+            options.solving.itaoca.as_ref(),
+        )
+    });
+    let package = match loaded {
         Ok(package) => package,
         Err(error) => {
             writeln!(stderr, "error: {error}")?;
@@ -72,9 +78,14 @@ pub(crate) fn build_command(
         }
     };
     // As `una check` does: U3012 against `[run] grants` when they are listed (`spec/16 §2`).
-    let mut analysis = on_large_stack(|| analyze(&package, None));
+    let mut analysis = on_large_stack(|| analyze_timed(&package, options.timings));
     if analysis.diagnostics.is_empty() {
-        let found = tier_one(&package, &analysis.program, &options.solving);
+        let found = tier_one_timed(
+            &package,
+            &analysis.program,
+            &options.solving,
+            options.timings,
+        );
         analysis.diagnostics = found.diagnostics;
     }
     let target = una_codegen::host_target();
@@ -103,6 +114,9 @@ pub(crate) fn build_command(
         }
         return Ok(status);
     }
+    // `codegen` runs from here to the object, and `link` from there to the executable in place
+    // (`docs/compiler/timings.md`).
+    let since = lap(options.timings);
     // The module the host drives (ADR 0116 rule 3), whose `init` starts the run; or the entry,
     // whose `main` runs.
     let (manifest, _) = crate::package::project(&package);
@@ -379,6 +393,7 @@ pub(crate) fn build_command(
             return Ok(ExitStatus::Internal);
         }
     };
+    let since = split(options.timings, Phase::Codegen, since);
     let root = package_root(&package);
     let (output, shown) = match &options.out {
         Some(out) => (out.clone(), out.display().to_string()),
@@ -441,6 +456,7 @@ pub(crate) fn build_command(
         return Ok(ExitStatus::Usage);
     }
     drop(placed);
+    split(options.timings, Phase::Link, since);
     if options.json {
         let document = BuildDocument {
             schema: BUILD_SCHEMA,
