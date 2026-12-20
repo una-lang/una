@@ -520,6 +520,13 @@ struct Lowerer<'e, 'p, 'b> {
     /// the word; every other use reads the word, through [`Lowerer::atom`], which tests its
     /// range first ([`Lowerer::raw_operand`] untags a word it does not find here).
     raw: BTreeMap<Value, Raw>,
+    /// Whether the next [`Lowerer::expr`] lowers the tail of a loop's body (ADR 0107 rule 6,
+    /// #1497). Only the loops set it, just before their body; `expr` takes it at its entry and
+    /// keeps it only through the continuations of `let` and `let (...)` and into the branches
+    /// of `if` and `case`, so every other nested expression sees `false`. Where it holds, the
+    /// body's tuple `let t = (items) in t` is lowered as the jump of a `skip` with the items
+    /// ([`tail_state`]); where it does not, the tuple is built and unpacked as before.
+    tail: bool,
 }
 
 /// A raw fixed-width value of P1 of ADR 0107 rules 1 and 4: an integer of `int`, a type of 32
@@ -540,6 +547,19 @@ struct Raw {
 struct Unboxed {
     /// The payload's word.
     payload: Value,
+}
+
+/// The final state of a loop at its exit block, before the loop's value is made of it (ADR
+/// 0107 rule 6, #1497): one word per item, each with one reference that the code after the
+/// loop owns.
+struct Finals {
+    /// The items' words.
+    values: Vec<Value>,
+    /// Their kinds, from the loop's state.
+    kinds: Vec<Kind>,
+    /// For a `for ever` with `on stop`, the copy of the state from before the loop that `on
+    /// stop` runs on after a failure, which the loop's end releases; else empty.
+    saved: Vec<Value>,
 }
 
 /// Compiles `body` into `builder`'s function.
@@ -569,6 +589,7 @@ pub(crate) fn function<'p>(
         unboxable,
         unboxed: BTreeMap::new(),
         raw: BTreeMap::new(),
+        tail: false,
     };
     let mut env = Env::new();
     if let Some((values, caps)) = &body.this {
@@ -646,7 +667,22 @@ impl<'p> Lowerer<'_, 'p, '_> {
         catch: &Catch,
     ) -> Result<Option<Value>, CodegenError> {
         let mut expr = expr;
+        // Whether `expr` is the tail of a loop's body, which only a loop arms (`Lowerer::tail`).
+        let mut tail = std::mem::take(&mut self.tail);
         loop {
+            // The tail of a loop's body, `let t = (items) in t` with the loop's arity (ADR 0107
+            // rule 6, #1497): the items go to the next iteration as a `skip` sends them, with no
+            // tuple. Each item is retained and the body's words are released, the same net
+            // references as the tuple's pushes, its unpacking and its release.
+            if tail
+                && let Some(state) = catch
+                    .exit
+                    .as_ref()
+                    .and_then(|exit| tail_state(expr, exit.kinds.len()))
+            {
+                self.lower_exit(ExitTag::Next, state, env, scope, catch)?;
+                return Ok(None);
+            }
             match expr {
                 // `let (x, ...) = t in e` (`spec/17 §4`): the components are borrowed from the
                 // tuple, which its own binding keeps alive until the end of the scope. At the
@@ -753,6 +789,35 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         expr = body;
                         continue;
                     }
+                    // ADR 0107 rule 6 (#1497): `let t = <loop> in let (names) = t in rest`, with
+                    // `t` read nowhere else and no `on stop`, binds the loop's final state to
+                    // `names` directly, each owned by the scope, as the tuple's unpacking at its
+                    // last use would own it (#3026), and builds no tuple.
+                    if let Bound::Expr(inner) = value.as_ref()
+                        && let Some((names, rest)) = loop_value(name, inner, body)
+                    {
+                        let mut owned = self.handed_down(inner, body, env, scope, catch);
+                        let nested = catch.nested(scope);
+                        let finals = self.loop_items(inner, env, &mut owned, &nested)?;
+                        for &(word, owned_kind) in owned.iter().rev() {
+                            self.release(word, owned_kind);
+                        }
+                        if finals.values.len() != names.len() {
+                            return Err(internal(format!(
+                                "a loop of {} state items bound to {} names",
+                                finals.values.len(),
+                                names.len()
+                            )));
+                        }
+                        for ((item, item_ty), &value) in names.iter().zip(&finals.values) {
+                            let item_ty = range::unrefined(item_ty);
+                            let item_kind = kind(&item_ty)?;
+                            scope.push((value, item_kind));
+                            env.insert(item.clone(), (value, item_ty));
+                        }
+                        expr = rest;
+                        continue;
+                    }
                     let kind = kind(ty)?;
                     let bound = match value.as_ref() {
                         Bound::Rhs(rhs) => self.rhs(rhs, ty, env, scope, catch, body)?,
@@ -786,6 +851,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     let mut reached = false;
                     for (block, branch) in [(then_block, then), (else_block, otherwise)] {
                         self.builder.switch_to_block(block);
+                        self.tail = tail;
                         reached |= self.branch(branch, env, scope, join, catch)?;
                     }
                     return self.joined(join, reached);
@@ -840,11 +906,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
                                 inner.insert(name.clone(), (field, field_ty));
                             }
                         }
+                        self.tail = tail;
                         reached |= self.branch_in(&arm.body, &mut inner, scope, join, catch)?;
                         self.builder.switch_to_block(next);
                     }
                     match otherwise {
                         Some(otherwise) => {
+                            self.tail = tail;
                             reached |= self.branch(otherwise, env, scope, join, catch)?;
                         }
                         // The checker proves the arms exhaustive.
@@ -867,27 +935,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 // `skip` or `stop`: the state, owned, goes to the loop's block for it, and the
                 // body's words are released (`spec/26 §3`).
                 Expr::Exit { tag, state, .. } => {
-                    let exit = catch
-                        .exit
-                        .clone()
-                        .ok_or_else(|| internal("an exit outside a loop"))?;
-                    let mut values: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
-                    for (atom, &kind) in state.iter().zip(&exit.kinds) {
-                        let (value, _) = self.atom(atom, env)?;
-                        self.retain(value, kind);
-                        values.push(value.into());
-                    }
-                    for &(owned, kind) in scope.iter().skip(exit.base).rev() {
-                        self.release(owned, kind);
-                    }
-                    for &(owned, kind) in exit.outer.iter().rev() {
-                        self.release(owned, kind);
-                    }
-                    let block = match tag {
-                        ExitTag::Next => exit.next,
-                        ExitTag::Stop => exit.stop,
-                    };
-                    self.builder.ins().jump(block, &values);
+                    self.lower_exit(*tag, state, env, scope, catch)?;
                     return Ok(None);
                 }
                 Expr::Handle {
@@ -961,10 +1009,56 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         }
                     };
                     env.insert(cap_key(cap), (instance, unknown()));
+                    // Only `let` and `let (...)` carry the tail of a loop's body on.
+                    tail = false;
                     expr = body;
                 }
             }
         }
+    }
+
+    /// `skip` (`ExitTag::Next`) or `stop` with `state`, the new values of the innermost loop's
+    /// state, or the tail of its body, which is a `skip` with the body's tuple's items (ADR 0107
+    /// rule 6, #1497): each item, owned, goes to the loop's block for the tag, retained as a
+    /// tuple's field was, and the body's words are released (`spec/26 §3`). The state must have
+    /// the loop's arity: a mismatch is a lowering bug, never truncated to the shorter of the two.
+    fn lower_exit(
+        &mut self,
+        tag: ExitTag,
+        state: &[Atom],
+        env: &Env,
+        scope: &Scope,
+        catch: &Catch,
+    ) -> Result<(), CodegenError> {
+        let exit = catch
+            .exit
+            .clone()
+            .ok_or_else(|| internal("an exit outside a loop"))?;
+        if state.len() != exit.kinds.len() {
+            return Err(internal(format!(
+                "an exit carries {} state items to a loop of {}",
+                state.len(),
+                exit.kinds.len()
+            )));
+        }
+        let mut values: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
+        for (atom, &kind) in state.iter().zip(&exit.kinds) {
+            let (value, _) = self.atom(atom, env)?;
+            self.retain(value, kind);
+            values.push(value.into());
+        }
+        for &(owned, kind) in scope.iter().skip(exit.base).rev() {
+            self.release(owned, kind);
+        }
+        for &(owned, kind) in exit.outer.iter().rev() {
+            self.release(owned, kind);
+        }
+        let block = match tag {
+            ExitTag::Next => exit.next,
+            ExitTag::Stop => exit.stop,
+        };
+        self.builder.ins().jump(block, &values);
+        Ok(())
     }
 
     /// `quiet e` (S-39, `spec/26 §6` rule 4): `e` between the runtime's count of the task's
@@ -1084,7 +1178,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// A `for ever` loop with its `on stop` (`spec/26 §5`): as [`Self::lower_until`], without
     /// a condition. `on stop` runs on the final state, its value the loop's; after a failure of
     /// the body it runs on a copy of the state from before the loop, which the loop keeps for
-    /// it, and the failure then goes on to `catch` (ADR 0116 rule 10).
+    /// it, and the failure then goes on to `catch` (ADR 0116 rule 10). Without `on stop`, the
+    /// loop's value is the tuple of its final state.
     fn lower_ever(
         &mut self,
         expr: &'p Expr,
@@ -1092,6 +1187,45 @@ impl<'p> Lowerer<'_, 'p, '_> {
         scope: &mut Scope,
         catch: &Catch,
     ) -> Result<Option<Value>, CodegenError> {
+        let Expr::Loop { on_stop, .. } = expr else {
+            return Err(internal("a loop that is not one"));
+        };
+        let finals = self.lower_ever_items(expr, env, scope, catch)?;
+        let tuple = match on_stop {
+            Some(on_stop) => {
+                for (&value, &kind) in finals.saved.iter().zip(&finals.kinds) {
+                    self.release(value, kind);
+                }
+                match self.lower_on_stop(
+                    on_stop,
+                    env,
+                    &finals.values,
+                    &finals.kinds,
+                    catch,
+                    scope,
+                )? {
+                    Some(tuple) => tuple,
+                    None => return Ok(None),
+                }
+            }
+            None => self.state_tuple(&finals)?,
+        };
+        for &(owned, kind) in scope.iter().rev() {
+            self.release(owned, kind);
+        }
+        Ok(Some(tuple))
+    }
+
+    /// A `for ever` loop up to its exit block, where its final state is, owned ([`Finals`]): the
+    /// loop of [`Self::lower_ever`], whose `on stop` after a failure of the body it lowers too,
+    /// but not the loop's value. The caller then releases `scope`.
+    fn lower_ever_items(
+        &mut self,
+        expr: &'p Expr,
+        env: &Env,
+        scope: &mut Scope,
+        catch: &Catch,
+    ) -> Result<Finals, CodegenError> {
         // The runtime starts its threads before `main` (#1145).
         self.emitter.threads = true;
         let Expr::Loop {
@@ -1196,15 +1330,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
         // The iteration's budget: a stop there leaves as a failure of the body would.
         let budget = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(budget, &owned, &nested);
+        self.tail = true;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
-            let mut next: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
-            for (index, &kind) in kinds.iter().enumerate() {
-                let value = self.field(tuple, index)?;
-                self.retain(value, kind);
-                next.push(value.into());
-            }
-            self.release(tuple, Kind::Tuple);
-            self.builder.ins().jump(following, &next);
+            self.unpack_state(tuple, &kinds, following)?;
         }
 
         // The next iteration, from the end of the body or a `skip`.
@@ -1284,38 +1412,49 @@ impl<'p> Lowerer<'_, 'p, '_> {
             None => self.fail(failure, scope, catch),
         }
 
-        // The loop's value: the final state, through `on stop` when there is one, out of the
-        // body.
+        // The final state, out of the body, which goes through `on stop` when there is one.
         self.builder.switch_to_block(exit);
-        let finals = self.builder.block_params(exit).to_vec();
+        let values = self.builder.block_params(exit).to_vec();
         if within.is_some() {
             self.runtime("una_rt_deadline_leave", &[]);
         }
         self.runtime("una_rt_ever_end", &[]);
-        let tuple = match on_stop {
-            Some(on_stop) => {
-                for (&value, &kind) in saved.iter().zip(&kinds) {
-                    self.release(value, kind);
-                }
-                match self.lower_on_stop(on_stop, env, &finals, &kinds, catch, scope)? {
-                    Some(tuple) => tuple,
-                    None => return Ok(None),
-                }
-            }
-            None => {
-                let zero = self.builder.ins().iconst(types::I64, 0);
-                let tuple = self.call("una_rt_data", &[zero])?;
-                for (&value, &kind) in finals.iter().zip(&kinds) {
-                    self.runtime("una_rt_push", &[tuple, value]);
-                    self.release(value, kind);
-                }
-                tuple
-            }
-        };
-        for &(owned, kind) in scope.iter().rev() {
-            self.release(owned, kind);
+        Ok(Finals {
+            values,
+            kinds,
+            saved,
+        })
+    }
+
+    /// The tuple of the final state `finals`, which takes over their references: the loop's
+    /// value where it is needed whole (`spec/17 §4`).
+    fn state_tuple(&mut self, finals: &Finals) -> Result<Value, CodegenError> {
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let tuple = self.call("una_rt_data", &[zero])?;
+        for (&value, &kind) in finals.values.iter().zip(&finals.kinds) {
+            self.runtime("una_rt_push", &[tuple, value]);
+            self.release(value, kind);
         }
-        Ok(Some(tuple))
+        Ok(tuple)
+    }
+
+    /// The end of a loop's body whose tail was not lowered as a jump: `tuple`, owned, holds the
+    /// new state, whose items, retained, go to `following`, and the tuple is released.
+    fn unpack_state(
+        &mut self,
+        tuple: Value,
+        kinds: &[Kind],
+        following: Block,
+    ) -> Result<(), CodegenError> {
+        let mut next: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
+        for (index, &kind) in kinds.iter().enumerate() {
+            let value = self.field(tuple, index)?;
+            self.retain(value, kind);
+            next.push(value.into());
+        }
+        self.release(tuple, Kind::Tuple);
+        self.builder.ins().jump(following, &next);
+        Ok(())
     }
 
     /// The `on stop` block on the owned state `values`: its tuple, owned, or `None` when it
@@ -1340,7 +1479,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
     }
 
     /// A `for until` loop (`spec/26 §4`): as [`Self::lower_loop`], without an item, and with
-    /// its condition evaluated before each iteration, with the state it owns borrowed.
+    /// its condition evaluated before each iteration, with the state it owns borrowed. Its value
+    /// is the tuple of its final state.
     fn lower_until(
         &mut self,
         expr: &'p Expr,
@@ -1348,6 +1488,23 @@ impl<'p> Lowerer<'_, 'p, '_> {
         scope: &mut Scope,
         catch: &Catch,
     ) -> Result<Option<Value>, CodegenError> {
+        let finals = self.lower_until_items(expr, env, scope, catch)?;
+        let tuple = self.state_tuple(&finals)?;
+        for &(owned, kind) in scope.iter().rev() {
+            self.release(owned, kind);
+        }
+        Ok(Some(tuple))
+    }
+
+    /// A `for until` loop up to its exit block, where its final state is, owned ([`Finals`]).
+    /// The caller then releases `scope`.
+    fn lower_until_items(
+        &mut self,
+        expr: &'p Expr,
+        env: &Env,
+        scope: &mut Scope,
+        catch: &Catch,
+    ) -> Result<Finals, CodegenError> {
         let Expr::Loop {
             source,
             var,
@@ -1427,15 +1584,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let mut owned = owned_state;
         let stopping = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(stopping, &owned, &nested);
+        self.tail = true;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
-            let mut next: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
-            for (index, &kind) in kinds.iter().enumerate() {
-                let value = self.field(tuple, index)?;
-                self.retain(value, kind);
-                next.push(value.into());
-            }
-            self.release(tuple, Kind::Tuple);
-            self.builder.ins().jump(following, &next);
+            self.unpack_state(tuple, &kinds, following)?;
         }
 
         // The next iteration, from the end of the body or a `skip`.
@@ -1448,24 +1599,20 @@ impl<'p> Lowerer<'_, 'p, '_> {
             .collect();
         self.builder.ins().jump(head, &next);
 
-        // The loop's value, which owns the final state, and the end of the scope.
+        // The final state, which the exit owns.
         self.builder.switch_to_block(exit);
-        let finals = self.builder.block_params(exit).to_vec();
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let tuple = self.call("una_rt_data", &[zero])?;
-        for (&value, &kind) in finals.iter().zip(&kinds) {
-            self.runtime("una_rt_push", &[tuple, value]);
-            self.release(value, kind);
-        }
-        for &(owned, kind) in scope.iter().rev() {
-            self.release(owned, kind);
-        }
-        Ok(Some(tuple))
+        let values = self.builder.block_params(exit).to_vec();
+        Ok(Finals {
+            values,
+            kinds,
+            saved: Vec::new(),
+        })
     }
 
     /// A `for` loop (`spec/17 §4`): the loop owns the current values of its state, passes them
-    /// to each iteration with the item, and takes the new values from the tuple the body
-    /// returns. Iterations are not calls, so each checks the memory budget at the loop instead
+    /// to each iteration with the item, and takes the new values at the end of the body (ADR
+    /// 0107 rule 6, #1497), or from the tuple the body returns when its tail is not lowered as
+    /// a jump. Iterations are not calls, so each checks the memory budget at the loop instead
     /// (ADR 0061 rule 2). The loop's value, the tuple of the final state, is the value of the
     /// expression whose scope is `scope`, which the loop releases at its end.
     fn lower_loop(
@@ -1475,6 +1622,62 @@ impl<'p> Lowerer<'_, 'p, '_> {
         scope: &mut Scope,
         catch: &Catch,
     ) -> Result<Option<Value>, CodegenError> {
+        let Expr::Loop { source, .. } = expr else {
+            return Err(internal("a loop that is not one"));
+        };
+        // `for until` and `for ever` take their initial state themselves: taking it here too
+        // would retain each word once more, and leak it (#1198).
+        match source.as_ref() {
+            LoopSource::Until { .. } => return self.lower_until(expr, env, scope, catch),
+            LoopSource::Ever { .. } => return self.lower_ever(expr, env, scope, catch),
+            LoopSource::List(_) | LoopSource::Range { .. } => {}
+        }
+        let finals = self.lower_for_items(expr, env, scope, catch)?;
+        let tuple = self.state_tuple(&finals)?;
+        for &(owned, kind) in scope.iter().rev() {
+            self.release(owned, kind);
+        }
+        Ok(Some(tuple))
+    }
+
+    /// The final state of the loop `expr` without `on stop`, owned, at its exit block, with no
+    /// tuple (ADR 0107 rule 6, #1497): what [`Self::lower_loop`] builds its value from. The
+    /// caller then releases `scope`. A loop with `on stop` is an internal error here: its value
+    /// is the value of its `on stop` ([`Self::lower_ever`]).
+    fn loop_items(
+        &mut self,
+        expr: &'p Expr,
+        env: &Env,
+        scope: &mut Scope,
+        catch: &Catch,
+    ) -> Result<Finals, CodegenError> {
+        let Expr::Loop {
+            source, on_stop, ..
+        } = expr
+        else {
+            return Err(internal("a loop that is not one"));
+        };
+        if on_stop.is_some() {
+            return Err(internal("the items of a loop with `on stop`"));
+        }
+        match source.as_ref() {
+            LoopSource::Until { .. } => self.lower_until_items(expr, env, scope, catch),
+            LoopSource::Ever { .. } => self.lower_ever_items(expr, env, scope, catch),
+            LoopSource::List(_) | LoopSource::Range { .. } => {
+                self.lower_for_items(expr, env, scope, catch)
+            }
+        }
+    }
+
+    /// A `for` loop over a list or a range up to its exit block, where its final state is,
+    /// owned ([`Finals`]). The caller then releases `scope`.
+    fn lower_for_items(
+        &mut self,
+        expr: &'p Expr,
+        env: &Env,
+        scope: &mut Scope,
+        catch: &Catch,
+    ) -> Result<Finals, CodegenError> {
         let Expr::Loop {
             source,
             var,
@@ -1487,13 +1690,6 @@ impl<'p> Lowerer<'_, 'p, '_> {
         else {
             return Err(internal("a loop that is not one"));
         };
-        // `for until` and `for ever` take their initial state themselves: taking it here too
-        // would retain each word once more, and leak it (#1198).
-        match source.as_ref() {
-            LoopSource::Until { .. } => return self.lower_until(expr, env, scope, catch),
-            LoopSource::Ever { .. } => return self.lower_ever(expr, env, scope, catch),
-            LoopSource::List(_) | LoopSource::Range { .. } => {}
-        }
         let types: Vec<Type> = state.iter().map(|(_, ty)| range::unrefined(ty)).collect();
         let kinds: Vec<Kind> = types.iter().map(kind).collect::<Result<_, _>>()?;
         // The loop owns its initial state: a binding at its last use moves in, any other word
@@ -1627,15 +1823,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
         // and a range's cursor released.
         let budget = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(budget, &owned, &nested);
+        self.tail = true;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
-            let mut next: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
-            for (index, &kind) in kinds.iter().enumerate() {
-                let value = self.field(tuple, index)?;
-                self.retain(value, kind);
-                next.push(value.into());
-            }
-            self.release(tuple, Kind::Tuple);
-            self.builder.ins().jump(following, &next);
+            self.unpack_state(tuple, &kinds, following)?;
         }
 
         // `stop`: a range's cursor is released, and the state goes to the exit.
@@ -1685,22 +1875,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
             }
         }
 
-        // The loop's value, which owns the final state, and the end of the scope.
+        // The final state, which the exit owns.
         self.builder.switch_to_block(exit);
         if list.is_none() {
             self.release(bound, Kind::Int);
         }
-        let finals = self.builder.block_params(exit).to_vec();
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let tuple = self.call("una_rt_data", &[zero])?;
-        for (&value, &kind) in finals.iter().zip(&kinds) {
-            self.runtime("una_rt_push", &[tuple, value]);
-            self.release(value, kind);
-        }
-        for &(owned, kind) in scope.iter().rev() {
-            self.release(owned, kind);
-        }
-        Ok(Some(tuple))
+        let values = self.builder.block_params(exit).to_vec();
+        Ok(Finals {
+            values,
+            kinds,
+            saved: Vec::new(),
+        })
     }
 
     /// The position in `scope` of the binding `atom` names, when this is its last use, before
@@ -5381,6 +5566,64 @@ fn unboxable_at_results(body: &Expr) -> BTreeSet<String> {
     unboxed
 }
 
+/// The items of `expr` when it is the tuple that ends a loop's body, `let t = (items) in t`,
+/// and it has `arity` items, the loop's (ADR 0107 rule 6, #1497): the tail that
+/// [`Lowerer::expr`] lowers as a jump to the next iteration. Any other shape, or another arity,
+/// is `None`, and the tuple is built and unpacked as before.
+fn tail_state(expr: &Expr, arity: usize) -> Option<&[Atom]> {
+    let Expr::Let {
+        name, value, body, ..
+    } = expr
+    else {
+        return None;
+    };
+    let Bound::Rhs(Rhs::Tuple(items)) = value.as_ref() else {
+        return None;
+    };
+    let Expr::Atom {
+        atom: Atom::Var(result),
+        ..
+    } = body.as_ref()
+    else {
+        return None;
+    };
+    (result == name && items.len() == arity).then_some(items.as_slice())
+}
+
+/// `let tuple = inner in body` where `inner` is a loop without `on stop` and `body` is
+/// `let (names) = tuple in rest`, with as many names as the loop has state items and `tuple`
+/// read nowhere in `rest` (ADR 0107 rule 6, #1497): the names and `rest`, so the loop's final
+/// state binds the names with no tuple between.
+fn loop_value<'e>(
+    tuple: &str,
+    inner: &Expr,
+    body: &'e Expr,
+) -> Option<(&'e [(Name, Type)], &'e Expr)> {
+    let Expr::Loop {
+        state,
+        on_stop: None,
+        ..
+    } = inner
+    else {
+        return None;
+    };
+    let Expr::LetTuple {
+        names,
+        value: Atom::Var(value),
+        body: rest,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    if value != tuple || names.len() != state.len() {
+        return None;
+    }
+    let mut later = BTreeSet::new();
+    vars(rest, &mut later);
+    (!later.contains(tuple)).then_some((names.as_slice(), rest.as_ref()))
+}
+
 /// What [`unboxable_at_results`] gathers in its walk.
 #[derive(Default)]
 struct Unboxable {
@@ -7421,5 +7664,134 @@ mod tests {
                 assert!(TAGGED.0 <= int.least() && int.greatest() <= TAGGED.1);
             }
         }
+    }
+
+    /// `let t = (items) in t`, the tail that `wrap_state` gives a loop's body.
+    fn state_tuple_tail(items: Vec<Atom>) -> Expr {
+        bind("t", unknown(), Rhs::Tuple(items), returned(var("t")))
+    }
+
+    /// A `for` loop over `0..<n` with `state` and the body `body`, and `on_stop` when given.
+    fn range_loop(state: &[&str], body: Expr, on_stop: Option<Expr>) -> Expr {
+        let state: Vec<(Name, Type)> = state
+            .iter()
+            .map(|name| ((*name).to_owned(), base(Base::Int)))
+            .collect();
+        Expr::Loop {
+            source: Box::new(LoopSource::Range {
+                low: Atom::Int("0".to_owned()),
+                high: var("n"),
+                inclusive: false,
+            }),
+            var: Box::new(("i".to_owned(), base(Base::Int))),
+            init: state.iter().map(|(name, _)| var(name)).collect(),
+            on_stop: on_stop.map(|body| {
+                Box::new(una_core::OnStop {
+                    state: state.clone(),
+                    body,
+                })
+            }),
+            state,
+            body: Box::new(body),
+            span: span(),
+        }
+    }
+
+    /// `let (names) = tuple in rest`.
+    fn unpacked(names: &[&str], tuple: &str, rest: Expr) -> Expr {
+        Expr::LetTuple {
+            names: names
+                .iter()
+                .map(|name| ((*name).to_owned(), base(Base::Int)))
+                .collect(),
+            value: var(tuple),
+            body: Box::new(rest),
+            span: span(),
+        }
+    }
+
+    /// ADR 0107 rule 6 (#1497): the tail of a loop's body is recognized only as `let t =
+    /// (items) in t` with the loop's arity. Another arity, another result, another right-hand
+    /// side or another shape is not the tail, so the body's value is built as a tuple and
+    /// unpacked as before, and never truncated to the shorter of the two.
+    #[test]
+    fn only_the_state_tuple_of_the_loops_arity_is_the_tail_1497() {
+        let items = vec![var("a"), var("b"), Atom::Int("1".to_owned())];
+        let tail = state_tuple_tail(items.clone());
+        assert_eq!(tail_state(&tail, 3), Some(items.as_slice()));
+        // An arity mismatch falls back to the tuple, both ways.
+        assert_eq!(tail_state(&tail, 2), None);
+        assert_eq!(tail_state(&tail, 4), None);
+        // A zero-state loop's tail is the empty tuple.
+        assert_eq!(tail_state(&state_tuple_tail(Vec::new()), 0), Some(&[][..]));
+        assert_eq!(tail_state(&state_tuple_tail(Vec::new()), 1), None);
+        // The tuple is not what the body returns.
+        let other = bind(
+            "t",
+            unknown(),
+            Rhs::Tuple(vec![var("a")]),
+            returned(var("a")),
+        );
+        assert_eq!(tail_state(&other, 1), None);
+        // The body returns another binding's tuple, or a call's result: the fallback.
+        let call = bind(
+            "t",
+            unknown(),
+            prelude_call("pair", vec![var("a"), var("b")]),
+            returned(var("t")),
+        );
+        assert_eq!(tail_state(&call, 2), None);
+        let aliased = bind(
+            "t",
+            unknown(),
+            Rhs::Tuple(vec![var("a")]),
+            bind("u", unknown(), Rhs::Atom(var("t")), returned(var("u"))),
+        );
+        assert_eq!(tail_state(&aliased, 1), None);
+        // An atom, an `if` and a nested `let` are not the tail themselves: `expr` reaches the
+        // tail through them.
+        assert_eq!(tail_state(&returned(var("t")), 1), None);
+        let nested = bind(
+            "x",
+            base(Base::Int),
+            Rhs::Atom(var("a")),
+            state_tuple_tail(vec![var("x")]),
+        );
+        assert_eq!(tail_state(&nested, 1), None);
+        let branch = Expr::If {
+            cond: var("c"),
+            then: Box::new(state_tuple_tail(vec![var("a")])),
+            otherwise: Box::new(state_tuple_tail(vec![var("b")])),
+        };
+        assert_eq!(tail_state(&branch, 1), None);
+    }
+
+    /// ADR 0107 rule 6 (#1497): a loop's value binds its names directly only as `let t =
+    /// <loop> in let (names) = t in rest` with the loop's arity, no `on stop`, and `t` read
+    /// nowhere in `rest`; any other shape keeps the tuple.
+    #[test]
+    fn only_a_loop_value_unpacked_at_once_skips_its_tuple_1497() {
+        let body = state_tuple_tail(vec![var("a"), var("b")]);
+        let looped = range_loop(&["a", "b"], body.clone(), None);
+        let rest = returned(var("a2"));
+        let after = unpacked(&["a2", "b2"], "t", rest.clone());
+        let (names, found) = loop_value("t", &looped, &after).unwrap();
+        assert_eq!(
+            names
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>(),
+            ["a2", "b2"]
+        );
+        assert_eq!(found, &rest);
+        // Another tuple, another arity, `t` read again, `on stop`, or no loop: the tuple stays.
+        assert!(loop_value("u", &looped, &after).is_none());
+        assert!(loop_value("t", &looped, &unpacked(&["a2"], "t", rest.clone())).is_none());
+        let reread = unpacked(&["a2", "b2"], "t", returned(var("t")));
+        assert!(loop_value("t", &looped, &reread).is_none());
+        let stopping = range_loop(&["a", "b"], body.clone(), Some(body));
+        assert!(loop_value("t", &stopping, &after).is_none());
+        assert!(loop_value("t", &returned(var("a")), &after).is_none());
+        assert!(loop_value("t", &looped, &rest).is_none());
     }
 }
