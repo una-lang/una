@@ -2015,8 +2015,57 @@ Every file has one canonical form. `una fmt` rewrites a file into it, and `una c
 **Constructors**
 
 - When every argument of a record or variant constructor is labeled or punned, the arguments follow the order in which the fields are declared (§4.4).
-- This applies to the records and variants the file declares or imports, and to the variants of the sum kinds it imports, when the name comes from exactly one of them and is declared once in its module.
-- Arguments are not reordered on a line with a comment inside.
+- From edition 0.3, this applies to every record and variant the name resolves to: those the file declares, those it imports from its own package, those of the prelude (`Header(name: "n", value: "v")`), of a standard module it imports (`Reply` of `std.host`) and of a dependency's module it imports.
+- From edition 0.3, a comment does not exempt a constructor: each comment between its parentheses moves with the argument it belongs to. An end-of-line comment belongs to the argument before it, and a comment on its own line to the argument after it. A constructor on one source line is reordered in place; any other is printed one argument per line.
+- Editions 0.1 and 0.2 order only the kinds of the package, and not on a line with a comment inside.
+
+For example, this constructor is out of order:
+
+```una
+-- fails with U7001
+-- edition 0.5
+module m
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub p() -> Point = Point(y: 2, -- a comment
+  x: 1)
+```
+
+and `una fmt` prints it one argument per line, the comment with `y`:
+
+```una
+-- edition 0.5
+module m
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub p() -> Point = Point(
+  x: 1,
+  y: 2 -- a comment
+  )
+```
+
+Comment lines move with the argument after them:
+
+```una
+-- edition 0.5
+module m
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub p() -> Point = Point(
+  -- the abscissa
+  x: 1,
+  -- the ordinate
+  y: 2)
+```
 
 **Imports**
 

@@ -3,6 +3,8 @@
 use una_diag::{Code, Diagnostic, Edit, Repair};
 use una_syntax::{FileId, SourceDb, Span};
 
+use crate::rewrite::Reordered;
+
 /// Above this many cells, the line diff reports the changed middle as one region.
 const DIFF_CELLS: usize = 4_000_000;
 
@@ -10,6 +12,20 @@ const DIFF_CELLS: usize = 4_000_000;
 /// first `\r\n`, if any, and one per changed region of the line diff, each with a mechanical
 /// edit.
 pub fn differences(db: &SourceDb, id: FileId, canonical: &str) -> Vec<Diagnostic> {
+    differences_with(db, id, canonical, &[])
+}
+
+/// [`differences`], where `reordered` are the constructors whose arguments the canonical form
+/// puts in the order of their fields ([`crate::format_reporting`]): the message of a changed
+/// region that holds one names that order (ADR 0020, amendment of 2026-12-04, item 6). The
+/// edits are the same. `reordered` is in source order; each region finds the first such
+/// constructor by a binary search: O(r + h log r) for `r` constructors and `h` regions.
+pub fn differences_with(
+    db: &SourceDb,
+    id: FileId,
+    canonical: &str,
+    reordered: &[Reordered],
+) -> Vec<Diagnostic> {
     let source = db.file(id);
     let text = source.text();
     let mut diagnostics = Vec::new();
@@ -41,6 +57,15 @@ pub fn differences(db: &SourceDb, id: FileId, canonical: &str) -> Vec<Diagnostic
     }
     offsets.push(offset);
     let at = |line: usize| offsets.get(line).copied().unwrap_or(text.len());
+    // The running maximum of the ends of `reordered`, in its source order: nondecreasing, so a
+    // binary search finds the first constructor that reaches past an offset.
+    let reach: Vec<usize> = reordered
+        .iter()
+        .scan(0, |furthest, constructor| {
+            *furthest = constructor.end.max(*furthest);
+            Some(*furthest)
+        })
+        .collect();
     for hunk in hunks(&old, &new) {
         let removed = old.get(hunk.old.clone()).unwrap_or_default();
         let added = new.get(hunk.new.clone()).unwrap_or_default();
@@ -53,11 +78,27 @@ pub fn differences(db: &SourceDb, id: FileId, canonical: &str) -> Vec<Diagnostic
                 .map_or(0, |line| line.trim_end_matches('\n').len());
             Span::new(id, edit.start, at(hunk.old.end - 1) + last)
         };
-        let mut diagnostic = Diagnostic::error(
-            Code::U7001,
-            message(hunk.old.start + 1, removed, added),
-            db.location(primary),
-        );
+        // The first reordered constructor whose text overlaps the region's lines: the first
+        // whose end, as a running maximum, passes the region's start, if it starts before the
+        // region's end.
+        let (from, to) = (at(hunk.old.start), at(hunk.old.end));
+        let held = reordered
+            .get(reach.partition_point(|&end| end <= from))
+            .filter(|constructor| constructor.start < to && !hunk.old.is_empty());
+        let message = match held {
+            Some(constructor) => format!(
+                "the arguments of `{}` are not in the order of its fields: {}",
+                constructor.name,
+                constructor
+                    .fields
+                    .iter()
+                    .map(|field| format!("`{field}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            None => message(hunk.old.start + 1, removed, added),
+        };
+        let mut diagnostic = Diagnostic::error(Code::U7001, message, db.location(primary));
         diagnostic.repairs.push(Repair {
             widens: None,
             rank: 1,

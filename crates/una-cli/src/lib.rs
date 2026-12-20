@@ -8,6 +8,7 @@
 
 mod args;
 mod build;
+mod constructors;
 mod contract;
 mod core_json;
 mod fix;
@@ -271,15 +272,17 @@ fn analyze_phases(
         .iter()
         .map(|&(id, edition)| (id, keyword_set(edition)))
         .collect();
-    for checked in check_files(&package.sources, &keyed, &mut interner) {
+    let mounted = constructors::mounted_modules(package);
+    for checked in check_files(&package.sources, &keyed, &mut interner, &mounted) {
         // A module is broken as a whole only when its header is (ADR 0096 rule 7).
         let whole = checked.broken.as_ref().is_some_and(|broken| broken.whole);
         diagnostics.extend(checked.syntax);
         if let Some(canonical) = checked.canonical {
-            diagnostics.extend(una_fmt::differences(
+            diagnostics.extend(una_fmt::differences_with(
                 &package.sources,
                 checked.id,
                 &canonical,
+                &checked.reordered,
             ));
         }
         diagnostics.extend(checked.partial_canonical);
@@ -615,6 +618,9 @@ struct FileCheck {
     syntax: Vec<Diagnostic>,
     tree: File,
     canonical: Option<String>,
+    /// The constructors whose arguments `canonical` puts in the order of their fields, for the
+    /// message of U7001 (ADR 0020, amendment of 2026-12-04, item 6).
+    reordered: Vec<una_fmt::Reordered>,
     broken: Option<recovery::BrokenFile>,
     partial_canonical: Vec<Diagnostic>,
     /// The internal error (U8001) of a canonical form that does not parse, which is then
@@ -640,11 +646,14 @@ struct Partial {
 
 /// Lexes the files `modules` of a package, chooses their renames together (#125), parses
 /// them, then prints each one that parsed in its canonical form, knowing the constructors that
-/// every such file declares (ADR 0020 rule 6).
+/// every such file declares (ADR 0020 rule 6) and, from edition 0.3, those of the standard
+/// library and of `mounted`, the modules of the mounted dependencies (ADR 0020, amendment of
+/// 2026-12-04, item 4).
 fn check_files(
     sources: &SourceDb,
     modules: &[(FileId, KeywordSet)],
     interner: &mut Interner,
+    mounted: &[constructors::Mounted],
 ) -> Vec<FileCheck> {
     let mut lexed: Vec<Lexed> = modules
         .iter()
@@ -695,7 +704,7 @@ fn check_files(
         };
         files.push((id, lexed, tree, syntax, broken, partial));
     }
-    let constructors = una_fmt::Constructors::new(
+    let mut constructors = una_fmt::Constructors::new(
         files
             .iter()
             .filter(|(_, _, _, syntax, _, _)| syntax.is_empty())
@@ -706,30 +715,49 @@ fn check_files(
                     .filter_map(|(_, _, _, _, _, partial)| partial.as_ref().map(|p| &p.tree)),
             ),
     );
+    let editions: std::collections::BTreeSet<KeywordSet> =
+        modules.iter().map(|&(_, keywords)| keywords).collect();
+    let parsed_trees: Vec<(FileId, &File)> = files
+        .iter()
+        .filter(|(_, _, _, syntax, _, _)| syntax.is_empty())
+        .map(|(id, _, tree, _, _, _)| (*id, tree))
+        .collect();
+    constructors::add_outside(
+        &mut constructors,
+        &editions,
+        sources,
+        mounted,
+        &parsed_trees,
+        interner,
+    );
     files
         .into_iter()
         .map(|(id, lexed, tree, syntax, broken, partial)| {
             // A file with syntax errors has no canonical form as a whole.
+            let mut reordered = Vec::new();
             let mut canonical = syntax.is_empty().then(|| {
-                unparsable_hook(una_fmt::format_with(
+                let (canonical, held) = una_fmt::format_reporting(
                     sources.file(id),
                     &lexed,
                     &tree,
                     interner,
                     &constructors,
-                ))
+                );
+                reordered = held;
+                unparsable_hook(canonical)
             });
             let mut unparsed = canonical
                 .as_ref()
                 .is_some_and(|canonical| !una_fmt::parses(canonical, lexed.keywords));
             let mut partial_canonical = partial.map_or_else(Vec::new, |partial| {
-                let canonical = unparsable_hook(una_fmt::format_with(
+                let (canonical, held) = una_fmt::format_reporting(
                     partial.sources.file(partial.id),
                     &partial.lexed,
                     &partial.tree,
                     interner,
                     &constructors,
-                ));
+                );
+                let canonical = unparsable_hook(canonical);
                 if !una_fmt::parses(&canonical, partial.lexed.keywords) {
                     unparsed = true;
                     return Vec::new();
@@ -739,6 +767,7 @@ fn check_files(
                     &partial.text,
                     &canonical,
                     &partial.kept,
+                    &held,
                 )
             });
             // Defense in depth (#2661): a canonical form that does not parse is a bug of the
@@ -753,6 +782,7 @@ fn check_files(
                 syntax,
                 tree,
                 canonical,
+                reordered,
                 broken,
                 partial_canonical,
                 refused,
@@ -2060,9 +2090,10 @@ fn fmt_command(
     let (manifest, _) = package::project(&package);
     let keywords = keyword_set(manifest.edition);
     let modules = with_keywords(&package.modules, keywords);
+    let mounted = constructors::mounted_modules(&package);
     let checks = on_large_stack(|| {
         let mut interner = Interner::new();
-        check_files(sources, &modules, &mut interner)
+        check_files(sources, &modules, &mut interner, &mounted)
     });
     let mut diagnostics = Vec::new();
     let mut writes = Vec::new();
@@ -2074,7 +2105,12 @@ fn fmt_command(
             continue;
         };
         if options.check {
-            diagnostics.extend(una_fmt::differences(sources, id, &canonical));
+            diagnostics.extend(una_fmt::differences_with(
+                sources,
+                id,
+                &canonical,
+                &checked.reordered,
+            ));
             continue;
         }
         let file = sources.file(id);
@@ -2292,7 +2328,7 @@ fn with_keywords(modules: &[FileId], keywords: KeywordSet) -> Vec<(FileId, Keywo
 }
 
 /// The keywords of a package's edition (`spec/01 §5`, `spec/17 §9`).
-fn keyword_set(edition: una_project::Edition) -> KeywordSet {
+pub(crate) fn keyword_set(edition: una_project::Edition) -> KeywordSet {
     match edition {
         una_project::Edition::V0_1 => KeywordSet::V0_1,
         una_project::Edition::V0_2 => KeywordSet::V0_2,

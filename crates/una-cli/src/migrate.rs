@@ -307,6 +307,7 @@ fn canonical_form(
             &draft.sources,
             &crate::with_keywords(&draft.modules, keywords),
             &mut interner,
+            &crate::constructors::mounted_modules(draft),
         )
     });
     // `migrated` adds the modules of `old` in order, so the ids correspond by position.

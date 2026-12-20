@@ -1,0 +1,12 @@
+-- test: a comment after `(` belongs to the opener and stays after it when the arguments are reordered (ADR 0020, amendment of 2026-12-04, items 2 and 3)
+-- spec: spec/15 §6
+-- expect: error U7001 at src/m.una:11:1
+module m
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub p() -> Point = Point( -- c
+  y: 2,
+  x: 1)

@@ -1076,6 +1076,7 @@ fn format_modules(
             &package.sources,
             &crate::with_keywords(&package.modules, keywords),
             &mut interner,
+            &crate::constructors::mounted_modules(package),
         )
     });
     let refused: Vec<Diagnostic> = checks

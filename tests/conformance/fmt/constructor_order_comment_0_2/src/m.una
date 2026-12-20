@@ -1,0 +1,11 @@
+-- test: in edition 0.2, a stable edition, a constructor on a line with a comment inside keeps its order and is canonical, as before (ADR 0020, amendment of 2026-12-04, item 7)
+-- spec: spec/15 §6
+-- expect: ok
+module m
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub p() -> Point = Point(y: 2, -- a comment
+  x: 1)

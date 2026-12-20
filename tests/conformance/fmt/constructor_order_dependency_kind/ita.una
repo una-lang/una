@@ -1,0 +1,7 @@
+ita case
+  version 0.1.0
+  edition 0.5
+
+needs
+  shapes from path "deps/shapes"
+    accept name

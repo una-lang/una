@@ -454,7 +454,11 @@ const REFUSED_BY_MIGRATE: &[(&str, &str)] = &[];
 /// the case pins, so the comparison does not apply. Each must still be rewritten by more than
 /// white space, so the list stays exact; the rule it pins in edition `0.4` and later is the
 /// canonical form itself (ADR 0140 rule 20).
-const CANONICALIZED_BY_MIGRATE: &[&str] = &["fmt/imported_constructor_order"];
+const CANONICALIZED_BY_MIGRATE: &[&str] = &[
+    "fmt/constructor_order_inline_comment_0_3",
+    "fmt/constructor_order_trailing_one_line_0_3",
+    "fmt/imported_constructor_order",
+];
 
 /// Whether `package` is one of [`REJECTED_AS_INTERNAL`].
 fn rejected_as_internal(package: &Path) -> bool {

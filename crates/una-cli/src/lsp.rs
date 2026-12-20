@@ -110,6 +110,7 @@ impl Workspace for CliWorkspace {
             &package.sources,
             &crate::with_keywords(&package.modules, keywords),
             &mut interner,
+            &crate::constructors::mounted_modules(&package),
         )
         .into_iter()
         .find(|checked| checked.id == id)

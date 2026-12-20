@@ -1,0 +1,11 @@
+-- test: in edition 0.4, a constructor on two source lines with a comment at the end of its logical line, which keeps its breaks, is printed one argument per line, never as a syntax error (ADR 0020, amendment of 2026-12-04, item 3; #2661)
+-- spec: spec/15 §6
+-- expect: error U7001 at src/m.una:10:1
+module m
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub p() -> Point = Point(y: 2,
+  x: 1) -- trailing
