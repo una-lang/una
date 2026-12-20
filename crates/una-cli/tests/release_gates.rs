@@ -6776,3 +6776,93 @@ fn the_deps_gate_fetches_the_locked_crates_before_the_offline_audit_and_fails_on
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The line of `run()` that names the version under release (#3266), and the export after it.
+const CANDIDATE_LINE: &str = "        UNA_RELEASE_CANDIDATE=$(sed -n 's/^version = \"\\(.*\\)\"$/\\1/p' Cargo.toml 2>/dev/null | head -1)";
+const CANDIDATE_EXPORT: &str = "        export UNA_RELEASE_CANDIDATE";
+
+/// The body of the shell function `name` of `script`: the lines after `name() {` up to the
+/// first line that is `}`, none when there is no such function.
+fn function_body<'a>(script: &'a str, name: &str) -> Vec<&'a str> {
+    let head = format!("{name}() {{");
+    script
+        .lines()
+        .skip_while(|line| *line != head)
+        .skip(1)
+        .take_while(|line| *line != "}")
+        .collect()
+}
+
+/// Why `run()`'s body does not give every gate's command the version under release, if it
+/// does not (#3266): after the check that the clone is exactly the gated SHA and the move into
+/// it, the version line and its export, before the first gate command, and once only.
+fn candidate_wiring(body: &[&str]) -> Result<(), String> {
+    let at = |wanted: &str| body.iter().position(|line| *line == wanted);
+    let count = |wanted: &str| body.iter().filter(|line| **line == wanted).count();
+    let exact = body
+        .iter()
+        .position(|line| line.trim() == "if ! exact; then")
+        .ok_or("run() has no check that the clone is exact")?;
+    let cd = at("        cd \"$CLONE\" || exit 1").ok_or("run() does not move into the clone")?;
+    let line = at(CANDIDATE_LINE).ok_or("run() does not name UNA_RELEASE_CANDIDATE")?;
+    let export = at(CANDIDATE_EXPORT).ok_or("run() does not export UNA_RELEASE_CANDIDATE")?;
+    let command = body
+        .iter()
+        .position(|line| line.contains("\"$@\""))
+        .ok_or("run() runs no gate command")?;
+    if count(CANDIDATE_LINE) != 1 || count(CANDIDATE_EXPORT) != 1 {
+        return Err("run() names or exports UNA_RELEASE_CANDIDATE more than once".to_owned());
+    }
+    if !(exact < cd && cd < line && line < export && export < command) {
+        return Err(format!(
+            "run()'s order is exact {exact}, cd {cd}, version {line}, export {export}, command {command}"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn every_gate_command_gets_the_version_under_release() {
+    // #3266: without it, the candidate run takes the advisories test's unset path, where the
+    // version under release is pending and its security fixes go unchecked before the tag.
+    let script = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
+    let body = function_body(&script, "run");
+    candidate_wiring(&body).unwrap();
+    // The variable is set nowhere else, so no other path names another version.
+    assert_eq!(script.matches("UNA_RELEASE_CANDIDATE=").count(), 1);
+    // The line reads this workspace's version, which una-cli inherits.
+    let command = CANDIDATE_LINE
+        .trim()
+        .strip_prefix("UNA_RELEASE_CANDIDATE=$(")
+        .and_then(|c| c.strip_suffix(')'))
+        .unwrap();
+    let out = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(root())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim_end(),
+        env!("CARGO_PKG_VERSION")
+    );
+    // The negative checks: the export dropped, renamed, moved before the exactness check or
+    // after the gate command, or doubled.
+    let without =
+        |drop: &str| -> Vec<&str> { body.iter().copied().filter(|l| *l != drop).collect() };
+    assert!(candidate_wiring(&without(CANDIDATE_EXPORT)).is_err());
+    assert!(candidate_wiring(&without(CANDIDATE_LINE)).is_err());
+    let renamed: Vec<String> = body
+        .iter()
+        .map(|l| l.replace("export UNA_RELEASE_CANDIDATE", "export UNA_CANDIDATE"))
+        .collect();
+    assert!(candidate_wiring(&renamed.iter().map(String::as_str).collect::<Vec<_>>()).is_err());
+    let mut early = without(CANDIDATE_EXPORT);
+    early.insert(0, CANDIDATE_EXPORT);
+    assert!(candidate_wiring(&early).is_err());
+    let mut late = without(CANDIDATE_EXPORT);
+    late.push(CANDIDATE_EXPORT);
+    assert!(candidate_wiring(&late).is_err());
+    let mut twice = body.clone();
+    twice.insert(0, CANDIDATE_LINE);
+    assert!(candidate_wiring(&twice).is_err());
+}
