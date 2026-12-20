@@ -63,6 +63,12 @@ pub(crate) enum Command {
         #[arg(long, value_name = "MODULE")]
         dump_core: Option<String>,
 
+        /// Write the wall time of each phase and the proof cache's hits and misses to this
+        /// file: one `una.timings/1` document with --json, a table otherwise. Nothing else of
+        /// the command's output changes (docs/compiler/timings.md)
+        #[arg(long, value_name = "FILE")]
+        timings: Option<PathBuf>,
+
         /// Stop a solver query after this many seconds; the obligation is then unknown
         #[arg(long, value_name = "SECONDS", default_value_t = 60)]
         solver_wallclock: u64,
@@ -287,6 +293,12 @@ pub(crate) enum Command {
         /// Let a debugger or profiler attach to the executable (macOS: the get-task-allow entitlement)
         #[arg(long)]
         debuggable: bool,
+
+        /// Write the wall time of each phase and the proof cache's hits and misses to this
+        /// file: one `una.timings/1` document with --json, a table otherwise. Nothing else of
+        /// the command's output changes (docs/compiler/timings.md)
+        #[arg(long, value_name = "FILE")]
+        timings: Option<PathBuf>,
 
         /// Stop a solver query after this many seconds; the obligation is then unknown
         #[arg(long, value_name = "SECONDS", default_value_t = 60)]

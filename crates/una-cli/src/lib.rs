@@ -27,6 +27,7 @@ mod runtime;
 mod runtime_archive;
 mod std_builtins;
 mod std_listing;
+mod timings;
 mod trace;
 mod verification;
 
@@ -116,13 +117,25 @@ pub fn check(path: &Path, tier: Tier) -> Result<Checked, LoadError> {
 /// Loads and checks the file or package at `path`: tier 0, then, at tier 1 and when tier 0
 /// reports nothing, every proof obligation.
 pub fn check_with(path: &Path, tier: Tier, solving: &Solving) -> Result<Checked, LoadError> {
-    let package = package::load_in(
-        path,
-        &std::collections::BTreeMap::new(),
-        solving.itaoca.as_ref(),
-    )?;
+    check_timed(path, tier, solving, None)
+}
+
+/// [`check_with`], timing its phases into `timings` when given (`--timings`, #3144).
+fn check_timed(
+    path: &Path,
+    tier: Tier,
+    solving: &Solving,
+    timings: Option<&timings::Timings>,
+) -> Result<Checked, LoadError> {
+    let package = timings::timed(timings, timings::Phase::Load, || {
+        package::load_in(
+            path,
+            &std::collections::BTreeMap::new(),
+            solving.itaoca.as_ref(),
+        )
+    })?;
     let (mut diagnostics, program, pending, timing_graph) = on_large_stack(|| {
-        let analysis = analyze(&package, None);
+        let analysis = analyze_timed(&package, timings);
         (
             analysis.diagnostics,
             analysis.program,
@@ -132,7 +145,7 @@ pub fn check_with(path: &Path, tier: Tier, solving: &Solving) -> Result<Checked,
     });
     let mut verification = None;
     if tier == Tier::One && diagnostics.is_empty() {
-        let found = verification::tier_one(&package, &program, solving);
+        let found = verification::tier_one_timed(&package, &program, solving, timings);
         diagnostics.extend(found.diagnostics);
         verification = found.verification;
     }
@@ -190,6 +203,12 @@ fn analyze(package: &Package, run_grants: Option<&[String]>) -> Analysis {
     analyze_and(package, run_grants, false).0
 }
 
+/// [`analyze`] for `una check` and `una build`, timing its phases into `timings` when given
+/// (`--timings`, #3144).
+fn analyze_timed(package: &Package, timings: Option<&timings::Timings>) -> Analysis {
+    analyze_phases(package, None, false, timings).0
+}
+
 /// [`analyze`], and with `with_rejected` the Core IR of the rejected declarations whose
 /// elaboration is complete (ADR 0091), for `una core --with-rejected` only. The [`Analysis`]
 /// is the one [`analyze`] returns.
@@ -198,6 +217,18 @@ fn analyze_and(
     run_grants: Option<&[String]>,
     with_rejected: bool,
 ) -> (Analysis, Vec<Rejected>) {
+    analyze_phases(package, run_grants, with_rejected, None)
+}
+
+/// [`analyze_and`], timing its phases into `timings` when given: `parse`, `names`, `types`
+/// and `lock`, back to back (`docs/compiler/timings.md`). Without `timings` no clock is read.
+fn analyze_phases(
+    package: &Package,
+    run_grants: Option<&[String]>,
+    with_rejected: bool,
+    timings: Option<&timings::Timings>,
+) -> (Analysis, Vec<Rejected>) {
+    let since = timings::lap(timings);
     let (manifest, mut diagnostics) = package::project(package);
     // ADR 0114 rule 6.4: a package of edition 0.3 may hold floats, whose literals the checker
     // converts, so the environment is tested before any source is read; U6006 stops here.
@@ -261,6 +292,7 @@ fn analyze_and(
         }
         trees.push((checked.id, checked.tree, whole));
     }
+    let since = timings::split(timings, timings::Phase::Parse, since);
     // The entry is `[run] entry`, or the module of a single file.
     let entry = if package.single {
         trees.first().and_then(|(_, tree, _)| {
@@ -316,6 +348,7 @@ fn analyze_and(
         una_check::check_names_poisoned(&input, &poison)
     };
     diagnostics.extend(names);
+    let since = timings::split(timings, timings::Phase::Names, since);
     // The syntax, manifest and name errors so far, which the type check does not see.
     let input = PackageInput {
         earlier_errors: diagnostics
@@ -374,9 +407,11 @@ fn analyze_and(
         drive_units: types.drive_units,
         timing_graph: types.timing_graph,
     };
+    let since = timings::split(timings, timings::Phase::Types, since);
     // #2952: each path package is the content the lock records, with the use it records.
     let problems = ita::load_problems(package, &manifest, &analysis);
     analysis.diagnostics.extend(problems);
+    timings::split(timings, timings::Phase::Lock, since);
     (analysis, rejected)
 }
 
@@ -1216,19 +1251,36 @@ fn run_command(
                 path,
                 tier,
                 dump_core,
+                timings,
                 solver_wallclock,
                 solver_memory,
             } => {
-                let options = CheckOptions {
-                    tier: match tier {
-                        TierArg::Zero => Tier::Zero,
-                        TierArg::One => Tier::One,
-                    },
-                    json,
-                    color: use_color(color, stderr_is_terminal),
-                    solving: solving(solver_wallclock, solver_memory, json, stderr),
+                let (tier, timed) = match tier {
+                    TierArg::Zero => (Tier::Zero, timings::Timed::Check(0)),
+                    TierArg::One => (Tier::One, timings::Timed::Check(1)),
                 };
-                check_command(&path, options, dump_core.as_deref(), stdout, stderr)
+                timings::with_timings(
+                    timings.as_deref(),
+                    timed,
+                    json,
+                    stderr,
+                    |recorder, stderr| {
+                        let options = CheckOptions {
+                            tier,
+                            json,
+                            color: use_color(color, stderr_is_terminal),
+                            solving: solving(solver_wallclock, solver_memory, json, stderr),
+                        };
+                        check_command(
+                            &path,
+                            options,
+                            dump_core.as_deref(),
+                            recorder,
+                            stdout,
+                            stderr,
+                        )
+                    },
+                )
             }
             Command::Core {
                 path,
@@ -1548,19 +1600,27 @@ fn run_command(
                 path,
                 out,
                 debuggable,
+                timings,
                 solver_wallclock,
                 solver_memory,
-            } => {
-                let options = build::BuildOptions {
-                    out,
-                    debuggable,
-                    json,
-                    color: use_color(color, stderr_is_terminal),
-                    solving: solving(solver_wallclock, solver_memory, json, stderr),
-                    environment,
-                };
-                build::build_command(&path, &options, stdout, stderr)
-            }
+            } => timings::with_timings(
+                timings.as_deref(),
+                timings::Timed::Build,
+                json,
+                stderr,
+                |recorder, stderr| {
+                    let options = build::BuildOptions {
+                        out,
+                        debuggable,
+                        json,
+                        color: use_color(color, stderr_is_terminal),
+                        solving: solving(solver_wallclock, solver_memory, json, stderr),
+                        environment,
+                        timings: recorder,
+                    };
+                    build::build_command(&path, &options, stdout, stderr)
+                },
+            ),
             Command::Test {
                 path,
                 max_depth,
@@ -1751,10 +1811,11 @@ fn check_command(
     path: &Path,
     options: CheckOptions,
     dump_core: Option<&str>,
+    timings: Option<&timings::Timings>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<ExitStatus> {
-    let checked = match check_with(path, options.tier, &options.solving) {
+    let checked = match check_timed(path, options.tier, &options.solving, timings) {
         Ok(checked) => checked,
         // A usage error goes to stderr even with --json; it happens before the
         // command runs, like the usage errors clap reports.
@@ -2453,6 +2514,7 @@ mod tests {
             path,
             tier: crate::args::TierArg::Zero,
             dump_core: None,
+            timings: None,
             solver_wallclock: 60,
             solver_memory: crate::solver_child::DEFAULT_MEMORY_MIB,
         };

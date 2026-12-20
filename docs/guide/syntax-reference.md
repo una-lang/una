@@ -2083,12 +2083,12 @@ una [--json] [--color never|auto|always] <COMMAND>
 
 | Command | Purpose |
 | --- | --- |
-| `una check [path]` | tiers 0 and 1; `--tier 0` skips the solver; `--dump-core <module>` prints the Core IR |
+| `una check [path]` | tiers 0 and 1; `--tier 0` skips the solver; `--dump-core <module>` prints the Core IR; `--timings <file>` (below) |
 | `una fmt [path]` | rewrite to canonical form; `--check` reports U7001 without writing |
 | `una fix [path]` | apply the mechanical repairs of `una check`, then format, and report what remains; `--tier`; `--dry-run` writes nothing |
 | `una core [path]` | print the package's Core IR; with `--json`, as `una.core/1`; `--with-rejected`, with `--json` only |
 | `una run [path]` | run `main` of the `[run] entry` module in the interpreter; `--grant <spec>`, repeatable; `--max-depth <n>`; `--max-memory <MiB>`; the other flags are listed below |
-| `una build [path]` | compile `main` into a native executable, written to `target/una/<name>`; `--out <file>`; `--debuggable` |
+| `una build [path]` | compile `main` into a native executable, written to `target/una/<name>`; `--out <file>`; `--debuggable`; `--timings <file>` (below) |
 | `una test [path]` | run all tests (`example` in editions 0.1 and 0.2); `--max-depth <n>`; `--max-memory <MiB>`; `--workers`, `--task-depth`, `--io-threads`, `--file-threads` |
 | `una migrate [path]` | move a package from `una.toml` and `verification.lock` to `ita.una` and `ita.lock`, edition `0.4`; `--dry-run`; `--name <name>` |
 | `una ita <command>` | the package manager of edition `0.4`: `lock`, `update`, `add`, `remove`, `tree`, `fetch`, `vendor`, `verify`, `publish`, `yank`, `audit`, `watch`, `bundle` and `unbundle`; in this release it reads path, workspace and mirror sources only ([Itá commands](configure/ita/commands.md)) |
@@ -2116,6 +2116,8 @@ una [--json] [--color never|auto|always] <COMMAND>
 - `--solver-wallclock` is a wall-clock guard against a hanging solver query, 60 seconds by default.
 - A query that hits it is `unknown` with reason `wallclock` (U5002), marked non-deterministic in the build report.
 - `--solver-memory` is the memory limit of each solver query, from 256 to 1048576 MiB, 4096 by default; another value is a usage error.
+
+**Phase timings.** `una check` and `una build` take `--timings <file>`, which writes the wall time of each phase (`load`, `parse`, `names`, `types`, `lock`, `obligations`, `smt`, and for `una build` `codegen` and `link`) and the proof cache's hits and misses to the file: one `una.timings/1` document with `--json`, a table otherwise. The command's output, exit code and executable are the same with and without it. `spec/13 §5` states the flag and the schema; `docs/compiler/timings.md` of the repository describes each phase.
 
 **`una run`**
 
