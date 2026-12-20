@@ -7,7 +7,14 @@
 //!   `main` and on the v0.1 line, is the "Fixed in" release of an entry, or is named under
 //!   "Not advisories".
 //!
-//! The last two read the repository's tags and history. Inside the container of
+//! The last two read the repository's tags and history. A release candidate run
+//! (`scripts/release-gates.sh`) names the version under release in `UNA_RELEASE_CANDIDATE`, as
+//! `0.6.0`, and that version then counts as released, as if its tag existed (#3266): its security
+//! fixes need their advisory or their "Not advisories" line before the tag, not after it. A value
+//! that is not a version, or a version with no published section in `CHANGELOG.md`, fails.
+//! Unset, only the tags count.
+//!
+//! Inside the container of
 //! `scripts/local-ci.sh`, a worktree's `.git` links outside the mounted checkout, so git reads no
 //! tags there: the script runs this test on the host first, with the tags, and only when it
 //! passes sets `UNA_LOCAL_CI_ADVISORIES_ON_HOST` for the container, whose run then checks the
@@ -174,6 +181,45 @@ fn tags() -> BTreeSet<String> {
         .collect()
 }
 
+/// The repository's tags, with `v<candidate>` added when a release candidate is named (#3266).
+/// The candidate must be a version, as `0.6.0` or `0.2.0-alpha.3`, with a published
+/// `## v<candidate>` section in `changelog`; anything else is an error, never a silent pass.
+fn released(
+    mut tags: BTreeSet<String>,
+    candidate: Option<&str>,
+    changelog: &str,
+) -> Result<BTreeSet<String>, String> {
+    let Some(candidate) = candidate else {
+        return Ok(tags);
+    };
+    let release = format!("v{candidate}");
+    if releases(&release) != [release.clone()] {
+        return Err(format!(
+            "UNA_RELEASE_CANDIDATE is {candidate:?}, not a version such as 0.6.0"
+        ));
+    }
+    let published = changelog.split("\n## ").skip(1).any(|section| {
+        let head = section.lines().next().unwrap_or("");
+        head.split_whitespace().next() == Some(release.as_str()) && !head.contains("not published")
+    });
+    if !published {
+        return Err(format!(
+            "UNA_RELEASE_CANDIDATE is {candidate}, but CHANGELOG.md has no published section `## {release}`"
+        ));
+    }
+    tags.insert(release);
+    Ok(tags)
+}
+
+/// The version under release that `scripts/release-gates.sh` names, none when unset.
+fn candidate() -> Option<String> {
+    // A test, not a library crate: scripts/release-gates.sh sets the variable for its gates.
+    #[allow(clippy::disallowed_methods)]
+    let value = std::env::var_os("UNA_RELEASE_CANDIDATE")?;
+    // Not UTF-8 is not a version either: an empty string fails as malformed.
+    Some(value.into_string().unwrap_or_default())
+}
+
 /// Whether this runs in the container of `scripts/local-ci.sh`, after the host ran this test
 /// with the repository's tags and it passed.
 fn checked_on_the_host() -> bool {
@@ -223,6 +269,7 @@ fn the_advisories_match_the_releases() {
     let main = std::fs::read_to_string(root().join("CHANGELOG.md")).unwrap();
     let mut security = security_releases(&main);
     security.extend(security_releases(&v0_1_changelog(&tags)));
+    let tags = released(tags, candidate().as_deref(), &main).unwrap_or_else(|e| panic!("{e}"));
     assert!(security.contains(&"v0.3.13".to_owned()) && security.contains(&"v0.1.10".to_owned()));
     let problems = problems(&page, Some(&tags), &security);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -308,4 +355,44 @@ fn security_sections_are_recognized() {
         releases("v0.3.13; v0.1.10 and v0.2.0-alpha.3, not dev0.1.2"),
         ["v0.3.13", "v0.1.10", "v0.2.0-alpha.3"]
     );
+}
+
+#[test]
+fn a_candidate_counts_as_released() {
+    // #3266: the version under release, before its tag, whose section fixes a security issue.
+    let changelog = "# C\n\n## Unreleased\n\n## v0.3.3\n\nA patch.\n\n- **Security: z** (#3)\n\n## v0.3.2\n\n### Security\n\n## v0.2.0 (validated, not published)\n";
+    let security = security_releases(changelog);
+    assert_eq!(security, ["v0.3.3", "v0.3.2"]);
+    let tags: BTreeSet<String> = ["v0.3.2"].map(str::to_owned).into();
+    let entry = |fixed: &str| {
+        format!(
+            "\n### UNA-SA-001: t\n\n- **Severity:** High\n- **Affected:** a\n- **Fixed in:** {fixed}\n- **Summary:** s\n- **References:** r\n"
+        )
+    };
+    let without = format!("# A{}", entry("v0.3.2"));
+    // Unset, the untagged candidate is not checked: the gap the candidate run closes.
+    let unset = released(tags.clone(), None, changelog).unwrap();
+    assert!(problems(&without, Some(&unset), &security).is_empty());
+    // Named, its security fix with no advisory and no "Not advisories" line fails.
+    let named = released(tags.clone(), Some("0.3.3"), changelog).unwrap();
+    let found = problems(&without, Some(&named), &security);
+    assert!(
+        found.len() == 1 && found[0].starts_with("v0.3.3 fixes a security issue"),
+        "{found:?}"
+    );
+    // An advisory fixed in it, or a "Not advisories" line naming it, passes.
+    let fixed = format!("# A{}", entry("v0.3.3, v0.3.2"));
+    assert!(problems(&fixed, Some(&named), &security).is_empty());
+    assert!(!problems(&fixed, Some(&unset), &security).is_empty());
+    let excluded = format!("{without}\n## Not advisories\n\n- z (v0.3.3): reason\n");
+    assert!(problems(&excluded, Some(&named), &security).is_empty());
+    // Fail closed: not a version, or no published section of it.
+    for bad in [
+        "", "v0.3.3", "0.3", "0.3.3.", "0.3.3 ", " 0.3.3", "0.3.x", "0.3.4", "0.2.0",
+    ] {
+        assert!(
+            released(tags.clone(), Some(bad), changelog).is_err(),
+            "accepted {bad:?}"
+        );
+    }
 }

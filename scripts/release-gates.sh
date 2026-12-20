@@ -877,6 +877,13 @@ run() {
     else
         (
         cd "$CLONE" || exit 1
+        # The version under release (#3266): the gated commit's workspace version counts as
+        # released for the security advisories' releases (crates/una-cli/tests/advisories.rs),
+        # so a security fix with no advisory and no "Not advisories" line fails before the tag,
+        # not after it. A version the test cannot read, or with no published section of
+        # CHANGELOG.md, fails it.
+        UNA_RELEASE_CANDIDATE=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml 2>/dev/null | head -1)
+        export UNA_RELEASE_CANDIDATE
         # A solver gate's library (#1996, above): a path to a regular, non-empty file, or the
         # gate fails here, before its command.
         case "$SOLVER_GATES" in
