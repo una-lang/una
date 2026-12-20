@@ -191,3 +191,4 @@ hard-timeout	crates/una-rt/src/sched.rs	a_turn_end_raised_before_the_task_instal
 hard-timeout	crates/una-rt/src/sched.rs	a_lost_turn_end_raise_is_raised_again_while_the_turn_stays_overdue	a deadline of the product that must fire, or a guard against a hang; blocking
 hard-timeout	crates/una-rt/src/serve.rs	an_idle_parked_next_is_looked_at_only_when_woken_and_fails_no_poller_wait	a deadline of the product that must fire, or a guard against a hang; blocking
 hard-timeout	crates/una-rt/src/started.rs	a_task_cancelled_by_a_deadline_waits_for_its_running_helper_and_no_other_does	a deadline of the product that must fire, or a guard against a hang; blocking
+performance	crates/una-cli/src/timings.rs	times_add_up_and_no_clock_is_read_without_a_recorder	reads the clock only through Timings::start and lap to exercise the --timings recorder; it asserts no time bound (its durations are fed in), so load cannot fail it
