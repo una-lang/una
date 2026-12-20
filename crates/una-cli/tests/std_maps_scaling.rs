@@ -476,7 +476,7 @@ fn after_loops(n: usize) -> String {
 }
 
 #[test]
-fn finding_an_update_after_a_loop_that_updated_the_map_does_not_copy_it() {
+fn an_update_after_a_loop_that_updated_the_map_does_not_copy_it() {
     // `spec/21 §2` rows `set` and `remove`: O(log n) comparisons when the map is held once,
     // with no copy. A loop that updates the map gives it back at its end (#30, #201, #1196),
     // so the update after it finds it held once (#2982). Native code copied it there, once per
