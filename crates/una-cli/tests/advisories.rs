@@ -12,7 +12,10 @@
 //! `0.6.0`, and that version then counts as released, as if its tag existed (#3266): its security
 //! fixes need their advisory or their "Not advisories" line before the tag, not after it. A value
 //! that is not a version, or a version with no published section in `CHANGELOG.md`, fails.
-//! Unset, only the tags count.
+//! Unset, only the tags count, except that an advisory's "Fixed in" may name the workspace
+//! version of the root `Cargo.toml` before its tag (pending), so the advisories can land before
+//! the candidate run without failing every run until the tag; no other untagged release is
+//! accepted.
 //!
 //! Inside the container of
 //! `scripts/local-ci.sh`, a worktree's `.git` links outside the mounted checkout, so git reads no
@@ -99,8 +102,16 @@ fn security_releases(changelog: &str) -> Vec<String> {
 }
 
 /// What is wrong with `page`, given the repository's tags and the releases that fixed a
-/// security issue. Without tags, only the page's own format is checked.
-fn problems(page: &str, tags: Option<&BTreeSet<String>>, security: &[String]) -> Vec<String> {
+/// security issue. Without tags, only the page's own format is checked. `pending`, the release
+/// of the workspace version when no candidate is named (#3266), may be named in "Fixed in"
+/// before its tag exists: the advisories land before the candidate run, which then checks them
+/// strictly, and no other untagged release is accepted.
+fn problems(
+    page: &str,
+    tags: Option<&BTreeSet<String>>,
+    security: &[String],
+    pending: Option<&str>,
+) -> Vec<String> {
     let mut problems = Vec::new();
     let (advisories, excluded) = page.split_once("\n## Not advisories").unwrap_or((page, ""));
     let entries: Vec<&str> = advisories.split("\n### UNA-SA-").skip(1).collect();
@@ -141,7 +152,9 @@ fn problems(page: &str, tags: Option<&BTreeSet<String>>, security: &[String]) ->
                         problems.push(format!("UNA-SA-{number}: \"Fixed in\" names no release"));
                     }
                     for release in named {
-                        if tags.is_some_and(|tags| !tags.contains(&release)) {
+                        if tags.is_some_and(|tags| !tags.contains(&release))
+                            && pending != Some(release.as_str())
+                        {
                             problems.push(format!(
                                 "UNA-SA-{number}: fixed in {release}, which is not a tag"
                             ));
@@ -211,6 +224,16 @@ fn released(
     Ok(tags)
 }
 
+/// The release of the workspace version, `v` and the first `version = "…"` of the root
+/// `Cargo.toml`, as `scripts/release-gates.sh` reads it; none when there is no such line.
+fn workspace_release() -> Option<String> {
+    let manifest = std::fs::read_to_string(root().join("Cargo.toml")).unwrap();
+    manifest.lines().find_map(|line| {
+        let version = line.strip_prefix("version = \"")?.strip_suffix('"')?;
+        Some(format!("v{version}"))
+    })
+}
+
 /// The version under release that `scripts/release-gates.sh` names, none when unset.
 fn candidate() -> Option<String> {
     // A test, not a library crate: scripts/release-gates.sh sets the variable for its gates.
@@ -255,7 +278,7 @@ fn the_advisories_match_the_releases() {
     let page = std::fs::read_to_string(root().join("docs/security/advisories.md")).unwrap();
     let tags = tags();
     if tags.is_empty() && checked_on_the_host() {
-        let problems = problems(&page, None, &[]);
+        let problems = problems(&page, None, &[], None);
         assert!(problems.is_empty(), "{}", problems.join("\n"));
         eprintln!(
             "skipped: the advisories' releases, without tags here; scripts/local-ci.sh checked them on the host"
@@ -269,9 +292,13 @@ fn the_advisories_match_the_releases() {
     let main = std::fs::read_to_string(root().join("CHANGELOG.md")).unwrap();
     let mut security = security_releases(&main);
     security.extend(security_releases(&v0_1_changelog(&tags)));
-    let tags = released(tags, candidate().as_deref(), &main).unwrap_or_else(|e| panic!("{e}"));
+    let candidate = candidate();
+    // Unset, the workspace version may be named before its tag (pending); a candidate run
+    // names it and checks it as released, with no pending release (#3266).
+    let pending = candidate.is_none().then(workspace_release).flatten();
+    let tags = released(tags, candidate.as_deref(), &main).unwrap_or_else(|e| panic!("{e}"));
     assert!(security.contains(&"v0.3.13".to_owned()) && security.contains(&"v0.1.10".to_owned()));
-    let problems = problems(&page, Some(&tags), &security);
+    let problems = problems(&page, Some(&tags), &security, pending.as_deref());
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -294,9 +321,9 @@ fn the_check_refuses_each_kind_of_gap() {
         entry("001", "Low", "v0.3.1")
     );
     assert!(
-        problems(&good, Some(&tags), &security).is_empty(),
+        problems(&good, Some(&tags), &security, None).is_empty(),
         "{:?}",
-        problems(&good, Some(&tags), &security)
+        problems(&good, Some(&tags), &security, None)
     );
     let bad = [
         // A release that is not a tag.
@@ -335,15 +362,18 @@ fn the_check_refuses_each_kind_of_gap() {
     for page in &bad {
         let page = format!("{page}\n## Not advisories\n\n- x (v0.1.5): reason\n");
         assert!(
-            !problems(&page, Some(&tags), &security).is_empty(),
+            !problems(&page, Some(&tags), &security, None).is_empty(),
             "accepted:\n{page}"
         );
     }
     // Without tags, as in the container after the host's check, the page's own format is still
     // checked: every gap but the two about releases.
-    assert!(problems(&good, None, &[]).is_empty());
+    assert!(problems(&good, None, &[], None).is_empty());
     for page in &bad[2..] {
-        assert!(!problems(page, None, &[]).is_empty(), "accepted:\n{page}");
+        assert!(
+            !problems(page, None, &[], None).is_empty(),
+            "accepted:\n{page}"
+        );
     }
 }
 
@@ -372,20 +402,31 @@ fn a_candidate_counts_as_released() {
     let without = format!("# A{}", entry("v0.3.2"));
     // Unset, the untagged candidate is not checked: the gap the candidate run closes.
     let unset = released(tags.clone(), None, changelog).unwrap();
-    assert!(problems(&without, Some(&unset), &security).is_empty());
+    assert!(problems(&without, Some(&unset), &security, None).is_empty());
     // Named, its security fix with no advisory and no "Not advisories" line fails.
     let named = released(tags.clone(), Some("0.3.3"), changelog).unwrap();
-    let found = problems(&without, Some(&named), &security);
+    let found = problems(&without, Some(&named), &security, None);
     assert!(
         found.len() == 1 && found[0].starts_with("v0.3.3 fixes a security issue"),
         "{found:?}"
     );
     // An advisory fixed in it, or a "Not advisories" line naming it, passes.
     let fixed = format!("# A{}", entry("v0.3.3, v0.3.2"));
-    assert!(problems(&fixed, Some(&named), &security).is_empty());
-    assert!(!problems(&fixed, Some(&unset), &security).is_empty());
+    assert!(problems(&fixed, Some(&named), &security, None).is_empty());
+    assert!(!problems(&fixed, Some(&unset), &security, None).is_empty());
     let excluded = format!("{without}\n## Not advisories\n\n- z (v0.3.3): reason\n");
-    assert!(problems(&excluded, Some(&named), &security).is_empty());
+    assert!(problems(&excluded, Some(&named), &security, None).is_empty());
+    // Unset, an advisory fixed in the workspace version before its tag is pending: accepted.
+    // Any other untagged release is not, and a named candidate gets no pending release.
+    assert!(problems(&fixed, Some(&unset), &security, Some("v0.3.3")).is_empty());
+    let other = format!("# A{}", entry("v0.3.4, v0.3.2"));
+    let found = problems(&other, Some(&unset), &security, Some("v0.3.3"));
+    assert!(
+        found.len() == 1 && found[0].contains("fixed in v0.3.4, which is not a tag"),
+        "{found:?}"
+    );
+    assert!(!problems(&fixed, Some(&unset), &security, Some("v0.3.4")).is_empty());
+    assert!(!problems(&other, Some(&named), &security, None).is_empty());
     // Fail closed: not a version, or no published section of it.
     for bad in [
         "", "v0.3.3", "0.3", "0.3.3.", "0.3.3 ", " 0.3.3", "0.3.x", "0.3.4", "0.2.0",
