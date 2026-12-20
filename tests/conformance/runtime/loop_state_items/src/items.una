@@ -1,0 +1,298 @@
+-- test: a loop's state of 1, 2, 3, 5 and 8 items of every kind (a counted and a promoted `Int`, `Bool`, `Option[Int]`, a record, a variant, a list, a text, a closure and `Unit`) carries the same values from iteration to iteration and out of the loop: with `skip` and `stop` at the end of the body, an item bound twice, `if` and `when` at the tail, a call's result, a failure in the body under `if error use` and `attempt` that leaves the list from before unchanged, nested loops, `for ever` with and without `on stop`, `for until`, `together` and `tasks` in the body, updates in place, no state at all, and a recursion that runs a loop in every frame, in both engines (ADR 0107 rule 6, #1497, spec/16 §4)
+-- spec: spec/16 §4, §5
+-- grant: console
+-- expect: run-output "one: 45"
+-- expect: run-output "two: 4611686018427387906 true"
+-- expect: run-output "three: Some(5) 5 3 [3, 1, 4, 1, 5]"
+-- expect: run-output "five: ab-cd-ef 21 Box(2) 3"
+-- expect: run-output "eight: 6 4611686018427387909 false Some(3) 4 6 [0, 1, 2, 3] 0123 103"
+-- expect: run-output "exits: [4, 5, 6] [4, 5, 6] 3 2"
+-- expect: run-output "tail: 3 130 1 1"
+-- expect: run-output "calls: 10"
+-- expect: run-output "failures: [1] false [1] [1, 2, 4]"
+-- expect: run-output "nested: [[0, 0, 0], [0, 1, 2], [0, 2, 4]] 9"
+-- expect: run-output "ever: 012! 3"
+-- expect: run-output "ever plain: [0, 1, 2, 3] 4"
+-- expect: run-output "until: [20, 10, 5, 2, 1] 5"
+-- expect: run-output "together: [0, 1, 4]"
+-- expect: run-output "task 0"
+-- expect: run-output "task 1"
+-- expect: run-output "tasks: 2"
+-- expect: run-output "in place: [0, 1, 4, 9] [0, 1, 2, 3]"
+-- expect: run-output "no state: 3"
+-- expect: run-output "deep: 2000"
+module items
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub kind Shape = Dot | Box(side: Int)
+
+pub kind Limit = | Full
+
+--- One item: a counted `Int`.
+one(n: Int) -> Int
+=
+  var a = 0
+  for i in 0..<n
+    a = a + i
+  a
+
+--- Two items: an `Int` past 63 bits, promoted, and a `Bool`.
+two(n: Int) -> Text
+=
+  var big = 4611686018427387903
+  var odd = false
+  for i in 0..<n
+    big = big + 1
+    odd = not odd
+  "{big} {odd}"
+
+--- Three items: an `Option[Int]`, a record and a list, the first two updated in an `if`.
+three(xs: List[Int]) -> Text
+=
+  var best: Option[Int] = None
+  var corner = Point(x: 0, y: 0)
+  var kept: List[Int] = []
+  for x in xs
+    if x > corner.x
+      best = Some(x)
+      corner = Point(x: x, y: corner.y + 1)
+    kept = kept.append(item: x)
+  "{best} {corner.x} {corner.y} {kept}"
+
+--- Five items: a text, a closure, a variant with a payload, `Unit` and a counted `Int`.
+five(words: List[Text]) -> Text
+=
+  var line = ""
+  var scale: fn(Int) -> Int = fn(k: Int) -> k
+  var shape: Shape = Dot
+  var done = unit
+  var count = 0
+  for w in words
+    line = if line == "" then w else "{line}-{w}"
+    const c = count
+    scale = fn(k: Int) -> k * c + 1
+    shape = Box(side: c)
+    done = unit
+    count = count + 1
+  "{line} {scale(10)} {shape} {count}"
+
+--- Eight items of eight kinds.
+eight(n: Int) -> Text
+=
+  var a = 0
+  var big = 4611686018427387903
+  var flag = false
+  var opt: Option[Int] = None
+  var p = Point(x: 0, y: 0)
+  var xs: List[Int] = []
+  var s = ""
+  var f: fn(Int) -> Int = fn(k: Int) -> k
+  for i in 0..<n
+    a = a + i
+    big = big + i
+    flag = not flag
+    opt = Some(i)
+    p = Point(x: p.x + 1, y: p.y + i)
+    xs = xs.append(item: i)
+    s = "{s}{i}"
+    const step = i
+    f = fn(k: Int) -> k + step
+  "{a} {big} {flag} {opt} {p.x} {p.y} {xs} {s} {f(100)}"
+
+--- `skip` and `stop`, the last at the end of the body, with one list bound to two items.
+exits(rows: List[List[Int]]) -> Text
+=
+  var first: List[Int] = []
+  var second: List[Int] = []
+  var count = 0
+  var skipped = 0
+  for row in rows
+    if row.len == 0
+      skipped = skipped + 1
+      skip
+    first = row
+    second = row
+    if row.len > 2
+      stop
+    else
+      count = count + row.len
+  "{first} {second} {count} {skipped}"
+
+--- `when` and a nested `if` at the end of the body.
+tail(xs: List[Option[Int]]) -> Text
+=
+  var small = 0
+  var large = 0
+  var big = 0
+  var missing = 0
+  for o in xs
+    when o
+      is Some(v) ->
+        if v < 10
+          small = small + v
+        else
+          large = large + v
+          if v > 99
+            big = big + 1
+      is None ->
+        missing = missing + 1
+  "{small} {large} {big} {missing}"
+
+--- `total` plus `by`.
+bumped(total: Int, by: Int) -> Int = total + by
+
+--- The body ends with a call's result.
+calls(n: Int) -> Int
+=
+  var total = 0
+  for i in 0..<n
+    total = bumped(total, by: i)
+  total
+
+--- `xs` with `items` appended, failing at the first item over 9.
+filled(xs: List[Int], items: List[Int]) -> List[Int]
+  fails Limit
+=
+  var out = xs
+  var count = 0
+  for x in items
+    if x > 9
+      fail Full
+    out = out.append(item: x)
+    count = count + 1
+  out
+
+--- A table built by a loop in a loop, and the sum of its cells.
+nested(n: Int) -> Text
+=
+  var rows: List[List[Int]] = []
+  var total = 0
+  for i in 0..<n
+    var row: List[Int] = []
+    for j in 0..<n
+      row = row.append(item: i * j)
+      total = total + i * j
+    rows = rows.append(item: row)
+  "{rows} {total}"
+
+--- `for ever` with `on stop`, which updates the state.
+ticks() -> Text
+  diverges
+=
+  var n = 0
+  var log = ""
+  for ever
+    stop when n == 3
+    log = "{log}{n}"
+    n = n + 1
+  on stop
+    log = "{log}!"
+  "{log} {n}"
+
+--- `for ever` without `on stop`.
+counted() -> Text
+  diverges
+=
+  var k = 0
+  var acc: List[Int] = []
+  for ever
+    stop when k == 4
+    acc = acc.append(item: k)
+    k = k + 1
+  "{acc} {k}"
+
+--- `for until`: the halvings of `n`.
+halving(n: Int) -> Text
+  requires n >= 0
+=
+  var left: Nat = n
+  var steps: List[Int] = []
+  var count = 0
+  for until left == 0 decreases left
+    steps = steps.append(item: left)
+    left = left / 2
+    count = count + 1
+  "{steps} {count}"
+
+--- Says `n`.
+say(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("task {n}")
+
+--- A loop whose body has no state: it only prints.
+quiet_loop(n: Int) -> Int
+  uses @console: Console[print]
+=
+  for i in 0..<n
+    if i > n
+      @console.print("never")
+  n
+
+--- A recursion `n` deep, each frame running a loop of four items.
+deep(n: Int) -> Int
+  requires n >= 0
+=
+  if n == 0
+    0
+  else
+    var a = 0
+    var b = 1
+    var c: List[Int] = []
+    var d = ""
+    for i in 0..<2
+      a = a + i
+      b = b * 1
+      c = c.append(item: i)
+      d = "{d}{i}"
+    deep(n - 1) + a - b + c.len - d.len + 1
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  @console.print("one: {one(10)}")
+  @console.print("two: {two(3)}")
+  @console.print("three: {three([3, 1, 4, 1, 5])}")
+  const words = ["ab", "cd", "ef"]
+  @console.print("five: {five(words)}")
+  @console.print("eight: {eight(4)}")
+  @console.print("exits: {exits([[1], [], [2, 3], [], [4, 5, 6], [7]])}")
+  @console.print("tail: {tail([Some(3), Some(20), None, Some(100), Some(10)])}")
+  @console.print("calls: {calls(5)}")
+  const base = [1]
+  const kept = filled(base, items: [2, 30, 4])
+    if error use base
+  const tried = attempt filled(base, items: [5, 10])
+  const grown = filled(base, items: [2, 4])
+    if error use base
+  @console.print("failures: {kept} {tried.is_ok()} {base} {grown}")
+  @console.print("nested: {nested(3)}")
+  @console.print("ever: {ticks()}")
+  @console.print("ever plain: {counted()}")
+  @console.print("until: {halving(20)}")
+  var sums: List[Int] = []
+  for i in 0..<3
+    together
+      const x = one(i)
+      const y = one(i + 1)
+    sums = sums.append(item: x + y)
+  @console.print("together: {sums}")
+  var started = 0
+  for n in 0..<2
+    tasks
+      start say(n)
+    started = started + 1
+  @console.print("tasks: {started}")
+  var cells = [0, 0, 0, 0]
+  var appended: List[Int] = []
+  for i in 0..<4
+    edit cells.set(index: i, item: i * i)
+    appended = appended.append(item: i)
+  @console.print("in place: {cells} {appended}")
+  const looped = quiet_loop(3)
+  @console.print("no state: {looped}")
+  @console.print("deep: {deep(2000)}")

@@ -3070,6 +3070,61 @@ fn a_task_counts_its_depth_from_its_block() {
 }
 
 #[test]
+fn a_recursion_with_loop_state_in_every_frame_reaches_the_same_max_depth_1497() {
+    // ADR 0107 rule 6 (#1497) and the frame test of its amendment of 2026-12-20, item 8: each
+    // frame of the recursion runs a loop of eight state items, which the native code carries
+    // in block parameters rather than in a tuple. The interpreter's least `--max-depth` that
+    // runs it to the end is the native executable's too: one less is U6003 in both engines.
+    let program = "module frames\n\ndeep(n: Int) -> Int = if n <= 0 then 0 else walk(n)\n\nwalk(n: Int) -> Int\n=\n  let edit a = 0\n  let edit b = 1\n  let edit c: List[Int] = []\n  let edit d = \"\"\n  let edit e = false\n  let edit f = 0\n  let edit g = 0\n  let edit h = 0\n  for i in 0..<2\n    a = a + i\n    b = b * 1\n    c = c.append(item: i)\n    d = \"{d}{i}\"\n    e = not e\n    f = f + 1\n    g = g + f\n    h = h + g\n  let rest = deep(n - 1)\n  rest + a + c.len + f - b - d.len\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"deep {deep(400)}\")\n";
+    let dir = tasks_package("frames", "frames", program);
+    let exe = dir.join("target/una/frames");
+    let interpreted = |depth: usize| una(&dir, &["run", ".", "--max-depth", &depth.to_string()]);
+    let native = |depth: usize| {
+        Command::new(&exe)
+            .args(["--max-depth", &depth.to_string()])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    // The least depth the interpreter runs it at, between 400 (too few for 800 calls) and
+    // 4,000 (enough).
+    let (mut low, mut high) = (400_usize, 4_000_usize);
+    assert_eq!(interpreted(low).status.code(), Some(1));
+    assert_eq!(interpreted(high).status.code(), Some(0));
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if interpreted(middle).status.code() == Some(0) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    for (depth, code) in [(high, 0), (low, 1)] {
+        let native = native(depth);
+        let interpreted = interpreted(depth);
+        assert_eq!(native.status.code(), Some(code), "{depth}: {native:?}");
+        assert_eq!(
+            interpreted.status.code(),
+            Some(code),
+            "{depth}: {interpreted:?}"
+        );
+        assert_eq!(native.stdout, interpreted.stdout, "{depth}");
+        if code == 0 {
+            assert_eq!(String::from_utf8_lossy(&native.stdout), "deep 800\n");
+        } else {
+            let stderr = String::from_utf8_lossy(&native.stderr);
+            assert!(
+                stderr.starts_with(&format!(
+                    "[U6003] Error: this call exceeds the maximum call depth of {depth}\n"
+                )),
+                "{stderr}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_task_stack_holds_every_level_its_depth_allows() {
     // `spec/27 §4` rule 1 (#1152): a task's stack is `16 MiB + d × F` for the program's frame
     // bound `F`, so a task can run to `--max-depth` and stops there with the depth diagnostic.
