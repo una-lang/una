@@ -6082,6 +6082,7 @@ mod tests {
     /// process-wide and the tests run in parallel, so the counts are checked to grow by at least
     /// what this test did.
     #[test]
+    #[cfg(debug_assertions)]
     fn the_debug_counters_count_calls_objects_and_references() {
         let calls = counters::calls_of("una_rt_int_add");
         assert_eq!(crate::ffi::una_rt_int_add(7, 9), 15);
