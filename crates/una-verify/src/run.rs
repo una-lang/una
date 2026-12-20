@@ -157,20 +157,20 @@ fn requested(obligation: &Obligation) -> Vec<F> {
             terms.push(path.clone());
         }
     }
-    for term in obligation.query.applications() {
-        if let F::Const(Const {
-            role: ConstRole::Text(_),
-            ..
-        }) = term
-        {
-            seen.insert(term.clone());
-            terms.push(term);
-        }
+    // One walk of the assertions finds both the text literals and the applications of
+    // uninterpreted arithmetic, each in the order of `Query::applications`, and sorts only
+    // those: a query's other terms are walked once here, never sorted (#3346).
+    let wanted = obligation
+        .query
+        .applications_where(|term| is_text_literal(term) || is_arithmetic(term));
+    for term in wanted.iter().filter(|term| is_text_literal(term)) {
+        seen.insert(term.clone());
+        terms.push(term.clone());
     }
     // ADR 0053: every application of uninterpreted arithmetic and its operands, so that the
     // model can be checked against real arithmetic. `seen` holds every term pushed so far, so
     // the test is the scan of `terms` it replaces, in O(log n) comparisons (#2608).
-    for (application, left, right) in uninterpreted(obligation) {
+    for (application, left, right) in with_operands(&wanted) {
         for term in [application, left, right] {
             if seen.insert(term.clone()) {
                 terms.push(term);
@@ -183,11 +183,15 @@ fn requested(obligation: &Obligation) -> Vec<F> {
 /// The applications of `i!mul!Int`, `i!div!Int` and `i!mod!Int` in the assertions of the
 /// obligation's query, with their operands (`spec/12 §2`).
 fn uninterpreted(obligation: &Obligation) -> Vec<(F, F, F)> {
-    obligation
-        .query
-        .applications()
-        .into_iter()
-        .filter_map(|term| match &term {
+    with_operands(&obligation.query.applications_where(is_arithmetic))
+}
+
+/// Each application of uninterpreted arithmetic among `terms`, in their order, with its two
+/// operands.
+fn with_operands(terms: &std::collections::BTreeSet<F>) -> Vec<(F, F, F)> {
+    terms
+        .iter()
+        .filter_map(|term| match term {
             F::App { fun, args } if ARITHMETIC.contains(&fun.name.as_str()) => {
                 match args.as_slice() {
                     [left, right] => Some((term.clone(), left.clone(), right.clone())),
@@ -197,6 +201,22 @@ fn uninterpreted(obligation: &Obligation) -> Vec<(F, F, F)> {
             _ => None,
         })
         .collect()
+}
+
+/// Whether `term` applies uninterpreted arithmetic.
+fn is_arithmetic(term: &F) -> bool {
+    matches!(term, F::App { fun, .. } if ARITHMETIC.contains(&fun.name.as_str()))
+}
+
+/// Whether `term` is the constant of a text literal.
+fn is_text_literal(term: &F) -> bool {
+    matches!(
+        term,
+        F::Const(Const {
+            role: ConstRole::Text(_),
+            ..
+        })
+    )
 }
 
 /// The uninterpreted arithmetic of `spec/12 §2`.
@@ -447,11 +467,17 @@ pub fn verify(obligations: &[Obligation], settings: &Settings) -> Result<Vec<Out
         .zip(&outcomes)
         .enumerate()
         .filter_map(|(index, ((obligation, decided), outcome))| {
+            // Only a refutation is pinned, so only a refutation's query is searched for
+            // conversions: a walk and a sort of every query's terms, proven or cached, made
+            // this a pass over the whole text of the run (#3346).
+            if outcome.status != ObligationStatus::Refuted {
+                return None;
+            }
             let sent = decided.as_ref().unwrap_or(obligation);
             // The facts of a loop's first iteration (ADR 0071) count too: the retry that adds
             // them may be where the refutation came from.
             let arguments = to_f64_arguments(&sent.query, &sent.entry);
-            (outcome.status == ObligationStatus::Refuted && !arguments.is_empty()).then(|| {
+            (!arguments.is_empty()).then(|| {
                 let mut within = sent.clone();
                 within.full = None;
                 // A conversion too deep in the definitions to instantiate has no argument to
@@ -729,20 +755,20 @@ fn over_weight(obligation: &Obligation) -> Option<Answer> {
 
 /// One run of the pipeline of `spec/12 §5` and `§6` over `obligations`.
 fn verify_once(obligations: &[Obligation], settings: &Settings) -> Result<Vec<Outcome>, Problem> {
+    // Each script and its key are a function of the obligation and the settings alone, so
+    // they are built in parallel, as the solver runs, and collected in the obligations' order
+    // (#3346). The solver's digest is read once for every key of the run.
+    let digest = settings.solver.library_digest();
     let scripts: Vec<(String, Vec<F>, String)> = obligations
-        .iter()
+        .par_iter()
         .map(|obligation| {
             let (text, requested) = script(obligation, &settings.lock);
-            let key = cache::key(
-                &settings.lock.text,
-                &settings.solver.library_digest(),
-                &text,
-            );
+            let key = cache::key(&settings.lock.text, &digest, &text);
             (text, requested, key)
         })
         .collect();
     let cached: Vec<Option<Answer>> = scripts
-        .iter()
+        .par_iter()
         .map(|(_, _, key)| {
             settings
                 .cache
@@ -783,11 +809,7 @@ fn verify_once(obligations: &[Obligation], settings: &Settings) -> Result<Vec<Ou
             let value = values(requested, answer);
             (answer.status == Status::Refuted && !agrees(obligation, &value)).then(|| {
                 let text = interpreted(obligation, &settings.lock);
-                let key = cache::key(
-                    &settings.lock.text,
-                    &settings.solver.library_digest(),
-                    &text,
-                );
+                let key = cache::key(&settings.lock.text, &digest, &text);
                 (text, key)
             })
         })
@@ -876,11 +898,7 @@ fn verify_once(obligations: &[Obligation], settings: &Settings) -> Result<Vec<Ou
                 return Ok(None);
             }
             let (text, requested) = script(first, &settings.lock);
-            let key = cache::key(
-                &settings.lock.text,
-                &settings.solver.library_digest(),
-                &text,
-            );
+            let key = cache::key(&settings.lock.text, &digest, &text);
             let cached = settings
                 .cache
                 .as_ref()
@@ -2153,5 +2171,175 @@ mod missing_values_tests {
         };
         let vacuous = outcome(&obligation, &[], &proof, None, false);
         assert_eq!(vacuous.status, ObligationStatus::Proven);
+    }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    // Tests may unwrap freely (compiler/conventions.md §1).
+    #![allow(clippy::unwrap_used)]
+
+    use std::sync::Arc;
+
+    use una_diag::{ObligationKind, ObligationStatus};
+    use una_syntax::{SourceDb, Span};
+
+    use super::{Lock, Settings, verify};
+    use crate::generate::{Obligation, Site, Within};
+    use crate::smt::{Const, ConstRole, F, Query, reset_steps, steps};
+    use crate::solver::{Ended, Raw, Solver};
+
+    /// A solver that proves every query, without a process.
+    #[derive(Debug)]
+    struct Proves;
+
+    impl Solver for Proves {
+        fn version(&self) -> Result<String, String> {
+            Ok("5.1.0".to_owned())
+        }
+        fn describe(&self) -> String {
+            "a solver that proves everything".to_owned()
+        }
+        fn library_digest(&self) -> String {
+            String::new()
+        }
+        fn run(
+            &self,
+            _: &str,
+            _: std::time::Duration,
+            _: Option<&std::sync::atomic::AtomicBool>,
+        ) -> Result<Raw, String> {
+            Ok(Raw {
+                stdout: "unsat\n".to_owned(),
+                stderr: String::new(),
+                ended: Ended::Exited(0),
+                outer_denied: None,
+            })
+        }
+    }
+
+    fn int(name: String) -> F {
+        F::Const(Const {
+            name,
+            sort: "Int".to_owned(),
+            role: ConstRole::Plain,
+        })
+    }
+
+    /// `count` obligations of one function whose path context defines `x1` to `x<length>`,
+    /// each `x<i> = x<i-1> + 1` from `x0 >= 0`, with the goal `x<length> >= 0`: the shape of a
+    /// long function, whose every obligation carries all of its context (`spec/12 §3`).
+    fn obligations(count: usize, length: usize) -> Vec<Obligation> {
+        let mut sources = SourceDb::new();
+        let file = sources.add("src/main.una", b"");
+        let x = |i: usize| int(format!("x{i}"));
+        let mut assertions = vec![F::op(">=", vec![x(0), F::Int("0".to_owned())])];
+        for i in 1..=length {
+            assertions.push(F::eq(
+                x(i),
+                F::op("+", vec![x(i - 1), F::Int("1".to_owned())]),
+            ));
+        }
+        assertions.push(F::not(F::op(">=", vec![x(length), F::Int("0".to_owned())])));
+        (0..count)
+            .map(|k| Obligation {
+                id: format!("ob-{k:012x}"),
+                kind: ObligationKind::Precondition,
+                module: "main".to_owned(),
+                declaration: "main.f".to_owned(),
+                goal: format!("x{length} >= 0"),
+                source: Span::new(file, 0, 0),
+                related: None,
+                paths: Vec::new(),
+                hypotheses: Vec::new(),
+                query: Query {
+                    assertions: assertions.clone(),
+                    ..Query::default()
+                },
+                shown: Vec::new(),
+                site: Site {
+                    within: Within::Other,
+                    parameter: None,
+                    over_parameters: false,
+                    ground: false,
+                    flow: None,
+                    function_value: None,
+                    guard: None,
+                    int: false,
+                    unbounded: None,
+                    unknown: None,
+                    effect: None,
+                },
+                forgotten: Vec::new(),
+                entry: Vec::new(),
+                divisions: Vec::new(),
+                unencodable: None,
+                full: None,
+                join_paths: Vec::new(),
+            })
+            .collect()
+    }
+
+    /// The steps `verify` takes per term of its queries, for `count` proven obligations of
+    /// `length` definitions: the terms its walks and renderings meet, on one thread so that
+    /// they are all counted here.
+    fn steps_per_term(count: usize, length: usize) -> f64 {
+        let obligations = obligations(count, length);
+        reset_steps();
+        for obligation in &obligations {
+            for assertion in &obligation.query.assertions {
+                assertion.visit(&mut Vec::new());
+            }
+        }
+        let terms = steps();
+        let settings = Settings {
+            solver: Arc::new(Proves),
+            lock: Lock {
+                text: String::new(),
+                solver_version: "5.1.0".to_owned(),
+                step_budget: 1,
+                random_seed: 0,
+            },
+            wallclock: std::time::Duration::from_secs(1),
+            cache: None,
+            cancel: None,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let walked = pool.install(|| {
+            reset_steps();
+            let outcomes = verify(&obligations, &settings).unwrap();
+            assert!(
+                outcomes
+                    .iter()
+                    .all(|outcome| outcome.status == ObligationStatus::Proven)
+            );
+            steps()
+        });
+        walked as f64 / terms as f64
+    }
+
+    #[test]
+    fn the_run_walks_each_term_of_a_proven_query_three_times_whatever_its_length() {
+        // #3346 (CLAUDE.md, Performance): outside the solver, the run builds each query's
+        // script, its requested terms and its cache key, and nothing more for a proven
+        // obligation. That is three passes over the query's terms: the declarations' walk, the
+        // walk for the requested terms and the rendering. The work of the phase is then linear
+        // in the size of the queries, which the encoding fixes: a fourth pass, such as a
+        // search of every query for the conversions that only a refutation pins, or a step
+        // per term that grows with the query, fails the bound at one length or the other.
+        // Steps are counted, not timed, so the machine's load cannot change the result.
+        let short = steps_per_term(4, 64);
+        let long = steps_per_term(4, 4096);
+        assert!(
+            short <= 3.0 && long <= 3.0,
+            "steps per term: {short} at 64 definitions, {long} at 4096"
+        );
+        assert!(
+            long <= short * 1.05,
+            "steps per term grew from {short} at 64 definitions to {long} at 4096"
+        );
     }
 }

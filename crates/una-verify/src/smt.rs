@@ -300,6 +300,8 @@ impl F {
 
     /// Every function application in the term, and every constant, depth first.
     pub(crate) fn visit<'a>(&'a self, out: &mut Vec<&'a F>) {
+        #[cfg(test)]
+        step();
         match self {
             F::App { args, .. } | F::Op { args, .. } => {
                 for arg in args {
@@ -314,6 +316,8 @@ impl F {
 
     /// The SMT-LIB text of the term.
     pub(crate) fn render(&self, out: &mut String) {
+        #[cfg(test)]
+        step();
         match self {
             F::Int(digits) => match digits.strip_prefix('-') {
                 Some(positive) => {
@@ -394,6 +398,30 @@ impl F {
         self.render(&mut out);
         out
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The terms that [`F::visit`] and [`F::render`] have met on this thread: the steps the
+    /// scaling tests of the run count, whatever the machine's speed (#3346).
+    static STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn step() {
+    STEPS.with(|steps| steps.set(steps.get() + 1));
+}
+
+/// The steps counted on this thread since the last [`reset_steps`].
+#[cfg(test)]
+pub(crate) fn steps() -> usize {
+    STEPS.with(std::cell::Cell::get)
+}
+
+/// Counts the steps of this thread from zero.
+#[cfg(test)]
+pub(crate) fn reset_steps() {
+    STEPS.with(|steps| steps.set(0));
 }
 
 /// The name of the sort of a kind declared in `module`: `u!Kind_<module>_<Name>`, each `_` of
@@ -564,13 +592,21 @@ impl Query {
 
     /// Every function application that the assertions contain, for ground facts.
     pub(crate) fn applications(&self) -> BTreeSet<F> {
+        self.applications_where(|_| true)
+    }
+
+    /// The applications of [`Query::applications`] that `keep` selects, in the same order: a
+    /// subset of a sorted set is sorted the same way. Only the selected terms are cloned and
+    /// sorted, so a caller that needs a few kinds of term pays O(n) for the walk and
+    /// O(k log k) for the k terms it keeps, not O(n log n) for all of them (#3346).
+    pub(crate) fn applications_where(&self, keep: impl Fn(&F) -> bool) -> BTreeSet<F> {
         let mut terms = Vec::new();
         for assertion in &self.assertions {
             assertion.visit(&mut terms);
         }
         terms
             .into_iter()
-            .filter(|term| matches!(term, F::App { .. } | F::Const(_)))
+            .filter(|term| matches!(term, F::App { .. } | F::Const(_)) && keep(term))
             .cloned()
             .collect()
     }
