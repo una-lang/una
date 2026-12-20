@@ -604,9 +604,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 // `let (x, ...) = t in e` (`spec/17 §4`): the components are borrowed from the
                 // tuple, which its own binding keeps alive until the end of the scope. At the
                 // last use of a tuple the scope owns, which nothing else borrows from, the
-                // components are taken over instead: each is retained and owned by the scope,
-                // then the tuple is released, so a component the tuple held once is held once
-                // by its binding and can move into an update in place (#3026, #2982).
+                // components are taken over instead: each moves out of the tuple, or is
+                // retained when something else holds the tuple, and is owned by the scope; then
+                // the tuple is released, so a component the tuple held once is held once by its
+                // binding and can move into an update in place (#3026, #2982, #3307).
                 Expr::LetTuple {
                     names, value, body, ..
                 } => {
@@ -615,9 +616,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     for (index, (name, ty)) in names.iter().enumerate() {
                         let ty = range::unrefined(ty);
                         let component_kind = kind(&ty)?;
-                        let component = self.field(tuple, index)?;
+                        // Taken over, a counted component moves out of the tuple when nothing
+                        // else holds the tuple, so no retain is paid for it and the tuple's
+                        // release then frees only its shell; else it is retained (#3307).
+                        let component = if unpacked.is_some() && component_kind.counted() {
+                            let at = i64::try_from(index).map_err(crate::internal)?;
+                            let at = self.builder.ins().iconst(types::I64, at);
+                            self.call("una_rt_take_field", &[tuple, at])?
+                        } else {
+                            self.field(tuple, index)?
+                        };
                         if unpacked.is_some() {
-                            self.retain(component, component_kind);
                             scope.push((component, component_kind));
                         }
                         env.insert(name.clone(), (component, ty));
