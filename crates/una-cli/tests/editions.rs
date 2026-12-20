@@ -425,6 +425,13 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
         ],
         removed: &[],
     },
+    // ADR 0120 rule 2 (`spec/29 §16`, #3366): range sugar with decimal bounds is of edition
+    // 0.5, where `Decimal[s]` is a type.
+    Difference04 {
+        case: "types/decimal_range_sugar_edition_0_4",
+        added: &[],
+        removed: &[("U0101", "src/m.una:6:28")],
+    },
 ];
 
 const EDITION_0_3: &str = "edition = \"0.3\"";
