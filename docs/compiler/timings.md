@@ -8,7 +8,8 @@ The flag is normative toolchain behavior, stated in one sentence of [`spec/13 §
 
 Only `FILE`. The command's stdout, stderr, exit code, diagnostics and artifacts (the executable of `una build`, the proof cache) are byte for byte those of the same run without the flag. Time is not deterministic, so it never goes to stdout or stderr, whose content `compiler/architecture.md §6` keeps deterministic.
 
-- `FILE` is created, or truncated, before the command starts. A file that cannot be made is a usage error, exit code 2, and nothing runs: `error: cannot write the timings to `<FILE>`: <reason>` on stderr, as for `una run --trace`.
+- `FILE` is written as every file the toolchain writes, through `una_diag::safe_write` (#1160): through a fresh temporary file and a rename, and never through a symbolic link, at its name or in its directory, that leads out of its root. The root is the file's own directory for an absolute path or a relative one with `..`, which only the user types, and the current directory for a plain relative path, so a link a package commits cannot send the file out of it, as for `una build --out`.
+- `FILE` is first written empty, before the command starts. A file that cannot be made, or that such a link would redirect, is a usage error, exit code 2, and nothing runs: `error: cannot write the timings to `<FILE>`: <reason>` on stderr, as for `una run --trace`.
 - The document is written after the command returns, for every outcome: a package that checks, one with diagnostics, a usage error after the start. A command whose own output could not be written exits as it would without the flag, and writes no document.
 - A document that cannot be written is reported on stderr, last, with the line above, and the exit code is 2, or the command's when that is higher (3).
 - With the global `--json` flag, `FILE` holds one `una.timings/1` document on one line. Without it, `FILE` holds a table for people.

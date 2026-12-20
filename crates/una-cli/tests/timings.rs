@@ -355,6 +355,61 @@ fn a_timings_file_that_cannot_be_made_is_a_usage_error_before_anything_runs() {
     }
 }
 
+/// The file is written through `una_diag::safe_write` (#1160): a symbolic link at its name,
+/// or a directory that is one, which leads out of the directory the user typed, or out of the
+/// current directory for a plain relative path, is refused as a usage error before anything
+/// runs, and nothing is written where it leads.
+#[cfg(unix)]
+#[test]
+fn a_timings_file_is_never_written_through_a_link_that_leads_elsewhere() {
+    let dir = scratch("links");
+    let outside = dir.join("outside");
+    let inside = dir.join("inside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(&inside).unwrap();
+    let victim = outside.join("victim.txt");
+    std::fs::write(&victim, "kept\n").unwrap();
+    std::os::unix::fs::symlink(&victim, inside.join("t.json")).unwrap();
+    std::os::unix::fs::symlink(&outside, inside.join("away")).unwrap();
+    let events = repository().join("examples/events");
+    let events = events.to_str().unwrap();
+    let typed = inside.join("t.json");
+    for (cwd, out) in [
+        (&dir, typed.to_str().unwrap()),
+        (&inside, "away/t.json"),
+        (&inside, "t.json"),
+    ] {
+        let output = una_in(
+            cwd,
+            &["--json", "check", events, "--tier", "0", "--timings", out],
+        );
+        assert_eq!(output.status.code(), Some(2), "{out}: {output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "", "{out}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.starts_with("error: cannot write the timings to `"),
+            "{out}: {stderr}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "kept\n");
+    assert!(!outside.join("t.json").exists());
+    // A plain relative path in the current directory is written.
+    let output = una_in(
+        &dir,
+        &[
+            "--json",
+            "check",
+            events,
+            "--tier",
+            "0",
+            "--timings",
+            "plain.json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(document(&dir.join("plain.json"))["tier"], 0);
+}
+
 /// `una build` times the phases of checking, then `codegen` and `link`; the executable and the
 /// output are the same with and without the flag.
 #[test]

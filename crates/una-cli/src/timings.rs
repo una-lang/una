@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -387,14 +387,41 @@ fn share(part: u64, whole: u64) -> String {
     format!("{}.{}%", per_mille / 10, per_mille % 10)
 }
 
+/// The root that the writes of `--timings <file>` stay inside (#1160), as for `una build
+/// --out`: for an absolute path, or a relative one with `..`, which only the user can type on
+/// the command line, the file's own directory; for a plain relative path, the current
+/// directory, often the package itself, so that a symbolic link the package committed cannot
+/// redirect the file out of it.
+fn write_root(path: &Path) -> PathBuf {
+    let typed = path.is_absolute()
+        || path
+            .components()
+            .any(|component| component == std::path::Component::ParentDir);
+    match path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        Some(parent) if typed => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+/// Writes `bytes` to the timings file through `una_diag::safe_write`: a fresh temporary file
+/// renamed onto it, never through a symbolic link that leads outside [`write_root`].
+fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    una_diag::safe_write::write_atomically(&write_root(path), path, bytes, true, false)
+}
+
 /// Runs a command with the recorder of `--timings <file>` when `file` is given, then writes
 /// the document there: JSON with `--json`, the table otherwise.
 ///
-/// The file is created before the command starts, so a file that cannot be made is a usage
-/// error (exit code 2) and nothing runs, as for `--trace` (ADR 0117 rule 10). One that cannot
-/// be written at the end is reported on stderr after the command's own output, and the exit
-/// code is 2, or the command's when that is higher. A command whose output could not be
-/// written returns that failure, and no timings are written.
+/// The file is first written empty, through `una_diag::safe_write` as every write the command
+/// makes, before the command starts, so a file that cannot be made, or one whose name or
+/// directory is a symbolic link that leads outside [`write_root`], is a usage error (exit
+/// code 2) and nothing runs, as for `--trace` (ADR 0117 rule 10). One that cannot be written
+/// at the end is reported on stderr after the command's own output, and the exit code is 2,
+/// or the command's when that is higher. A command whose output could not be written returns
+/// that failure, and no timings are written.
 pub(crate) fn with_timings(
     file: Option<&Path>,
     timed: Timed,
@@ -405,17 +432,14 @@ pub(crate) fn with_timings(
     let Some(path) = file else {
         return command(None, stderr);
     };
-    let mut out = match std::fs::File::create(path) {
-        Ok(out) => out,
-        Err(error) => {
-            writeln!(
-                stderr,
-                "error: cannot write the timings to `{}`: {error}",
-                path.display()
-            )?;
-            return Ok(ExitStatus::Usage);
-        }
-    };
+    if let Err(error) = write_file(path, b"") {
+        writeln!(
+            stderr,
+            "error: cannot write the timings to `{}`: {error}",
+            path.display()
+        )?;
+        return Ok(ExitStatus::Usage);
+    }
     let timings = Timings::start();
     let status = command(Some(&timings), stderr)?;
     let document = timings.document(timed, status);
@@ -424,10 +448,7 @@ pub(crate) fn with_timings(
     } else {
         Ok(document.table())
     }
-    .and_then(|text| {
-        out.write_all(text.as_bytes())?;
-        out.flush()
-    });
+    .and_then(|text| write_file(path, text.as_bytes()));
     match written {
         Ok(()) => Ok(status),
         Err(error) => {
@@ -609,6 +630,14 @@ mod tests {
         assert_eq!(lap(None), None);
         assert_eq!(split(None, Phase::Load, None), None);
         assert_eq!(timed(None, Phase::Load, || 41 + 1), 42);
+    }
+
+    #[test]
+    fn the_write_root_is_the_typed_directory_or_the_current_one() {
+        assert_eq!(write_root(Path::new("/tmp/t.json")), Path::new("/tmp"));
+        assert_eq!(write_root(Path::new("../out/t.json")), Path::new("../out"));
+        assert_eq!(write_root(Path::new("t.json")), Path::new("."));
+        assert_eq!(write_root(Path::new("target/t.json")), Path::new("."));
     }
 
     #[test]
