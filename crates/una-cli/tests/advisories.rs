@@ -238,9 +238,13 @@ fn workspace_release() -> Option<String> {
 fn candidate() -> Option<String> {
     // A test, not a library crate: scripts/release-gates.sh sets the variable for its gates.
     #[allow(clippy::disallowed_methods)]
-    let value = std::env::var_os("UNA_RELEASE_CANDIDATE")?;
-    // Not UTF-8 is not a version either: an empty string fails as malformed.
-    Some(value.into_string().unwrap_or_default())
+    candidate_of(std::env::var_os("UNA_RELEASE_CANDIDATE"))
+}
+
+/// The candidate that the variable's value names: none when unset; a value that is not UTF-8 is
+/// not a version either, so it becomes the empty string, which `released` refuses.
+fn candidate_of(value: Option<std::ffi::OsString>) -> Option<String> {
+    Some(value?.into_string().unwrap_or_default())
 }
 
 /// Whether this runs in the container of `scripts/local-ci.sh`, after the host ran this test
@@ -435,5 +439,24 @@ fn a_candidate_counts_as_released() {
             released(tags.clone(), Some(bad), changelog).is_err(),
             "accepted {bad:?}"
         );
+    }
+}
+
+#[test]
+fn the_candidate_and_the_workspace_version_are_read_as_the_gates_read_them() {
+    // The workspace version, which una-cli inherits and scripts/release-gates.sh names.
+    assert_eq!(
+        workspace_release(),
+        Some(format!("v{}", env!("CARGO_PKG_VERSION")))
+    );
+    assert_eq!(candidate_of(None), None);
+    assert_eq!(candidate_of(Some("0.6.0".into())).as_deref(), Some("0.6.0"));
+    // Not UTF-8: the empty string, refused as malformed, never unset.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let odd = candidate_of(Some(std::ffi::OsString::from_vec(vec![0x30, 0xff])));
+        assert_eq!(odd.as_deref(), Some(""));
+        assert!(released(BTreeSet::new(), odd.as_deref(), "# C\n\n## v0.6.0\n").is_err());
     }
 }
