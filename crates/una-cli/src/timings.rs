@@ -125,6 +125,14 @@ struct Recorded {
     cache: Option<Cache>,
 }
 
+impl Recorded {
+    /// Adds `took` to `phase`, saturating.
+    fn add(&mut self, phase: Phase, took: Duration) {
+        let total = self.phases.entry(phase).or_default();
+        *total = total.saturating_add(took);
+    }
+}
+
 /// The recorder of one command: when it started, and what each phase took. It is shared with
 /// the thread that checks on a large stack, so it is `Sync`.
 #[derive(Debug)]
@@ -150,10 +158,7 @@ impl Timings {
 
     /// Adds `took` to `phase`, which a command may run more than once.
     fn add(&self, phase: Phase, took: Duration) {
-        self.with(|recorded| {
-            let total = recorded.phases.entry(phase).or_default();
-            *total = total.saturating_add(took);
-        });
+        self.with(|recorded| recorded.add(phase, took));
     }
 
     /// The number of obligations that tier 1 generated.
@@ -615,20 +620,37 @@ mod tests {
 
     #[test]
     fn times_add_up_and_no_clock_is_read_without_a_recorder() {
-        let timings = Timings::start();
-        timings.add(Phase::Smt, Duration::from_micros(7));
-        timings.add(Phase::Smt, Duration::from_micros(5));
-        let since = lap(Some(&timings));
-        assert!(since.is_some());
-        assert!(split(Some(&timings), Phase::Load, since).is_some());
-        let document = timings.document(Timed::Check(1), ExitStatus::Errors);
+        // Durations are fed in, so this test reads no clock.
+        let mut recorded = Recorded::default();
+        recorded.add(Phase::Smt, Duration::from_micros(7));
+        recorded.add(Phase::Smt, Duration::from_micros(5));
+        recorded.add(Phase::Load, Duration::MAX);
+        recorded.add(Phase::Load, Duration::from_micros(1));
+        let document = Document::of(
+            &recorded,
+            Timed::Check(1),
+            ExitStatus::Errors,
+            Duration::from_micros(20),
+        );
         assert_eq!(document.phases.smt.map(|p| p.wall_us), Some(12));
-        assert!(document.phases.load.is_some());
+        assert_eq!(document.phases.load.map(|p| p.wall_us), Some(u64::MAX));
         assert_eq!(document.phases.parse.map(|p| p.wall_us), None);
         assert_eq!(document.exit_code, 1);
         // Without a recorder, nothing is timed and the work still runs.
         assert_eq!(lap(None), None);
         assert_eq!(split(None, Phase::Load, None), None);
+    }
+
+    #[test]
+    fn a_recorder_reads_the_clock_for_each_phase() {
+        let timings = Timings::start();
+        let since = lap(Some(&timings));
+        assert!(since.is_some());
+        assert!(split(Some(&timings), Phase::Load, since).is_some());
+        let document = timings.document(Timed::Check(1), ExitStatus::Errors);
+        assert!(document.phases.load.is_some());
+        assert_eq!(document.phases.smt.map(|p| p.wall_us), None);
+        // `timed` matches the audit's clock pattern, so its no-recorder case lives here.
         assert_eq!(timed(None, Phase::Load, || 41 + 1), 42);
     }
 
