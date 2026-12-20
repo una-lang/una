@@ -66,7 +66,9 @@
 #                documents names a tracked file and every fragment a heading (#708). Then
 #                scripts/adr-classification.py (ADR 0144 G1, #3356): its self-test, then every
 #                Accepted record has a row in docs/plan/editions-0.3-0.5-adr-classification.md
-#                read no earlier than its latest amendment, the output and its SHA-256 written
+#                read no earlier than its latest amendment and at the record's current SHA-256,
+#                with a parsable Status line; open rows fail only in final mode; the output
+#                and its SHA-256 written
 #                to OUT/adr-classification.txt and OUT/adr-classification.txt.sha256. Then (#584)
 #                scripts/site-bundle.sh writes the docs bundle into OUT/site-bundle with the
 #                una of this run's macOS release archive, or without it with the product's
