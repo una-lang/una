@@ -1,0 +1,136 @@
+# The justifications of the preview gate (ADR 0121 rule 12; docs/release-gates.md §2,
+# "The preview gate"; read by scripts/preview-gate.py).
+#
+# A pull request that changes the expected outputs of a conformance case of a preview edition
+# (its `expect`, `grant` or `pending` directives, or its edition), or deletes or renames it with
+# changed files, or edits its source beyond ordinary comments, adds one entry here, and a rule 6
+# entry in its changelog fragment: one line that cites the issue, names the edition's preview
+# (such as "a change of the edition `0.4` preview") and says `kind:` with the kind's word
+# (`soundness` or `security` for fix, `stricter`, `U7007`, `unsettled` or `reformat`):
+#
+#   [[change]]
+#   case = "security/example_case"   # its path under tests/conformance at the base
+#   edition = "0.5"                  # its edition at the base
+#   kind = "stricter"                # u7007, unsettled, fix, stricter or reformat
+#                                    # (edition 0.3: stricter, fix or reformat)
+#   ref = "-"                        # u7007: a ledger construct; unsettled: an unsettled point
+#   issue = 1234                     # the issue that the changelog entry cites
+#
+# The gate reads only the entries added since the previous release's tag, so entries are never
+# edited or removed; a release leaves them in place as history. The same entry justifies a
+# difference of the gate's differential (stage 2) on the case; a program of the differential
+# that is not a conformance case is named by its path in the repository (`examples/hello`).
+schema = "una.preview-changes/1"
+
+# The changes merged between v0.5.7 and the pull request that made the gate a differential
+# (#2888), justified after the fact (Owner decision 83, A3: required now, with a justification
+# entry for each earlier change).
+
+[[change]]
+case = "types/module_constant_declaration_order"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+# New cases of #2658 (06dc84750): `v0.5.7` accepts each, the candidate reports U7001 on it, since
+# no comment exempts a constructor from declaration order any more (ADR 0020, amendment of
+# 2026-12-04). Found by the dry run of the differential on `main` at a6830bbe7 (#2888).
+
+[[change]]
+case = "fmt/constructor_order_comment_after_opener"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_comment_before_comma"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_comment_elsewhere"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_comment_inside_argument"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_comment_line_before_closer"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_comment_line_between"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_dependency_kind"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_host_kind"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_inline_comment"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_inline_comment_0_3"
+edition = "0.3"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_inline_comment_0_4"
+edition = "0.4"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_prelude_kind"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_trailing_multi_line"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_trailing_multi_line_0_4"
+edition = "0.4"
+kind = "stricter"
+ref = "-"
+issue = 2658

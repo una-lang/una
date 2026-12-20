@@ -1,1 +1,3 @@
 - **Release gates: the candidate run checks the version's advisories before the tag** (#3266). `scripts/release-gates.sh` names the gated commit's workspace version in `UNA_RELEASE_CANDIDATE`, and the advisories test (`crates/una-cli/tests/advisories.rs`) then counts that version as released: a `CHANGELOG.md` section that fixes a security issue fails the candidate run unless `docs/security/advisories.md` has an entry fixed in it or names it under "Not advisories". A value that is not a version, or names no published section, fails. Unset, the test reads the tags, and accepts an advisory fixed in the workspace version before its tag as pending, so the advisories can merge before the candidate run; no other untagged release is accepted.
+editions: none
+kind: none

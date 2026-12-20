@@ -1,0 +1,23 @@
+# The volatile fields of the preview gate's differential (ADR 0144 G6 item 3, #2888).
+#
+# Each line is `<command> <pointer>`: the command (check, obligations, report, core, run, test)
+# and a JSON pointer into its `--json` document, whose segments may be `*` (any key or index).
+# The gate removes these fields from both binaries' documents before it compares them byte for
+# byte; nothing else is removed. Message text is never compared, by the gate's projection of
+# each diagnostic to its code and primary position (rule 16), not by this list. The directory of
+# each program is written as `$CASE` in every document, since the two binaries run it in two
+# directories (a path).
+#
+# The list starts with fields that differ between two runs of one binary (times, paths, the
+# tool's version). Adding a field after the gate's first run needs a lane S review, and the
+# release record holds this file's SHA-256 (ADR 0144 G6 item 3).
+
+# The tool's version: the linker line names the `una` that wrote the report.
+report /native/linker
+# The build of the tool: the SHA-256 of the runtime built into this `una`, which a development
+# build does not report, and of the solver library built into it, which differs between a
+# development build and a release build of the same solver source (spec/12 §9). The solver's
+# version (`/tcb/solver`, `/lock/solver_version`) and its source digest
+# (`/tcb/solver_build/source_sha256`) are compared.
+report /native/runtime_sha256
+report /tcb/solver_build/library_sha256

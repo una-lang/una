@@ -156,7 +156,7 @@ fn the_clone_gate_checks_out_exactly_the_commit_and_records_it() {
     // 2026-12-17, #3263).
     assert!(
         record.contains(
-            "Verdict: INCOMPLETE (not run: formal, limits, solver-identity, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, release, reproducible, docs, toolchain-free)"
+            "Verdict: INCOMPLETE (not run: formal, limits, solver-identity, deps, build, sanitize, preview, hunt, determinism, native, timing-channels, mac, owner-replay, release, reproducible, docs, toolchain-free)"
         ),
         "{record}"
     );
@@ -234,7 +234,8 @@ fn the_gates_run_in_one_fail_fast_order_that_keeps_their_dependencies() {
             "deps",
             "build",
             "sanitize",
-            // The product's gates.
+            // The product's gates; preview first, the cheapest (ADR 0144 G6, #2888).
+            "preview",
             "hunt",
             "determinism",
             "native",
@@ -265,7 +266,7 @@ fn the_gates_run_in_one_fail_fast_order_that_keeps_their_dependencies() {
     // Every gate runs in the clone.
     assert_eq!(at("clone"), 0);
     // The gates that run the product come after the build gate that saves it (#2254).
-    for gate in ["hunt", "determinism", "docs"] {
+    for gate in ["preview", "hunt", "determinism", "docs"] {
         assert!(at("build") < at(gate), "{gate} runs the product");
     }
     // The archives of the release gate are read by these (#679, #2256).
@@ -1483,6 +1484,68 @@ fn the_clone_release_tag_is_undone_and_only_in_the_clone() {
     assert_eq!(
         script.matches("with_clone_tag \"$CLONE\" \"$OUT\"").count(),
         2
+    );
+}
+
+/// Runs `scripts/preview-gate.py --self-test` (ADR 0121 rule 12, ADR 0144 G6, #2888) on a
+/// repository it makes. Stage 1: a changed case with no justification fails the gate; each
+/// justification passes it when it holds and fails it when it does not; a deleted case and a
+/// renamed case with changed files fail it without one; a renamed case with identical files passes
+/// it; edition `0.3` admits only `stricter`, `fix` and `reformat` (rule 13); Owner decision 83's
+/// B2 and D. Stage 2, with two stand-in binaries, the conformance of ADR 0144 for the
+/// differential: a trace, an obligation's status, a report value or the Core export that differs
+/// with the same expectations fails it; a new case that the previous binary rejects and the
+/// candidate accepts fails it; a byte-identical renamed case passes it; a difference only in a
+/// volatile field or a message passes it; a wall-clock `unknown` that persists after one re-run
+/// makes it INCOMPLETE.
+#[test]
+fn the_preview_gate_passes_its_self_test() {
+    let output = Command::new("python3")
+        .arg("-B")
+        .arg("-I")
+        .arg(root().join("scripts/preview-gate.py"))
+        .arg("--self-test")
+        .env("TMPDIR", env!("CARGO_TARGET_TMPDIR"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        stdout.contains("preview gate self-test: 57 of 57 passed"),
+        "{stdout}"
+    );
+}
+
+/// The preview gate (docs/release-gates.md §2 "The preview gate"): it runs no cargo, so it is
+/// not a solver gate; it runs the product and the previous release's published `una`, checked
+/// against the digest of that release's validation summary; it waits for no quiet machine, since
+/// a wall-clock `unknown` makes it INCOMPLETE, never a verdict (ADR 0144 G6 item 5); and its
+/// exit code 3 is recorded as could not run, never as a PASS.
+#[test]
+fn the_preview_gate_runs_the_product_against_the_previous_release() {
+    let script = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
+    assert!(!gate_list(&script, "QUIET_GATES").contains(&"preview".to_owned()));
+    assert!(gate_list(&script, "NO_SOLVER_GATES").contains(&"preview".to_owned()));
+    let body = gate_body(&script, "preview").join("\n");
+    for needle in [
+        "with_product",
+        "scripts/preview-gate.py --self-test",
+        "scripts/preview-gate.py --print-base",
+        "gh release download",
+        "docs/validation/$version.md",
+        "shasum -a 256",
+        "--base-una \"$previous\" --candidate-una \"$UNA_PRODUCT\"",
+    ] {
+        assert!(body.contains(needle), "{needle}: {body}");
+    }
+    assert!(!body.contains("cargo"), "{body}");
+    assert!(
+        script.contains("elif [ $status = 3 ] && [ \"$gate\" = preview ]; then"),
+        "the INCOMPLETE of G6 item 5"
     );
 }
 
@@ -4427,11 +4490,11 @@ fn the_required_gates_follow_the_shipped_targets() {
     for (list, missing) in [
         (
             "aarch64-apple-darwin\naarch64-unknown-linux-gnu\nx86_64-unknown-linux-gnu\n",
-            "formal, limits, solver-identity, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, linux, limits-linux, release, reproducible, docs, toolchain-free, limits-linux-arm64, hunt-linux-arm64, linux-arm64",
+            "formal, limits, solver-identity, deps, build, sanitize, preview, hunt, determinism, native, timing-channels, mac, owner-replay, linux, limits-linux, release, reproducible, docs, toolchain-free, limits-linux-arm64, hunt-linux-arm64, linux-arm64",
         ),
         (
             "aarch64-apple-darwin\n",
-            "formal, limits, solver-identity, deps, build, sanitize, hunt, determinism, native, timing-channels, mac, owner-replay, release, reproducible, docs, toolchain-free",
+            "formal, limits, solver-identity, deps, build, sanitize, preview, hunt, determinism, native, timing-channels, mac, owner-replay, release, reproducible, docs, toolchain-free",
         ),
     ] {
         let script = gates_copy(&tmp.join("gates"), list);
