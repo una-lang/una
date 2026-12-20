@@ -5633,8 +5633,8 @@ fn a_schedule_switch_that_is_neither_0_nor_1_stops_the_run_before_any_gate() {
 /// A scratch repository at `dir/source` for the product (#2254), committed, with stubs that
 /// log to `STUB_LOG` the arguments they were started with: the build gate's checks
 /// (no-libm-build.sh, no-libm.sh, load-commands.sh and their canaries), the docs gate's
-/// doc-links.py and site-bundle.sh (which logs its `UNA_BIN` and writes its `--version` into
-/// OUT/site-bundle/una-docs-9.9.9/version.txt), a passing sanitize.sh, the hunt's steps (a
+/// doc-links.py, adr-classification.py and site-bundle.sh (which logs its `UNA_BIN` and writes
+/// its `--version` into OUT/site-bundle/una-docs-9.9.9/version.txt), a passing sanitize.sh, the hunt's steps (a
 /// solver check, Lean's environment, a fake `lake` that makes the re-check, and a `hunt` module
 /// that logs its arguments and runs its `--una`), a pinned z3 at `dir/z3` for UNA_GATES_Z3, and
 /// two packages, examples/a and tests/conformance/c. A fake `cargo`, in `dir/bin`, which `product_path`
@@ -5689,6 +5689,7 @@ fn product_fixture(dir: &Path) -> (PathBuf, String, PathBuf) {
         "load-commands-test.sh",
         "load-commands.sh",
         "doc-links.py",
+        "adr-classification.py",
         "sanitize.sh",
     ] {
         files.push((name, logs(name)));
