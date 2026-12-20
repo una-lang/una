@@ -66,7 +66,7 @@ fn scale_literal(expr: &Expr) -> Option<u8> {
 
 /// The methods of `Decimal[s]` (ADR 0120 rule 15), each with its parameters in order: the one
 /// table that [`method_params`] resolves them with, and that [`super::numeric_methods`] lists.
-pub(crate) const METHODS: [(&str, &[&str]); 9] = [
+pub(crate) const METHODS: [(&str, &[&str]); 10] = [
     ("widen", &["scale"]),
     ("rescale_exact", &["scale"]),
     ("rescale", &["scale", "rounding"]),
@@ -74,17 +74,19 @@ pub(crate) const METHODS: [(&str, &[&str]); 9] = [
     ("remainder", &["by", "scale"]),
     ("to_int", &["rounding"]),
     ("to_f64", &[]),
+    ("to_f32", &[]),
     ("abs", &[]),
     ("coefficient", &[]),
 ];
 
 /// The conversions into `Decimal[s]` that [`Checker::decimal_method`] resolves (ADR 0120 rule
 /// 15), as `(receiver, name)`, `F` for the fixed-width integer types: `n.to_decimal()` on an
-/// integer and `x.to_decimal(scale:, rounding:)` on an `F64`.
-pub(crate) const CONVERSIONS: [(&str, &str); 3] = [
+/// integer and `x.to_decimal(scale:, rounding:)` on an `F64` or an `F32`.
+pub(crate) const CONVERSIONS: [(&str, &str); 4] = [
     ("Int", "to_decimal"),
     ("F", "to_decimal"),
     ("F64", "to_decimal"),
+    ("F32", "to_decimal"),
 ];
 
 /// The parameters of a method of `Decimal[s]` (ADR 0120 rule 15), in order, and whether the
@@ -252,7 +254,7 @@ impl Checker<'_, '_, '_> {
                     );
                     self.report
                         .repair_since(mark, Code::U2001, second.span, repair);
-                } else if matches!(found, Ty::F64) {
+                } else if matches!(found, Ty::F64 | Ty::F32) {
                     let repair = super::Report::advice(format!(
                         "convert the float with `({text}).to_decimal(scale: {a}, rounding: r)`, naming one of the seven `Rounding` modes as `r`; it gives an `Option[Decimal[{a}]]`, `None` for NaN and the infinities, so match its `Some` before the arithmetic"
                     ));
@@ -385,9 +387,9 @@ impl Checker<'_, '_, '_> {
         }
     }
 
-    /// `e.m(args)` when `e` is a `Decimal[a]` and `m` one of its methods, or `e` an integer or
-    /// an `F64` and `m` is `to_decimal`, in edition 0.5 (ADR 0120 rule 15). `None` when it is
-    /// neither, so the call resolves as before.
+    /// `e.m(args)` when `e` is a `Decimal[a]` and `m` one of its methods, or `e` an integer, an
+    /// `F64` or an `F32` and `m` is `to_decimal`, in edition 0.5 (ADR 0120 rule 15). `None`
+    /// when it is neither, so the call resolves as before.
     pub(crate) fn decimal_method(
         &mut self,
         target: &Ty,
@@ -401,7 +403,7 @@ impl Checker<'_, '_, '_> {
         let receiver = self.resolve(target);
         // Only a receiver this method takes has its labels read (#3101).
         let taken = match receiver.magnitude() {
-            Ty::Int | Ty::Fixed(_) | Ty::F64 => method == "to_decimal",
+            Ty::Int | Ty::Fixed(_) | Ty::F64 | Ty::F32 => method == "to_decimal",
             Ty::Decimal(_) => true,
             _ => false,
         };
@@ -427,15 +429,19 @@ impl Checker<'_, '_, '_> {
                 self.resolved(span, Res::IntMethod(Prim::Decimal(DecimalOp::FromInt)));
                 Some(Ty::Decimal(0).in_unit(unit.as_ref()).with_label(&label))
             }
-            // `x.to_decimal(scale: s, rounding: r)` on an `F64`: `None` for NaN and the
-            // infinities, else its exact binary value rounded once.
-            Ty::F64 if method == "to_decimal" => {
+            // `x.to_decimal(scale: s, rounding: r)` on an `F64` or an `F32`: `None` for NaN and
+            // the infinities, else its exact binary value rounded once.
+            float @ (Ty::F64 | Ty::F32) if method == "to_decimal" => {
+                let single = matches!(float, Ty::F32);
                 self.outside_rl(span, || format!("the method `{method}`"));
                 let [scale, rounding] = args else {
+                    let shown = if single { "F32" } else { "F64" };
                     self.report.error(
                         Code::U2001,
                         span,
-                        "`to_decimal` of an `F64` takes `scale:` and `rounding:`, as in `x.to_decimal(scale: 2, rounding: HalfEven)`",
+                        format!(
+                            "`to_decimal` of an `{shown}` takes `scale:` and `rounding:`, as in `x.to_decimal(scale: 2, rounding: HalfEven)`"
+                        ),
                     );
                     self.unchecked_args(args);
                     return Some(Ty::error());
@@ -445,7 +451,12 @@ impl Checker<'_, '_, '_> {
                 let Some(s) = s else {
                     return Some(Ty::error());
                 };
-                self.resolved(span, Res::IntMethod(Prim::Decimal(DecimalOp::FromF64(s))));
+                let op = if single {
+                    DecimalOp::FromF32(s)
+                } else {
+                    DecimalOp::FromF64(s)
+                };
+                self.resolved(span, Res::IntMethod(Prim::Decimal(op)));
                 let decimal = Ty::Decimal(s).in_unit(unit.as_ref()).with_label(&label);
                 Some(match self.env.prelude_kind("Option") {
                     Some(id) => Ty::Kind(id, vec![decimal].into()).with_label(&label),
@@ -487,9 +498,10 @@ impl Checker<'_, '_, '_> {
 
     /// The arguments and the result of the method `method` of a `Decimal[a]` in `unit`, whose
     /// arity is checked; `None` when a scale is not a literal, after its U2037. The units of
-    /// ADR 0120 rule 63: `widen`, `rescale`, `rescale_exact`, `abs`, `to_int` and `to_f64`
-    /// keep the receiver's unit, `divide` divides it by the unit of `by`, `remainder` needs
-    /// one unit on both and keeps it, and `coefficient` needs a unitless receiver (U2028).
+    /// ADR 0120 rule 63: `widen`, `rescale`, `rescale_exact`, `abs`, `to_int`, `to_f64` and
+    /// `to_f32` keep the receiver's unit, `divide` divides it by the unit of `by`,
+    /// `remainder` needs one unit on both and keeps it, and `coefficient` needs a unitless
+    /// receiver (U2028).
     fn decimal_method_args(
         &mut self,
         a: u8,
@@ -611,6 +623,10 @@ impl Checker<'_, '_, '_> {
             ("to_f64", []) => {
                 resolve(self, DecimalOp::ToF64(a));
                 keep(Ty::F64)
+            }
+            ("to_f32", []) => {
+                resolve(self, DecimalOp::ToF32(a));
+                keep(Ty::F32)
             }
             ("abs", []) => {
                 resolve(self, DecimalOp::Abs);

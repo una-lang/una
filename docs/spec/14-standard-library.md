@@ -500,11 +500,13 @@ The methods of `Decimal` and the conversions into it (`spec/29 §16`), with d th
 | `Decimal.remainder` | O(d²), one division, d the limbs of the larger coefficient | O(d) |
 | `Decimal.to_int` | O(d²), one division | O(d) |
 | `Decimal.to_f64` | O(1) when \|c\| < 2^53 and s ≤ 22, c the coefficient and s the scale; O(d²) otherwise | O(1) |
+| `Decimal.to_f32` | O(1) when \|c\| < 2^53 and s ≤ 22, c the coefficient and s the scale; O(d²) otherwise | O(1) |
 | `Decimal.abs` | O(d) | O(d) |
 | `Decimal.coefficient` | O(d) | O(d) |
 | `Int.to_decimal` | O(d) | O(d) |
 | `F.to_decimal` | O(1) | O(1) |
 | `F64.to_decimal` | O(1), the coefficient at a scale of at most 38 having at most 347 digits | O(1) |
+| `F32.to_decimal` | O(1), the coefficient at a scale of at most 38 having at most 77 digits | O(1) |
 | `Complex.conj` | O(1) | O(1) |
 | `Complex.scale` | O(1) | O(1) |
 | `Complex.norm_sqr` | O(1) | O(1) |

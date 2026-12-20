@@ -1,0 +1,33 @@
+-- test: to_decimal of an F32 takes `scale:` as an integer literal and `rounding:` (U2001, U2037), gives an Option[Decimal[s]] and is code only (U2014 in a clause), as to_f32 of a decimal is; a decimal and an F32 do not mix in an operator (U2001, with a repair that converts); the well-typed forms are accepted
+-- spec: spec/29 §16
+-- expect: error U2001 at src/m.una:11:42
+-- expect: error U2037 at src/m.una:13:72
+-- expect: error U2001 at src/m.una:15:43
+-- expect: error U2001 at src/m.una:17:62
+-- expect: error U2014 at src/m.una:20:21
+-- expect: error U2014 at src/m.una:25:21
+module m
+
+pub bare(x: F32) -> Option[Decimal[2]] = x.to_decimal()
+
+pub scaled(x: F32, s: Int) -> Option[Decimal[2]] = x.to_decimal(scale: s, rounding: HalfEven)
+
+pub wrong(x: F32) -> Option[Decimal[4]] = x.to_decimal(scale: 2, rounding: HalfEven)
+
+pub mixed(price: Decimal[2], x: F32) -> Decimal[2] = price + x
+
+pub narrowed(price: Decimal[2]) -> F32
+  ensures result == price.to_f32()
+=
+  price.to_f32()
+
+pub widened(x: F32) -> Option[Decimal[2]]
+  ensures result == x.to_decimal(scale: 2, rounding: HalfEven)
+=
+  x.to_decimal(scale: 2, rounding: HalfEven)
+
+pub accepted(price: Decimal[2], x: F32) -> Option[Decimal[4]]
+=
+  const single: F32 = price.to_f32()
+  const sum = single + x
+  sum.to_decimal(scale: 4, rounding: TowardZero)

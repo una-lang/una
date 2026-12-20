@@ -6458,6 +6458,8 @@ impl<'p, 'i> Walker<'p, 'i> {
             DecimalOp::Coefficient | DecimalOp::FromInt => arg(0)?,
             DecimalOp::FromF64(_)
             | DecimalOp::ToF64(_)
+            | DecimalOp::FromF32(_)
+            | DecimalOp::ToF32(_)
             | DecimalOp::ToText(_)
             | DecimalOp::Parse(_)
             | DecimalOp::FromJson(_)

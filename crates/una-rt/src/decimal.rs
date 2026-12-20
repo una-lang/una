@@ -16,8 +16,8 @@ use una_core::{DecimalOp, Fault};
 
 use crate::runtime;
 use crate::values::{
-    NONE, data, f64_value, f64_word, fault_at, field, int_value, int_word, is_data, push, release,
-    some_owned, tag, text_value, text_word,
+    NONE, data, f32_value, f32_word, f64_value, f64_word, fault_at, field, int_value, int_word,
+    is_data, push, release, some_owned, tag, text_value, text_word,
 };
 
 /// The variants of `Json` that a decimal is written as (`spec/23 §1`).
@@ -74,7 +74,8 @@ pub fn decimal(index: i64, packed: i64, a: i64, b: i64, r: i64) -> i64 {
     if op.scales().iter().any(|s| *s > MAX_SCALE) {
         return zero();
     }
-    // The conversions with `F64` (`spec/29 §16`): `a` is a boxed `F64`, or the result is one.
+    // The conversions with `F64` (`spec/29 §16`): `a` is a boxed `F64`, or the result is one;
+    // and with `F32`: `a` is the tagged word of an `F32`, or the result is one.
     match op {
         DecimalOp::FromF64(s) => {
             let bits = una_core::float::to_bits(f64_value(a));
@@ -87,6 +88,17 @@ pub fn decimal(index: i64, packed: i64, a: i64, b: i64, r: i64) -> i64 {
             };
         }
         DecimalOp::ToF64(s) => return f64_word(decimal::to_f64(&int_value(a), s)),
+        DecimalOp::FromF32(s) => {
+            let bits = f32_value(a).to_bits();
+            let Some(mode) = rounding(b) else {
+                return NONE;
+            };
+            return match decimal::from_f32_bits(bits, s, mode) {
+                Some(c) => some_owned(int_word(&c)),
+                None => NONE,
+            };
+        }
+        DecimalOp::ToF32(s) => return f32_word(decimal::to_f32(&int_value(a), s)),
         _ => {}
     }
     let (x, y) = (int_value(a), int_value(b));
@@ -148,6 +160,8 @@ pub fn decimal(index: i64, packed: i64, a: i64, b: i64, r: i64) -> i64 {
         // Above, and the prelude's calls have their own entry points.
         DecimalOp::FromF64(_)
         | DecimalOp::ToF64(_)
+        | DecimalOp::FromF32(_)
+        | DecimalOp::ToF32(_)
         | DecimalOp::Parse(_)
         | DecimalOp::FromJson(_) => zero(),
     }
@@ -309,5 +323,29 @@ mod tests {
         assert_eq!(decimal(from, packed, nan, 1, 1), NONE);
         release(nan);
         release(tenth);
+    }
+
+    #[test]
+    fn conversions_with_f32_match_the_shared_definitions() {
+        use crate::values::{f32_value, f32_word, is_data};
+        // `19.99.to_f32()`, rounded once, and `0.1.to_decimal(scale: 2)` of an `F32` in HalfEven.
+        let (to, packed) = DecimalOp::ToF32(2).code();
+        let x = decimal(to, packed, word(1999), 1, 1);
+        assert_eq!(f32_value(x).to_bits(), 19.99_f32.to_bits());
+        let (from, packed) = DecimalOp::FromF32(2).code();
+        let tenth = f32_word(0.1);
+        let found = decimal(from, packed, tenth, 1, 1);
+        assert!(is_data(found));
+        assert_eq!(int_value(field(found, 0)), BigInt::from(10));
+        release(found);
+        // NaN and the infinities have no decimal.
+        for special in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(decimal(from, packed, f32_word(special), 1, 1), NONE);
+        }
+        // Beyond the range of `F32`, an infinity of the coefficient's sign.
+        let (to, packed) = DecimalOp::ToF32(0).code();
+        let huge = int_word(&decimal::pow10(39));
+        assert_eq!(f32_value(decimal(to, packed, huge, 1, 1)), f32::INFINITY);
+        release(huge);
     }
 }

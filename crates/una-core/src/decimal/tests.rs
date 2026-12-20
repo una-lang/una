@@ -315,6 +315,210 @@ fn from_f64_is_the_exact_binary_value_rounded_once() {
     assert_eq!(at(5.0e-324, 2, AwayFromZero), Some(int(1)));
 }
 
+/// Whether `f` is the binary32 value that rule 15 gives for c × 10^-s, decided exactly on big
+/// integers, independently of both paths of [`to_f32`]: x lies between the midpoints of `f`
+/// and its neighbors, on a midpoint only when `f` is even, beyond the largest finite value
+/// only as an infinity, and `f` has the sign of x.
+fn is_nearest_f32(c: &BigInt, s: u8, f: f32) -> bool {
+    // The exact value of a finite binary64 value as n × 2^e.
+    fn exact(x: f64) -> (BigInt, i64) {
+        let bits = x.to_bits();
+        let biased = i64::try_from((bits >> 52) & 0x7FF).unwrap();
+        let fraction = bits & ((1u64 << 52) - 1);
+        let (m, e) = if biased == 0 {
+            (fraction, -1074)
+        } else {
+            (fraction | (1u64 << 52), biased - 1075)
+        };
+        let n = BigInt::from(m);
+        (if x.is_sign_negative() { -n } else { n }, e)
+    }
+    // The order of c × 10^-s against n × 2^e.
+    let compare = |(n, e): &(BigInt, i64)| {
+        let shift = |v: BigInt, k: i64| v << usize::try_from(k.max(0)).unwrap();
+        let left = shift(c.clone(), -*e);
+        let right = shift(n.clone() * pow10(u32::from(s)), *e);
+        left.cmp(&right)
+    };
+    // The midpoint of two binary32 values, exactly, as n × 2^e.
+    let midpoint = |a: f32, b: f32| {
+        let (na, ea) = exact(f64::from(a));
+        let (nb, eb) = exact(f64::from(b));
+        let e = ea.min(eb);
+        let n = (na << usize::try_from(ea - e).unwrap()) + (nb << usize::try_from(eb - e).unwrap());
+        (n, e - 1)
+    };
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let negative = c.sign() == Sign::Minus;
+    if c.sign() == Sign::NoSign {
+        return f.to_bits() == 0;
+    }
+    if f.is_sign_negative() != negative || f.is_nan() || f == 0.0 {
+        return false;
+    }
+    let max = if negative { -f32::MAX } else { f32::MAX };
+    // 2^128 - 2^103, the midpoint between the largest finite value and 2^128, rounds to an
+    // infinity: it is a tie, and 2^128 is even.
+    let sign = int(if negative { -1 } else { 1 });
+    let edge = (sign * ((BigInt::from(1u8) << 25) - BigInt::from(1u8)), 103);
+    if f.is_infinite() {
+        let beyond = compare(&edge);
+        return if negative {
+            beyond != Greater
+        } else {
+            beyond != Less
+        };
+    }
+    let up = f32::from_bits(f.to_bits() + 1);
+    let down = f32::from_bits(f.to_bits() - 1);
+    let even = f.to_bits() & 1 == 0;
+    let within = |lower: &(BigInt, i64), upper: &(BigInt, i64)| {
+        let above = match compare(lower) {
+            Greater => true,
+            Equal => even,
+            Less => false,
+        };
+        let below = match compare(upper) {
+            Less => true,
+            Equal => even,
+            Greater => false,
+        };
+        above && below
+    };
+    // The magnitude away from zero is `up` in bits, toward zero `down` (zero itself below
+    // the smallest subnormal); at the largest finite value, the far side is the overflow edge.
+    let far = if f == max { edge } else { midpoint(f, up) };
+    let near = midpoint(f, down);
+    if negative {
+        within(&far, &near)
+    } else {
+        within(&near, &far)
+    }
+}
+
+#[test]
+#[allow(clippy::cast_possible_truncation)]
+fn to_f32_on_and_off_its_fast_path() {
+    let at = |c: i64, s: u8| to_f32(&int(c), s);
+    assert_eq!(at(1999, 2), 19.99_f32);
+    assert_eq!(at(-5, 2), -0.05_f32);
+    assert_eq!(at(0, 5).to_bits(), 0);
+    assert_eq!(at(1, 0), 1.0_f32);
+    // Ties to even: 2^24 + 1 is a tie that goes down, 2^24 + 3 one that goes up.
+    assert_eq!(at(16_777_217, 0), 16_777_216.0_f32);
+    assert_eq!(at(16_777_219, 0), 16_777_220.0_f32);
+    assert_eq!(at(-16_777_217, 0), -16_777_216.0_f32);
+    // 0.1 rounds once to 0x3DCCCCCD.
+    assert_eq!(at(1, 1).to_bits(), 0x3DCC_CCCD);
+    // 1 + 2^-24 is a tie that goes to 1.0, and 1 + 3 × 2^-24 one that goes to 1 + 2^-22.
+    let tie = BigInt::parse_bytes(b"1000000059604644775390625", 10).unwrap();
+    assert_eq!(to_f32(&tie, 24), 1.0_f32);
+    let tie = BigInt::parse_bytes(b"1000000178813934326171875", 10).unwrap();
+    assert_eq!(to_f32(&tie, 24).to_bits(), 0x3F80_0002);
+    // Just above the first tie, where binary64 would round to the tie and then to 1.0.
+    let above = BigInt::parse_bytes(b"100000005960464477539062500000000000001", 10).unwrap();
+    assert_eq!(to_f32(&above, 38).to_bits(), 0x3F80_0001);
+    assert_eq!(
+        f64::from(to_f64(&above, 38) as f32),
+        1.0,
+        "binary64 first rounds twice"
+    );
+    // The range: 2^128 - 2^103 is a tie that gives an infinity, one less the largest value.
+    let edge = (BigInt::from(1u8) << 128) - (BigInt::from(1u8) << 103);
+    assert_eq!(to_f32(&edge, 0), f32::INFINITY);
+    assert_eq!(to_f32(&-edge.clone(), 0), f32::NEG_INFINITY);
+    assert_eq!(to_f32(&(edge - BigInt::from(1u8)), 0), f32::MAX);
+    assert_eq!(to_f32(&pow10(400), 0), f32::INFINITY);
+    // The smallest decimal, 10^-38, is a binary32 subnormal, never zero.
+    let smallest = to_f32(&int(1), 38);
+    assert!(smallest.is_subnormal());
+    assert!(is_nearest_f32(&int(1), 38, smallest));
+    // The fast path equals the exact one wherever it applies, and both are the nearest value.
+    let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+    for _ in 0..20_000 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let c = i64::try_from(x >> 11).unwrap() * if x & 1 == 0 { 1 } else { -1 };
+        let s = u8::try_from(x % 23).unwrap();
+        let c = int(c);
+        let fast = to_f32(&c, s);
+        assert_eq!(fast.to_bits(), to_f32_exact(&c, s).to_bits(), "{c} {s}");
+        assert!(is_nearest_f32(&c, s, fast), "{c} {s}");
+    }
+    // Coefficients at and beside binary32 midpoints, on the fast path: m × 10^s for a
+    // midpoint m of [2^25, 2^26), where values are 4 apart, and its neighbors.
+    for k in 0..2_000i64 {
+        let m = (1i64 << 25) + 4 * k + 2;
+        for s in [0u8, 3, 7] {
+            for delta in [-1i64, 0, 1] {
+                let c = int(m * 10i64.pow(u32::from(s)) + delta);
+                let fast = to_f32(&c, s);
+                assert_eq!(fast.to_bits(), to_f32_exact(&c, s).to_bits(), "{c} {s}");
+                assert!(is_nearest_f32(&c, s, fast), "{c} {s}");
+            }
+        }
+    }
+    // Off the fast path, against the reference: large coefficients and scales up to 38.
+    for _ in 0..2_000 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let c = BigInt::from(x) * BigInt::from(x >> 7) * int(if x & 2 == 0 { 1 } else { -1 });
+        let s = u8::try_from(x % 39).unwrap();
+        assert!(is_nearest_f32(&c, s, to_f32(&c, s)), "{c} {s}");
+    }
+}
+
+#[test]
+fn from_f32_is_the_exact_binary_value_rounded_once() {
+    let at = |x: f32, s: u8, mode: Rounding| from_f32_bits(x.to_bits(), s, mode);
+    // 0.1 as an `F32` is 0.100000001490116119384765625.
+    assert_eq!(at(0.1, 2, HalfEven), Some(int(10)));
+    assert_eq!(
+        at(0.1, 27, HalfEven),
+        Some(BigInt::parse_bytes(b"100000001490116119384765625", 10).unwrap())
+    );
+    assert_eq!(at(0.1, 9, TowardZero), Some(int(100_000_001)));
+    assert_eq!(at(0.1, 9, AwayFromZero), Some(int(100_000_002)));
+    assert_eq!(at(0.125, 2, HalfEven), Some(int(12)));
+    assert_eq!(at(0.125, 2, HalfAwayFromZero), Some(int(13)));
+    assert_eq!(at(-0.125, 2, TowardNegative), Some(int(-13)));
+    assert_eq!(at(-0.125, 2, HalfTowardZero), Some(int(-12)));
+    assert_eq!(at(-0.0, 2, HalfEven), Some(int(0)));
+    assert_eq!(
+        at(f32::MAX, 0, HalfEven),
+        Some(BigInt::parse_bytes(b"340282346638528859811704183484516925440", 10).unwrap())
+    );
+    // The smallest subnormal, 2^-149, at scale 38 is 0 or 10^-38.
+    let tiny = f32::from_bits(1);
+    assert_eq!(at(tiny, 38, HalfEven), Some(int(0)));
+    assert_eq!(at(tiny, 38, AwayFromZero), Some(int(1)));
+    assert_eq!(at(-tiny, 38, TowardNegative), Some(int(-1)));
+    assert_eq!(at(f32::NAN, 2, HalfEven), None);
+    assert_eq!(at(f32::from_bits(0x7FC0_0001), 2, HalfEven), None);
+    assert_eq!(at(f32::INFINITY, 2, HalfEven), None);
+    assert_eq!(at(f32::NEG_INFINITY, 2, HalfEven), None);
+    // The same as the binary64 conversion of the widened value, every mode.
+    for bits in [
+        0x3F80_0001u32,
+        0x4B80_0001,
+        0x0000_0003,
+        0xC2F6_E979,
+        0x7F7F_FFFF,
+    ] {
+        let x = f32::from_bits(bits);
+        for mode in Rounding::ALL {
+            for s in [0u8, 2, 38] {
+                assert_eq!(
+                    from_f32_bits(bits, s, mode),
+                    from_f64_bits(f64::from(x).to_bits(), s, mode)
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn json_numbers_at_a_scale() {
     assert_eq!(from_json_number("1.5e3", 2), Some(int(150_000)));
@@ -354,6 +558,8 @@ fn every_operation_has_a_code_that_reads_back() {
         DecimalOp::Parse(2),
         DecimalOp::FromJson(3),
         DecimalOp::ToJson(0),
+        DecimalOp::FromF32(4),
+        DecimalOp::ToF32(38),
     ];
     let mut codes = std::collections::BTreeSet::new();
     for op in ops {
@@ -361,7 +567,7 @@ fn every_operation_has_a_code_that_reads_back() {
         assert!(codes.insert(index), "{op:?}");
         assert_eq!(DecimalOp::from_code(index, packed), Some(op));
     }
-    assert_eq!(DecimalOp::from_code(25, 0), None);
+    assert_eq!(DecimalOp::from_code(27, 0), None);
 }
 
 #[test]

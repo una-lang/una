@@ -1,0 +1,49 @@
+-- test: to_f32 of a decimal is the nearest F32 to its exact value, rounded once with ties to even and never twice through F64, an infinity beyond the range; to_decimal of an F32 is None for NaN and the infinities, otherwise its exact binary value rounded once to the scale by the mode
+-- spec: spec/29 §16
+-- grant: console
+-- expect: run-output "exact 19.99 0.1 -0.05 1.0e-38"
+-- expect: run-output "ties 16777216.0 16777220.0 -16777216.0 1.0 1.0000002 1.0000001"
+-- expect: run-output "range 3.4028235e38 inf -inf"
+-- expect: run-output "to_decimal Some(0.10) Some(0.100000001490116119384765625000) Some(0.100000002) Some(-0.10)"
+-- expect: run-output "modes Some(0.12) Some(0.13) Some(-0.13) Some(-0.12)"
+-- expect: run-output "extremes Some(340282346638528859811704183484516925440) Some(0.00000000000000000000000000000000000000) Some(0.00000000000000000000000000000000000001) Some(0.00)"
+-- expect: run-output "special None None None"
+-- expect: run-output "scales Some(19.99) Some(19.9899) Some(20)"
+module m
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const price: Decimal[2] = 19.99
+  const tenth: Decimal[1] = 0.1
+  const cents: Decimal[2] = -0.05
+  const tiny: Decimal[38] = 0.00000000000000000000000000000000000001
+  @console.print("exact {price.to_f32()} {tenth.to_f32()} {cents.to_f32()} {tiny.to_f32()}")
+  const down: Decimal[0] = 16777217.0
+  const up: Decimal[0] = 16777219.0
+  const below: Decimal[0] = -16777217.0
+  const tie: Decimal[24] = 1.000000059604644775390625
+  const odd: Decimal[24] = 1.000000178813934326171875
+  const above: Decimal[38] = 1.00000005960464477539062500000000000001
+  @console.print("ties {down.to_f32()} {up.to_f32()} {below.to_f32()} {tie.to_f32()} {odd.to_f32()} {above.to_f32()}")
+  const largest: Decimal[0] = 340282356779733661637539395458142568447.0
+  const edge: Decimal[0] = 340282356779733661637539395458142568448.0
+  const negative_edge = -edge
+  @console.print("range {largest.to_f32()} {edge.to_f32()} {negative_edge.to_f32()}")
+  const x: F32 = 0.1
+  const minus_x = -x
+  @console.print("to_decimal {x.to_decimal(scale: 2, rounding: HalfEven)} {x.to_decimal(scale: 30, rounding: TowardZero)} {x.to_decimal(scale: 9, rounding: AwayFromZero)} {minus_x.to_decimal(scale: 2, rounding: TowardPositive)}")
+  const eighth: F32 = 0.125
+  const minus_eighth = -eighth
+  @console.print("modes {eighth.to_decimal(scale: 2, rounding: HalfEven)} {eighth.to_decimal(scale: 2, rounding: HalfAwayFromZero)} {minus_eighth.to_decimal(scale: 2, rounding: TowardNegative)} {minus_eighth.to_decimal(scale: 2, rounding: HalfTowardZero)}")
+  const big: F32 = 3.4028235e38
+  const smallest: F32 = 1.0e-45
+  const zero: F32 = 0.0
+  const negative_zero = -zero
+  @console.print("extremes {big.to_decimal(scale: 0, rounding: HalfEven)} {smallest.to_decimal(scale: 38, rounding: TowardZero)} {smallest.to_decimal(scale: 38, rounding: AwayFromZero)} {negative_zero.to_decimal(scale: 2, rounding: HalfEven)}")
+  const not_a_number = nan().to_f32()
+  const positive = infinity().to_f32()
+  const negative = -infinity().to_f32()
+  @console.print("special {not_a_number.to_decimal(scale: 2, rounding: HalfEven)} {positive.to_decimal(scale: 2, rounding: HalfEven)} {negative.to_decimal(scale: 0, rounding: TowardZero)}")
+  const single = price.to_f32()
+  @console.print("scales {single.to_decimal(scale: 2, rounding: HalfEven)} {single.to_decimal(scale: 4, rounding: TowardZero)} {single.to_decimal(scale: 0, rounding: HalfEven)}")

@@ -5288,6 +5288,14 @@ fn decimal_apply<'p>(op: DecimalOp, args: &[Value<'p>]) -> Flow<'p> {
             _ => return Err(bad()),
         },
         DecimalOp::ToF64(a) => Value::F64(d::to_f64(coefficient(0)?, a)),
+        DecimalOp::FromF32(s) => match args.first() {
+            Some(Value::F32(x)) => match d::from_f32_bits(x.to_bits(), s, rounding(1)?) {
+                Some(c) => some(Value::Decimal(c, s)),
+                None => none(),
+            },
+            _ => return Err(bad()),
+        },
+        DecimalOp::ToF32(a) => Value::F32(d::to_f32(coefficient(0)?, a)),
         DecimalOp::ToText(a) => Value::text(&d::render(coefficient(0)?, a)),
         DecimalOp::ToJson(a) => {
             let c = coefficient(0)?;

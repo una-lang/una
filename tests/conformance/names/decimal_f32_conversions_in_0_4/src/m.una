@@ -1,0 +1,7 @@
+-- test: in edition 0.4 there is no `F32`, so `x.to_decimal(scale:, rounding:)` of one is refused at the type (U1001) and its rounding mode is unknown (U1001), since ADR 0139 rule 6 moves the conversions of ADR 0120 rule 15 to edition 0.5
+-- spec: spec/29 §18
+-- expect: error U1001 at src/m.una:7:14
+-- expect: error U1001 at src/m.una:7:69
+module m
+
+pub exact(x: F32) -> Option[Int] = x.to_decimal(scale: 2, rounding: HalfEven)
