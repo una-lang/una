@@ -63,7 +63,11 @@
 #                equivalence test against una-rt built with AddressSanitizer, with the checking
 #                toolchain of scripts/check-toolchain.toml; macOS only for now
 #   docs         scripts/doc-links.py: its self-test, then every link of the repository's
-#                documents names a tracked file and every fragment a heading (#708). Then (#584)
+#                documents names a tracked file and every fragment a heading (#708). Then
+#                scripts/adr-classification.py (ADR 0144 G1, #3356): its self-test, then every
+#                Accepted record has a row in docs/plan/editions-0.3-0.5-adr-classification.md
+#                read no earlier than its latest amendment, the output and its SHA-256 written
+#                to OUT/adr-classification.txt and OUT/adr-classification.txt.sha256. Then (#584)
 #                scripts/site-bundle.sh writes the docs bundle into OUT/site-bundle with the
 #                una of this run's macOS release archive, or without it with the product's
 #                `una` (#2254, #2256), its files checked against the neutrality pattern. The
@@ -1344,7 +1348,8 @@ gate_hunt-linux-arm64() {
 
 gate_docs() {
     # The documents and the docs bundle, the two products of this repository that the website
-    # reads (#2081): the link check, then the bundle. The bundle holds `una --version` and the
+    # reads (#2081): the link check, the check of the classification table of ADR 0144 G1
+    # (#3356), then the bundle. The bundle holds `una --version` and the
     # help texts, so it is built with the una that ships (#2256): the una of the macOS archive
     # that this run's release gate built, checked against its .sha256 and unpacked in
     # OUT/docs-una, when the run has it; its version.txt must then not say "development build".
@@ -1392,8 +1397,19 @@ gate_docs() {
         else
             echo "release gates: no archive $built/$name.tar.gz in this run: the docs bundle is built with the product, which says \"development build\"; a release takes its bundle from a run with the release gate (#2256)"
         fi
+        # The classification of every Accepted record (ADR 0144 G1, #3356): its output and the
+        # SHA-256 of the output go into OUT, for the stabilizing record.
+        classify() {
+            scripts/adr-classification.py > "$out/adr-classification.txt" 2>&1
+            status=$?
+            cat "$out/adr-classification.txt"
+            (cd "$out" && shasum -a 256 adr-classification.txt > adr-classification.txt.sha256) || return 1
+            return "$status"
+        }
         scripts/doc-links.py --self-test \
             && scripts/doc-links.py \
+            && scripts/adr-classification.py --self-test \
+            && classify \
             && with_pattern env UNA_BIN="$bundle_una" scripts/site-bundle.sh "$out/site-bundle" || exit 1
         if [ "$shipped" = yes ]; then
             for file in "$out"/site-bundle/una-docs-*/version.txt; do
