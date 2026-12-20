@@ -17,7 +17,10 @@
 //! update a list in place when nothing else holds it, into a record of its kind rebuilt there,
 //! into a loop as its initial state, or into a nested expression that uses it last. A loop's
 //! iteration owns its state. A binding something borrows from (a `when` scrutinee, a `let (...)`
-//! tuple, a list a loop visits) never moves.
+//! tuple, a list a loop visits) never moves. A tuple the scope owns that one `let (...)` alone
+//! borrows from is unpacked at its last use instead: the scope takes its components over and
+//! releases it, so the result of an `edit` call or of a branch that carries `edit` state out
+//! can be updated in place (#3026).
 //!
 //! **Owned parameters** (ADR 0072, #262). A function of the package owns the parameters it
 //! consumes, by borrow inference (`owned`): a call gives each of them a reference, by moving
@@ -474,8 +477,10 @@ struct Lowerer<'e, 'p, 'b> {
     emitter: &'e mut Emitter<'p>,
     builder: FunctionBuilder<'b>,
     /// The bindings that other words borrow from: the scrutinees of `case`, the tuples of
-    /// `let (...)` and the lists that loops visit. Their values are never moved (#30).
-    pinned: BTreeSet<String>,
+    /// `let (...)` and the lists that loops visit, each with the number of expressions that
+    /// borrow from it. Their values are never moved (#30); a tuple that one `let (...)` alone
+    /// borrows from is unpacked at its last use instead (`unpacking`, #3026).
+    pinned: BTreeMap<String, usize>,
     /// The block that returns the status 2 of a stopped task at once (`spec/19 §6` rule 4), for
     /// an abort found where the words in scope are not at hand (U6003, U6004, U6005 and the
     /// faults of the prelude): the run, or the task, ends, and the task's heap with it. A
@@ -507,7 +512,7 @@ pub(crate) fn function<'p>(
     builder.seal_block(block);
     let mut params = builder.block_params(block).to_vec().into_iter();
     let stop = builder.create_block();
-    let mut pinned = BTreeSet::new();
+    let mut pinned = BTreeMap::new();
     borrowed_from(body.body, &mut pinned);
     let mut lowerer = Lowerer {
         emitter,
@@ -597,16 +602,31 @@ impl<'p> Lowerer<'_, 'p, '_> {
         loop {
             match expr {
                 // `let (x, ...) = t in e` (`spec/17 §4`): the components are borrowed from the
-                // tuple, which its own binding keeps alive until the end of the scope.
+                // tuple, which its own binding keeps alive until the end of the scope. At the
+                // last use of a tuple the scope owns, which nothing else borrows from, the
+                // components are taken over instead: each is retained and owned by the scope,
+                // then the tuple is released, so a component the tuple held once is held once
+                // by its binding and can move into an update in place (#3026, #2982).
                 Expr::LetTuple {
                     names, value, body, ..
                 } => {
                     let (tuple, _) = self.atom(value, env)?;
+                    let unpacked = self.unpacking(value, env, scope, catch, body);
                     for (index, (name, ty)) in names.iter().enumerate() {
                         let ty = range::unrefined(ty);
-                        kind(&ty)?;
+                        let component_kind = kind(&ty)?;
                         let component = self.field(tuple, index)?;
+                        if unpacked.is_some() {
+                            self.retain(component, component_kind);
+                            scope.push((component, component_kind));
+                        }
                         env.insert(name.clone(), (component, ty));
+                    }
+                    // The components are pushed after `position`, which therefore still names
+                    // the tuple's entry.
+                    if let Some(position) = unpacked {
+                        let (owned, owned_kind) = scope.remove(position);
+                        self.release(owned, owned_kind);
                     }
                     expr = body;
                 }
@@ -1602,7 +1622,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let Atom::Var(name) = atom else {
             return None;
         };
-        if self.pinned.contains(name) {
+        if self.pinned.contains_key(name) {
             return None;
         }
         let (value, _) = env.get(name.as_str())?;
@@ -1651,7 +1671,44 @@ impl<'p> Lowerer<'_, 'p, '_> {
         field_reads(rest, &mut reads);
         env.iter()
             .filter(|(_, (word, _))| word == value)
-            .all(|(name, _)| !self.pinned.contains(name) && !reads.reads_field(name, index))
+            .all(|(name, _)| !self.pinned.contains_key(name) && !reads.reads_field(name, index))
+    }
+
+    /// The position in `scope` of the tuple `atom` names, when `let (...) = atom in rest` can
+    /// take its components over (#3026): this is the tuple's last use before `rest`, the scope
+    /// owns it since `catch` was installed, this `let (...)` is the only expression of the body
+    /// that borrows from it, and no other binding of its word is read later or borrowed from.
+    /// `moving`'s test, but for the pin that this very `let (...)` puts on the tuple: on this
+    /// path it borrows nothing, so no borrowed word outlives the tuple's release.
+    fn unpacking(
+        &self,
+        atom: &Atom,
+        env: &Env,
+        scope: &Scope,
+        catch: &Catch,
+        rest: &Expr,
+    ) -> Option<usize> {
+        let Atom::Var(name) = atom else {
+            return None;
+        };
+        if self.pinned.get(name.as_str()).copied() != Some(1) {
+            return None;
+        }
+        let (value, _) = env.get(name.as_str())?;
+        let position = scope
+            .iter()
+            .enumerate()
+            .skip(catch.base)
+            .find(|(_, (owned, _))| owned == value)
+            .map(|(position, _)| position)?;
+        let mut later = BTreeSet::new();
+        vars(rest, &mut later);
+        env.iter()
+            .filter(|(_, (word, _))| word == value)
+            .all(|(other, _)| {
+                !later.contains(other) && (other == name || !self.pinned.contains_key(other))
+            })
+            .then_some(position)
     }
 
     /// Whether no binding holds `word` after this point: every name bound to it, the one in
@@ -1663,7 +1720,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             .filter(|(_, (value, _))| *value == word)
             .all(|(name, _)| {
                 !later.contains(name)
-                    && !self.pinned.contains(name)
+                    && !self.pinned.contains_key(name)
                     && !args
                         .iter()
                         .any(|arg| matches!(arg, Atom::Var(n) if n == name))
@@ -4846,11 +4903,12 @@ fn source_name(name: &str) -> String {
 const NONE: i64 = (1 << 1) | 1;
 
 /// The bindings other words borrow from in `expr`: the scrutinees of `case`, the tuples of
-/// `let (...)`, and the lists and states that loops visit, in it and in the lambdas it makes.
-fn borrowed_from(expr: &Expr, out: &mut BTreeSet<String>) {
-    let add = |atom: &Atom, out: &mut BTreeSet<String>| {
+/// `let (...)`, and the lists and states that loops visit, in it and in the lambdas it makes,
+/// each with the number of expressions that borrow from it.
+fn borrowed_from(expr: &Expr, out: &mut BTreeMap<String, usize>) {
+    let add = |atom: &Atom, out: &mut BTreeMap<String, usize>| {
         if let Atom::Var(name) = atom {
-            out.insert(name.clone());
+            *out.entry(name.clone()).or_default() += 1;
         }
     };
     match expr {
@@ -4915,8 +4973,12 @@ fn borrowed_from(expr: &Expr, out: &mut BTreeSet<String>) {
         | Expr::FirstOf { .. }
         | Expr::Start { .. } => {
             // A task's captures are never moved: every name the block reads stays pinned
-            // (#162).
-            vars(expr, out);
+            // (#162), and counts twice, so no `let (...)` unpacks it.
+            let mut read = BTreeSet::new();
+            vars(expr, &mut read);
+            for name in read {
+                *out.entry(name).or_default() += 2;
+            }
         }
         Expr::Atom { .. } | Expr::Fail { .. } | Expr::Exit { .. } | Expr::Unreachable { .. } => {}
     }

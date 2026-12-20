@@ -1,0 +1,70 @@
+-- test: a list that a lambda, a started task or a `together` branch captures is never updated in place under it, and an `edit` call that fails leaves the caller's list as it was: a binding at its last use moves its list to another binding (`var b = a`), and a branch or an `edit` call hands it on as a tuple that is unpacked, only when no capture made later reads it, so the capture keeps the old value in both engines (#3026, #2982, spec/17 §7, spec/27 §7)
+-- spec: spec/17 §7
+-- grant: console
+-- expect: run-output "lambda: [9, 1] 0"
+-- expect: run-output "lambda join: [9, 5] 0"
+-- expect: run-output "together: 9 0"
+-- expect: run-output "rollback: [0, 1]"
+-- expect: run-output "rollback join: [0, 5]"
+-- expect: run-output "start: [9, 1] [0, 1]"
+module captures
+
+pub kind Limit = | Full
+
+--- Prints `now` and `before` under `label`: a function a started task calls.
+pair(label: Text, now: List[Int], before: List[Int]) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{label}: {now} {before}")
+
+--- Sets item 0 of `xs` to `item`, then fails when `item` is over 9.
+set_or_fail(edit xs: List[Int], item: Int) -> Unit
+  fails Limit
+=
+  if xs.len > 0
+    edit xs.set(index: 0, item: item)
+  if item > 9
+    fail Full
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  -- `la` is read again only by a lambda made after the update of `lk`.
+  var la = [0, 1]
+  var lk = la
+  edit lk.set(index: 0, item: 9)
+  const peek = fn() -> la.at(index: 0).or_else(default: -1)
+  @console.print("lambda: {lk} {peek()}")
+  -- The same after a join: the branch hands `jk` on as a tuple, then `jk` is updated again.
+  var ja = [0, 1]
+  var jk = ja
+  if jk.len > 1
+    edit jk.set(index: 1, item: 5)
+  edit jk.set(index: 0, item: 9)
+  const look = fn() -> ja.at(index: 0).or_else(default: -1)
+  @console.print("lambda join: {jk} {look()}")
+  -- `ta` is read again only by a `together` branch.
+  var ta = [0, 1]
+  var tk = ta
+  edit tk.set(index: 0, item: 9)
+  together
+    const was = ta.at(index: 0).or_else(default: -1)
+    const now = tk.at(index: 0).or_else(default: -1)
+  @console.print("together: {now} {was}")
+  -- An `edit` call that fails gives the caller its list back as it was.
+  var ea = [0, 1]
+  set_or_fail(edit ea, item: 10)
+    if error use unit
+  @console.print("rollback: {ea}")
+  var eb = [0, 1]
+  if eb.len > 1
+    edit eb.set(index: 1, item: 5)
+  set_or_fail(edit eb, item: 10)
+    if error use unit
+  @console.print("rollback join: {eb}")
+  -- `sa` is read again only by a started task, which prints last.
+  var sa = [0, 1]
+  var sk = sa
+  edit sk.set(index: 0, item: 9)
+  tasks
+    start pair("start", now: sk, before: sa)

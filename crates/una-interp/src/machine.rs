@@ -2250,6 +2250,40 @@ impl<'p, 'w> Machine<'p, 'w> {
                     ..
                 } => {
                     let value = match value.as_ref() {
+                        // `let b = a` at the last use of `a` moves its value, as native code
+                        // does: `b` then holds it alone, and an update of `b` happens in place
+                        // (#30, #3026).
+                        Bound::Rhs(Rhs::Atom(Atom::Var(source)))
+                            if self.dead_after(source, body) && env.lookup(source).is_some() =>
+                        {
+                            env.lookup_mut(source)
+                                .map(|bound| std::mem::replace(bound, Value::Unit))
+                                .ok_or_else(|| fault(format!("`{source}` is not bound")))?
+                        }
+                        // A tuple, as the value of a branch that carries `edit` state out, takes
+                        // over the bindings it names at their last use, as a call's arguments
+                        // do: the tuple then holds their values alone (#3026). A name it holds
+                        // twice keeps its value.
+                        Bound::Rhs(rhs @ Rhs::Tuple(items)) => {
+                            let built = self.rhs(env, &caps, rhs, ty)?;
+                            for item in items {
+                                let Atom::Var(name) = item else {
+                                    continue;
+                                };
+                                let once = items
+                                    .iter()
+                                    .filter(|other| matches!(other, Atom::Var(o) if o == name))
+                                    .count()
+                                    == 1;
+                                if once
+                                    && self.dead_after(name, body)
+                                    && let Some(bound) = env.lookup_mut(name)
+                                {
+                                    *bound = Value::Unit;
+                                }
+                            }
+                            built
+                        }
                         Bound::Rhs(rhs) => match self.updates_in_place(rhs, body) {
                             Some(moved) => {
                                 let (Rhs::Call { args, .. }
@@ -2317,9 +2351,16 @@ impl<'p, 'w> Machine<'p, 'w> {
                         },
                         Bound::Expr(inner) => {
                             self.later.push((body, Vec::new()));
+                            let mark = env.len();
                             let value = self.eval(env, &caps, inner);
                             self.later.pop();
-                            value?
+                            let value = value?;
+                            // The bindings of the nested expression end with it: Core binders
+                            // are unique and lexically scoped (#261), so `body` reads none of
+                            // them, and a value they hold, as the tuple a branch returns, is
+                            // then held only by the result (#3026).
+                            env.truncate(mark);
+                            value
                         }
                     };
                     env.push((name.as_str(), value));
@@ -5420,6 +5461,22 @@ fn float32_apply<'p>(op: FloatOp, args: &[Value<'p>]) -> Flow<'p> {
     })
 }
 
+thread_local! {
+    /// The lists that `append` and `set` copied on this thread, rather than updated in place,
+    /// because another value held them: the interpreter's counterpart of the native debug
+    /// runtime's count of copies (#30, #3026).
+    static LIST_COPIES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many lists `append` and `set` have copied on this thread since it started, rather than
+/// updated in place, because another value held them. Scaling tests read it before and after a
+/// run, on the thread that runs it, to check that an update the program owns is in place
+/// (ADR 0132 rule 17, #3026); a run's output never depends on it.
+#[must_use]
+pub fn list_copies() -> usize {
+    LIST_COPIES.with(Cell::get)
+}
+
 /// `append` and `set` of the prelude (`spec/14 §1`, `spec/17 §4`). They update the list in
 /// place when they hold its only reference, which a binding at its last use gives up (#201),
 /// and copy it otherwise: no other name ever sees the change.
@@ -5429,6 +5486,9 @@ fn update<'p>(name: &str, args: Vec<Value<'p>>, span: Span) -> Flow<'p> {
     let Some(Value::List(mut items)) = args.next() else {
         return Err(bad());
     };
+    if Rc::strong_count(&items) > 1 {
+        LIST_COPIES.with(|copies| copies.set(copies.get().saturating_add(1)));
+    }
     if name == "append" {
         let item = args.next().ok_or_else(bad)?;
         Rc::make_mut(&mut items).push(item);
