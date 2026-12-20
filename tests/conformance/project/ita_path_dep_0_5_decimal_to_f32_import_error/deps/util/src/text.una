@@ -1,0 +1,5 @@
+module text
+
+pub to_f32(x: Decimal[2]) -> F32 = 7.0
+
+pub twice(word: Text) -> Text = "{word}{word}"

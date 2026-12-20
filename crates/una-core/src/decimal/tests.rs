@@ -423,6 +423,17 @@ fn to_f32_on_and_off_its_fast_path() {
         1.0,
         "binary64 first rounds twice"
     );
+    // On the fast path, a decimal that is not a binary32 midpoint whose binary64 quotient is
+    // one: the midpoint branch must decide it from the exact value (review of #3380, L1).
+    let trap = int(7_729_247_784_027_393);
+    assert_eq!(
+        to_f64(&trap, 22).to_bits() & ((1 << 29) - 1),
+        1 << 28,
+        "the binary64 quotient is a binary32 midpoint"
+    );
+    assert_eq!(to_f32(&trap, 22).to_bits(), 894_401_276);
+    assert_eq!(to_f32(&-trap.clone(), 22), -f32::from_bits(894_401_276));
+    assert!(is_nearest_f32(&trap, 22, f32::from_bits(894_401_276)));
     // The range: 2^128 - 2^103 is a tie that gives an infinity, one less the largest value.
     let edge = (BigInt::from(1u8) << 128) - (BigInt::from(1u8) << 103);
     assert_eq!(to_f32(&edge, 0), f32::INFINITY);
