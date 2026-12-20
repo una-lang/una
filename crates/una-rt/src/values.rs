@@ -498,6 +498,8 @@ fn alloc(object: Object) -> i64 {
         !matches!(&object, Object::Int(value) if tagged_int(value).is_some()),
         "an Int that fits a tagged word was made a heap object (EL-2a)"
     );
+    #[cfg(debug_assertions)]
+    counters::allocated();
     HEAP.with(|heap| {
         let mut heap = heap.borrow_mut();
         // A debug build reuses a slot only once `QUARANTINE` slots were freed after it, so
@@ -616,6 +618,8 @@ pub fn retain(word: i64) {
     let Some(index) = slot(word) else {
         return;
     };
+    #[cfg(debug_assertions)]
+    counters::retained();
     let at_limit = HEAP.with(|heap| {
         let mut heap = heap.borrow_mut();
         match heap.slots.get_mut(index) {
@@ -644,6 +648,8 @@ pub fn release(word: i64) {
         let Some(index) = slot(word) else {
             continue;
         };
+        #[cfg(debug_assertions)]
+        counters::released();
         let freed = HEAP.with(|heap| {
             let mut heap = heap.borrow_mut();
             let Some(slot) = heap
@@ -739,6 +745,129 @@ pub fn fallbacks() -> usize {
 
 fn fell_back() {
     HEAP.with(|heap| heap.borrow_mut().fallbacks += 1);
+}
+
+/// The operation counters of a debug build (#1982): the objects [`alloc`] made, the references
+/// [`retain`] added and [`release`] dropped, and the calls of each entry point that the
+/// generated code calls (`ffi`), so that a test pins the work a kernel does as counts, which no load
+/// changes, rather than as time (ADR 0132 rule 17). They exist only under `debug_assertions`: a
+/// release build has neither the counters nor their cost, and the executable's output contract
+/// (`spec/16 §3`) is the same in both builds. The four counters of the heap (`copies`,
+/// `snapshot_words`, `fallbacks`, `faults`) are apart and count what they counted before (ADR
+/// 0107 rule 9).
+///
+/// Each count is one process-wide atomic, so the work of every thread and task is in it, and
+/// its total does not depend on how the tasks were scheduled. An increment is O(1).
+#[cfg(debug_assertions)]
+pub(crate) mod counters {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    /// The objects made: every [`super::alloc`], literals included.
+    static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+    /// The references added to heap objects: each [`super::retain`] of a handle.
+    static RETAINS: AtomicUsize = AtomicUsize::new(0);
+    /// The references dropped from heap objects: each handle that [`super::release`] takes,
+    /// the ones a freed object held included.
+    static RELEASES: AtomicUsize = AtomicUsize::new(0);
+    /// The counters of the entry points called at least once, each listed at its first call.
+    static LISTED: Mutex<Vec<&'static Calls>> = Mutex::new(Vec::new());
+
+    // `Relaxed` throughout: each counter is a sum that publishes no other memory, and the
+    // report reads them after every thread of the run has ended.
+
+    /// The calls of one entry point, kept in a `static` of the entry point itself (`ffi`), so
+    /// that a call costs one increment and no search: O(1), and the first call also lists it.
+    pub(crate) struct Calls {
+        name: &'static str,
+        calls: AtomicUsize,
+        listed: AtomicBool,
+    }
+
+    impl Calls {
+        /// The counter of the entry point `name`, with no call yet.
+        pub(crate) const fn new(name: &'static str) -> Calls {
+            Calls {
+                name,
+                calls: AtomicUsize::new(0),
+                listed: AtomicBool::new(false),
+            }
+        }
+
+        /// Counts a call, and lists the counter at its first.
+        pub(crate) fn count(&'static self) {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            if !self.listed.load(Ordering::Relaxed) && !self.listed.swap(true, Ordering::Relaxed) {
+                // A panic while the list was held leaves it whole: a push either happened or
+                // did not, so a poisoned list is read as it is.
+                LISTED
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(self);
+            }
+        }
+    }
+
+    /// Counts an object made.
+    pub(crate) fn allocated() {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a reference added.
+    pub(crate) fn retained() {
+        RETAINS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a reference dropped.
+    pub(crate) fn released() {
+        RELEASES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The calls so far by entry point, by name.
+    fn calls() -> BTreeMap<&'static str, usize> {
+        let mut calls = BTreeMap::new();
+        for counter in LISTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+        {
+            *calls.entry(counter.name).or_insert(0) += counter.calls.load(Ordering::Relaxed);
+        }
+        calls
+    }
+
+    /// The lines of the end-of-run report: the objects made, the references added and
+    /// dropped, the runtime calls in all, then the calls of each entry point called at least
+    /// once, by name. O(e log e) for the e entry points called.
+    pub(crate) fn report() -> Vec<String> {
+        let calls = calls();
+        let total: usize = calls.values().sum();
+        let mut lines = vec![
+            format!("objects allocated: {}", ALLOCATIONS.load(Ordering::Relaxed)),
+            format!("retains: {}", RETAINS.load(Ordering::Relaxed)),
+            format!("releases: {}", RELEASES.load(Ordering::Relaxed)),
+            format!("runtime calls: {total}"),
+        ];
+        lines.extend(
+            calls
+                .into_iter()
+                .map(|(name, calls)| format!("runtime calls to {name}: {calls}")),
+        );
+        lines
+    }
+
+    /// The count of objects made so far, for the runtime's own tests.
+    #[cfg(test)]
+    pub(crate) fn allocations() -> usize {
+        ALLOCATIONS.load(Ordering::Relaxed)
+    }
+
+    /// The calls of the entry point `name` so far, for the runtime's own tests.
+    #[cfg(test)]
+    pub(crate) fn calls_of(name: &str) -> usize {
+        calls().get(name).copied().unwrap_or(0)
+    }
 }
 
 /// Whether `word` is a handle that nothing but the caller references: an object the caller
@@ -5946,5 +6075,35 @@ mod tests {
         assert_eq!(is_digits(freed), 1);
         assert_eq!(is_json_number(freed), 0);
         assert_eq!(faults(), before + 2);
+    }
+
+    /// The debug counters of #1982: a call of an entry point, an object and a retain and
+    /// release each count, and the report lists the calls by entry point. The counters are
+    /// process-wide and the tests run in parallel, so the counts are checked to grow by at least
+    /// what this test did.
+    #[test]
+    fn the_debug_counters_count_calls_objects_and_references() {
+        let calls = counters::calls_of("una_rt_int_add");
+        assert_eq!(crate::ffi::una_rt_int_add(7, 9), 15);
+        assert!(counters::calls_of("una_rt_int_add") > calls);
+        let made = counters::allocations();
+        let word = text_word("counted".to_owned());
+        assert!(counters::allocations() > made);
+        let retained = counters::calls_of("una_rt_retain");
+        crate::ffi::una_rt_retain(word);
+        assert!(counters::calls_of("una_rt_retain") > retained);
+        release(word);
+        release(word);
+        let report = counters::report();
+        assert!(report[0].starts_with("objects allocated: "), "{report:?}");
+        assert!(report[1].starts_with("retains: "), "{report:?}");
+        assert!(report[2].starts_with("releases: "), "{report:?}");
+        assert!(report[3].starts_with("runtime calls: "), "{report:?}");
+        assert!(
+            report
+                .iter()
+                .any(|line| line.starts_with("runtime calls to una_rt_int_add: ")),
+            "{report:?}"
+        );
     }
 }
