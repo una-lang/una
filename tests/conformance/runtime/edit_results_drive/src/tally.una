@@ -1,0 +1,35 @@
+-- test: a driven module whose `step` updates a record state holding a list through an `edit` call, a field of the state and the call's result, and whose `on_stop` prints the state, checks clean; run with `--stop-after-iterations 5`, both engines print `stopped: 5 [7, 1, 4, 9, 16, 25] t23456` (ADR 0107 rule 6, spec/26 §2 rule 3, spec/17 §4); `una run` of a driven package without a stop never ends, so the conformance runner only checks it
+-- spec: spec/26 §2
+-- expect: ok
+module tally
+
+import std.drive (Tick)
+
+--- The state of the driven loop: the steps taken, a log of their squares and a name that grows.
+pub kind Tally
+  steps: Int
+  log: List[Int]
+  name: Text
+
+--- The first state: no step yet.
+pub init() -> Tally = Tally(steps: 0, log: [7], name: "t")
+
+--- Appends the square of `n` to the log of `state`, and returns the log's new length.
+logged(edit state: Tally, n: Int) -> Int
+=
+  state.log = state.log.append(item: n * n)
+  state.log.len
+
+--- One step: counts it, logs it through an `edit` call, and extends the name.
+pub step(edit state: Tally, input: Tick) -> Unit
+=
+  state.steps = state.steps + 1
+  const k = state.steps
+  const len = logged(edit state, n: k)
+  state.name = "{state.name}{len}"
+
+--- Prints the state the steps left.
+pub on_stop(state: Tally) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("stopped: {state.steps} {state.log} {state.name}")

@@ -1,7 +1,7 @@
 //! The names an expression of Core IR reads, which the native backend and the interpreter use
 //! to find the last use of a binding (#30, #201).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{Atom, Bound, Expr, LoopSource, Rhs, Source};
 
@@ -9,6 +9,16 @@ use crate::{Atom, Bound, Expr, LoopSource, Rhs, Source};
 pub fn vars(expr: &Expr, out: &mut BTreeSet<String>) {
     visit(expr, &mut |name, _| {
         out.insert(name.to_owned());
+    });
+}
+
+/// How many times `expr` reads each binder, in it and in the lambdas, predicates and tasks it
+/// makes, added to `out`: a binder read once is read at one place only (ADR 0107 rule 6, #1497,
+/// whose native backend binds a tuple's items directly where its one read unpacks it). Counted
+/// by name, so the reads of two bindings of one name add up. O(size of `expr`).
+pub fn read_counts(expr: &Expr, out: &mut BTreeMap<String, usize>) {
+    visit(expr, &mut |name, _| {
+        *out.entry(name.to_owned()).or_default() += 1;
     });
 }
 

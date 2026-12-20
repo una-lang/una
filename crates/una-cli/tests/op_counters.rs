@@ -187,8 +187,55 @@ fn run(kernel: &Kernel, size: usize) -> (String, Vec<String>) {
     )
 }
 
+/// The counted ownership balance of each kernel on main before #3377: the objects allocated plus
+/// the retains less the releases, read from the pinned reports, the same at both sizes. That of
+/// `field_append_handled`, which #3377 adds, was measured with the functions left unmarked, as
+/// main lowers them. A
+/// change of the lowering that moves a reference (ADR 0107 rule 6, R6b) keeps it, so that a pin
+/// copied from output can never hide a lost uniqueness or an extra release (the coordinator's
+/// review of the R6b plan, M3).
+const BALANCES: &[(&str, i64)] = &[
+    ("at_into_generic", 1),
+    ("field_append", 1),
+    ("field_append_handled", 2),
+    ("fib", 1),
+    ("hash_u32", 1),
+    ("k1", 1),
+    ("k2", 2),
+    ("k3", 2),
+    ("k5", 4),
+    ("k6", 1),
+    ("k6c", 2),
+    ("k7", 1),
+    ("listsum", 1),
+    ("mix", 1),
+    ("options_into_generic", 1),
+    ("same_at", 1),
+    ("same_at_signed", 1),
+    ("same_pairs_bool", 1),
+    ("sum_pairs", 1),
+    ("sum_pairs_signed", 1),
+    ("sum_pairs_u8", 1),
+];
+
+/// The count of the line `name` of `report`, 0 when it has none.
+fn count(report: &[String], name: &str) -> i64 {
+    let prefix = format!("{name}: ");
+    report
+        .iter()
+        .find_map(|line| line.strip_prefix(prefix.as_str()))
+        .map_or(0, |n| n.parse().unwrap())
+}
+
+/// The objects `report` counts allocated, plus its retains, less its releases: each reference
+/// made is dropped once, so the balance is the same at every size.
+fn balance(report: &[String]) -> i64 {
+    count(report, "objects allocated") + count(report, "retains") - count(report, "releases")
+}
+
 /// Builds and runs `kernel` at its two sizes, checks its output at each, and, with a debug
-/// runtime, checks its report against the pinned one.
+/// runtime, checks its ownership balance against [`BALANCES`] and its report against the
+/// pinned one.
 fn check(kernel: &Kernel) {
     let counted = cfg!(debug_assertions);
     let mut outputs = Vec::new();
@@ -213,6 +260,19 @@ fn check(kernel: &Kernel) {
             kernel.name
         );
         return;
+    }
+    let expected = BALANCES
+        .iter()
+        .find(|(name, _)| *name == kernel.name)
+        .map(|&(_, balance)| balance)
+        .expect("every kernel has its balance in BALANCES");
+    for (size, report) in kernel.sizes.iter().zip(&reports) {
+        assert_eq!(
+            balance(report),
+            expected,
+            "{} at {size}: objects allocated + retains - releases moved: {report:#?}",
+            kernel.name
+        );
     }
     let pinned: Vec<Vec<String>> = kernel
         .counts
@@ -1205,7 +1265,11 @@ pub main() -> Unit
 ";
 
 /// #3026, #3065: an append to a list in a record field, by a function that takes the record by
-/// `edit`, once per call.
+/// `edit`, once per call. Since #3377 (ADR 0107 rule 6, R6b) `grow` returns the record and its
+/// unit as multiple results, which the caller binds directly: per call, no tuple (one object,
+/// one `una_rt_data`, two `una_rt_push`, its release), no `una_rt_take_field` and `una_rt_field`
+/// to read it back, and one `una_rt_retain` of the record by the callee in place of the
+/// retain of the tuple's take, so the 3,002 retains at 1,000 calls stay.
 const FIELD_APPEND: &str = "module main
 
 pub kind Holder
@@ -1224,6 +1288,119 @@ pub main() -> Unit
     grow(edit box, item: turn)
   @console.print(\"{box.items.len}\")
 ";
+
+/// ADR 0107 rule 6 (#1497, R6b, #3377), a fallback site: the call of `FIELD_APPEND`'s shape
+/// under `if error use`, whose result the handling clause takes whole, so the caller makes the
+/// tuple of the callee's results (plan 2.5, fidelity M1; the follow-up card #3379). Against the
+/// same kernel left unmarked, as main lowers it, the tuple moves from the callee to the caller
+/// and the callee's retain of each result adds one retain and one release per call (1,000 at
+/// 1,000 calls); the objects, the copies and the balance of 2 are main's. The list is copied
+/// at every call on main too: a cost this change neither adds nor removes.
+const FIELD_APPEND_HANDLED: &str = "module main
+
+pub kind Holder
+  items: List[Int]
+  count: Int
+
+pub kind Fault = | Full
+
+grow(edit box: Holder, item: Int) -> Int
+  fails Fault
+=
+  if item < 0
+    fail Full
+  box.items = box.items.append(item)
+  item
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var box = Holder(items: [], count: 0)
+  var sum = 0
+  for turn in 0..<SIZE
+    const got = grow(edit box, item: turn)
+      if error use 0
+    sum = sum + got
+  @console.print(\"{box.items.len} {sum}\")
+";
+
+#[test]
+fn append_to_a_list_in_a_record_field_under_if_error_use() {
+    check(&Kernel {
+        name: "field_append_handled",
+        source: Source::Shape(FIELD_APPEND_HANDLED),
+        sizes: [1_000, 10_000],
+        output: ["1000 499500\n", "10000 49995000\n"],
+        counts: [
+            &[
+                "lists, maps and texts copied: 1000",
+                "objects allocated: 3007",
+                "retains: 5001",
+                "releases: 8006",
+                "runtime calls: 23032",
+                "runtime calls to una_rt_append_owned: 1000",
+                "runtime calls to una_rt_budget: 1000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_data: 2001",
+                "runtime calls to una_rt_enter: 1000",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 2000",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 2",
+                "runtime calls to una_rt_leave: 1000",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_list_len: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 4002",
+                "runtime calls to una_rt_release: 6006",
+                "runtime calls to una_rt_retain: 3000",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 4",
+                "runtime calls to una_rt_take_field: 2001",
+                "runtime calls to una_rt_text_append_owned: 2",
+                "runtime calls to una_rt_text_literal: 2",
+            ],
+            &[
+                "lists, maps and texts copied: 10000",
+                "objects allocated: 30007",
+                "retains: 50001",
+                "releases: 80006",
+                "runtime calls: 230032",
+                "runtime calls to una_rt_append_owned: 10000",
+                "runtime calls to una_rt_budget: 10000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_data: 20001",
+                "runtime calls to una_rt_enter: 10000",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 20000",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 2",
+                "runtime calls to una_rt_leave: 10000",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_list_len: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 40002",
+                "runtime calls to una_rt_release: 60006",
+                "runtime calls to una_rt_retain: 30000",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 4",
+                "runtime calls to una_rt_take_field: 20001",
+                "runtime calls to una_rt_text_append_owned: 2",
+                "runtime calls to una_rt_text_literal: 2",
+            ],
+        ],
+    });
+}
 
 #[test]
 fn at_or_else_over_a_list_of_int() {
@@ -1379,19 +1556,18 @@ fn append_to_a_list_in_a_record_field_across_calls() {
         counts: [
             &[
                 "lists, maps and texts copied: 1",
-                "objects allocated: 1006",
+                "objects allocated: 6",
                 "retains: 3002",
-                "releases: 4007",
-                "runtime calls: 19028",
+                "releases: 3007",
+                "runtime calls: 14028",
                 "runtime calls to una_rt_append_owned: 1000",
                 "runtime calls to una_rt_budget: 1000",
                 "runtime calls to una_rt_console_print: 1",
-                "runtime calls to una_rt_data: 1001",
+                "runtime calls to una_rt_data: 1",
                 "runtime calls to una_rt_enter: 1000",
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
-                "runtime calls to una_rt_field: 1000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_leave: 1000",
@@ -1401,30 +1577,29 @@ fn append_to_a_list_in_a_record_field_across_calls() {
                 "runtime calls to una_rt_operation_begin: 1",
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
-                "runtime calls to una_rt_push: 4002",
-                "runtime calls to una_rt_release: 4006",
-                "runtime calls to una_rt_retain: 1001",
+                "runtime calls to una_rt_push: 2002",
+                "runtime calls to una_rt_release: 3006",
+                "runtime calls to una_rt_retain: 2001",
                 "runtime calls to una_rt_reuse: 1000",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
-                "runtime calls to una_rt_take_field: 3001",
+                "runtime calls to una_rt_take_field: 2001",
                 "runtime calls to una_rt_text_literal: 1",
             ],
             &[
                 "lists, maps and texts copied: 1",
-                "objects allocated: 10006",
+                "objects allocated: 6",
                 "retains: 30002",
-                "releases: 40007",
-                "runtime calls: 190028",
+                "releases: 30007",
+                "runtime calls: 140028",
                 "runtime calls to una_rt_append_owned: 10000",
                 "runtime calls to una_rt_budget: 10000",
                 "runtime calls to una_rt_console_print: 1",
-                "runtime calls to una_rt_data: 10001",
+                "runtime calls to una_rt_data: 1",
                 "runtime calls to una_rt_enter: 10000",
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
-                "runtime calls to una_rt_field: 10000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_leave: 10000",
@@ -1434,13 +1609,13 @@ fn append_to_a_list_in_a_record_field_across_calls() {
                 "runtime calls to una_rt_operation_begin: 1",
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
-                "runtime calls to una_rt_push: 40002",
-                "runtime calls to una_rt_release: 40006",
-                "runtime calls to una_rt_retain: 10001",
+                "runtime calls to una_rt_push: 20002",
+                "runtime calls to una_rt_release: 30006",
+                "runtime calls to una_rt_retain: 20001",
                 "runtime calls to una_rt_reuse: 10000",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
-                "runtime calls to una_rt_take_field: 30001",
+                "runtime calls to una_rt_take_field: 20001",
                 "runtime calls to una_rt_text_literal: 1",
             ],
         ],
@@ -1949,6 +2124,52 @@ fn loop_state_items_allocate_nothing_per_iteration_1497() {
             "{k} items: the calls of una_rt_data and una_rt_push grow with the size: {counts:?}"
         );
     }
+}
+
+/// ADR 0107 rule 6 (#1497, R6b, #3377), "call with `edit` arguments: no tuple" at a call site
+/// that unpacks the results at once: `field_append` at 1,000, 10,000 and 100,000 calls makes as
+/// many objects and calls `una_rt_data` as many times at every size (the `Holder` and the
+/// run's own), copies its list once, and keeps its ownership balance; the run exits with 0,
+/// so the debug runtime found no value still referenced after `main` and none used after its
+/// release (`runtime::run`). The output is checked at each size too.
+#[test]
+fn edit_call_results_allocate_nothing_per_call_1497() {
+    let kernel = Kernel {
+        name: "field_append_scaled",
+        source: Source::Shape(FIELD_APPEND),
+        sizes: [0, 0],
+        output: ["", ""],
+        counts: [&[], &[]],
+    };
+    let mut counts = Vec::new();
+    for size in [1_000_usize, 10_000, 100_000] {
+        let (output, report) = run(&kernel, size);
+        assert_eq!(output, format!("{size}\n"), "at {size}");
+        if !cfg!(debug_assertions) {
+            assert!(
+                report.is_empty(),
+                "a release runtime reported counts: {report:?}"
+            );
+            continue;
+        }
+        assert_eq!(
+            count(&report, "lists, maps and texts copied"),
+            1,
+            "at {size}"
+        );
+        assert_eq!(balance(&report), 1, "at {size}");
+        counts.push((
+            size,
+            count(&report, "objects allocated"),
+            called(&report, "una_rt_data"),
+        ));
+    }
+    assert!(
+        counts
+            .windows(2)
+            .all(|pair| (pair[0].1, pair[0].2) == (pair[1].1, pair[1].2)),
+        "the objects allocated and the calls of una_rt_data grow with the calls: {counts:?}"
+    );
 }
 
 /// ADR 0107 amendment of 2026-12-20, item 12, kernel 5 at the signed sizes, 10^5, 10^6 and

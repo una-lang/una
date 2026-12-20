@@ -1,0 +1,11 @@
+ita edit_results_drive_pair
+  version 0.1.0
+  edition 0.5
+
+run
+  grants
+    console
+
+drive
+  module pair
+  ticks 1

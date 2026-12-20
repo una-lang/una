@@ -2381,6 +2381,10 @@ pub struct Fun {
     pub params: Vec<(Name, Type)>,
     /// The result type.
     pub result: Type,
+    /// The number of its `edit` parameters, which its Core result folds into a tuple, `(edits...,
+    /// result)` (`spec/17 §4`): the native backend returns that tuple's items as multiple
+    /// results (ADR 0107 rule 6, #1497). Not exported: `una core` derives nothing from it.
+    pub edits: usize,
     /// The capability context.
     pub uses: Vec<Use>,
     /// The parameters of function type under `uses of` (ADR 0062), whose arguments' effects

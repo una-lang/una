@@ -42,7 +42,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{AbiParam, Block, InstBuilder, Value, types};
+use cranelift_codegen::ir::{AbiParam, Block, InstBuilder, MemFlagsData, StackSlot, Value, types};
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::Module;
@@ -53,6 +53,7 @@ use una_core::{
 };
 use una_syntax::Span;
 
+use crate::abi::{self, Shape};
 use crate::{CodegenError, Emitter, describe, range};
 
 /// The integers a tagged word holds: `[-2^62, 2^62)`.
@@ -478,6 +479,13 @@ pub(crate) struct Body<'p> {
     /// Whether its integer arithmetic is exact, with no machine-width shortcut: where the
     /// verifier makes no `overflow` obligation (#180).
     pub(crate) exact: bool,
+    /// The shape of its entry (ADR 0107 rule 6, #1497): [`Shape::Pair`] but for a function
+    /// that [`marked`] marks, whose entry `Emitter::function_entry` declared with its items.
+    /// The lowering checks it against the signature, never recomputes it from the body.
+    pub(crate) shape: Shape,
+    /// For a marked function, the count k of its results, the items of its Core result tuple;
+    /// else 0.
+    pub(crate) items: usize,
     /// The body.
     pub(crate) body: &'p Expr,
 }
@@ -521,13 +529,6 @@ struct Lowerer<'e, 'p, 'b> {
     /// the word; every other use reads the word, through [`Lowerer::atom`], which tests its
     /// range first ([`Lowerer::raw_operand`] untags a word it does not find here).
     raw: BTreeMap<Value, Raw>,
-    /// Whether the next [`Lowerer::expr`] lowers the tail of a loop's body (ADR 0107 rule 6,
-    /// #1497). Only the loops set it, just before their body; `expr` takes it at its entry and
-    /// keeps it only through the continuations of `let` and `let (...)` and into the branches
-    /// of `if` and `case`, so every other nested expression sees `false`. Where it holds, the
-    /// body's tuple `let t = (items) in t` is lowered as the jump of a `skip` with the items
-    /// ([`tail_state`]); where it does not, the tuple is built and unpacked as before.
-    tail: bool,
     /// The cleanup ladders of the failure paths (#3345), shared by every exit of the body: the
     /// rung keyed `(parent, word, kind)` takes the failure as its one parameter, releases `word`
     /// under `kind`, and jumps to `parent` with the failure. A catch's block is the root of its
@@ -537,6 +538,68 @@ struct Lowerer<'e, 'p, 'b> {
     /// holds one rung per distinct sequence prefix, not one release per owned word at each
     /// exit. Only looked up, never iterated, so the rungs are numbered in the lowering's order.
     ladders: BTreeMap<(Block, Value, Kind), Block>,
+    /// Whether the next [`Lowerer::expr`] lowers a tail (ADR 0107 rule 6, #1497): of a loop's
+    /// body, which only the loops arm, just before their body, or of a marked function's body,
+    /// which [`function`] arms. `expr` takes it at its entry and keeps it only through the
+    /// continuations that [`TAIL_CONTINUES`] lists, so every other nested expression sees
+    /// [`Tail::None`]. Where it holds, the tuple `let t = (items) in t` of the right arity is
+    /// lowered as the jump of a `skip` with the items ([`tail_state`]), or as the return of the
+    /// items ([`Lowerer::lower_return`]); where it does not, the tuple is built as before.
+    tail: Tail,
+    /// For a marked function, how it returns its items (ADR 0107 rule 6, #1497, R6b).
+    returns: Option<Returns>,
+    /// The function's one stack slot for the results of the calls of [`Shape::Sret`] entries,
+    /// made at the first and grown to the largest (`abi::Entry::call`).
+    sret: Option<StackSlot>,
+    /// How many times each binder of the body is read, in it and in the lambdas, predicates and
+    /// tasks it makes: computed once per body, O(|body|), and read in O(log n) at each `let`
+    /// whose tuple a loop's or a call's items may bind directly ([`loop_value`],
+    /// [`call_value`]). Counted by name, so a name bound twice counts the reads of both
+    /// bindings: more reads, never fewer, so a direct binding is only ever missed, never wrong.
+    reads: BTreeMap<String, usize>,
+}
+
+/// Which tail a [`Lowerer::expr`] lowers ([`Lowerer::tail`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Tail {
+    /// None: a tuple is a value.
+    #[default]
+    None,
+    /// The tail of a loop's body, whose tuple is the next state.
+    Loop,
+    /// The tail of a marked function's body, whose tuple is its results.
+    Return,
+}
+
+/// The constructs through which [`Lowerer::expr`] carries a function's tail on, and so the ones
+/// [`returned_items`] follows (ADR 0107 rule 6, #1497, R6b): the continuations of `let`, `let
+/// (...)` and `with`, and the branches of `if` and `case`. A tail is one of them, the tuple of
+/// the results, `fail` or `unreachable`; any other form (`if error use`, `attempt`, `within`,
+/// `quiet`, a loop, a task construct, an atom) is not, and leaves the function unmarked. The
+/// loop's tail of R6a stops at `with` as before.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const TAIL_CONTINUES: &[&str] = &["let", "let (...)", "with", "if", "case"];
+
+/// How a marked function returns (ADR 0107 rule 7 item 4): `[tag, r1..rk, payload]`.
+#[derive(Clone)]
+struct Returns {
+    /// `Regs` or `Sret`.
+    shape: Shape,
+    /// The kinds of the k results, from the result tuple's components.
+    kinds: Vec<Kind>,
+    /// For a `Sret`, the address of the caller's slot.
+    slot: Option<Value>,
+    /// The function's failure block: a tail under any other catch is a lowering bug.
+    failed: Block,
+}
+
+/// What a call of a package function gives, once its status is checked: one word, or the k
+/// items of a marked function (ADR 0107 rule 6, #1497, R6b), each owned.
+enum Returned {
+    /// The value.
+    Word(Value),
+    /// The items, in the order of the Core result tuple.
+    Items(Vec<Value>),
 }
 
 /// A raw fixed-width value of P1 of ADR 0107 rules 1 and 4: an integer of `int`, a type of 32
@@ -579,15 +642,45 @@ pub(crate) fn function<'p>(
     body: &Body<'p>,
     config: TargetFrontendConfig,
 ) -> Result<(), CodegenError> {
+    // ADR 0107 rule 6 (#1497, R6b): the shape comes from the declaration, which
+    // `Emitter::function_entry` made from the mark; the signature must say the same, and the
+    // entry block take the slot's address (for a `Sret`), the closure or instance, the
+    // parameters, the descriptors and the capabilities, no more and no fewer.
+    if abi::shape_of(&builder.func.signature, config.default_call_conv) != Some(body.shape) {
+        return Err(internal(format!(
+            "a body of shape {:?} has the signature {}",
+            body.shape, builder.func.signature
+        )));
+    }
     let block = builder.create_block();
     builder.append_block_params_for_function_params(block);
     builder.switch_to_block(block);
     builder.seal_block(block);
+    let expected = usize::from(body.shape == Shape::Sret)
+        + usize::from(body.this.is_some())
+        + body.params.len()
+        + body.uses.len();
+    if builder.block_params(block).len() != expected {
+        return Err(internal(format!(
+            "a body of {expected} parameters has an entry block of {}",
+            builder.block_params(block).len()
+        )));
+    }
     let mut params = builder.block_params(block).to_vec().into_iter();
+    let slot = match body.shape {
+        Shape::Sret => Some(
+            params
+                .next()
+                .ok_or_else(|| internal("a body lost its result slot"))?,
+        ),
+        Shape::Pair | Shape::Regs => None,
+    };
     let stop = builder.create_block();
     let mut pinned = BTreeMap::new();
     borrowed_from(body.body, &mut pinned);
     let unboxable = unboxable_at_results(body.body);
+    let mut reads = BTreeMap::new();
+    una_core::read_counts(body.body, &mut reads);
     let mut lowerer = Lowerer {
         emitter,
         builder,
@@ -599,8 +692,11 @@ pub(crate) fn function<'p>(
         unboxable,
         unboxed: BTreeMap::new(),
         raw: BTreeMap::new(),
-        tail: false,
+        tail: Tail::None,
         ladders: BTreeMap::new(),
+        returns: None,
+        sret: None,
+        reads,
     };
     let mut env = Env::new();
     if let Some((values, caps)) = &body.this {
@@ -645,22 +741,57 @@ pub(crate) fn function<'p>(
         base: 0,
         exit: None,
     };
-    if let Some(result) = lowerer.expr(body.body, &mut env, &mut scope, &catch)? {
-        let ok = lowerer.builder.ins().iconst(types::I64, 0);
-        lowerer.builder.ins().return_(&[result, ok]);
+    if body.shape != Shape::Pair {
+        let kinds = match &body.result {
+            Some(Type::Base {
+                base: Base::Tuple(components),
+                ..
+            }) if components.len() == body.items => components
+                .iter()
+                .map(|component| kind(&range::unrefined(component)))
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => {
+                return Err(internal(format!(
+                    "a function marked for {} results has another result type",
+                    body.items
+                )));
+            }
+        };
+        lowerer.returns = Some(Returns {
+            shape: body.shape,
+            kinds,
+            slot,
+            failed,
+        });
+        lowerer.tail = Tail::Return;
+    }
+    match lowerer.expr(body.body, &mut env, &mut scope, &catch)? {
+        Some(result) if body.shape == Shape::Pair => {
+            let ok = lowerer.builder.ins().iconst(types::I64, 0);
+            lowerer.builder.ins().return_(&[result, ok]);
+        }
+        // The signature has changed already: a missed tail is a lowering bug, never a value
+        // returned in the wrong shape.
+        Some(_) => {
+            return Err(internal(
+                "a marked function's tail was not lowered as its results",
+            ));
+        }
+        None => {}
     }
     // A failure returns status 1; a stop, which reaches here as [`STOPPED`] once every frame of
-    // the body has released its words, returns status 2.
+    // the body has released its words, returns status 2. A marked function returns them as its
+    // tag and payload, its results 0 and never read (ADR 0107 rule 7 item 4).
     lowerer.builder.switch_to_block(failed);
     let failure = lowerer.param(failed)?;
     let stopped = lowerer.stopped(failure);
     let one = lowerer.builder.ins().iconst(types::I64, 1);
     let status = lowerer.builder.ins().iadd(one, stopped);
-    lowerer.builder.ins().return_(&[failure, status]);
+    lowerer.give_back(status, None, failure)?;
     lowerer.builder.switch_to_block(stop);
     let word = lowerer.builder.ins().iconst(types::I64, STOPPED);
     let two = lowerer.builder.ins().iconst(types::I64, 2);
-    lowerer.builder.ins().return_(&[word, two]);
+    lowerer.give_back(two, None, word)?;
     lowerer.builder.seal_all_blocks();
     lowerer.builder.finalize(config);
     Ok(())
@@ -678,14 +809,24 @@ impl<'p> Lowerer<'_, 'p, '_> {
         catch: &Catch,
     ) -> Result<Option<Value>, CodegenError> {
         let mut expr = expr;
-        // Whether `expr` is the tail of a loop's body, which only a loop arms (`Lowerer::tail`).
+        // Whether `expr` is the tail of a loop's body or of a marked function's (`Lowerer::tail`).
         let mut tail = std::mem::take(&mut self.tail);
         loop {
+            // The tail of a marked function's body, `let t = (items) in t` with its arity (ADR
+            // 0107 rule 6, #1497, R6b): the items are returned as multiple results, with no
+            // tuple, as a loop's tail goes to its next iteration.
+            if tail == Tail::Return
+                && let Some(arity) = self.returns.as_ref().map(|returns| returns.kinds.len())
+                && let Some(items) = tail_state(expr, arity)
+            {
+                self.lower_return(items, env, scope, catch)?;
+                return Ok(None);
+            }
             // The tail of a loop's body, `let t = (items) in t` with the loop's arity (ADR 0107
             // rule 6, #1497): the items go to the next iteration as a `skip` sends them, with no
             // tuple. Each item is retained and the body's words are released, the same net
             // references as the tuple's pushes, its unpacking and its release.
-            if tail
+            if tail == Tail::Loop
                 && let Some(state) = catch
                     .exit
                     .as_ref()
@@ -805,7 +946,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     // `names` directly, each owned by the scope, as the tuple's unpacking at its
                     // last use would own it (#3026), and builds no tuple.
                     if let Bound::Expr(inner) = value.as_ref()
-                        && let Some((names, rest)) = loop_value(name, inner, body)
+                        && let Some((names, rest)) = loop_value(name, inner, body, &self.reads)
                     {
                         let mut owned = self.handed_down(inner, body, env, scope, catch);
                         let nested = catch.nested(scope);
@@ -821,6 +962,33 @@ impl<'p> Lowerer<'_, 'p, '_> {
                             )));
                         }
                         for ((item, item_ty), &value) in names.iter().zip(&finals.values) {
+                            let item_ty = range::unrefined(item_ty);
+                            let item_kind = kind(&item_ty)?;
+                            scope.push((value, item_kind));
+                            env.insert(item.clone(), (value, item_ty));
+                        }
+                        expr = rest;
+                        continue;
+                    }
+                    // ADR 0107 rule 6 (#1497, R6b): `let t = f(edit ..) in let (names) = t in
+                    // rest`, with `f` marked and `t` read only there, binds `f`'s results to
+                    // `names` directly, each owned by the scope, as the tuple's unpacking at its
+                    // last use would own it (#3026), and builds no tuple.
+                    if let Bound::Rhs(rhs) = value.as_ref()
+                        && let Some((names, rest)) =
+                            call_value(name, rhs, body, &self.reads, |path| {
+                                self.emitter.marked_items(path)
+                            })
+                    {
+                        let items = self.call_items(rhs, env, scope, catch, body)?;
+                        if items.len() != names.len() {
+                            return Err(internal(format!(
+                                "a call of {} results bound to {} names",
+                                items.len(),
+                                names.len()
+                            )));
+                        }
+                        for ((item, item_ty), &value) in names.iter().zip(&items) {
                             let item_ty = range::unrefined(item_ty);
                             let item_kind = kind(&item_ty)?;
                             scope.push((value, item_kind));
@@ -1020,8 +1188,12 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         }
                     };
                     env.insert(cap_key(cap), (instance, unknown()));
-                    // Only `let` and `let (...)` carry the tail of a loop's body on.
-                    tail = false;
+                    // Only `let` and `let (...)` carry the tail of a loop's body on; a
+                    // function's tail goes on through `with` too, whose instance the scope
+                    // releases with the rest (`TAIL_CONTINUES`).
+                    if tail == Tail::Loop {
+                        tail = Tail::None;
+                    }
                     expr = body;
                 }
             }
@@ -1069,6 +1241,109 @@ impl<'p> Lowerer<'_, 'p, '_> {
             ExitTag::Stop => exit.stop,
         };
         self.builder.ins().jump(block, &values);
+        Ok(())
+    }
+
+    /// The tail of a marked function's body, its result tuple's `items` (ADR 0107 rule 6,
+    /// #1497, R6b): each item, owned, is returned as one of the function's results, retained as
+    /// a tuple's field was, and the body's words are released, as [`Lowerer::lower_exit`] does
+    /// for a loop. Every item is retained before any word is released, so an item borrowed
+    /// from a word of the scope (a `case` field, a record) outlives its release. The count must
+    /// be the function's, and the catch its own: a mismatch is a lowering bug, never truncated.
+    fn lower_return(
+        &mut self,
+        items: &[Atom],
+        env: &Env,
+        scope: &Scope,
+        catch: &Catch,
+    ) -> Result<(), CodegenError> {
+        let returns = self
+            .returns
+            .clone()
+            .ok_or_else(|| internal("a return of results from an unmarked function"))?;
+        if items.len() != returns.kinds.len() {
+            return Err(internal(format!(
+                "a tail returns {} results from a function of {}",
+                items.len(),
+                returns.kinds.len()
+            )));
+        }
+        if catch.block != returns.failed || catch.exit.is_some() {
+            return Err(internal("a function's tail lies under another catch"));
+        }
+        let mut values = Vec::with_capacity(items.len());
+        for (atom, &kind) in items.iter().zip(&returns.kinds) {
+            let (value, _) = self.atom(atom, env)?;
+            self.retain(value, kind);
+            values.push(value);
+        }
+        for &(owned, kind) in scope.iter().rev() {
+            self.release(owned, kind);
+        }
+        for &(owned, kind) in catch.outer.iter().rev() {
+            self.release(owned, kind);
+        }
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.give_back(zero, Some(&values), zero)
+    }
+
+    /// Returns the tag `tag` with `items`, or with 0 for each result when they are `None`, and
+    /// `payload`, in the shape of the function: `(payload, tag)` for a `Pair`, whose one item
+    /// is never given here; `[tag, items.., payload]` in registers for a `Regs`; stored at the
+    /// slot's offsets for a `Sret`, the payload only when there are no items (ADR 0107 rule 7
+    /// item 4: a success's payload and a failure's results are never read).
+    fn give_back(
+        &mut self,
+        tag: Value,
+        items: Option<&[Value]>,
+        payload: Value,
+    ) -> Result<(), CodegenError> {
+        let Some(returns) = self.returns.clone() else {
+            if items.is_some() {
+                return Err(internal("results returned from an unmarked function"));
+            }
+            self.builder.ins().return_(&[payload, tag]);
+            return Ok(());
+        };
+        let count = returns.kinds.len();
+        match returns.shape {
+            Shape::Regs => {
+                let mut slots = Vec::with_capacity(count + 2);
+                slots.push(tag);
+                match items {
+                    Some(items) => slots.extend_from_slice(items),
+                    None => {
+                        let zero = self.builder.ins().iconst(types::I64, 0);
+                        slots.extend(std::iter::repeat_n(zero, count));
+                    }
+                }
+                slots.push(payload);
+                self.builder.ins().return_(&slots);
+            }
+            Shape::Sret => {
+                let slot = returns
+                    .slot
+                    .ok_or_else(|| internal("a function returning through a slot lost it"))?;
+                let flags = MemFlagsData::trusted();
+                self.builder.ins().store(flags, tag, slot, abi::offset(0)?);
+                match items {
+                    Some(items) => {
+                        for (index, &item) in items.iter().enumerate() {
+                            self.builder
+                                .ins()
+                                .store(flags, item, slot, abi::offset(index + 1)?);
+                        }
+                    }
+                    None => {
+                        self.builder
+                            .ins()
+                            .store(flags, payload, slot, abi::offset(count + 1)?);
+                    }
+                }
+                self.builder.ins().return_(&[]);
+            }
+            Shape::Pair => return Err(internal("a marked function of the two-word shape")),
+        }
         Ok(())
     }
 
@@ -1341,7 +1616,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         // The iteration's budget: a stop there leaves as a failure of the body would.
         let budget = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(budget, &owned, &nested);
-        self.tail = true;
+        self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, following)?;
         }
@@ -1440,13 +1715,39 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// The tuple of the final state `finals`, which takes over their references: the loop's
     /// value where it is needed whole (`spec/17 §4`).
     fn state_tuple(&mut self, finals: &Finals) -> Result<Value, CodegenError> {
+        self.tuple_of(&finals.values, &finals.kinds)
+    }
+
+    /// The tuple of the owned words `values` of kinds `kinds`, which takes over their
+    /// references: a push adds the tuple's own, then each word's is released.
+    fn tuple_of(&mut self, values: &[Value], kinds: &[Kind]) -> Result<Value, CodegenError> {
+        if values.len() != kinds.len() {
+            return Err(internal(format!(
+                "a tuple of {} words with {} kinds",
+                values.len(),
+                kinds.len()
+            )));
+        }
         let zero = self.builder.ins().iconst(types::I64, 0);
         let tuple = self.call("una_rt_data", &[zero])?;
-        for (&value, &kind) in finals.values.iter().zip(&finals.kinds) {
+        for (&value, &kind) in values.iter().zip(kinds) {
             self.runtime("una_rt_push", &[tuple, value]);
             self.release(value, kind);
         }
         Ok(tuple)
+    }
+
+    /// The owned word of what a call `returned`, whose result has type `ty`: its value, or, for
+    /// the items of a marked function, the tuple of them, where the result is used whole (ADR
+    /// 0107 rule 6, #1497, R6b: a fallback site; the follow-up card #3379 lists them).
+    fn returned_word(&mut self, returned: Returned, ty: &Type) -> Result<Value, CodegenError> {
+        match returned {
+            Returned::Word(value) => Ok(value),
+            Returned::Items(items) => {
+                let kinds = tuple_kinds(ty, items.len())?;
+                self.tuple_of(&items, &kinds)
+            }
+        }
     }
 
     /// The end of a loop's body whose tail was not lowered as a jump: `tuple`, owned, holds the
@@ -1595,7 +1896,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let mut owned = owned_state;
         let stopping = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(stopping, &owned, &nested);
-        self.tail = true;
+        self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, following)?;
         }
@@ -1834,7 +2135,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         // and a range's cursor released.
         let budget = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(budget, &owned, &nested);
-        self.tail = true;
+        self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, following)?;
         }
@@ -2159,11 +2460,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let id = self
             .emitter
             .lambda(params, body, captures, caps, self.exact)?;
-        let code = self
-            .emitter
-            .module
-            .declare_func_in_func(id, self.builder.func);
-        let address = self.builder.ins().func_addr(types::I64, code);
+        let address = abi::address_of(&mut self.emitter.module, &mut self.builder, id)?;
         // The lambda takes the closure and `params`, as `Emitter::lambda` declares it: the
         // runtime checks this arity before it calls the code on a task's thread (#424).
         let arity = i64::try_from(params.len()).map_err(crate::internal)?;
@@ -2763,7 +3060,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         env: &Env,
         scope: &Scope,
         catch: &Catch,
-    ) -> Result<Value, CodegenError> {
+    ) -> Result<Returned, CodegenError> {
         let callee = self.emitter.function_entry(function, borrowed)?;
         let mut args = args.to_vec();
         // After the arguments, the type descriptor of each constrained type parameter: a
@@ -2786,13 +3083,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 .ok_or_else(|| internal(format!("no capability `@{name}` to pass")))?;
             args.push(*instance);
         }
-        let id = callee.id;
-        let callee = self
-            .emitter
-            .module
-            .declare_func_in_func(id, self.builder.func);
-        let call = self.builder.ins().call(callee, &args);
-        let results = self.builder.inst_results(call).to_vec();
+        // The one way to call an entry, whatever its shape (ADR 0107 rule 6, #1497, R6b).
+        let entry = callee.entry;
+        let called = entry.call(
+            &mut self.emitter.module,
+            &mut self.builder,
+            &args,
+            &mut self.sret,
+        )?;
         // The leave of the enter of [`Lowerer::enter`], raised as it was (D).
         let leave = if self.entered_raised.pop().unwrap_or(false) {
             "una_rt_leave_raised"
@@ -2800,15 +3098,84 @@ impl<'p> Lowerer<'_, 'p, '_> {
             "una_rt_leave"
         };
         self.runtime(leave, &[]);
-        let (Some(&value), Some(&failed)) = (results.first(), results.get(1)) else {
-            return Err(internal("a call lost its result"));
-        };
         // A callee that stopped returns [`STOPPED`] with status 2, a failure to pass on.
         // Every callee returns whether it failed, 0 when it cannot: a function with `fails of
         // p` fails when the function value given for `p` does, which its declaration does not
-        // say, so every call checks (#267).
-        self.check(value, failed, scope, catch);
-        Ok(value)
+        // say, so every call checks (#267). A marked callee's results are read only after the
+        // check, on success; a failure reads only the payload (ADR 0107 rule 7 item 4).
+        match called {
+            abi::Called::Word { value, status } => {
+                self.check(value, status, scope, catch);
+                Ok(Returned::Word(value))
+            }
+            abi::Called::Items {
+                tag,
+                items,
+                payload,
+            } => {
+                if items.len() != entry.items() {
+                    return Err(internal(format!(
+                        "a call of `{}` gave {} results of {}",
+                        function.qualified(),
+                        items.len(),
+                        entry.items()
+                    )));
+                }
+                self.check(payload, tag, scope, catch);
+                Ok(Returned::Items(items))
+            }
+        }
+    }
+
+    /// The items of a call of a marked function `rhs`, a call or a `declassify`, whose tuple
+    /// [`call_value`] binds directly (ADR 0107 rule 6, #1497, R6b): the same enter, hand-over
+    /// and call as [`Lowerer::rhs`], with `rest` the code after the binding.
+    fn call_items(
+        &mut self,
+        rhs: &'p Rhs,
+        env: &Env,
+        scope: &mut Scope,
+        catch: &Catch,
+        rest: &'p Expr,
+    ) -> Result<Vec<Value>, CodegenError> {
+        let returned = match rhs {
+            Rhs::Call {
+                function,
+                type_args,
+                args,
+                span,
+                ..
+            } => {
+                let mut values = Vec::new();
+                for arg in args {
+                    values.push(self.atom(arg, env)?.0);
+                }
+                let site = self.site(*span);
+                self.enter(site, scope, catch)?;
+                let borrowed = self.give(function, args, &values, env, scope, catch, rest)?;
+                self.call_function(function, borrowed, type_args, &values, env, scope, catch)?
+            }
+            Rhs::Declassify { via, arg, span, .. } => {
+                let (value, _) = self.atom(arg, env)?;
+                let site = self.site(*span);
+                self.enter(site, scope, catch)?;
+                let borrowed = self.give(
+                    via,
+                    std::slice::from_ref(arg),
+                    &[value],
+                    env,
+                    scope,
+                    catch,
+                    rest,
+                )?;
+                self.call_function(via, borrowed, &[], &[value], env, scope, catch)?
+            }
+            _ => return Err(internal("the items of a binding that is no call")),
+        };
+        match returned {
+            Returned::Items(items) => Ok(items),
+            Returned::Word(_) => Err(internal("a marked function returned one word")),
+        }
     }
 
     /// `c.o(a, ...)` (E-OpHost, E-OpHandler, `spec/11 §4`), whose result has type `ty`: records
@@ -3084,11 +3451,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let instance = self.call("una_rt_handler_instance", &[name])?;
         for op in ops {
             let id = self.emitter.handler_op(handler, op)?;
-            let code = self
-                .emitter
-                .module
-                .declare_func_in_func(id, self.builder.func);
-            let address = self.builder.ins().func_addr(types::I64, code);
+            let address = abi::address_of(&mut self.emitter.module, &mut self.builder, id)?;
             self.runtime("una_rt_push_op", &[instance, address]);
         }
         for arg in args {
@@ -3558,7 +3921,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let site = self.site(*span);
                 self.enter(site, scope, catch)?;
                 let borrowed = self.give(function, args, &values, env, scope, catch, rest)?;
-                self.call_function(function, borrowed, type_args, &values, env, scope, catch)
+                let returned =
+                    self.call_function(function, borrowed, type_args, &values, env, scope, catch)?;
+                self.returned_word(returned, ty)
             }
             Rhs::Apply {
                 callee, args, span, ..
@@ -3666,7 +4031,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     catch,
                     rest,
                 )?;
-                self.call_function(via, borrowed, &[], &[value], env, scope, catch)
+                let returned =
+                    self.call_function(via, borrowed, &[], &[value], env, scope, catch)?;
+                self.returned_word(returned, ty)
             }
         }
     }
@@ -5643,6 +6010,7 @@ fn loop_value<'e>(
     tuple: &str,
     inner: &Expr,
     body: &'e Expr,
+    reads: &BTreeMap<String, usize>,
 ) -> Option<(&'e [(Name, Type)], &'e Expr)> {
     let Expr::Loop {
         state,
@@ -5664,9 +6032,135 @@ fn loop_value<'e>(
     if value != tuple || names.len() != state.len() {
         return None;
     }
-    let mut later = BTreeSet::new();
-    vars(rest, &mut later);
-    (!later.contains(tuple)).then_some((names.as_slice(), rest.as_ref()))
+    count_work(1);
+    // Read once, by this `let (...)`: nowhere in `rest` (`Lowerer::reads`).
+    (reads.get(tuple) == Some(&1)).then_some((names.as_slice(), rest.as_ref()))
+}
+
+/// `let tuple = rhs in body` where `rhs` is a call of a function that `marked_items` gives a
+/// positive count k of results for, or a `declassify` through one, and `body` is
+/// `let (names) = tuple in rest` with k names and `tuple` read only there (ADR 0107 rule 6,
+/// #1497, R6b): the names and `rest`, so the call's results bind the names with no tuple
+/// between. O(log n) per site with the body's read counts (`Lowerer::reads`), never a walk of
+/// `rest`. A call of the prelude or of `std.collections`, whose bodies may be native, is never
+/// taken.
+fn call_value<'e>(
+    tuple: &str,
+    rhs: &Rhs,
+    body: &'e Expr,
+    reads: &BTreeMap<String, usize>,
+    mut marked_items: impl FnMut(&Path) -> usize,
+) -> Option<(&'e [(Name, Type)], &'e Expr)> {
+    let function = match rhs {
+        Rhs::Call { function, .. } => function,
+        Rhs::Declassify { via, .. } => via,
+        _ => return None,
+    };
+    if function.module == PRELUDE_MODULE || function.module == una_core::COLLECTIONS_MODULE {
+        return None;
+    }
+    let Expr::LetTuple {
+        names,
+        value: Atom::Var(value),
+        body: rest,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    count_work(1);
+    if value != tuple || reads.get(tuple) != Some(&1) {
+        return None;
+    }
+    let items = marked_items(function);
+    (items > 0 && names.len() == items).then_some((names.as_slice(), rest.as_ref()))
+}
+
+/// The kinds of the `count` components of the tuple type `ty`.
+fn tuple_kinds(ty: &Type, count: usize) -> Result<Vec<Kind>, CodegenError> {
+    match ty {
+        Type::Base {
+            base: Base::Tuple(components),
+            ..
+        } if components.len() == count => components
+            .iter()
+            .map(|component| kind(&range::unrefined(component)))
+            .collect(),
+        _ => Err(internal(format!(
+            "the {count} results of a call bound to a binder of another type"
+        ))),
+    }
+}
+
+/// The count k of the results of `fun` when it returns them as multiple results (ADR 0107
+/// rule 6, #1497, R6b, the ruling 11.1): it has `edit` parameters, its result is the Core tuple
+/// of them and the declared result, and every tail of its body is that tuple
+/// ([`returned_items`]). A function returning a tuple without an `edit` parameter keeps its
+/// tuple object (rule 6 names the results of a call with `edit` arguments; a tuple the program
+/// builds as a value stays an object, adr:128).
+pub(crate) fn marked(fun: &una_core::Fun) -> Option<usize> {
+    if fun.edits == 0 {
+        return None;
+    }
+    let arity = fun.edits.checked_add(1)?;
+    let Type::Base {
+        base: Base::Tuple(components),
+        ..
+    } = &fun.result
+    else {
+        return None;
+    };
+    (components.len() == arity && returned_items(&fun.body, arity)).then_some(arity)
+}
+
+/// Whether every tail of `body`, followed through the constructs of [`TAIL_CONTINUES`] alone,
+/// is the tuple `let t = (items) in t` of `arity` items ([`tail_state`]), a `fail` or an
+/// `unreachable` (the ruling 11.6: neither returns a value, and the terminal blocks give them
+/// the shape of rule 7 item 4). A whitelist: any other form, a new Core form included, is not
+/// a tail. One walk of the tail spine, O(|body|), with an explicit stack.
+pub(crate) fn returned_items(body: &Expr, arity: usize) -> bool {
+    let mut pending = vec![body];
+    while let Some(expr) = pending.pop() {
+        if tail_state(expr, arity).is_some() {
+            continue;
+        }
+        match expr {
+            Expr::Let { body, .. } | Expr::LetTuple { body, .. } | Expr::With { body, .. } => {
+                pending.push(body);
+            }
+            Expr::If {
+                then, otherwise, ..
+            } => {
+                pending.push(then);
+                pending.push(otherwise);
+            }
+            Expr::Case {
+                arms, otherwise, ..
+            } => {
+                pending.extend(arms.iter().map(|arm| &arm.body));
+                if let Some(otherwise) = otherwise {
+                    pending.push(otherwise);
+                }
+            }
+            Expr::Fail { .. } | Expr::Unreachable { .. } => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The work of the lookups of [`loop_value`] and [`call_value`], for the scaling test of
+    /// their compile time (#3377).
+    static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts `units` of compile work in a test build; nothing otherwise.
+#[cfg_attr(not(test), allow(unused_variables))]
+fn count_work(units: usize) {
+    #[cfg(test)]
+    WORK.with(|work| work.set(work.get() + units));
 }
 
 /// What [`unboxable_at_results`] gathers in its walk.
@@ -7820,7 +8314,7 @@ mod tests {
         let looped = range_loop(&["a", "b"], body.clone(), None);
         let rest = returned(var("a2"));
         let after = unpacked(&["a2", "b2"], "t", rest.clone());
-        let (names, found) = loop_value("t", &looped, &after).unwrap();
+        let (names, found) = loop_value("t", &looped, &after, &reads_of(&after)).unwrap();
         assert_eq!(
             names
                 .iter()
@@ -7830,13 +8324,274 @@ mod tests {
         );
         assert_eq!(found, &rest);
         // Another tuple, another arity, `t` read again, `on stop`, or no loop: the tuple stays.
-        assert!(loop_value("u", &looped, &after).is_none());
-        assert!(loop_value("t", &looped, &unpacked(&["a2"], "t", rest.clone())).is_none());
+        assert!(loop_value("u", &looped, &after, &reads_of(&after)).is_none());
+        assert!({
+            let one = unpacked(&["a2"], "t", rest.clone());
+            loop_value("t", &looped, &one, &reads_of(&one)).is_none()
+        });
         let reread = unpacked(&["a2", "b2"], "t", returned(var("t")));
-        assert!(loop_value("t", &looped, &reread).is_none());
+        assert!(loop_value("t", &looped, &reread, &reads_of(&reread)).is_none());
         let stopping = range_loop(&["a", "b"], body.clone(), Some(body));
-        assert!(loop_value("t", &stopping, &after).is_none());
-        assert!(loop_value("t", &returned(var("a")), &after).is_none());
-        assert!(loop_value("t", &looped, &rest).is_none());
+        assert!(loop_value("t", &stopping, &after, &reads_of(&after)).is_none());
+        assert!(loop_value("t", &returned(var("a")), &after, &reads_of(&after)).is_none());
+        assert!(loop_value("t", &looped, &rest, &reads_of(&rest)).is_none());
+    }
+
+    /// The read counts of `expr`, as [`function`] computes them for a body.
+    fn reads_of(expr: &Expr) -> BTreeMap<String, usize> {
+        let mut reads = BTreeMap::new();
+        una_core::read_counts(expr, &mut reads);
+        reads
+    }
+
+    /// A call of `grow` of `module` with `args`.
+    fn call_of(module: &str, args: Vec<Atom>) -> Rhs {
+        Rhs::Call {
+            function: Path {
+                module: module.to_owned(),
+                name: "grow".to_owned(),
+            },
+            type_args: Vec::new(),
+            args,
+            arg_spans: Vec::new(),
+            span: span(),
+        }
+    }
+
+    /// A constructor of a kind of the module `main`, for `fail` and `case` arms.
+    fn ctor(name: &str, index: usize) -> Ctor {
+        Ctor {
+            kind: Path {
+                module: "main".to_owned(),
+                name: "Kind".to_owned(),
+            },
+            name: name.to_owned(),
+            index,
+        }
+    }
+
+    /// `fail E()`.
+    fn failing() -> Expr {
+        Expr::Fail {
+            ctor: ctor("E", 0),
+            args: Vec::new(),
+            arg_spans: Vec::new(),
+            span: span(),
+        }
+    }
+
+    /// ADR 0107 rule 6 (#3377, R6b, rulings 11.6 and 11.12, plan L1): a function's tail is
+    /// followed through `let`, `let (...)`, `with`, `if` and `case` alone ([`TAIL_CONTINUES`]),
+    /// and is the result tuple of the right arity, `fail` or `unreachable`; every other form
+    /// leaves it unmarked, whatever is nested in it.
+    #[test]
+    fn returned_items_follows_exactly_the_tail_continues_constructs_3377() {
+        assert_eq!(TAIL_CONTINUES, ["let", "let (...)", "with", "if", "case"]);
+        let tuple = || state_tuple_tail(vec![var("a"), var("u")]);
+        // The matching shapes.
+        assert!(returned_items(&tuple(), 2));
+        let branches = Expr::If {
+            cond: var("c"),
+            then: Box::new(tuple()),
+            otherwise: Box::new(failing()),
+        };
+        assert!(returned_items(&branches, 2));
+        let cases = Expr::Case {
+            scrutinee: var("s"),
+            arms: vec![
+                una_core::Arm {
+                    ctor: ctor("A", 0),
+                    binds: Vec::new(),
+                    body: tuple(),
+                },
+                una_core::Arm {
+                    ctor: ctor("B", 1),
+                    binds: Vec::new(),
+                    body: Expr::Unreachable {
+                        span: span(),
+                        goal: String::new(),
+                    },
+                },
+            ],
+            otherwise: Some(Box::new(branches.clone())),
+        };
+        assert!(returned_items(&cases, 2));
+        let nested = bind(
+            "x",
+            base(Base::Int),
+            Rhs::Atom(var("a")),
+            unpacked(&["p", "q"], "pair", cases.clone()),
+        );
+        assert!(returned_items(&nested, 2));
+        let with = Expr::With {
+            cap: "log".to_owned(),
+            source: Source::Rebind("console".to_owned()),
+            body: Box::new(nested.clone()),
+        };
+        assert!(returned_items(&with, 2));
+        assert!(returned_items(&failing(), 2));
+        // Another arity is not the tail.
+        assert!(!returned_items(&tuple(), 3));
+        // The rejected forms, each around a matching tail.
+        let handled = Expr::Handle {
+            body: Box::new(tuple()),
+            error: "e".to_owned(),
+            handler: Box::new(tuple()),
+        };
+        let quiet = Expr::Quiet {
+            body: Box::new(tuple()),
+            timing: false,
+            span: span(),
+        };
+        let attempt = Expr::Attempt {
+            body: Box::new(tuple()),
+            span: span(),
+        };
+        let within = Expr::Within {
+            deadline: var("d"),
+            deadline_span: span(),
+            body: Box::new(tuple()),
+            timeout: Box::new(ctor("Timeout", 0)),
+            wrap: None,
+            span: span(),
+        };
+        let looped = range_loop(&["a"], state_tuple_tail(vec![var("a")]), None);
+        for rejected in [handled, quiet, attempt, within, looped, returned(var("t"))] {
+            assert!(!returned_items(&rejected, 2), "{rejected:?}");
+            // Under a branch, too: every tail must pass.
+            let mixed = Expr::If {
+                cond: var("c"),
+                then: Box::new(tuple()),
+                otherwise: Box::new(rejected),
+            };
+            assert!(!returned_items(&mixed, 2));
+        }
+    }
+
+    /// A function with the result tuple `components` and `edits` `edit` parameters, whose body
+    /// is `body`.
+    fn edit_function(edits: usize, components: usize, body: Expr) -> una_core::Fun {
+        una_core::Fun {
+            name: "f".to_owned(),
+            type_params: Vec::new(),
+            constraints: Vec::new(),
+            params: Vec::new(),
+            result: base(Base::Tuple(vec![base(Base::Int); components])),
+            edits,
+            uses: Vec::new(),
+            uses_of: Vec::new(),
+            locks: Vec::new(),
+            fails: None,
+            error: None,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            body,
+            span: span(),
+            public: false,
+        }
+    }
+
+    /// Ruling 11.1 (#3377): only a function with `edit` parameters whose result is the tuple of
+    /// them and its declared result, `edits + 1` items, and whose tails pass, is marked; a
+    /// function that returns a tuple without an `edit` parameter keeps its tuple (adr:128).
+    #[test]
+    fn only_functions_with_edit_parameters_and_their_tuple_are_marked_3377() {
+        let tuple = state_tuple_tail(vec![var("a"), var("u")]);
+        assert_eq!(marked(&edit_function(1, 2, tuple.clone())), Some(2));
+        assert_eq!(marked(&edit_function(0, 2, tuple.clone())), None);
+        assert_eq!(marked(&edit_function(2, 2, tuple.clone())), None);
+        assert_eq!(marked(&edit_function(1, 3, tuple)), None);
+        let unit = edit_function(1, 2, returned(var("t")));
+        assert_eq!(marked(&unit), None);
+        let four = state_tuple_tail(vec![var("a"), var("b"), var("c"), var("d"), var("u")]);
+        assert_eq!(marked(&edit_function(4, 5, four)), Some(5));
+    }
+
+    /// ADR 0107 rule 6 (#3377, R6b): a call's results bind their names directly only as `let t
+    /// = f(..) in let (names) = t in rest` with `f` marked for as many results, `t` read only
+    /// there, and no call of the prelude or `std.collections`; any other shape keeps the tuple.
+    #[test]
+    fn only_a_marked_call_unpacked_at_once_skips_its_tuple_3377() {
+        let call = |module: &str| call_of(module, vec![var("b")]);
+        let rest = returned(var("b2"));
+        let after = unpacked(&["b2", "u"], "t", rest.clone());
+        let two = |_: &Path| 2;
+        let (names, found) =
+            call_value("t", &call("main"), &after, &reads_of(&after), two).unwrap();
+        assert_eq!(names.len(), 2);
+        assert_eq!(found, &rest);
+        // Unmarked, another arity, `t` read twice, another tuple, the prelude, a non-call.
+        assert!(call_value("t", &call("main"), &after, &reads_of(&after), |_| 0).is_none());
+        assert!(call_value("t", &call("main"), &after, &reads_of(&after), |_| 3).is_none());
+        let reread = unpacked(&["b2", "u"], "t", returned(var("t")));
+        assert!(call_value("t", &call("main"), &reread, &reads_of(&reread), two).is_none());
+        assert!(call_value("u", &call("main"), &after, &reads_of(&after), two).is_none());
+        assert!(call_value("t", &call(PRELUDE_MODULE), &after, &reads_of(&after), two).is_none());
+        let collections = call(una_core::COLLECTIONS_MODULE);
+        assert!(call_value("t", &collections, &after, &reads_of(&after), two).is_none());
+        assert!(call_value("t", &Rhs::Atom(var("b")), &after, &reads_of(&after), two).is_none());
+        // A read in a lambda of `rest` counts too.
+        let captured = unpacked(
+            &["b2", "u"],
+            "t",
+            bind(
+                "k",
+                unknown(),
+                Rhs::Lambda {
+                    params: Vec::new(),
+                    body: Box::new(returned(var("t"))),
+                    function: None,
+                },
+                rest,
+            ),
+        );
+        assert!(call_value("t", &call("main"), &captured, &reads_of(&captured), two).is_none());
+    }
+
+    /// Plan 5.4 (fidelity M2): the per-site lookups of [`call_value`] and [`loop_value`] read the
+    /// body's read counts, computed once, so a function of n edit calls in sequence costs work
+    /// linear in n: at 500 and 5,000 calls, the work of the lookups and of the count grows by
+    /// at most ten times, plus a constant, where the walk of `rest` at each site it replaced
+    /// grew a hundredfold.
+    #[test]
+    fn edit_call_peephole_compiles_in_linear_work_3377() {
+        let work = |n: usize| {
+            // `let t_i = grow(b_i) in let (b_{i+1}, u_i) = t_i in ...`, then `b_n`.
+            let mut body = returned(var(&format!("b{n}")));
+            for i in (0..n).rev() {
+                let call = call_of("main", vec![var(&format!("b{i}"))]);
+                let tuple = format!("t{i}");
+                let next = format!("b{}", i + 1);
+                let unit = format!("u{i}");
+                body = bind(
+                    &tuple,
+                    unknown(),
+                    call,
+                    unpacked(&[next.as_str(), unit.as_str()], &tuple, body),
+                );
+            }
+            WORK.with(|work| work.set(0));
+            let mut reads = BTreeMap::new();
+            una_core::read_counts(&body, &mut reads);
+            count_work(reads.values().sum());
+            let mut taken = 0;
+            let mut at = &body;
+            while let Expr::Let {
+                name, value, body, ..
+            } = at
+            {
+                let Bound::Rhs(rhs) = value.as_ref() else {
+                    break;
+                };
+                let (_, rest) = call_value(name, rhs, body, &reads, |_| 2).unwrap();
+                taken += 1;
+                at = rest;
+            }
+            assert_eq!(taken, n);
+            WORK.with(std::cell::Cell::get)
+        };
+        let small = work(500);
+        let large = work(5_000);
+        assert!(large <= 10 * small + 10, "{small} at 500, {large} at 5,000");
     }
 }

@@ -1,0 +1,11 @@
+--- The release of the text that the quiet edit call of `results` computes.
+trusted module release
+
+pub policy reveal
+  from internal Text
+  to Text
+  via shown
+  purpose "print the outcome of an edit call made in quiet code"
+  owner tests
+
+shown(t: internal Text) -> Text = t
