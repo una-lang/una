@@ -1,0 +1,8 @@
+ita list_reuse_captures
+  version 0.1.0
+  edition 0.5
+
+run
+  entry captures
+  grants
+    console

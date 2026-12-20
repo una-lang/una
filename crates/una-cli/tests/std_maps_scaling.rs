@@ -143,6 +143,25 @@ fn native_copies(
         .collect()
 }
 
+/// The positive control of a count of no copy: statements that copy exactly one map, which
+/// [`controlled`] appends to a program. A run whose copies are counted as 1 then copied nothing
+/// else, and a runtime that reports no copies (a release one, which prints no note) gives 0 and
+/// fails, so a missing note is never read as no copy (the lesson of #3274).
+const CONTROL: &str = "  var witness: Map[Int, Int] = empty_map()\n  edit witness.set(key: 0, value: 0)\n  const witness_kept = witness\n  edit witness.set(key: 1, value: 1)\n  @console.print(\"control {witness_kept.len} {witness.len}\")\n";
+
+/// What [`CONTROL`] prints.
+const CONTROL_OUTPUT: &str = "control 1 2\n";
+
+/// `source` with [`CONTROL`] at the end of `main`, its last function.
+fn controlled(source: String) -> String {
+    format!("{source}{CONTROL}")
+}
+
+/// `output` with what [`CONTROL`] prints after it.
+fn controlled_output(output: String) -> String {
+    format!("{output}{CONTROL_OUTPUT}")
+}
+
 /// Checks the output of `source_of(n)` under `una run` at each of `sizes`.
 fn interpreter_output(
     name: &str,
@@ -363,14 +382,21 @@ fn held_once_set_remove_and_update_copy_no_map_at_any_size() {
     // comparisons, in place, when the map is held once (ADR 0069, ADR 0072); `Map.has`,
     // `Map.get` and `Map.len` read it. Counted (ADR 0132 rule 17): the copies do not grow
     // with the map, 1,000 entries or 10,000, where a copy per update would make 10,000 and
-    // more. Today each is 2, not 0: the first update after each of the two loops that update
-    // the map copies it (the finding of
-    // `finding_an_update_after_a_loop_that_updated_the_map_does_not_copy_it`). `update`
-    // calls `change` exactly once per call: the program counts the calls by what they add.
+    // more. The update after each of the two loops that update the map copies nothing either
+    // (#2982): the one copy counted is [`CONTROL`]'s. `update` calls `change` exactly once per
+    // call: the program counts the calls by what they add.
     let sizes = [1_000, 10_000];
-    let counts = native_copies("held_once", &sizes, held_once, held_once_output);
-    assert_eq!(counts[0], counts[1], "copies at {sizes:?}");
-    assert!(counts[0] <= 2, "copies at {sizes:?}: {counts:?}");
+    let counts = native_copies(
+        "held_once",
+        &sizes,
+        |n| controlled(held_once(n)),
+        |n| controlled_output(held_once_output(n)),
+    );
+    assert_eq!(
+        counts,
+        [1, 1],
+        "copies at {sizes:?}, the control's one included"
+    );
     timing::assert_count_growth("held-once copies", &sizes, &counts, 0.1);
     interpreter_output("held_once", &sizes, held_once, held_once_output);
 }
@@ -379,13 +405,20 @@ fn held_once_set_remove_and_update_copy_no_map_at_any_size() {
 fn given_up_with_and_without_copy_no_map_at_any_size() {
     // `spec/21 §2` and `spec/14 §5` rows `Map.with` and `Map.without`: O(log n) comparisons
     // when the map is given up at the call, its last use (ADR 0072). Counted (rule 17): the
-    // copies do not grow with the map. Today there is 1, not 0: the first `without` after the
-    // loop of `with`s copies the map (the finding of
-    // `finding_an_update_after_a_loop_that_updated_the_map_does_not_copy_it`).
+    // copies do not grow with the map. The first `without` after the loop of `with`s copies
+    // nothing either (#2982): the one copy counted is [`CONTROL`]'s.
     let sizes = [1_000, 10_000];
-    let counts = native_copies("given_up", &sizes, given_up, given_up_output);
-    assert_eq!(counts[0], counts[1], "copies at {sizes:?}");
-    assert!(counts[0] <= 1, "copies at {sizes:?}: {counts:?}");
+    let counts = native_copies(
+        "given_up",
+        &sizes,
+        |n| controlled(given_up(n)),
+        |n| controlled_output(given_up_output(n)),
+    );
+    assert_eq!(
+        counts,
+        [1, 1],
+        "copies at {sizes:?}, the control's one included"
+    );
     timing::assert_count_growth("given-up copies", &sizes, &counts, 0.1);
     interpreter_output("given_up", &sizes, given_up, given_up_output);
 }
@@ -443,19 +476,26 @@ fn after_loops(n: usize) -> String {
 }
 
 #[test]
-#[ignore = "finding: native code copies a map held once at its first update after a loop that updated it; card owed (pull request of #1346)"]
 fn finding_an_update_after_a_loop_that_updated_the_map_does_not_copy_it() {
     // `spec/21 §2` rows `set` and `remove`: O(log n) comparisons when the map is held once,
     // with no copy. A loop that updates the map gives it back at its end (#30, #201, #1196),
-    // so the update after it finds it held once. Today the debug runtime counts a copy at the
-    // first update after each such loop: `n / 10` copies of a growing map here, O(n^2 / 10)
-    // in all, where the bound is O(n log n). Counted (rule 17): no copy at either size.
+    // so the update after it finds it held once (#2982). Native code copied it there, once per
+    // outer round: 100 and 1,000 copies of a growing map at these sizes, O(n^2 / 10) in all,
+    // where the bound is O(n log n). Counted (rule 17): no copy at either size, but
+    // [`CONTROL`]'s one, which proves the runtime counts.
     let sizes = [1_000, 10_000];
     let rounds = |n: usize| n / 10;
-    let counts = native_copies("after_loops", &sizes, after_loops, |n| {
-        format!("{} {}\n", n + rounds(n), rounds(n) - 1)
-    });
-    assert_eq!(counts, [0, 0], "copies at {sizes:?}");
+    let counts = native_copies(
+        "after_loops",
+        &sizes,
+        |n| controlled(after_loops(n)),
+        |n| controlled_output(format!("{} {}\n", n + rounds(n), rounds(n) - 1)),
+    );
+    assert_eq!(
+        counts,
+        [1, 1],
+        "copies at {sizes:?}, the control's one included"
+    );
     interpreter_output("after_loops", &sizes, after_loops, |n| {
         format!("{} {}\n", n + rounds(n), rounds(n) - 1)
     });

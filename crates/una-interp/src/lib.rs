@@ -29,7 +29,7 @@ pub use host::{
     Absence, Confined, FileFault, Grant, Key, LimitLabel, NotText, World, check_limited_flags,
     confine, disk_absent, disk_step, hashed_equal, hex, hmac_sha256, invalid_grant, parse_keys,
 };
-pub use machine::{Abort, Drive, Event, EventOutcome, Limits, fixed_method};
+pub use machine::{Abort, Drive, Event, EventOutcome, Limits, fixed_method, list_copies};
 pub use trace::{EventDoc, OutcomeDoc, Pairs, event_json, trace_json};
 
 /// The default maximum call depth (`spec/11 §7`).

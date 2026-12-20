@@ -281,10 +281,11 @@ const NESTED: Row = Row {
 };
 
 /// The shape of #2982 for lists: an inner loop of updates, then one update in the outer loop,
-/// on the same list held once. Native code copies the list once per outer round, O(k n) for k
+/// on the same list held once. Native code copied the list once per outer round, O(k n) for k
 /// rounds where `spec/14 §5` states amortized O(1) per update: 101 copies at 100 rounds and
 /// 1,001 at 1,000, for `set` and for `append` alike, and 2,001 against 20,001 for the two
-/// rows together at 1,000 and 10,000 rounds (measured 2026-12-10).
+/// rows together at 1,000 and 10,000 rounds (measured 2026-12-10). Since #3026 the update
+/// after the inner loop is in place, and the count is the control's alone.
 const NESTED_THEN_SET: Row = Row {
     name: "nested_then_set",
     cite: "spec/14 §5 `set` when `xs` is held once, from an inner loop and then once more in the outer loop (#2982)",
@@ -632,8 +633,7 @@ fn list_updates_of_a_list_held_once_happen_in_place_by_counters() {
 }
 
 #[test]
-#[ignore = "finding: native code copies a list held once once per outer round after an inner loop of updates (#2982, ADR 0132 rule 15)"]
-fn finding_list_updates_after_an_inner_loop_copy_nothing_that_grows_with_the_rounds_by_counters() {
+fn list_updates_after_an_inner_loop_copy_nothing_that_grows_with_the_rounds_by_counters() {
     counters(
         &LISTS,
         "nested_then",
