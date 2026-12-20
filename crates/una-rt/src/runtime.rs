@@ -2880,6 +2880,22 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
             "note: una-rt (debug build): records and variants made anew, not reused: {fallbacks}"
         );
     }
+    // A debug build run with `UNA_DEBUG_COUNTERS` set also says how much work the run did, as
+    // counts no load changes: the objects allocated, the references added and dropped, and the
+    // runtime calls by entry point (#1982), which tests pin per kernel (ADR 0132 rule 17). Only
+    // when asked, so the standard error of every other run stays as it was. As for
+    // `UNA_DEBUG_CHARGE`, the executable is the process, and a released runtime has neither the
+    // counters nor this read.
+    #[cfg(debug_assertions)]
+    {
+        #[allow(clippy::disallowed_methods)]
+        let counted = std::env::var_os("UNA_DEBUG_COUNTERS").is_some();
+        if counted {
+            for line in values::counters::report() {
+                let _ = writeln!(stderr, "note: una-rt (debug build): {line}");
+            }
+        }
+    }
     if faults > 0 {
         let _ = writeln!(
             stderr,

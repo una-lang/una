@@ -10,6 +10,18 @@ use std::ffi::{CStr, c_char, c_int};
 
 use crate::{decimal, driver, generic, host, json, runtime, serve, tasks, values};
 
+/// Counts a call of the entry point `$name` in a debug build, in a counter of its own
+/// (`values::counters`, #1982): one increment, O(1). A release build has no counter and no code.
+macro_rules! counted {
+    ($name:ident) => {
+        #[cfg(debug_assertions)]
+        {
+            static CALLS: values::counters::Calls = values::counters::Calls::new(stringify!($name));
+            CALLS.count();
+        }
+    };
+}
+
 /// The allocator of a debug build (ADR 0113, I3): the release build's [`cap::Cap`], wrapped to
 /// keep the most bytes the process ever held, its high-water mark, and the bytes each thread
 /// allocated, so that the tests check the bound of the copies by counters rather than by
@@ -172,6 +184,7 @@ pub unsafe extern "C" fn una_rt_start(
     meta_len: usize,
     entry: extern "C" fn() -> i64,
 ) -> c_int {
+    counted!(una_rt_start);
     let count = usize::try_from(argc).unwrap_or(0);
     let mut args = Vec::with_capacity(count);
     // The program name, `argv[0]`, is not an option.
@@ -225,6 +238,7 @@ fn ignore_sigpipe() {
 /// whole process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn una_rt_int_literal(digits: *const u8, len: usize) -> i64 {
+    counted!(una_rt_int_literal);
     // SAFETY: the caller passes `len` bytes at `digits` (this function's contract).
     let text = unsafe { text(digits, len) }.unwrap_or_default();
     values::int_literal(&text)
@@ -239,6 +253,7 @@ pub unsafe extern "C" fn una_rt_int_literal(digits: *const u8, len: usize) -> i6
 /// whole process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn una_rt_text_literal(bytes: *const u8, len: usize) -> i64 {
+    counted!(una_rt_text_literal);
     // SAFETY: the caller passes `len` bytes at `bytes` (this function's contract).
     let text = unsafe { text(bytes, len) }.unwrap_or_default();
     values::text_literal(&text)
@@ -281,6 +296,7 @@ macro_rules! exported {
             #[allow(clippy::too_many_arguments)]
             #[unsafe(no_mangle)]
             pub extern "C" fn $name($($arg: i64),*) -> i64 {
+                counted!($name);
                 $function($($arg),*)
             }
         )*
@@ -612,42 +628,49 @@ exported! {
 /// does, so a closure's code is always one the compiler made.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn una_rt_closure(code: i64, arity: i64) -> i64 {
+    counted!(una_rt_closure);
     values::closure(Code(code), arity)
 }
 
 /// Adds the code of an operation to an instance being built ([`values::push_op`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_push_op(instance: i64, code: i64) {
+    counted!(una_rt_push_op);
     values::push_op(instance, code);
 }
 
 /// Records an argument of an operation's event ([`host::event_arg`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_event_arg(site: i64, slot: i64, index: i64, value: i64) {
+    counted!(una_rt_event_arg);
     host::event_arg(site, slot, index, value);
 }
 
 /// Ends an operation's event ([`host::event_end`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_event_end(site: i64, slot: i64, value: i64, failed: i64) {
+    counted!(una_rt_event_end);
     host::event_end(site, slot, value, failed);
 }
 
 /// Adds a reference to a value ([`values::retain`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_retain(value: i64) {
+    counted!(una_rt_retain);
     values::retain(value);
 }
 
 /// Releases a reference to a value ([`values::release`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_release(value: i64) {
+    counted!(una_rt_release);
     values::release(value);
 }
 
 /// Adds a field, item or captured value to an object being built ([`values::push`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_push(object: i64, value: i64) {
+    counted!(una_rt_push);
     values::push(object, value);
 }
 
@@ -655,12 +678,14 @@ pub extern "C" fn una_rt_push(object: i64, value: i64) {
 /// instead ([`runtime::enter`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_enter(site: i64) -> i64 {
+    counted!(una_rt_enter);
     runtime::enter(usize::try_from(site).unwrap_or(usize::MAX))
 }
 
 /// Reports that `main` failed with `failure` (U6001), and releases it.
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_main_failed(failure: i64) {
+    counted!(una_rt_main_failed);
     runtime::main_failed(failure);
 }
 
@@ -670,6 +695,7 @@ pub extern "C" fn una_rt_main_failed(failure: i64) {
 /// linker drops the TLS stack from its executable (ADR 0074 H7).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_http_enable() {
+    counted!(una_rt_http_enable);
     runtime::enable_http();
 }
 
@@ -679,6 +705,7 @@ pub extern "C" fn una_rt_http_enable() {
 /// drops the serve threads from its executable (ADR 0074 H7).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_serve_enable() {
+    counted!(una_rt_serve_enable);
     runtime::enable_serve();
 }
 
@@ -686,6 +713,7 @@ pub extern "C" fn una_rt_serve_enable() {
 /// the task must stop instead ([`runtime::budget`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_budget(site: i64) -> i64 {
+    counted!(una_rt_budget);
     runtime::budget(usize::try_from(site).unwrap_or(usize::MAX))
 }
 
@@ -693,18 +721,21 @@ pub extern "C" fn una_rt_budget(site: i64) -> i64 {
 /// ([`crate::deadline::enter`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_deadline_enter(ms: i64) {
+    counted!(una_rt_deadline_enter);
     crate::deadline::enter(ms);
 }
 
 /// Starts an iteration of a `for ever within` loop ([`crate::deadline::iteration`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_deadline_iteration() {
+    counted!(una_rt_deadline_iteration);
     crate::deadline::iteration();
 }
 
 /// Leaves a `for ever within` loop ([`crate::deadline::leave`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_deadline_leave() {
+    counted!(una_rt_deadline_leave);
     crate::deadline::leave();
 }
 
@@ -712,6 +743,7 @@ pub extern "C" fn una_rt_deadline_leave() {
 /// ([`crate::deadline::within_enter`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_within_enter(ms: i64) -> i64 {
+    counted!(una_rt_within_enter);
     crate::deadline::within_enter(ms)
 }
 
@@ -720,12 +752,14 @@ pub extern "C" fn una_rt_within_enter(ms: i64) -> i64 {
 /// the task stops on ([`crate::deadline::within_end`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_within_end(id: i64, stopped: i64) -> i64 {
+    counted!(una_rt_within_end);
     crate::deadline::within_end(id, stopped)
 }
 
 /// The next tick of a driven program's loop, or 0 when it stops ([`runtime::drive_tick`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_drive_tick() -> i64 {
+    counted!(una_rt_drive_tick);
     runtime::drive_tick()
 }
 
@@ -733,12 +767,14 @@ pub extern "C" fn una_rt_drive_tick() -> i64 {
 /// `started` iterations ([`runtime::ever_start`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_ever_start(started: i64) -> i64 {
+    counted!(una_rt_ever_start);
     runtime::ever_start(started)
 }
 
 /// Leaves the body of a `for ever` ([`runtime::ever_end`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_ever_end() {
+    counted!(una_rt_ever_end);
     runtime::ever_end();
 }
 
@@ -746,24 +782,28 @@ pub extern "C" fn una_rt_ever_end() {
 /// alone marked it.
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_quiet_enter(hush: i64) {
+    counted!(una_rt_quiet_enter);
     runtime::quiet_enter(hush != 0);
 }
 
 /// Leaves a `quiet` expression ([`runtime::quiet_leave`]), with the `hush` it entered with.
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_quiet_leave(hush: i64) {
+    counted!(una_rt_quiet_leave);
     runtime::quiet_leave(hush != 0);
 }
 
 /// 1 when the task must stop before an operation ([`runtime::poll`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_poll() -> i64 {
+    counted!(una_rt_poll);
     runtime::poll()
 }
 
 /// 1 when the task the thread runs stopped in an operation ([`runtime::stopped`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_stopped() -> i64 {
+    counted!(una_rt_stopped);
     runtime::stopped()
 }
 
@@ -771,30 +811,35 @@ pub extern "C" fn una_rt_stopped() -> i64 {
 /// ([`runtime::operation_begin`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_operation_begin() {
+    counted!(una_rt_operation_begin);
     runtime::operation_begin();
 }
 
 /// Ends the operation in progress ([`runtime::operation_end`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_operation_end() {
+    counted!(una_rt_operation_end);
     runtime::operation_end();
 }
 
 /// Runs the tasks of `together` at `site` ([`tasks::together`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_together(closures: i64, site: i64) -> i64 {
+    counted!(una_rt_together);
     tasks::together(closures, usize::try_from(site).unwrap_or(usize::MAX))
 }
 
 /// Runs the tasks of `together for` at `site` ([`tasks::together_for`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_together_for(closure: i64, items: i64, site: i64) -> i64 {
+    counted!(una_rt_together_for);
     tasks::together_for(closure, items, usize::try_from(site).unwrap_or(usize::MAX))
 }
 
 /// Runs the branches of `first of` at `site` ([`tasks::first_of`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_first_of(closures: i64, site: i64) -> i64 {
+    counted!(una_rt_first_of);
     tasks::first_of(closures, usize::try_from(site).unwrap_or(usize::MAX))
 }
 
@@ -802,6 +847,7 @@ pub extern "C" fn una_rt_first_of(closures: i64, site: i64) -> i64 {
 /// when `bounded` is 1: 0, or 2 when the task stops instead (`crate::started::tasks_begin`).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_tasks_begin(bound: i64, bounded: i64, site: i64) -> i64 {
+    counted!(una_rt_tasks_begin);
     crate::started::tasks_begin(bound, bounded, usize::try_from(site).unwrap_or(usize::MAX))
 }
 
@@ -810,6 +856,7 @@ pub extern "C" fn una_rt_tasks_begin(bound: i64, bounded: i64, site: i64) -> i64
 /// stops instead (`crate::started::start`).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_start_task(closure: i64, site: i64, captures: i64) -> i64 {
+    counted!(una_rt_start_task);
     crate::started::start(
         closure,
         usize::try_from(site).unwrap_or(usize::MAX),
@@ -823,6 +870,7 @@ pub extern "C" fn una_rt_start_task(closure: i64, site: i64, captures: i64) -> i
 /// site: 0 after a host stop drained it, or 2 when the task stops (`driver::drive`).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_serve_drive(answer: i64, next: i64, site: i64) -> i64 {
+    counted!(una_rt_serve_drive);
     driver::drive(answer, next, site)
 }
 
@@ -837,6 +885,7 @@ pub extern "C" fn una_rt_serve_answer(
     value: i64,
     status: i64,
 ) -> i64 {
+    counted!(una_rt_serve_answer);
     driver::answer(reply, site, exchange, value, status)
 }
 
@@ -844,12 +893,14 @@ pub extern "C" fn una_rt_serve_answer(
 /// when `cancel` is 1, and waits for them (`crate::started::tasks_end`).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_tasks_end(cancel: i64) {
+    counted!(una_rt_tasks_end);
     crate::started::tasks_end(cancel);
 }
 
 /// How the last block of tasks ended ([`tasks::status`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_together_status() -> i64 {
+    counted!(una_rt_together_status);
     tasks::status()
 }
 
@@ -910,6 +961,7 @@ pub(crate) fn invoke(closure: i64, arg: Option<i64>, site: usize) -> (i64, i64) 
 /// Leaves a call.
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_leave() {
+    counted!(una_rt_leave);
     runtime::leave();
 }
 
@@ -918,12 +970,14 @@ pub extern "C" fn una_rt_leave() {
 /// 2026-12-11, D).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_enter_raised(site: i64) -> i64 {
+    counted!(una_rt_enter_raised);
     runtime::enter_raised(usize::try_from(site).unwrap_or(usize::MAX))
 }
 
 /// Leaves a call that [`una_rt_enter_raised`] entered ([`runtime::leave_raised`]).
 #[unsafe(no_mangle)]
 pub extern "C" fn una_rt_leave_raised() {
+    counted!(una_rt_leave_raised);
     runtime::leave_raised();
 }
 
