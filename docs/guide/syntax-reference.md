@@ -2117,7 +2117,7 @@ una [--json] [--color never|auto|always] <COMMAND>
 - A query that hits it is `unknown` with reason `wallclock` (U5002), marked non-deterministic in the build report.
 - `--solver-memory` is the memory limit of each solver query, from 256 to 1048576 MiB, 4096 by default; another value is a usage error.
 
-**Phase timings.** `una check` and `una build` take `--timings <file>`, which writes the wall time of each phase (`load`, `parse`, `names`, `types`, `lock`, `obligations`, `smt`, and for `una build` `codegen` and `link`) and the proof cache's hits and misses to the file: one `una.timings/1` document with `--json`, a table otherwise. The command's output, exit code and executable are the same with and without it. The schema and the phases are in `docs/compiler/timings.md` of the repository; the flag is a toolchain measurement, not part of the specification.
+**Phase timings.** `una check` and `una build` take `--timings <file>`, which writes the wall time of each phase (`load`, `parse`, `names`, `types`, `lock`, `obligations`, `smt`, and for `una build` `codegen` and `link`) and the proof cache's hits and misses to the file: one `una.timings/1` document with `--json`, a table otherwise. The command's output, exit code and executable are the same with and without it. `spec/13 §5` states the flag and the schema; `docs/compiler/timings.md` of the repository describes each phase.
 
 **`una run`**
 

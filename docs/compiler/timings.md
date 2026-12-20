@@ -2,7 +2,7 @@
 
 `una check` and `una build` take `--timings <FILE>` (#3144). The flag writes the wall time of each phase of the command, and the proof cache's hits and misses, to `FILE`. It exists to measure where the time of a check or a build goes before work on a phase is chosen: by Amdahl's law, speeding up one phase helps only in proportion to its share.
 
-The flag is a toolchain measurement, not part of the language or of the specification. The command line of `spec/13 §5` does not list it, and the document is not an Agent ABI schema of `spec/13`. Its schema is versioned all the same, by the rules of ADR 0076, so agents and una-bench can read it.
+The flag is normative toolchain behavior, stated in one sentence of [`spec/13 §5`](../spec/13-diagnostics-and-abi.md), the command line (v0.6, #3144): what the file holds, the key order of `una.timings/1`, that nothing else of the command's output changes, and the versioning rule. If this page and the spec disagree, the spec wins. This page is the longer description: what each phase covers, the meaning of each key, and the table. It changes nothing in the language.
 
 ## What the flag changes
 
