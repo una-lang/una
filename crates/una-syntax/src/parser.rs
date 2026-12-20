@@ -1680,16 +1680,18 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// The range of `in` and of a `when` arm: its bounds are literals, a float literal from
+    /// edition 0.3 (ADR 0114 rule 5.6), which only the lexer of that edition produces.
     fn range(&mut self) -> Parse<Range> {
         let start = self.span();
-        let low = self.signed_int()?;
+        let low = self.range_bound()?;
         let exclusive = if self.eat(&TokenKind::DotDotLt) {
             true
         } else {
             self.expect(&TokenKind::DotDot, "`..` or `..<`")?;
             false
         };
-        let high = self.signed_int()?;
+        let high = self.range_bound()?;
         Ok(Range {
             low,
             high,
@@ -1698,8 +1700,9 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// The range of a type: in edition 0.5, a bound may name a module constant,
-    /// `signed_int | lower_ident` (ADR 0126 rule 9).
+    /// The range of a type: a bound is an integer literal, or from edition 0.3 a float literal
+    /// (ADR 0114 rule 1.3, ADR 0120 rule 2), and in edition 0.5 it may name a module constant,
+    /// `signed_int | signed_float | lower_ident` (ADR 0126 rule 9).
     fn type_range(&mut self) -> Parse<Range> {
         let start = self.span();
         let low = self.type_bound()?;
@@ -1724,24 +1727,32 @@ impl<'a> Parser<'a> {
             return Ok(SignedInt {
                 negative: false,
                 digits: String::new(),
+                float: false,
                 span: ident.span,
                 constant: Some(Box::new(ident)),
             });
         }
-        self.signed_int()
+        self.range_bound()
     }
 
-    fn signed_int(&mut self) -> Parse<SignedInt> {
+    /// A literal bound of a range: `[ "-" ] ( int_lit | float_lit )`. A float literal is a
+    /// token only from edition 0.3, so earlier editions read an integer, as before.
+    fn range_bound(&mut self) -> Parse<SignedInt> {
         let start = self.span();
         let negative = self.eat(&TokenKind::Minus);
-        let TokenKind::Int(digits) = self.peek() else {
-            return Err(self.unexpected("an integer"));
+        let (digits, float) = match self.peek() {
+            TokenKind::Int(digits) => (digits.clone(), false),
+            TokenKind::Float(text) => (text.clone(), true),
+            _ if self.keywords >= KeywordSet::V0_3 => {
+                return Err(self.unexpected("an integer or a float literal"));
+            }
+            _ => return Err(self.unexpected("an integer")),
         };
-        let digits = digits.clone();
         self.advance();
         Ok(SignedInt {
             negative,
             digits,
+            float,
             span: self.since(start),
             constant: None,
         })

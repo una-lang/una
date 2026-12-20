@@ -1,0 +1,20 @@
+-- test: a decimal bound with a nonzero digit beyond the scale is U2037, an integer bound over `Decimal[s]` is U2001; over `F32`, a bound that rounds to an infinity as binary32 is U2031 and a zero bound is U2033; a range test over a decimal is U2001
+-- spec: spec/29 §16
+-- expect: error U2037 at src/m.una:12:31
+-- expect: error U2001 at src/m.una:14:32
+-- expect: error U2031 at src/m.una:16:28
+-- expect: error U2033 at src/m.una:18:25
+-- expect: error U2001 at src/m.una:20:37
+module m
+
+pub kind Fits = Decimal[2] in 0.10..1.5
+
+pub kind Fine = Decimal[2] in 0.005..1.00
+
+pub kind Whole = Decimal[2] in 0..100.00
+
+pub kind Big = F32 in 1.0..1.0e39
+
+pub kind Level = F32 in 0.0..1.0
+
+pub inside(p: Decimal[2]) -> Bool = p in 0.00..1.00

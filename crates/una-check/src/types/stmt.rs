@@ -2036,9 +2036,17 @@ impl<'a> Checker<'_, 'a, '_> {
                 }
                 PatternKind::Range(range) => {
                     value_arms = true;
-                    // A range arm over a fixed-width value: its bounds take its type
-                    // (`spec/18 §2`).
-                    if let Ty::Fixed(int) = self.resolve(&scrutinee) {
+                    let float_bounds = range.low.float || range.high.float;
+                    let integer = super::range::RangeNumber::of(&self.number_of(&scrutinee))
+                        .filter(|n| matches!(n, super::range::RangeNumber::Integer(_)));
+                    // A float bound of an arm over an integer value is U2001 (ADR 0114 rule
+                    // 2.6).
+                    if let Some(number) = integer.filter(|_| float_bounds) {
+                        super::range::check_bounds(self.report, number, range, "");
+                        problem = true;
+                    } else if let Ty::Fixed(int) = self.resolve(&scrutinee) {
+                        // A range arm over a fixed-width value: its bounds take its type
+                        // (`spec/18 §2`).
                         self.range_bounds(range, int);
                     } else if self.is_float(&self.number_of(&scrutinee)) {
                         // ADR 0114 rule 5.6: a range is never a pattern over an `F64`, nor over

@@ -79,6 +79,8 @@ After a `level`, `[` always starts the label's categories. A labeled list type i
 
 (v0.5, ADR 0126 rule 9.) In edition `0.5`, each bound of the `range` of a type MAY also name a module constant, `bound = signed_int | lower_ident`. The name MUST resolve to a constant of an integer type (U1001 if it does not resolve, U2002 if it is not a constant or not an integer), whose value is substituted before the range is read; a constant MUST NOT be used in its own type (U1011). The ranges of expressions and patterns keep their integer bounds.
 
+(v0.3, ADR 0114 rules 1.3 and 5; ADR 0120 rule 2; clarification of 2026-12-20, #3366.) From edition `0.3`, a bound of every `range`, of a type, of `in` and of a `when` arm, MAY also be a float literal, `bound = signed_int | signed_float`, with `signed_float = [ "-" ] float_lit` (and in edition `0.5`, for the range of a type, `| lower_ident`). Float bounds are accepted over `F64`, and in edition `0.5` over `F32` and, as range sugar, `Decimal[s]` (`spec/29 §5` rule 7, `§16` rule 17, `§18` rule 17); over any other type they are a type error, never a different syntax.
+
 ## 3. Predicates and functions
 
 ```ebnf

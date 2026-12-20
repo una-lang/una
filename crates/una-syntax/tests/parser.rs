@@ -140,6 +140,57 @@ fn kind_bodies() {
     );
 }
 
+/// #3366: from edition 0.3 a range's bound may be a float literal, with or without `-`, in a
+/// type's range sugar, in `in` and in a `when` arm (ADR 0114 rules 1.3 and 5.6, ADR 0120 rule
+/// 2); before it, the bound stays an integer and `0.25` is the error it was.
+#[test]
+fn float_bounds_of_ranges_3366() {
+    let parsed = parse_source_in(
+        "module t\n\npub kind Ratio = F64 in 0.25..4.0\n\nkind Below = F64 in -1.5..<-0.5\n\nf(x: F64) -> Bool = x in 0.5..1.0e3\n",
+        Some(KeywordSet::V0_3),
+    );
+    assert_eq!(parsed.errors, Vec::<String>::new());
+    assert!(
+        parsed.tree.contains("{F64 in 0.25..4.0}") && parsed.tree.contains("{F64 in -1.5..<-0.5}"),
+        "{}",
+        parsed.tree
+    );
+    let DeclKind::Kind(kind) = &parsed.file.decls[0].kind else {
+        panic!("a kind")
+    };
+    let una_syntax::ast::KindBody::Alias { ty, .. } = &kind.body else {
+        panic!("an alias")
+    };
+    let range = ty.range.as_ref().unwrap();
+    assert!(range.low.float && range.high.float && !range.low.negative);
+    assert_eq!(
+        (range.low.digits.as_str(), range.high.digits.as_str()),
+        ("0.25", "4.0")
+    );
+    // An integer bound stays an integer, and the two kinds of bound may meet: the checker
+    // decides which the type takes.
+    let mixed = parse_source_in(
+        "module t\n\nkind K = F64 in 0..4.0\n",
+        Some(KeywordSet::V0_3),
+    );
+    assert_eq!(mixed.errors, Vec::<String>::new());
+    let earlier = parse_source("module t\n\nkind Ratio = Int in 0.25..4\n");
+    assert_eq!(earlier.errors.len(), 1, "{:?}", earlier.errors);
+    assert!(
+        earlier.errors[0].starts_with("U0101 3:"),
+        "{:?}",
+        earlier.errors
+    );
+    let missing = parse_source_in(
+        "module t\n\nkind K = F64 in ..4.0\n",
+        Some(KeywordSet::V0_3),
+    );
+    assert_eq!(
+        missing.errors,
+        ["U0101 3:17 unexpected `..`, expected an integer or a float literal"]
+    );
+}
+
 #[test]
 fn a_bar_inside_brackets_does_not_make_a_sum() {
     // The line has `|` only inside brackets, so the body is an alias whose type is malformed.

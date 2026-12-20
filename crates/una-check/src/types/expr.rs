@@ -185,13 +185,60 @@ impl<'a> Checker<'_, 'a, '_> {
             ExprKind::Is { value, target } => self.is(value, target, span),
             ExprKind::In { value, range } => {
                 let found = self.infer(value, None);
+                let float_bounds = range.low.float || range.high.float;
                 match self.resolve(&found).magnitude().clone() {
+                    // A range test over an `F64` or an `F32` compares by totalOrder with float
+                    // bounds (ADR 0114 rule 5.6, ADR 0120 rule 5), measured or not.
+                    number @ (Ty::F64 | Ty::F32) => {
+                        if let Some(number) = super::range::RangeNumber::of(&number) {
+                            let text = self.report.text(value.span).to_owned();
+                            let text = if matches!(
+                                value.kind,
+                                ExprKind::Name(_)
+                                    | ExprKind::Paren(_)
+                                    | ExprKind::Field { .. }
+                                    | ExprKind::MethodCall { .. }
+                                    | ExprKind::It
+                            ) {
+                                text
+                            } else {
+                                format!("({text})")
+                            };
+                            super::range::check_bounds(self.report, number, range, &text);
+                        }
+                    }
+                    // An integer value has integer bounds: a float bound is U2001.
+                    Ty::Int | Ty::Fixed(_) if float_bounds => {
+                        if let Some(number) =
+                            super::range::RangeNumber::of(self.resolve(&found).magnitude())
+                        {
+                            super::range::check_bounds(self.report, number, range, "");
+                        }
+                    }
                     // A range over a fixed-width value takes its type, and over any integer
                     // type in a clause (`spec/18 §2`). Its literal bounds take a measured
                     // value's unit (ADR 0104 rule 3).
                     Ty::Fixed(int) if !self.in_clause() => self.range_bounds(range, int),
                     Ty::Fixed(_) => {}
                     Ty::Int if self.resolve(&found).unit().is_some() => {}
+                    // Float bounds make a value not yet known an `F64` (ADR 0114 rule 2.6); any
+                    // other type, a decimal included, is U2001 there.
+                    _ if float_bounds => {
+                        if self.unify_at(
+                            value.span,
+                            &Ty::F64,
+                            &found,
+                            Role::Condition("the value tested by `in` with float bounds"),
+                        ) {
+                            let text = self.report.text(value.span).to_owned();
+                            super::range::check_bounds(
+                                self.report,
+                                super::range::RangeNumber::F64,
+                                range,
+                                &format!("({text})"),
+                            );
+                        }
+                    }
                     _ => {
                         self.unify_at(
                             value.span,

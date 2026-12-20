@@ -1,0 +1,11 @@
+-- test: range sugar over F64 excludes NaN, which totalOrder places above every value: an F64 known only not to be below the low bound or above the high one by IEEE comparison is not in the range, U5001
+-- spec: spec/29 §5
+-- expect: error U5001 at src/m.una:11:3
+module m
+
+pub kind Ratio = F64 in 0.25..4.0
+
+pub narrow(x: F64) -> Ratio
+  requires not x.ieee_lt(other: 0.25) and not x.ieee_gt(other: 4.0)
+=
+  x

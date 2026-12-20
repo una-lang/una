@@ -8,7 +8,7 @@ This page lists what this release of Una does not do, or does only with limits, 
 - **Proven means proven by the solver, relative to its encoding.** No certificate checks the solver's answer, and an obligation it cannot decide is an error, never a pass. See [Assurance in this release](#assurance-in-this-release).
 - **The formal model covers a fragment.** No server, collection, task or deadline is proven by it: their information flow is decided by the checker's rules and tested. See [Assurance in this release](#assurance-in-this-release).
 - **Much is tested, not proven:** the native executable against the interpreter, the security hunts and the timing oracles. See [Assurance in this release](#assurance-in-this-release).
-- **Some numeric forms of edition `0.5` are not implemented yet,** such as ranges with float bounds and `simd required`. See [Numerics and collections](#numerics-and-collections).
+- **Some numeric forms of edition `0.5` are not implemented yet,** such as a range test over a decimal and `simd required`. See [Numerics and collections](#numerics-and-collections).
 - **A product of two variables is refused in a contract and unproven in code,** in editions up to `0.5`. See [Products of two variables](#products-of-two-variables).
 - **Servers do not serve `https` yet,** and three of their limits have no share per peer. See [Servers](#servers).
 - **A deadline cuts only three kinds of waits,** and the labels of concurrent work are coarser than the design intends. See [Tasks and timing](#tasks-and-timing).
@@ -42,7 +42,7 @@ A guarantee of this release is proven, tested, trusted, assumed or human-reviewe
 
 These limits are those of [`spec/28`](../spec/28-collections.md) and [`spec/29`](../spec/29-numerics.md), in edition `0.5`.
 
-- **No range with float or decimal bounds.** `x in 0.5..1.0` is a syntax error (U0101, "expected an integer"), and so is `Decimal[2] in 0.00..100.00`; a range with integer bounds over an `F64` is U2001. Write the bound as a refinement with `where` (`spec/29`, "What has landed", and §16 rule 14).
+- **No range test over a decimal.** `x in 0.00..1.00` over a `Decimal[s]` is U2001; write the test with `<=` and `>=`. Range sugar on the type, `Decimal[2] in 0.00..100.00`, is accepted (`spec/29` §16 rules 14 and 17).
 - **Steps not landed yet.** `spec/29` lists, in each section, what is still refused until a later step: `simd required`, `to_finite`, and the `F32` and complex element types of dense values (§17, "What has landed"); the conversions between `Decimal[s]` and `F32` (§16 rule 14, §18 rule 15); and the hash of a complex value and complex elements of dense values (§19 rule 10).
 - **A list inside a `Map` value or a `List` element is copied by `append`.** The container still holds the list when `append` runs, so n appends to such lists that grow to O(n) items cost O(n²), with `get` and `set` and with `update` alike. Build each list in a `var` of its own and store it once, as the collections page shows. In-place update is tracked in [una#3063](https://github.com/una-lang/una/issues/3063) and is not shipped.
 - **Few methods in contracts.** In a contract, a `where` clause or a predicate, a `HashMap` or a `HashSet` offers only `.len` and `has`: its other methods there are U2014 (`spec/28 §7` rule 8).

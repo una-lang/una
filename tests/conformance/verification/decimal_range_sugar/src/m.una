@@ -1,0 +1,12 @@
+-- test: range sugar over `Decimal[2]` bounds the coefficient: a value clamped into [0.00, 100.00] is proven a `Percent`, and the sum of two percentages is refuted
+-- spec: spec/29 §16
+-- expect: error U5001 at src/m.una:12:46
+module m
+
+pub kind Percent = Decimal[2] in 0.00..100.00
+
+pub clamp(p: Decimal[2]) -> Percent = if p < 0.00 then 0.00 else if p > 100.00 then 100.00 else p
+
+pub low(p: Percent) -> Bool = p >= 0.00
+
+pub add(a: Percent, b: Percent) -> Percent = a + b

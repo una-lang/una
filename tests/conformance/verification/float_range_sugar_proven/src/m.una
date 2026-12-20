@@ -1,0 +1,26 @@
+-- test: range sugar over F64 means `a <= it and it <= b` by totalOrder: the inverse of a value in [0.25, 4.0] stays in it, a value of the range is never NaN, the exclusive bound of `..<` holds, and a range test in a clause gives the same fact
+-- spec: spec/29 §5
+-- expect: ok
+module m
+
+pub kind Ratio = F64 in 0.25..4.0
+
+pub kind Below = F64 in 0.5..<1.0
+
+pub inverse(x: Ratio) -> Ratio = 1.0 / x
+
+pub defined(x: Ratio) -> Bool
+  ensures result
+=
+  not x.is_nan() and x.is_finite()
+
+pub under(x: Below) -> Bool
+  ensures result
+=
+  x < 1.0 and x.ieee_ge(other: 0.5)
+
+pub twice(x: F64) -> F64
+  requires x in 0.5..1.0
+  ensures result in 1.0..2.0
+=
+  x + x

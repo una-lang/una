@@ -1,0 +1,6 @@
+-- test: range sugar with decimal bounds is of edition 0.5: in edition 0.4, `Decimal[2]` is a syntax error
+-- spec: spec/29 §16
+-- expect: error U0101 at src/m.una:6:28
+module m
+
+pub kind Percent = Decimal[2] in 0.00..100.00

@@ -1,0 +1,6 @@
+-- test: before edition 0.3 a range has integer bounds only: a float bound is a syntax error, as `1.0` is
+-- spec: spec/29 §13
+-- expect: error U0101 at src/m.una:6:26
+module m
+
+pub kind Ratio = Int in 0.25..4

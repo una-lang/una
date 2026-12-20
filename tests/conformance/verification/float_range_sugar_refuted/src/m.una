@@ -1,0 +1,8 @@
+-- test: a refutable fact over range sugar with float bounds is refuted with its counterexample: the sum of two values in [0.25, 4.0] is not always in it
+-- spec: spec/29 §5
+-- expect: error U5001 at src/m.una:8:40
+module m
+
+pub kind Ratio = F64 in 0.25..4.0
+
+pub add(a: Ratio, b: Ratio) -> Ratio = a + b

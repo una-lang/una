@@ -1,0 +1,8 @@
+-- test: edition 0.4 has range sugar with float bounds over F64, as edition 0.3 has
+-- spec: spec/29 §5
+-- expect: ok
+module m
+
+pub kind Ratio = F64 in 0.25..4.0
+
+pub inside(x: Ratio) -> Bool = x in 0.5..<1.0
