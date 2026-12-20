@@ -151,7 +151,7 @@ pub adjacency(size: Nat, edges: List[Edge]) -> List[List[Int]]
    - `change` cannot reach the list: a capture is U2018 (rule 4.4), and in any case a capture holds a reference, so the count is above 1 and nothing is lent (lambdas capture by value, `spec/17:122`).
    - A task copies values at the fork and the join (`spec/16:70`), so it never shares the list.
    - When `change` fails after a lend, the list, hole included, is released whole; by the move condition nothing reads it. Natively the hole is the word `0`, which is not a handle (`values.rs:479-481`, `:484-490`), and `release` skips it (`:645-650`). In the interpreter it is `Value::Unit`.
-6. **The interpreter.** A new arm beside `set` in the prelude's `update` (`machine.rs:4488-4491`, `:5483-5517`): the range check with the fault of `set` (`:5498-5512`); the lend when `Rc::get_mut` on the list succeeds; the call of `change` through `self.apply`, as `fold` calls its step (`:4760-4766`); the store with `Rc::make_mut`, which does not copy a list held once. Whether the receiver is given up follows the interpreter's dead-after test (`:1977-1989`), which must count the code a failure of `change` reaches (ADR 0072 D3); card 2 checks whether it does; if not, card 2 makes it count that code before the lend is used.
+6. **The interpreter.** A new arm beside `set` in the prelude's `update` (`machine.rs:4488-4491`, `:5483-5517`): the range check with the fault of `set` (`:5498-5512`); the lend when `Rc::get_mut` on the list succeeds; the call of `change` through `self.apply`, as `fold` calls its step (`:4760-4766`); the store with `Rc::make_mut`, which does not copy a list held once. Whether the receiver is given up follows the interpreter's dead-after test (`:1977-1989`), which must count the code a failure of `change` reaches (ADR 0072 D3) **[to be checked by the implementation card]**.
 7. **Native code.** Lowered at the call, as the higher-order prelude functions are (`crates/una-codegen/src/lower.rs:4298-4301`, `higher_order` at `:4429`, `apply` at `:3996`, `stop_on_failure` at `:4716`), with two runtime entries in the pattern of `set` and `set_owned` (`values.rs:3637-3680`): a lend for a receiver that moved, and a read with a kept reference otherwise; and a store, in place for a list held once.
 8. **No shape matcher.** Unlike the map half (#3291), which recognizes the steps that elaboration emits for `Map.update`, the list method is one call, and the existing move analysis decides whether its receiver is given up **[inference]**.
 
@@ -240,7 +240,6 @@ Variant c rewritten with `update`: N appends to one row cost O(N) amortized in t
   - A labeled index: D3 keeps it `public`; a later record may admit one.
   - Paths into elements, lenses, and move-out rules (Alternatives).
 - **The specification.** The spec changes listed in the header land with the implementation (card 4, after cards 2 and 3 merge), not with this record. Until then `docs/spec` does not describe `List.update`.
-- **Follow-up.** A lane S card checks whether a `secret` index into a `public` list's `set` is refused today. No conformance case pins a labeled index for the list's `set` (none was found in `tests/conformance/security`); `set` is not in the table of labeled prelude functions (`call.rs:3294-3419`), and its stub body is `unit`. If such an index is accepted today, that card is a finding of its own.
 - **Unchanged.** Every program of editions `0.1` to `0.5` keeps its result. The guide text that shows `update` for lists waits until the implementation merges, so planned work is never presented as shipped.
 
 ## Alternatives considered
@@ -311,22 +310,16 @@ Each case runs in both engines: the interpreter, and a built executable compared
 
 ## Cards
 
-Card numbers are given when the cards are filed. None starts before this record is on `main`.
+Card numbers are given when the cards are filed. None starts before this record is accepted.
 
 1. **`List.update` in the checker and the verifier, edition `0.6`.** The built-in method, the internal prelude function and its contract, the U1001 advice and U1002 clash, the label rules IF-a to IF-e, the ledger entry, the edition test pair. Lane S (IFC rules of una-check, una-verify). Depends on the card that opens edition `0.6`; its refined-element case is pinned under #2998 (D5).
 2. **The interpreter.** The arm of rule 6.6, the lend, the conformance cases in the interpreter, the interpreter halves of the counters. Lane S (una-interp). Depends on card 1 and on #3290.
 3. **Native code.** The lowering and the two runtime entries of rule 6.7, their FFI exports, the native halves. Lane S (FFI); `values.rs` and codegen escalated. Depends on card 2.
 4. **Spec and guide.** The text of §7 and §8 in `spec/14`, `spec/16`, `spec/17`, `spec/07` and `spec/13`, and the guide's per-index growth pattern. Starts only when cards 2 and 3 have merged.
-5. **Lane S check of a labeled index into the list's `set`** (Consequences, Follow-up). Independent of cards 1 to 4.
 
 ## Not verified at acceptance
 
-- Nothing was run for this record: no `una`, `cargo` or Z3. Every snippet is unchecked; the implementation cards (1 to 3) write and check each.
-- The timings of #3026 come from that issue's comment, one run each on a loaded machine. The scaling tests of the implementation measure the new form.
-- The implementation checks each of these before relying on it; where a check fails, the card changes its design and its record says so:
-  - card 1 checks whether the checker reports U2018 for a capture of the receiver in `change` (rule 4.4; R5); whether it does today for `Map.update` is not known;
-  - card 1 checks whether an internal prelude function of the dense pattern accepts `uses of` and `fails of` clauses (the map stub has them, `map_0_4.una:11-12`);
-  - card 1 checks that the list method does not reach the map's `OfRaise::Update` case (IF-e);
-  - card 2 checks whether the interpreter's dead-after test counts the code a failure reaches (rule 6.6);
-  - card 5 checks how a labeled index into the list's `set` is checked today.
-- "No new encoding" (rule 3.5) and "no shape matcher" (rule 6.8) are inferences from reading; the lane S reviews of cards 1 and 3 check them. That `List.update` into a `List[Pos]` shows the #2998 gap (rule 3.4) is an inference, not run.
+- Nothing was run: no `una`, `cargo` or Z3. Every snippet is unchecked.
+- The timings of #3026 come from that issue's comment, one run each on a loaded machine.
+- Not checked: that the checker reports U2018 for a capture of the receiver in `Map.update`'s `change` today (rule 4.4); that the interpreter's dead-after test counts the code a failure reaches (rule 6.6); how a labeled index into the list's `set` is checked today; that the dense pattern's internal function accepts `uses of` and `fails of` clauses (the map stub has them, `map_0_4.una:11-12`).
+- "No new encoding" (rule 3.5) and "no shape matcher" (rule 6.8) are inferences from reading.
