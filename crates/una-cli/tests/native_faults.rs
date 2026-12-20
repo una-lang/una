@@ -717,3 +717,232 @@ fn a_wrong_sign_fact_costs_a_wrong_remainder_never_a_crash_1983() {
     assert_eq!(&lines[1..], ["0", "609", "582344007"], "{stdout}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The helpers of the P2a canaries (ADR 0107 rules 1 and 4, #3351): on each type of 32 bits or
+/// fewer, `+`, `-`, `*` and unary `-` whose left operand is raw, the result of a method, which
+/// native code computes on the raw integer, and conversions of a raw value.
+fn raw_helpers() -> String {
+    let mut text = String::new();
+    for int in ["I8", "I16", "I32", "U8", "U16", "U32"] {
+        let name = int.to_lowercase();
+        for (op, symbol) in [("add", "+"), ("sub", "-"), ("mul", "*")] {
+            text.push_str(&format!(
+                "{op}_{name}(x: {int}, y: {int}) -> {int} = x.bit_or(mask: 0) {symbol} y\n\n"
+            ));
+        }
+        text.push_str(&format!(
+            "neg_{name}(x: {int}) -> {int}\n=\n  const r = x.bit_or(mask: 0)\n  -r\n\n"
+        ));
+    }
+    for (from, to) in [
+        ("I8", "U16"),
+        ("I8", "U32"),
+        ("I16", "U32"),
+        ("U8", "I8"),
+        ("U16", "I16"),
+        ("U32", "I32"),
+        ("I8", "U8"),
+        ("I16", "U16"),
+        ("I32", "U32"),
+        ("I8", "U64"),
+        ("I32", "U64"),
+        ("I32", "I8"),
+        ("U32", "U16"),
+        ("I16", "U8"),
+    ] {
+        let (f, t) = (from.to_lowercase(), to.to_lowercase());
+        text.push_str(&format!(
+            "{f}_to_{t}(x: {from}) -> {to} = x.bit_or(mask: 0).to_{t}()\n\n"
+        ));
+    }
+    // `spec/18 §4`'s example of narrowing by range, then raw arithmetic on the result.
+    text.push_str("bumped(x: I8) -> U16 = x.bit_or(mask: 0).to_u16() + 1\n");
+    text
+}
+
+/// Each canary: its name, a call inside the range and what it prints, a call past it, and the
+/// fault's message.
+fn raw_canaries(cases: &[(&str, &str, &str, &str, String)]) {
+    let helpers = raw_helpers();
+    for (name, inside, printed, past, message) in cases {
+        agree(
+            name,
+            &module(
+                &helpers,
+                &[&format!("\"{{{inside}}}\""), &format!("\"{{{past}}}\"")],
+            ),
+            &format!("{printed}\n"),
+            Some(message),
+        );
+    }
+}
+
+/// ADR 0107 rules 1 and 4, P2a (#3351): raw `+`, `-`, `*` and unary `-` on the signed types
+/// fault at each edge with the interpreter's message, U8001 and exit code 3, and their
+/// in-range twins run on: greatest + 1, least - 1, least * -1 (2^31 for `I32`, past the type
+/// but inside 64 bits), `I32` least squared (2^62), and the negation of the least value.
+#[test]
+fn raw_arithmetic_on_signed_types_faults_in_both_engines_3351() {
+    let mut cases = Vec::new();
+    for (int, least, greatest) in [
+        ("I8", "-128", "127"),
+        ("I16", "-32768", "32767"),
+        ("I32", "-2147483648", "2147483647"),
+    ] {
+        let name = int.to_lowercase();
+        let (low, high): (i64, i64) = (least.parse().unwrap(), greatest.parse().unwrap());
+        cases.push((
+            format!("raw-add-{name}"),
+            format!("add_{name}({}, y: 1)", high - 1),
+            greatest.to_owned(),
+            format!("add_{name}({greatest}, y: 1)"),
+            outside("+", int),
+        ));
+        cases.push((
+            format!("raw-sub-{name}"),
+            format!("sub_{name}({}, y: 1)", low + 1),
+            least.to_owned(),
+            format!("sub_{name}({least}, y: 1)"),
+            outside("-", int),
+        ));
+        cases.push((
+            format!("raw-mul-{name}"),
+            format!("mul_{name}({least}, y: 1)"),
+            least.to_owned(),
+            format!("mul_{name}({least}, y: -1)"),
+            outside("*", int),
+        ));
+        cases.push((
+            format!("raw-neg-{name}"),
+            format!("neg_{name}({})", low + 1),
+            greatest.to_owned(),
+            format!("neg_{name}({least})"),
+            outside("neg", int),
+        ));
+    }
+    cases.push((
+        "raw-square-i32".to_owned(),
+        "mul_i32(-46341, y: 46340)".to_owned(),
+        "-2147441940".to_owned(),
+        "mul_i32(-2147483648, y: -2147483648)".to_owned(),
+        outside("*", "I32"),
+    ));
+    let cases: Vec<(&str, &str, &str, &str, String)> = cases
+        .iter()
+        .map(|(a, b, c, d, e)| (a.as_str(), b.as_str(), c.as_str(), d.as_str(), e.clone()))
+        .collect();
+    raw_canaries(&cases);
+}
+
+/// ADR 0107 rules 1 and 4, P2a (#3351): raw `+`, `-`, `*` and unary `-` on the unsigned types
+/// fault at each edge with the interpreter's message, and their twins run on: greatest + 1,
+/// `0 - 1`, greatest squared (past 2^63 for `U32`, read unsigned), and the negation of 1 and of
+/// the greatest value, since `-` of an unsigned value holds only for 0 (`spec/18 §3`).
+#[test]
+fn raw_arithmetic_on_unsigned_types_faults_in_both_engines_3351() {
+    let mut cases = Vec::new();
+    for (int, greatest) in [("U8", "255"), ("U16", "65535"), ("U32", "4294967295")] {
+        let name = int.to_lowercase();
+        let high: i64 = greatest.parse().unwrap();
+        cases.push((
+            format!("raw-add-{name}"),
+            format!("add_{name}({}, y: 1)", high - 1),
+            greatest.to_owned(),
+            format!("add_{name}({greatest}, y: 1)"),
+            outside("+", int),
+        ));
+        cases.push((
+            format!("raw-sub-{name}"),
+            format!("sub_{name}(1, y: 1)"),
+            "0".to_owned(),
+            format!("sub_{name}(0, y: 1)"),
+            outside("-", int),
+        ));
+        cases.push((
+            format!("raw-mul-{name}"),
+            format!("mul_{name}({greatest}, y: 1)"),
+            greatest.to_owned(),
+            format!("mul_{name}({greatest}, y: {greatest})"),
+            outside("*", int),
+        ));
+        cases.push((
+            format!("raw-neg-one-{name}"),
+            format!("neg_{name}(0)"),
+            "0".to_owned(),
+            format!("neg_{name}(1)"),
+            outside("neg", int),
+        ));
+        cases.push((
+            format!("raw-neg-top-{name}"),
+            format!("neg_{name}(0)"),
+            "0".to_owned(),
+            format!("neg_{name}({greatest})"),
+            outside("neg", int),
+        ));
+    }
+    let cases: Vec<(&str, &str, &str, &str, String)> = cases
+        .iter()
+        .map(|(a, b, c, d, e)| (a.as_str(), b.as_str(), c.as_str(), d.as_str(), e.clone()))
+        .collect();
+    raw_canaries(&cases);
+}
+
+/// ADR 0107 rules 1 and 4, P2a (#3351), and `spec/18 §4` rule 4: narrowing is by range, not
+/// width. A conversion of a raw value whose target's range does not hold the source's tests
+/// the value, so `I8` to `U16` and `U32`, `I16` to `U32`, every sign flip of one width, and a
+/// signed type to `U64` fault with the interpreter's message one past the target's edge, as a
+/// conversion to a narrower type does; their twins at the edge run on. A raw `-1` of `I8`
+/// never becomes 65535 nor, plus 1, 0.
+#[test]
+fn a_raw_conversion_narrowing_by_range_faults_in_both_engines_3351() {
+    // Each conversion: its helper, a value at the target's edge and one past it, and the target.
+    let conversions = [
+        ("i8_to_u16", "127", "-1", "U16"),
+        ("i8_to_u16", "0", "-128", "U16"),
+        ("i8_to_u32", "0", "-1", "U32"),
+        ("i16_to_u32", "32767", "-1", "U32"),
+        ("u8_to_i8", "127", "128", "I8"),
+        ("u16_to_i16", "32767", "32768", "I16"),
+        ("u32_to_i32", "2147483647", "2147483648", "I32"),
+        ("i8_to_u8", "0", "-1", "U8"),
+        ("i16_to_u16", "0", "-1", "U16"),
+        ("i32_to_u32", "0", "-1", "U32"),
+        ("i8_to_u64", "127", "-1", "U64"),
+        ("i32_to_u64", "0", "-2147483648", "U64"),
+        ("i32_to_i8", "127", "128", "I8"),
+        ("i32_to_i8", "-128", "-129", "I8"),
+        ("u32_to_u16", "65535", "65536", "U16"),
+        ("i16_to_u8", "255", "256", "U8"),
+        ("bumped", "0", "-1", "U16"),
+    ];
+    let cases: Vec<(String, String, String, String, String)> = conversions
+        .iter()
+        .map(|(helper, edge, past, to)| {
+            // `bumped` adds 1 to the converted value.
+            let printed = if *helper == "bumped" {
+                "1".to_owned()
+            } else {
+                (*edge).to_owned()
+            };
+            (
+                format!(
+                    "raw-{}-{}",
+                    helper.replace('_', "-"),
+                    past.replace('-', "minus")
+                ),
+                format!("{helper}({edge})"),
+                printed,
+                format!("{helper}({past})"),
+                format!(
+                    "`to_{}` of a value outside `{to}`, which an `overflow` obligation excludes",
+                    to.to_lowercase()
+                ),
+            )
+        })
+        .collect();
+    let cases: Vec<(&str, &str, &str, &str, String)> = cases
+        .iter()
+        .map(|(a, b, c, d, e)| (a.as_str(), b.as_str(), c.as_str(), d.as_str(), e.clone()))
+        .collect();
+    raw_canaries(&cases);
+}

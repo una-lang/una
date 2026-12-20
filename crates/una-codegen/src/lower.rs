@@ -41,8 +41,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cranelift_codegen::entity::EntitySet;
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{AbiParam, Block, InstBuilder, MemFlagsData, StackSlot, Value, types};
+use cranelift_codegen::ir::{
+    AbiParam, Block, Function, Inst, InstBuilder, MemFlagsData, StackSlot, Value, types,
+};
 use cranelift_codegen::isa::TargetFrontendConfig;
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::Module;
@@ -486,6 +489,13 @@ pub(crate) struct Body<'p> {
     /// For a marked function, the count k of its results, the items of its Core result tuple;
     /// else 0.
     pub(crate) items: usize,
+    /// Whether it is the word-only entry of a function that `exact` code calls, directly or
+    /// through other word-only entries (ADR 0107 rules 1 and 4, ruling Q2 of #3319): its
+    /// arithmetic carries its `overflow` tests as anywhere else, but a fixed-width type there is
+    /// not a proof that a value fits it, since `exact` code computes past the type
+    /// (`spec/18 §2.4`). So it holds no raw value and takes no machine-width shortcut on a
+    /// word, as `exact` code does not, and its own calls take word-only entries too.
+    pub(crate) word_only: bool,
     /// The body.
     pub(crate) body: &'p Expr,
 }
@@ -507,6 +517,8 @@ struct Lowerer<'e, 'p, 'b> {
     /// Whether the code being lowered computes integers exactly (`Body::exact`): a fixed-width
     /// type there is not a proof that a value fits it.
     exact: bool,
+    /// Whether the body is a word-only entry ([`Body::word_only`]).
+    word_only: bool,
     /// The site words of the calls that stand under a raised program counter (ADR 0117
     /// amendment of 2026-12-11, D; `Program::raised_calls`): their calls enter with
     /// `una_rt_enter_raised` and leave with `una_rt_leave_raised`.
@@ -529,6 +541,11 @@ struct Lowerer<'e, 'p, 'b> {
     /// the word; every other use reads the word, through [`Lowerer::atom`], which tests its
     /// range first ([`Lowerer::raw_operand`] untags a word it does not find here).
     raw: BTreeMap<Value, Raw>,
+    /// Every raw value of the body, made by [`Lowerer::raw_value`] and by no other path (ADR
+    /// 0107 rules 1 and 4, P2a of #3319, #3351): a raw value is never a word, so none may reach
+    /// a call, a block's arguments or a return, where only words go. [`raw_crossing`] checks
+    /// that of the whole body once it is lowered.
+    raw_values: EntitySet<Value>,
     /// The cleanup ladders of the failure paths (#3345), shared by every exit of the body: the
     /// rung keyed `(parent, word, kind)` takes the failure as its one parameter, releases `word`
     /// under `kind`, and jumps to `parent` with the failure. A catch's block is the root of its
@@ -687,6 +704,7 @@ pub(crate) fn function<'p>(
         pinned,
         stop,
         exact: body.exact,
+        word_only: body.word_only,
         raised_sites: BTreeSet::new(),
         entered_raised: Vec::new(),
         unboxable,
@@ -697,6 +715,7 @@ pub(crate) fn function<'p>(
         returns: None,
         sret: None,
         reads,
+        raw_values: EntitySet::new(),
     };
     let mut env = Env::new();
     if let Some((values, caps)) = &body.this {
@@ -793,8 +812,35 @@ pub(crate) fn function<'p>(
     let two = lowerer.builder.ins().iconst(types::I64, 2);
     lowerer.give_back(two, None, word)?;
     lowerer.builder.seal_all_blocks();
+    // ADR 0107 rule 4 (P2a of #3319, #3351): a raw value never crosses into a word position.
+    if let Some((inst, value)) = raw_crossing(lowerer.builder.func, &lowerer.raw_values) {
+        return Err(internal(format!(
+            "the raw value {value} reaches a word position at `{}`",
+            lowerer.builder.func.dfg.display_inst(inst)
+        )));
+    }
     lowerer.builder.finalize(config);
     Ok(())
+}
+
+/// The first instruction of `func` that passes a value of `raw` where only words go, with
+/// that value: a call's argument, a branch's or a jump's block argument, or a returned value
+/// (ADR 0107 rule 4: a raw value is boxed at every word position; P2a of #3319, #3351). Raw
+/// values are read only by the instructions that compute on them, box them or test them.
+/// O(n) in the instructions of `func`.
+fn raw_crossing(func: &Function, raw: &EntitySet<Value>) -> Option<(Inst, Value)> {
+    func.layout.blocks().find_map(|block| {
+        func.layout.block_insts(block).find_map(|inst| {
+            let opcode = func.dfg.insts[inst].opcode();
+            if !(opcode.is_call() || opcode.is_branch() || opcode.is_return()) {
+                return None;
+            }
+            func.dfg
+                .inst_values(inst)
+                .find(|value| raw.contains(*value))
+                .map(|value| (inst, value))
+        })
+    })
 }
 
 impl<'p> Lowerer<'_, 'p, '_> {
@@ -1012,7 +1058,12 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         }
                     };
                     env.insert(name.clone(), (bound, ty.clone()));
-                    scope.push((bound, kind));
+                    // ADR 0107 rule 1, "never retained, released" (P2a of #3319, #3351): the
+                    // word made from a raw value is a small integer, never a handle, so no scope
+                    // owns it and no failure path tests it for a release.
+                    if !self.raw.contains_key(&bound) {
+                        scope.push((bound, kind));
+                    }
                     expr = body;
                 }
                 Expr::If {
@@ -2459,7 +2510,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             .collect();
         let id = self
             .emitter
-            .lambda(params, body, captures, caps, self.exact)?;
+            .lambda(params, body, captures, caps, (self.exact, self.word_only))?;
         let address = abi::address_of(&mut self.emitter.module, &mut self.builder, id)?;
         // The lambda takes the closure and `params`, as `Emitter::lambda` declares it: the
         // runtime checks this arity before it calls the code on a task's thread (#424).
@@ -3061,7 +3112,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
         scope: &Scope,
         catch: &Catch,
     ) -> Result<Returned, CodegenError> {
-        let callee = self.emitter.function_entry(function, borrowed)?;
+        // From `exact` code, or from a word-only entry, the callee's word-only entry
+        // (ruling Q2 of #3319): an argument may lie outside its fixed-width type there.
+        let word_only = self.exact || self.word_only;
+        let callee = self.emitter.function_entry(function, borrowed, word_only)?;
         let mut args = args.to_vec();
         // After the arguments, the type descriptor of each constrained type parameter: a
         // constant for a known type, the caller's own for its type parameter (`spec/20 §7`).
@@ -3450,7 +3504,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let name = self.literal("una_rt_text_literal", &handler.name)?;
         let instance = self.call("una_rt_handler_instance", &[name])?;
         for op in ops {
-            let id = self.emitter.handler_op(handler, op)?;
+            // Made in `exact` code or a word-only entry, its operations are word-only too
+            // (ruling Q2 of #3319).
+            let word_only = self.exact || self.word_only;
+            let id = self.emitter.handler_op(handler, op, word_only)?;
             let address = abi::address_of(&mut self.emitter.module, &mut self.builder, id)?;
             self.runtime("una_rt_push_op", &[instance, address]);
         }
@@ -3673,9 +3730,16 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 // fewer, outside `exact` code, computes raw and inline, with no runtime call.
                 if let Prim::Fixed(op, int) = *prim
                     && raw_type(int)
-                    && !self.exact
+                    && self.trusted()
                 {
                     return self.fixed_inline(op, int, args, env, *span);
+                }
+                // ADR 0107 rules 1 and 4, P2a (#3351): `+`, `-`, `*`, unary `-`, comparisons
+                // and conversions on a raw operand compute raw, inline.
+                if self.trusted()
+                    && let Some(value) = self.raw_prim(*prim, args, ty, env, *span)?
+                {
+                    return Ok(value);
                 }
                 // On values of a constrained type parameter, comparisons and `to_int()` read the
                 // parameter's type descriptor (`spec/20 §7`).
@@ -3767,9 +3831,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         _ => false,
                     };
                 }
+                // A machine-width shortcut on a word needs the type to prove the value fits.
                 let width = Width {
-                    operands: machine && !self.exact,
-                    result: range::machine_width(ty) && !self.exact,
+                    operands: machine && self.trusted(),
+                    result: range::machine_width(ty) && self.trusted(),
                     fixed: match ty {
                         Type::Base {
                             base: Base::Fixed(int),
@@ -3778,7 +3843,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         _ => None,
                     },
                     unsigned_remainder: match (prim, args.as_slice()) {
-                        (Prim::Mod, [dividend, divisor]) if machine && !self.exact => {
+                        (Prim::Mod, [dividend, divisor]) if machine && self.trusted() => {
                             unsigned_remainder(dividend, divisor, env)
                         }
                         _ => None,
@@ -4342,7 +4407,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.check_unboxed(a_tag, a.payload);
         self.check_unboxed(b_tag, b.payload);
         let same = self.builder.ins().icmp(IntCC::Equal, a_tag, b_tag);
-        let equal = if !self.exact && payload_words_compare(ty) {
+        let equal = if self.trusted() && payload_words_compare(ty) {
             let payloads = self.builder.ins().icmp(IntCC::Equal, a.payload, b.payload);
             let both = self.builder.ins().band(same, payloads);
             self.flag(both)
@@ -4577,9 +4642,11 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.builder.ins().uextend(types::I64, flag)
     }
 
-    /// Calls the runtime function `name` on `value` when it is a handle.
+    /// Calls the runtime function `name` on `value` when it is a handle. A word made from a raw
+    /// value ([`Lowerer::raw`]) is a small integer, never a handle, so it is never counted (ADR
+    /// 0107 rule 1, P2a of #3319, #3351).
     fn counting(&mut self, name: &'static str, value: Value, kind: Kind) {
-        if !kind.counted() {
+        if !kind.counted() || self.raw.contains_key(&value) {
             return;
         }
         if kind.handle() {
@@ -5555,7 +5622,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
             // as in the interpreter (#2461).
             let inside = self.small_in(amount, 0, i128::from(int.bits()) - 1);
             self.fault_unless(inside, una_core::Fault::Shift(op, int), Some(amount), span);
-            Some(self.builder.ins().sshr_imm_s(amount, 1))
+            let amount = self.builder.ins().sshr_imm_s(amount, 1);
+            Some(self.raw_value(amount))
         } else {
             match rest.first() {
                 Some(operand) => Some(self.raw_operand(operand, int, env)?),
@@ -5569,10 +5637,198 @@ impl<'p> Lowerer<'_, 'p, '_> {
             None => return Err(internal(format!("`{}` lacks its operand", op.as_str()))),
         };
         let value = fixed_raw(&mut self.builder, op, int, a, b);
+        Ok(self.boxed(value, int))
+    }
+
+    /// `value`, recorded as a raw value of the body ([`Lowerer::raw_values`]): the one path by
+    /// which the lowering makes a raw value that another instruction reads as an integer of a
+    /// fixed-width type, or that the [`Lowerer::raw`] map holds. O(1).
+    fn raw_value(&mut self, value: Value) -> Value {
+        self.raw_values.insert(value);
+        value
+    }
+
+    /// Whether a fixed-width type here is a proof that a value fits it: outside `exact` code
+    /// and outside a word-only entry ([`Body::word_only`]). Only there does the lowering hold
+    /// a value raw (ADR 0107 rules 1 and 4), or take a machine-width shortcut on its word.
+    fn trusted(&self) -> bool {
+        !self.exact && !self.word_only
+    }
+
+    /// The canonical word of `value`, a raw value of `int`, the tagged integer `(value << 1) |
+    /// 1`, which the [`Lowerer::raw`] map ties to `value`: a value of a type of 32 bits or
+    /// fewer always fits a tagged word, so its boxing never allocates (`spec/18 §7`). Two
+    /// instructions, which the mid-end removes when no word use reads the word; each word use
+    /// tests its range first ([`Lowerer::atom`]).
+    fn boxed(&mut self, value: Value, int: una_core::IntType) -> Value {
+        let value = self.raw_value(value);
         let twice = self.builder.ins().ishl_imm_s(value, 1);
         let word = self.builder.ins().bor_imm_s(twice, 1);
         self.raw.insert(word, Raw { value, int });
-        Ok(word)
+        word
+    }
+
+    /// The raw value of type `int` that `atom` names, when the lowering holds one: a
+    /// binding of a word in the [`Lowerer::raw`] map, of that type.
+    fn raw_of(&self, atom: &Atom, env: &Env, int: una_core::IntType) -> Option<Raw> {
+        let Atom::Var(name) = atom else {
+            return None;
+        };
+        let (word, _) = env.get(name.as_str())?;
+        self.raw.get(word).copied().filter(|raw| raw.int == int)
+    }
+
+    /// The raw type of `atom`'s binding: a fixed-width type of 32 bits or fewer, refined or
+    /// not; `None` for a literal and for every other type.
+    fn raw_int_of(&self, atom: &Atom, env: &Env) -> Option<una_core::IntType> {
+        let Atom::Var(name) = atom else {
+            return None;
+        };
+        env.get(name.as_str()).and_then(|(_, ty)| raw_int(ty))
+    }
+
+    /// `prim` on `args` computed raw, inline, with no runtime call (ADR 0107 rules 1 and 4, P2a
+    /// of #3319, #3351), or `None` for the word path. The caller lowers it only in trusted code
+    /// ([`Lowerer::trusted`]), so a `checked` predicate or a reflect body, which computes
+    /// exactly, never reaches it.
+    ///
+    /// - `+`, `-` and `*` on a type of 32 bits or fewer, when an operand is raw: each operand's
+    ///   raw value ([`Lowerer::raw_operand`]), the operation in 64 bits, where it is exact (a
+    ///   product of two `I32` values is at most `2^62` in magnitude, one of two `U32` values is
+    ///   below `2^64` read unsigned), then the `overflow` test of `spec/18 §3` against the
+    ///   type's range ([`raw_fits`]): outside it, the run aborts at `span` with U8001 and the
+    ///   interpreter's message. When both operands are words, the word path stays: an unchecked
+    ///   machine operation and its range test, with no unboxing.
+    /// - Unary `-` on a type of 32 bits or fewer, raw whatever its operand: the word path is a
+    ///   call of `una_rt_int_neg`, which the raw form, an unboxing at most, never costs more
+    ///   than. Its `overflow` test is the same, so `-` of an unsigned value holds only for 0.
+    /// - A comparison, when an operand is raw: a signed comparison of the raw values, which
+    ///   hold the integers sign- or zero-extended to 64 bits.
+    /// - A conversion of a raw value: the narrowing test of `spec/18 §4` exactly when the
+    ///   target's range does not hold the source's, since narrowing is by range, not width
+    ///   (`I8` to `U16`, `U8` to `I8` and a signed type to `U64` are narrowing), then, to a type
+    ///   of 32 bits or fewer, a raw result, and to `I64`, `U64` or `Int`, the value's canonical
+    ///   word, a boxing that its word use tests (ADR 0107 rule 9).
+    ///
+    /// O(1): a few instructions and one cold branch per test.
+    fn raw_prim(
+        &mut self,
+        prim: Prim,
+        args: &[Atom],
+        ty: &Type,
+        env: &Env,
+        span: Span,
+    ) -> Result<Option<Value>, CodegenError> {
+        match (prim, args) {
+            (Prim::Add | Prim::Sub | Prim::Mul, [a, b]) => {
+                let Some(int) = raw_int(ty) else {
+                    return Ok(None);
+                };
+                if self.raw_of(a, env, int).is_none() && self.raw_of(b, env, int).is_none() {
+                    return Ok(None);
+                }
+                let a = self.raw_operand(a, int, env)?;
+                let b = self.raw_operand(b, int, env)?;
+                let exact = match prim {
+                    Prim::Add => self.builder.ins().iadd(a, b),
+                    Prim::Sub => self.builder.ins().isub(a, b),
+                    _ => self.builder.ins().imul(a, b),
+                };
+                Ok(Some(self.raw_overflow_test(exact, prim, int, span)))
+            }
+            (Prim::Neg, [a]) => {
+                let Some(int) = raw_int(ty) else {
+                    return Ok(None);
+                };
+                // A negated literal of the least value, as `-2147483648` in `I32`, reaches
+                // here as `-` of a literal one past the greatest: a constant, not a value of
+                // the type, so it is taken as it is, and the test below sees its negation.
+                let a = match a {
+                    Atom::Int(digits) if let Ok(literal) = digits.parse::<i64>() => {
+                        let constant = self.builder.ins().iconst(types::I64, literal);
+                        self.raw_value(constant)
+                    }
+                    _ => self.raw_operand(a, int, env)?,
+                };
+                let exact = self.builder.ins().ineg(a);
+                Ok(Some(self.raw_overflow_test(exact, prim, int, span)))
+            }
+            (Prim::Eq | Prim::Ne | Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge, [a, b]) => {
+                let Some(int) = self.raw_int_of(a, env).or_else(|| self.raw_int_of(b, env)) else {
+                    return Ok(None);
+                };
+                // Both operands are of one type (U2001); a binding of another type, which
+                // only a bug could give, keeps the word path.
+                let other = |atom: &Atom| match atom {
+                    Atom::Var(_) => self.raw_int_of(atom, env) == Some(int),
+                    Atom::Int(digits) => digits
+                        .parse::<i64>()
+                        .is_ok_and(|n| (int.least()..=int.greatest()).contains(&i128::from(n))),
+                    _ => false,
+                };
+                if !other(a) || !other(b) {
+                    return Ok(None);
+                }
+                if self.raw_of(a, env, int).is_none() && self.raw_of(b, env, int).is_none() {
+                    return Ok(None);
+                }
+                let x = self.raw_operand(a, int, env)?;
+                let y = self.raw_operand(b, int, env)?;
+                let cc = match prim {
+                    Prim::Eq => IntCC::Equal,
+                    Prim::Ne => IntCC::NotEqual,
+                    Prim::Lt => IntCC::SignedLessThan,
+                    Prim::Le => IntCC::SignedLessThanOrEqual,
+                    Prim::Gt => IntCC::SignedGreaterThan,
+                    _ => IntCC::SignedGreaterThanOrEqual,
+                };
+                let flag = self.builder.ins().icmp(cc, x, y);
+                Ok(Some(self.flag(flag)))
+            }
+            (Prim::Convert(target), [a]) => {
+                let Some(source) = self.raw_int_of(a, env) else {
+                    return Ok(None);
+                };
+                let Some(raw) = self.raw_of(a, env, source) else {
+                    return Ok(None);
+                };
+                // Narrowing is by range, not width (`spec/18 §4` rule 4): every conversion
+                // whose target's range does not hold the source's is tested, before the value
+                // takes the target's type. `to_int()` never narrows.
+                if let Some(target) = target
+                    && (target.least() > source.least() || target.greatest() < source.greatest())
+                {
+                    let least = target.least().max(source.least());
+                    let greatest = target.greatest().min(source.greatest());
+                    let inside = raw_in(&mut self.builder, raw.value, least, greatest);
+                    let fault = una_core::Fault::Convert(target);
+                    self.fault_unless(inside, fault, None, span);
+                }
+                match target {
+                    Some(target) if raw_type(target) => Ok(Some(self.boxed(raw.value, target))),
+                    // To `I64`, `U64` or `Int`, the value's canonical word: a boxing, tested at
+                    // this word use as any other (ADR 0107 rule 9).
+                    _ => Ok(Some(self.atom(a, env)?.0)),
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// `exact`, the exact result of `prim` on raw values of `int`, after the `overflow` test of
+    /// `spec/18 §3` ([`raw_fits`]), as its canonical word ([`Lowerer::boxed`]): outside the
+    /// type's range, the run aborts at `span` with U8001 and the interpreter's message, as on
+    /// the word path ([`Lowerer::overflow_test`]).
+    fn raw_overflow_test(
+        &mut self,
+        exact: Value,
+        prim: Prim,
+        int: una_core::IntType,
+        span: Span,
+    ) -> Value {
+        let inside = raw_fits(&mut self.builder, exact, int);
+        self.fault_unless(inside, una_core::Fault::Overflow(prim, int), None, span);
+        self.boxed(exact, int)
     }
 
     /// The raw value of `atom`, an operand of type `int` of a method that [`fixed_inline`]
@@ -5588,22 +5844,21 @@ impl<'p> Lowerer<'_, 'p, '_> {
         int: una_core::IntType,
         env: &Env,
     ) -> Result<Value, CodegenError> {
-        if let Atom::Var(name) = atom
-            && let Some((word, _)) = env.get(name.as_str())
-            && let Some(raw) = self.raw.get(word)
-        {
+        if let Some(raw) = self.raw_of(atom, env, int) {
             return Ok(raw.value);
         }
         if let Atom::Int(digits) = atom
             && let Ok(literal) = digits.parse::<i64>()
             && (int.least()..=int.greatest()).contains(&i128::from(literal))
         {
-            return Ok(self.builder.ins().iconst(types::I64, literal));
+            let constant = self.builder.ins().iconst(types::I64, literal);
+            return Ok(self.raw_value(constant));
         }
         let (word, _) = self.atom(atom, env)?;
         let inside = self.small_in(word, int.least(), int.greatest());
         self.builder.ins().trapz(inside, TRAP);
-        Ok(self.builder.ins().sshr_imm_s(word, 1))
+        let untagged = self.builder.ins().sshr_imm_s(word, 1);
+        Ok(self.raw_value(untagged))
     }
 
     /// Continues when `ok` is not 0; otherwise aborts the run, or stops the task, at `span` with
@@ -6639,6 +6894,45 @@ fn exact_in_tagged(prim: Prim, int: una_core::IntType) -> bool {
 /// never allocates (`spec/18 §7`). `I64` and `U64` keep the runtime's methods.
 fn raw_type(int: una_core::IntType) -> bool {
     int.bits() <= 32
+}
+
+/// The raw type of `ty`: a fixed-width type of 32 bits or fewer ([`raw_type`]), refined or not,
+/// since its Core type is that type (ADR 0107 rule 1: the representation follows the type
+/// alone). `None` for every other type.
+fn raw_int(ty: &Type) -> Option<una_core::IntType> {
+    match ty {
+        Type::Base {
+            base: Base::Fixed(int),
+            ..
+        } if raw_type(*int) => Some(*int),
+        _ => None,
+    }
+}
+
+/// Whether `value`, an exact integer in 64 bits, lies in the range of `int`, a type of 32 bits
+/// or fewer, as an `I8` flag: one unsigned comparison of `value` less the least value, which
+/// sends every value below the least past the greatest (two instructions, one for an unsigned
+/// type). `value` is exact when it is a sum, difference or negation of raw values, a product of
+/// two signed raw values (at most `2^62` in magnitude), or a product of two unsigned raw values
+/// read as unsigned (below `2^64`), so the test sees the exact result (`spec/18 §3`, §7).
+fn raw_fits(builder: &mut FunctionBuilder<'_>, value: Value, int: una_core::IntType) -> Value {
+    raw_in(builder, value, int.least(), int.greatest())
+}
+
+/// Whether `value`, an exact integer in 64 bits, lies in `[least, greatest]`, a range of at
+/// most `2^32` values inside the range of a raw type, as an `I8` flag ([`raw_fits`]).
+fn raw_in(builder: &mut FunctionBuilder<'_>, value: Value, least: i128, greatest: i128) -> Value {
+    // The bounds come from raw types, so each, and their difference, fits an `i64`.
+    let extent = i64::try_from(greatest - least).unwrap_or(i64::MAX);
+    let least = i64::try_from(least).unwrap_or(i64::MIN);
+    let shifted = if least == 0 {
+        value
+    } else {
+        builder.ins().iadd_imm_s(value, -least)
+    };
+    builder
+        .ins()
+        .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, shifted, extent)
 }
 
 /// The method `op` of `spec/18 §5` on the raw values `a` and `b` of `int`, a type of 32 bits or
@@ -8593,5 +8887,760 @@ mod tests {
         let small = work(500);
         let large = work(5_000);
         assert!(large <= 10 * small + 10, "{small} at 500, {large} at 5,000");
+    }
+
+    // ADR 0107 rules 1 and 4, P2a (#3351, under #3319): raw `+`, `-`, `*`, unary `-`,
+    // comparisons and conversions in a body, the word-only entries, and the raw-value check.
+
+    /// The type `int`.
+    fn fixed(int: IntType) -> Type {
+        base(Base::Fixed(int))
+    }
+
+    /// `prim` on `args`.
+    fn prim_rhs(prim: Prim, args: Vec<Atom>) -> Rhs {
+        Rhs::Prim {
+            prim,
+            args,
+            arg_spans: Vec::new(),
+            span: span(),
+        }
+    }
+
+    /// A call of the function `name` of module `m`.
+    fn call_in_m(name: &str, args: Vec<Atom>) -> Rhs {
+        Rhs::Call {
+            function: Path {
+                module: "m".to_owned(),
+                name: name.to_owned(),
+            },
+            type_args: Vec::new(),
+            args,
+            arg_spans: Vec::new(),
+            span: span(),
+        }
+    }
+
+    /// The function `name` of module `m`, of `params` to `result`.
+    fn fun_decl(name: &str, params: &[(&str, Type)], result: Type, body: Expr) -> Decl {
+        Decl::Fun(Box::new(una_core::Fun {
+            name: name.to_owned(),
+            type_params: Vec::new(),
+            constraints: Vec::new(),
+            params: params
+                .iter()
+                .map(|(name, ty)| ((*name).to_owned(), ty.clone()))
+                .collect(),
+            result,
+            uses: Vec::new(),
+            uses_of: Vec::new(),
+            locks: Vec::new(),
+            fails: None,
+            error: None,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            body,
+            span: span(),
+            public: false,
+            edits: 0,
+        }))
+    }
+
+    /// A package of the one module `m`, holding `decls`.
+    fn package_of(decls: Vec<Decl>) -> una_core::Program {
+        una_core::Program {
+            modules: vec![una_core::Module {
+                path: "m".to_owned(),
+                decls,
+                ..una_core::Module::default()
+            }],
+            ..una_core::Program::default()
+        }
+    }
+
+    /// The code of a function of the package, as [`function`] lowers it.
+    struct Lowered {
+        /// The code, before or after the mid-end.
+        func: cranelift_codegen::ir::Function,
+        /// The functions it calls, runtime entry points and entries of the package, by name,
+        /// in the order of the code.
+        calls: Vec<String>,
+        /// The keys of the entries of the package declared so far ([`Emitter::functions`]).
+        entries: Vec<String>,
+        /// For each body still to compile (lambdas, callees), whether it is word-only.
+        pending_word_only: Vec<bool>,
+    }
+
+    /// The function `name` of module `m` of `program`, lowered from its plain entry or, with
+    /// `word_only`, from its word-only entry; with `optimized`, after the mid-end of `una
+    /// build` (opt level `speed`).
+    fn lowered(
+        program: &una_core::Program,
+        name: &str,
+        word_only: bool,
+        optimized: bool,
+    ) -> Lowered {
+        use cranelift_codegen::Context;
+        use cranelift_codegen::control::ControlPlane;
+        use cranelift_codegen::ir::{ExternalName, InstructionData, UserFuncName};
+        use cranelift_frontend::FunctionBuilderContext;
+
+        let isa = crate::isa().unwrap();
+        let mut emitter = crate::Emitter::new(program, crate::isa().unwrap()).unwrap();
+        let path = Path {
+            module: "m".to_owned(),
+            name: name.to_owned(),
+        };
+        let callee = emitter.function_entry(&path, false, word_only).unwrap();
+        let position = emitter
+            .pending
+            .iter()
+            .position(|(id, _)| *id == callee.entry.defined())
+            .unwrap();
+        let (id, body) = emitter.pending.remove(position);
+        let signature = emitter
+            .module
+            .declarations()
+            .get_function_decl(id)
+            .signature
+            .clone();
+        let mut func = cranelift_codegen::ir::Function::with_name_signature(
+            UserFuncName::user(0, id.as_u32()),
+            signature,
+        );
+        let mut context = FunctionBuilderContext::new();
+        let config = emitter.module.target_config();
+        function(
+            &mut emitter,
+            FunctionBuilder::new(&mut func, &mut context),
+            &body,
+            config,
+        )
+        .unwrap();
+        if optimized {
+            let mut context = Context::for_function(func);
+            context
+                .optimize(isa.as_ref(), &mut ControlPlane::default())
+                .unwrap();
+            func = context.func;
+        }
+        let mut calls = Vec::new();
+        for block in func.layout.blocks() {
+            for inst in func.layout.block_insts(block) {
+                if let InstructionData::Call { func_ref, .. } = func.dfg.insts[inst]
+                    && let ExternalName::User(user) = func.dfg.ext_funcs[func_ref].name
+                {
+                    let index = func.params.user_named_funcs()[user].index;
+                    let declared = emitter
+                        .module
+                        .declarations()
+                        .get_function_decl(cranelift_module::FuncId::from_u32(index));
+                    calls.push(declared.name.clone().unwrap_or_default());
+                }
+            }
+        }
+        Lowered {
+            func,
+            calls,
+            entries: emitter.functions.keys().cloned().collect(),
+            pending_word_only: emitter
+                .pending
+                .iter()
+                .map(|(_, body)| body.word_only)
+                .collect(),
+        }
+    }
+
+    /// The number of instructions of `func`, in every block.
+    fn size(func: &cranelift_codegen::ir::Function) -> usize {
+        func.layout
+            .blocks()
+            .map(|block| func.layout.block_insts(block).count())
+            .sum()
+    }
+
+    /// The number of instructions of `func` outside its cold blocks: the path a run takes
+    /// when no test fails.
+    fn hot_size(func: &cranelift_codegen::ir::Function) -> usize {
+        func.layout
+            .blocks()
+            .filter(|block| !func.layout.is_cold(*block))
+            .map(|block| func.layout.block_insts(block).count())
+            .sum()
+    }
+
+    /// Whether [`raw_fits`] holds of the exact result of `prim` on the constant raw values `a`
+    /// and `b` of `int` (`b` unread for `neg`), as the mid-end of `una build` folds it.
+    fn fits_folded(prim: Prim, int: IntType, a: i64, b: i64) -> bool {
+        use cranelift_codegen::Context;
+        use cranelift_codegen::control::ControlPlane;
+        use cranelift_codegen::ir::{Function, InstructionData, Signature, UserFuncName};
+        use cranelift_frontend::FunctionBuilderContext;
+
+        let isa = crate::isa().unwrap();
+        let mut signature = Signature::new(isa.default_call_conv());
+        signature.returns.push(AbiParam::new(types::I64));
+        let mut func = Function::with_name_signature(UserFuncName::user(0, 0), signature);
+        let mut context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut func, &mut context);
+            let block = builder.create_block();
+            builder.switch_to_block(block);
+            builder.seal_block(block);
+            let x = builder.ins().iconst(types::I64, a);
+            let y = builder.ins().iconst(types::I64, b);
+            let exact = match prim {
+                Prim::Add => builder.ins().iadd(x, y),
+                Prim::Sub => builder.ins().isub(x, y),
+                Prim::Mul => builder.ins().imul(x, y),
+                _ => builder.ins().ineg(x),
+            };
+            let flag = raw_fits(&mut builder, exact, int);
+            let word = builder.ins().uextend(types::I64, flag);
+            builder.ins().return_(&[word]);
+            builder.finalize(isa.frontend_config());
+        }
+        let mut context = Context::for_function(func);
+        context
+            .optimize(isa.as_ref(), &mut ControlPlane::default())
+            .unwrap();
+        let func = context.func;
+        let entry = func.layout.entry_block().unwrap();
+        let last = func.layout.last_inst(entry).unwrap();
+        let returned = func.dfg.inst_args(last)[0];
+        let defined = func.dfg.value_def(returned).unwrap_inst();
+        match func.dfg.insts[defined] {
+            InstructionData::UnaryImm { imm, .. } => imm.bits() != 0,
+            _ => panic!(
+                "{prim:?} on {int:?} at ({a}, {b}) is not folded:\n{}",
+                func.display()
+            ),
+        }
+    }
+
+    /// `spec/18 §3`: the `overflow` test of raw `+`, `-`, `*` and unary `-` sees the exact
+    /// result, computed in 64 bits, at every pair of edges of the six raw types: `I32` least
+    /// times least (2^62) and times -1, `U32` greatest times greatest (past 2^63, read
+    /// unsigned), `U16` greatest squared, `0 - 1` and the negation of a nonzero unsigned
+    /// value all fail it, and every result inside the type passes. A conversion's test, at
+    /// every edge of every source into every raw target, holds exactly when the value lies in
+    /// the target's range (`spec/18 §4` rule 4: by range, not width).
+    #[test]
+    fn the_overflow_test_of_raw_arithmetic_sees_the_exact_result_p2a() {
+        let mut checked = 0;
+        for int in IntType::ALL.into_iter().filter(|int| raw_type(*int)) {
+            let edges = raw_edges(int);
+            for &a in &edges {
+                for &b in &edges {
+                    for prim in [Prim::Add, Prim::Sub, Prim::Mul] {
+                        let exact = match prim {
+                            Prim::Add => a + b,
+                            Prim::Sub => a - b,
+                            _ => a * b,
+                        };
+                        let inside = int.least() <= exact && exact <= int.greatest();
+                        let got = fits_folded(
+                            prim,
+                            int,
+                            i64::try_from(a).unwrap(),
+                            i64::try_from(b).unwrap(),
+                        );
+                        assert_eq!(got, inside, "{prim:?} on {int:?} at ({a}, {b})");
+                        checked += 1;
+                    }
+                }
+                let inside = int.least() <= -a && -a <= int.greatest();
+                let got = fits_folded(Prim::Neg, int, i64::try_from(a).unwrap(), 0);
+                assert_eq!(got, inside, "neg on {int:?} at {a}");
+                for target in IntType::ALL.into_iter().filter(|int| raw_type(*int)) {
+                    // A conversion's test is `raw_fits` of the value (`a + 0`) in the target.
+                    let fits = fits_folded(Prim::Add, target, i64::try_from(a).unwrap(), 0);
+                    assert_eq!(
+                        fits,
+                        target.least() <= a && a <= target.greatest(),
+                        "{int:?} {a} to {target:?}"
+                    );
+                }
+            }
+        }
+        assert!(checked > 1_000, "{checked} cases");
+        // The named edges, against the spec's examples.
+        assert!(!fits_folded(
+            Prim::Mul,
+            IntType::I32,
+            -2_147_483_648,
+            -2_147_483_648
+        ));
+        assert!(!fits_folded(Prim::Mul, IntType::I32, -2_147_483_648, -1));
+        assert!(!fits_folded(Prim::Mul, IntType::I16, -32768, -1));
+        assert!(!fits_folded(Prim::Mul, IntType::I8, -128, -1));
+        assert!(!fits_folded(
+            Prim::Mul,
+            IntType::U32,
+            4_294_967_295,
+            4_294_967_295
+        ));
+        assert!(!fits_folded(Prim::Mul, IntType::U16, 65535, 65535));
+        assert!(!fits_folded(Prim::Sub, IntType::U32, 0, 1));
+        assert!(!fits_folded(Prim::Neg, IntType::U8, 1, 0));
+        assert!(fits_folded(Prim::Neg, IntType::U8, 0, 0));
+        assert!(!fits_folded(Prim::Neg, IntType::I32, -2_147_483_648, 0));
+        assert!(fits_folded(Prim::Mul, IntType::U32, 65535, 65537));
+    }
+
+    /// `bit_or(a, b)` on `int`, the method that makes a raw value in these tests.
+    fn raw_of_method(int: IntType, a: &str, b: &str) -> Rhs {
+        prim_rhs(
+            Prim::Fixed(una_core::FixedOp::BitOr, int),
+            vec![var(a), var(b)],
+        )
+    }
+
+    /// The functions of the shape tests: each binds a raw value `r`, made by a method, then
+    /// applies one operation of P2a to it, except `neg_word`, whose `-` reads a parameter.
+    fn shapes() -> una_core::Program {
+        let raw =
+            |int, name: &str, rest| bind("r", fixed(int), raw_of_method(int, "a", name), rest);
+        package_of(vec![
+            fun_decl(
+                "neg_word",
+                &[("a", fixed(IntType::I32))],
+                fixed(IntType::I32),
+                bind(
+                    "y",
+                    fixed(IntType::I32),
+                    prim_rhs(Prim::Neg, vec![var("a")]),
+                    returned(var("y")),
+                ),
+            ),
+            fun_decl(
+                "neg_raw",
+                &[("a", fixed(IntType::I32))],
+                fixed(IntType::I32),
+                raw(
+                    IntType::I32,
+                    "a",
+                    bind(
+                        "y",
+                        fixed(IntType::I32),
+                        prim_rhs(Prim::Neg, vec![var("r")]),
+                        returned(var("y")),
+                    ),
+                ),
+            ),
+            fun_decl(
+                "add_raw",
+                &[("a", fixed(IntType::U8)), ("b", fixed(IntType::U8))],
+                fixed(IntType::U8),
+                raw(
+                    IntType::U8,
+                    "b",
+                    bind(
+                        "s",
+                        fixed(IntType::U8),
+                        prim_rhs(Prim::Add, vec![var("r"), var("b")]),
+                        returned(var("s")),
+                    ),
+                ),
+            ),
+            fun_decl(
+                "mul_raw",
+                &[("a", fixed(IntType::U32)), ("b", fixed(IntType::U32))],
+                fixed(IntType::U32),
+                raw(
+                    IntType::U32,
+                    "b",
+                    bind(
+                        "s",
+                        fixed(IntType::U32),
+                        prim_rhs(Prim::Mul, vec![var("r"), var("b")]),
+                        returned(var("s")),
+                    ),
+                ),
+            ),
+            fun_decl(
+                "less_raw",
+                &[("a", fixed(IntType::U8)), ("b", fixed(IntType::U8))],
+                base(Base::Bool),
+                raw(
+                    IntType::U8,
+                    "b",
+                    bind(
+                        "c",
+                        base(Base::Bool),
+                        prim_rhs(Prim::Lt, vec![var("r"), var("b")]),
+                        returned(var("c")),
+                    ),
+                ),
+            ),
+            fun_decl(
+                "to_u64_raw",
+                &[("a", fixed(IntType::I8))],
+                fixed(IntType::U64),
+                raw(
+                    IntType::I8,
+                    "a",
+                    bind(
+                        "w",
+                        fixed(IntType::U64),
+                        prim_rhs(Prim::Convert(Some(IntType::U64)), vec![var("r")]),
+                        returned(var("w")),
+                    ),
+                ),
+            ),
+            fun_decl(
+                "to_u16_raw",
+                &[("a", fixed(IntType::I8))],
+                fixed(IntType::U16),
+                raw(
+                    IntType::I8,
+                    "a",
+                    bind(
+                        "w",
+                        fixed(IntType::U16),
+                        prim_rhs(Prim::Convert(Some(IntType::U16)), vec![var("r")]),
+                        returned(var("w")),
+                    ),
+                ),
+            ),
+        ])
+    }
+
+    /// ADR 0107 rule 1 ("no runtime call") and rule 10's cost table, P2a: each operation on a
+    /// raw value is inline. The only call left in its code is the cold U8001 fault of its
+    /// `overflow` or conversion test, where the word path calls `una_rt_int_neg` for `-`, and
+    /// `una_rt_int_fits` on the slow path of a test against `U64`; a comparison has no call.
+    /// The word-only entry of the same function keeps the word path, with `una_rt_fixed` for
+    /// the method. The sizes, after the mid-end, are pinned: the counted measure of P2a's
+    /// lowering (ruling Q10 of #3319), plain against word-only.
+    /// A function of [`shapes`], the calls of its plain entry and of its word-only entry, and
+    /// its pinned sizes.
+    type Pinned<'a> = (&'a str, &'a [&'a str], &'a [&'a str], [usize; 4]);
+
+    #[test]
+    fn a_raw_operation_calls_no_runtime_function_p2a() {
+        let program = shapes();
+        let fault = "una_rt_fault";
+        // The method's word, which the scope of a word-only entry owns, is released there.
+        let release = "una_rt_release";
+        let retain = "una_rt_retain";
+        // Each with its sizes: all instructions and those outside cold blocks, plain, then
+        // word-only.
+        let cases: [Pinned<'_>; 7] = [
+            (
+                "neg_word",
+                &[fault],
+                &["una_rt_int_neg", fault],
+                [33, 28, 20, 15],
+            ),
+            (
+                "neg_raw",
+                &[fault],
+                &["una_rt_fixed", "una_rt_int_neg", release, fault],
+                [35, 30, 31, 26],
+            ),
+            (
+                "add_raw",
+                &[fault],
+                &["una_rt_fixed", "una_rt_int_add", release, fault],
+                [42, 37, 39, 34],
+            ),
+            (
+                "mul_raw",
+                &[fault],
+                &["una_rt_fixed", "una_rt_int_mul", release, fault],
+                [42, 37, 42, 37],
+            ),
+            (
+                "less_raw",
+                &[],
+                &["una_rt_fixed", "una_rt_int_compare", release],
+                [24, 24, 25, 25],
+            ),
+            (
+                "to_u64_raw",
+                &[fault],
+                &["una_rt_fixed", "una_rt_int_fits", release, retain, fault],
+                [33, 28, 37, 29],
+            ),
+            (
+                "to_u16_raw",
+                &[fault],
+                &["una_rt_fixed", release, retain, fault],
+                [33, 28, 33, 28],
+            ),
+        ];
+        let mut sizes = Vec::new();
+        let mut calls = Vec::new();
+        let mut wanted = Vec::new();
+        for (name, plain_calls, word_calls, _) in cases {
+            let plain = lowered(&program, name, false, true);
+            let word = lowered(&program, name, true, true);
+            let called = |lowered: &Lowered| {
+                let mut names: Vec<String> = lowered.calls.clone();
+                names.sort_unstable();
+                names.dedup();
+                names
+            };
+            let expected = |names: &[&str]| {
+                let mut names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+                names.sort_unstable();
+                names
+            };
+            calls.push((name, called(&plain), called(&word)));
+            wanted.push((name, expected(plain_calls), expected(word_calls)));
+            sizes.push((
+                name,
+                [
+                    size(&plain.func),
+                    hot_size(&plain.func),
+                    size(&word.func),
+                    hot_size(&word.func),
+                ],
+            ));
+        }
+        assert_eq!(calls, wanted, "the calls moved");
+        let pinned: Vec<(&str, [usize; 4])> = cases
+            .iter()
+            .map(|(name, _, _, sizes)| (*name, *sizes))
+            .collect();
+        assert_eq!(sizes, pinned, "the instruction counts moved");
+    }
+
+    /// A body of `n` rounds of `r = bit_or(a, b)`, `s = r + b` and `t = p(s)`, a call of a
+    /// predicate that can fail, then `true`; with `words`, the same over `Int` words, `s = a + b`
+    /// with `a` and `b` of `Int`, whose words the scope owns.
+    fn rounds(n: usize, words: bool) -> Expr {
+        let mut body = returned(Atom::Bool(true));
+        for i in (0..n).rev() {
+            let (r, s, t) = (format!("r{i}"), format!("s{i}"), format!("t{i}"));
+            body = bind(&t, base(Base::Bool), call_in_m("p", vec![var(&s)]), body);
+            body = if words {
+                bind(
+                    &s,
+                    base(Base::Int),
+                    prim_rhs(Prim::Add, vec![var("a"), var("b")]),
+                    body,
+                )
+            } else {
+                bind(
+                    &s,
+                    fixed(IntType::U8),
+                    prim_rhs(Prim::Add, vec![var(&r), var("b")]),
+                    body,
+                )
+            };
+            if !words {
+                body = bind(
+                    &r,
+                    fixed(IntType::U8),
+                    raw_of_method(IntType::U8, "a", "b"),
+                    body,
+                );
+            }
+        }
+        body
+    }
+
+    /// The package of [`rounds`]: `chain` and its predicate `p`.
+    fn rounds_package(n: usize, words: bool) -> una_core::Program {
+        let ty = if words {
+            base(Base::Int)
+        } else {
+            fixed(IntType::U8)
+        };
+        package_of(vec![
+            fun_decl(
+                "chain",
+                &[("a", ty.clone()), ("b", ty.clone())],
+                base(Base::Bool),
+                rounds(n, words),
+            ),
+            fun_decl(
+                "p",
+                &[("x", ty)],
+                base(Base::Bool),
+                returned(Atom::Bool(true)),
+            ),
+        ])
+    }
+
+    /// ADR 0107 rule 1, "never retained, released" (P2a, plan 2.5): a word made from a raw value
+    /// is in no scope, so the failure path of each later call releases none of them, and no
+    /// retain or release is emitted for them at all. The code of `n` rounds of raw `+` and a
+    /// call grows linearly: ten times the rounds, at most twelve times the instructions. The
+    /// same rounds over `Int` words, which the scope owns and every call's failure path
+    /// releases, grow quadratically, which the same measure sees (more than thirty times).
+    #[test]
+    fn raw_words_are_never_counted_and_the_code_grows_linearly_p2a() {
+        let raw = |n| lowered(&rounds_package(n, false), "chain", false, false);
+        let (small, large) = (raw(100), raw(1000));
+        for lowered in [&small, &large] {
+            assert!(
+                !lowered
+                    .calls
+                    .iter()
+                    .any(|name| name == "una_rt_release" || name == "una_rt_retain"),
+                "a raw word is counted: {:?}",
+                lowered.calls
+            );
+        }
+        let ratio = size(&large.func) as f64 / size(&small.func) as f64;
+        assert!(
+            ratio < 12.0,
+            "100 rounds: {}, 1000 rounds: {} instructions",
+            size(&small.func),
+            size(&large.func)
+        );
+        let words = |n| lowered(&rounds_package(n, true), "chain", false, false);
+        let (small, large) = (words(30), words(300));
+        let ratio = size(&large.func) as f64 / size(&small.func) as f64;
+        assert!(
+            ratio > 30.0,
+            "the control is not quadratic: 30 rounds: {}, 300 rounds: {} instructions",
+            size(&small.func),
+            size(&large.func)
+        );
+    }
+
+    /// Ruling Q2 of #3319: the word-only entry's calls take word-only entries, and so do the
+    /// lambdas it makes, so the word convention reaches from `exact` code transitively; the
+    /// plain entry's calls and lambdas are plain.
+    #[test]
+    fn a_word_only_entry_calls_and_makes_only_word_only_code_p2a() {
+        let u8_ = || fixed(IntType::U8);
+        let program = package_of(vec![
+            fun_decl(
+                "g",
+                &[("x", u8_())],
+                u8_(),
+                bind(
+                    "r",
+                    u8_(),
+                    raw_of_method(IntType::U8, "x", "x"),
+                    returned(var("r")),
+                ),
+            ),
+            fun_decl(
+                "f",
+                &[("x", u8_())],
+                u8_(),
+                bind(
+                    "y",
+                    u8_(),
+                    call_in_m("g", vec![var("x")]),
+                    returned(var("y")),
+                ),
+            ),
+            fun_decl(
+                "h",
+                &[("x", u8_())],
+                u8_(),
+                bind(
+                    "k",
+                    unknown(),
+                    Rhs::Lambda {
+                        params: vec![("z".to_owned(), u8_())],
+                        body: Box::new(returned(var("z"))),
+                        function: None,
+                    },
+                    returned(var("x")),
+                ),
+            ),
+        ]);
+        let word = lowered(&program, "f", true, false);
+        assert!(
+            word.entries.contains(&"m.g word-only".to_owned()),
+            "{:?}",
+            word.entries
+        );
+        assert!(
+            !word.entries.contains(&"m.g".to_owned()),
+            "{:?}",
+            word.entries
+        );
+        let plain = lowered(&program, "f", false, false);
+        assert!(
+            plain.entries.contains(&"m.g".to_owned()),
+            "{:?}",
+            plain.entries
+        );
+        assert!(
+            !plain.entries.contains(&"m.g word-only".to_owned()),
+            "{:?}",
+            plain.entries
+        );
+        assert_eq!(
+            lowered(&program, "h", true, false).pending_word_only,
+            [true]
+        );
+        assert_eq!(
+            lowered(&program, "h", false, false).pending_word_only,
+            [false]
+        );
+    }
+
+    /// P2a's check that a raw value never reaches a word position ([`raw_crossing`]): a raw
+    /// value is found as a call's argument, a jump's or a branch's block argument and a
+    /// returned value; a raw value that only an arithmetic instruction reads is not.
+    #[test]
+    fn a_raw_value_at_a_word_position_is_found_p2a() {
+        use cranelift_codegen::ir::{Function, Signature, UserFuncName};
+        use cranelift_frontend::FunctionBuilderContext;
+
+        // `site` 0: a call, 1: a jump, 2: a branch, 3: a return, 4: none.
+        let crossing = |site: usize| {
+            let isa = crate::isa().unwrap();
+            let mut signature = Signature::new(isa.default_call_conv());
+            signature.returns.push(AbiParam::new(types::I64));
+            let mut func = Function::with_name_signature(UserFuncName::user(0, 0), signature);
+            let mut context = FunctionBuilderContext::new();
+            let mut raw = EntitySet::new();
+            {
+                let mut builder = FunctionBuilder::new(&mut func, &mut context);
+                let entry = builder.create_block();
+                let next = builder.create_block();
+                builder.append_block_param(next, types::I64);
+                builder.switch_to_block(entry);
+                let value = builder.ins().iconst(types::I64, 5);
+                raw.insert(value);
+                let word = builder.ins().iadd_imm_s(value, 1);
+                match site {
+                    0 => {
+                        let mut callee = Signature::new(isa.default_call_conv());
+                        callee.params.push(AbiParam::new(types::I64));
+                        let callee = builder.import_signature(callee);
+                        let address = builder.ins().iconst(types::I64, 0);
+                        builder.ins().call_indirect(callee, address, &[value]);
+                        builder.ins().jump(next, &[word.into()]);
+                    }
+                    1 => {
+                        builder.ins().jump(next, &[value.into()]);
+                    }
+                    2 => {
+                        builder
+                            .ins()
+                            .brif(word, next, &[word.into()], next, &[value.into()]);
+                    }
+                    3 => {
+                        builder.ins().return_(&[value]);
+                    }
+                    _ => {
+                        builder.ins().jump(next, &[word.into()]);
+                    }
+                }
+                builder.switch_to_block(next);
+                let param = builder.block_params(next)[0];
+                builder.ins().return_(&[param]);
+                builder.seal_all_blocks();
+                builder.finalize(isa.frontend_config());
+            }
+            raw_crossing(&func, &raw).map(|(inst, _)| func.dfg.insts[inst].opcode().to_string())
+        };
+        assert_eq!(crossing(0).as_deref(), Some("call_indirect"));
+        assert_eq!(crossing(1).as_deref(), Some("jump"));
+        assert_eq!(crossing(2).as_deref(), Some("brif"));
+        assert_eq!(crossing(3).as_deref(), Some("return"));
+        assert_eq!(crossing(4), None);
     }
 }
