@@ -1,0 +1,23 @@
+-- test: the bounds of range sugar over F64 are float literals: an integer bound is U2001, a float bound over `Int` is U2001, a bound that rounds to an infinity is U2031, a bound of value zero, `0.0` or `-0.0`, is U2033, and range sugar on `Text` is U2002
+-- spec: spec/29 §5
+-- expect: error U2001 at src/m.una:13:25
+-- expect: error U2001 at src/m.una:15:25
+-- expect: error U2031 at src/m.una:17:29
+-- expect: error U2033 at src/m.una:19:26
+-- expect: error U2033 at src/m.una:21:34
+-- expect: error U2002 at src/m.una:23:25
+module m
+
+pub kind Ok = F64 in 0.5..1.0
+
+pub kind Whole = F64 in 0..4.0
+
+pub kind Count = Int in 0.5..10
+
+pub kind Huge = F64 in 1.0..1.0e309
+
+pub kind Unit01 = F64 in 0.0..1.0
+
+pub kind Negative = F64 in -1.0..-0.0
+
+pub kind Name = Text in 0.5..1.0

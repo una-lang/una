@@ -1,0 +1,22 @@
+-- test: a range test over an F64 compares by totalOrder with its float bounds, in both engines: each bound of `0.25..4.0` is in, the next value beyond each is out, `..<` excludes its high bound, NaN and the infinities are out, and `-0.5` is in `-1.0..-0.5` while `-0.0` is not
+-- spec: spec/29 §5
+-- grant: console
+-- expect: run-output "closed true true false false false false false"
+-- expect: run-output "open true false true"
+-- expect: run-output "negative true true false false"
+module ranges
+
+closed(x: F64) -> Bool = x in 0.25..4.0
+
+open(x: F64) -> Bool = x in 0.25..<4.0
+
+negative(x: F64) -> Bool = x in -1.0..-0.5
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let below = f64_from_bits(bits: 0.25.to_bits().wrapping_sub(by: 1))
+  let above = f64_from_bits(bits: 4.0.to_bits().wrapping_add(by: 1))
+  @console.print("closed {closed(0.25)} {closed(4.0)} {closed(below)} {closed(above)} {closed(nan())} {closed(infinity())} {closed(-infinity())}")
+  @console.print("open {open(0.25)} {open(4.0)} {open(3.9999999999999996)}")
+  @console.print("negative {negative(-0.5)} {negative(-1.0)} {negative(-0.0)} {negative(-1.0000000000000002)}")

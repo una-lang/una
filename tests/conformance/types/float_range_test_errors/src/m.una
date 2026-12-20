@@ -1,0 +1,28 @@
+-- test: a range test over an F64 with a zero bound is U2033, in code and in a clause; one with an integer bound is U2001, as a float bound over an `Int` is; a range is not a pattern over an F64, U2032, with float bounds as with integer ones
+-- spec: spec/29 §5
+-- expect: error U2033 at src/m.una:13:33
+-- expect: error U2001 at src/m.una:15:39
+-- expect: error U2001 at src/m.una:17:34
+-- expect: error U2001 at src/m.una:17:39
+-- expect: error U2033 at src/m.una:20:23
+-- expect: error U2032 at src/m.una:27:5
+module m
+
+pub ok(x: F64) -> Bool = x in 0.5..1.0
+
+pub zero(x: F64) -> Bool = x in 0.0..1.0
+
+pub whole(x: F64) -> Bool = x in 0.5..2
+
+pub count(n: Int) -> Bool = n in 0.5..2.5
+
+pub clause(x: F64) -> F64
+  requires x in -1.0..0.0
+=
+  x
+
+pub arm(x: F64) -> Text
+=
+  when x
+    in 0.5..1.0 -> "half to one"
+    else -> "other"

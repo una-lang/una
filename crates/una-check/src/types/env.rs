@@ -2527,8 +2527,23 @@ impl<'a> Env<'a> {
             return declared;
         }
         if let Some(range) = resolved.as_ref() {
+            // Range sugar on a number type: integer bounds on an integer type, float literals
+            // on `F64` from edition 0.3 (ADR 0114 rules 1.3 and 5.4), and on `F32` and
+            // `Decimal[s]` in edition 0.5 (ADR 0120 rule 2), each checked as `range` says.
+            let number = super::range::RangeNumber::of(declared.base.magnitude());
+            let well_formed = match number {
+                Some(number) if self.reports(module) => {
+                    super::range::check_bounds(report, number, range, "it")
+                }
+                Some(number) => {
+                    let float = !matches!(number, super::range::RangeNumber::Integer(_));
+                    range.low.float == float && range.high.float == float
+                }
+                None => false,
+            };
             // Range sugar on a fixed-width type: its bounds fit the type (`spec/18 §1`).
             if let Ty::Fixed(int) = declared.base.magnitude()
+                && well_formed
                 && self.reports(module)
             {
                 for bound in [&range.low, &range.high] {
@@ -2548,20 +2563,22 @@ impl<'a> Env<'a> {
                     }
                 }
             }
-            if matches!(
-                declared.base.magnitude(),
-                Ty::Int | Ty::Fixed(_) | Ty::Error(_)
-            ) {
-                let bound = |i: &una_syntax::ast::SignedInt| {
-                    format!("{}{}", if i.negative { "-" } else { "" }, i.digits)
-                };
+            if number.is_some() && well_formed {
+                let bound = super::range::bound_text;
                 let dots = if range.exclusive { "..<" } else { ".." };
                 declared.refinements.push(Refinement::Range(
                     format!("in {}{dots}{}", bound(&range.low), bound(&range.high)),
                     range.span,
                 ));
+            } else if number.is_some() || matches!(declared.base.magnitude(), Ty::Error(_)) {
+                // A bound reported above, or a base already in error: nothing more to say.
             } else if self.reports(module) {
-                let message = if self.edition_of(module) >= Edition::V0_2 {
+                let edition = self.edition_of(module);
+                let message = if edition >= Edition::V0_5 {
+                    "range sugar applies only to number types: integer types, `F64`, `F32` and `Decimal[s]`"
+                } else if edition >= Edition::V0_3 {
+                    "range sugar applies only to integer types and `F64`"
+                } else if edition >= Edition::V0_2 {
                     "range sugar applies only to integer types"
                 } else {
                     "range sugar applies only to `Int`"

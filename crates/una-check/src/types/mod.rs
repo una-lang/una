@@ -52,6 +52,7 @@ mod map;
 mod measured;
 mod memory;
 mod priority;
+mod range;
 mod records;
 mod seq;
 mod server;

@@ -319,7 +319,9 @@ pub struct CapType {
     pub span: Span,
 }
 
-/// `signed_int ( ".." | "..<" ) signed_int`.
+/// `bound ( ".." | "..<" ) bound`, each bound `[ "-" ] ( int_lit | float_lit )`: a float
+/// literal from edition 0.3 (ADR 0114 rules 1.3 and 5.4, ADR 0120 rule 2), which the checker
+/// accepts only where the value or the type it bounds is a float or a decimal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Range {
     /// The lower bound.
@@ -332,14 +334,16 @@ pub struct Range {
     pub span: Span,
 }
 
-/// `[ "-" ] int_lit`.
+/// `[ "-" ] int_lit`, or a range's bound `[ "-" ] float_lit` (see [`Range`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedInt {
     /// Whether it has a leading `-`.
     pub negative: bool,
     /// The decimal digits, without underscores or leading zeros; empty for a bound that names
-    /// a constant.
+    /// a constant. For a float literal, its text as written, without the sign.
     pub digits: String,
+    /// Whether the bound is a float literal, edition 0.3 and later (ADR 0114 rule 1.3).
+    pub float: bool,
     /// The module constant a bound of a type's range names, edition 0.5 (ADR 0126 rule 9),
     /// which the checker substitutes before the range is read.
     pub constant: Option<Box<Ident>>,

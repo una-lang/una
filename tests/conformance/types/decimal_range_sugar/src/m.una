@@ -1,0 +1,18 @@
+-- test: in edition 0.5, range sugar over `Decimal[s]` takes float literals that fit the scale, fewer digits included, negative and zero bounds included (a decimal has one zero); over `F32`, float literals rounded once to binary32; over F64, as in edition 0.3
+-- spec: spec/29 §16
+-- expect: ok
+module m
+
+pub kind Amount = Decimal[2] in -999_999_999_999.99..999_999_999_999.99
+
+pub kind Percent = Decimal[2] in 0.00..100.00
+
+pub kind Rate = Decimal[4] in 0.5..<1.25
+
+pub kind Gain = F32 in 0.25..4.0
+
+pub kind Ratio = F64 in 0.25..4.0
+
+pub fee(p: Percent) -> Decimal[2] = p
+
+pub loud(g: Gain) -> Bool = g in 1.0..<4.0

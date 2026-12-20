@@ -1,0 +1,17 @@
+-- test: a range test over an F32 compares by totalOrder with its bounds rounded once to binary32, in both engines: `0.1` as a bound is the binary32 value nearest 0.1, NaN is out, and `..<` excludes its high bound
+-- spec: spec/29 §18
+-- grant: console
+-- expect: run-output "f32 true true false false true false"
+module ranges32
+
+tenth(x: F32) -> Bool = x in 0.1..0.5
+
+half_open(x: F32) -> Bool = x in 0.1..<0.5
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const a: F32 = 0.1
+  const b: F32 = 0.5
+  const nan32: F32 = nan().to_f32()
+  @console.print("f32 {tenth(a)} {tenth(b)} {tenth(nan32)} {tenth(f32_from_bits(bits: a.to_bits().wrapping_sub(by: 1)))} {half_open(a)} {half_open(b)}")

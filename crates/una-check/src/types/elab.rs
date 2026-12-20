@@ -1105,9 +1105,13 @@ impl<'e, 'a> Fx<'e, 'a> {
         }
         let mut fx = Fx::new(self.env, self.findings, self.dbs, self.module);
         fx.type_params.clone_from(&self.type_params);
+        let base = match &ty {
+            Type::Base { base, .. } => Some(base.clone()),
+            Type::Fn { .. } => None,
+        };
         let core: Vec<CoreRefinement> = refinements
             .iter()
-            .filter_map(|refinement| fx.refinement(refinement))
+            .filter_map(|refinement| fx.refinement(refinement, base.as_ref()))
             .collect();
         // A clause that did not elaborate holds a placeholder, never a refinement to keep:
         // the declaration is not elaborated, and what the clause's types lost is this
@@ -1136,21 +1140,29 @@ impl<'e, 'a> Fx<'e, 'a> {
     }
 
     /// A refinement with its predicate over `it`: a range, or the `where` clause of an alias
-    /// kind, elaborated in the alias's module.
-    fn refinement(&mut self, refinement: &Refinement) -> Option<CoreRefinement> {
+    /// kind, elaborated in the alias's module. `base` is the base of the refined type, which
+    /// says how a range's bounds read.
+    fn refinement(
+        &mut self,
+        refinement: &Refinement,
+        base: Option<&Base>,
+    ) -> Option<CoreRefinement> {
         match refinement {
             Refinement::Range(text, span) => {
                 let (low, high, exclusive) = parse_range(text)?;
+                // A goal over decimals shows its clause as written, with the obligation's
+                // binders in place of `it` (`spec/29 §16` rule 11): the clause of decimal range
+                // sugar names `it`, since its term holds coefficients the source never wrote.
+                let written = if matches!(base, Some(Base::Decimal(_))) {
+                    format!("it {text}")
+                } else {
+                    text.clone()
+                };
                 Some(CoreRefinement {
                     name: text.clone(),
                     clause: CoreClause {
-                        term: Term::In {
-                            value: Box::new(Term::It),
-                            low,
-                            high,
-                            exclusive,
-                        },
-                        text: text.clone(),
+                        term: range_term(Term::It, base, &low, &high, exclusive)?,
+                        text: written,
                         span: self.env.in_package(self.module).then_some(*span),
                     },
                 })
@@ -1683,12 +1695,28 @@ impl<'e, 'a> Fx<'e, 'a> {
                     },
                 }
             }
-            ExprKind::In { value, range } => Term::In {
-                value: Box::new(self.term(value)),
-                low: signed(&range.low),
-                high: signed(&range.high),
-                exclusive: range.exclusive,
-            },
+            // A range test over an `F64` or an `F32` is its two comparisons by totalOrder
+            // (ADR 0114 rules 5.4 and 8.4, ADR 0120 rule 5).
+            ExprKind::In { value, range } => {
+                let base = if self.is_f64_at(value.span) {
+                    Some(Base::F64)
+                } else if self.is_f32_at(value.span) {
+                    Some(Base::F32)
+                } else {
+                    None
+                };
+                let term = self.term(value);
+                match range_term(
+                    term,
+                    base.as_ref(),
+                    &signed(&range.low),
+                    &signed(&range.high),
+                    range.exclusive,
+                ) {
+                    Some(term) => term,
+                    None => self.outside(),
+                }
+            }
             ExprKind::Field { target, .. } => match self.res(expr.span) {
                 Some(Res::Len) => Term::Len(Box::new(self.term(target))),
                 // `b.size` of a bit set (ADR 0119 V5).
@@ -2018,7 +2046,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                 let target = self.declared(&alias.base);
                 let target = match alias.refinement {
                     Some(_) => {
-                        let own = self.refinement(&Refinement::Alias(id, Vec::new()));
+                        let own = self.refinement(&Refinement::Alias(id, Vec::new()), None);
                         match target {
                             Type::Base {
                                 base,
@@ -4590,7 +4618,9 @@ impl<'e, 'a> Fx<'e, 'a> {
         )
     }
 
-    /// `lo <= x and x <= hi`, or `x < hi` for `..<`, as nested `if`s.
+    /// `lo <= x and x <= hi`, or `x < hi` for `..<`, as nested `if`s. Over an `F64` or an
+    /// `F32`, the comparisons are the type's own, by totalOrder, on the bounds' bits (ADR 0114
+    /// rule 5.6, ADR 0120 rule 5).
     fn range_test(
         &mut self,
         lets: &mut Vec<Let>,
@@ -4598,8 +4628,42 @@ impl<'e, 'a> Fx<'e, 'a> {
         value_span: Span,
         range: &Range,
     ) -> Atom {
-        let low = Atom::Int(signed(&range.low));
-        let high = Atom::Int(signed(&range.high));
+        let (low, high, le, lt) = if self.is_f64_at(value_span) || self.is_f32_at(value_span) {
+            let f32 = self.is_f32_at(value_span);
+            let bound = |bound: &SignedInt| {
+                let text = signed(bound);
+                if f32 {
+                    super::range::f32_bits(&text).map(Atom::F32)
+                } else {
+                    super::range::f64_bits(&text).map(Atom::F64)
+                }
+            };
+            let (Some(low), Some(high)) = (bound(&range.low), bound(&range.high)) else {
+                // A bound the checker reported (U2001, U2031).
+                self.broken.set(true);
+                return Atom::Bool(false);
+            };
+            let prim = |op| {
+                if f32 {
+                    Prim::Float32(op)
+                } else {
+                    Prim::Float(op)
+                }
+            };
+            (
+                low,
+                high,
+                prim(una_core::FloatOp::Le),
+                prim(una_core::FloatOp::Lt),
+            )
+        } else {
+            (
+                Atom::Int(signed(&range.low)),
+                Atom::Int(signed(&range.high)),
+                Prim::Le,
+                Prim::Lt,
+            )
+        };
         let span = range.span;
         // Each test depends on the value, so it carries its label (S-27).
         let label = self.computed_label(value_span);
@@ -4608,7 +4672,7 @@ impl<'e, 'a> Fx<'e, 'a> {
             above.clone(),
             with_label(bool_ty(), &label),
             Bound::Rhs(Rhs::Prim {
-                prim: Prim::Le,
+                prim: le,
                 args: vec![low, value.clone()],
                 arg_spans: vec![span, value_span],
                 span,
@@ -4616,7 +4680,7 @@ impl<'e, 'a> Fx<'e, 'a> {
             span,
         ));
         let below = self.temp();
-        let prim = if range.exclusive { Prim::Lt } else { Prim::Le };
+        let prim = if range.exclusive { lt } else { le };
         let below_expr = CoreExpr::Let {
             name: below.clone(),
             ty: with_label(bool_ty(), &label),
@@ -6614,6 +6678,59 @@ fn plain_text(text: &TextLit) -> Option<String> {
 }
 
 /// The bounds of range sugar as the checker writes it: `in 0..5000` or `in 1..<20`.
+/// The term `value in low..high`, or `..<` when `exclusive`, over a value of base `base`: an
+/// integer range, `Term::In`; over `F64` and `F32`, `low <= value and value <= high` (`<` for
+/// `..<`) by totalOrder on the bounds' bits, so NaN, the greatest value, is outside every range
+/// (ADR 0114 rule 5.4, ADR 0120 rule 5); over `Decimal[s]`, the range of the coefficients of
+/// the bounds at scale s, since a decimal is its coefficient (ADR 0120 V2). `None` when a bound
+/// does not read as the base's literal, which the checker reported.
+fn range_term(
+    value: Term,
+    base: Option<&Base>,
+    low: &str,
+    high: &str,
+    exclusive: bool,
+) -> Option<Term> {
+    let float = |op: FloatOp, args: Vec<Term>, f32: bool| {
+        if f32 {
+            Term::Float32 { op, args }
+        } else {
+            Term::Float { op, args }
+        }
+    };
+    let upper = if exclusive { FloatOp::Lt } else { FloatOp::Le };
+    match base {
+        Some(Base::F64 | Base::F32) => {
+            let f32 = matches!(base, Some(Base::F32));
+            let bound = |text: &str| {
+                if f32 {
+                    super::range::f32_bits(text).map(Term::F32)
+                } else {
+                    super::range::f64_bits(text).map(Term::F64)
+                }
+            };
+            let (low, high) = (bound(low)?, bound(high)?);
+            Some(Term::Binary {
+                op: BinOp::And,
+                left: Box::new(float(FloatOp::Le, vec![low, value.clone()], f32)),
+                right: Box::new(float(upper, vec![value, high], f32)),
+            })
+        }
+        Some(Base::Decimal(scale)) => Some(Term::In {
+            value: Box::new(value),
+            low: super::range::decimal_coefficient(low, *scale)?,
+            high: super::range::decimal_coefficient(high, *scale)?,
+            exclusive,
+        }),
+        _ => Some(Term::In {
+            value: Box::new(value),
+            low: low.to_owned(),
+            high: high.to_owned(),
+            exclusive,
+        }),
+    }
+}
+
 fn parse_range(text: &str) -> Option<(String, String, bool)> {
     let range = text.strip_prefix("in ")?;
     if let Some((low, high)) = range.split_once("..<") {
