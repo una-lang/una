@@ -760,7 +760,7 @@ fn https_fails_closed(edition: &str) {
             stderr(&output)
         );
         assert!(
-            stderr(&output).contains("an https serve grant cannot be served yet"),
+            stderr(&output).contains("an https serve grant is not served in editions 0.4 and 0.5"),
             "{engine}: {}",
             stderr(&output)
         );

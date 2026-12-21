@@ -438,9 +438,9 @@ fn connection_registration_fault(interest: Interest) -> Option<io::Error> {
 
 impl Server {
     /// Starts `threads` serve threads for the listeners `prepared` bound, for `grants`. The
-    /// threads wait; nothing is accepted before [`Server::begin`]. An `https` grant is refused
-    /// until the TLS provider is decided (#1059): a server never serves plain bytes on an
-    /// `https` address.
+    /// threads wait; nothing is accepted before [`Server::begin`]. An `https` grant is refused:
+    /// TLS serving is edition `0.6` (ADR 0123, amendment of 2026-12-20), and a server never
+    /// serves plain bytes on an `https` address.
     pub fn start(
         prepared: Prepared,
         grants: &[ServeGrant],
@@ -449,7 +449,7 @@ impl Server {
         let threads = threads.max(1);
         if prepared.listeners.iter().any(|l| l.tls.is_some()) {
             return Err(
-                "an https serve grant cannot be served yet: the TLS server waits for the decision on the TLS provider (#1059)".to_owned(),
+                "an https serve grant is not served in editions 0.4 and 0.5: TLS serving is edition 0.6 (ADR 0123, amendment of 2026-12-20)".to_owned(),
             );
         }
         let key = SipKey::from_host()

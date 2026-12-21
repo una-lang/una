@@ -142,8 +142,9 @@ impl std::fmt::Debug for Live {
 impl Live {
     /// Starts the serve threads of a run, `threads` of them, for the listeners `prepared` bound
     /// for `grants`, before `main` (S4 amendment B.2). A failure is the message of a usage
-    /// error: an `https` grant until the TLS provider is decided (#1059), a thread or a poller
-    /// that cannot be made, or a host with no random bytes for the run's keys.
+    /// error: an `https` grant, since TLS serving is edition `0.6` (ADR 0123, amendment of
+    /// 2026-12-20), a thread or a poller that cannot be made, or a host with no random bytes
+    /// for the run's keys.
     pub fn start(
         prepared: Prepared,
         grants: &[ServeGrant],
