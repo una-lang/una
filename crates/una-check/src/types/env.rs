@@ -3122,7 +3122,7 @@ impl<'a> Env<'a> {
                     && let Some(message) = refused_array_refusal(
                         self,
                         &kind,
-                        "this type holds an `Array` of `F32` or complex elements at these arguments: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20) (`spec/29 §17`)",
+                        "this type holds an `Array` of `F32` or complex elements at these arguments: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20)",
                     )
                 {
                     if reports {
@@ -3224,7 +3224,7 @@ impl<'a> Env<'a> {
             && let Some(message) = refused_array_refusal(
                 self,
                 &base,
-                "this type is an `Array` of `F32` or complex elements, or holds one, at these arguments: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20) (`spec/29 §17`)",
+                "this type is an `Array` of `F32` or complex elements, or holds one, at these arguments: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20)",
             )
         {
             if reports {
