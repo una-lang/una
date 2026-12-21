@@ -40,6 +40,11 @@ const HEALTH: &str = "module health\n\nimport std.host (Reply, Request)\n\n--- A
 /// A package of edition 0.4 named `app` under a sealed directory, with `grants` lines under
 /// `run grants`, a `serve` section for the module `health`, and `health` as its source.
 fn package(name: &str, grants: &str, health: &str) -> PathBuf {
+    package_in(name, grants, health, "0.4")
+}
+
+/// The package of [`package`] in `edition`.
+fn package_in(name: &str, grants: &str, health: &str, edition: &str) -> PathBuf {
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("serve-section");
     hermetic::seal(&base);
     let dir = base.join(format!("{name}-{}", std::process::id()));
@@ -52,7 +57,7 @@ fn package(name: &str, grants: &str, health: &str) -> PathBuf {
     };
     std::fs::write(
         dir.join("ita.una"),
-        format!("ita app\n  version 0.1.0\n  edition 0.4\n\n{run}serve\n  module health\n"),
+        format!("ita app\n  version 0.1.0\n  edition {edition}\n\n{run}serve\n  module health\n"),
     )
     .unwrap();
     std::fs::copy(
@@ -499,7 +504,7 @@ fn una_run_stops_a_checked_serve_within_before_it_serves() {
     assert_eq!(run.status.code(), Some(2), "{}", stderr(&run));
     assert!(
         stderr(&run).contains(
-            "the `within` of the `serve` section of module `health` does not run in this release yet"
+            "the `within` of the `serve` section of module `health` does not run in editions 0.4 and 0.5 (ADR 0123, amendment of 2026-12-20)"
         ),
         "{}",
         stderr(&run)
@@ -713,6 +718,46 @@ fn an_executable_without_a_serve_grant_is_the_usage_error_of_rule_1() {
 }
 
 #[test]
+fn a_checked_serve_within_is_refused_by_run_and_build_in_edition_0_5() {
+    // ADR 0123, amendment of 2026-12-20, item 5: the `within` of the `serve` section is edition
+    // `0.6`, so in a root of edition `0.5`, as of `0.4`, `una run` and `una build` end with the
+    // usage error of `spec/31 §7` rule 5, exit code 2, and no executable is written.
+    let port = free_port();
+    let dir = package_in(
+        "within-0-5",
+        &format!("    serve \"http://127.0.0.1:{port}\""),
+        HEALTH,
+        "0.5",
+    );
+    let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
+    std::fs::write(
+        dir.join("ita.una"),
+        manifest.replace("  module health\n", "  module health\n  within 5000\n"),
+    )
+    .unwrap();
+    let checked = una(&dir, &["check", "."]);
+    assert!(checked.status.success(), "{}", stderr(&checked));
+    let message = "the `within` of the `serve` section of module `health` does not run in editions 0.4 and 0.5 (ADR 0123, amendment of 2026-12-20)";
+    let run = una_bounded(
+        &dir,
+        &["run", "."],
+        30,
+        "the driver served a `within` it does not run",
+    );
+    assert_eq!(run.status.code(), Some(2), "{}", stderr(&run));
+    assert!(stderr(&run).contains(message), "{}", stderr(&run));
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
+        "a listener is open"
+    );
+    let built = plain_build(&dir);
+    assert_eq!(built.status.code(), Some(2), "{}", stderr(&built));
+    assert!(stderr(&built).contains(message), "{}", stderr(&built));
+    assert!(!dir.join("app").exists(), "no executable is written");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_serve_section_with_within_is_refused_by_the_build_and_the_executable() {
     // `spec/31 §7` rule 3 item 7: a `within` whose `handle` works on `internal` data checks
     // (#1804), but the driver does not run it yet, so the build is a usage error and never
@@ -727,7 +772,8 @@ fn a_serve_section_with_within_is_refused_by_the_build_and_the_executable() {
     let built = plain_build(&dir);
     assert_eq!(built.status.code(), Some(2), "{}", stderr(&built));
     assert!(
-        stderr(&built).contains("does not run in this release yet"),
+        stderr(&built)
+            .contains("does not run in editions 0.4 and 0.5 (ADR 0123, amendment of 2026-12-20)"),
         "{}",
         stderr(&built)
     );

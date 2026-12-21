@@ -498,7 +498,8 @@ pub(crate) fn run_command(
         if serve.within.is_some() {
             writeln!(
                 stderr,
-                "error: the `within` of the `serve` section of module `{module}` does not run in this release yet"
+                "error: {}",
+                within_refusal(module, manifest.edition)
             )?;
             return Ok(ExitStatus::Usage);
         }
@@ -728,7 +729,7 @@ pub(crate) fn run_command(
     }
     // A program that serves starts its serve threads here, before `main`, over the listeners
     // bound above; they accept nothing until its first server operation (S4 amendment B.2).
-    // Any other run holds its listeners until it ends.
+    // Any other run closes its listeners here, before `main`.
     let live = if serves && !listeners.listeners.is_empty() {
         // The engine's panic hook, from this thread, before any serve thread starts.
         una_http::serve::install_panic_hook();
@@ -1246,6 +1247,22 @@ pub(crate) fn driven_init<'a>(
         ));
     }
     Ok(init)
+}
+
+/// The usage error of `una run` and `una build` of a package whose `serve` section has a
+/// `within` that checks (`spec/31 §7` rule 5). The `within` is edition `0.6` (ADR 0123,
+/// amendment of 2026-12-20, item 4 (b)): a root of edition `0.4` or `0.5` is told so, and any
+/// other root keeps the message of a part that has not landed, so no message says it runs where
+/// it does not.
+pub(crate) fn within_refusal(module: &str, edition: una_project::Edition) -> String {
+    match edition {
+        una_project::Edition::V0_4 | una_project::Edition::V0_5 => format!(
+            "the `within` of the `serve` section of module `{module}` does not run in editions 0.4 and 0.5 (ADR 0123, amendment of 2026-12-20)"
+        ),
+        _ => format!(
+            "the `within` of the `serve` section of module `{module}` does not run in this release yet"
+        ),
+    }
 }
 
 /// The usage error of a package with a `serve` section whose module lacks the shapes of

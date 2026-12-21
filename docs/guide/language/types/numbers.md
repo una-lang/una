@@ -621,7 +621,8 @@ The repair is `reading * gain.to_f32()`, which rounds the gain to binary32 first
 - **`F32` literals round once.** `0.1` as an `F32` is `0x3DCCCCCD`, the binary32 value nearest one tenth, never the binary32 value nearest the binary64 value of `0.1`. A literal beyond the binary32 range, as `1.0e39` where an `F32` is expected, is U2031.
 - **No exception for infinities in `Complex`.** `complex(re: infinity(), im: 0.0) * complex(re: 1.0, im: 0.0)` is `complex(re: inf, im: nan)`, as the formula gives; no rule recovers an infinity after a NaN.
 - **A sum of `F64` lists.** `List[F64]` has no `sum`, since a float sum depends on its order; write `fold`, or build an `Array[F64]` and use its `sum`, whose order the specification fixes.
-- **Not yet.** `Array`, `Matrix` and `Tensor` of `F32` or `Complex` elements, `to_finite`, transcendental functions (`exp`, `sin`, `sqrt` of a complex value) and the `simd required` clause are refused until their steps land (`spec/29 §17`, `§18`, `§19`).
+- **Not yet.** `to_finite` and transcendental functions (`exp`, `sin`, `sqrt` of a complex value) are refused until their steps land (`spec/29 §17`, `§18`, `§19`).
+- **Edition `0.6`.** `Array`, `Matrix` and `Tensor` of `F32` or `Complex` elements (U2002 in edition `0.5`) and the `simd required` clause (U0101 at `simd` in edition `0.5`) are edition `0.6` (ADR 0120, amendment of 2026-12-20).
 
 ## Diagnostics
 

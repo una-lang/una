@@ -70,13 +70,18 @@ const MAIN: &str = "module main\n\npub main() -> Unit\n  uses @console: Console[
 /// A package of edition 0.4 named `app`, whose `main` prints `started`, with `grants` lines
 /// under `run grants` beside `console`.
 fn package(name: &str, grants: &str) -> PathBuf {
+    package_in(name, grants, "0.4")
+}
+
+/// The package of [`package`] in `edition`.
+fn package_in(name: &str, grants: &str, edition: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("una-serve-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("ita.una"),
         format!(
-            "ita app\n  version 0.1.0\n  edition 0.4\n\nrun\n  entry main\n  grants\n    console\n{grants}"
+            "ita app\n  version 0.1.0\n  edition {edition}\n\nrun\n  entry main\n  grants\n    console\n{grants}"
         ),
     )
     .unwrap();
@@ -718,10 +723,22 @@ fn an_executable_whose_address_is_taken_is_a_usage_error() {
 
 #[test]
 fn a_run_of_a_program_that_serves_an_https_grant_fails_closed_in_both_engines() {
-    // `spec/31 §6` rule 10: no TLS server is built while the TLS provider is undecided (#1059),
-    // so a run that would serve an `https` grant is a usage error before `main`, with valid
-    // files, and never serves plain bytes on the address: in `una run` with a flag, and with
-    // the grant in `run grants` in `una run` and in the executable that `una build` makes.
+    https_fails_closed("0.4");
+}
+
+#[test]
+fn a_run_of_a_program_that_serves_an_https_grant_fails_closed_in_edition_0_5() {
+    // ADR 0123, amendment of 2026-12-20, item 2: TLS serving is edition `0.6`, so a root of
+    // edition `0.5` gets the refusal of edition `0.4`.
+    https_fails_closed("0.5");
+}
+
+/// `spec/31 §6` rule 10: TLS serving is edition `0.6` (ADR 0123, amendment of 2026-12-20), so
+/// in a root of `edition` a run that would serve an `https` grant is a usage error before
+/// `main`, with valid files, and never serves plain bytes on the address: in `una run` with a
+/// flag, and with the grant in `run grants` in `una run` and in the executable that `una build`
+/// makes.
+fn https_fails_closed(edition: &str) {
     let port = free_port();
     let key = rcgen::KeyPair::generate().unwrap();
     let cert = rcgen::CertificateParams::new(vec!["localhost".to_owned()])
@@ -753,8 +770,15 @@ fn a_run_of_a_program_that_serves_an_https_grant_fails_closed_in_both_engines() 
             "{engine}: a listener is open"
         );
     };
-    let dir = package("https", "");
-    std::fs::write(dir.join("src/main.una"), SERVER).unwrap();
+    // Edition 0.5 writes `let` as `const` (U7007 otherwise); the program is the same.
+    let server = if edition == "0.4" {
+        SERVER.to_owned()
+    } else {
+        SERVER.replace("let next", "const next")
+    };
+    let tag = edition.replace('.', "-");
+    let dir = package_in(&format!("https-{tag}"), "", edition);
+    std::fs::write(dir.join("src/main.una"), &server).unwrap();
     let (chain, key_file) = tls(&dir);
     let spec = format!(
         "serve:https://127.0.0.1:{port};certificate={};key={}",
@@ -763,13 +787,14 @@ fn a_run_of_a_program_that_serves_an_https_grant_fails_closed_in_both_engines() 
     );
     refused("flag", una(&dir, &["run", "--grant", &spec]));
     let _ = std::fs::remove_dir_all(&dir);
-    let dir = package(
-        "https-built",
+    let dir = package_in(
+        &format!("https-built-{tag}"),
         &format!(
             "    serve \"https://127.0.0.1:{port}\"\n      certificate \"chain.pem\"\n      key \"key.pem\"\n"
         ),
+        edition,
     );
-    std::fs::write(dir.join("src/main.una"), SERVER).unwrap();
+    std::fs::write(dir.join("src/main.una"), &server).unwrap();
     tls(&dir);
     runtime();
     let out = dir.join("server");
