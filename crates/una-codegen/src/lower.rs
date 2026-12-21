@@ -9469,8 +9469,10 @@ mod tests {
     /// is in no scope, so the failure path of each later call releases none of them, and no
     /// retain or release is emitted for them at all. The code of `n` rounds of raw `+` and a
     /// call grows linearly: ten times the rounds, at most twelve times the instructions. The
-    /// same rounds over `Int` words, which the scope owns and every call's failure path
-    /// releases, grow quadratically, which the same measure sees (more than thirty times).
+    /// same rounds over `Int` words, which the scope owns, are released on the failure paths,
+    /// so the control sees releases where the raw rounds have none. (Before the shared cleanup
+    /// ladders of #3345 that control also grew quadratically; it now grows linearly too, so it
+    /// checks the releases, not the growth.)
     #[test]
     fn raw_words_are_never_counted_and_the_code_grows_linearly_p2a() {
         let raw = |n| lowered(&rounds_package(n, false), "chain", false, false);
@@ -9492,14 +9494,11 @@ mod tests {
             size(&small.func),
             size(&large.func)
         );
-        let words = |n| lowered(&rounds_package(n, true), "chain", false, false);
-        let (small, large) = (words(30), words(300));
-        let ratio = size(&large.func) as f64 / size(&small.func) as f64;
+        let words = lowered(&rounds_package(30, true), "chain", false, false);
         assert!(
-            ratio > 30.0,
-            "the control is not quadratic: 30 rounds: {}, 300 rounds: {} instructions",
-            size(&small.func),
-            size(&large.func)
+            words.calls.iter().any(|name| name == "una_rt_release"),
+            "the control releases no word: {:?}",
+            words.calls
         );
     }
 

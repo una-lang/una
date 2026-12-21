@@ -211,6 +211,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("k7", 1),
     ("listsum", 1),
     ("mix", 1),
+    ("neg_i32", 1),
     ("options_into_generic", 1),
     ("same_at", 1),
     ("same_at_signed", 1),
