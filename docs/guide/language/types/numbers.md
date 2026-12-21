@@ -136,7 +136,8 @@ Read it as a contract with the reader of the numbers. `rate` has 4 places, so `b
 | `x.rescale_exact(scale: s)` | `Decimal[s]` | to a smaller scale; the verifier proves no nonzero digit is dropped |
 | `x.divide(by: y, scale: s, rounding: r)` | `Decimal[s]` | the exact quotient rounded once; the verifier proves `y != 0` |
 | `x.remainder(by: y, scale: s)` | `Decimal[max(a, b + s)]` | `x - y * q`, with `q` the quotient rounded toward zero |
-| `x.to_int(rounding: r)`, `x.to_f64()`, `n.to_decimal()` | `Int`, `F64`, `Decimal[0]` | conversions |
+| `x.to_int(rounding: r)`, `x.to_f64()`, `x.to_f32()`, `n.to_decimal()` | `Int`, `F64`, `F32`, `Decimal[0]` | conversions; a float is the nearest one, ties to even, rounded once |
+| `f.to_decimal(scale: s, rounding: r)` of an `F64` or an `F32` | `Option[Decimal[s]]` | `None` for NaN and the infinities, else the float's exact value rounded once |
 | `parse_decimal(t, scale: s)` | `Decimal[s] fails ParseError` | reads `-12.50`; extra fraction digits only when they are zeros |
 
 `r` is a variant of the prelude's `Rounding`: `HalfEven`, `HalfAwayFromZero`, `HalfTowardZero`, `TowardZero`, `AwayFromZero`, `TowardPositive` or `TowardNegative`. No operation has a default: every rounding is written.
@@ -620,7 +621,7 @@ The repair is `reading * gain.to_f32()`, which rounds the gain to binary32 first
 - **`F32` literals round once.** `0.1` as an `F32` is `0x3DCCCCCD`, the binary32 value nearest one tenth, never the binary32 value nearest the binary64 value of `0.1`. A literal beyond the binary32 range, as `1.0e39` where an `F32` is expected, is U2031.
 - **No exception for infinities in `Complex`.** `complex(re: infinity(), im: 0.0) * complex(re: 1.0, im: 0.0)` is `complex(re: inf, im: nan)`, as the formula gives; no rule recovers an infinity after a NaN.
 - **A sum of `F64` lists.** `List[F64]` has no `sum`, since a float sum depends on its order; write `fold`, or build an `Array[F64]` and use its `sum`, whose order the specification fixes.
-- **Not yet.** `Array`, `Matrix` and `Tensor` of `F32` or `Complex` elements, `to_finite`, `to_f32()` of a decimal, transcendental functions (`exp`, `sin`, `sqrt` of a complex value) and the `simd required` clause are refused until their steps land (`spec/29 §17`, `§18`, `§19`).
+- **Not yet.** `Array`, `Matrix` and `Tensor` of `F32` or `Complex` elements, `to_finite`, transcendental functions (`exp`, `sin`, `sqrt` of a complex value) and the `simd required` clause are refused until their steps land (`spec/29 §17`, `§18`, `§19`).
 
 ## Diagnostics
 

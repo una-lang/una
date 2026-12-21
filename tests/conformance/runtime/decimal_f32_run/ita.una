@@ -1,0 +1,8 @@
+ita decimal_f32_run
+  version 0.1.0
+  edition 0.5
+
+run
+  entry m
+  grants
+    console

@@ -535,6 +535,8 @@ impl Writer<'_> {
             DecimalOp::FromInt => "from_int",
             DecimalOp::FromF64(_) => "from_f64",
             DecimalOp::ToF64(_) => "to_f64",
+            DecimalOp::FromF32(_) => "from_f32",
+            DecimalOp::ToF32(_) => "to_f32",
             DecimalOp::ToText(_) => "to_text",
             DecimalOp::Parse(_) => "parse",
             DecimalOp::FromJson(_) => "from_json",

@@ -272,6 +272,20 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
         added: &[],
         removed: &[("U0101", "src/m.una:6:22")],
     },
+    // ADR 0120 rule 15 (`spec/29 §18` rule 6): `to_decimal` of an `F32` exists from edition
+    // 0.5, where it gives the `Option[Decimal[2]]` that this function's `Option[Int]` refuses.
+    Difference04 {
+        case: "names/decimal_f32_conversions_in_0_4",
+        added: &[("U2001", "src/m.una:7:36")],
+        removed: &[("U1001", "src/m.una:7:14"), ("U1001", "src/m.una:7:69")],
+    },
+    // ADR 0120 rule 15 (`spec/29 §16` rule 5): `to_f32()` of a `Decimal[2]` exists from
+    // edition 0.5, where it gives the `F32` that this function's `Int` refuses.
+    Difference04 {
+        case: "names/decimal_to_f32_in_0_4",
+        added: &[("U2001", "src/m.una:6:36")],
+        removed: &[("U0101", "src/m.una:6:23")],
+    },
     // ADR 0119 rule 18: a package function `update` whose first parameter is a `Map`.
     Difference04 {
         case: "names/map_update_function_in_0_4",

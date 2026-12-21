@@ -5,7 +5,7 @@
 //! share: rounding by the seven modes of `Rounding` on the magnitude of an exact quotient
 //! (rule 14, the magnitude form of V2), the rendering and parsing of text with the shared
 //! digit cap [`MAX_INT_DIGITS`] (rule 16), the exact value of a literal at a scale (rule 12),
-//! and the conversions to and from binary64 (rule 15).
+//! and the conversions to and from binary64 and binary32 (rule 15).
 //!
 //! Every function is exact. Costs are stated per function, with d the digits or limbs of a
 //! coefficient and b the bytes of a text.
@@ -473,6 +473,63 @@ pub fn from_f64_bits(bits: u64, s: u8, mode: Rounding) -> Option<BigInt> {
     }
     let d = BigInt::from(1u8) << usize::try_from(-e).unwrap_or(0);
     round_div(&n, &d, mode)
+}
+
+/// The low 29 bits of a binary64 significand, which a binary32 value of the normal range
+/// drops.
+const DROPPED_BY_F32: u64 = (1 << 29) - 1;
+
+/// The pattern of [`DROPPED_BY_F32`] at a binary32 midpoint: a one, then 28 zeros.
+const F32_MIDPOINT: u64 = 1 << 28;
+
+/// `x.to_f32()` for the coefficient `c` at scale `s` (rule 15): the nearest binary32 value to
+/// the exact value, ties to even, an infinity beyond the range; never `-0.0`.
+///
+/// When |c| < 2^53 and s ≤ 22, the one correctly rounded binary64 division of [`to_f64`]
+/// gives q, and q converted to binary32 is the result unless q is a binary32 midpoint. No
+/// double rounding can occur otherwise: the exact value lies in [10^-22, 2^53), within the
+/// normal range of binary32, where every binary32 midpoint is a binary64 value, and rounding
+/// to binary64 is monotone, so an exact value below (above) a midpoint m gives q ≤ m (q ≥ m),
+/// and q ≠ m keeps it strictly on the same side of every midpoint as the exact value. When q
+/// is a midpoint, and off the fast path, the correctly rounded conversion of the exact decimal
+/// text `c` × 10^-s computes the result once, in O(d²) for d limbs.
+pub fn to_f32(c: &BigInt, s: u8) -> f32 {
+    if c.sign() == Sign::NoSign {
+        return 0.0;
+    }
+    let fast = c.magnitude().bits() <= 53 && s <= 22;
+    if fast
+        && let Ok(n) = i64::try_from(c)
+        && let Some(&d) = POW10.get(usize::from(s))
+    {
+        // Both are exact, as in `to_f64`, so q is the exact quotient rounded once.
+        #[allow(clippy::cast_precision_loss)]
+        let q = n as f64 / d;
+        if q.to_bits() & DROPPED_BY_F32 != F32_MIDPOINT {
+            // `as` from binary64 to binary32 is IEEE `convertFormat` in roundTiesToEven.
+            #[allow(clippy::cast_possible_truncation)]
+            return q as f32;
+        }
+    }
+    to_f32_exact(c, s)
+}
+
+/// The general path of [`to_f32`]: the exact decimal text, read by Rust's correctly rounded
+/// parser straight to binary32, which reads every digit and rounds once, as `parse_f32` and
+/// the `F32` literals do ([`crate::float32::parse`]).
+pub fn to_f32_exact(c: &BigInt, s: u8) -> f32 {
+    format!("{c}e-{s}")
+        .parse::<f32>()
+        .unwrap_or(f32::from_bits(crate::float32::CANONICAL_NAN))
+}
+
+/// `x.to_decimal(scale: s, rounding: r)` for the binary32 value with `bits` (rule 15): `None`
+/// for NaN and the infinities; otherwise the exact binary value, rounded once to scale `s` by
+/// `mode`. The binary32 value widens to binary64 exactly, NaN and the infinities included, so
+/// this is [`from_f64_bits`] of that value. O(1): the coefficient at a scale of at most 38 has
+/// at most 77 digits.
+pub fn from_f32_bits(bits: u32, s: u8, mode: Rounding) -> Option<BigInt> {
+    from_f64_bits(f64::from(f32::from_bits(bits)).to_bits(), s, mode)
 }
 
 #[cfg(test)]

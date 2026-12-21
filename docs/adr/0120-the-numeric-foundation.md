@@ -1032,3 +1032,10 @@ ADR 0141, accepted by the Owner on 2026-12-01: with its `hypot` and `atan2`, `ab
 - **Q7. Cards for the two gaps found while reading?** Yes: `norm2` depends on KB through rule 47 but no ledger entry lists it, and the cost row "`column_sums` keeps L partial sums per column" does not match the code, which sums each column by the reference chain over strided reads (the same bits, another access pattern). Each gets its own card.
 
 **Cost.** None at run time. The ledger and the report lose three strings.
+
+## Amendment (2026-12-20, Accepted): `to_f32` on decimals (rules 4 and 15, Owner decision 167, #3368)
+
+- Status: Accepted by the Owner on 2026-12-21, decision 167. Found while implementing rule 15's `to_f32` (#3368).
+
+1. **The general path of `to_f32()`** (rule 15) reads the exact decimal text `c` × 10^-s with Rust's correctly rounded `str::parse::<f32>`, as item 3 of the amendment of 2026-10-19 does for `to_f64()`. The result is unchanged: the binary32 value nearest the exact decimal, ties to even, with no double rounding. The fast path is tested bit for bit against an exact rational reference.
+2. **`to_f32` on a decimal resolves ahead of a package function.** Rule 4's item "Built-in conversions resolved ahead of a package function" also names `to_f32` whose first parameter has a type `Decimal[s]`. In edition `0.5`, such a package function, or an import of one, is U1002, with the rename repair of the section "Edition `0.4`", "Migration". The ledger gains the clash `0120-to-f32-decimal`, and the clash table of section "Edition `0.4`" gains its row: "a package function `to_f32` whose first parameter is `Decimal[s]`, or an import of one | U1002: the built-in resolves ahead (rule 15)".

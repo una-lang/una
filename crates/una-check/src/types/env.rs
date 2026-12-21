@@ -1812,11 +1812,13 @@ impl<'a> Env<'a> {
     }
 
     /// ADR 0120 rules 4, 8 and 15: in edition 0.5, `to_decimal` on an integer or a float, and
-    /// `to_f32` on an integer or an `F64`, are built in, ahead of a function of that name, so a
-    /// package function `to_decimal` whose first parameter has an integer type, a refinement
-    /// or a measured one, `F64`, `F32`, or a type parameter, and a package function `to_f32`
-    /// whose first parameter has an integer type, `F64`, or a type parameter, is U1002 at its
-    /// name, and so is an import of one: no program changes meaning silently. Each rule is
+    /// `to_f32` on an integer, an `F64` or a `Decimal[s]`, are built in, ahead of a function of
+    /// that name, so a package function `to_decimal` whose first parameter has an integer
+    /// type, a refinement or a measured one, `F64`, `F32`, or a type parameter, and a package
+    /// function `to_f32` whose first parameter has an integer type, `F64`, `Decimal[s]`, or a
+    /// type parameter, is U1002 at its name, and so is an import of one: no program changes
+    /// meaning silently. `Decimal[s]` follows the ADR 0120 amendment of 2026-12-20 (pending
+    /// the Owner's signature), #3368. Each rule is
     /// the edition's of the module that declares or imports the function (ADR 0122 rule 49):
     /// a dependency of edition 0.4 may declare `to_decimal(n: Int)`, and a module of edition
     /// 0.5 that imports it is U1002 at the import.
@@ -1833,7 +1835,9 @@ impl<'a> Env<'a> {
             let float = first.is_some_and(|ty| matches!(ty, Ty::F64 | Ty::F32));
             match def.name {
                 "to_decimal" => integer || float,
-                "to_f32" => integer || first.is_some_and(|ty| matches!(ty, Ty::F64)),
+                "to_f32" => {
+                    integer || first.is_some_and(|ty| matches!(ty, Ty::F64 | Ty::Decimal(_)))
+                }
                 _ => false,
             }
         };
@@ -1841,8 +1845,8 @@ impl<'a> Env<'a> {
         let what = |name: &str| {
             if name == "to_f32" {
                 (
-                    "`to_f32` on an integer or an `F64`",
-                    "an integer, an `F64` or a type parameter",
+                    "`to_f32` on an integer, an `F64` or a `Decimal[s]`",
+                    "an integer, an `F64`, a `Decimal[s]` or a type parameter",
                 )
             } else {
                 (

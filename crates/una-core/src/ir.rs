@@ -662,6 +662,10 @@ pub enum DecimalOp {
     FromF64(u8),
     /// `x.to_f64()`, x at scale a.
     ToF64(u8),
+    /// `x.to_decimal(scale: s, rounding: r)` of an `F32`: `Option[Decimal[s]]`.
+    FromF32(u8),
+    /// `x.to_f32()`, x at scale a.
+    ToF32(u8),
     /// The rendering of rule 16, x at scale a, as `to_text` and interpolation write it.
     ToText(u8),
     /// `parse_decimal(t, scale: s)`, which fails with `ParseError`.
@@ -697,6 +701,8 @@ impl DecimalOp {
             DecimalOp::FromInt => "decimal_from_int",
             DecimalOp::FromF64(_) => "decimal_from_f64",
             DecimalOp::ToF64(_) => "decimal_to_f64",
+            DecimalOp::FromF32(_) => "decimal_from_f32",
+            DecimalOp::ToF32(_) => "decimal_to_f32",
             DecimalOp::ToText(_) => "decimal_to_text",
             DecimalOp::Parse(_) => "parse_decimal",
             DecimalOp::FromJson(_) => "as_decimal",
@@ -733,6 +739,8 @@ impl DecimalOp {
             DecimalOp::Parse(_) => 22,
             DecimalOp::FromJson(_) => 23,
             DecimalOp::ToJson(_) => 24,
+            DecimalOp::FromF32(_) => 25,
+            DecimalOp::ToF32(_) => 26,
         };
         let packed = self
             .scales()
@@ -772,6 +780,8 @@ impl DecimalOp {
             22 => DecimalOp::Parse(a),
             23 => DecimalOp::FromJson(a),
             24 => DecimalOp::ToJson(a),
+            25 => DecimalOp::FromF32(a),
+            26 => DecimalOp::ToF32(a),
             _ => return None,
         })
     }
@@ -794,6 +804,8 @@ impl DecimalOp {
             DecimalOp::ToInt(a)
             | DecimalOp::FromF64(a)
             | DecimalOp::ToF64(a)
+            | DecimalOp::FromF32(a)
+            | DecimalOp::ToF32(a)
             | DecimalOp::ToText(a)
             | DecimalOp::Parse(a)
             | DecimalOp::FromJson(a)

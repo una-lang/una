@@ -5200,9 +5200,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let operand = |i: Option<(Value, Kind)>| {
             i.ok_or_else(|| internal(format!("`{}` lacks an operand", prim.as_str())))
         };
-        // An `F64` reaches only its own operations, equality, interpolation and `to_decimal`:
-        // integer
-        // arithmetic or a word comparison on its handle would compute on an address.
+        // An `F64` or an `F32` reaches only its own operations, equality, interpolation and
+        // `to_decimal`: integer arithmetic or a word comparison on its handle would compute on
+        // an address.
         if !matches!(
             prim,
             Prim::Float(_)
@@ -5210,7 +5210,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 | Prim::Eq
                 | Prim::Ne
                 | Prim::ToText
-                | Prim::Decimal(una_core::DecimalOp::FromF64(_))
+                | Prim::Decimal(una_core::DecimalOp::FromF64(_) | una_core::DecimalOp::FromF32(_))
         ) && args
             .iter()
             .any(|(_, kind)| matches!(kind, Kind::F64 | Kind::F32))
@@ -5264,8 +5264,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 self.call("una_rt_dense_shape", &[a, axis])
             }
             // Every operation of `Decimal` is the runtime's, on coefficients, with the
-            // operation's static scales, and its conversions with `F64` on boxed values
-            // (`spec/29 §16`).
+            // operation's static scales, its conversions with `F64` on boxed values and with
+            // `F32` on tagged words (`spec/29 §16`).
             Prim::Decimal(op) => {
                 let (index, packed) = op.code();
                 let mut words = vec![
