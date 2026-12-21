@@ -17,5 +17,11 @@ una-core.workspace = true
 una-syntax.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+# The x86-64 and aarch64 backends of Cranelift for the tests only, which compile the entries of
+# ADR 0107 rule 6 for both whatever the host (#3377). Pure Rust: `disas` stays off, since it
+# pulls in capstone, which is C. Code generation itself compiles for the host only (`isa`).
+cranelift-codegen = { workspace = true, features = ["x86", "arm64"] }
+
 [lints]
 workspace = true

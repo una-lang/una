@@ -50,6 +50,7 @@
 //! machine code but never runs it: there is no JIT, and no `unsafe`.
 #![deny(missing_docs)]
 
+mod abi;
 mod describe;
 mod lower;
 mod owned;
@@ -192,7 +193,7 @@ pub fn compile(
     entry: &str,
     meta: &dyn Fn(&Described<'_>) -> String,
 ) -> Result<Vec<u8>, CodegenError> {
-    compile_start(program, entry, false, meta)
+    compile_for(program, entry, Start::Main, meta, code_triple())
 }
 
 /// The object file of a driven program (ADR 0116 rule 3): `init`, `step` and `on_stop` of
@@ -204,7 +205,52 @@ pub fn compile_drive(
     module: &str,
     meta: &dyn Fn(&Described<'_>) -> String,
 ) -> Result<Vec<u8>, CodegenError> {
-    compile_start(program, module, true, meta)
+    compile_for(program, module, Start::Drive, meta, code_triple())
+}
+
+/// How the object of [`compile_for_target`] starts: at `main`, at the driven module's `init`
+/// (ADR 0116 rule 3), or at the driver of a `serve` section (ADR 0123 rule 16).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    /// [`compile`].
+    Main,
+    /// [`compile_drive`].
+    Drive,
+    /// [`compile_serve`].
+    Serve,
+}
+
+/// The object of [`compile`], [`compile_drive`] or [`compile_serve`], by `start`, compiled for
+/// `triple` instead of the host's: the one path of the three, which they take with the host's
+/// triple. Hidden: for the tests that compile whole programs for the targets the host does not
+/// run (ADR 0107 rule 6, #3377); the CLI has no flag for it.
+#[doc(hidden)]
+pub fn compile_for_target(
+    program: &Program,
+    entry: &str,
+    start: Start,
+    meta: &dyn Fn(&Described<'_>) -> String,
+    triple: &str,
+) -> Result<Vec<u8>, CodegenError> {
+    let triple: Triple = triple.parse().map_err(internal)?;
+    compile_for(program, entry, start, meta, triple)
+}
+
+/// [`compile_for_target`] for `triple`.
+fn compile_for(
+    program: &Program,
+    entry: &str,
+    start: Start,
+    meta: &dyn Fn(&Described<'_>) -> String,
+    triple: Triple,
+) -> Result<Vec<u8>, CodegenError> {
+    let isa = isa_for(triple)?;
+    match start {
+        Start::Main => compile_start(program, entry, false, meta, isa),
+        Start::Drive => compile_start(program, entry, true, meta, isa),
+        Start::Serve => serve::compile_serve_for(program, entry, meta, isa),
+    }
 }
 
 /// The object file that starts at `main` of `entry`, or with `driven` at its `init`.
@@ -213,10 +259,11 @@ fn compile_start(
     entry: &str,
     driven: bool,
     meta: &dyn Fn(&Described<'_>) -> String,
+    isa: OwnedTargetIsa,
 ) -> Result<Vec<u8>, CodegenError> {
     let first = if driven { "init" } else { "main" };
     let main = function(program, entry, first).ok_or(CodegenError::NoMain)?;
-    let mut emitter = Emitter::new(program, isa()?)?;
+    let mut emitter = Emitter::new(program, isa)?;
     // U6001 shows `main`'s failure by the kind the checker resolved: without it, or with a kind
     // it cannot describe, a guess could show a labeled field.
     let failure = match (&main.fails, &main.error) {
@@ -251,9 +298,9 @@ fn compile_start(
     let main_id = emitter.function(&at(first))?;
     let loop_functions = if driven {
         let step = function(program, entry, "step").ok_or(CodegenError::NoMain)?;
-        let step_id = emitter.function(&at("step"))?.id;
+        let step_id = emitter.function(&at("step"))?.entry;
         let on_stop = match function(program, entry, "on_stop") {
-            Some(on_stop) => Some((on_stop, emitter.function(&at("on_stop"))?.id)),
+            Some(on_stop) => Some((on_stop, emitter.function(&at("on_stop"))?.entry)),
             None => None,
         };
         Some(((step, step_id), on_stop))
@@ -278,13 +325,13 @@ fn compile_start(
         frame_bound: emitter.frames.bytes(),
     });
     match loop_functions {
-        None => emitter.entry(main_id.id, main, &meta)?,
+        None => emitter.entry(main_id.entry, main, &meta)?,
         Some((step, on_stop)) => {
             let owned = Owned {
                 step: emitter.owned(&at("step")),
                 on_stop: emitter.owned(&at("on_stop")),
             };
-            emitter.drive_entry((main_id.id, main), step, on_stop, &owned, &meta)?;
+            emitter.drive_entry((main_id.entry, main), step, on_stop, &owned, &meta)?;
         }
     }
     emitter
@@ -344,6 +391,9 @@ fn callee<'p>(
                 uses: fun.uses.iter().map(|u| u.cap.clone()).collect(),
                 result: Some(fun.result.clone()),
                 exact: false,
+                // Set by `Emitter::function_entry` from the mark (ADR 0107 rule 6, #1497).
+                shape: abi::Shape::Pair,
+                items: 0,
                 body: &fun.body,
             })),
             Decl::Pred {
@@ -365,6 +415,8 @@ fn callee<'p>(
                 // The verifier defines a reflect predicate by its body as a term, exact, and
                 // makes no overflow obligation in it (#180).
                 exact: *reflect,
+                shape: abi::Shape::Pair,
+                items: 0,
                 body,
             })),
             _ => None,
@@ -376,6 +428,7 @@ fn internal(error: impl fmt::Display) -> CodegenError {
 }
 
 /// The host's instruction set, position independent, as executables on both targets need.
+#[cfg(test)]
 fn isa() -> Result<OwnedTargetIsa, CodegenError> {
     isa_for(code_triple())
 }
@@ -755,7 +808,8 @@ const RUNTIME: &[(&str, usize, bool)] = &[
 /// parameters, by name.
 #[derive(Clone, Debug)]
 struct Callee {
-    id: FuncId,
+    /// The entry: its code, reached only through [`abi::Entry::call`], and its shape.
+    entry: abi::Entry,
     uses: Vec<Name>,
     /// The constraint of each type parameter: each one but `None` takes a type descriptor
     /// after the parameters (`spec/20 §7`).
@@ -786,6 +840,11 @@ struct Emitter<'p> {
     /// The compiled functions, by qualified name, with whether they can fail and the
     /// capabilities they take, and the bodies still to compile.
     functions: BTreeMap<String, Callee>,
+    /// The compiled operations of handlers, by qualified name: their code is reached through
+    /// its address (`call_indirect`), so they keep the two-word shape.
+    handler_ops: BTreeMap<String, FuncId>,
+    /// The functions' marks, by qualified name ([`Emitter::marked_items`]).
+    marks: BTreeMap<String, usize>,
     /// The owned parameters of each function of the package (ADR 0072 D2).
     owned: BTreeMap<String, Vec<bool>>,
     pending: Vec<(FuncId, Body<'p>)>,
@@ -849,6 +908,8 @@ impl<'p> Emitter<'p> {
             module,
             runtime,
             functions: BTreeMap::new(),
+            handler_ops: BTreeMap::new(),
+            marks: BTreeMap::new(),
             owned: owned::owned_params(program),
             pending: Vec::new(),
             lambdas: 0,
@@ -868,6 +929,21 @@ impl<'p> Emitter<'p> {
     /// [`Emitter::drain`].
     fn function(&mut self, path: &Path) -> Result<Callee, CodegenError> {
         self.function_entry(path, false)
+    }
+
+    /// The count of the results of the function `path` when [`lower::marked`] marks it (ADR
+    /// 0107 rule 6, #1497, R6b), else 0: computed once per function, before any of its bodies
+    /// is lowered, and the one source of its entries' shape and of its callers' bindings.
+    fn marked_items(&mut self, path: &Path) -> usize {
+        let qualified = format!("{}.{}", path.module, path.name);
+        if let Some(&items) = self.marks.get(&qualified) {
+            return items;
+        }
+        let items = function(self.program, &path.module, &path.name)
+            .and_then(lower::marked)
+            .unwrap_or(0);
+        self.marks.insert(qualified, items);
+        items
     }
 
     /// Which parameters of the function `path` are owned (ADR 0072 D2), without declaring it:
@@ -906,15 +982,33 @@ impl<'p> Emitter<'p> {
         } else {
             self.owned.get(&qualified).cloned().unwrap_or_default()
         };
+        // ADR 0107 rule 6 (#1497, R6b): a function with `edit` parameters whose every tail is
+        // its Core result tuple returns the tuple's items as multiple results, `[tag, r1..rk,
+        // payload]` (rule 7 item 4). The mark is decided here, once, before any body is
+        // lowered, so a recursive call sees the same shape; the lowering checks the body's
+        // signature against it.
+        let items = self.marked_items(path);
+        let slots = if items > 0 {
+            vec![ir::types::I64; items + 2]
+        } else {
+            Vec::new()
+        };
         let name = format!("una_fn_{}", self.functions.len());
-        let id = self.declare(&name, body.params.len() + body.uses.len())?;
+        let entry = abi::Entry::declare(
+            &mut self.module,
+            &name,
+            body.params.len() + body.uses.len(),
+            &slots,
+        )?;
+        body.shape = entry.shape();
+        body.items = entry.items();
         let callee = Callee {
-            id,
+            entry,
             uses: body.uses.clone(),
             constraints: body.constraints.clone(),
         };
         self.functions.insert(key, callee.clone());
-        self.pending.push((id, body));
+        self.pending.push((entry.defined(), body));
         Ok(callee)
     }
 
@@ -949,6 +1043,8 @@ impl<'p> Emitter<'p> {
                 uses: Vec::new(),
                 result: None,
                 exact,
+                shape: abi::Shape::Pair,
+                items: 0,
                 body,
             },
         ));
@@ -1004,8 +1100,8 @@ impl<'p> Emitter<'p> {
     /// instance: declared now, and compiled by [`Emitter::drain`].
     fn handler_op(&mut self, path: &Path, op: &CapOp) -> Result<FuncId, CodegenError> {
         let qualified = format!("{}.{}.{}", path.module, path.name, op.name);
-        if let Some(found) = self.functions.get(&qualified) {
-            return Ok(found.id);
+        if let Some(&found) = self.handler_ops.get(&qualified) {
+            return Ok(found);
         }
         let handler = self
             .handler(path)
@@ -1021,16 +1117,9 @@ impl<'p> Emitter<'p> {
             .zip(&op.params)
             .map(|(name, (_, ty))| (name.clone(), range::unrefined(ty)))
             .collect();
-        let name = format!("una_op_{}", self.functions.len());
+        let name = format!("una_op_{}", self.handler_ops.len());
         let id = self.declare(&name, params.len() + 1)?;
-        self.functions.insert(
-            qualified,
-            Callee {
-                id,
-                uses: Vec::new(),
-                constraints: Vec::new(),
-            },
-        );
+        self.handler_ops.insert(qualified, id);
         self.pending.push((
             id,
             Body {
@@ -1048,6 +1137,8 @@ impl<'p> Emitter<'p> {
                 uses: Vec::new(),
                 result: Some(op.result.clone()),
                 exact: false,
+                shape: abi::Shape::Pair,
+                items: 0,
                 body: &implementation.body,
             },
         ));
@@ -1108,7 +1199,7 @@ impl<'p> Emitter<'p> {
 
     /// The C `main`, which hands the process to the runtime with `una_main`, the compiled `main`
     /// of Una wrapped to return 0.
-    fn entry(&mut self, main_id: FuncId, main: &Fun, meta: &str) -> Result<(), CodegenError> {
+    fn entry(&mut self, main_id: abi::Entry, main: &Fun, meta: &str) -> Result<(), CodegenError> {
         let config = self.module.target_config();
         let (una_main_id, mut context) = self.una_main()?;
         {
@@ -1121,13 +1212,8 @@ impl<'p> Emitter<'p> {
             // `una_main`: calls `main` of Una, whose result is `unit`, and returns 0, or reports
             // its failure (U6001) and returns 1.
             let instances = self.instances(&mut builder, main)?;
-            let main_ref = self.module.declare_func_in_func(main_id, builder.func);
-            let call = builder.ins().call(main_ref, &instances);
-            let results = builder.inst_results(call).to_vec();
+            let (value, failed) = self.call_word(&mut builder, main_id, &instances, "main")?;
             self.release_all(&mut builder, &instances)?;
-            let (Some(&value), Some(&failed)) = (results.first(), results.get(1)) else {
-                return Err(internal("`main` lost its result"));
-            };
             let returned = builder.create_block();
             let failing = Self::failing(&mut builder);
             builder
@@ -1152,9 +1238,9 @@ impl<'p> Emitter<'p> {
     /// parameters away (ADR 0072 D2), the caller releasing the borrowed ones.
     fn drive_entry(
         &mut self,
-        (init_id, init): (FuncId, &Fun),
-        (step, step_id): (&Fun, FuncId),
-        on_stop: Option<(&Fun, FuncId)>,
+        (init_id, init): (abi::Entry, &Fun),
+        (step, step_id): (&Fun, abi::Entry),
+        on_stop: Option<(&Fun, abi::Entry)>,
         owned: &Owned,
         meta: &str,
     ) -> Result<(), CodegenError> {
@@ -1170,13 +1256,8 @@ impl<'p> Emitter<'p> {
 
             // `init()`, with its instances.
             let instances = self.instances(&mut builder, init)?;
-            let init_ref = self.module.declare_func_in_func(init_id, builder.func);
-            let call = builder.ins().call(init_ref, &instances);
-            let results = builder.inst_results(call).to_vec();
+            let (state, failed) = self.call_word(&mut builder, init_id, &instances, "init")?;
             self.release_all(&mut builder, &instances)?;
-            let (Some(&state), Some(&failed)) = (results.first(), results.get(1)) else {
-                return Err(internal("`init` lost its result"));
-            };
             let started = builder.create_block();
             builder
                 .ins()
@@ -1202,34 +1283,60 @@ impl<'p> Emitter<'p> {
             // `step(edit state, input: tick)`.
             builder.switch_to_block(stepping);
             builder.seal_block(stepping);
-            let step_ref = self.module.declare_func_in_func(step_id, builder.func);
             let mut args = vec![state, tick];
             args.extend(&step_instances);
-            let call = builder.ins().call(step_ref, &args);
-            let results = builder.inst_results(call).to_vec();
+            let mut slot = None;
+            let called = step_id.call(&mut self.module, &mut builder, &args, &mut slot)?;
             for (position, &arg) in [state, tick].iter().enumerate() {
                 if !owned.step.get(position).copied().unwrap_or(false) {
                     self.runtime_call(&mut builder, "una_rt_release", &[arg])?;
                 }
             }
-            let (Some(&stepped), Some(&failed)) = (results.first(), results.get(1)) else {
-                return Err(internal("`step` lost its result"));
-            };
             // `step` declares no `fails` (U3029), so it never fails; if it did, the run would
             // end as a failure of `init` does.
             let next = builder.create_block();
-            builder
-                .ins()
-                .brif(failed, failing, &[stepped.into()], next, &[]);
-            builder.switch_to_block(next);
-            builder.seal_block(next);
-            // The new state, the first component of the result, borrowed from it: retained,
-            // then the result released.
-            let zero = builder.ins().iconst(types::I64, 0);
-            let updated = self.runtime_call(&mut builder, "una_rt_field", &[stepped, zero])?;
-            self.runtime_call(&mut builder, "una_rt_retain", &[updated])?;
-            self.runtime_call(&mut builder, "una_rt_release", &[stepped])?;
-            builder.ins().jump(head, &[updated.into()]);
+            match called {
+                abi::Called::Word {
+                    value: stepped,
+                    status: failed,
+                } => {
+                    builder
+                        .ins()
+                        .brif(failed, failing, &[stepped.into()], next, &[]);
+                    builder.switch_to_block(next);
+                    builder.seal_block(next);
+                    // The new state, the first component of the result, borrowed from it:
+                    // retained, then the result released.
+                    let zero = builder.ins().iconst(types::I64, 0);
+                    let updated =
+                        self.runtime_call(&mut builder, "una_rt_field", &[stepped, zero])?;
+                    self.runtime_call(&mut builder, "una_rt_retain", &[updated])?;
+                    self.runtime_call(&mut builder, "una_rt_release", &[stepped])?;
+                    builder.ins().jump(head, &[updated.into()]);
+                }
+                // ADR 0107 rule 6 (#1497, R6b): a marked `step` returns `[tag, state, unit,
+                // payload]`; the new state, owned, goes to the next tick with no tuple, and
+                // the unit holds no reference.
+                abi::Called::Items {
+                    tag,
+                    items,
+                    payload,
+                } => {
+                    let [updated, _unit] = items.as_slice() else {
+                        return Err(internal(format!(
+                            "`step` returned {} results, not its state and unit",
+                            items.len()
+                        )));
+                    };
+                    let updated = *updated;
+                    builder
+                        .ins()
+                        .brif(tag, failing, &[payload.into()], next, &[]);
+                    builder.switch_to_block(next);
+                    builder.seal_block(next);
+                    builder.ins().jump(head, &[updated.into()]);
+                }
+            }
             builder.seal_block(head);
 
             // The end of the loop: `on_stop(state)`, then 0.
@@ -1239,18 +1346,14 @@ impl<'p> Emitter<'p> {
             match on_stop {
                 Some((on_stop, on_stop_id)) => {
                     let instances = self.instances(&mut builder, on_stop)?;
-                    let on_stop_ref = self.module.declare_func_in_func(on_stop_id, builder.func);
                     let mut args = vec![state];
                     args.extend(&instances);
-                    let call = builder.ins().call(on_stop_ref, &args);
-                    let results = builder.inst_results(call).to_vec();
+                    let (value, failed) =
+                        self.call_word(&mut builder, on_stop_id, &args, "on_stop")?;
                     if !owned.on_stop.first().copied().unwrap_or(false) {
                         self.runtime_call(&mut builder, "una_rt_release", &[state])?;
                     }
                     self.release_all(&mut builder, &instances)?;
-                    let (Some(&value), Some(&failed)) = (results.first(), results.get(1)) else {
-                        return Err(internal("`on_stop` lost its result"));
-                    };
                     // `on_stop` declares no `fails` either (U3029).
                     let ended = builder.create_block();
                     builder
@@ -1270,6 +1373,26 @@ impl<'p> Emitter<'p> {
         }
         self.define(una_main_id, &mut context)?;
         self.c_main(una_main_id, meta)
+    }
+
+    /// The value and the status of a call of `entry` with `args` from a host wrapper that
+    /// takes one word: `main`, `init`, `on_stop` or `handle`. Their shapes (`spec/26 §2` rule
+    /// 2, `spec/31 §7` rule 2) take no `edit` parameter, so none is marked (ADR 0107 rule 6,
+    /// #1497): an entry of another shape here is an internal error, never read as a pair.
+    fn call_word(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        entry: abi::Entry,
+        args: &[ir::Value],
+        what: &str,
+    ) -> Result<(ir::Value, ir::Value), CodegenError> {
+        let mut slot = None;
+        match entry.call(&mut self.module, builder, args, &mut slot)? {
+            abi::Called::Word { value, status } => Ok((value, status)),
+            abi::Called::Items { .. } => Err(internal(format!(
+                "`{what}` returns multiple results, which its host wrapper never reads"
+            ))),
+        }
     }
 
     /// `una_main`, declared, with a context whose signature returns the exit status.
@@ -1394,8 +1517,7 @@ impl<'p> Emitter<'p> {
             let meta_len = builder
                 .ins()
                 .iconst(pointer, i64::try_from(meta.len()).map_err(internal)?);
-            let una_main_ref = self.module.declare_func_in_func(una_main_id, builder.func);
-            let una_main_address = builder.ins().func_addr(pointer, una_main_ref);
+            let una_main_address = abi::address_of(&mut self.module, &mut builder, una_main_id)?;
             if self.http {
                 self.runtime_call(&mut builder, "una_rt_http_enable", &[])?;
             }
@@ -1487,7 +1609,8 @@ mod tests {
             .unwrap();
         let mut description = DataDescription::new();
         description.define_zeroinit(16);
-        let reference = module.declare_func_in_data(local, &mut description);
+        // Through the guard of every function address (ADR 0107 rule 6, #3377, L7).
+        let reference = super::abi::address_in_data(&mut module, local, &mut description).unwrap();
         description.write_function_addr(8, reference);
         module.define_data(data, &description).unwrap();
         let mut context = Context::new();
@@ -1526,8 +1649,9 @@ mod tests {
 
     /// ADR 0124 rule 16: on Linux Cranelift compiles for the musl triple, and that changes no
     /// byte of the object it writes, so the executables the system `cc` links until the
-    /// internal linker does stay the same; on macOS the triple stays the host's. The build has
-    /// Cranelift's backend for the host's architecture only, so the pair compared is the host's.
+    /// internal linker does stay the same; on macOS the triple stays the host's. Code
+    /// generation compiles for the host only; the pair compared is the host's. (The test build
+    /// has the x86-64 and aarch64 backends too, for the tests of ADR 0107 rule 6 below.)
     #[test]
     fn the_musl_triple_changes_no_byte_of_the_object() {
         {
@@ -1682,6 +1806,416 @@ mod tests {
                 .and_then(|rest| rest.split('{').next())
                 .unwrap_or_default();
             assert!(header.contains(") -> AtRead"), "{name}: {header}");
+        }
+    }
+
+    /// The triples the entries of ADR 0107 rule 6 are compiled for (#3377): x86-64 and aarch64,
+    /// Linux with glibc and musl (`code_triple`), macOS and Windows.
+    const TRIPLES: &[&str] = &[
+        "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+        "x86_64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+        "aarch64-apple-darwin",
+        "aarch64-unknown-linux-musl",
+    ];
+
+    /// A module for `triple`, with the flags of `isa_for`.
+    fn module_for(triple: &str) -> ObjectModule {
+        let builder = ObjectBuilder::new(
+            isa_for(triple.parse().unwrap()).unwrap(),
+            "una",
+            default_libcall_names(),
+        )
+        .unwrap();
+        ObjectModule::new(builder)
+    }
+
+    /// Defines `entry` of `params` parameters as a function that returns its parameters as its
+    /// results, through the production shape: `[0, p.., 0]` in registers, or stored through
+    /// the slot. With `disasm`, the vcode of the definition.
+    fn define_entry(
+        module: &mut ObjectModule,
+        entry: super::abi::Entry,
+        params: usize,
+        disasm: bool,
+    ) -> Result<String, String> {
+        use cranelift_codegen::ir::MemFlagsData;
+        let id = entry.defined();
+        let mut context = Context::new();
+        context.set_disasm(disasm);
+        context.func.signature = module
+            .declarations()
+            .get_function_decl(id)
+            .signature
+            .clone();
+        context.func.name = UserFuncName::user(0, id.as_u32());
+        let mut functions = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut functions);
+            let block = builder.create_block();
+            builder.append_block_params_for_function_params(block);
+            builder.switch_to_block(block);
+            builder.seal_block(block);
+            let mut values = builder.block_params(block).to_vec();
+            let zero = builder.ins().iconst(types::I64, 0);
+            match entry.shape() {
+                super::abi::Shape::Sret => {
+                    let slot = values.remove(0);
+                    assert_eq!(values.len(), params);
+                    builder.ins().store(MemFlagsData::trusted(), zero, slot, 0);
+                    for index in 0..entry.items() {
+                        let value = values[index % params];
+                        let at = super::abi::offset(index + 1).unwrap();
+                        builder
+                            .ins()
+                            .store(MemFlagsData::trusted(), value, slot, at);
+                    }
+                    builder.ins().return_(&[]);
+                }
+                _ => {
+                    let mut slots = vec![zero];
+                    slots.extend((0..entry.items()).map(|index| values[index % params]));
+                    slots.push(zero);
+                    builder.ins().return_(&slots);
+                }
+            }
+            builder.finalize(module.target_config());
+        }
+        module
+            .define_function(id, &mut context)
+            .map_err(|error| format!("{error:?}"))?;
+        let vcode = context
+            .compiled_code()
+            .and_then(|code| code.vcode.clone())
+            .unwrap_or_default();
+        module.clear_context(&mut context);
+        Ok(vcode)
+    }
+
+    /// Defines a default-convention `caller(x) -> i64` that calls `entry` with `params` copies
+    /// of `x` through `abi::Entry::call`, and returns the first result on success, the payload
+    /// on failure.
+    fn define_caller(module: &mut ObjectModule, entry: super::abi::Entry, params: usize) {
+        let mut word = module.make_signature();
+        word.params.push(AbiParam::new(types::I64));
+        word.returns.push(AbiParam::new(types::I64));
+        let caller = module
+            .declare_function("caller", Linkage::Export, &word)
+            .unwrap();
+        let mut context = Context::new();
+        context.func.signature = word;
+        context.func.name = UserFuncName::user(0, caller.as_u32());
+        let mut functions = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut functions);
+            let block = builder.create_block();
+            builder.append_block_params_for_function_params(block);
+            builder.switch_to_block(block);
+            builder.seal_block(block);
+            let x = builder.block_params(block)[0];
+            let mut slot = None;
+            let called = entry
+                .call(module, &mut builder, &vec![x; params], &mut slot)
+                .unwrap();
+            let super::abi::Called::Items {
+                tag,
+                items,
+                payload,
+            } = called
+            else {
+                panic!("a multiple-result entry gave one word");
+            };
+            assert_eq!(items.len(), entry.items());
+            let ok = builder.create_block();
+            let failed = builder.create_block();
+            builder.ins().brif(tag, failed, &[], ok, &[]);
+            builder.switch_to_block(ok);
+            builder.seal_block(ok);
+            builder.ins().return_(&[items[0]]);
+            builder.switch_to_block(failed);
+            builder.seal_block(failed);
+            builder.ins().return_(&[payload]);
+            builder.finalize(module.target_config());
+        }
+        module.define_function(caller, &mut context).unwrap();
+        module.clear_context(&mut context);
+    }
+
+    /// Plan 2.6 test 1 (#3377, Q1): entries of 3, 4 and 6 slots take `CallConv::Tail` and
+    /// compile, with a default-convention caller that branches on the tag, for x86-64 and
+    /// aarch64, Linux (glibc and musl), macOS and Windows.
+    #[test]
+    fn multi_results_compile_for_every_target() {
+        for triple in TRIPLES {
+            for slots in [3_usize, 4, 6] {
+                let mut module = module_for(triple);
+                let entry =
+                    super::abi::Entry::declare(&mut module, "callee", 2, &vec![types::I64; slots])
+                        .unwrap();
+                assert_eq!(entry.shape(), super::abi::Shape::Regs, "{triple} {slots}");
+                assert_eq!(entry.items(), slots - 2);
+                define_entry(&mut module, entry, 2, false)
+                    .unwrap_or_else(|error| panic!("{triple} {slots}: {error}"));
+                define_caller(&mut module, entry, 2);
+                assert!(!module.finish().emit().unwrap().is_empty());
+            }
+        }
+    }
+
+    /// Plan 2.6 test 2 (#3377, Q1): 7 and 9 slots take an explicit `StructReturn` on the default
+    /// convention, which compiles on every target, the slot's address arriving in the register
+    /// of the target's convention.
+    #[test]
+    fn overflow_takes_struct_return() {
+        for triple in TRIPLES {
+            for slots in [7_usize, 9] {
+                let mut module = module_for(triple);
+                let entry =
+                    super::abi::Entry::declare(&mut module, "callee", 4, &vec![types::I64; slots])
+                        .unwrap();
+                assert_eq!(entry.shape(), super::abi::Shape::Sret, "{triple} {slots}");
+                let vcode = define_entry(&mut module, entry, 4, true)
+                    .unwrap_or_else(|error| panic!("{triple} {slots}: {error}"));
+                let register = if triple.starts_with("aarch64") {
+                    "x8"
+                } else if triple.contains("windows") {
+                    "%rcx"
+                } else {
+                    "%rdi"
+                };
+                assert!(vcode.contains(register), "{triple} {slots}:\n{vcode}");
+                define_caller(&mut module, entry, 4);
+                assert!(!module.finish().emit().unwrap().is_empty());
+            }
+        }
+    }
+
+    /// Plan 2.6 test 3 (#3377): three results on the default convention are refused on x86-64,
+    /// which returns two integers in registers, as long as the implicit-sret flag stays unset:
+    /// the hazard that `CallConv::Tail` and the explicit `StructReturn` avoid. The one
+    /// signature built by hand, on purpose.
+    #[test]
+    fn three_results_on_the_default_convention_are_refused_on_x86_64() {
+        for triple in TRIPLES.iter().filter(|triple| triple.starts_with("x86_64")) {
+            let mut module = module_for(triple);
+            let mut signature = module.make_signature();
+            for _ in 0..3 {
+                signature.returns.push(AbiParam::new(types::I64));
+            }
+            let id = module
+                .declare_function("three", Linkage::Local, &signature)
+                .unwrap();
+            let mut context = Context::new();
+            context.func.signature = signature;
+            context.func.name = UserFuncName::user(0, id.as_u32());
+            let mut functions = FunctionBuilderContext::new();
+            {
+                let mut builder = FunctionBuilder::new(&mut context.func, &mut functions);
+                let block = builder.create_block();
+                builder.switch_to_block(block);
+                builder.seal_block(block);
+                let zero = builder.ins().iconst(types::I64, 0);
+                builder.ins().return_(&[zero, zero, zero]);
+                builder.finalize(module.target_config());
+            }
+            let refused = module.define_function(id, &mut context).unwrap_err();
+            assert!(
+                format!("{refused:?}").contains("Too many return values"),
+                "{triple}: {refused:?}"
+            );
+        }
+    }
+
+    /// Plan 2.6 test 4 (#3377, Q1): `enable_multi_ret_implicit_sret` and
+    /// `enable_llvm_abi_extensions` stay unset on every instruction set `isa_for` makes, so no
+    /// signature Rust calls ever changes shape behind the backend.
+    #[test]
+    fn isa_flags_stay_unset() {
+        for triple in TRIPLES {
+            let isa = isa_for(triple.parse().unwrap()).unwrap();
+            assert!(!isa.flags().enable_multi_ret_implicit_sret(), "{triple}");
+            assert!(!isa.flags().enable_llvm_abi_extensions(), "{triple}");
+        }
+    }
+
+    /// Plan 2.6 test 5 (#3377): the capacity `entry_shape` assumes holds in this Cranelift: six
+    /// slots compile in registers on aarch64, where a `Tail` signature of seven is refused, and
+    /// eight compile on x86-64. A Cranelift update that changes either fails here.
+    #[test]
+    fn tail_capacity_is_what_entry_shape_assumes() {
+        use cranelift_codegen::isa::CallConv;
+        assert_eq!(super::abi::CAPACITY, 6);
+        let tail = |triple: &str, returns: usize| {
+            let mut module = module_for(triple);
+            let mut signature = cranelift_codegen::ir::Signature::new(CallConv::Tail);
+            for _ in 0..returns {
+                signature.returns.push(AbiParam::new(types::I64));
+            }
+            let id = module
+                .declare_function("tail", Linkage::Local, &signature)
+                .unwrap();
+            let mut context = Context::new();
+            context.func.signature = signature;
+            context.func.name = UserFuncName::user(0, id.as_u32());
+            let mut functions = FunctionBuilderContext::new();
+            {
+                let mut builder = FunctionBuilder::new(&mut context.func, &mut functions);
+                let block = builder.create_block();
+                builder.switch_to_block(block);
+                builder.seal_block(block);
+                let zero = builder.ins().iconst(types::I64, 0);
+                builder.ins().return_(&vec![zero; returns]);
+                builder.finalize(module.target_config());
+            }
+            module.define_function(id, &mut context).is_ok()
+        };
+        for triple in ["aarch64-apple-darwin", "aarch64-unknown-linux-musl"] {
+            let mut module = module_for(triple);
+            let entry =
+                super::abi::Entry::declare(&mut module, "six", 2, &[types::I64; 6]).unwrap();
+            assert_eq!(entry.shape(), super::abi::Shape::Regs);
+            define_entry(&mut module, entry, 2, false).unwrap();
+            assert!(!tail(triple, 7), "{triple}: a Tail of 7 results compiled");
+        }
+        for triple in TRIPLES.iter().filter(|triple| triple.starts_with("x86_64")) {
+            assert!(tail(triple, 8), "{triple}: a Tail of 8 results was refused");
+        }
+    }
+
+    /// Plan 2.6 test 7 (#3377, ABI M3): for 1 to 32 slots, `entry_shape` never builds a
+    /// signature Cranelift panics on, `Tail` with a `StructReturn` or a `StructReturn` with
+    /// results, and the shape read back from the signature is the one it was built for.
+    #[test]
+    fn entry_shape_never_builds_a_panicking_signature() {
+        use super::abi::{Shape, entry_shape, shape_of, signature};
+        use cranelift_codegen::isa::CallConv;
+        for default in [
+            CallConv::SystemV,
+            CallConv::WindowsFastcall,
+            CallConv::AppleAarch64,
+        ] {
+            for slots in 1..=32_usize {
+                let shape = entry_shape(&vec![types::I64; slots]);
+                let expected = match slots {
+                    0..=2 => Shape::Pair,
+                    3..=6 => Shape::Regs,
+                    _ => Shape::Sret,
+                };
+                assert_eq!(shape, expected, "{slots}");
+                let count = if shape == Shape::Pair { 2 } else { slots };
+                let built = signature(default, shape, 3, count);
+                let sret = built.uses_struct_return_param();
+                assert!(!(sret && built.call_conv == CallConv::Tail), "{slots}");
+                assert!(!(sret && !built.returns.is_empty()), "{slots}");
+                assert!(built.returns.len() <= super::abi::CAPACITY, "{slots}");
+                assert_eq!(shape_of(&built, default), Some(shape), "{slots}");
+            }
+        }
+    }
+
+    /// Plan 2.3 guard 2 (#3377, ABI M3, L7): the address of a function's code is taken only of
+    /// a default-convention declaration without a `StructReturn`, in code and in data alike; an
+    /// entry of another shape is an internal error, in release builds too.
+    #[test]
+    fn only_default_convention_code_has_its_address_taken() {
+        let mut module = module_for("aarch64-apple-darwin");
+        let regs = super::abi::Entry::declare(&mut module, "regs", 1, &[types::I64; 4]).unwrap();
+        let sret = super::abi::Entry::declare(&mut module, "sret", 1, &[types::I64; 8]).unwrap();
+        let pair = super::abi::Entry::declare(&mut module, "pair", 1, &[]).unwrap();
+        assert!(super::abi::addressable(&module, pair.defined()).is_ok());
+        for refused in [regs, sret] {
+            let error = super::abi::addressable(&module, refused.defined()).unwrap_err();
+            assert!(
+                matches!(error, super::CodegenError::Internal(_)),
+                "{error:?}"
+            );
+            let mut description = DataDescription::new();
+            description.define_zeroinit(8);
+            assert!(
+                super::abi::address_in_data(&mut module, refused.defined(), &mut description)
+                    .is_err()
+            );
+        }
+    }
+
+    /// The body of `function` returning the tuple `(p0, .., p{k-2}, k)` of its `edits`
+    /// parameters, then an integer, compiled with `shape` and `items` as a marked function's.
+    fn compile_marked(edits: usize, shape: super::abi::Shape) -> Result<(), super::CodegenError> {
+        use una_core::{Atom, Base, Bound, Expr, Label, Rhs};
+        let mut sources = una_syntax::SourceDb::new();
+        let span = una_syntax::Span::new(sources.add("marked.una", b""), 0, 0);
+        let int = una_core::Type::Base {
+            base: Base::Int,
+            refinements: Vec::new(),
+            label: Label::public(),
+        };
+        let params: Vec<(String, una_core::Type)> =
+            (0..edits).map(|i| (format!("p{i}"), int.clone())).collect();
+        let mut items: Vec<Atom> = params
+            .iter()
+            .map(|(name, _)| Atom::Var(name.clone()))
+            .collect();
+        items.push(Atom::Int("7".to_owned()));
+        let result = una_core::Type::Base {
+            base: Base::Tuple(vec![int.clone(); edits + 1]),
+            refinements: Vec::new(),
+            label: Label::public(),
+        };
+        let body = Expr::Let {
+            name: "t".to_owned(),
+            ty: result.clone(),
+            value: Box::new(Bound::Rhs(Rhs::Tuple(items))),
+            body: Box::new(Expr::Atom {
+                atom: Atom::Var("t".to_owned()),
+                span,
+            }),
+            span,
+            written: false,
+        };
+        let program = una_core::Program::default();
+        let mut emitter = super::Emitter::new(&program, isa_for(super::code_triple())?)?;
+        let entry = super::abi::Entry::declare(
+            &mut emitter.module,
+            "marked",
+            edits,
+            &vec![types::I64; edits + 3],
+        )?;
+        emitter.pending.push((
+            entry.defined(),
+            super::Body {
+                this: None,
+                constraints: Vec::new(),
+                owned: Vec::new(),
+                params,
+                uses: Vec::new(),
+                result: Some(result),
+                exact: false,
+                shape,
+                items: edits + 1,
+                body: &body,
+            },
+        ));
+        emitter.drain()
+    }
+
+    /// Plan 5.1 (#3377, ABI M1, M2): a marked body compiles in registers and through the slot,
+    /// its slot's address taken before its parameters; a body whose shape disagrees with its
+    /// declaration's signature is an internal error, never compiled in another shape.
+    #[test]
+    fn a_marked_body_compiles_only_in_the_shape_it_was_declared_with() {
+        use super::abi::Shape;
+        assert_eq!(compile_marked(1, Shape::Regs), Ok(()));
+        assert_eq!(compile_marked(3, Shape::Regs), Ok(()));
+        assert_eq!(compile_marked(4, Shape::Sret), Ok(()));
+        for (edits, wrong) in [(1, Shape::Pair), (1, Shape::Sret), (4, Shape::Regs)] {
+            assert!(
+                matches!(
+                    compile_marked(edits, wrong),
+                    Err(super::CodegenError::Internal(_))
+                ),
+                "{edits} {wrong:?}"
+            );
         }
     }
 }

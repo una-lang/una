@@ -2116,6 +2116,11 @@ impl<'e, 'a> Fx<'e, 'a> {
                 self.type_params = def.type_params.clone();
                 let params = self.params(&def.params);
                 let declared_result = self.declared(&def.result);
+                let edits = def
+                    .params
+                    .iter()
+                    .filter(|param| param.convention == Some(Convention::Edit))
+                    .count();
                 let result = self.returning(&def.params, &params, declared_result);
                 let (requires, ensures) = self.contracts(&function.clauses);
                 let written: Vec<&UsesClause> = function
@@ -2146,6 +2151,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                     constraints: core_constraints(&def.constraints, def.type_params.len()),
                     params,
                     result,
+                    edits,
                     uses,
                     uses_of,
                     locks,

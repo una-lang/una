@@ -1,0 +1,50 @@
+-- test: a driven module whose `step` assigns a field of its record state from a call under `if error use` and ends in an `edit` call under `if error use`, so its tail is a handled call and not a plain value, checks clean; the failures at the third and fourth steps leave the state as it was before each failing call; run with `--stop-after-iterations 5`, both engines print `stopped: 5 [7, 1, 10, 2, 20, 30, 4, 5, 50] t1235` (ADR 0107 rule 6, spec/26 §2 rule 3, spec/17 §7); `una run` of a driven package without a stop never ends, so the conformance runner only checks it
+-- spec: spec/26 §2
+-- expect: ok
+module pair
+
+import std.drive (Tick)
+
+--- The state of the driven loop: the steps taken, a log and a name.
+pub kind Tally
+  steps: Int
+  log: List[Int]
+  name: Text
+
+pub kind Odd = Third | Fourth
+
+--- The first state: no step yet.
+pub init() -> Tally = Tally(steps: 0, log: [7], name: "t")
+
+--- `log` with `k` appended, or a failure at the third step.
+grown(log: List[Int], k: Int) -> List[Int]
+  fails Odd
+=
+  if k == 3
+    fail Third
+  log.append(item: k)
+
+--- Appends `k * 10` to the log and `k` to the name, then fails at the fourth step.
+bumped(edit state: Tally, k: Int) -> Unit
+  fails Odd
+=
+  state.log = state.log.append(item: k * 10)
+  state.name = "{state.name}{k}"
+  if k == 4
+    fail Fourth
+
+--- One step whose state is updated from a handled call and which ends in a handled `edit` call.
+pub step(edit state: Tally, input: Tick) -> Unit
+=
+  state.steps = state.steps + 1
+  const k = state.steps
+  state.log = grown(state.log, k: k)
+    if error use state.log
+  bumped(edit state, k: k)
+    if error use unit
+
+--- Prints the state the steps left.
+pub on_stop(state: Tally) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("stopped: {state.steps} {state.log} {state.name}")

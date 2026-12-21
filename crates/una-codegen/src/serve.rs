@@ -14,7 +14,9 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Module};
 use una_core::{Base, Fun, Label, Level, Path, Program, Type};
 
-use crate::{CodegenError, Described, Emitter, function, internal, isa};
+use crate::abi::{self, Entry};
+use crate::{CodegenError, Described, Emitter, function, internal};
+use cranelift_codegen::isa::OwnedTargetIsa;
 
 /// The word of a stopped task (`lower::STOPPED`).
 const STOPPED: i64 = -1;
@@ -37,15 +39,31 @@ pub fn compile_serve(
     module: &str,
     meta: &dyn Fn(&Described<'_>) -> String,
 ) -> Result<Vec<u8>, CodegenError> {
+    crate::compile_for(
+        program,
+        module,
+        crate::Start::Serve,
+        meta,
+        crate::code_triple(),
+    )
+}
+
+/// [`compile_serve`] for the instruction set `isa` ([`crate::compile_for_target`]).
+pub(crate) fn compile_serve_for(
+    program: &Program,
+    module: &str,
+    meta: &dyn Fn(&Described<'_>) -> String,
+    isa: OwnedTargetIsa,
+) -> Result<Vec<u8>, CodegenError> {
     let handle = function(program, module, "handle").ok_or(CodegenError::NoMain)?;
     let at = |name: &str| Path {
         module: module.to_owned(),
         name: name.to_owned(),
     };
-    let mut emitter = Emitter::new(program, isa()?)?;
-    let handle_id = emitter.function(&at("handle"))?.id;
+    let mut emitter = Emitter::new(program, isa)?;
+    let handle_id = emitter.function(&at("handle"))?.entry;
     let on_stop = match function(program, module, "on_stop") {
-        Some(on_stop) => Some((on_stop, emitter.function(&at("on_stop"))?.id)),
+        Some(on_stop) => Some((on_stop, emitter.function(&at("on_stop"))?.entry)),
         None => None,
     };
     emitter.drain()?;
@@ -141,7 +159,7 @@ impl Emitter<'_> {
     /// the host instances of its `uses`, as `main` does.
     fn answer(
         &mut self,
-        (handle_id, handle): (FuncId, &Fun),
+        (handle_id, handle): (Entry, &Fun),
         owned: &[bool],
         reply: i64,
         site: i64,
@@ -192,16 +210,11 @@ impl Emitter<'_> {
             builder.ins().return_(&[stopped, two]);
             builder.switch_to_block(calling);
             builder.seal_block(calling);
-            let handle_ref = self.module.declare_func_in_func(handle_id, builder.func);
             let mut args = vec![request];
             args.extend(&instances);
-            let call = builder.ins().call(handle_ref, &args);
-            let results = builder.inst_results(call).to_vec();
+            let (value, failed) = self.call_word(&mut builder, handle_id, &args, "handle")?;
             self.runtime_call(&mut builder, "una_rt_leave", &[])?;
             self.release_all(&mut builder, &instances)?;
-            let (Some(&value), Some(&failed)) = (results.first(), results.get(1)) else {
-                return Err(internal("`handle` lost its result"));
-            };
             let reply = builder.ins().iconst(types::I64, reply);
             let status = self.runtime_call(
                 &mut builder,
@@ -227,7 +240,7 @@ impl Emitter<'_> {
     fn serve_entry(
         &mut self,
         answer: FuncId,
-        on_stop: Option<(&Fun, FuncId)>,
+        on_stop: Option<(&Fun, Entry)>,
         next: i64,
         site: i64,
         meta: &str,
@@ -241,8 +254,7 @@ impl Emitter<'_> {
             builder.switch_to_block(block);
             builder.seal_block(block);
             let failing = Self::failing(&mut builder);
-            let code = self.module.declare_func_in_func(answer, builder.func);
-            let address = builder.ins().func_addr(types::I64, code);
+            let address = abi::address_of(&mut self.module, &mut builder, answer)?;
             let arity = builder.ins().iconst(types::I64, 0);
             let template = self.runtime_call(&mut builder, "una_rt_closure", &[address, arity])?;
             let next = builder.ins().iconst(types::I64, next);
@@ -259,13 +271,9 @@ impl Emitter<'_> {
             builder.seal_block(drained);
             if let Some((on_stop, on_stop_id)) = on_stop {
                 let instances = self.instances(&mut builder, on_stop)?;
-                let on_stop_ref = self.module.declare_func_in_func(on_stop_id, builder.func);
-                let call = builder.ins().call(on_stop_ref, &instances);
-                let results = builder.inst_results(call).to_vec();
+                let (value, failed) =
+                    self.call_word(&mut builder, on_stop_id, &instances, "on_stop")?;
                 self.release_all(&mut builder, &instances)?;
-                let (Some(&value), Some(&failed)) = (results.first(), results.get(1)) else {
-                    return Err(internal("`on_stop` lost its result"));
-                };
                 // `on_stop` declares no `fails` (U3029); it stops at the hard stop only.
                 let ended = builder.create_block();
                 builder
