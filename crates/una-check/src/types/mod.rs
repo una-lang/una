@@ -629,6 +629,8 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
                 mount: mount.map(|mount| mount.local.as_str()),
                 // ADR 0122 rule 49: a dependency's module is checked under its own edition.
                 edition: mount.map(|mount| mount.edition),
+                // ADR 0122 rule 50: and under its own profile.
+                profile: mount.map(|mount| mount.profile),
                 file: Some(module.id),
             }
         })
@@ -1790,6 +1792,7 @@ impl Standard {
             reports: false,
             mount: None,
             edition: None,
+            profile: None,
             file: None,
         }
     }
@@ -2667,6 +2670,7 @@ mod tests {
             reports: true,
             mount: None,
             edition: None,
+            profile: None,
             file: None,
         };
         let mut env = Env::build(

@@ -2580,6 +2580,19 @@ pub struct Module {
     /// word that names a test in the declaration of its obligations (`spec/13 §2`). Not
     /// exported: the Core node of a test is the same in every edition (ADR 0105 rule 7).
     pub test_keyword: crate::TestKeyword,
+    /// The profile of the dependency it is a module of, which the verifier generates its
+    /// obligations under (ADR 0122 rule 50, ADR 0109 amendment of 2026-10-19); `None` for a
+    /// module of the root package and a standard one, which have [`Program::profile`]. Not
+    /// exported: `una core` refuses a program with dependencies (`spec/30 §12` rule 7).
+    pub profile: Option<Profile>,
+}
+
+impl Module {
+    /// The profile its obligations are generated under: its package's, given the root's
+    /// `root` (ADR 0122 rule 50).
+    pub fn profile_in(&self, root: Profile) -> Profile {
+        self.profile.unwrap_or(root)
+    }
 }
 
 /// The check of a module constant (ADR 0126 rule 7): its value, elaborated as at a reference,
@@ -2636,9 +2649,10 @@ impl Profile {
 /// library.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Program {
-    /// The package's profile (ADR 0109 rules 3 and 6), set by elaboration from the manifest:
-    /// in `systems`, the verifier gives each `Int` operation outside clauses an `overflow`
-    /// obligation.
+    /// The root package's profile (ADR 0109 rules 3 and 6), set by elaboration from the
+    /// manifest: in `systems`, the verifier gives each `Int` operation outside clauses an
+    /// `overflow` obligation. A dependency's module has its own, [`Module::profile`] (ADR 0122
+    /// rule 50).
     pub profile: Profile,
     /// The modules.
     pub modules: Vec<Module>,

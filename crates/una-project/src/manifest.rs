@@ -78,6 +78,9 @@ pub struct Mount {
     /// The edition of its `ita.una`, under which its modules are read and checked (ADR 0122
     /// rule 49): its dependent's or earlier.
     pub edition: Edition,
+    /// The profile of its `ita.una`, `app` when it names none, under which its modules are
+    /// checked whatever the root's is (ADR 0122 rule 50, ADR 0109 amendment of 2026-10-19).
+    pub profile: Profile,
 }
 
 impl Manifest {
