@@ -10321,18 +10321,11 @@ mod tests {
         );
     }
 
-    /// Rule 4 and rule 9 (P2b of #3319, ruling Q8): a word that crosses into a raw position
-    /// is unboxed with its check, so a forged word fails closed. `forged` passes the literal
-    /// 256 to `add`'s `U8` parameter and the word of 1 (3, not 0 or 1) to `wide`'s `Bool`
-    /// parameter: after the mid-end each check is an unconditional trap, never a truncation.
-    #[test]
-    fn a_forged_word_at_a_raw_parameter_traps_p2b() {
-        let lowered = lowered_entry(&raw_calls(), "forged", Abi::Word, true);
-        let func = &lowered.func;
-        // Both checks folded to a trap whose condition is a constant that fires: the `Bool`
-        // test before `wide`'s call, the `U8` test before `add`'s.
-        let firing = func
-            .layout
+    /// The traps of `func` that fire whenever they are reached: a `trap`, a `trapz` of the
+    /// constant 0, and a `trapnz` of a nonzero constant, as the mid-end folds a check of a
+    /// constant word that fails.
+    fn firing_traps(func: &cranelift_codegen::ir::Function) -> usize {
+        func.layout
             .blocks()
             .flat_map(|block| func.layout.block_insts(block))
             .filter(|&inst| {
@@ -10356,7 +10349,95 @@ mod tests {
                     _ => false,
                 }
             })
-            .count();
+            .count()
+    }
+
+    /// Rule 4 and rule 9 (P2b of #3319, review B M1): a forged word that is no literal, a
+    /// binding of a fixed-width or `Bool` type to a word outside its type, crosses into a raw
+    /// position only through its check, which fails closed: at a raw argument (`U8` 256 and
+    /// `Bool` 3, passed to `add` and `wide`), and at a raw return (`U8` 256 and `Bool` 3,
+    /// returned by a raw entry). After the mid-end each check is a trap that fires.
+    #[test]
+    fn a_forged_word_at_a_raw_argument_or_return_fails_closed_p2b() {
+        let u8_ = || fixed(IntType::U8);
+        let bool_ = || base(Base::Bool);
+        let forged = |name: &str, ty: Type, digits: &str, rest: Expr| {
+            bind(name, ty, Rhs::Atom(Atom::Int(digits.to_owned())), rest)
+        };
+        let mut decls = raw_calls().modules.remove(0).decls;
+        decls.push(fun_decl(
+            "argument_u8",
+            &[],
+            u8_(),
+            forged(
+                "w",
+                u8_(),
+                "256",
+                bind(
+                    "y",
+                    u8_(),
+                    call_in_m("add", vec![var("w"), Atom::Int("1".to_owned())]),
+                    returned(var("y")),
+                ),
+            ),
+        ));
+        decls.push(fun_decl(
+            "argument_bool",
+            &[],
+            bool_(),
+            forged(
+                "f",
+                bool_(),
+                "1",
+                bind(
+                    "y",
+                    bool_(),
+                    call_in_m(
+                        "wide",
+                        vec![
+                            Atom::Int("1".to_owned()),
+                            Atom::Int("2".to_owned()),
+                            var("f"),
+                        ],
+                    ),
+                    returned(var("y")),
+                ),
+            ),
+        ));
+        decls.push(fun_decl(
+            "return_u8",
+            &[],
+            u8_(),
+            forged("w", u8_(), "256", returned(var("w"))),
+        ));
+        decls.push(fun_decl(
+            "return_bool",
+            &[],
+            bool_(),
+            forged("f", bool_(), "1", returned(var("f"))),
+        ));
+        let program = package_of(decls);
+        for name in ["argument_u8", "argument_bool"] {
+            let lowered = lowered_entry(&program, name, Abi::Word, true);
+            assert_eq!(firing_traps(&lowered.func), 1, "{name}:\n{}", lowered.func);
+        }
+        for name in ["return_u8", "return_bool"] {
+            let lowered = lowered_entry(&program, name, Abi::Raw, true);
+            assert_eq!(firing_traps(&lowered.func), 1, "{name}:\n{}", lowered.func);
+        }
+    }
+
+    /// Rule 4 and rule 9 (P2b of #3319, ruling Q8): a word that crosses into a raw position
+    /// is unboxed with its check, so a forged word fails closed. `forged` passes the literal
+    /// 256 to `add`'s `U8` parameter and the word of 1 (3, not 0 or 1) to `wide`'s `Bool`
+    /// parameter: after the mid-end each check is an unconditional trap, never a truncation.
+    #[test]
+    fn a_forged_word_at_a_raw_parameter_traps_p2b() {
+        let lowered = lowered_entry(&raw_calls(), "forged", Abi::Word, true);
+        let func = &lowered.func;
+        // Both checks folded to a trap whose condition is a constant that fires: the `Bool`
+        // test before `wide`'s call, the `U8` test before `add`'s.
+        let firing = firing_traps(func);
         assert_eq!(firing, 2, "{func}");
         // A `Bool` known to be 0 or 1, a comparison's flag, crosses untested.
         let odd = lowered_entry(&raw_calls(), "odd", Abi::Raw, true);

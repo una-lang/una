@@ -1,4 +1,4 @@
--- test: direct calls pass `I8` to `I32`, `U8` to `U32` and `Bool` parameters and results raw, in their machine types, outside `exact` code (ADR 0107 rules 1, 4 and 7, P2b of #3319), and give the interpreter's results: recursion on raw parameters at the top of `U32` and 1000 deep on `U16`, a raw result chained into the next raw argument, functions used as values in `map`, `fold` and `sort`, generic and constrained generic callees at a raw type, `Bool` parameters fed from a list, `or_else`, a map, a comparison, a generic result and a function value, an `edit` parameter of a raw type, failures whose payload is a raw parameter or a raw value, a reflect predicate and `checked` over a raw `U32` computing exactly, and a closure and tasks capturing a raw parameter and a raw result (#3340), in both engines
+-- test: direct calls pass `I8` to `I32`, `U8` to `U32` and `Bool` parameters and results raw, in their machine types, outside `exact` code (ADR 0107 rules 1, 4 and 7, P2b of #3319), and give the interpreter's results: recursion on raw parameters at the top of `U32` and 1000 deep on `U16`, a raw result chained into the next raw argument, functions used as values in `map`, `fold` and `sort`, generic and constrained generic callees at a raw type, `Bool` parameters fed from a list, `or_else`, a map, a comparison, a generic result and a function value, an `edit` parameter of a raw type, failures whose payload is a raw parameter or a raw value, a reflect predicate and `checked` over a raw `U32` computing exactly, a closure and tasks capturing a raw parameter and a raw result (#3340), raw results whose tail is a handled call, a call under `within`, a `first of` block, a loop's state or a matched `attempt`, with heap values alive across them, and a reflect predicate passing a value past `U32` on to another predicate (ruling Q2), in both engines
 -- spec: spec/16 §4
 -- grant: console
 -- expect: run-output "gcd: 21 4294967295 2147483647 0"
@@ -15,7 +15,12 @@
 -- expect: run-output "reflect: true false"
 -- expect: run-output "checked: 1 0"
 -- expect: run-output "captured: 65008 65009 65008"
+-- expect: run-output "tails: 6 9 true true 6 11"
+-- expect: run-output "more tails: 255 65002 6 13"
+-- expect: run-output "exact words: true true false"
 module calls
+
+import std.time (second)
 
 pub kind Edge = Below(value: I8) | Odd(value: U32) | Refused
 
@@ -82,6 +87,71 @@ even_only(x: U32) -> U32
   if x mod 2 == 1 then fail Odd(value: x.bit_or(mask: 0)) else x / 2
 
 predicate reflect scaled_large(x: U32) -> Bool = x * 4294967295 > 4294967295
+
+--- `x + 1`, failing past 100.
+risky(x: U8) -> U8
+  fails Edge
+=
+  if x > 100 then fail Refused else x + 1
+
+--- Whether `x` is above 10, failing below 0.
+risky_flag(x: I8) -> Bool
+  fails Edge
+=
+  if x < 0 then fail Refused else x > 10
+
+--- A raw result whose tail is a handled call, with a list alive across it.
+handled(x: U8) -> U8
+=
+  const xs: List[U8] = [x, 9]
+  risky(x)
+    if error use xs.at(index: 1).or_else(default: 0)
+
+--- A raw `Bool` result whose tail is a handled call, with a list alive across it.
+handled_flag(x: I8) -> Bool
+=
+  const names = ["a", "b"]
+  risky_flag(x)
+    if error use names.len > 1
+
+--- A raw result whose tail is a call under `within`, with a list alive across it.
+timed(x: U8) -> U8
+=
+  const xs: List[U8] = [x, 11]
+  risky(x) within 10 * second
+    if error use xs.at(index: 1).or_else(default: 0)
+
+--- A raw result whose tail is a `first of` block of tasks.
+raced(x: U8) -> U8
+=
+  first of
+    next(x)
+    next(x)
+
+--- A raw result whose tail is the state of a loop, with a list alive across it.
+looped(n: U16) -> U16
+=
+  const xs: List[U16] = [n, 2]
+  var t: U16 = 0
+  for x in xs
+    t = t.wrapping_add(by: x)
+  t
+
+--- A raw result whose tail is the value of an `attempt`, matched.
+attempted(x: U8) -> U8
+=
+  const xs: List[U8] = [13]
+  const r = attempt risky(x)
+  when r
+    is Ok(v) -> v
+    is Err(e) -> xs.at(index: 0).or_else(default: 0)
+
+--- Whether `y` is past `U32` times the greatest `U32`, computed exactly.
+predicate reflect big(y: U32) -> Bool = y * 4294967295 > 4294967295
+
+--- Ruling Q2: exact code passes `x * 4294967295`, past `U32`, on to another predicate,
+--- which takes it as a word.
+predicate reflect doubled(x: U32) -> Bool = big(x * 4294967295)
 
 --- `checked` over a raw `U32` parameter: its predicate is exact.
 gate(x: U32) -> U32
@@ -157,3 +227,7 @@ pub main() -> Unit
   const rejected = attempt gate(one)
   @console.print("checked: {counted(admitted)} {counted(rejected)}")
   @console.print("captured: {captured(65000)}")
+  @console.print("tails: {handled(5)} {handled(200)} {handled_flag(20)} {handled_flag(-1)} {timed(5)} {timed(200)}")
+  @console.print("more tails: {raced(254)} {looped(65000)} {attempted(5)} {attempted(200)}")
+  const zero: U32 = 0
+  @console.print("exact words: {doubled(top)} {doubled(one)} {doubled(zero)}")
