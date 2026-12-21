@@ -1,0 +1,1239 @@
+#!/usr/bin/env python3
+"""The preview gate (ADR 0121 rule 12, ADR 0144 G6, docs/release-gates.md §2 "The preview gate").
+
+Two stages, both of which must pass (ADR 0144 G6 item 4):
+
+1. The expectations diff (ADR 0121 rule 12). Compares the expected outputs of every conformance
+   case of editions 0.3, 0.4 and 0.5 (and of any edition `spec/13 §7` marks as a preview) between
+   the previous release's tag (BASE) and a candidate commit, from git objects alone, and fails on
+   a change that no justification names. The `build` gate's conformance run holds every case's
+   expectations to the candidate's actual results, and the base tag's run held them to the
+   base's, so a diff of the expectations is a diff of the results as far as the directives of
+   docs/compiler/testing.md §2 state them.
+2. The differential (ADR 0144 G6 items 1 to 3 and 5; scripts/preview-gate/differential.py). The
+   previous release's `una` and the candidate's run on one corpus, and their outputs are compared
+   byte for byte, minus the volatile fields of scripts/preview-gate/volatile.txt. A difference
+   needs a justification as a change of stage 1 does. A wall-clock `unknown` that persists after
+   one re-run makes the gate INCOMPLETE (exit code 3), never PASS.
+
+What it reads, at BASE and at the candidate:
+  tests/conformance/                       the cases, their directives and their files
+  tests/conformance/preview-changes.toml   the justifications (schema una.preview-changes/1)
+  docs/spec/13-diagnostics-and-abi.md      the preview editions ("**Edition `X` is a preview**")
+  crates/una-cli/tests/common/hermetic.rs  the edition of a loose case (the test seal, SEAL)
+  crates/una-project/src/ledger.rs         the ledger's constructs and unsettled points
+  CHANGELOG.md and changelog.d/            the rule 6 entries of the window
+  crates/una-project/src/manifest.rs       `Edition::is_preview`: the gate has only its preview
+                                           mode, so an edition of G6 that is no longer a preview
+                                           there, at BASE or at the candidate, or a function the
+                                           gate cannot read, stops it (exit 2): the stable mode of
+                                           ADR 0144 rule 19 is not built yet
+
+The rule, per case of a preview edition at BASE (the editions that BASE or the candidate marks
+as a preview):
+  - same path, same edition, same expectations: unchanged;
+  - same path, other expectations, or other edition: a change;
+  - same path, same expectations, but an edited source (B2 of Owner decision 83): a change. Any
+    file of the case added, removed or changed counts, except, in a `.una` file, lines that are
+    only an ordinary comment (`--`, which includes the directive block; a doc comment `---` is
+    source, since `una contract` shows it);
+  - gone from its path: a rename when exactly one new case has byte-identical files and the same
+    edition, which passes; otherwise a change;
+  - every change needs one entry of preview-changes.toml added since BASE, of a kind that the
+    edition allows and that holds (below); an entry that names no change fails too.
+
+The kinds of justification (ADR 0121 rule 12):
+  u7007     the candidate expects U7007 at the case (a deletion needs none), and `ref` is a
+            construct of the ledger
+  unsettled `ref` is an unsettled point of the ledger at BASE and at the candidate (rule 5: a
+            point is declared only when its construct lands, never later)
+  fix       a rule 6 entry of the window cites the issue and says `kind: ... soundness ...` or
+            `kind: ... security ...`
+  stricter  the candidate expects errors, every error code of BASE stays, and at least one is
+            added (rule 5, "an added error"); not for a deleted case
+  reformat  only the source changed and the expectations did not (B2); not for a deleted case
+Edition 0.3 keeps its own terms (rule 13): only `stricter`, `fix` and `reformat`. Every kind
+needs a rule 6 entry of the window (strict, D of Owner decision 83): one line that cites the
+issue, names the edition's preview (the edition in backquotes and the word "preview") and says
+`kind:` with the kind's word: `soundness` or `security` for fix, `stricter`, `U7007`,
+`unsettled` or `reformat`.
+
+A difference of stage 2 is justified by the entry of its program: `case` is the path under
+tests/conformance of a conformance case, and the path in the repository of any other program
+(such as `examples/hello`). `fix`, `u7007` and `unsettled` hold as in stage 1 (u7007: the
+candidate's `una check` reports U7007 on the program); `stricter` holds when the candidate's
+`una check` keeps every error code of the previous binary and adds one; `reformat` never
+justifies a difference of behavior.
+
+Cost: stage 1 is O(c + b) for c cases and b bytes of directive blocks read, one hash-map lookup
+per case; stage 2 is O(p) for p corpus programs, times two binaries.
+
+Fail closed (review of #3385): a command whose output is not the `una` JSON document of its kind
+makes its program INCOMPLETE (differential.py); while a part of the corpus of G6 item 2 is not
+built (`MISSING_CORPUS`: the hunt's fixed slice), stage 2 is INCOMPLETE, never PASS; and with
+--base-una-override (the previous release's `una` is not its digest-checked archive), the binary
+must report, in `una --json --version`, the base's version and either a commit that is the base
+tag's or a SHA-256 that docs/validation/<version>.md at the tag records; otherwise the run is
+unchecked, which is INCOMPLETE, never PASS.
+
+Usage:
+  scripts/preview-gate.py [--repo DIR] [--base TAG] [--candidate REV]
+                          (--base-una PATH [--base-una-override] --candidate-una PATH [--jobs N]
+                           | --expectations-only)
+  scripts/preview-gate.py --print-base [--repo DIR] [--candidate REV]
+  scripts/preview-gate.py --self-test
+Exit code: 0 PASS, 1 FAIL, 2 could not compare (a usage error or an input that cannot be read),
+3 INCOMPLETE (a wall-clock `unknown` or a time-out persisted after one re-run, a command gave no
+`una` document, a part of the corpus is missing, or the previous `una` is unchecked). With
+--expectations-only, stage 2 does not run and the result is never a PASS of the gate: it exits 0
+on a stage 1 PASS and says that stage 2 did not run.
+"""
+
+import argparse
+import collections
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+sys.dont_write_bytecode = True  # the gate's clone stays exact
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "preview-gate"))
+import differential  # noqa: E402
+
+CONFORMANCE = "tests/conformance"
+CHANGES = CONFORMANCE + "/preview-changes.toml"
+SPEC = "docs/spec/13-diagnostics-and-abi.md"
+SEAL = "crates/una-cli/tests/common/hermetic.rs"
+LEDGER = "crates/una-project/src/ledger.rs"
+MANIFEST = "crates/una-project/src/manifest.rs"
+# The parts of the corpus of ADR 0144 G6 item 2 that are not built yet. While one is listed, stage
+# 2 is INCOMPLETE, never PASS, and its result line names it (M1 of the review of #3385).
+MISSING_CORPUS = ("the hunt's fixed slice (ADR 0144 G6 item 2), not built yet",)
+SCHEMA = "una.preview-changes/1"
+KINDS = ("u7007", "unsettled", "fix", "stricter", "reformat")
+EDITIONS = ("0.3", "0.4", "0.5")  # ADR 0144: the editions of G6, previews or not
+NARROW_EDITIONS = {"0.3": ("stricter", "fix", "reformat")}  # ADR 0121 rule 13
+DIRECTIVES = ("expect", "grant", "pending")
+OUTCOMES = ("ok", "tier0-ok", "run-output", "test-pass", "test-fail")
+RELEASE_TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")
+EDITION = re.compile(r"[0-9]+\.[0-9]+")
+PREVIEW_MARK = re.compile(r"\*\*Edition `([0-9]+\.[0-9]+)` is a preview\*\*")
+DIRECTIVE = re.compile(r"-- ([a-z][a-z0-9-]*): (.*)")
+ERROR = re.compile(r"error (U[0-9]{4}) at \S+")
+# The word that the `kind:` clause of a rule 6 line names, per kind (D of Owner decision 83).
+KIND_WORDS = {"fix": r"(?:soundness|security)", "stricter": "stricter", "u7007": "U7007",
+              "unsettled": "unsettled", "reformat": "reformat"}
+
+KIND_TEXT = {"fix": "soundness or security", "stricter": "stricter", "u7007": "U7007",
+             "unsettled": "unsettled", "reformat": "reformat"}
+
+
+def kind_clause(kind):
+    return re.compile(r"\bkind:[^)\n]*\b" + KIND_WORDS[kind] + r"\b", re.IGNORECASE)
+
+
+class Unreadable(Exception):
+    """An input the gate cannot read: never a PASS."""
+
+
+def git(repo, *args, data=None):
+    proc = subprocess.run(["git", "-C", repo, *args], input=data, capture_output=True)
+    if proc.returncode != 0:
+        raise Unreadable(f"git {' '.join(args)}: {proc.stderr.decode(errors='replace').strip()}")
+    return proc.stdout
+
+
+class Tree:
+    """The files of one revision, read through one `git cat-file --batch` per batch of blobs."""
+
+    def __init__(self, repo, rev):
+        self.repo = repo
+        self.rev = rev
+        self.commit = git(repo, "rev-parse", "--verify", rev + "^{commit}").decode().strip()
+        self.blobs = {}  # path -> blob id, for every file of the revision
+        out = git(repo, "ls-tree", "-r", "-z", "--full-tree", self.commit)
+        for record in out.split(b"\0"):
+            if not record:
+                continue
+            meta, path = record.split(b"\t", 1)
+            mode, kind, blob = meta.split(b" ")
+            if kind == b"blob":
+                self.blobs[path.decode("utf-8", "surrogateescape")] = blob.decode()
+        self.cache = {}
+
+    def read_many(self, paths):
+        wanted = [p for p in paths if p not in self.cache and p in self.blobs]
+        if wanted:
+            data = git(self.repo, "cat-file", "--batch",
+                       data="".join(self.blobs[p] + "\n" for p in wanted).encode())
+            at = 0
+            for path in wanted:
+                header_end = data.index(b"\n", at)
+                size = int(data[at:header_end].split(b" ")[2])
+                self.cache[path] = data[header_end + 1:header_end + 1 + size]
+                at = header_end + 1 + size + 1
+        return {p: self.cache.get(p) for p in paths}
+
+    def read(self, path):
+        return self.read_many([path])[path]
+
+    def text(self, path, required=True):
+        data = self.read(path)
+        if data is None:
+            if required:
+                raise Unreadable(f"{self.rev}: no {path}")
+            return None
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise Unreadable(f"{self.rev}: {path} is not UTF-8 ({error})") from None
+
+
+def preview_editions(tree):
+    return set(PREVIEW_MARK.findall(tree.text(SPEC)))
+
+
+# `Edition::is_preview`, read as scripts/adr-classification.py reads it (#3361).
+IS_PREVIEW = re.compile(r"fn is_preview\(self\) -> bool \{(.*?)\n    \}", re.DOTALL)
+TRUE_ARM = re.compile(r"((?:Edition::V\d+_\d+\s*\|?\s*)+)=>\s*true")
+
+
+def preview_mode(tree):
+    """Stops the gate unless `Edition::is_preview` returns true for every edition of G6 at this
+    revision: the gate has only the preview mode, and the stable mode of ADR 0144 rule 19 (only
+    its evidence-checked kinds) is not built yet. A function it cannot read stops it too."""
+    text = tree.text(MANIFEST, required=False)
+    body = IS_PREVIEW.search(text or "")
+    arms = TRUE_ARM.findall(body.group(1)) if body else []
+    stable = "cannot be read"
+    if len(arms) == 1:
+        previews = set(re.findall(r"V(\d+)_(\d+)", arms[0]))
+        missing = [e for e in EDITIONS if tuple(e.split(".")) not in previews]
+        if not missing:
+            return
+        stable = "returns false for " + ", ".join(missing)
+    raise Unreadable(f"{tree.rev}: `Edition::is_preview` ({MANIFEST}) {stable}; the gate has only "
+                     "its preview mode, and the stable mode of ADR 0144 rule 19 is not built yet")
+
+
+def check_override(repo, base_tag, base_commit, una):
+    """None when a `una` that stands in for the previous release's archive is tied to its tag;
+    otherwise why it is unchecked (M3 of the review of #3385). It must report the tag's version in
+    `una --json --version`, and either a commit that is the tag's or a SHA-256 of its file that
+    docs/validation/<version>.md at the tag records."""
+    version = base_tag[1:]
+    try:
+        proc = subprocess.run([una, "--json", "--version"], capture_output=True, timeout=60,
+                              stdin=subprocess.DEVNULL)
+        doc = json.loads(proc.stdout) if proc.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        doc = None
+    if not isinstance(doc, dict) or doc.get("schema") != "una.version/1":
+        return "`una --json --version` gave no una.version/1 document"
+    if doc.get("version") != version:
+        return f"it reports version {doc.get('version')!r}, not {version!r} of {base_tag}"
+    commit = doc.get("commit")
+    if commit is not None:
+        if isinstance(commit, str) and len(commit) >= 7 and base_commit.startswith(commit):
+            return None
+        return f"it reports commit {commit!r}, not {base_commit} of {base_tag}"
+    with open(una, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    record = git(repo, "show", f"{base_tag}:docs/validation/{version}.md").decode("utf-8", "replace") \
+        if subprocess.run(["git", "-C", repo, "cat-file", "-e", f"{base_tag}:docs/validation/{version}.md"],
+                          capture_output=True).returncode == 0 else ""
+    if digest in record:
+        return None
+    return (f"it reports no commit, and docs/validation/{version}.md at {base_tag} does not record "
+            f"its sha256 {digest}, so it cannot be tied to {base_tag}")
+
+
+def loose_edition(tree):
+    """The edition of a loose case: that of the test seal, the manifest above every loose file
+    that the conformance runner checks (docs/compiler/testing.md §2)."""
+    text = tree.text(SEAL)
+    start = text.find("pub const SEAL")
+    end = text.find(";", start)
+    if start < 0 or end < 0:
+        raise Unreadable(f"{tree.rev}: {SEAL} has no `pub const SEAL ... ;`")
+    found = set(re.findall(r'edition = \\"([0-9]+\.[0-9]+)\\"|edition ([0-9]+\.[0-9]+)', text[start:end]))
+    editions = {a or b for a, b in found}
+    if len(editions) != 1:
+        raise Unreadable(f"{tree.rev}: the seal of {SEAL} names {len(editions)} editions, not one")
+    return editions.pop()
+
+
+def manifest_edition(una_toml, ita_una, where):
+    if ita_una is not None:
+        found = re.findall(r"^\s+edition\s+(\S+)\s*$", ita_una, re.MULTILINE)
+        if len(found) != 1 or not EDITION.fullmatch(found[0]):
+            raise Unreadable(f"{where}/ita.una: no single edition line")
+        return found[0]
+    found = re.findall(r'^\s*edition\s*=\s*"([^"]*)"\s*$', una_toml, re.MULTILINE)
+    if not found:
+        return "0.1"  # spec/13 §7: a una.toml with no edition is edition 0.1
+    if len(found) != 1 or not EDITION.fullmatch(found[0]):
+        raise Unreadable(f"{where}/una.toml: no single edition")
+    return found[0]
+
+
+def directives(data, where):
+    """The expectations of a case file: its leading directive block, as testing.md §2 reads it,
+    without `test` and `spec`. Error lines and the other non-ordered lines form a sorted tuple,
+    and `run-output` lines keep their order."""
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+    kept, outputs = [], []
+    for raw in data.split(b"\n"):
+        try:
+            line = raw.rstrip(b"\r").decode("utf-8")
+        except UnicodeDecodeError:
+            raise Unreadable(f"{where}: the directive block is not UTF-8") from None
+        m = DIRECTIVE.fullmatch(line)
+        if not m:
+            break
+        if m.group(1) not in DIRECTIVES:
+            continue
+        entry = f"{m.group(1)}: {m.group(2)}"
+        (outputs if m.group(2).startswith("run-output ") else kept).append(entry)
+    return tuple(sorted(kept)), tuple(outputs)
+
+
+Case = collections.namedtuple("Case", "path edition files expect")
+
+
+def cases(tree):
+    """Every conformance case of a revision, by its path under tests/conformance."""
+    prefix = CONFORMANCE + "/"
+    paths = [p for p in tree.blobs if p.startswith(prefix)]
+    rel = {p: p[len(prefix):] for p in paths}
+    dirs = set()
+    for p in paths:
+        parts = rel[p].split("/")
+        if any(part.startswith(".") for part in parts):
+            continue
+        if len(parts) >= 3 and parts[-1] in ("una.toml", "ita.una"):
+            dirs.add("/".join(parts[:-1]))
+    members = collections.defaultdict(dict)
+    singles = {}
+    for p in paths:
+        parts = rel[p].split("/")
+        if len(parts) < 2 or any(part.startswith(".") for part in parts):
+            continue
+        owner = next(("/".join(parts[:i]) for i in range(2, len(parts))
+                      if "/".join(parts[:i]) in dirs), None)
+        if owner is not None:
+            members[owner][rel[p][len(owner) + 1:]] = tree.blobs[p]
+        elif len(parts) == 2 and parts[1].endswith(".una"):
+            singles[rel[p]] = p
+    loose = loose_edition(tree)
+    reads = [prefix + d + "/" + f for d, files in members.items() for f in files
+             if f.endswith(".una") or f in ("una.toml",)]
+    reads += list(singles.values())
+    content = tree.read_many(reads)
+    found = {}
+    for d, files in members.items():
+        def text(name):
+            data = content.get(prefix + d + "/" + name)
+            return None if data is None else data.decode("utf-8", "replace")
+        edition = manifest_edition(text("una.toml") or "", text("ita.una") if "ita.una" in files else None, d)
+        kept, outputs = (), ()
+        for name in sorted(files):
+            if name.endswith(".una") and name != "ita.una":
+                k, o = directives(content[prefix + d + "/" + name], d + "/" + name)
+                kept += tuple(f"{name}: {x}" for x in k)
+                outputs += o
+        found[d] = Case(d, edition, tuple(sorted(files.items())), (tuple(sorted(kept)), outputs))
+    for r, p in singles.items():
+        found[r] = Case(r, loose, (("", tree.blobs[p]),), directives(content[p], r))
+    if not found:
+        raise Unreadable(f"{tree.rev}: no conformance case")
+    return found
+
+
+def file_path(case, name):
+    return CONFORMANCE + "/" + case.path + ("/" + name if name else "")
+
+
+def source(data):
+    """A `.una` file as the B2 comparison reads it: every line but those that are only an
+    ordinary comment (the directive block included; a doc comment `---` stays)."""
+    lines = []
+    for raw in data.split(b"\n"):
+        line = raw.rstrip(b"\r")
+        stripped = line.lstrip(b" \t")
+        if stripped.startswith(b"--") and not stripped.startswith(b"---"):
+            continue
+        lines.append(line)
+    return lines
+
+
+def source_edited(base, cand, was, now):
+    """Whether a case's files differ beyond ordinary comments (B2). Equal blobs are equal, so
+    only the files whose blob differs are read: O(changed bytes)."""
+    old, new = dict(was.files), dict(now.files)
+    if old.keys() != new.keys():
+        return True
+    differing = [name for name in old if old[name] != new[name]]
+    if any(not (name.endswith(".una") or name == "") for name in differing):
+        return True
+    before = base.read_many([file_path(was, n) for n in differing])
+    after = cand.read_many([file_path(now, n) for n in differing])
+    return any(source(before[file_path(was, n)]) != source(after[file_path(now, n)])
+               for n in differing)
+
+
+def ledger(tree):
+    text = tree.text(LEDGER)
+    unsettled = set(re.findall(r'Unsettled\s*\{\s*name:\s*"([^"]*)"', text))
+    names = set(re.findall(r'^\s*name:\s*"([^"]*)",\s*$', text, re.MULTILINE)) - unsettled
+    return names, unsettled
+
+
+def window_changelog(base, cand):
+    """The rule 6 entries of the window: the candidate's CHANGELOG.md lines that BASE does not
+    have, and the candidate's changelog fragments."""
+    old = set((base.text("CHANGELOG.md", required=False) or "").splitlines())
+    lines = [line for line in cand.text("CHANGELOG.md").splitlines() if line not in old]
+    for path in sorted(p for p in cand.blobs if p.startswith("changelog.d/") and p.endswith(".md")):
+        lines += cand.text(path).splitlines()
+    return lines
+
+
+def justifications(tree, where):
+    text = tree.text(CHANGES, required=False)
+    if text is None:
+        return []
+    try:
+        doc = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise Unreadable(f"{where}: {CHANGES}: {error}") from None
+    if doc.get("schema") != SCHEMA or set(doc) - {"schema", "change"}:
+        raise Unreadable(f"{where}: {CHANGES}: schema is not {SCHEMA}, or an unknown key")
+    entries = doc.get("change", [])
+    if not isinstance(entries, list):
+        raise Unreadable(f"{where}: {CHANGES}: `change` is not an array of tables")
+    out = []
+    for i, entry in enumerate(entries):
+        if (not isinstance(entry, dict) or set(entry) != {"case", "edition", "kind", "ref", "issue"}
+                or not all(isinstance(entry[k], str) for k in ("case", "edition", "kind", "ref"))
+                or not isinstance(entry["issue"], int) or isinstance(entry["issue"], bool)
+                or entry["issue"] <= 0 or entry["kind"] not in KINDS
+                or not EDITION.fullmatch(entry["edition"])):
+            raise Unreadable(f"{where}: {CHANGES}: change {i + 1} is not "
+                             "{case, edition, kind (" + ", ".join(KINDS) + "), ref, issue > 0}")
+        out.append(tuple(sorted(entry.items())))
+    return out
+
+
+def error_codes(expect):
+    return collections.Counter(m.group(1) for line in expect[0]
+                               for m in [ERROR.search(line)] if m)
+
+
+def non_outcome(expect):
+    return tuple(line for line in expect[0]
+                 if not ERROR.search(line) and not any(f"expect: {o}" in line for o in OUTCOMES))
+
+
+def previous_release(repo, candidate):
+    """The newest release tag vX.Y.Z (no pre-release suffix) that is an ancestor of the
+    candidate and not on the candidate itself."""
+    tags = git(repo, "tag", "--merged", candidate, "--list", "v*").decode().split()
+    own = set(git(repo, "tag", "--points-at", candidate).decode().split())
+    best = None
+    for tag in tags:
+        m = RELEASE_TAG.fullmatch(tag)
+        if m and tag not in own:
+            key = tuple(int(x) for x in m.groups())
+            if best is None or key > best[0]:
+                best = (key, tag)
+    if best is None:
+        raise Unreadable(f"no release tag vX.Y.Z is an ancestor of {candidate}")
+    return best[1]
+
+
+def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, missing=MISSING_CORPUS,
+            override=False):
+    """Returns (log lines, failures, incomplete). With `binaries`, a pair of paths (the previous
+    release's `una` and the candidate's), stage 2 runs too; `missing` names the parts of the
+    corpus not built, and `override` says that the previous `una` is not the digest-checked
+    archive of the base tag."""
+    base, cand = Tree(repo, base_rev), Tree(repo, cand_rev)
+    log = [f"preview gate: base {base_rev} ({base.commit}), candidate {cand.commit}"]
+    preview_mode(base)
+    preview_mode(cand)
+    scope = preview_editions(base) | preview_editions(cand) | set(EDITIONS)
+    log.append("editions compared: " + ", ".join(sorted(scope)))
+    started = time.monotonic()
+    old, new = cases(base), cases(cand)
+    names, unsettled = ledger(cand)
+    _, base_unsettled = ledger(base)
+    changelog = window_changelog(base, cand)
+    entries = set(justifications(cand, "candidate")) - set(justifications(base, "base"))
+    by_files = collections.defaultdict(list)
+    for case in new.values():
+        if case.path not in old:
+            by_files[(case.edition, case.files)].append(case.path)
+    changes, renamed, unchanged, failures, incomplete = {}, [], 0, [], []
+    counts = collections.Counter(c.edition for c in old.values() if c.edition in scope)
+    for path, case in sorted(old.items()):
+        if case.edition not in scope:
+            continue
+        now = new.get(path)
+        if now is not None and now.edition == case.edition:
+            if now.expect != case.expect:
+                changes[(path, case.edition)] = ("changed", case, now)
+            elif source_edited(base, cand, case, now):
+                changes[(path, case.edition)] = ("source edited", case, now)
+            else:
+                unchanged += 1
+        elif now is not None:
+            changes[(path, case.edition)] = (f"moved to edition {now.edition}", case, None)
+        else:
+            targets = by_files.get((case.edition, case.files), [])
+            if len(targets) == 1:
+                renamed.append(f"{path} -> {targets[0]}")
+                by_files[(case.edition, case.files)] = []
+            else:
+                changes[(path, case.edition)] = ("deleted", case, None)
+    log.append("stage 1, expectations: cases at base: "
+               + (", ".join(f"{e}: {n}" for e, n in sorted(counts.items())) or "none")
+               + f"; unchanged {unchanged}, renamed with identical files {len(renamed)}, "
+               f"changed {len(changes)}; {time.monotonic() - started:.1f} s")
+    log += [f"  renamed: {r}" for r in renamed]
+    differences = {}
+    if binaries is not None:
+        started = time.monotonic()
+        try:
+            found, unsure, sizes = differential.run_differential(
+                base, cand, scope, cases, manifest_edition, binaries[0], binaries[1], jobs, log,
+                **({"volatile": volatile} if volatile else {}))
+        except differential.VolatileError as error:
+            raise Unreadable(str(error)) from None
+        for program, detail in found:
+            differences.setdefault((entry_path(program), program.edition), []).append((program, detail))
+        incomplete = [f"{p.path} ({p.revision}, edition {p.edition}): {d}" for p, d in unsure]
+        per_edition = collections.Counter(p.edition for p, _ in found)
+        log.append("stage 2, differential: differences per edition: "
+                   + ", ".join(f"{e}: {per_edition.get(e, 0)} of {n}" for e, n in sorted(sizes.items()))
+                   + f"; incomplete {len(incomplete)}; {time.monotonic() - started:.1f} s")
+        incomplete += [f"the corpus lacks {part}" for part in missing]
+        if override:
+            why = check_override(repo, base_rev, base.commit, binaries[0])
+            if why:
+                incomplete.append(f"unchecked: the previous release's una {binaries[0]} is not its "
+                                  f"digest-checked archive, and {why}")
+            else:
+                log.append(f"previous una: {binaries[0]} reports {base_rev}'s version and is tied to it")
+    used = {}
+    for entry in sorted(entries):
+        e = dict(entry)
+        key = (e["case"], e["edition"])
+        if key not in changes and key not in differences:
+            failures.append(f"{e['case']} (edition {e['edition']}): a justification added since "
+                            f"{base_rev} names no change of this case")
+        elif key in used:
+            failures.append(f"{e['case']} (edition {e['edition']}): two justifications")
+        else:
+            used[key] = e
+    for key, (what, was, now) in sorted(changes.items()):
+        path, edition = key
+        e = used.get(key)
+        head = f"{path} (edition {edition}, {what})"
+        if e is None:
+            failures.append(f"{head}: no justification in {CHANGES} added since {base_rev}")
+            continue
+        problem = check(e, edition, was, now, names, unsettled, base_unsettled, changelog)
+        if problem:
+            failures.append(f"{head}: {e['kind']} {e['ref']!r} (#{e['issue']}): {problem}")
+        else:
+            log.append(f"  justified: {head}: {e['kind']} {e['ref']!r} (#{e['issue']})")
+    for key, found in sorted(differences.items()):
+        path, edition = key
+        e = used.get(key)
+        for program, detail in found:
+            head = (f"{program.path} ({program.revision}, edition {edition}): `una {detail['command']}` "
+                    f"differs at {detail['at']}")
+            if e is None:
+                failures.append(f"{head}: no justification in {CHANGES} added since {base_rev}")
+                failures.append("  " + excerpt(detail))
+                continue
+            problem = check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog)
+            if problem:
+                failures.append(f"{head}: {e['kind']} {e['ref']!r} (#{e['issue']}): {problem}")
+            else:
+                log.append(f"  justified: {head}: {e['kind']} {e['ref']!r} (#{e['issue']})")
+    return log, failures, incomplete
+
+
+def entry_path(program):
+    """The `case` of a justification that names a program of stage 2."""
+    prefix = CONFORMANCE + "/"
+    return program.path[len(prefix):] if program.path.startswith(prefix) else program.path
+
+
+def excerpt(detail, limit=600):
+    """The two sides of a difference at its first differing command, cut short for the log."""
+    command = detail["command"]
+    a = json.dumps(detail["base"][command], sort_keys=False)
+    b = json.dumps(detail["candidate"][command], sort_keys=False)
+    at = 0
+    while at < min(len(a), len(b)) and a[at] == b[at]:
+        at += 1
+    start = max(0, at - 120)
+    return (f"previous: ...{a[start:start + limit // 2]}... | "
+            f"candidate: ...{b[start:start + limit // 2]}...")
+
+
+def check_codes(detail, side):
+    """The error codes of `una check` on the program, warnings left out (rule 5)."""
+    return collections.Counter(detail["errors"][side])
+
+
+def check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog):
+    """Whether a justification holds for a difference of stage 2."""
+    kind = e["kind"]
+    allowed = NARROW_EDITIONS.get(edition, KINDS)
+    if kind not in allowed:
+        return f"edition {edition} allows only {', '.join(allowed)} (ADR 0121 rule 13)"
+    if kind == "reformat":
+        return "a reformat changes the source alone, never what a binary does with it"
+    clause = kind_clause(kind)
+    if not any(re.search(rf"#{e['issue']}(?![0-9])", line) and f"`{edition}`" in line
+               and "preview" in line and clause.search(line) for line in changelog):
+        return (f"no rule 6 entry of the window cites #{e['issue']}, names the edition `{edition}` "
+                f"preview and says `kind:` {KIND_TEXT[kind]}")
+    if kind == "fix":
+        return None
+    if kind == "u7007":
+        if e["ref"] not in names:
+            return "not a construct of the ledger"
+        if "U7007" not in check_codes(detail, "candidate"):
+            return "the candidate's `una check` does not report U7007 on it"
+        return None
+    if kind == "unsettled":
+        if e["ref"] not in unsettled:
+            return "not an unsettled point of the candidate's ledger"
+        if e["ref"] not in base_unsettled:
+            return "not an unsettled point at the base: a point is declared only when its construct lands (rule 5)"
+        return None
+    before, after = check_codes(detail, "base"), check_codes(detail, "candidate")
+    if not after or before - after or sum(after.values()) <= sum(before.values()):
+        return (f"not stricter: `una check` reports {sorted(before.elements())} with the previous "
+                f"binary and {sorted(after.elements())} with the candidate's")
+    return None
+
+
+def check(e, edition, was, now, names, unsettled, base_unsettled, changelog):
+    kind, ref = e["kind"], e["ref"]
+    allowed = NARROW_EDITIONS.get(edition, KINDS)
+    if kind not in allowed:
+        return f"edition {edition} allows only {', '.join(allowed)} (ADR 0121 rule 13)"
+    clause = kind_clause(kind)
+    if not any(re.search(rf"#{e['issue']}(?![0-9])", line) and f"`{edition}`" in line
+               and "preview" in line and clause.search(line) for line in changelog):
+        return (f"no rule 6 entry of the window cites #{e['issue']}, names the edition `{edition}` "
+                f"preview and says `kind:` {KIND_TEXT[kind]}")
+    if kind == "fix":
+        return None
+    if kind == "reformat":
+        if now is None:
+            return "a deleted or moved case is not a reformat"
+        if was.expect != now.expect:
+            return "its expectations changed: a reformat changes the source alone"
+        return None
+    if kind == "u7007":
+        if ref not in names:
+            return "not a construct of the ledger"
+        if now is not None and "U7007" not in error_codes(now.expect):
+            return "the candidate does not expect U7007 at this case"
+        return None
+    if kind == "unsettled":
+        if ref not in unsettled:
+            return "not an unsettled point of the candidate's ledger"
+        if ref not in base_unsettled:
+            return "not an unsettled point at the base: a point is declared only when its construct lands (rule 5)"
+        return None
+    # stricter
+    if now is None:
+        return "a deleted or moved case cannot be shown stricter"
+    before, after = error_codes(was.expect), error_codes(now.expect)
+    if not after or before - after or sum(after.values()) <= sum(before.values()):
+        return (f"not stricter: errors {sorted(before.elements())} at base, "
+                f"{sorted(after.elements())} now; every error must stay and one be added")
+    if non_outcome(was.expect) != non_outcome(now.expect):
+        return "not stricter: its grants or pending line changed too"
+    return None
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--repo", default=".")
+    parser.add_argument("--base")
+    parser.add_argument("--candidate", default="HEAD")
+    parser.add_argument("--base-una", help="the previous release's una (stage 2)")
+    parser.add_argument("--candidate-una", help="the candidate's una (stage 2)")
+    parser.add_argument("--base-una-override", action="store_true",
+                        help="--base-una is not the base's digest-checked archive: check that it is "
+                             "tied to the tag, or the run is unchecked (never PASS)")
+    parser.add_argument("--jobs", type=int, default=2, help="programs run at once in stage 2")
+    parser.add_argument("--volatile", help="the volatile list (default: scripts/preview-gate/volatile.txt)")
+    parser.add_argument("--expectations-only", action="store_true",
+                        help="run stage 1 alone; never a PASS of the gate")
+    parser.add_argument("--print-base", action="store_true",
+                        help="print the previous release's tag for --candidate, and exit")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args(argv)
+    if args.self_test:
+        return self_test()
+    if args.print_base:
+        try:
+            print(previous_release(args.repo, args.candidate))
+        except Unreadable as error:
+            print(f"preview gate: COULD NOT COMPARE: {error}", file=sys.stderr)
+            return 2
+        return 0
+    if args.expectations_only == bool(args.base_una and args.candidate_una) or \
+            bool(args.base_una) != bool(args.candidate_una):
+        parser.error("give --base-una and --candidate-una, or --expectations-only")
+    binaries = None
+    if not args.expectations_only:
+        binaries = (os.path.abspath(args.base_una), os.path.abspath(args.candidate_una))
+    started = time.monotonic()
+    try:
+        for una in binaries or ():
+            if not (os.path.isfile(una) and os.access(una, os.X_OK)):
+                raise Unreadable(f"{una} is not an executable file")
+        base = args.base or previous_release(args.repo, args.candidate)
+        if not RELEASE_TAG.fullmatch(base):
+            raise Unreadable(f"the base {base} is not a release tag vX.Y.Z")
+        base_commit = git(args.repo, "rev-parse", "--verify", f"refs/tags/{base}^{{commit}}").decode().strip()
+        cand_commit = git(args.repo, "rev-parse", "--verify", args.candidate + "^{commit}").decode().strip()
+        if subprocess.run(["git", "-C", args.repo, "merge-base", "--is-ancestor",
+                           base_commit, cand_commit]).returncode != 0:
+            raise Unreadable(f"{base} is not an ancestor of {cand_commit}")
+        log, failures, incomplete = compare(args.repo, base, cand_commit, binaries, args.jobs,
+                                            args.volatile, override=args.base_una_override)
+    except Unreadable as error:
+        print(f"preview gate: COULD NOT COMPARE: {error}")
+        return 2
+    print("\n".join(log))
+    for failure in failures:
+        print(f"preview gate: FAIL: {failure}")
+    for item in incomplete:
+        print(f"preview gate: INCOMPLETE: {item}")
+    elapsed = f"{time.monotonic() - started:.1f} s"
+    if failures:
+        print(f"preview gate: FAIL ({len(failures)} unjustified; {elapsed})")
+        return 1
+    if incomplete:
+        named = [i for i in incomplete if i.startswith(("the corpus lacks ", "unchecked: "))]
+        print(f"preview gate: INCOMPLETE ({len(incomplete) - len(named)} programs"
+              + "".join(f"; {'the previous una is unchecked' if i.startswith('unchecked') else i}" for i in named)
+              + f"; {elapsed})")
+        return 3
+    if binaries is None:
+        print(f"preview gate: stage 1 PASS; stage 2 did not run, so this is not a PASS of the gate ({elapsed})")
+        return 0
+    print(f"preview gate: PASS ({elapsed})")
+    return 0
+
+
+# --- self-test: the conformance of ADR 0121 rule 12, on a repository made for it -----------------
+
+def self_test():
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+    results = []
+
+    with tempfile.TemporaryDirectory(prefix="preview-gate-") as tmp:
+        def sh(*args):
+            subprocess.run(["git", "-C", tmp, *args], check=True, env=env, capture_output=True)
+
+        def write(path, text):
+            full = os.path.join(tmp, path)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text)
+
+        def remove(path):
+            os.remove(os.path.join(tmp, path))
+
+        def case(expect, body="module m\n"):
+            return "".join(f"-- {line}\n" for line in
+                           ["test: t", "spec: spec/13 §7", *(f"expect: {x}" for x in expect)]) + body
+
+        def changes(*entries):
+            out = f'schema = "{SCHEMA}"\n'
+            for c, ed, kind, ref, issue in entries:
+                out += (f'\n[[change]]\ncase = "{c}"\nedition = "{ed}"\nkind = "{kind}"\n'
+                        f'ref = "{ref}"\nissue = {issue}\n')
+            return out
+
+        sh("init", "-q", "-b", "main")
+        write(SPEC, "**Edition `0.3` is a preview** ...\n**Edition `0.4` is a preview** ...\n")
+        write(SEAL, 'pub const SEAL: &str = "[package]\\nedition = \\"0.1\\"\\n";\n')
+        write(LEDGER, 'const A: &[Unsettled] = &[Unsettled {\n    name: "the order",\n    reason: "r",\n}];\n'
+                      'pub static LEDGER = [\n    Entry {\n        name: "for ever",\n    },\n];\n')
+        write("CHANGELOG.md", "# Changelog\n\n## Unreleased\n")
+        def is_preview(stable, preview):
+            return ("impl Edition {\n    pub fn is_preview(self) -> bool {\n        match self {\n"
+                    f"            {stable} => false,\n            {preview} => true,\n"
+                    "        }\n    }\n}\n")
+        write(MANIFEST, is_preview("Edition::V0_1 | Edition::V0_2",
+                                   "Edition::V0_3 | Edition::V0_4 | Edition::V0_5"))
+        write(CHANGES, changes())
+        write(CONFORMANCE + "/types/loose.una", case(["ok"]))
+        manifest = "ita c\n  version 0.1.0\n  edition 0.4\n"
+        for name in ("a", "b", "c", "d", "e", "f", "g"):
+            write(f"{CONFORMANCE}/types/{name}/ita.una", manifest)
+            write(f"{CONFORMANCE}/types/{name}/src/main.una", case(["error U2001 at src/main.una:5:1"]))
+        write(f"{CONFORMANCE}/types/h/ita.una", manifest)
+        write(f"{CONFORMANCE}/types/h/src/main.una",
+              case(["ok"], body="module m\n-- key: h\n").replace("-- expect: ok\n", "-- expect: ok\n-- grant: console\n"))
+        write(f"{CONFORMANCE}/types/old/una.toml", '[package]\nname = "old"\nedition = "0.3"\n')
+        write(f"{CONFORMANCE}/types/old/src/main.una", case(["ok"]))
+        sh("add", "-A")
+        sh("commit", "-q", "-m", "base")
+        sh("tag", "v0.6.0")
+        sh("tag", "v0.6.1-nightly.20270101")
+
+        def scenario(name, expect_pass, edits):
+            sh("checkout", "-q", "-f", "-B", f"s{len(results)}", "v0.6.0")
+            sh("clean", "-q", "-fdx")
+            edits()
+            sh("add", "-A")
+            sh("commit", "-q", "--allow-empty", "-m", name)
+            try:
+                _, failures, _ = compare(tmp, previous_release(tmp, "HEAD"), "HEAD")
+                ok = not failures
+            except Unreadable as error:
+                failures, ok = [str(error)], False
+            results.append((name, ok == expect_pass, failures))
+
+        A = f"{CONFORMANCE}/types/a/src/main.una"
+        def log(issue, kind, edition="0.4"):
+            return f"- **x** (#{issue}, a change of the edition `{edition}` preview; kind: {kind})\n"
+        log4 = log(7, "U7007")
+        strict4 = log(7, "stricter")
+        scenario("unchanged", True, lambda: None)
+        scenario("changed, no justification", False,
+                 lambda: write(A, case(["error U2002 at src/main.una:5:1"])))
+
+        def u7007():
+            write(A, case(["error U7007 at src/main.una:5:1"]))
+            write(CHANGES, changes(("types/a", "0.4", "u7007", "for ever", 7)))
+            write("changelog.d/7-x.md", log4)
+        scenario("u7007", True, u7007)
+
+        def u7007_unknown():
+            u7007()
+            write(CHANGES, changes(("types/a", "0.4", "u7007", "no such construct", 7)))
+        scenario("u7007 of no ledger construct", False, u7007_unknown)
+
+        def unsettled():
+            write(A, case(["ok"]))
+            write(CHANGES, changes(("types/a", "0.4", "unsettled", "the order", 7)))
+            write("changelog.d/7-x.md", log(7, "unsettled point"))
+        scenario("unsettled", True, unsettled)
+
+        def unsettled_late():
+            unsettled()
+            text = open(os.path.join(tmp, LEDGER), encoding="utf-8").read()
+            write(LEDGER, text + 'const B: &[Unsettled] = &[Unsettled { name: "late", reason: "r" }];\n')
+            write(CHANGES, changes(("types/a", "0.4", "unsettled", "late", 7)))
+        scenario("unsettled point declared after base", False, unsettled_late)
+
+        def fix():
+            write(A, case(["ok"]))
+            write(CHANGES, changes(("types/a", "0.4", "fix", "-", 8)))
+            write("changelog.d/8-y.md", log(8, "soundness fix, U4001"))
+        scenario("fix", True, fix)
+
+        def fix_unlisted():
+            write(A, case(["ok"]))
+            write(CHANGES, changes(("types/a", "0.4", "fix", "-", 8)))
+            write("changelog.d/8-y.md", log(8, "U4001"))
+        scenario("fix without a soundness or security entry", False, fix_unlisted)
+
+        # D of Owner decision 83: the rule 6 line is strict for every kind.
+        def fix_line(line):
+            def edits():
+                write(A, case(["ok"]))
+                write(CHANGES, changes(("types/a", "0.4", "fix", "-", 8)))
+                write("changelog.d/8-y.md", line)
+            return edits
+        scenario("strict: a valid rule 6 line passes", True,
+                 fix_line("- **y** (#8, a change of the edition `0.4` preview; kind: security fix, U4001)\n"))
+        scenario("strict: a fragment with no `kind:` fails", False,
+                 fix_line("- **y** (#8, a change of the edition `0.4` preview; a security fix, U4001)\n"))
+        scenario("strict: a fragment with no `#issue` fails", False,
+                 fix_line("- **y** (8, a change of the edition `0.4` preview; kind: security fix, U4001)\n"))
+        scenario("strict: a fragment that cites another issue fails", False,
+                 fix_line("- **y** (#80, a change of the edition `0.4` preview; kind: security fix, U4001)\n"))
+        scenario("strict: a fix line that names no preview fails", False,
+                 fix_line("- **y** (#8, kind: security fix, U4001)\n"))
+        scenario("strict: a fix line that names another edition's preview fails", False,
+                 fix_line("- **y** (#8, a change of the edition `0.5` preview; kind: security fix, U4001)\n"))
+
+        def stricter_named_u7007():
+            write(A, case(["error U2001 at src/main.una:5:1", "error U4001 at src/main.una:6:1"]))
+            write(CHANGES, changes(("types/a", "0.4", "stricter", "-", 7)))
+            write("changelog.d/7-x.md", log4)
+        scenario("strict: a stricter change whose line says another kind fails", False,
+                 stricter_named_u7007)
+
+        def stricter():
+            write(A, case(["error U2001 at src/main.una:5:1", "error U4001 at src/main.una:6:1"]))
+            write(CHANGES, changes(("types/a", "0.4", "stricter", "-", 7)))
+            write("changelog.d/7-x.md", strict4)
+        scenario("stricter", True, stricter)
+
+        def not_stricter():
+            write(A, case(["error U4001 at src/main.una:6:1"]))
+            write(CHANGES, changes(("types/a", "0.4", "stricter", "-", 7)))
+            write("changelog.d/7-x.md", strict4)
+        scenario("stricter that drops an error", False, not_stricter)
+
+        def no_changelog():
+            write(A, case(["error U2001 at src/main.una:5:1", "error U4001 at src/main.una:6:1"]))
+            write(CHANGES, changes(("types/a", "0.4", "stricter", "-", 7)))
+        scenario("justified with no rule 6 entry", False, no_changelog)
+
+        def deleted():
+            remove(f"{CONFORMANCE}/types/b/src/main.una")
+            remove(f"{CONFORMANCE}/types/b/ita.una")
+        scenario("deleted", False, deleted)
+
+        def deleted_u7007():
+            deleted()
+            write(CHANGES, changes(("types/b", "0.4", "u7007", "for ever", 7)))
+            write("changelog.d/7-x.md", log4)
+        scenario("deleted, construct removed (u7007)", True, deleted_u7007)
+
+        def renamed():
+            os.rename(os.path.join(tmp, CONFORMANCE, "types/c"), os.path.join(tmp, CONFORMANCE, "types/c2"))
+        scenario("renamed, identical files", True, renamed)
+
+        def renamed_changed():
+            renamed()
+            write(f"{CONFORMANCE}/types/c2/src/main.una",
+                  case(["error U2001 at src/main.una:5:1"], body="module m2\n"))
+        scenario("renamed, files changed", False, renamed_changed)
+
+        def stale():
+            write(CHANGES, changes(("types/d", "0.4", "stricter", "-", 7)))
+            write("changelog.d/7-x.md", strict4)
+        scenario("justification of no change", False, stale)
+
+        scenario("a case of a stable edition (the loose 0.1) changes", True,
+                 lambda: write(f"{CONFORMANCE}/types/loose.una", case(["error U2001 at 5:1"])))
+
+        def narrow():
+            write(f"{CONFORMANCE}/types/old/src/main.una", case(["error U7007 at src/main.una:5:1"]))
+            write(CHANGES, changes(("types/old", "0.3", "u7007", "for ever", 7)))
+            write("changelog.d/7-x.md", log(7, "U7007", "0.3"))
+        scenario("edition 0.3 justified by u7007 (rule 13)", False, narrow)
+
+        # B2 of Owner decision 83: a source edit with the same expectations is a change.
+        G = f"{CONFORMANCE}/types/g/src/main.una"
+        g_expect = ["error U2001 at src/main.una:5:1"]
+        scenario("B2: a source edit with no justification fails", False,
+                 lambda: write(G, case(g_expect, body="module m\nconst k = 1\n")))
+        scenario("B2: an edited ordinary comment passes", True,
+                 lambda: write(G, case(g_expect, body="-- a comment\nmodule m\n  -- another\n")))
+        scenario("B2: an edited test or spec line passes", True,
+                 lambda: write(G, case(g_expect).replace("-- test: t", "-- test: renamed")))
+        scenario("B2: an edited doc comment is a change", False,
+                 lambda: write(G, case(g_expect, body="--- a doc comment\nmodule m\n")))
+        scenario("B2: a file added to a case is a change", False,
+                 lambda: write(f"{CONFORMANCE}/types/g/data.txt", "x\n"))
+        scenario("B2: a loose case of a stable edition is not compared", True,
+                 lambda: write(f"{CONFORMANCE}/types/loose.una", case(["ok"], body="module n\n")))
+
+        def reformat(kind="reformat", edition="0.4", expect=g_expect, line_kind="reformat"):
+            def edits():
+                write(G, case(expect, body="module m\nconst k = 1\n"))
+                write(CHANGES, changes(("types/g", edition, kind, "-", 9)))
+                write("changelog.d/9-z.md", log(9, line_kind, edition))
+            return edits
+        scenario("B2: a source edit justified as reformat passes", True, reformat())
+        scenario("B2: reformat with no `kind: reformat` line fails", False,
+                 reformat(line_kind="stricter"))
+        scenario("B2: reformat of a case whose expectations changed fails", False,
+                 reformat(expect=["error U2001 at src/main.una:5:1", "error U4001 at src/main.una:6:1"]))
+
+        def reformat_03():
+            write(f"{CONFORMANCE}/types/old/src/main.una", case(["ok"], body="module m2\n"))
+            write(CHANGES, changes(("types/old", "0.3", "reformat", "-", 9)))
+            write("changelog.d/9-z.md", log(9, "reformat", "0.3"))
+        scenario("B2: edition 0.3 admits reformat (rule 13)", True, reformat_03)
+
+        def moved():
+            write(f"{CONFORMANCE}/types/e/ita.una", "ita c\n  version 0.1.0\n  edition 0.5\n")
+        scenario("a case moved to another edition", False, moved)
+
+        def seal_moves():
+            write(SEAL, 'pub const SEAL: &str = "ita seal\\n  edition 0.4\\n";\n')
+        scenario("the loose edition becomes a preview: additions only", True, seal_moves)
+
+        def grant_added():
+            write(f"{CONFORMANCE}/types/f/src/main.una",
+                  "-- test: t\n-- spec: spec/13 §7\n-- expect: error U2001 at src/main.una:5:1\n"
+                  "-- grant: console\nmodule m\n")
+        scenario("a grant added", False, grant_added)
+
+        def bad_toml():
+            write(CHANGES, "schema = 1\n")
+        scenario("an unreadable preview-changes.toml", False, bad_toml)
+
+        # M2 of the review of #3385: the stable mode of ADR 0144 rule 19 is not built, so an
+        # edition of G6 that is no longer a preview, or an unreadable `is_preview`, stops the gate.
+        scenario("an edition of G6 no longer a preview in `is_preview` stops the gate", False,
+                 lambda: write(MANIFEST, is_preview("Edition::V0_1 | Edition::V0_2 | Edition::V0_5",
+                                                    "Edition::V0_3 | Edition::V0_4")))
+        scenario("an `is_preview` the gate cannot read stops it", False,
+                 lambda: write(MANIFEST, "impl Edition {}\n"))
+        scenario("`is_preview` with an edition added after G6's passes", True,
+                 lambda: write(MANIFEST, is_preview("Edition::V0_1 | Edition::V0_2",
+                                                    "Edition::V0_3 | Edition::V0_4 | Edition::V0_5 | Edition::V0_6")))
+
+        # --- stage 2, the differential (ADR 0144 G6, its Conformance list) ----------------------
+        # Two stand-in binaries, `old` and `new`, read what each command prints from the file that
+        # FAKE_BEHAVIOR names, by the key of the program (a `-- key:` comment in its source) and
+        # the binary's role; what is not named there is the same for both, but for the report's
+        # linker line, a volatile field that names each binary's version.
+        fake = os.path.join(tmp, ".fake")
+        os.makedirs(fake, exist_ok=True)
+        stand_in = (
+            "#!/usr/bin/env python3\n"
+            "import json, os, re, sys, hashlib\n"
+            "ROLE = %r\n"
+            "cmd = sys.argv[2]\n"
+            "if cmd == '--version':\n"
+            "    doc = {'schema': 'una.version/1', 'version': os.environ.get('FAKE_VERSION', '0.6.0')}\n"
+            "    if os.environ.get('FAKE_COMMIT'):\n"
+            "        doc['commit'] = os.environ['FAKE_COMMIT']\n"
+            "    print(json.dumps(doc))\n"
+            "    sys.exit(0)\n"
+            "src = ''\n"
+            "for base, _, names in os.walk('.'):\n"
+            "    for n in sorted(names):\n"
+            "        if n.endswith('.una'):\n"
+            "            src += open(os.path.join(base, n), encoding='utf-8').read()\n"
+            "m = re.search(r'-- key: (\\w+)', src)\n"
+            "key = m.group(1) if m else ''\n"
+            "beh = json.load(open(os.environ['FAKE_BEHAVIOR'])) if os.environ.get('FAKE_BEHAVIOR') else {}\n"
+            "default = {'check': {'schema': 'una.diagnostics/1', 'diagnostics': []},\n"
+            "           'obligations': {'schema': 'una.obligations/1', 'obligations': []},\n"
+            "           'report': {'schema': 'una.report/3', 'native': {'linker': 'una ' + ROLE}},\n"
+            "           'core': {'schema': 'una.core/1', 'modules': []},\n"
+            "           'run': {'schema': 'una.run/1', 'status': 'ok', 'output': [], 'trace': []},\n"
+            "           'test': {'schema': 'una.test/2', 'tests': []}}\n"
+            "out = beh.get(key, {}).get(cmd, {}).get(ROLE, default[cmd])\n"
+            "if isinstance(out, dict) and 'raw' in out:\n"
+            "    sys.stdout.write(out['raw'])\n"
+            "    sys.stderr.write(out.get('stderr', ''))\n"
+            "    sys.exit(out['exit'])\n"
+            "if out == 'wallclock-once':\n"
+            "    mark = os.path.join(os.environ['FAKE_STATE'], ROLE + '-' + key)\n"
+            "    out = default[cmd] if os.path.exists(mark) else 'wallclock'\n"
+            "    open(mark, 'w').close()\n"
+            "if out == 'wallclock':\n"
+            "    out = {'schema': 'una.obligations/1', 'obligations': [{'id': 'o1', 'status': 'unknown', 'reason': 'wallclock'}]}\n"
+            "print(json.dumps(out))\n"
+            "sys.exit(1 if isinstance(out, dict) and out.get('diagnostics') else 0)\n")
+        binaries = []
+        for role in ("old", "new"):
+            path = os.path.join(fake, role)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(stand_in % role)
+            os.chmod(path, 0o755)
+            binaries.append(path)
+        os.environ["FAKE_STATE"] = fake
+        behavior_file = os.path.join(fake, "behavior.json")
+        # H1 of the review of #3385: a broken binary, which prints nothing and exits 2.
+        broken = os.path.join(fake, "broken")
+        with open(broken, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\nexit 2\n")
+        os.chmod(broken, 0o755)
+
+        def scenario2(name, expected, behavior, edits=lambda: None, bins=None, missing=(),
+                      override=False, env=None, want_log=None):
+            with open(behavior_file, "w", encoding="utf-8") as f:
+                json.dump(behavior, f)
+            os.environ["FAKE_BEHAVIOR"] = behavior_file
+            for leftover in os.listdir(fake):
+                if leftover.startswith(("old-", "new-")):
+                    os.remove(os.path.join(fake, leftover))
+            sh("checkout", "-q", "-f", "-B", f"s{len(results)}", "v0.6.0")
+            sh("clean", "-q", "-fdx", "-e", ".fake")
+            edits()
+            sh("add", "-A", "--", ".", ":!.fake")
+            sh("commit", "-q", "--allow-empty", "-m", name)
+            saved = {k: os.environ.get(k) for k in (env or {})}
+            os.environ.update(env or {})
+            log, incomplete = [], []
+            try:
+                log, failures, incomplete = compare(tmp, previous_release(tmp, "HEAD"), "HEAD",
+                                                    tuple(bins or binaries), 2, differential.VOLATILE,
+                                                    missing, override)
+                verdict = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
+            except Unreadable as error:
+                failures, verdict = [str(error)], "UNREADABLE"
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            ok = verdict == expected and (want_log is None or any(want_log in line for line in log + incomplete))
+            results.append((name, ok, failures + incomplete + [f"verdict {verdict}"]))
+
+        H = f"{CONFORMANCE}/types/h/src/main.una"
+        def d(code, message="m", severity="error"):
+            return {"code": code, "severity": severity, "message": message, "primary": {"file": "src/main.una"}}
+        diag = {"schema": "una.diagnostics/1", "diagnostics": [d("U2001")]}
+        diag2 = {"schema": "una.diagnostics/1", "diagnostics": [d("U2001"), d("U4001", "n")]}
+        diag_warning = {"schema": "una.diagnostics/1", "diagnostics": [d("U2001"), d("U7017", "w", "warning")]}
+        scenario2("differential: the same outputs, the volatile linker line apart, pass", "PASS", {})
+        scenario2("differential: a message alone differs, which is not compared", "PASS",
+                  {"h": {"check": {"old": diag, "new": dict(diag, diagnostics=[
+                      d("U2001", "another text")])}}})
+        scenario2("differential: a trace differs with the same expectations: FAIL", "FAIL",
+                  {"h": {"run": {"new": {"schema": "una.run/1", "status": "ok", "output": [],
+                                         "trace": [{"seq": 1}]}}}})
+        scenario2("differential: an obligation's status differs: FAIL", "FAIL",
+                  {"h": {"obligations": {"old": {"schema": "una.obligations/1", "obligations": [
+                      {"id": "o1", "status": "proven"}]}, "new": {"schema": "una.obligations/1",
+                      "obligations": [{"id": "o1", "status": "refuted"}]}}}})
+        scenario2("differential: a value of the report differs: FAIL", "FAIL",
+                  {"h": {"report": {"new": {"schema": "una.report/3", "native": {"linker": "x"},
+                                            "proven": {"semantic": 1}}}}})
+        scenario2("differential: a value of the Core export differs: FAIL", "FAIL",
+                  {"h": {"core": {"new": {"schema": "una.core/1", "modules": [{"path": "m"}]}}}})
+
+        def new_case():
+            write(f"{CONFORMANCE}/types/n/ita.una", manifest)
+            write(f"{CONFORMANCE}/types/n/src/main.una", case(["ok"], body="module m\n-- key: n\n"))
+        scenario2("differential: a new case that the previous binary rejects and the candidate accepts: FAIL",
+                  "FAIL", {"n": {"check": {"old": diag}}}, new_case)
+        scenario2("differential: a new case that both binaries treat alike passes", "PASS", {}, new_case)
+
+        def rename_h():
+            os.rename(os.path.join(tmp, CONFORMANCE, "types/h"), os.path.join(tmp, CONFORMANCE, "types/h2"))
+        scenario2("differential: a case renamed with byte-identical files passes", "PASS", {}, rename_h)
+        scenario2("differential: a wall-clock unknown that persists after one re-run: INCOMPLETE",
+                  "INCOMPLETE", {"h": {"obligations": {"new": "wallclock"}}})
+        scenario2("differential: a wall-clock unknown that its re-run clears passes", "PASS",
+                  {"h": {"obligations": {"new": "wallclock-once"}}})
+
+        def justify(kind, line_kind, issue=11):
+            def edits():
+                write(CHANGES, changes(("types/h", "0.4", kind, "-", issue)))
+                write(f"changelog.d/{issue}-h.md", log(issue, line_kind))
+            return edits
+        report_differs = {"h": {"report": {"new": {"schema": "una.report/3", "native": {"linker": "x"},
+                                                   "proven": {"semantic": 1}}}}}
+        scenario2("differential: a difference justified as a soundness fix passes", "PASS",
+                  report_differs, justify("fix", "soundness fix"))
+        scenario2("differential: a fix whose rule 6 line says no soundness or security fails", "FAIL",
+                  report_differs, justify("fix", "U4001"))
+        scenario2("differential: stricter, the candidate keeps every error and adds one, passes", "PASS",
+                  {"h": {"check": {"old": diag, "new": diag2}}}, justify("stricter", "stricter"))
+        scenario2("differential: stricter that drops an error fails", "FAIL",
+                  {"h": {"check": {"old": diag2, "new": diag}}}, justify("stricter", "stricter"))
+        scenario2("differential: stricter by an added warning alone fails (rule 5: an added error)", "FAIL",
+                  {"h": {"check": {"old": diag, "new": diag_warning}}}, justify("stricter", "stricter"))
+        scenario2("differential: a reformat never justifies a difference", "FAIL",
+                  report_differs, justify("reformat", "reformat"))
+        scenario2("differential: a justification of no change fails", "FAIL", {}, justify("fix", "soundness fix"))
+
+        def example():
+            write("examples/demo/ita.una", "ita demo\n  version 0.1.0\n  edition 0.5\n")
+            write("examples/demo/src/main.una", "module m\n-- key: demo\n")
+        scenario2("differential: a package of examples/ whose report differs: FAIL", "FAIL",
+                  {"demo": {"report": {"new": {"schema": "una.report/3", "native": {"linker": "x"},
+                                               "proven": {"semantic": 1}}}}}, example)
+
+        # M4 of the review of #3385: a package of examples/ with a `run` entry runs too (G6 item
+        # 3); one that grants `serve` is not run, and the log names it.
+        run_differs = {"run": {"new": {"schema": "una.run/1", "status": "ok", "output": ["x"], "trace": []}}}
+        scenario2("differential: a package of examples/ with no run entry is not run", "PASS",
+                  {"demo": run_differs}, example)
+
+        def example_entry():
+            write("examples/demo/ita.una", "ita demo\n  version 0.1.0\n  edition 0.5\n\n"
+                                           "run\n  entry m\n  grants\n    console\n")
+            write("examples/demo/src/main.una", "module m\n-- key: demo\n")
+        scenario2("differential: a package of examples/ with a run entry whose output differs: FAIL",
+                  "FAIL", {"demo": run_differs}, example_entry)
+
+        def example_serve():
+            write("examples/demo/ita.una", "ita demo\n  version 0.1.0\n  edition 0.5\n\n"
+                                           "run\n  entry m\n  grants\n    serve \"http://127.0.0.1:1\"\n")
+            write("examples/demo/src/main.una", "module m\n-- key: demo\n")
+        scenario2("differential: a package of examples/ that serves is not run, and the log says so",
+                  "PASS", {"demo": run_differs}, example_serve,
+                  want_log="not run with `una run`: examples/demo")
+
+        # H1 of the review of #3385: outputs that are not the una document of their command.
+        scenario2("differential: a broken binary (no output, exit 2) as both binaries: INCOMPLETE",
+                  "INCOMPLETE", {}, bins=(broken, broken), want_log="gave no una document")
+        scenario2("differential: non-JSON output from both binaries: INCOMPLETE", "INCOMPLETE",
+                  {"h": {"check": {"old": {"raw": "oops\n", "exit": 0}, "new": {"raw": "oops\n", "exit": 0}}}})
+        scenario2("differential: an internal error (exit 3) in both binaries: INCOMPLETE", "INCOMPLETE",
+                  {"h": {"core": {"old": {"raw": json.dumps(diag), "exit": 3},
+                                  "new": {"raw": json.dumps(diag), "exit": 3}}}})
+        scenario2("differential: another command's document: INCOMPLETE", "INCOMPLETE",
+                  {"h": {"report": {"old": {"raw": '{"schema": "una.core/1"}', "exit": 0},
+                                    "new": {"raw": '{"schema": "una.core/1"}', "exit": 0}}}})
+        refused = {"raw": "", "exit": 2, "stderr": differential.DOCUMENTED_REFUSALS[("core", 2)] + "\n"}
+        scenario2("differential: a documented refusal (core of a program with dependencies) in both passes",
+                  "PASS", {"h": {"core": {"old": refused, "new": refused}}})
+        scenario2("differential: a documented refusal in one binary only: FAIL", "FAIL",
+                  {"h": {"core": {"old": refused}}})
+        scenario2("differential: exit 2 with another line on stderr and no document: INCOMPLETE", "INCOMPLETE",
+                  {"h": {"core": {"old": dict(refused, stderr="error: cannot write HOME\n"),
+                                  "new": dict(refused, stderr="error: cannot write HOME\n")}}})
+        scenario2("differential: a rejection as una.diagnostics with exit 1 is compared and passes", "PASS",
+                  {"h": {"run": {"old": {"raw": json.dumps(diag), "exit": 1},
+                                 "new": {"raw": json.dumps(diag), "exit": 1}}}})
+        scenario2("differential: a program printing `wallclock` is not a wall-clock unknown", "PASS",
+                  {"h": {"run": {"old": {"schema": "una.run/1", "status": "ok", "output": ["wallclock"], "trace": []},
+                                 "new": {"schema": "una.run/1", "status": "ok", "output": ["wallclock"], "trace": []}}}})
+
+        # M1 of the review of #3385: a part of the corpus of G6 item 2 not built is never a PASS.
+        scenario2("differential: the hunt's fixed slice missing from the corpus: INCOMPLETE, named",
+                  "INCOMPLETE", {}, missing=MISSING_CORPUS, want_log="the corpus lacks the hunt's fixed slice")
+
+        # M3 of the review of #3385: a previous una that is not the digest-checked archive.
+        tag_commit = git(tmp, "rev-parse", "v0.6.0^{commit}").decode().strip()
+        scenario2("override: a una of the tag's version and commit passes", "PASS", {},
+                  override=True, env={"FAKE_COMMIT": tag_commit[:12]})
+        scenario2("override: a una that reports no commit and no recorded digest is unchecked", "INCOMPLETE",
+                  {}, override=True, want_log="unchecked:")
+        scenario2("override: a una of another version is unchecked", "INCOMPLETE", {},
+                  override=True, env={"FAKE_VERSION": "0.6.1", "FAKE_COMMIT": tag_commit})
+        scenario2("override: a una of another commit is unchecked", "INCOMPLETE", {},
+                  override=True, env={"FAKE_COMMIT": "0123456789ab"})
+        scenario2("override: a una that gives no version document is unchecked", "INCOMPLETE", {},
+                  bins=(broken, binaries[1]), override=True, want_log="no una.version/1")
+
+    bad = [r for r in results if not r[1]]
+    for name, ok, failures in results:
+        print(f"preview gate self-test: {'ok  ' if ok else 'FAIL'} {name}"
+              + ("" if ok and not os.environ.get("PREVIEW_GATE_SELF_TEST_VERBOSE") else f": {failures}"))
+    print(f"preview gate self-test: {len(results) - len(bad)} of {len(results)} passed")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -39,7 +39,7 @@ RUN = re.compile(
 # The gates of scripts/release-gates.sh, in its order (its ALL list, #2685); a test of
 # crates/una-cli/tests/release_gates.rs keeps the two equal. A row of the record's gate table
 # naming any other gate is refused; the rows may come in any order (a record of an earlier order).
-GATES = ["clone", "formal", "limits", "solver-identity", "deps", "build", "sanitize", "hunt",
+GATES = ["clone", "formal", "limits", "solver-identity", "deps", "build", "sanitize", "preview", "hunt",
          "determinism", "native", "timing-channels", "mac", "owner-replay", "linux", "limits-linux", "release",
          "reproducible", "docs", "toolchain-free", "limits-linux-arm64", "hunt-linux-arm64", "linux-arm64"]
 # Earlier names of a gate, each mapped to its name now (docs/release-gates.md §3). The record of a
