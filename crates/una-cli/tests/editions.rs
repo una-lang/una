@@ -339,6 +339,14 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
             ("U0103", "src/simd04.una:10:3"),
         ],
     },
+    // ADR 0120 rule 1 and its amendment of 2026-12-20 (#3409): `simd` is reserved before edition
+    // 0.5, so `simd required` is U0103 at `simd` in edition 0.4; edition 0.5 frees the word but
+    // has no `simd required` clause, which is edition 0.6, so the same clause is U0101 there.
+    Difference04 {
+        case: "syntax/simd_required_in_0_4",
+        added: &[("U0101", "src/lanes.una:8:3")],
+        removed: &[("U0103", "src/lanes.una:8:3")],
+    },
     // ADR 0122 rule 49 (#2260): the dependencies of edition 0.4 of the cases of a root of
     // edition 0.5, each checked alone here, use or clash with names of edition 0.5; under their
     // root they keep their own edition's result, which the cases expect.
