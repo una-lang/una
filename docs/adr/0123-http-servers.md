@@ -1444,3 +1444,106 @@ The conformance cases are under `tests/conformance/security/`:
 Status: Decided by default for the Owner's look-back (decision 86 item 1, una#1677). The accepted text above does not change; this note records what changed around it.
 
 The amendment of 2026-11-06 says, under "What it does not cover yet", that a request task with no recursion still ends alone when the operator sets `--task-depth` below the longest chain of calls its code shows, and that #1681 proposes that the engines refuse such a setting. ADR 0117's amendment of 2026-12-11, part C, now does: the checker computes that chain, `D`, for every started task, request tasks included, and `una run` and the executable refuse a `--task-depth` below it, given or lowered with `--max-depth`, with a usage error, exit code 2, before `main` starts (`spec/27 §3`). A chain longer than the default `--task-depth` counts as unbounded, so the depth floor of that amendment's part B applies after it. Part D of the same amendment writes no `aborted` event and no line on standard error for a task that ends alone under a raised program counter. IF6's bound on the auto-answer does not change.
+
+## Amendment (2026-12-20, Accepted): TLS serving of `serve:https://` grants, `faults()` with the event of a contained fault, and the `within` of the `serve` section of `ita.una` move to edition `0.6` (Question 3, rules 8, 9, 19 and 22, the amendment of 2026-11-06 section I, rule 16's `within` (:449); Owner decisions 157 and 168; #3373, #3382, #3383)
+
+- Status: Accepted by the Owner on 2026-12-21, decision 170, in one act with the amendments of 2026-12-20 to ADR 0120 and ADR 0144. It records Owner decision 157 of 2026-12-20, for TLS serving, and Owner decision 168 of 2026-12-21, for `faults()` with its event and the `within` of the `serve` section of `ita.una`. Decision 157 accepted the recommendation on the records that the classification table of gate G1 (`docs/plan/editions-0.3-0.5-adr-classification.md`, #3356) found not landed. The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged. Where they differ, this amendment governs.
+- Issues: #3373 (TLS serving), #3382 (`faults()` and the event of a contained fault), #3383 (the `within` of the `serve` section of `ita.una`). Related: #1059 (the TLS provider), #3356 (the classification table of G1).
+- Target: edition `0.6`, for items 1 and 4. They depend on the card that opens edition `0.6` (`Edition` ends at `V0_5`, `crates/una-project/src/manifest.rs:327` at `a4cbae126`). Item 1 also depends on the Owner's decision on #1059; item 4 does not.
+
+**Why.**
+- Question 3 decides TLS in this record (:57-68), and rule 9 states it (:358-364).
+- The check that the key matches the certificate, and the TLS server itself, have not landed. They "wait for the decision on the project's TLS provider (#1059)" (`docs/spec/31-http-servers.md:243`).
+- #1059 is the Owner's own decision on the trusted base: `ring` compiles C and assembly into every executable.
+- It cannot be decided and built by the freeze. Owner decision 157 moves TLS serving to edition `0.6`.
+- Two other parts of this record have not landed either, and Owner decision 168 moves them to edition `0.6` with TLS serving:
+  - `op faults() -> internal Int` and the event of a contained fault (amendment of 2026-11-06, section I, :1202-1208; `spec/31:327`). `crates/una-check/src/std/host_0_4.una:50-58` declares only `next`, `reply` and `close`, and the run's trace carries no fault event. The run counts contained faults per grant and per run in `Shared::contain` (`crates/una-http/src/serve/run.rs:502-508`), which drops the site (`let _ = site;`, :503) and so writes no trace event; no program reads the count.
+  - the `within` of the `serve` section of `ita.una` (:449; `spec/31:395`). `una run` and `una build` refuse it with a usage error (`crates/una-cli/src/runtime.rs:501`, `crates/una-cli/src/build.rs:135`).
+
+**The change.**
+
+1. **What moves to edition `0.6`: serving a `serve:https://` grant over TLS.** That is Question 3's decision (:57-68) as rule 9 states it, except what item 2 keeps. It includes:
+   - in rule 9: the check that the key matches the certificate (Loading, :359), "Protocol, pinned" (:362) and "Handshake cost" (:363);
+   - in rule 8: a server name the client sent must equal the `Host` name (:357);
+   - in rule 19: the bound on handshakes to half of the workers (:515), as the amendment of 2026-11-02 reads it for the serve threads;
+   - in rule 22: the TLS server in the report's `tcb` for `https` grants (:535);
+   - in Security: the TLS item (:587), and the TLS setup in Trust (:590);
+   - in Costs: the TLS handshake at accept (:596), and the TLS programs of the benchmark (:615);
+   - in Diagnostics: mismatched TLS files (:639);
+   - in Consequences: services "with TLS" (:643);
+   - in the Implementation plan: the pinned TLS configuration (:674);
+   - in section "Edition `0.4`", Trust: the TLS server of `rustls` (:723);
+   - the `https` examples (:777, :928), as they are served over TLS;
+   - the TLS part of the live-socket tests (:711), and the TLS rows of the Conformance section (:712);
+   - and every other passage of this record, its examples included, as it applies to TLS serving.
+
+   Items 4 and 5 below move two more parts, by Owner decision 168.
+2. **Editions `0.4` and `0.5`.** The edition is the root package's: the one whose `ita.una` holds the grant, or whose run takes it with `--grant`. Edition `0.3` has no server: a `serve:` grant is U7002 in `una.toml`, and a usage error with `--grant` (`spec/31:225-226`). In editions `0.4` and `0.5`, an `https` grant gets what it gets at `origin/main` `a6830bbe7`, and that is now its specified result. A change before the freeze that alters one of these results needs its own dated amendment of this record.
+   - **Reading the grant.** It is read as every grant is. That covers the scheme (`spec/31:160`), and the items `certificate`, `key`, `tls12` and `handshakes`, with their errors (U7008 in `ita.una`, a usage error with `--grant`, :224-225). The report lists the grant in `tcb.serve_grants`, with the `tls12` warning. `tcb.tls` is `null` (`spec/31:398-400`; `crates/una-cli/src/report.rs:496-497`, :1219-1221).
+   - **A run that binds listeners, before `main`.**
+     - The host opens the key file and then the certificate file, once each, checks each open descriptor, and reads each from it (`spec/31:234`, :237-241).
+     - It binds the listener (:235).
+     - On a platform other than macOS and Linux, the grant is a usage error (:244).
+     - The key is never checked against the certificate.
+   - **A run that binds listeners and whose program serves** (`spec/31 §6` rule 14, :328) ends with a usage error, exit code 2, before `main`.
+     - Code: `crates/una-http/src/serve/server.rs:450-453`, through `Live::start` (`crates/una-http/src/serve/live.rs:143-155`), from `crates/una-cli/src/runtime.rs:749-760` and `crates/una-rt/src/serve.rs:186`.
+     - It applies alike to `una run` with `--grant`, to `una run` with the grant in `run grants`, and to the executable that `una build` makes (`crates/una-cli/tests/serve_grants.rs:719-786`).
+     - The host never serves plain bytes on an `https` address (`spec/31 §6` rule 10, :319).
+   - **A run that binds listeners and whose program does not serve** closes its listeners before `main`. Nothing accepts on them (`runtime.rs:762-764`; `spec/31:243`).
+   - **A scripted run** (`--virtual-time --serve-script`) binds no listener and loads no TLS file (`runtime.rs:649-654`). Its `https` grant is served as plain bytes from the script, as rule 21 states (:532). No socket is involved.
+   - **These results are frozen.** From the stabilizing release of ADR 0144, the run's status, output and trace are frozen (ADR 0144:141, rule 16), and this refusal is part of them. A later release that served TLS in edition `0.4` or `0.5` would change those editions. The message text is not frozen.
+   - **For users who need TLS in these editions.** TLS ends at a proxy in front of a plain `serve:http://` grant, as Question 3 already allows (:58). The report warns about such a grant off loopback (rule 22).
+3. **Edition `0.6`.** For a root of edition `0.6`, item 1 holds from the release that lands #3373, with the provider that #1059 chooses. Until then a root of edition `0.6` gets what item 2 gives editions `0.4` and `0.5`.
+   - **The provider.** This amendment does not choose it. Until a dated amendment of this record records #1059's choice, these passages do not bind edition `0.6`:
+     - rule 9's "The cipher suites of `rustls` with the `ring` provider" (:362) and "No new crate" (:364);
+     - the TLS item of Context (:148);
+     - the TLS server of `rustls` in section "Edition `0.4`", Trust (:723).
+
+     That amendment carries the security review of ADR 0121 rule 2 (b).
+   - **The executable.** #3373 makes the executable that `una build` makes choose between refusing and serving by its root's edition, as `una run` does, and tests both. The choice costs O(1) per run start.
+   - **Ledger.** One entry of edition `0.6`, "TLS serving": record ADR 0123, `spec/31 §2` rule 8 and `§6` rule 10. Its trust:
+     - the `https` grant as the package's own opt-in (ADR 0121 rule 2 (a));
+     - the TLS server as the toolchain's trust, with a security review (rule 2 (b)).
+   - **Clashes: none in the language.** Only the result of a run changes, from the usage error of item 2 to serving, and only for a root of edition `0.6`.
+   - **Tests.**
+     - The TLS rows of the Conformance section run in edition `0.6`.
+     - The refusal of item 2 runs in editions `0.4` and `0.5`.
+     - The work is lane S, with an independent review (#3373).
+
+4. **What else moves to edition `0.6` (Owner decision 168).**
+   - **(a) `op faults() -> internal Int`** of `HttpServer` and, for each contained fault, the host event of section I of the amendment of 2026-11-06 (:1202-1208), with every passage of this record and of `spec/31 §6` rule 13 item 5 (:327) as it applies to them.
+   - **(b) The `within` of the `serve` section of `ita.una`** (:449), with every passage as it applies to it.
+5. **Editions `0.4` and `0.5`, for item 4.** As in item 2, what a program gets at `origin/main` `a4cbae126` is now its specified result, and a change before the freeze needs its own dated amendment of this record:
+   - **`faults()`.** `HttpServer` declares `next`, `reply` and `close` only (`host_0_4.una:50-58`), so `faults` is refused at check, code and primary position frozen (ADR 0144:141): the call `@server.faults()` is U1001 at the operation name `faults` (`crates/una-check/src/types/call.rs:1894-1900`), and so is `faults` in a `uses` list or a narrowing `@c[faults]`; a handler for `HttpServer` that implements `op faults` is U3010 at that operation (`check.rs:2391`); `HttpServer.faults()` is U2001 and is not an operation call. The run still counts its contained faults (`run.rs:502-508`); no program and no trace sees the count, and the trace carries no fault event.
+   - **The `within` of the `serve` section of `ita.una`.** `una run` and `una build` end with the usage error of `spec/31:395`, exit code 2, and the executable never runs the section (`runtime.rs:501`, `build.rs:135`).
+   - These results are frozen as item 2's are. Only the message text may change.
+6. **Edition `0.6`, for item 4.** Each part holds for a root of edition `0.6` from the release that lands its card (#3382, #3383); until then a root of edition `0.6` gets what item 5 gives. Each lands with a ledger entry of edition `0.6` and its tests, lane S.
+   - **The clash of `faults`.** Programs accepted today write `handler ... for HttpServer` with exactly the three operations `next`, `reply` and `close` (for example `tests/conformance/runtime/test_request_exchange/src/shop.una:44-47`, `tests/conformance/authority/server_given_handler/src/srv.una:21-24`). With `faults` a fourth operation, such a handler in a root of edition `0.6` would be U3011, a missing operation (`crates/una-check/src/types/check.rs:2358-2380`). That is the edition's clash, listed in the ledger entry and checked by the generated clash check of ADR 0121. #3382 decides, under lane S, between a `una fix` edit that adds the operation and a default implementation; this amendment does not choose. A handler that already declares `op faults` is U3010 in every edition today, so it is no clash.
+   - **The `within`.** No accepted program writes it, since every release refuses it (item 5), so it has no clash.
+
+**What does not change.**
+- Plain HTTP serving in editions `0.4` and `0.5`.
+- The grant's syntax, its items, limits and defaults, and the checks on the key file's descriptor.
+- The client's TLS (`spec/24`, ADR 0074).
+- The Proposed amendment of 2026-11-08 (a per-peer share), already retargeted to edition `0.6` by ADR 0144:152 (#2898).
+- No safety, authority or information-flow rule weakens.
+- The first sentence of the Target line (:14) reads: "Target: edition `0.4` (ADR 0116 rule 0), except TLS serving of `serve:https://` grants, `faults()` with the event of a contained fault, and the `within` of the `serve` section of `ita.una`, which are edition `0.6` (amendment of 2026-12-20)."
+
+**The landing pull request.** It changes the specification, the guide, three messages, one code comment and tests. It changes nothing that any edition accepts, and no run's result.
+- **`spec/31 §2` rule 8, "Pending" (:243)** reads: "**Editions.** The check that the key matches the certificate, and the TLS server itself, are edition `0.6` (ADR 0123, amendment of 2026-12-20). They wait for the decision on the project's TLS provider (#1059). In editions `0.4` and `0.5`, a run that binds listeners loads and checks the files of an `https` grant and binds, as every grant does. If its program serves, the run then ends with a usage error, exit code 2, before `main` (§6 rule 10). Otherwise it closes its listeners before `main`, and nothing accepts on them. A scripted run binds no listener and loads no TLS file."
+- **`spec/31 §2` rule 8, "The protocol, pinned" (:242), and the handshake rates at accept (:297)** each gain: "This is edition `0.6` (ADR 0123, amendment of 2026-12-20)."
+- **`spec/31 §6` rule 10 (:319).** "Until the TLS server lands (§2 rule 8)" reads "In editions `0.4` and `0.5`, and in edition `0.6` until the TLS server lands (§2 rule 8)".
+- **`spec/31` (:399).** "`tcb.tls` is `null` while no TLS server is built" reads "`tcb.tls` is `null` in editions `0.4` and `0.5`, and in edition `0.6` while no TLS server is built".
+- **`spec/31`, Status line (:3)** reads: "Status: Normative. Introduced in edition 0.4 preview (ADR 0123), except TLS serving of `serve:https://` grants, `faults()` with the event of a contained fault, and the `within` of the `serve` section, which are edition `0.6` (ADR 0123, amendment of 2026-12-20)."
+- **The message** at `crates/una-http/src/serve/server.rs:452` reads "an https serve grant is not served in editions 0.4 and 0.5: TLS serving is edition 0.6 (ADR 0123, amendment of 2026-12-20)". `crates/una-cli/tests/serve_grants.rs:746` changes with it.
+- **The comment** at `crates/una-cli/src/runtime.rs:731`, "Any other run holds its listeners until it ends.", reads "Any other run closes its listeners here, before `main`.", as the code at :762-764 does.
+- **`crates/una-cli/tests/serve_grants.rs:719-786`** gains the same run for an edition `0.5` package.
+- **`spec/31 §6` rule 13 item 5 (:327).** The sentence "Pending: both land with a later part of #1571, in both engines; until then ..." (#1571 is closed) is replaced by: "Both are edition `0.6` (ADR 0123, amendment of 2026-12-20). In editions `0.4` and `0.5`, `HttpServer` has no `faults()` (a call is U1001 at `faults`), and the trace carries no fault event."
+- **`spec/31` (:363 and :395) and the messages.** For a root of edition `0.4` or `0.5`, "does not run in this release yet" reads "does not run in editions 0.4 and 0.5 (ADR 0123, amendment of 2026-12-20)", in both rules and in the messages at `crates/una-cli/src/runtime.rs:501` and `crates/una-cli/src/build.rs:135`; `crates/una-cli/tests/serve_section.rs:502` and :730 change with them. A root of edition `0.6` keeps "does not run in this release yet" until #3383 lands, so no message says a part runs where it does not.
+- **The guide.** `docs/guide/known-limits.md:114` and `docs/guide/configure/ita/serve.md:150` say the same, by root edition.
+- **A conformance case** pins the refusal of a `faults()` call in editions `0.4` and `0.5`, and `serve_section.rs` gains an edition `0.5` run of the `within` refusal.
+- **A changelog fragment** with `editions: none` and `kind: none` (ADR 0144:256).
+
+**Cost.** None at run time. No change of behavior until #3373, #3382 or #3383 lands in edition `0.6`.
+
+**Cards.** #3373, #3382 and #3383 leave the changes that merge by the freeze (ADR 0144:158). Each builds in edition `0.6`, after the card that opens the edition; #3373 also after #1059.

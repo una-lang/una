@@ -1039,3 +1039,123 @@ ADR 0141, accepted by the Owner on 2026-12-01: with its `hypot` and `atan2`, `ab
 
 1. **The general path of `to_f32()`** (rule 15) reads the exact decimal text `c` × 10^-s with Rust's correctly rounded `str::parse::<f32>`, as item 3 of the amendment of 2026-10-19 does for `to_f64()`. The result is unchanged: the binary32 value nearest the exact decimal, ties to even, with no double rounding. The fast path is tested bit for bit against an exact rational reference.
 2. **`to_f32` on a decimal resolves ahead of a package function.** Rule 4's item "Built-in conversions resolved ahead of a package function" also names `to_f32` whose first parameter has a type `Decimal[s]`. In edition `0.5`, such a package function, or an import of one, is U1002, with the rename repair of the section "Edition `0.4`", "Migration". The ledger gains the clash `0120-to-f32-decimal`, and the clash table of section "Edition `0.4`" gains its row: "a package function `to_f32` whose first parameter is `Decimal[s]`, or an import of one | U1002: the built-in resolves ahead (rule 15)".
+
+## Amendment (2026-12-20, Accepted): `F32` and complex elements of dense values, and `simd required`, move to edition `0.6` (rules 10 to 64 as item 1 lists, Owner decision 157, #3371, #3372)
+
+- Status: Accepted by the Owner on 2026-12-21, decision 170, in one act with the amendments of 2026-12-20 to ADR 0123 and ADR 0144. It records Owner decision 157 of 2026-12-20. That decision accepted the recommendation on the records that the classification table of gate G1 (`docs/plan/editions-0.3-0.5-adr-classification.md`, #3356) found not landed. The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged. Where they differ, this amendment governs.
+- Issues: #3371 (`F32` and complex elements of dense values) and #3372 (`simd required`). Related: #991 (ADR 0120 S8, the implementation of #3372), #2958 and #3078 (the refusals of v0.5.7), #3356 (the classification table of G1).
+- Target: edition `0.6`, for the two parts of item 1. They depend on the card that opens edition `0.6` (`Edition` in `crates/una-project/src/manifest.rs` ends at `V0_5`, :324), as ADR 0033's amendment of 2026-12-10 does.
+
+**Why.**
+- Gate G1 of ADR 0144 (rule 4) holds only when every accepted record that binds editions `0.3` to `0.5` has landed, or a dated amendment moves it. Changes to those editions merge by the freeze, 2027-01-29 22:00 (ADR 0144:158).
+- Two parts of this record have not landed in edition `0.5`. The code refuses them there (`spec/29 §17`, "What has landed", `docs/spec/29-numerics.md:262`; `§19` rule 10, :474):
+  - the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values;
+  - the `simd required` clause.
+- Both are large. The clause is #991 (ADR 0120 S8), not started. Owner decision 157 moves both to edition `0.6` instead of building them by the freeze.
+- The other parts of this record that have not landed are built by the freeze and do not move:
+  - `to_finite` (#3367);
+  - the conversions between `Decimal` and `F32` (#3368);
+  - range sugar with decimal bounds (#3366);
+  - the `overflow` obligation on decimals in a `systems` package (#3369);
+  - the hash encodings of Appendix A (#3370).
+
+**The change.**
+
+1. **What moves to edition `0.6`.**
+   - **(a) `F32`, `Complex[F64]` and `Complex[F32]` as element types of dense values.** This covers them refined, measured or labeled, in `Array[T]`, `Matrix[T]`, `Tensor[T]` and `Lu[T]`. It covers every rule of this record as it applies to a dense value of such an element type, including:
+     - rule 10: 4 bytes per `F32` element in a dense value;
+     - rule 25: complex components interleaved in a dense value;
+     - rule 26: these element types;
+     - rule 27: dense values of these element types;
+     - rule 28: their storage at the element's width;
+     - rule 34: `multiply_elements` and `divide_elements` on complex elements;
+     - rule 35: `map`, `zip_map` and `update` that make such values;
+     - rule 36: the complex reductions, `dot_conjugate`, and `to_finite` to `Finite32` elements;
+     - rule 37: the product kernels on these element types;
+     - rule 38: factorizations and solves on `F32` and complex elements;
+     - rule 40: its example that makes an `Array[F32]`;
+     - rule 41: the rendering of such values;
+     - rules 44 and 48 to 50: the chains, LU, Cholesky and triangular solves on these element types;
+     - rule 45: L for these element types;
+     - rule 46: the complex step of a block;
+     - rule 47: the complex term of `norm2`;
+     - rule 64: measured dense values of these element types;
+     - the Conformance section's comparison of `x * y` with a 1 × 1 matrix product (:798), and its rows on these element types;
+     - Appendix A's encodings of ADR 0119 rule 9 for a dense value or an `Lu` of these element types;
+     - and every other passage of this record, its examples included, as it applies to these element types.
+
+     Item 8 of the amendment of 2026-10-19 (the second step, :915), "`F32` and the complex types wait for their steps", reads: "`F32` and the complex types are element types of `Tensor` and `Lu`, as of every dense value, from edition `0.6` (amendment of 2026-12-20)".
+   - **(b) The `simd required` clause of rule 58.** This covers, including:
+     - the sentence of rule 55 on `simd required` lambdas;
+     - the codes U2039 and U3032 (the Diagnostics table, :720-721);
+     - `simd` as the first word of a header clause, and the contextual keywords `required`, `target`, `neon`, `avx2` and `avx512` inside the clause (rule 4, "Keywords", :179; section "Edition `0.4`", "Words", :550);
+     - the `simd` section of the build report;
+     - the `simd required` variants that the FMA gate's allowlist names (Appendix A, ADR 0106 amendment, item 3, with this record's amendments of 2026-11-27 and 2026-11-30). No gate changes now; the entries come with #3372;
+     - Appendix A's amendment of ADR 0109, the U3032 in an `app` package;
+     - the lowering of rule 58, as the note of 2026-10-31 reads it;
+     - step 8 of the Implementation plan (:782), and the SIMD row of the Conformance section (:810);
+     - and every other passage of this record, its examples included, as it applies to the clause.
+
+     U3032 reads: "A `simd required` clause outside a `systems` package of edition `0.6`".
+
+     `simd` as a name stays in edition `0.5`, as landed: rule 4, "Keywords" (:179), and "Words" (:550), as they stop reserving `simd` (ledger entry "simd as a name", `crates/una-project/src/ledger.rs:893-920`). The kernels' dispatch by processor (rules 56 and 57) also stays, since it is not a gated construct (Appendix A, ADR 0109).
+
+2. **Editions `0.3`, `0.4` and `0.5`.** These constructs never exist in them. Each form keeps the code and primary position of the diagnostic it gets at `origin/main` `a6830bbe7`, as the conformance cases named below pin them (ADR 0121 rule 2, "its form keeps the diagnostic it has today", :169). That diagnostic is now its specified result, not a gap waiting for a step. A change before the freeze that alters one of them needs its own dated amendment of this record.
+   - **Dense elements, edition `0.5`.**
+     - U2002 at the type, for `Array`, `Matrix`, `Tensor` and `Lu` (`crates/una-check/src/types/env.rs:2968-3005`).
+     - When only an instantiation makes such an `Array`, U2002 at the first value of the declaration whose type holds one (`crates/una-check/src/types/check.rs:1267-1287`; `crates/una-check/src/types/dense.rs:521-536`).
+     - Pinned with their positions by `tests/conformance/types/dense_f32_elements` (21 positions) and `tests/conformance/types/dense_complex_elements` (19 positions).
+   - **Dense elements, editions `0.3` and `0.4`.** `Array`, `Matrix`, `Tensor` and `Lu` are not dense types there (`env.rs:1207-1210`). These forms get what `spec/13 §7` lists for the numeric foundation in edition `0.4` (`docs/spec/13-diagnostics-and-abi.md:477`), such as U1001 at an unknown name that edition `0.5` declares (`F32`, `Complex`, `Matrix`, `Tensor`, `Lu`), and U2002 at `Array` as a type.
+   - **`simd required`, edition `0.5`.** `simd` is an identifier (`crates/una-syntax/src/keywords.rs:135-139`). So a header clause that starts with it is U0101 at `simd`: "unexpected `simd`, expected a clause (`requires`, `ensures`, `uses`, `fails` or `derived from`)" (`crates/una-syntax/src/parser.rs:1999-2003`). U2039 and U3032 are never reported: `git grep 'U2039\|U3032' crates` finds only the registry (`crates/una-diag/src/codes.rs`), `crates/una-explain/src/lib.rs:70` and :102, and the exclusion in `crates/una-cli/tests/explain_examples.rs:241-247`.
+   - **`simd required`, editions `0.3` and `0.4`.** `simd` is reserved: U0103 (`keywords.rs:32`, :124-151). In edition `0.4` it carries the help "`simd` is a name from edition 0.5 (ADR 0139): write `edition 0.5` in ita.una to use it" (`crates/una-syntax/src/lexer.rs:595-602`).
+   - **These results are frozen.** From the stabilizing release of ADR 0144, the code and primary position of each of these diagnostics is frozen (ADR 0144 rule 16). A release that accepted one of these forms in edition `0.3`, `0.4` or `0.5` would change that edition. It cannot be a conformance fix, because this amendment is the specification the refusal conforms to.
+
+     Message text, help and `explain` texts are not frozen. The messages that say these elements are refused "until their step lands" change with this amendment to name edition `0.6`. Once a release serves edition `0.6`, each diagnostic MAY gain advice that names it, with no edit by `una fix`, as #1743 did for edition `0.5`.
+   - **No U7007.**
+     - No release has accepted the `simd required` clause in any edition.
+     - Releases up to v0.5.6 accepted an `Array` of `F32` or complex elements in edition `0.5`. The specification never accepted that form (`spec/29 §17`, "What has landed"), so its acceptance was a defect. v0.5.7 fixed it as a stricter change (`CHANGELOG.md`, `## v0.5.7`: commits `14bbc8689` and `139bfe9a2`), which ADR 0121 allows (rule 4, "or be rejected with a diagnostic", :184; rule 5, "Stricter is always allowed", :191).
+     - The removal rule of ADR 0121 rule 5 ("A construct that is removed is U7007 too", :189) does not apply: it governs a construct whose meaning the specification gave, and this one had none.
+     - This amendment changes neither result, so it adds no U7007.
+   - **Dependencies.** A path dependency's edition is its root's or earlier (`spec/30 §12` rule 2, `docs/spec/30-packages.md:348`). So no package of editions `0.3` to `0.5` reaches these constructs through a path dependency.
+
+     How a root of edition `0.6` may instantiate a generic function of an earlier-edition dependency at these element types is decided with #3371, under a lane S review. This amendment decides nothing about it, except that until that decision such an instantiation is refused (U2002).
+
+3. **Edition `0.6`.** These constructs exist in edition `0.6` from the release that lands #3371 (item 1 (a)) or #3372 (item 1 (b)), as this record and its amendments state them. Until then edition `0.6` refuses them as edition `0.5` does. ADR 0121's terms apply, as its amendment of 2026-11-06 extends them to every preview edition.
+   - **Ledger** (ADR 0121 rule 9): two entries of edition `0.6`.
+     - "dense `F32` and complex elements": record ADR 0120, `spec/29 §17`.
+     - "simd required": the clause words of item 1 (b), the codes U2039 and U3032, and trust under rule 2 (b) for the `simd required` variants and their allowlist entries, with a security review.
+
+     The `landed` field of each is the release that accepts it.
+   - **Clashes: one name.** `dot_conjugate` (rule 36, "complex elements only") is a new built-in method of dense receivers. ADR 0121 rule 11 generates its clash check (:236). A package function of that name keeps resolving for receivers whose elements are not complex, and the ledger entry states the winner for complex receivers. Every other program of item 2 is an error in edition `0.5`. Each construct has a `New` entry in the edition test of the pair `0.5` to `0.6`, with its `0.5` diagnostic and its `0.6` result (ADR 0121 rule 11).
+   - **Words.** No reserved keyword. The clause words are contextual, only inside the clause.
+   - **Unsettled points: none.** L and KB for these element types are settled by the amendment of 2026-12-10, item 2 (:1008): "The values of item 1 are theirs in whichever edition they land."
+   - **Security.** IF1 to IF8 apply unchanged. No new `out_of_model` entry.
+
+**What does not change.**
+- Every other rule of this record. Everything of it that has landed in edition `0.5` stays:
+  - `F32` and the complex types as scalars (`spec/29 §18`, `§19`);
+  - `Decimal[s]` (`§16`);
+  - dense values over `F64` and the fixed-width integers, and `Lu[F64]` (`§17`);
+  - the kernels and their dispatch (rules 44 to 57) for the element types that have landed;
+  - units.
+- The five parts built by the freeze (#3366 to #3370).
+- L, KB and every settled chain.
+- No program of editions `0.3` to `0.5` changes its result: the status, output and trace of each run, and the status of each obligation.
+- No safety, authority or information-flow rule weakens.
+- The Target line, as the amendment of 2026-11-06 reads it, reads: "edition `0.5`, except the parts that the amendment of 2026-12-20 moves to edition `0.6`".
+
+**The landing pull request.** It changes the specification, the registry's meaning text, the messages of diagnostics, the `explain` texts and tests. It changes nothing that any edition accepts, and no run's result.
+- **`spec/29 §17`, "What has landed" (:262).** The sentence "Not yet implemented, and refused until their steps land: `to_finite` (...); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`." reads: "Not yet implemented, and refused until its step lands: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9). Edition `0.5` refuses, and edition `0.6` adds (ADR 0120, amendment of 2026-12-20): the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not (U2002 in edition `0.5`); and the `simd required` clause (U0101 at `simd` in edition `0.5`)." The `to_finite` part changes again when #3367 lands.
+- **`spec/29 §19` rule 10 (:474).** "Complex elements of dense values (ADR 0120 rules 25 and 46) and the comparison of `x * y` with a 1 × 1 matrix product wait for a later step of the dense values (§17)." reads: "Complex elements of dense values (ADR 0120 rules 25 and 46) and the comparison of `x * y` with a 1 × 1 matrix product are edition `0.6` (ADR 0120, amendment of 2026-12-20)."
+- **`spec/29`, Status line (:3).** It gains, before its final period: ", except the dense element types `F32`, `Complex[F64]` and `Complex[F32]` and the `simd required` clause, which are edition `0.6` (ADR 0120, amendment of 2026-12-20)".
+- **`spec/13 §7`, the edition `0.5` paragraph (:478).** After "(ADR 0119 and ADR 0120, amendments of 2026-11-06).", it gains: "Two parts of `spec/29` §17 are edition `0.6`, not `0.5` (ADR 0120, amendment of 2026-12-20): the dense element types `F32`, `Complex[F64]` and `Complex[F32]` (U2002 in edition `0.5`), and the `simd required` clause (U0101 at `simd` in edition `0.5`)."
+- **`spec/13 §4`, U3032 (:245).** "edition `0.5`" reads "edition `0.6`". `crates/una-diag/src/codes.rs:253-255` and :934 change in the same commit, because `crates/una-diag/tests/registry.rs` compares the registry with that table. In `crates/una-explain/explain/U3032.md` and `U2039.md`, "The clause lands with its slice of ADR 0120." reads "The clause is edition `0.6` (ADR 0120, amendment of 2026-12-20) and lands with #3372."
+- **Messages.** In `crates/una-check/src/types/env.rs:2992`, "`Array` does not take `{shown}` elements yet: `F32` and complex elements are refused until their step lands (`spec/29 §17`)" reads "`Array` does not take `{shown}` elements in edition `0.5`: `F32` and complex elements of dense values are edition `0.6` (ADR 0120, amendment of 2026-12-20)". In `check.rs:1283` and `env.rs:3084` and :3186, "refused until their step lands" reads "edition `0.6` (ADR 0120, amendment of 2026-12-20)". The code comments at `env.rs:2973-2976` and `check.rs:1267-1271`, the first lines of the two conformance cases, and any expected output that holds these messages change with them. Codes and positions do not change.
+- **A new conformance case.** A `simd required` clause in an edition `0.5` package (U0101 at `simd`), and in packages of editions `0.4` and `0.3` (U0103).
+- **A changelog fragment** with `editions: none` and `kind: none` (ADR 0144:256).
+
+**Cost.** None at run time. No change of behavior until edition `0.6` opens.
+
+**Cards.**
+- #3371 and #3372 leave the changes that merge by the freeze (ADR 0144:158). They build in edition `0.6`, after the card that opens it.
+- #991 continues as the implementation of #3372.

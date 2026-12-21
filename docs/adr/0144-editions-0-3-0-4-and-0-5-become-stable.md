@@ -580,3 +580,34 @@ Under the new cadence these readings either say nothing or shorten what they pro
 - No duration this record gives users or its evidence becomes shorter.
 - An extra evidence note is needed if the stabilizing release comes after 2027-02-26.
 - Item 8 costs at most one `preview` run, one pass over the G6 corpus, in each span of 7 × 24 h of the quiet period with no release.
+
+## Amendment (2026-12-20, Accepted): gate G1, records that have not landed in full (rule 4, Owner decisions 157 and 168, #3356)
+
+- Status: Accepted by the Owner on 2026-12-21, decision 170, in one act with the amendments of 2026-12-20 to ADR 0120 and ADR 0123. It records Owner decisions 157 of 2026-12-20 and 168 of 2026-12-21. The accepted text of this record above this amendment, and its amendment of 2026-12-17, are unchanged. Where they differ, this amendment governs. It changes no gate, no deadline and no rule of any edition. It corrects G1's list of what holds (:146-150), and states how rule 4 counts a record that has landed in part.
+- Issues: #3356 (the classification table of G1), #3366 to #3373, #3382, #3383.
+
+**Why.** The table that G1 requires (`docs/plan/editions-0.3-0.5-adr-classification.md`, #3356) classifies each record against the code. It found parts of three records that G1's list names as landed that have not landed:
+- ADR 0114, at :146;
+- ADR 0123, at :147;
+- ADR 0120, at :148.
+
+Owner decision 157 settles the parts of ADR 0114 and ADR 0120 that the table found, and TLS serving in ADR 0123; Owner decision 168 settles two more parts of ADR 0123, `faults()` with its event and the `within` of the `serve` section, which the fidelity review of these texts found (the table's row 0123 named TLS only).
+
+**The change.**
+1. **G1, how a record counts.** A record that binds these editions counts for G1 when each part of it that binds them has landed, or a dated amendment in its own file moves that part. This is how rule 4's "has landed, or a dated amendment moves it" reads for a record that has landed in part.
+2. **ADR 0114 (:146).** Its range sugar with float bounds has not landed (`docs/spec/29-numerics.md:11`, :444). It is not moved. It is built by the freeze (#3366). Until #3366 merges, the table classes ADR 0114 open. If it misses the freeze, G1 fails and rule 13 applies; nothing moves by this text.
+3. **ADR 0123 (:147).**
+   - **Old:** "Landed in `0.4`: ADRs 0116, 0117, 0122 and 0123."
+   - **Reads:** "Landed in `0.4`: ADRs 0116, 0117, 0122 and 0123, except TLS serving of `serve:https://` grants, `faults()` with the event of a contained fault, and the `within` of the `serve` section of `ita.una`, which ADR 0123's amendment of 2026-12-20 moves to edition `0.6`."
+4. **ADR 0120 (:148).**
+   - **Old:** "Landed in `0.5`: ADRs 0119, 0120, 0126 and 0137. The Target lines of 0119 and 0120 still say `0.4`; their amendments moved them to `0.5`."
+   - **Reads:** "Landed in `0.5`: ADRs 0119, 0120, 0126 and 0137, except the dense element types `F32`, `Complex[F64]` and `Complex[F32]` and the `simd required` clause, which ADR 0120's amendment of 2026-12-20 moves to edition `0.6`. The Target lines of 0119 and 0120 still say `0.4`; their amendments moved them to `0.5`."
+   - The other parts of ADR 0120 that have not landed are built by the freeze (#3366 to #3370). Until they merge, the table classes ADR 0120 open.
+5. **Moved by dated amendments (:150).**
+   - **Old:** "Moved by dated amendments: ADR 0111 (arenas) and ADR 0141 (elementary functions of `F64`) to edition `0.6`; ADR 0130 to edition `0.8` (its amendment of 2026-11-06)."
+   - **Reads:** "Moved by dated amendments: ADR 0111 (arenas) and ADR 0141 (elementary functions of `F64`) to edition `0.6`; ADR 0130 to edition `0.8` (its amendment of 2026-11-06); ADR 0120 (the dense element types `F32`, `Complex[F64]` and `Complex[F32]`, and `simd required`) and ADR 0123 (TLS serving of `serve:https://` grants, `faults()` with its event, and the `within` of the `serve` section of `ita.una`) to edition `0.6`, by their amendments of 2026-12-20."
+   - The move of ADR 0111 and ADR 0141 holds once each file carries a dated amendment that moves it to edition `0.6`, as :150 states. Another edition needs its own amendment of this record.
+
+**What does not change.**
+- Gates G1 to G9 and their deadlines. The freeze is still 2027-01-29 22:00, and amendments are accepted by 2027-01-08 (:158).
+- No rule of editions `0.3` to `0.5` changes, and no result of a program changes, so G9 sees no entry (:141).
