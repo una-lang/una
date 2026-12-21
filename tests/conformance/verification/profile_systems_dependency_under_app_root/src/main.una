@@ -3,9 +3,9 @@
 -- expect: error U5001 at deps/calc/src/mul.una:4:29
 module main
 
-import calc.mul (square, bounded_square)
+import calc.mul (bounded_triple, square)
 
 -- No obligation: the root is `app`, where `Int` arithmetic promotes.
-pub area(side: Int) -> Int = side * side + bounded_square(side)
+pub area(side: Int) -> Int = side * side + bounded_triple(side)
 
 pub squared(side: Int) -> Int = square(side)

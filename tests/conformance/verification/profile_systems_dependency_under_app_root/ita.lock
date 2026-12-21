@@ -1,4 +1,5 @@
-lock 1
+-- Written by `una ita`; do not edit.
+lock 2
 
 solver
   encoding "una-smt-1"
@@ -10,4 +11,5 @@ solver
 
 package calc 0.1.0
   from path "deps/calc"
-  digest "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  digest "sha256:8f185328928303c5a68904464d87774a2f8400a16da53886376bc06afe47f5a0"
+  uses "nothing"
