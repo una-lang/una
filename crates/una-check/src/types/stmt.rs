@@ -231,8 +231,9 @@ impl<'a> Checker<'_, 'a, '_> {
 
     /// Whether code here may run forever: in a function that says `diverges`, or in the `do`
     /// line of a test with a `stop after` line, outside lambdas, `together` tasks, `on stop`
-    /// blocks and the bodies of `for ever` loops (ADR 0116 rules 8 to 10 and 19). Otherwise,
-    /// the reason, for U3027.
+    /// blocks and the bodies of `for ever` loops (ADR 0116 rules 8 to 10 and 19); a started
+    /// task, also in the body of a `for ever` or a task, but never in an `on stop` block.
+    /// Otherwise, the reason, for U3027.
     pub(crate) fn divergence_refused(&self) -> Option<&'static str> {
         let diverges = self
             .current
@@ -240,8 +241,15 @@ impl<'a> Checker<'_, 'a, '_> {
             .is_some_and(|def| def.diverges);
         // A started task may run forever where its function says `diverges`, also inside a
         // `for ever` body or a task, since it ends with its `tasks` statement, which waits for
-        // it (ADR 0117 rule 7, ADR 0116 rules 8 and 9).
+        // it (ADR 0117 rule 7, ADR 0116 rules 8 and 9). Not inside an `on stop` block, which
+        // must end: its `tasks` statement waits for the task (ADR 0116 rule 10, `spec/26 §5`
+        // rule 4).
         if self.in_start && self.lambda_depth == 0 {
+            if self.in_on_stop {
+                return Some(
+                    "an `on stop` block runs once its loop has ended, and must end itself; the `tasks` statement around this `start` waits for the task",
+                );
+            }
             return (!diverges).then_some(
                 "its function does not say `diverges`; add `diverges` to the header of a function that may run forever",
             );
