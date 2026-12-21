@@ -971,7 +971,7 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
                 program: "the same, first parameter a type parameter",
                 diagnostic: "U1002",
             },
-            // ADR 0120 amendment of 2026-12-20 (pending the Owner's signature), #3368.
+            // ADR 0120 amendment of 2026-12-20 (accepted 2026-12-21, decision 167), #3368.
             Clash {
                 id: "0120-to-f32-decimal",
                 program: "the same, first parameter `Decimal[s]`",
