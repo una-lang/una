@@ -57,7 +57,7 @@ use una_core::{
 use una_syntax::Span;
 
 use crate::abi::{self, Shape};
-use crate::{CodegenError, Emitter, describe, range};
+use crate::{Abi, CodegenError, Emitter, describe, range};
 
 /// The integers a tagged word holds: `[-2^62, 2^62)`.
 const SMALL: std::ops::RangeInclusive<i64> = -(1 << 62)..=(1 << 62) - 1;
@@ -496,8 +496,76 @@ pub(crate) struct Body<'p> {
     /// (`spec/18 §2.4`). So it holds no raw value and takes no machine-width shortcut on a
     /// word, as `exact` code does not, and its own calls take word-only entries too.
     pub(crate) word_only: bool,
+    /// For the raw entry of a function or predicate of the package (ADR 0107 rules 1, 4 and 7,
+    /// P2b of #3319), the raw type of each declared parameter, in order, `None` at a word
+    /// position; empty for every other entry. Never longer than the declared parameters: a
+    /// type descriptor or a capability after them is always a word.
+    pub(crate) raw_params: Vec<Option<RawTy>>,
+    /// For the raw entry of a function or predicate whose result is raw, its raw type: the
+    /// entry returns `[tag, result, payload]` with the result in its machine type (rule 7
+    /// items 1 and 4).
+    pub(crate) raw_result: Option<RawTy>,
     /// The body.
     pub(crate) body: &'p Expr,
+}
+
+/// The raw type of a parameter or result of a package function at a direct call (ADR 0107
+/// rules 1, 4 and 7, P2b of #3319): a fixed-width type of 32 bits or fewer, or `Bool`, decided
+/// from the callee's declared type alone (rule 1), never from a caller's substituted one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RawTy {
+    /// A fixed-width type of 32 bits or fewer ([`raw_type`]).
+    Int(una_core::IntType),
+    /// `Bool`, whose word is already its raw 0 or 1: a word that crosses into a raw `Bool`
+    /// position is tested to be 0 or 1 (rule 4, "`Bool` (0 or 1 only)", ruling Q8).
+    Bool,
+}
+
+impl RawTy {
+    /// The machine type a raw value of this type is passed and returned in (rule 7 item 1,
+    /// ruling Q1 of #3319): `I8`, `I16` or `I32` for an integer type of that width, and `I8`
+    /// for `Bool`. Inside a body a raw value is a 64-bit value, as in P1: the caller narrows it
+    /// at the call, and the callee widens it at its entry.
+    pub(crate) fn machine(self) -> types::Type {
+        match self {
+            RawTy::Int(int) => match int.bits() {
+                8 => types::I8,
+                16 => types::I16,
+                _ => types::I32,
+            },
+            RawTy::Bool => types::I8,
+        }
+    }
+}
+
+/// The raw type of a declared parameter or result type `ty` ([`RawTy`]): `None` for every
+/// type but a fixed-width type of 32 bits or fewer, refined or not, and `Bool`.
+pub(crate) fn raw_ty(ty: &Type) -> Option<RawTy> {
+    match ty {
+        Type::Base {
+            base: Base::Bool, ..
+        } => Some(RawTy::Bool),
+        _ => raw_int(ty).map(RawTy::Int),
+    }
+}
+
+/// The raw positions of a function or predicate of the package at a direct call (ADR 0107
+/// rule 7, P2b of #3319): one entry per declared parameter, then the result. Computed once
+/// per function by `Emitter::raw_sig`, and read by both the caller and the callee's raw
+/// entry, so they never disagree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RawSig {
+    /// The raw type of each declared parameter, `None` at a word position.
+    pub(crate) params: Vec<Option<RawTy>>,
+    /// The raw type of the result, `None` for a word.
+    pub(crate) result: Option<RawTy>,
+}
+
+impl RawSig {
+    /// The raw type of the parameter at `index`, `None` for a word position.
+    pub(crate) fn param(&self, index: usize) -> Option<RawTy> {
+        self.params.get(index).copied().flatten()
+    }
 }
 
 struct Lowerer<'e, 'p, 'b> {
@@ -546,6 +614,14 @@ struct Lowerer<'e, 'p, 'b> {
     /// a call, a block's arguments or a return, where only words go. [`raw_crossing`] checks
     /// that of the whole body once it is lowered.
     raw_values: EntitySet<Value>,
+    /// The `Bool` words known to be 0 or 1 by how they were made: a literal, a comparison's
+    /// flag ([`Lowerer::flag`]), and a raw `Bool` parameter or call result (P2b of #3319).
+    /// Crossing into a raw `Bool` position, any other `Bool` word is tested first (ADR 0107
+    /// rule 4, ruling Q8). A type descriptor, typed `Bool`, is never one of them. O(1).
+    bools: EntitySet<Value>,
+    /// For the raw entry of a function whose result is raw, its raw type
+    /// ([`Body::raw_result`]): the entry returns `[tag, result, payload]`.
+    raw_result: Option<RawTy>,
     /// The cleanup ladders of the failure paths (#3345), shared by every exit of the body: the
     /// rung keyed `(parent, word, kind)` takes the failure as its one parameter, releases `word`
     /// under `kind`, and jumps to `parent` with the failure. A catch's block is the root of its
@@ -565,6 +641,9 @@ struct Lowerer<'e, 'p, 'b> {
     tail: Tail,
     /// For a marked function, how it returns its items (ADR 0107 rule 6, #1497, R6b).
     returns: Option<Returns>,
+    /// For a raw entry whose result is raw, the function's failure block: a raw tail under
+    /// any other catch is a lowering bug ([`Lowerer::lower_raw_return`]).
+    raw_failed: Option<Block>,
     /// The function's one stack slot for the results of the calls of [`Shape::Sret`] entries,
     /// made at the first and grown to the largest (`abi::Entry::call`).
     sret: Option<StackSlot>,
@@ -586,6 +665,9 @@ enum Tail {
     Loop,
     /// The tail of a marked function's body, whose tuple is its results.
     Return,
+    /// The tail of the body of a raw entry whose result is raw (ADR 0107 rule 7, P2b of
+    /// #3319), an atom: its raw value is returned at once, with no boxing.
+    Raw,
 }
 
 /// The constructs through which [`Lowerer::expr`] carries a function's tail on, and so the ones
@@ -713,10 +795,23 @@ pub(crate) fn function<'p>(
         tail: Tail::None,
         ladders: BTreeMap::new(),
         returns: None,
+        raw_failed: None,
         sret: None,
         reads,
         raw_values: EntitySet::new(),
+        bools: EntitySet::new(),
+        raw_result: body.raw_result,
     };
+    // A raw result is returned as `[tag, result, payload]` in registers, never by a marked
+    // function, whose result is a tuple; any other entry but a marked one is a `Pair`.
+    if body.raw_params.len() > body.params.len()
+        || (body.raw_result.is_some() && (body.items > 0 || body.shape != Shape::Regs))
+        || (body.shape != Shape::Pair) != (body.items > 0 || body.raw_result.is_some())
+    {
+        return Err(internal(
+            "a raw entry's positions do not match its parameters or its shape",
+        ));
+    }
     let mut env = Env::new();
     if let Some((values, caps)) = &body.this {
         let this = params
@@ -738,9 +833,32 @@ pub(crate) fn function<'p>(
         let value = params
             .next()
             .ok_or_else(|| internal("a body lost a parameter"))?;
-        env.insert(name.clone(), (value, ty.clone()));
-        if body.owned.get(index).copied().unwrap_or(false) {
-            scope.push((value, parameter));
+        // ADR 0107 rules 1, 4 and 7 (P2b of #3319): a raw parameter arrives in its machine
+        // type, which the caller narrowed, and is widened here to the 64-bit raw value of P1,
+        // with its canonical word in the raw map: an integer is never a handle, so no scope
+        // owns it (the raw entry's ownership masks it, `Emitter::function_entry`). A raw
+        // `Bool`, already 0 or 1, is its word.
+        match body.raw_params.get(index).copied().flatten() {
+            Some(RawTy::Int(int)) => {
+                let wide = if int.signed() {
+                    lowerer.builder.ins().sextend(types::I64, value)
+                } else {
+                    lowerer.builder.ins().uextend(types::I64, value)
+                };
+                let word = lowerer.boxed(wide, int);
+                env.insert(name.clone(), (word, ty.clone()));
+            }
+            Some(RawTy::Bool) => {
+                let word = lowerer.builder.ins().uextend(types::I64, value);
+                lowerer.bools.insert(word);
+                env.insert(name.clone(), (word, ty.clone()));
+            }
+            None => {
+                env.insert(name.clone(), (value, ty.clone()));
+                if body.owned.get(index).copied().unwrap_or(false) {
+                    scope.push((value, parameter));
+                }
+            }
         }
     }
     for name in &body.uses {
@@ -760,7 +878,7 @@ pub(crate) fn function<'p>(
         base: 0,
         exit: None,
     };
-    if body.shape != Shape::Pair {
+    if body.items > 0 {
         let kinds = match &body.result {
             Some(Type::Base {
                 base: Base::Tuple(components),
@@ -784,11 +902,30 @@ pub(crate) fn function<'p>(
         });
         lowerer.tail = Tail::Return;
     }
+    // ADR 0107 rule 7 (P2b of #3319): each tail of a raw result's body that is an atom
+    // returns its raw value at once ([`Lowerer::lower_raw_return`]); any other tail reaches the
+    // return below as a word, unboxed with its check.
+    if body.raw_result.is_some() {
+        lowerer.raw_failed = Some(failed);
+        lowerer.tail = Tail::Raw;
+    }
     match lowerer.expr(body.body, &mut env, &mut scope, &catch)? {
-        Some(result) if body.shape == Shape::Pair => {
-            let ok = lowerer.builder.ins().iconst(types::I64, 0);
-            lowerer.builder.ins().return_(&[result, ok]);
-        }
+        Some(result) if body.items == 0 => match body.raw_result {
+            None => {
+                let ok = lowerer.builder.ins().iconst(types::I64, 0);
+                lowerer.builder.ins().return_(&[result, ok]);
+            }
+            // ADR 0107 rule 7 items 1 and 4 (P2b of #3319): the raw result in its machine
+            // type, after the tag 0, with a payload of 0 that is never read. A word that is
+            // not the boxing of a raw value is unboxed with its check (rule 9): an integer is
+            // a small integer of the range, never a handle, so nothing is left to release.
+            Some(raw) => {
+                let value = lowerer.unboxed_word(result, raw);
+                let narrow = lowerer.builder.ins().ireduce(raw.machine(), value);
+                let zero = lowerer.builder.ins().iconst(types::I64, 0);
+                lowerer.give_back(zero, Some(&[narrow]), zero)?;
+            }
+        },
         // The signature has changed already: a missed tail is a lowering bug, never a value
         // returned in the wrong shape.
         Some(_) => {
@@ -866,6 +1003,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 && let Some(items) = tail_state(expr, arity)
             {
                 self.lower_return(items, env, scope, catch)?;
+                return Ok(None);
+            }
+            // The tail of a raw result's body, an atom (ADR 0107 rule 7, P2b of #3319): its raw
+            // value is returned at once, as a marked function's items are.
+            if tail == Tail::Raw
+                && let Expr::Atom { atom, .. } = expr
+            {
+                self.lower_raw_return(atom, env, scope, catch)?;
                 return Ok(None);
             }
             // The tail of a loop's body, `let t = (items) in t` with the loop's arity (ADR 0107
@@ -1338,6 +1483,55 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.give_back(zero, Some(&values), zero)
     }
 
+    /// The tail `atom` of the body of a raw entry whose result is raw (ADR 0107 rule 7 items 1
+    /// and 4, P2b of #3319): its raw value, read with no boxing when the lowering holds it raw
+    /// (a raw parameter, a raw call result, the result of a raw operation), a literal of the
+    /// range, else the unboxing of its word with its check ([`Lowerer::unboxed_word`]), is
+    /// returned narrowed to its machine type after the tag 0, and the body's words are
+    /// released, as [`Lowerer::lower_return`] does. A raw value is an integer or a `Bool`, so
+    /// nothing is retained for it. O(1) besides the releases.
+    fn lower_raw_return(
+        &mut self,
+        atom: &Atom,
+        env: &Env,
+        scope: &Scope,
+        catch: &Catch,
+    ) -> Result<(), CodegenError> {
+        let (Some(raw), Some(failed)) = (self.raw_result, self.raw_failed) else {
+            return Err(internal("a raw return from a function of no raw result"));
+        };
+        if catch.block != failed || catch.exit.is_some() {
+            return Err(internal("a function's raw tail lies under another catch"));
+        }
+        let held = match raw {
+            RawTy::Int(int) => self.raw_of(atom, env, int).map(|found| found.value),
+            RawTy::Bool => None,
+        };
+        let value = match (held, raw, atom) {
+            (Some(value), _, _) => value,
+            (None, RawTy::Int(int), Atom::Int(_)) => self.raw_operand(atom, int, env)?,
+            (None, _, Atom::Var(name)) => {
+                let (word, _) = *env
+                    .get(name.as_str())
+                    .ok_or_else(|| internal(format!("`{name}` is not bound")))?;
+                self.unboxed_word(word, raw)
+            }
+            (None, _, _) => {
+                let (word, _) = self.atom(atom, env)?;
+                self.unboxed_word(word, raw)
+            }
+        };
+        let narrow = self.builder.ins().ireduce(raw.machine(), value);
+        for &(owned, kind) in scope.iter().rev() {
+            self.release(owned, kind);
+        }
+        for &(owned, kind) in catch.outer.iter().rev() {
+            self.release(owned, kind);
+        }
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.give_back(zero, Some(&[narrow]), zero)
+    }
+
     /// Returns the tag `tag` with `items`, or with 0 for each result when they are `None`, and
     /// `payload`, in the shape of the function: `(payload, tag)` for a `Pair`, whose one item
     /// is never given here; `[tag, items.., payload]` in registers for a `Regs`; stored at the
@@ -1350,6 +1544,18 @@ impl<'p> Lowerer<'_, 'p, '_> {
         payload: Value,
     ) -> Result<(), CodegenError> {
         let Some(returns) = self.returns.clone() else {
+            // The raw entry of a function whose result is raw (ADR 0107 rule 7 items 1 and 4,
+            // P2b of #3319): `[tag, result, payload]`, the result in its machine type, 0 and
+            // never read on a failure or a stop.
+            if let Some(raw) = self.raw_result {
+                let result = match items {
+                    Some(&[item]) => item,
+                    Some(_) => return Err(internal("a raw result of more than one value")),
+                    None => self.builder.ins().iconst(raw.machine(), 0),
+                };
+                self.builder.ins().return_(&[tag, result, payload]);
+                return Ok(());
+            }
             if items.is_some() {
                 return Err(internal("results returned from an unmarked function"));
             }
@@ -2502,12 +2708,22 @@ impl<'p> Lowerer<'_, 'p, '_> {
             )));
         }
         let count = captures.len();
-        let values: Vec<Value> = captures
-            .iter()
-            .map(|(name, _)| name.clone())
-            .chain(caps.iter().map(|name| cap_key(name)))
-            .filter_map(|name| env.get(&name).map(|(value, _)| *value))
-            .collect();
+        // A closure's environment is a word position (ADR 0107 rule 4): each captured value is
+        // read through `atom`, so the word of a raw value is tested as at every other word use
+        // (rule 9, #3340). A type descriptor `$T` and a capability's instance are no integer,
+        // and are read as they are.
+        let mut values: Vec<Value> = Vec::with_capacity(count + caps.len());
+        for (name, _) in &captures {
+            if name.starts_with('$') {
+                values.extend(env.get(name).map(|(value, _)| *value));
+            } else {
+                values.push(self.atom(&Atom::Var(name.clone()), env)?.0);
+            }
+        }
+        values.extend(
+            caps.iter()
+                .filter_map(|name| env.get(&cap_key(name)).map(|(value, _)| *value)),
+        );
         let id = self
             .emitter
             .lambda(params, body, captures, caps, (self.exact, self.word_only))?;
@@ -3020,10 +3236,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// argument of an owned parameter would move, each would be retained only for the callee
     /// to release it, so the call gives nothing, and the entry that borrows every parameter
     /// copies a value only where it consumes it, as the owned entry would copy the retained one.
+    ///
+    /// At a raw-ABI call (`raw`, P2b of #3319) a raw position is never owned: its value is an
+    /// integer or a `Bool`, never a handle, and the raw entry masks it as well
+    /// (`Emitter::function_entry`), so neither side counts it.
     #[allow(clippy::too_many_arguments)]
     fn give(
         &mut self,
         function: &Path,
+        raw: Option<&RawSig>,
         args: &[Atom],
         values: &[Value],
         env: &Env,
@@ -3031,7 +3252,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
         catch: &Catch,
         rest: &Expr,
     ) -> Result<bool, CodegenError> {
-        let owned = self.emitter.owned(function);
+        let mut owned = self.emitter.owned(function);
+        if let Some(raw) = raw {
+            for (index, owns) in owned.iter_mut().enumerate() {
+                if raw.param(index).is_some() {
+                    *owns = false;
+                }
+            }
+        }
         if owned.contains(&true)
             && !(0..args.len()).any(|index| {
                 owned.get(index).copied().unwrap_or(false)
@@ -3101,11 +3329,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
     /// The owned result of a call of the function or predicate `function` with `args` at
     /// `span`, through its borrowed entry when `borrowed` (#284); its failure goes to `catch`.
+    ///
+    /// With `raw`, the raw positions [`Lowerer::raw_call`] gave, the call takes the callee's
+    /// raw entry (ADR 0107 rule 7, P2b of #3319): `args` holds each raw argument in its machine
+    /// type ([`Lowerer::raw_argument`]), and a raw result comes back as `[tag, result,
+    /// payload]`, read only after the tag is checked.
     #[allow(clippy::too_many_arguments)]
     fn call_function(
         &mut self,
         function: &Path,
         borrowed: bool,
+        raw: Option<&RawSig>,
         type_args: &[Type],
         args: &[Value],
         env: &Env,
@@ -3114,8 +3348,22 @@ impl<'p> Lowerer<'_, 'p, '_> {
     ) -> Result<Returned, CodegenError> {
         // From `exact` code, or from a word-only entry, the callee's word-only entry
         // (ruling Q2 of #3319): an argument may lie outside its fixed-width type there.
-        let word_only = self.exact || self.word_only;
-        let callee = self.emitter.function_entry(function, borrowed, word_only)?;
+        // Elsewhere, its raw entry when it has a raw position, else its word entry.
+        let abi = if self.exact || self.word_only {
+            Abi::WordOnly
+        } else if raw.is_some() {
+            Abi::Raw
+        } else {
+            Abi::Word
+        };
+        let callee = self.emitter.function_entry(function, borrowed, abi)?;
+        // The caller and the callee read the same record (`Emitter::raw_sig`).
+        if callee.raw.as_ref() != raw {
+            return Err(internal(format!(
+                "a call of `{}` disagrees with its entry on the raw positions",
+                function.qualified()
+            )));
+        }
         let mut args = args.to_vec();
         // After the arguments, the type descriptor of each constrained type parameter: a
         // constant for a known type, the caller's own for its type parameter (`spec/20 §7`).
@@ -3176,9 +3424,77 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     )));
                 }
                 self.check(payload, tag, scope, catch);
+                if let Some(result) = raw.and_then(|raw| raw.result) {
+                    let &[item] = items.as_slice() else {
+                        return Err(internal("a raw result of more than one value"));
+                    };
+                    return Ok(Returned::Word(self.raw_result_word(item, result)));
+                }
                 Ok(Returned::Items(items))
             }
         }
+    }
+
+    /// The raw positions of a direct call of the package function or predicate `function`
+    /// from here (ADR 0107 rule 7, P2b of #3319): `None` in `exact` code and in a word-only
+    /// entry, which pass words (ruling Q2), for a function of the prelude or of
+    /// `std.collections`, and for a function with no raw position.
+    fn raw_call(&mut self, function: &Path) -> Option<RawSig> {
+        if !self.trusted()
+            || function.module == PRELUDE_MODULE
+            || function.module == una_core::COLLECTIONS_MODULE
+        {
+            return None;
+        }
+        self.emitter.raw_sig(function)
+    }
+
+    /// The words of a call's `args` for [`Lowerer::give`], which compares them and hands the
+    /// owned ones over: at a raw position of `raw`, the binding's word read with no word use,
+    /// since the argument is passed raw and never boxed (ADR 0107 rule 4, P2b of #3319); at
+    /// any other, its word ([`Lowerer::atom`]).
+    fn call_words(
+        &mut self,
+        args: &[Atom],
+        raw: Option<&RawSig>,
+        env: &Env,
+    ) -> Result<Vec<Value>, CodegenError> {
+        let mut words = Vec::with_capacity(args.len());
+        for (index, arg) in args.iter().enumerate() {
+            let at_raw = raw.and_then(|raw| raw.param(index)).is_some();
+            let word = match arg {
+                Atom::Var(name) if at_raw => {
+                    env.get(name.as_str())
+                        .ok_or_else(|| internal(format!("`{name}` is not bound")))?
+                        .0
+                }
+                _ => self.atom(arg, env)?.0,
+            };
+            words.push(word);
+        }
+        Ok(words)
+    }
+
+    /// The values a call passes: `words`, with each raw position of `raw` replaced by its raw
+    /// argument in its machine type ([`Lowerer::raw_argument`]).
+    fn raw_arguments(
+        &mut self,
+        args: &[Atom],
+        words: &[Value],
+        raw: Option<&RawSig>,
+        env: &Env,
+    ) -> Result<Vec<Value>, CodegenError> {
+        let Some(raw) = raw else {
+            return Ok(words.to_vec());
+        };
+        let mut passed = Vec::with_capacity(words.len());
+        for (index, (arg, &word)) in args.iter().zip(words).enumerate() {
+            passed.push(match raw.param(index) {
+                Some(ty) => self.raw_argument(arg, word, ty, env)?,
+                None => word,
+            });
+        }
+        Ok(passed)
     }
 
     /// The items of a call of a marked function `rhs`, a call or a `declassify`, whose tuple
@@ -3200,29 +3516,42 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 span,
                 ..
             } => {
-                let mut values = Vec::new();
-                for arg in args {
-                    values.push(self.atom(arg, env)?.0);
-                }
-                let site = self.site(*span);
-                self.enter(site, scope, catch)?;
-                let borrowed = self.give(function, args, &values, env, scope, catch, rest)?;
-                self.call_function(function, borrowed, type_args, &values, env, scope, catch)?
-            }
-            Rhs::Declassify { via, arg, span, .. } => {
-                let (value, _) = self.atom(arg, env)?;
+                let raw = self.raw_call(function);
+                let values = self.call_words(args, raw.as_ref(), env)?;
                 let site = self.site(*span);
                 self.enter(site, scope, catch)?;
                 let borrowed = self.give(
-                    via,
-                    std::slice::from_ref(arg),
-                    &[value],
+                    function,
+                    raw.as_ref(),
+                    args,
+                    &values,
                     env,
                     scope,
                     catch,
                     rest,
                 )?;
-                self.call_function(via, borrowed, &[], &[value], env, scope, catch)?
+                let passed = self.raw_arguments(args, &values, raw.as_ref(), env)?;
+                self.call_function(
+                    function,
+                    borrowed,
+                    raw.as_ref(),
+                    type_args,
+                    &passed,
+                    env,
+                    scope,
+                    catch,
+                )?
+            }
+            Rhs::Declassify { via, arg, span, .. } => {
+                let raw = self.raw_call(via);
+                let args = std::slice::from_ref(arg);
+                let values = self.call_words(args, raw.as_ref(), env)?;
+                let site = self.site(*span);
+                self.enter(site, scope, catch)?;
+                let borrowed =
+                    self.give(via, raw.as_ref(), args, &values, env, scope, catch, rest)?;
+                let passed = self.raw_arguments(args, &values, raw.as_ref(), env)?;
+                self.call_function(via, borrowed, raw.as_ref(), &[], &passed, env, scope, catch)?
             }
             _ => return Err(internal("the items of a binding that is no call")),
         };
@@ -3881,10 +4210,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     self.retain(chosen, kind(ty)?);
                     return Ok(chosen);
                 }
-                let mut values = Vec::new();
-                for arg in args {
-                    values.push(self.atom(arg, env)?.0);
-                }
+                // ADR 0107 rule 7 (P2b of #3319): a function of the package with a raw
+                // position takes its raw arguments with no boxing.
+                let raw = self.raw_call(function);
+                let values = self.call_words(args, raw.as_ref(), env)?;
                 // The generic functions of the prelude take the descriptor of their type
                 // argument first (`spec/20 §6`, `§7`). In edition 0.1, `min`, `max` and `sum`
                 // are on `Int` and `contains` compares structurally, with no type argument.
@@ -3985,9 +4314,27 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 // there leaves with every word still in scope.
                 let site = self.site(*span);
                 self.enter(site, scope, catch)?;
-                let borrowed = self.give(function, args, &values, env, scope, catch, rest)?;
-                let returned =
-                    self.call_function(function, borrowed, type_args, &values, env, scope, catch)?;
+                let borrowed = self.give(
+                    function,
+                    raw.as_ref(),
+                    args,
+                    &values,
+                    env,
+                    scope,
+                    catch,
+                    rest,
+                )?;
+                let passed = self.raw_arguments(args, &values, raw.as_ref(), env)?;
+                let returned = self.call_function(
+                    function,
+                    borrowed,
+                    raw.as_ref(),
+                    type_args,
+                    &passed,
+                    env,
+                    scope,
+                    catch,
+                )?;
                 self.returned_word(returned, ty)
             }
             Rhs::Apply {
@@ -4084,20 +4431,24 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 Ok(checked)
             }
             Rhs::Declassify { via, arg, span, .. } => {
-                let (value, _) = self.atom(arg, env)?;
+                let raw = self.raw_call(via);
+                let args = std::slice::from_ref(arg);
+                let values = self.call_words(args, raw.as_ref(), env)?;
                 let site = self.site(*span);
                 self.enter(site, scope, catch)?;
-                let borrowed = self.give(
+                let borrowed =
+                    self.give(via, raw.as_ref(), args, &values, env, scope, catch, rest)?;
+                let passed = self.raw_arguments(args, &values, raw.as_ref(), env)?;
+                let returned = self.call_function(
                     via,
-                    std::slice::from_ref(arg),
-                    &[value],
+                    borrowed,
+                    raw.as_ref(),
+                    &[],
+                    &passed,
                     env,
                     scope,
                     catch,
-                    rest,
                 )?;
-                let returned =
-                    self.call_function(via, borrowed, &[], &[value], env, scope, catch)?;
                 self.returned_word(returned, ty)
             }
         }
@@ -4126,10 +4477,11 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 }
                 (*value, kind(ty)?)
             }
-            Atom::Bool(value) => (
-                self.builder.ins().iconst(types::I64, i64::from(*value)),
-                Kind::Bool,
-            ),
+            Atom::Bool(value) => {
+                let word = self.builder.ins().iconst(types::I64, i64::from(*value));
+                self.bools.insert(word);
+                (word, Kind::Bool)
+            }
             Atom::Unit => (self.builder.ins().iconst(types::I64, 0), Kind::Unit),
             Atom::Int(digits) => match digits.parse::<i64>() {
                 Ok(small) if SMALL.contains(&small) => (
@@ -4639,7 +4991,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
     /// A Bool word from a comparison's flag.
     fn flag(&mut self, flag: Value) -> Value {
-        self.builder.ins().uextend(types::I64, flag)
+        let word = self.builder.ins().uextend(types::I64, flag);
+        // 0 or 1 by construction, so a raw `Bool` position takes it untested (P2b of #3319).
+        self.bools.insert(word);
+        word
     }
 
     /// Calls the runtime function `name` on `value` when it is a handle. A word made from a raw
@@ -5859,6 +6214,82 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.builder.ins().trapz(inside, TRAP);
         let untagged = self.builder.ins().sshr_imm_s(word, 1);
         Ok(self.raw_value(untagged))
+    }
+
+    /// The raw value of the word `word` of raw type `raw` (ADR 0107 rule 4, P2b of #3319),
+    /// where a word crosses into a raw position: for an integer, the raw value the
+    /// [`Lowerer::raw`] map ties to it, else the unboxing of the word with its check, a small
+    /// integer of the range (rule 9, ruling D-A1, in every build until #1980), then its untag;
+    /// for a `Bool`, the word itself, tested to be 0 or 1 unless it is known to be
+    /// ([`Lowerer::bools`], ruling Q8). A failed test is the internal fault of generated code:
+    /// the word is never truncated. O(1).
+    fn unboxed_word(&mut self, word: Value, raw: RawTy) -> Value {
+        match raw {
+            RawTy::Int(int) => {
+                if let Some(found) = self.raw.get(&word).filter(|found| found.int == int) {
+                    return found.value;
+                }
+                let inside = self.small_in(word, int.least(), int.greatest());
+                self.builder.ins().trapz(inside, TRAP);
+                let untagged = self.builder.ins().sshr_imm_s(word, 1);
+                self.raw_value(untagged)
+            }
+            RawTy::Bool => {
+                if !self.bools.contains(word) {
+                    let other = self
+                        .builder
+                        .ins()
+                        .icmp_imm_s(IntCC::UnsignedGreaterThan, word, 1);
+                    self.builder.ins().trapnz(other, TRAP);
+                }
+                word
+            }
+        }
+    }
+
+    /// The argument passed at the raw position `raw` of a call (ADR 0107 rule 7 item 1, P2b of
+    /// #3319): the raw value of `atom`, a raw value the lowering holds, a literal of the range,
+    /// or the unboxing of its word `word` with its check ([`Lowerer::unboxed_word`]), narrowed
+    /// to its machine type. No boxing happens, so no boxing check is due. O(1).
+    fn raw_argument(
+        &mut self,
+        atom: &Atom,
+        word: Value,
+        raw: RawTy,
+        env: &Env,
+    ) -> Result<Value, CodegenError> {
+        let value = match raw {
+            RawTy::Int(int) => match self.raw_of(atom, env, int) {
+                Some(found) => found.value,
+                None if matches!(atom, Atom::Int(_)) => self.raw_operand(atom, int, env)?,
+                None => self.unboxed_word(word, raw),
+            },
+            RawTy::Bool => self.unboxed_word(word, raw),
+        };
+        Ok(self.builder.ins().ireduce(raw.machine(), value))
+    }
+
+    /// The word of a raw call result `value`, in the machine type of `raw` (ADR 0107 rule 7,
+    /// P2b of #3319), read only after the call's tag is checked: an integer is widened to its
+    /// 64-bit raw value, whose canonical word the [`Lowerer::raw`] map ties to it, so a later
+    /// raw use reads the raw value and a word use tests the boxing; a `Bool` is widened to its
+    /// word, 0 or 1. O(1).
+    fn raw_result_word(&mut self, value: Value, raw: RawTy) -> Value {
+        match raw {
+            RawTy::Int(int) => {
+                let wide = if int.signed() {
+                    self.builder.ins().sextend(types::I64, value)
+                } else {
+                    self.builder.ins().uextend(types::I64, value)
+                };
+                self.boxed(wide, int)
+            }
+            RawTy::Bool => {
+                let word = self.builder.ins().uextend(types::I64, value);
+                self.bools.insert(word);
+                word
+            }
+        }
     }
 
     /// Continues when `ok` is not 0; otherwise aborts the run, or stops the task, at `span` with
@@ -8980,6 +9411,17 @@ mod tests {
         word_only: bool,
         optimized: bool,
     ) -> Lowered {
+        let abi = if word_only { Abi::WordOnly } else { Abi::Word };
+        lowered_entry(program, name, abi, optimized)
+    }
+
+    /// [`lowered`] from the entry of convention `abi` (P2b of #3319).
+    fn lowered_entry(
+        program: &una_core::Program,
+        name: &str,
+        abi: Abi,
+        optimized: bool,
+    ) -> Lowered {
         use cranelift_codegen::Context;
         use cranelift_codegen::control::ControlPlane;
         use cranelift_codegen::ir::{ExternalName, InstructionData, UserFuncName};
@@ -8991,7 +9433,7 @@ mod tests {
             module: "m".to_owned(),
             name: name.to_owned(),
         };
-        let callee = emitter.function_entry(&path, false, word_only).unwrap();
+        let callee = emitter.function_entry(&path, false, abi).unwrap();
         let position = emitter
             .pending
             .iter()
@@ -9558,9 +10000,10 @@ mod tests {
             "{:?}",
             word.entries
         );
+        // Elsewhere, the raw entry of `g`, whose parameter and result are raw (P2b of #3319).
         let plain = lowered(&program, "f", false, false);
         assert!(
-            plain.entries.contains(&"m.g".to_owned()),
+            plain.entries.contains(&"m.g raw".to_owned()),
             "{:?}",
             plain.entries
         );
@@ -9641,5 +10084,495 @@ mod tests {
         assert_eq!(crossing(2).as_deref(), Some("brif"));
         assert_eq!(crossing(3).as_deref(), Some("return"));
         assert_eq!(crossing(4), None);
+    }
+
+    // ADR 0107 rules 1, 4 and 7, P2b of #3319: raw parameters and results of direct calls, in
+    // their machine types, and the closure capture of #3340.
+
+    /// The program of the raw call tests: `add(a: U8, b: U8) -> U8 = a + b`, its caller
+    /// `twice(x: U8) -> U8 = add(x, x)`, `pass(x: U8) -> U8 = add(x, 1)`, `wide(a: I16, b:
+    /// I32, f: Bool) -> Bool = f`, `odd(x: U8) -> Bool = x > 1`, and `forged()`, which calls
+    /// `add` with the literal 256 and `wide` with a `Bool` bound to the word of 1, both outside
+    /// their types.
+    fn raw_calls() -> una_core::Program {
+        let u8_ = || fixed(IntType::U8);
+        let bool_ = || base(Base::Bool);
+        package_of(vec![
+            fun_decl(
+                "add",
+                &[("a", u8_()), ("b", u8_())],
+                u8_(),
+                bind(
+                    "r",
+                    u8_(),
+                    prim_rhs(Prim::Add, vec![var("a"), var("b")]),
+                    returned(var("r")),
+                ),
+            ),
+            fun_decl(
+                "twice",
+                &[("x", u8_())],
+                u8_(),
+                bind(
+                    "y",
+                    u8_(),
+                    call_in_m("add", vec![var("x"), var("x")]),
+                    returned(var("y")),
+                ),
+            ),
+            fun_decl(
+                "pass",
+                &[("x", u8_())],
+                u8_(),
+                bind(
+                    "y",
+                    u8_(),
+                    call_in_m("add", vec![var("x"), Atom::Int("1".to_owned())]),
+                    returned(var("y")),
+                ),
+            ),
+            fun_decl(
+                "wide",
+                &[
+                    ("a", fixed(IntType::I16)),
+                    ("b", fixed(IntType::I32)),
+                    ("f", bool_()),
+                ],
+                bool_(),
+                returned(var("f")),
+            ),
+            fun_decl(
+                "odd",
+                &[("x", u8_())],
+                bool_(),
+                bind(
+                    "y",
+                    bool_(),
+                    prim_rhs(Prim::Gt, vec![var("x"), Atom::Int("1".to_owned())]),
+                    returned(var("y")),
+                ),
+            ),
+            fun_decl(
+                "forged",
+                &[],
+                u8_(),
+                bind(
+                    "f",
+                    bool_(),
+                    Rhs::Atom(Atom::Int("1".to_owned())),
+                    bind(
+                        "w",
+                        bool_(),
+                        call_in_m(
+                            "wide",
+                            vec![
+                                Atom::Int("1".to_owned()),
+                                Atom::Int("2".to_owned()),
+                                var("f"),
+                            ],
+                        ),
+                        bind(
+                            "y",
+                            u8_(),
+                            call_in_m(
+                                "add",
+                                vec![Atom::Int("256".to_owned()), Atom::Int("1".to_owned())],
+                            ),
+                            returned(var("y")),
+                        ),
+                    ),
+                ),
+            ),
+        ])
+    }
+
+    /// The count of the instructions of `func` whose opcode is named `name`.
+    fn opcodes(func: &cranelift_codegen::ir::Function, name: &str) -> usize {
+        func.layout
+            .blocks()
+            .flat_map(|block| func.layout.block_insts(block))
+            .filter(|&inst| func.dfg.insts[inst].opcode().to_string() == name)
+            .count()
+    }
+
+    /// Rule 7 item 1 and 4 (ruling Q1 of #3319): a raw entry takes each raw parameter in its
+    /// machine type, `I8`, `I16` or `I32`, and `Bool` as `I8`, and returns a raw result as
+    /// `[tag, result, payload]` on `Tail`, the result in its machine type; the word entry of the
+    /// same function, which the runtime's wrappers call, keeps two words on the default
+    /// convention, and a function with no raw position has no raw entry.
+    #[test]
+    fn raw_entries_take_and_return_machine_types_p2b() {
+        let program = raw_calls();
+        let signature = |name: &str, abi: Abi| {
+            let lowered = lowered_entry(&program, name, abi, false);
+            let sig = &lowered.func.signature;
+            (
+                sig.call_conv,
+                sig.params.iter().map(|p| p.value_type).collect::<Vec<_>>(),
+                sig.returns.iter().map(|p| p.value_type).collect::<Vec<_>>(),
+            )
+        };
+        let default = crate::isa().unwrap().default_call_conv();
+        assert_eq!(
+            signature("wide", Abi::Raw),
+            (
+                cranelift_codegen::isa::CallConv::Tail,
+                vec![types::I16, types::I32, types::I8],
+                vec![types::I64, types::I8, types::I64]
+            )
+        );
+        assert_eq!(
+            signature("add", Abi::Raw),
+            (
+                cranelift_codegen::isa::CallConv::Tail,
+                vec![types::I8, types::I8],
+                vec![types::I64, types::I8, types::I64]
+            )
+        );
+        assert_eq!(
+            signature("add", Abi::Word),
+            (
+                default,
+                vec![types::I64, types::I64],
+                vec![types::I64, types::I64]
+            )
+        );
+        assert_eq!(
+            signature("add", Abi::WordOnly),
+            (
+                default,
+                vec![types::I64, types::I64],
+                vec![types::I64, types::I64]
+            )
+        );
+        // `forged`'s raw result alone makes a raw entry, and its calls take raw entries.
+        let lowered = lowered_entry(&program, "forged", Abi::Raw, false);
+        assert_eq!(
+            lowered.entries,
+            ["m.add raw", "m.forged raw", "m.wide raw"],
+            "{:?}",
+            lowered.entries
+        );
+        // A function with no raw position has no raw entry: its raw entry is its word entry.
+        let plain = package_of(vec![fun_decl(
+            "plain",
+            &[("x", base(Base::Int))],
+            base(Base::Int),
+            returned(var("x")),
+        )]);
+        assert_eq!(
+            lowered_entry(&plain, "plain", Abi::Raw, false).entries,
+            ["m.plain"]
+        );
+    }
+
+    /// Rule 4 (P2b of #3319): on the raw call path, after the mid-end, a raw argument is never
+    /// boxed nor unboxed: `twice`'s raw entry passes its raw parameter to `add`'s raw entry,
+    /// and `add` computes on its raw parameters, with no tag (`ishl`, `bor`), no untag (`sshr`)
+    /// and no check of a word (`trapz`, `trapnz`); `add` holds its one `overflow` test. The
+    /// instruction counts are pinned (ruling Q10: the counted tests of the raw call path). The
+    /// word entries of the same functions, which tag and untag, are the measure before P2b.
+    #[test]
+    fn the_raw_call_path_boxes_nothing_p2b() {
+        let program = raw_calls();
+        let mut counts = Vec::new();
+        for (name, abi) in [
+            ("add", Abi::Raw),
+            ("twice", Abi::Raw),
+            ("pass", Abi::Raw),
+            ("add", Abi::Word),
+            ("twice", Abi::Word),
+        ] {
+            let lowered = lowered_entry(&program, name, abi, true);
+            let func = &lowered.func;
+            let boxing: usize = ["ishl_imm", "bor_imm", "sshr_imm", "trapz", "trapnz"]
+                .iter()
+                .map(|op| opcodes(func, op))
+                .sum();
+            if abi == Abi::Raw {
+                assert_eq!(
+                    boxing, 0,
+                    "{name}: a raw argument is boxed or unboxed:\n{func}"
+                );
+            }
+            counts.push((name, abi, hot_size(func), size(func), boxing));
+        }
+        // The callee's `overflow` test is its one cold call, the fault.
+        let add = lowered_entry(&program, "add", Abi::Raw, true);
+        assert_eq!(add.calls, ["una_rt_fault"], "{}", add.func);
+        let twice = lowered_entry(&program, "twice", Abi::Raw, true);
+        assert!(
+            twice.calls.iter().any(|name| name.starts_with("una_fn_"))
+                && twice.entries.contains(&"m.add raw".to_owned()),
+            "{:?} {:?}",
+            twice.calls,
+            twice.entries
+        );
+        assert_eq!(
+            counts,
+            [
+                ("add", Abi::Raw, 13, 18, 0),
+                ("twice", Abi::Raw, 18, 18, 0),
+                ("pass", Abi::Raw, 19, 19, 0),
+                ("add", Abi::Word, 15, 20, 0),
+                ("twice", Abi::Word, 37, 37, 2),
+            ],
+            "(name, entry, hot instructions, instructions, boxing instructions)"
+        );
+    }
+
+    /// The traps of `func` that fire whenever they are reached: a `trap`, a `trapz` of the
+    /// constant 0, and a `trapnz` of a nonzero constant, as the mid-end folds a check of a
+    /// constant word that fails.
+    fn firing_traps(func: &cranelift_codegen::ir::Function) -> usize {
+        func.layout
+            .blocks()
+            .flat_map(|block| func.layout.block_insts(block))
+            .filter(|&inst| {
+                let data = &func.dfg.insts[inst];
+                let opcode = data.opcode().to_string();
+                let Some(&condition) = func.dfg.inst_args(inst).first() else {
+                    return false;
+                };
+                let constant = func.dfg.value_def(condition).inst().and_then(|def| {
+                    match func.dfg.insts[def] {
+                        cranelift_codegen::ir::InstructionData::UnaryImm { imm, .. } => {
+                            Some(imm.bits())
+                        }
+                        _ => None,
+                    }
+                });
+                match (opcode.as_str(), constant) {
+                    ("trapz", Some(0)) => true,
+                    ("trapnz", Some(bits)) => bits != 0,
+                    ("trap", _) => true,
+                    _ => false,
+                }
+            })
+            .count()
+    }
+
+    /// Rule 4 and rule 9 (P2b of #3319, review B M1): a forged word that is no literal, a
+    /// binding of a fixed-width or `Bool` type to a word outside its type, crosses into a raw
+    /// position only through its check, which fails closed: at a raw argument (`U8` 256 and
+    /// `Bool` 3, passed to `add` and `wide`), and at a raw return (`U8` 256 and `Bool` 3,
+    /// returned by a raw entry). After the mid-end each check is a trap that fires.
+    #[test]
+    fn a_forged_word_at_a_raw_argument_or_return_fails_closed_p2b() {
+        let u8_ = || fixed(IntType::U8);
+        let bool_ = || base(Base::Bool);
+        let forged = |name: &str, ty: Type, digits: &str, rest: Expr| {
+            bind(name, ty, Rhs::Atom(Atom::Int(digits.to_owned())), rest)
+        };
+        let mut decls = raw_calls().modules.remove(0).decls;
+        decls.push(fun_decl(
+            "argument_u8",
+            &[],
+            u8_(),
+            forged(
+                "w",
+                u8_(),
+                "256",
+                bind(
+                    "y",
+                    u8_(),
+                    call_in_m("add", vec![var("w"), Atom::Int("1".to_owned())]),
+                    returned(var("y")),
+                ),
+            ),
+        ));
+        decls.push(fun_decl(
+            "argument_bool",
+            &[],
+            bool_(),
+            forged(
+                "f",
+                bool_(),
+                "1",
+                bind(
+                    "y",
+                    bool_(),
+                    call_in_m(
+                        "wide",
+                        vec![
+                            Atom::Int("1".to_owned()),
+                            Atom::Int("2".to_owned()),
+                            var("f"),
+                        ],
+                    ),
+                    returned(var("y")),
+                ),
+            ),
+        ));
+        decls.push(fun_decl(
+            "return_u8",
+            &[],
+            u8_(),
+            forged("w", u8_(), "256", returned(var("w"))),
+        ));
+        decls.push(fun_decl(
+            "return_bool",
+            &[],
+            bool_(),
+            forged("f", bool_(), "1", returned(var("f"))),
+        ));
+        let program = package_of(decls);
+        for name in ["argument_u8", "argument_bool"] {
+            let lowered = lowered_entry(&program, name, Abi::Word, true);
+            assert_eq!(firing_traps(&lowered.func), 1, "{name}:\n{}", lowered.func);
+        }
+        for name in ["return_u8", "return_bool"] {
+            let lowered = lowered_entry(&program, name, Abi::Raw, true);
+            assert_eq!(firing_traps(&lowered.func), 1, "{name}:\n{}", lowered.func);
+        }
+    }
+
+    /// Rule 4 and rule 9 (P2b of #3319, ruling Q8): a word that crosses into a raw position
+    /// is unboxed with its check, so a forged word fails closed. `forged` passes the literal
+    /// 256 to `add`'s `U8` parameter and the word of 1 (3, not 0 or 1) to `wide`'s `Bool`
+    /// parameter: after the mid-end each check is an unconditional trap, never a truncation.
+    #[test]
+    fn a_forged_word_at_a_raw_parameter_traps_p2b() {
+        let lowered = lowered_entry(&raw_calls(), "forged", Abi::Word, true);
+        let func = &lowered.func;
+        // Both checks folded to a trap whose condition is a constant that fires: the `Bool`
+        // test before `wide`'s call, the `U8` test before `add`'s.
+        let firing = firing_traps(func);
+        assert_eq!(firing, 2, "{func}");
+        // A `Bool` known to be 0 or 1, a comparison's flag, crosses untested.
+        let odd = lowered_entry(&raw_calls(), "odd", Abi::Raw, true);
+        assert_eq!(
+            opcodes(&odd.func, "trapnz") + opcodes(&odd.func, "trapz"),
+            0,
+            "{}",
+            odd.func
+        );
+    }
+
+    /// #3340, rule 9: a closure that captures the word of a raw value reads it through
+    /// `atom`, so its range test runs at the capture, as at every other word use: one `trapz`
+    /// before the word is pushed into the closure. A type descriptor or a capability is read
+    /// as it is.
+    #[test]
+    fn a_captured_raw_value_is_tested_3340() {
+        let u8_ = || fixed(IntType::U8);
+        let program = package_of(vec![fun_decl(
+            "h",
+            &[("x", u8_())],
+            u8_(),
+            bind(
+                "r",
+                u8_(),
+                raw_of_method(IntType::U8, "x", "x"),
+                bind(
+                    "k",
+                    unknown(),
+                    Rhs::Lambda {
+                        params: Vec::new(),
+                        body: Box::new(returned(var("r"))),
+                        function: None,
+                    },
+                    returned(var("x")),
+                ),
+            ),
+        )]);
+        let with_capture = lowered_entry(&program, "h", Abi::Word, false);
+        // The same body, whose lambda captures nothing: the method's two unboxings of `x`
+        // remain, and the capture's test goes.
+        let Decl::Fun(fun) = &program.modules[0].decls[0] else {
+            panic!("`h` is a function")
+        };
+        let mut uncaptured = fun.as_ref().clone();
+        if let Expr::Let { body, .. } = &mut uncaptured.body
+            && let Expr::Let { value, .. } = body.as_mut()
+            && let Bound::Rhs(Rhs::Lambda { body, .. }) = value.as_mut()
+        {
+            **body = returned(Atom::Int("1".to_owned()));
+        }
+        let without = package_of(vec![Decl::Fun(Box::new(uncaptured))]);
+        let without_capture = lowered_entry(&without, "h", Abi::Word, false);
+        assert_eq!(
+            opcodes(&with_capture.func, "trapz"),
+            opcodes(&without_capture.func, "trapz") + 1,
+            "{}",
+            with_capture.func
+        );
+        assert!(with_capture.calls.iter().any(|name| name == "una_rt_push"));
+    }
+
+    /// Rule 7 and A-H1 of the plan of #3319: the raw positions are the declared parameters
+    /// only. A constrained type parameter's descriptor, typed `Bool`, and a generic parameter
+    /// stay words: `pick[T: Ord](x: U8, y: T)` has the raw entry `(I8, I64, I64)`.
+    #[test]
+    fn a_type_descriptor_is_never_a_raw_position_p2b() {
+        let Decl::Fun(mut fun) = fun_decl(
+            "pick",
+            &[
+                ("x", fixed(IntType::U8)),
+                ("y", base(Base::Param("T".to_owned()))),
+            ],
+            base(Base::Param("T".to_owned())),
+            returned(var("y")),
+        ) else {
+            panic!("`pick` is a function")
+        };
+        fun.type_params = vec!["T".to_owned()];
+        fun.constraints = vec![Constraint::Ord];
+        let program = package_of(vec![Decl::Fun(fun)]);
+        let lowered = lowered_entry(&program, "pick", Abi::Raw, false);
+        assert_eq!(
+            lowered
+                .func
+                .signature
+                .params
+                .iter()
+                .map(|p| p.value_type)
+                .collect::<Vec<_>>(),
+            [types::I8, types::I64, types::I64]
+        );
+        assert_eq!(lowered.func.signature.returns.len(), 2);
+    }
+
+    /// The scaling test of P2b (una CLAUDE.md, Performance): a body of `n` raw calls, each
+    /// passing the previous raw result on, lowers in code linear in `n` (ten times the calls,
+    /// at most eleven times the instructions), and no word of a raw result is counted, so no
+    /// failure path releases one.
+    #[test]
+    fn raw_calls_lower_linearly_p2b() {
+        let u8_ = || fixed(IntType::U8);
+        let chain = |n: usize| {
+            let mut body = returned(var(&format!("r{n}")));
+            for i in (1..=n).rev() {
+                body = bind(
+                    &format!("r{i}"),
+                    u8_(),
+                    call_in_m("id8", vec![var(&format!("r{}", i - 1))]),
+                    body,
+                );
+            }
+            package_of(vec![
+                fun_decl("id8", &[("x", u8_())], u8_(), returned(var("x"))),
+                fun_decl("chain", &[("r0", u8_())], u8_(), body),
+            ])
+        };
+        let lower = |n| lowered_entry(&chain(n), "chain", Abi::Raw, false);
+        let (small, large) = (lower(100), lower(1000));
+        for lowered in [&small, &large] {
+            assert!(
+                !lowered
+                    .calls
+                    .iter()
+                    .any(|name| name == "una_rt_release" || name == "una_rt_retain"),
+                "a raw word is counted: {:?}",
+                lowered.calls
+            );
+        }
+        let ratio = size(&large.func) as f64 / size(&small.func) as f64;
+        assert!(
+            ratio < 11.0,
+            "100 calls: {}, 1000 calls: {} instructions",
+            size(&small.func),
+            size(&large.func)
+        );
     }
 }

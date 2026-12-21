@@ -213,6 +213,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("mix", 1),
     ("neg_i32", 1),
     ("options_into_generic", 1),
+    ("raw_calls_u32", 1),
     ("same_at", 1),
     ("same_at_signed", 1),
     ("same_pairs_bool", 1),
@@ -1254,6 +1255,33 @@ hash(xs: List[U8]) -> U32
   var h: U32 = 2166136261
   for x in xs
     h = h.bit_xor(mask: x.to_u32()).wrapping_mul(by: 16777619)
+  h
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var xs: List[U8] = []
+  var x: U8 = 0
+  for i in 0..<SIZE
+    xs = xs.append(item: x)
+    x = x.wrapping_add(by: 7)
+  @console.print(\"{hash(xs)}\")
+";
+
+/// ADR 0107 rules 1, 4 and 7, P2b of #3319: [`HASH_U32`] with one call per byte of a helper
+/// whose parameters, a `U32` and a `U8`, and whose `U32` result are raw, in their machine
+/// types.
+const RAW_CALLS_U32: &str = "module main
+
+--- One step of FNV-1a over 32 bits.
+step(h: U32, b: U8) -> U32 = h.bit_xor(mask: b.to_u32()).wrapping_mul(by: 16777619)
+
+--- FNV-1a over 32 bits of the bytes of `xs`, one call of `step` per byte.
+hash(xs: List[U8]) -> U32
+=
+  var h: U32 = 2166136261
+  for x in xs
+    h = step(h, b: x)
   h
 
 pub main() -> Unit
@@ -2450,6 +2478,81 @@ fn raw_negation_calls_no_runtime_function_p2a_3351() {
                 "runtime calls to una_rt_poll: 1",
                 "runtime calls to una_rt_release: 3",
                 "runtime calls to una_rt_retain: 1",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+        ],
+    });
+}
+
+/// ADR 0107 rules 1, 4 and 7, P2b of #3319, a non-regression pin (plan section 4, ruling Q10):
+/// [`HASH_U32`] with one call per byte of a helper whose parameters and result are raw. Its
+/// work is that kernel's plus one `una_rt_enter` and one `una_rt_leave` per call, with no
+/// `una_rt_fixed`, no allocation and no retain or release per call: a raw argument or result
+/// costs no runtime call, as a word did not either. The measure that tells the raw call path
+/// apart is the CLIF instruction count, pinned in `una-codegen`
+/// (`the_raw_call_path_boxes_nothing_p2b`).
+#[test]
+fn raw_calls_cost_no_runtime_work_per_call_p2b_3319() {
+    check(&Kernel {
+        name: "raw_calls_u32",
+        source: Source::Shape(RAW_CALLS_U32),
+        sizes: [1_000, 10_000],
+        output: ["403437717\n", "3557633605\n"],
+        counts: [
+            &[
+                "objects allocated: 4",
+                "retains: 1001",
+                "releases: 1004",
+                "runtime calls: 8024",
+                "runtime calls to una_rt_append_owned: 1000",
+                "runtime calls to una_rt_budget: 2000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_count: 1",
+                "runtime calls to una_rt_enter: 1001",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 1000",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 1001",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_release: 1004",
+                "runtime calls to una_rt_retain: 1001",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+            &[
+                "objects allocated: 4",
+                "retains: 10001",
+                "releases: 10004",
+                "runtime calls: 80024",
+                "runtime calls to una_rt_append_owned: 10000",
+                "runtime calls to una_rt_budget: 20000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_count: 1",
+                "runtime calls to una_rt_enter: 10001",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 10000",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 10001",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_release: 10004",
+                "runtime calls to una_rt_retain: 10001",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
                 "runtime calls to una_rt_text_literal: 1",

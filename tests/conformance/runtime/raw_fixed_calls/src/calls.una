@@ -1,0 +1,233 @@
+-- test: direct calls pass `I8` to `I32`, `U8` to `U32` and `Bool` parameters and results raw, in their machine types, outside `exact` code (ADR 0107 rules 1, 4 and 7, P2b of #3319), and give the interpreter's results: recursion on raw parameters at the top of `U32` and 1000 deep on `U16`, a raw result chained into the next raw argument, functions used as values in `map`, `fold` and `sort`, generic and constrained generic callees at a raw type, `Bool` parameters fed from a list, `or_else`, a map, a comparison, a generic result and a function value, an `edit` parameter of a raw type, failures whose payload is a raw parameter or a raw value, a reflect predicate and `checked` over a raw `U32` computing exactly, a closure and tasks capturing a raw parameter and a raw result (#3340), raw results whose tail is a handled call, a call under `within`, a `first of` block, a loop's state or a matched `attempt`, with heap values alive across them, and a reflect predicate passing a value past `U32` on to another predicate (ruling Q2), in both engines
+-- spec: spec/16 §4
+-- grant: console
+-- expect: run-output "gcd: 21 4294967295 2147483647 0"
+-- expect: run-output "total: 500500 0"
+-- expect: run-output "chain: 102 -298"
+-- expect: run-output "values: [1, 8, 255] [true, true, false, false] [0, 17, 4294967295]"
+-- expect: run-output "fold: 522"
+-- expect: run-output "generic: 200 3 true"
+-- expect: run-output "ord: -1 -1 -128"
+-- expect: run-output "bools: 2 1 0 32767 -5"
+-- expect: run-output "edit: 4000000000 100000000"
+-- expect: run-output "failures: below -7 ok 7"
+-- expect: run-output "payload: 0 1"
+-- expect: run-output "reflect: true false"
+-- expect: run-output "checked: 1 0"
+-- expect: run-output "captured: 65008 65009 65008"
+-- expect: run-output "tails: 6 9 true true 6 11"
+-- expect: run-output "more tails: 255 65002 6 13"
+-- expect: run-output "exact words: true true false"
+module calls
+
+import std.time (second)
+
+pub kind Edge = Below(value: I8) | Odd(value: U32) | Refused
+
+--- The greatest common divisor of `a` and `b`, by recursion on raw parameters.
+gcd(a: U32, b: U32) -> U32 = if b == 0 then a else if a >= b then gcd(a - b, b: b) else gcd(b, b: a)
+
+--- `0 + 1 + ... + n` as `U32`, by recursion on a raw `U16` parameter.
+total(n: U16) -> U32 = if n == 0 then 0 else n.to_u32().wrapping_add(by: total(n - 1))
+
+--- The raw result of each call is the raw argument of the next.
+inc(x: U8) -> U8
+  requires x < 255
+=
+  x + 1
+
+--- `x + 1`, wrapping: a function value with no precondition.
+next(x: U8) -> U8 = x.wrapping_add(by: 1)
+
+dbl(x: U8) -> U16 = x.to_u16() * 2
+
+half(x: U16) -> I32 = x.to_i32() - 300
+
+--- `x` through generic code.
+id[T](x: T) -> T = x
+
+--- `x` when `first`, else `y`, through generic code.
+pick[T](x: T, y: T, first: Bool) -> T = if first then x else y
+
+--- The greater of `a` and `b`, through the type descriptor of `T`.
+larger[T: Ord](a: T, b: T) -> T = if a < b then b else a
+
+--- Whether `x` is negative: a raw `Bool` result.
+negative(x: I8) -> Bool = x < 0
+
+--- `x` when `flag`, else its negation: a raw `Bool` parameter.
+signed_if(x: I16, flag: Bool) -> I16
+  requires x > -32768
+=
+  if flag then x else -x
+
+--- How many of `flags` hold, each through a raw `Bool` parameter.
+count_true(flags: List[Bool]) -> Int = flags.fold(initial: 0, step: fn(n, f) -> n + choose(f))
+
+--- 1 when `f`, else 0.
+choose(f: Bool) -> Int = if f then 1 else 0
+
+--- `x` grown by `by`, kept in `x`: an `edit` parameter of a raw type.
+bump(edit x: U32, by: U32) -> Unit
+  requires x <= 4000000000 and by <= 100000000
+=
+  x = x + by
+  unit
+
+--- Fails with the raw parameter `x` as its payload when it is negative.
+checked_below(x: I8) -> I8
+  fails Edge
+=
+  if x < 0 then fail Below(value: x) else x
+
+--- Fails with a payload built from a raw value when `x` is odd.
+even_only(x: U32) -> U32
+  fails Edge
+=
+  if x mod 2 == 1 then fail Odd(value: x.bit_or(mask: 0)) else x / 2
+
+predicate reflect scaled_large(x: U32) -> Bool = x * 4294967295 > 4294967295
+
+--- `x + 1`, failing past 100.
+risky(x: U8) -> U8
+  fails Edge
+=
+  if x > 100 then fail Refused else x + 1
+
+--- Whether `x` is above 10, failing below 0.
+risky_flag(x: I8) -> Bool
+  fails Edge
+=
+  if x < 0 then fail Refused else x > 10
+
+--- A raw result whose tail is a handled call, with a list alive across it.
+handled(x: U8) -> U8
+=
+  const xs: List[U8] = [x, 9]
+  risky(x)
+    if error use xs.at(index: 1).or_else(default: 0)
+
+--- A raw `Bool` result whose tail is a handled call, with a list alive across it.
+handled_flag(x: I8) -> Bool
+=
+  const names = ["a", "b"]
+  risky_flag(x)
+    if error use names.len > 1
+
+--- A raw result whose tail is a call under `within`, with a list alive across it.
+timed(x: U8) -> U8
+=
+  const xs: List[U8] = [x, 11]
+  risky(x) within 10 * second
+    if error use xs.at(index: 1).or_else(default: 0)
+
+--- A raw result whose tail is a `first of` block of tasks.
+raced(x: U8) -> U8
+=
+  first of
+    next(x)
+    next(x)
+
+--- A raw result whose tail is the state of a loop, with a list alive across it.
+looped(n: U16) -> U16
+=
+  const xs: List[U16] = [n, 2]
+  var t: U16 = 0
+  for x in xs
+    t = t.wrapping_add(by: x)
+  t
+
+--- A raw result whose tail is the value of an `attempt`, matched.
+attempted(x: U8) -> U8
+=
+  const xs: List[U8] = [13]
+  const r = attempt risky(x)
+  when r
+    is Ok(v) -> v
+    is Err(e) -> xs.at(index: 0).or_else(default: 0)
+
+--- Whether `y` is past `U32` times the greatest `U32`, computed exactly.
+predicate reflect big(y: U32) -> Bool = y * 4294967295 > 4294967295
+
+--- Ruling Q2: exact code passes `x * 4294967295`, past `U32`, on to another predicate,
+--- which takes it as a word.
+predicate reflect doubled(x: U32) -> Bool = big(x * 4294967295)
+
+--- `checked` over a raw `U32` parameter: its predicate is exact.
+gate(x: U32) -> U32
+  fails Edge
+=
+  checked(x, it * 4294967295 > 4294967295) else fail Refused
+
+--- 1 for a value, 0 for a failure.
+counted(r: Result[U32, Edge]) -> Int
+=
+  when r
+    is Ok(v) -> 1
+    is Err(e) -> 0
+
+--- The variant and payload of a failure.
+shown(r: Result[I8, Edge]) -> Text
+=
+  when r
+    is Ok(v) -> "ok {v}"
+    is Err(e) ->
+      when e
+        is Below(value) -> "below {value}"
+        is Odd(value) -> "odd {value}"
+        is Refused -> "refused"
+
+--- A closure and two tasks that capture a raw parameter and a raw result.
+captured(x: U16) -> Text
+=
+  const y = dbl(inc(3))
+  const add = fn(k: U16) -> k.wrapping_add(by: x).wrapping_add(by: y)
+  together
+    const a = add(1)
+    const b = x.wrapping_add(by: y)
+  "{add(0)} {a} {b}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("gcd: {gcd(1071, b: 462)} {gcd(4294967295, b: 4294967295)} {gcd(4294967294, b: 2147483647)} {gcd(0, b: 0)}")
+  @console.print("total: {total(1000)} {total(0)}")
+  @console.print("chain: {half(dbl(inc(200)))} {half(dbl(inc(0)))}")
+  const u8s: List[U8] = [0, 7, 254]
+  const i8s: List[I8] = [-128, -1, 0, 127]
+  const u32s: List[U32] = [4294967295, 0, 17]
+  @console.print("values: {u8s.map(each: next)} {i8s.map(each: negative)} {sort(u32s)}")
+  @console.print("fold: {u8s.fold(initial: 0, step: fn(n, b) -> n + dbl(b).to_int())}")
+  const small: U8 = 200
+  @console.print("generic: {id(small)} {pick(small, y: 3, first: false)} {id(negative(-5))}")
+  const lo: I8 = -128
+  const hi: I8 = -1
+  @console.print("ord: {larger(lo, b: hi)} {larger(hi, b: lo)} {larger(lo, b: lo)}")
+  const flags = [true, false, negative(-1), 3 > 4]
+  const fallback = flags.at(index: 9).or_else(default: true)
+  const by_name: Map[Text, Bool] = empty_map()
+  const named = by_name.with(key: "a", value: false)
+  const looked = named.get(key: "a").or_else(default: true)
+  @console.print("bools: {count_true(flags)} {choose(fallback)} {choose(looked)} {signed_if(-32767, flag: id(false))} {signed_if(5, flag: negative(1))}")
+  var n: U32 = 3999999999
+  bump(edit n, by: 1)
+  var m: U32 = 0
+  bump(edit m, by: 100000000)
+  @console.print("edit: {n} {m}")
+  const below = attempt checked_below(-7)
+  const above = attempt checked_below(7)
+  @console.print("failures: {shown(below)} {shown(above)}")
+  const odd = attempt even_only(4294967295)
+  const even = attempt even_only(4294967294)
+  @console.print("payload: {counted(odd)} {counted(even)}")
+  const top: U32 = 4294967295
+  const one: U32 = 1
+  @console.print("reflect: {scaled_large(top)} {scaled_large(one)}")
+  const admitted = attempt gate(top)
+  const rejected = attempt gate(one)
+  @console.print("checked: {counted(admitted)} {counted(rejected)}")
+  @console.print("captured: {captured(65000)}")
+  @console.print("tails: {handled(5)} {handled(200)} {handled_flag(20)} {handled_flag(-1)} {timed(5)} {timed(200)}")
+  @console.print("more tails: {raced(254)} {looped(65000)} {attempted(5)} {attempted(200)}")
+  const zero: U32 = 0
+  @console.print("exact words: {doubled(top)} {doubled(one)} {doubled(zero)}")

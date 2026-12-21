@@ -9,7 +9,7 @@
 //! | Shape | Slots | Convention | Results |
 //! |---|---|---|---|
 //! | [`Shape::Pair`] | 2 | the target's default | `(value-or-payload, status)` in registers |
-//! | [`Shape::Regs`] | 3 to [`CAPACITY`] | `CallConv::Tail` | one register per slot |
+//! | [`Shape::Regs`] | 3 to [`CAPACITY`] | `CallConv::Tail` | one register per slot; a raw result (P2b of #3319) is `[tag, result, payload]` with the result in its machine type |
 //! | [`Shape::Sret`] | more than [`CAPACITY`] | the target's default, with an explicit `StructReturn` | a stack slot of the caller |
 //!
 //! The implicit-sret flags of Cranelift (`enable_multi_ret_implicit_sret`,
@@ -49,9 +49,10 @@ pub(crate) enum Shape {
 }
 
 /// The shape of an entry whose results are `slots`, counted as expanded words: two slots are a
-/// [`Shape::Pair`], 3 to [`CAPACITY`] a [`Shape::Regs`], more a [`Shape::Sret`]. Every slot is
-/// an `I64` word in R6b; P2b passes raw types, and an unboxed option counts as its three
-/// values (ADR 0107 rule 3a item 6), so the count is of expanded slots.
+/// [`Shape::Pair`], 3 to [`CAPACITY`] a [`Shape::Regs`], more a [`Shape::Sret`]. Every slot of
+/// a marked function is an `I64` word (R6b); a raw result (P2b of #3319) is the one slot of
+/// `[tag, result, payload]` in its machine type, always a `Regs`, and an unboxed option counts
+/// as its three values (ADR 0107 rule 3a item 6), so the count is of expanded slots.
 pub(crate) fn entry_shape(slots: &[ir::Type]) -> Shape {
     match slots.len() {
         0..=2 => Shape::Pair,
@@ -64,11 +65,29 @@ pub(crate) fn entry_shape(slots: &[ir::Type]) -> Shape {
 /// slots, for a target whose default convention is `default`. A `Pair` returns two words; a
 /// `Regs` returns its slots on `Tail`; a `Sret` takes the slot's address first and returns
 /// nothing, Cranelift returning the address itself where the target's convention does.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn signature(
     default: CallConv,
     shape: Shape,
     params: usize,
     slots: usize,
+) -> ir::Signature {
+    typed_signature(
+        default,
+        shape,
+        &vec![types::I64; params],
+        &vec![types::I64; slots],
+    )
+}
+
+/// [`signature`] with the type of each parameter and of each result slot: a word is an
+/// `I64`, and a raw value of ADR 0107 rule 1 its machine type (rule 7 item 1, ruling Q1 of
+/// #3319). A `Pair` returns two words whatever `slots` says, and a `Sret` returns nothing.
+pub(crate) fn typed_signature(
+    default: CallConv,
+    shape: Shape,
+    params: &[ir::Type],
+    slots: &[ir::Type],
 ) -> ir::Signature {
     let call_conv = match shape {
         Shape::Regs => CallConv::Tail,
@@ -80,16 +99,21 @@ pub(crate) fn signature(
             .params
             .push(AbiParam::special(types::I64, ArgumentPurpose::StructReturn));
     }
-    for _ in 0..params {
-        signature.params.push(AbiParam::new(types::I64));
+    for &param in params {
+        signature.params.push(AbiParam::new(param));
     }
-    let returned = match shape {
-        Shape::Pair => 2,
-        Shape::Regs => slots,
-        Shape::Sret => 0,
-    };
-    for _ in 0..returned {
-        signature.returns.push(AbiParam::new(types::I64));
+    match shape {
+        Shape::Pair => {
+            for _ in 0..2 {
+                signature.returns.push(AbiParam::new(types::I64));
+            }
+        }
+        Shape::Regs => {
+            for &slot in slots {
+                signature.returns.push(AbiParam::new(slot));
+            }
+        }
+        Shape::Sret => {}
     }
     signature
 }
@@ -150,19 +174,38 @@ pub(crate) enum Called {
 impl Entry {
     /// Declares the local function `name` with `params` word parameters and `slots` results,
     /// with the [`Shape`] [`entry_shape`] gives them. With two slots or fewer it is a `Pair`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn declare(
         module: &mut ObjectModule,
         name: &str,
         params: usize,
         slots: &[ir::Type],
     ) -> Result<Entry, CodegenError> {
+        Entry::declare_typed(module, name, &vec![types::I64; params], slots)
+    }
+
+    /// [`Entry::declare`] with the type of each parameter: a word is an `I64`, a raw value of
+    /// ADR 0107 rule 1 its machine type (rule 7 item 1, ruling Q1 of #3319). A raw result
+    /// slot, of a type other than `I64`, is returned only in registers: a [`Shape::Sret`],
+    /// whose slots are loaded as words, refuses one, as a [`Shape::Pair`] does.
+    pub(crate) fn declare_typed(
+        module: &mut ObjectModule,
+        name: &str,
+        params: &[ir::Type],
+        slots: &[ir::Type],
+    ) -> Result<Entry, CodegenError> {
         let shape = entry_shape(slots);
+        if shape != Shape::Regs && slots.iter().any(|&slot| slot != types::I64) {
+            return Err(internal(format!(
+                "a raw result slot in an entry of shape {shape:?}"
+            )));
+        }
         let count = match shape {
             Shape::Pair => 2,
             Shape::Regs | Shape::Sret => slots.len(),
         };
         let default = module.target_config().default_call_conv;
-        let signature = signature(default, shape, params, count);
+        let signature = typed_signature(default, shape, params, slots);
         let id = module
             .declare_function(name, Linkage::Local, &signature)
             .map_err(internal)?;

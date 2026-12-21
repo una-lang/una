@@ -946,3 +946,72 @@ fn a_raw_conversion_narrowing_by_range_faults_in_both_engines_3351() {
         .collect();
     raw_canaries(&cases);
 }
+
+/// ADR 0107 rules 1, 4 and 7, P2b of #3319: the faults of raw arithmetic and conversions inside
+/// a callee of a raw entry, whose operands are its raw parameters, passed in their machine
+/// types, and a raw call result, fault with the interpreter's message, U8001 and exit code 3;
+/// their in-range twins run on, and the raw result reaches the caller.
+#[test]
+fn raw_parameters_fault_inside_their_callee_in_both_engines_3319() {
+    let helpers = "plus(x: U8, y: U8) -> U8 = x + y\n\n\
+                   next_of(x: U8) -> U8 = plus(x, y: 1)\n\n\
+                   minus(x: I16, y: I16) -> I16 = x - y\n\n\
+                   times(x: U32, y: U32) -> U32 = x * y\n\n\
+                   negated(x: I8) -> I8 = -x\n\n\
+                   narrowed(x: I32) -> U16 = x.to_u16()\n";
+    let cases = [
+        (
+            "p2b-plus-u8",
+            "plus(254, y: 1)",
+            "255",
+            "plus(255, y: 1)",
+            outside("+", "U8"),
+        ),
+        (
+            "p2b-chained-u8",
+            "next_of(254)",
+            "255",
+            "next_of(255)",
+            outside("+", "U8"),
+        ),
+        (
+            "p2b-minus-i16",
+            "minus(-32767, y: 1)",
+            "-32768",
+            "minus(-32768, y: 1)",
+            outside("-", "I16"),
+        ),
+        (
+            "p2b-times-u32",
+            "times(65535, y: 65537)",
+            "4294967295",
+            "times(65536, y: 65536)",
+            outside("*", "U32"),
+        ),
+        (
+            "p2b-negated-i8",
+            "negated(-127)",
+            "127",
+            "negated(-128)",
+            outside("neg", "I8"),
+        ),
+        (
+            "p2b-narrowed-i32",
+            "narrowed(65535)",
+            "65535",
+            "narrowed(-1)",
+            "`to_u16` of a value outside `U16`, which an `overflow` obligation excludes".to_owned(),
+        ),
+    ];
+    for (name, inside, printed, past, message) in &cases {
+        agree(
+            name,
+            &module(
+                helpers,
+                &[&format!("\"{{{inside}}}\""), &format!("\"{{{past}}}\"")],
+            ),
+            &format!("{printed}\n"),
+            Some(message),
+        );
+    }
+}
