@@ -563,3 +563,14 @@ Rule 12's steps keep their content, and each stays its own pull request with the
 **Cost.** O(1) per allocation, one increment, in every executable; one word of space per heap; O(T) at the end of the run to add in the T task heaps. No operation changes its order.
 
 **What does not change.** Rules 1 to 8 and 10 to 12, and the other counters and the debug checks of rule 9.
+
+## Amendment (2026-12-20, Accepted): exact code keeps words (rules 1 and 4, Owner decision 169, #3319)
+
+- Status: Accepted by the Owner on 2026-12-21, decision 169. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Issue: #3319 (also #3351).
+
+**The change.** Rule 1's "from the type alone" gains one exception. Code that computes integers exactly (`spec/18 §2`: the predicate of `checked`, `reflect` predicate bodies), and every function it calls directly or through other calls, keeps the word representation of rule 1's `Int` row for values of a fixed-width type. The lowering reaches such a function through a separate word-only entry, so other callers still use the raw representation. Rule 4's premise ("which the type system rules out") holds outside such code; inside it, no fixed-width value is unboxed.
+
+**What does not change.** Every result, failure, trace and output, in both engines. Rule 9's checks. A closure, task or handler created inside such code is under the same rule.
+
+**Cost.** A function reachable from exact code may also get a word-only entry. Since a function may already have a borrowed entry (`spec/16 §4` rule 7), it then has up to four entries, two more than today; the number of entries stays linear in the program. Raw speed is not available inside exact code.
