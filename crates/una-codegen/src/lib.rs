@@ -396,6 +396,8 @@ fn callee<'p>(
                 items: 0,
                 // Set by `Emitter::function_entry` for the entry that exact code calls.
                 word_only: false,
+                raw_params: Vec::new(),
+                raw_result: None,
                 body: &fun.body,
             })),
             Decl::Pred {
@@ -420,6 +422,8 @@ fn callee<'p>(
                 shape: abi::Shape::Pair,
                 items: 0,
                 word_only: false,
+                raw_params: Vec::new(),
+                raw_result: None,
                 body,
             })),
             _ => None,
@@ -813,10 +817,29 @@ const RUNTIME: &[(&str, usize, bool)] = &[
 struct Callee {
     /// The entry: its code, reached only through [`abi::Entry::call`], and its shape.
     entry: abi::Entry,
+    /// For a raw entry, its raw positions ([`Emitter::raw_sig`]); `None` for every other.
+    raw: Option<lower::RawSig>,
     uses: Vec<Name>,
     /// The constraint of each type parameter: each one but `None` takes a type descriptor
     /// after the parameters (`spec/20 §7`).
     constraints: Vec<Constraint>,
+}
+
+/// The convention of an entry of a package function (ADR 0107 rules 1, 4 and 7, #3319).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Abi {
+    /// Every parameter and the result a word, owned as ADR 0072 D2 says: the entry that the
+    /// runtime's wrappers call (`main`, `init`, `step`, `on_stop`, serve's `handle` and
+    /// `on_stop`), and every direct call of a function with no raw position.
+    Word,
+    /// [`Abi::Word`]'s shape, with a body that holds no raw value: the entry that `exact` code
+    /// calls, and every call from inside such an entry (ruling Q2 of #3319).
+    WordOnly,
+    /// The entry of a direct call from other code, for a function with a raw position
+    /// ([`Emitter::raw_sig`]): each raw parameter and a raw result in its machine type, the
+    /// result as `[tag, result, payload]` (rule 7 items 1 and 4, ruling Q1 of #3319), and no
+    /// raw parameter owned.
+    Raw,
 }
 
 /// Which parameters of `step` and `on_stop` of a driven module are owned (ADR 0072 D2).
@@ -848,6 +871,9 @@ struct Emitter<'p> {
     handler_ops: BTreeMap<String, FuncId>,
     /// The functions' marks, by qualified name ([`Emitter::marked_items`]).
     marks: BTreeMap<String, usize>,
+    /// The raw positions of each function or predicate asked about, by qualified name
+    /// ([`Emitter::raw_sig`]).
+    raw_sigs: BTreeMap<String, Option<lower::RawSig>>,
     /// The owned parameters of each function of the package (ADR 0072 D2).
     owned: BTreeMap<String, Vec<bool>>,
     pending: Vec<(FuncId, Body<'p>)>,
@@ -913,6 +939,7 @@ impl<'p> Emitter<'p> {
             functions: BTreeMap::new(),
             handler_ops: BTreeMap::new(),
             marks: BTreeMap::new(),
+            raw_sigs: BTreeMap::new(),
             owned: owned::owned_params(program),
             pending: Vec::new(),
             lambdas: 0,
@@ -931,7 +958,40 @@ impl<'p> Emitter<'p> {
     /// The function or predicate `path` of the package, declared now and compiled by
     /// [`Emitter::drain`].
     fn function(&mut self, path: &Path) -> Result<Callee, CodegenError> {
-        self.function_entry(path, false, false)
+        self.function_entry(path, false, Abi::Word)
+    }
+
+    /// The raw positions of the function or predicate `path` of the package at a direct call
+    /// (ADR 0107 rules 1, 4 and 7, P2b of #3319): the raw type of each declared parameter and
+    /// of the result, from the declared types alone (rule 1), never from a type descriptor, a
+    /// capability or a caller's type arguments. `None` when it has no raw position, or is no
+    /// function of the package. Computed once per function, O(parameters), and the one record
+    /// both the caller and the callee's raw entry read.
+    fn raw_sig(&mut self, path: &Path) -> Option<lower::RawSig> {
+        let qualified = format!("{}.{}", path.module, path.name);
+        if let Some(found) = self.raw_sigs.get(&qualified) {
+            return found.clone();
+        }
+        let sig = self
+            .program
+            .modules
+            .iter()
+            .filter(|m| m.path == path.module)
+            .flat_map(|m| &m.decls)
+            .find_map(|decl| match decl {
+                Decl::Fun(fun) if fun.name == path.name => Some(lower::RawSig {
+                    params: fun.params.iter().map(|(_, ty)| lower::raw_ty(ty)).collect(),
+                    result: lower::raw_ty(&fun.result),
+                }),
+                Decl::Pred { name, params, .. } if *name == path.name => Some(lower::RawSig {
+                    params: params.iter().map(|(_, ty)| lower::raw_ty(ty)).collect(),
+                    result: Some(lower::RawTy::Bool),
+                }),
+                _ => None,
+            })
+            .filter(|sig| sig.result.is_some() || sig.params.iter().any(Option::is_some));
+        self.raw_sigs.insert(qualified, sig.clone());
+        sig
     }
 
     /// The count of the results of the function `path` when [`lower::marked`] marks it (ADR
@@ -961,25 +1021,35 @@ impl<'p> Emitter<'p> {
     /// An entry of the function or predicate `path`, declared now and compiled by
     /// [`Emitter::drain`]. With `borrowed`, the entry that borrows every parameter (#284): the
     /// same body, compiled as if no parameter were owned, for the calls that would retain
-    /// every argument of an owned parameter. With `word_only`, the entry that `exact` code
+    /// every argument of an owned parameter. With [`Abi::WordOnly`], the entry that `exact` code
     /// calls, and every call from inside such an entry (ADR 0107 rules 1 and 4, ruling Q2 of
     /// #3319): the same body, compiled with no raw fixed-width value ([`lower::Body::word_only`]),
     /// since a value from `exact` code may lie outside its fixed-width type (`spec/18 §2.4`).
-    /// Each entry is compiled only when a call uses it, so a function has at most four.
+    /// With [`Abi::Raw`], the entry of a direct call from other code (rule 7, ruling Q1 of
+    /// #3319): each raw position of [`Emitter::raw_sig`] in its machine type, never owned, and
+    /// a raw result returned as `[tag, result, payload]`; a function with no raw position
+    /// takes its [`Abi::Word`] entry instead. Each entry is compiled only when a call uses it,
+    /// so a function has at most six.
     fn function_entry(
         &mut self,
         path: &Path,
         borrowed: bool,
-        word_only: bool,
+        abi: Abi,
     ) -> Result<Callee, CodegenError> {
+        let raw = match abi {
+            Abi::Raw => self.raw_sig(path),
+            Abi::Word | Abi::WordOnly => None,
+        };
         let qualified = format!("{}.{}", path.module, path.name);
         // A space never occurs in a qualified name, so the keys of the other entries are apart.
         let mut key = qualified.clone();
         if borrowed {
             key.push_str(" borrowed");
         }
-        if word_only {
-            key.push_str(" word-only");
+        match abi {
+            Abi::WordOnly => key.push_str(" word-only"),
+            Abi::Raw if raw.is_some() => key.push_str(" raw"),
+            Abi::Word | Abi::Raw => {}
         }
         if let Some(found) = self.functions.get(&key) {
             return Ok(found.clone());
@@ -1001,23 +1071,56 @@ impl<'p> Emitter<'p> {
         // lowered, so a recursive call sees the same shape; the lowering checks the body's
         // signature against it.
         let items = self.marked_items(path);
-        let slots = if items > 0 {
+        let mut params = vec![ir::types::I64; body.params.len() + body.uses.len()];
+        let mut slots = if items > 0 {
             vec![ir::types::I64; items + 2]
         } else {
             Vec::new()
         };
-        body.word_only = word_only;
+        if let Some(raw) = &raw {
+            // The raw positions are the declared parameters only: after them come the type
+            // descriptors of the constrained type parameters (`spec/20 §7`), always words.
+            let descriptors = body
+                .constraints
+                .iter()
+                .filter(|constraint| **constraint != Constraint::None)
+                .count();
+            if raw.params.len() + descriptors != body.params.len() {
+                return Err(internal(format!(
+                    "`{qualified}` has {} raw positions for {} parameters and {descriptors} \
+                     descriptors",
+                    raw.params.len(),
+                    body.params.len()
+                )));
+            }
+            for (index, ty) in raw.params.iter().enumerate() {
+                if let (Some(ty), Some(param)) = (ty, params.get_mut(index)) {
+                    *param = ty.machine();
+                    // An integer or a `Bool` is never a handle: no side counts it.
+                    if let Some(owned) = body.owned.get_mut(index) {
+                        *owned = false;
+                    }
+                }
+            }
+            if let Some(result) = raw.result {
+                if items > 0 {
+                    return Err(internal(format!(
+                        "`{qualified}` is marked for {items} results and has a raw result"
+                    )));
+                }
+                slots = vec![ir::types::I64, result.machine(), ir::types::I64];
+            }
+            body.raw_params = raw.params.clone();
+            body.raw_result = raw.result;
+        }
+        body.word_only = abi == Abi::WordOnly;
         let name = format!("una_fn_{}", self.functions.len());
-        let entry = abi::Entry::declare(
-            &mut self.module,
-            &name,
-            body.params.len() + body.uses.len(),
-            &slots,
-        )?;
+        let entry = abi::Entry::declare_typed(&mut self.module, &name, &params, &slots)?;
         body.shape = entry.shape();
-        body.items = entry.items();
+        body.items = if items > 0 { entry.items() } else { 0 };
         let callee = Callee {
             entry,
+            raw,
             uses: body.uses.clone(),
             constraints: body.constraints.clone(),
         };
@@ -1060,6 +1163,8 @@ impl<'p> Emitter<'p> {
                 shape: abi::Shape::Pair,
                 items: 0,
                 word_only,
+                raw_params: Vec::new(),
+                raw_result: None,
                 body,
             },
         ));
@@ -1165,6 +1270,8 @@ impl<'p> Emitter<'p> {
                 shape: abi::Shape::Pair,
                 items: 0,
                 word_only,
+                raw_params: Vec::new(),
+                raw_result: None,
                 body: &implementation.body,
             },
         ));
@@ -2220,6 +2327,8 @@ mod tests {
                 shape,
                 items: edits + 1,
                 word_only: false,
+                raw_params: Vec::new(),
+                raw_result: None,
                 body: &body,
             },
         ));
@@ -2244,5 +2353,85 @@ mod tests {
                 "{edits} {wrong:?}"
             );
         }
+    }
+
+    /// The body of one `Int` parameter `x` that returns `x`, compiled through an entry of
+    /// `params` and `slots`, with the raw positions `raw_params` and `raw_result` (P2b of
+    /// #3319).
+    fn compile_raw(
+        params: &[types::Type],
+        slots: &[types::Type],
+        raw_params: Vec<Option<crate::lower::RawTy>>,
+        raw_result: Option<crate::lower::RawTy>,
+    ) -> Result<(), super::CodegenError> {
+        use una_core::{Atom, Base, Expr, Label};
+        let mut sources = una_syntax::SourceDb::new();
+        let span = una_syntax::Span::new(sources.add("raw.una", b""), 0, 0);
+        let int = una_core::Type::Base {
+            base: Base::Int,
+            refinements: Vec::new(),
+            label: Label::public(),
+        };
+        let body = Expr::Atom {
+            atom: Atom::Var("x".to_owned()),
+            span,
+        };
+        let program = una_core::Program::default();
+        let mut emitter = super::Emitter::new(&program, isa_for(super::code_triple())?)?;
+        let entry = super::abi::Entry::declare_typed(&mut emitter.module, "raw", params, slots)?;
+        emitter.pending.push((
+            entry.defined(),
+            super::Body {
+                this: None,
+                constraints: Vec::new(),
+                owned: Vec::new(),
+                params: vec![("x".to_owned(), int.clone())],
+                uses: Vec::new(),
+                result: Some(int),
+                exact: false,
+                shape: entry.shape(),
+                items: 0,
+                word_only: false,
+                raw_params,
+                raw_result,
+                body: &body,
+            },
+        ));
+        emitter.drain()
+    }
+
+    /// Plan 2.1 and A-H1 of #3319 (P2b): a raw entry's positions must match its declared
+    /// parameters, and a raw result its `[tag, result, payload]` shape in registers; a
+    /// mismatch is an internal error, never compiled in another shape. A raw result slot is
+    /// refused outside registers, where the slots are loaded as words.
+    #[test]
+    fn a_raw_entry_whose_positions_disagree_is_refused_p2b() {
+        use crate::lower::RawTy;
+        use una_core::IntType;
+        let u8_ = RawTy::Int(IntType::U8);
+        let word = types::I64;
+        // One more raw position than parameters.
+        assert!(matches!(
+            compile_raw(&[types::I8], &[], vec![Some(u8_), None], None),
+            Err(super::CodegenError::Internal(_))
+        ));
+        // A raw result on the two-word shape.
+        assert!(matches!(
+            compile_raw(&[word], &[], Vec::new(), Some(u8_)),
+            Err(super::CodegenError::Internal(_))
+        ));
+        // A `[tag, result, payload]` entry with no raw result.
+        assert!(matches!(
+            compile_raw(&[word], &[word, types::I8, word], Vec::new(), None),
+            Err(super::CodegenError::Internal(_))
+        ));
+        // A raw result slot past the registers.
+        let mut module = module_for("aarch64-unknown-linux-gnu");
+        let mut slots = vec![word; 8];
+        slots[1] = types::I8;
+        assert!(matches!(
+            super::abi::Entry::declare_typed(&mut module, "sret", &[word], &slots),
+            Err(super::CodegenError::Internal(_))
+        ));
     }
 }

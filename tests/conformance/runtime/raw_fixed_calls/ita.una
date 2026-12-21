@@ -1,0 +1,11 @@
+ita raw_fixed_calls
+  version 0.1.0
+  edition 0.5
+
+escapes
+  checked per module 1
+
+run
+  entry calls
+  grants
+    console
