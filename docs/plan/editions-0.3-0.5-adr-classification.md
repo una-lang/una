@@ -165,6 +165,7 @@ ADR 0144 gate G1 (`docs/adr/0144-editions-0-3-0-4-and-0-5-become-stable.md`, rul
 | 0147 | `when` over sum kinds in `reflect` predicates | Tooling or other editions only | 2026-12-10 | ba9dedadc862 | `docs/adr/0147-when-over-sum-kinds-in-reflect-predicates.md:7,62`; `CHANGELOG.md:254-255` (#3053) | The construct binds 0.6 only. Its every-edition part is message text (#3053), which is not frozen (ADR 0144:298). |
 | 0148 | A per-function cost report for programs | Tooling or other editions only | 2026-12-20 | ce05dd571934 | `docs/adr/0148-cost-report.md:7` (no edition; toolchain only) | Toolchain and performance. |
 | 0149 | `List.update`: change one element of a list, in place when the list is held once | Tooling or other editions only | 2026-12-20 | acce3a55ffd0 | `docs/adr/0149-list-update.md:8` (edition 0.6) | Binds edition 0.6 only. |
+| 0150 | `una mcp`: the Agent ABI as tools of the Model Context Protocol | Tooling or other editions only | 2026-12-21 | 0dc73e434732 | `docs/adr/0150-mcp-server.md:10` (no edition) | A command of the toolchain; no program of any edition changes. |
 
 ## Records that are not Accepted
 
