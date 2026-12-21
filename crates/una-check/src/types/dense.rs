@@ -519,11 +519,12 @@ pub(crate) fn dense_numeric(ty: &Ty) -> bool {
 }
 
 /// Whether `ty`, a written element type with its labels, refinements and unit, is `F32`,
-/// `Complex[F64]` or `Complex[F32]`: element types that no dense type takes until their step
-/// lands (`spec/29 §17`, "What has landed"; `spec/29 §19` rule 10), not even `Array[T]`,
-/// which takes every other element type. An `Array` of them accepted now would change
-/// meaning when they land: its numeric methods would read as functions of the package
-/// (rule 3) until the complex elements of ADR 0120 rules 25 and 46, or `F32`, land.
+/// `Complex[F64]` or `Complex[F32]`: element types that no dense type takes in edition `0.5`,
+/// since they are edition `0.6` (ADR 0120, amendment of 2026-12-20; `spec/29 §17`, "What has
+/// landed"; `spec/29 §19` rule 10), not even `Array[T]`, which takes every other element type.
+/// An `Array` of them accepted now would change meaning when they land: its numeric methods
+/// would read as functions of the package (rule 3) until the complex elements of ADR 0120
+/// rules 25 and 46, or `F32`, land.
 pub(crate) fn array_refused(env: &Env<'_>, ty: &Ty) -> bool {
     match ty {
         Ty::Labeled(_, inner) | Ty::Refined(_, inner) | Ty::Measured(_, inner) => {

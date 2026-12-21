@@ -1,0 +1,10 @@
+-- test: in edition 0.4 the `simd required` clause does not exist, since it is edition 0.6 (ADR 0120, amendment of 2026-12-20): `simd` is reserved there, so the clause is U0103 at `simd`
+-- spec: spec/29 §17
+-- expect: error U0103 at src/lanes.una:8:3
+module lanes
+
+--- Doubles a count of lanes.
+pub twice(lanes: Int) -> Int
+  simd required target neon
+=
+  lanes * 2

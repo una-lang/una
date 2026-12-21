@@ -3012,8 +3012,9 @@ impl<'a> Env<'a> {
             let element = bases.into_iter().next().unwrap_or(Ty::error());
             // The prelude declares the methods of `Matrix[T]`, `Tensor[T]` and `Lu[T]` over a
             // type parameter, whose element types its callers' receivers decide. `F32` and
-            // complex elements are refused until they land (`spec/29 §17`, "What has landed"),
-            // in an `Array[T]` too, which takes every other element type.
+            // complex elements are refused in edition `0.5`: they are edition `0.6` (ADR 0120,
+            // amendment of 2026-12-20; `spec/29 §17`, "What has landed"), in an `Array[T]` too,
+            // which takes every other element type.
             let taken = match dense {
                 Dense::Array => !array_refused(self, &element),
                 Dense::Matrix | Dense::Tensor => dense_numeric(&element),
@@ -3029,7 +3030,7 @@ impl<'a> Env<'a> {
                 );
                 let message = match dense {
                     Dense::Array => format!(
-                        "`Array` does not take `{shown}` elements yet: `F32` and complex elements are refused until their step lands (`spec/29 §17`)"
+                        "`Array` does not take `{shown}` elements in edition `0.5`: `F32` and complex elements of dense values are edition `0.6` (ADR 0120, amendment of 2026-12-20)"
                     ),
                     Dense::Lu => {
                         format!("`Lu` takes a float element type, `F64`, and `{shown}` is not one")
@@ -3121,7 +3122,7 @@ impl<'a> Env<'a> {
                     && let Some(message) = refused_array_refusal(
                         self,
                         &kind,
-                        "this type holds an `Array` of `F32` or complex elements at these arguments: those elements are refused until their step lands (`spec/29 §17`)",
+                        "this type holds an `Array` of `F32` or complex elements at these arguments: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20)",
                     )
                 {
                     if reports {
@@ -3223,7 +3224,7 @@ impl<'a> Env<'a> {
             && let Some(message) = refused_array_refusal(
                 self,
                 &base,
-                "this type is an `Array` of `F32` or complex elements, or holds one, at these arguments: those elements are refused until their step lands (`spec/29 §17`)",
+                "this type is an `Array` of `F32` or complex elements, or holds one, at these arguments: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20)",
             )
         {
             if reports {

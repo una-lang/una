@@ -131,9 +131,9 @@ pub(crate) fn build_command(
             // A `within` whose timing is above `internal` is U4003 (`spec/31 §7` rule 3 item 7);
             // one that checks is a usage error until the driver runs it, so the driver never
             // runs without the deadline it names.
-            Ok(()) if serve.within.is_some() => Some(format!(
-                "the `within` of the `serve` section of module `{module}` does not run in this release yet"
-            )),
+            Ok(()) if serve.within.is_some() => {
+                Some(crate::runtime::within_refusal(module, manifest.edition))
+            }
             Ok(()) => None,
         };
         if let Some(message) = refused {

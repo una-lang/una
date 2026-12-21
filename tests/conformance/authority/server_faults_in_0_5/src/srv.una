@@ -1,0 +1,12 @@
+-- test: in edition 0.5 `HttpServer` has no `faults()`, since it is edition 0.6 (ADR 0123, amendment of 2026-12-20): the call `@server.faults()` is U1001 at the operation name `faults`
+-- spec: spec/31 §6
+-- expect: error U1001 at src/srv.una:12:11
+module srv
+
+import std.host (HttpServer)
+
+--- The count of contained faults of the run, which these editions do not show.
+pub contained() -> internal Int
+  uses @server: HttpServer
+=
+  @server.faults()

@@ -1264,10 +1264,11 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             for ty in records.types.values_mut() {
                 *ty = resolver.resolve_labeled(ty);
             }
-            // `spec/29 §17`: an `Array` of `F32` or complex elements at any depth of a value's
-            // type, which only an instantiation can make once written types are checked, is U2002
-            // at the first value that has it: one diagnostic for the declaration, and none where it
-            // already has one. The types are walked in source order and share the abstract kind
+            // `spec/29 §17`: an `Array` of `F32` or complex elements, which are edition `0.6` (ADR
+            // 0120, amendment of 2026-12-20), at any depth of a value's type, which only an
+            // instantiation can make once written types are checked, is U2002 at the first value
+            // that has it: one diagnostic for the declaration, and none where it already has one.
+            // The types are walked in source order and share the abstract kind
             // instantiations already followed, each followed once for the declaration.
             if module != env.prelude && report.count() == started {
                 let mut seen = super::dense::KindsSeen::default();
@@ -1280,7 +1281,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                     let message = if seen.too_many {
                         super::dense::TOO_MANY
                     } else {
-                        "this value's type is an `Array` of `F32` or complex elements, or holds one: those elements are refused until their step lands (`spec/29 §17`), in an `Array` too"
+                        "this value's type is an `Array` of `F32` or complex elements, or holds one: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20), in an `Array` too"
                     };
                     report.error(Code::U2002, span, message.to_owned());
                 }
