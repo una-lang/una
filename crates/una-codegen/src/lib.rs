@@ -394,6 +394,8 @@ fn callee<'p>(
                 // Set by `Emitter::function_entry` from the mark (ADR 0107 rule 6, #1497).
                 shape: abi::Shape::Pair,
                 items: 0,
+                // Set by `Emitter::function_entry` for the entry that exact code calls.
+                word_only: false,
                 body: &fun.body,
             })),
             Decl::Pred {
@@ -417,6 +419,7 @@ fn callee<'p>(
                 exact: *reflect,
                 shape: abi::Shape::Pair,
                 items: 0,
+                word_only: false,
                 body,
             })),
             _ => None,
@@ -928,7 +931,7 @@ impl<'p> Emitter<'p> {
     /// The function or predicate `path` of the package, declared now and compiled by
     /// [`Emitter::drain`].
     fn function(&mut self, path: &Path) -> Result<Callee, CodegenError> {
-        self.function_entry(path, false)
+        self.function_entry(path, false, false)
     }
 
     /// The count of the results of the function `path` when [`lower::marked`] marks it (ADR
@@ -958,16 +961,26 @@ impl<'p> Emitter<'p> {
     /// An entry of the function or predicate `path`, declared now and compiled by
     /// [`Emitter::drain`]. With `borrowed`, the entry that borrows every parameter (#284): the
     /// same body, compiled as if no parameter were owned, for the calls that would retain
-    /// every argument of an owned parameter. Each entry is compiled only when a call uses it,
-    /// so a function has at most two.
-    fn function_entry(&mut self, path: &Path, borrowed: bool) -> Result<Callee, CodegenError> {
+    /// every argument of an owned parameter. With `word_only`, the entry that `exact` code
+    /// calls, and every call from inside such an entry (ADR 0107 rules 1 and 4, ruling Q2 of
+    /// #3319): the same body, compiled with no raw fixed-width value ([`lower::Body::word_only`]),
+    /// since a value from `exact` code may lie outside its fixed-width type (`spec/18 §2.4`).
+    /// Each entry is compiled only when a call uses it, so a function has at most four.
+    fn function_entry(
+        &mut self,
+        path: &Path,
+        borrowed: bool,
+        word_only: bool,
+    ) -> Result<Callee, CodegenError> {
         let qualified = format!("{}.{}", path.module, path.name);
-        // A space never occurs in a qualified name, so the key of a borrowed entry is apart.
-        let key = if borrowed {
-            format!("{qualified} borrowed")
-        } else {
-            qualified.clone()
-        };
+        // A space never occurs in a qualified name, so the keys of the other entries are apart.
+        let mut key = qualified.clone();
+        if borrowed {
+            key.push_str(" borrowed");
+        }
+        if word_only {
+            key.push_str(" word-only");
+        }
         if let Some(found) = self.functions.get(&key) {
             return Ok(found.clone());
         }
@@ -993,6 +1006,7 @@ impl<'p> Emitter<'p> {
         } else {
             Vec::new()
         };
+        body.word_only = word_only;
         let name = format!("una_fn_{}", self.functions.len());
         let entry = abi::Entry::declare(
             &mut self.module,
@@ -1014,14 +1028,14 @@ impl<'p> Emitter<'p> {
 
     /// The code of a closure of the lambda `params` to `body`, which captures the values
     /// `captures` and the capabilities `caps`: declared now, and compiled by
-    /// [`Emitter::drain`].
+    /// [`Emitter::drain`]. `exact` and `word_only` are those of the code that makes it.
     fn lambda(
         &mut self,
         params: &'p [(Name, Type)],
         body: &'p Expr,
         captures: Vec<(Name, Type)>,
         caps: Vec<Name>,
-        exact: bool,
+        (exact, word_only): (bool, bool),
     ) -> Result<FuncId, CodegenError> {
         let name = format!("una_lambda_{}", self.lambdas);
         self.lambdas += 1;
@@ -1045,6 +1059,7 @@ impl<'p> Emitter<'p> {
                 exact,
                 shape: abi::Shape::Pair,
                 items: 0,
+                word_only,
                 body,
             },
         ));
@@ -1097,9 +1112,19 @@ impl<'p> Emitter<'p> {
     }
 
     /// The code of operation `op` of the handler at `path`, whose first parameter is the
-    /// instance: declared now, and compiled by [`Emitter::drain`].
-    fn handler_op(&mut self, path: &Path, op: &CapOp) -> Result<FuncId, CodegenError> {
-        let qualified = format!("{}.{}.{}", path.module, path.name, op.name);
+    /// instance: declared now, and compiled by [`Emitter::drain`]. With `word_only`, for an
+    /// instance made in `exact` code or in a word-only entry, its word-only code
+    /// ([`lower::Body::word_only`]), apart from the other.
+    fn handler_op(
+        &mut self,
+        path: &Path,
+        op: &CapOp,
+        word_only: bool,
+    ) -> Result<FuncId, CodegenError> {
+        let mut qualified = format!("{}.{}.{}", path.module, path.name, op.name);
+        if word_only {
+            qualified.push_str(" word-only");
+        }
         if let Some(&found) = self.handler_ops.get(&qualified) {
             return Ok(found);
         }
@@ -1139,6 +1164,7 @@ impl<'p> Emitter<'p> {
                 exact: false,
                 shape: abi::Shape::Pair,
                 items: 0,
+                word_only,
                 body: &implementation.body,
             },
         ));
@@ -2193,6 +2219,7 @@ mod tests {
                 exact: false,
                 shape,
                 items: edits + 1,
+                word_only: false,
                 body: &body,
             },
         ));

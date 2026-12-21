@@ -1,0 +1,524 @@
+-- test: the conversions of a raw value of the six types of 32 bits or fewer, which native code computes on the raw integer outside `exact` code (ADR 0107 rules 1 and 4, P2a), give the interpreter's results at the edges of each type into every fixed-width type and `Int`; narrowing is by range, not width, so `I8` to `U16` and the sign flips of one width test the value, in both engines
+-- spec: spec/18 §4, §7
+-- grant: console
+-- expect: run-output "I8 to I8: -128 -127 -1 0 1 126 127"
+-- expect: run-output "I8 to I16: -128 -127 -1 0 1 126 127"
+-- expect: run-output "I8 to I32: -128 -127 -1 0 1 126 127"
+-- expect: run-output "I8 to U8: x x x 0 1 126 127"
+-- expect: run-output "I8 to U16: x x x 0 1 126 127"
+-- expect: run-output "I8 to U32: x x x 0 1 126 127"
+-- expect: run-output "I8 to I64: -128 -127 -1 0 1 126 127"
+-- expect: run-output "I8 to U64: x x x 0 1 126 127"
+-- expect: run-output "I8 to Int: -128 -127 -1 0 1 126 127"
+-- expect: run-output "I8 round trip: -128 -127 -1 0 1 126 127"
+-- expect: run-output "I16 to I8: x x -1 0 1 x x"
+-- expect: run-output "I16 to I16: -32768 -32767 -1 0 1 32766 32767"
+-- expect: run-output "I16 to I32: -32768 -32767 -1 0 1 32766 32767"
+-- expect: run-output "I16 to U8: x x x 0 1 x x"
+-- expect: run-output "I16 to U16: x x x 0 1 32766 32767"
+-- expect: run-output "I16 to U32: x x x 0 1 32766 32767"
+-- expect: run-output "I16 to I64: -32768 -32767 -1 0 1 32766 32767"
+-- expect: run-output "I16 to U64: x x x 0 1 32766 32767"
+-- expect: run-output "I16 to Int: -32768 -32767 -1 0 1 32766 32767"
+-- expect: run-output "I16 round trip: -32768 -32767 -1 0 1 32766 32767"
+-- expect: run-output "I32 to I8: x x -1 0 1 x x"
+-- expect: run-output "I32 to I16: x x -1 0 1 x x"
+-- expect: run-output "I32 to I32: -2147483648 -2147483647 -1 0 1 2147483646 2147483647"
+-- expect: run-output "I32 to U8: x x x 0 1 x x"
+-- expect: run-output "I32 to U16: x x x 0 1 x x"
+-- expect: run-output "I32 to U32: x x x 0 1 2147483646 2147483647"
+-- expect: run-output "I32 to I64: -2147483648 -2147483647 -1 0 1 2147483646 2147483647"
+-- expect: run-output "I32 to U64: x x x 0 1 2147483646 2147483647"
+-- expect: run-output "I32 to Int: -2147483648 -2147483647 -1 0 1 2147483646 2147483647"
+-- expect: run-output "I32 round trip: -2147483648 -2147483647 -1 0 1 2147483646 2147483647"
+-- expect: run-output "U8 to I8: 0 1 2 127 x x x"
+-- expect: run-output "U8 to I16: 0 1 2 127 128 254 255"
+-- expect: run-output "U8 to I32: 0 1 2 127 128 254 255"
+-- expect: run-output "U8 to U8: 0 1 2 127 128 254 255"
+-- expect: run-output "U8 to U16: 0 1 2 127 128 254 255"
+-- expect: run-output "U8 to U32: 0 1 2 127 128 254 255"
+-- expect: run-output "U8 to I64: 0 1 2 127 128 254 255"
+-- expect: run-output "U8 to U64: 0 1 2 127 128 254 255"
+-- expect: run-output "U8 to Int: 0 1 2 127 128 254 255"
+-- expect: run-output "U8 round trip: 0 1 2 127 128 254 255"
+-- expect: run-output "U16 to I8: 0 1 2 x x x x"
+-- expect: run-output "U16 to I16: 0 1 2 32767 x x x"
+-- expect: run-output "U16 to I32: 0 1 2 32767 32768 65534 65535"
+-- expect: run-output "U16 to U8: 0 1 2 x x x x"
+-- expect: run-output "U16 to U16: 0 1 2 32767 32768 65534 65535"
+-- expect: run-output "U16 to U32: 0 1 2 32767 32768 65534 65535"
+-- expect: run-output "U16 to I64: 0 1 2 32767 32768 65534 65535"
+-- expect: run-output "U16 to U64: 0 1 2 32767 32768 65534 65535"
+-- expect: run-output "U16 to Int: 0 1 2 32767 32768 65534 65535"
+-- expect: run-output "U16 round trip: 0 1 2 32767 32768 65534 65535"
+-- expect: run-output "U32 to I8: 0 1 2 x x x x"
+-- expect: run-output "U32 to I16: 0 1 2 x x x x"
+-- expect: run-output "U32 to I32: 0 1 2 2147483647 x x x"
+-- expect: run-output "U32 to U8: 0 1 2 x x x x"
+-- expect: run-output "U32 to U16: 0 1 2 x x x x"
+-- expect: run-output "U32 to U32: 0 1 2 2147483647 2147483648 4294967294 4294967295"
+-- expect: run-output "U32 to I64: 0 1 2 2147483647 2147483648 4294967294 4294967295"
+-- expect: run-output "U32 to U64: 0 1 2 2147483647 2147483648 4294967294 4294967295"
+-- expect: run-output "U32 to Int: 0 1 2 2147483647 2147483648 4294967294 4294967295"
+-- expect: run-output "U32 round trip: 0 1 2 2147483647 2147483648 4294967294 4294967295"
+module convert
+
+--- Every conversion of a raw `I8` `r`, the result of a method, at each edge of `xs`: to
+--- each type of 32 bits or fewer, `I64`, `U64` and `Int`. A value outside the target, which
+--- narrowing by range excludes (`spec/18 §4`), is `x`: its guard computes on `Int`. A round
+--- trip through `Int` and back gives the value again.
+convert_i8(xs: List[I8]) -> Unit
+  uses @console: Console[print]
+=
+  var to_i8 = ""
+  var to_i16 = ""
+  var to_i32 = ""
+  var to_u8 = ""
+  var to_u16 = ""
+  var to_u32 = ""
+  var to_i64 = ""
+  var to_u64 = ""
+  var to_int = ""
+  var round = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    to_i8 = if r.to_int() in -128..127
+      const v = r.to_i8()
+      "{to_i8} {v}"
+    else
+      "{to_i8} x"
+    to_i16 = if r.to_int() in -32768..32767
+      const v = r.to_i16()
+      "{to_i16} {v}"
+    else
+      "{to_i16} x"
+    to_i32 = if r.to_int() in -2147483648..2147483647
+      const v = r.to_i32()
+      "{to_i32} {v}"
+    else
+      "{to_i32} x"
+    to_u8 = if r.to_int() in 0..255
+      const v = r.to_u8()
+      "{to_u8} {v}"
+    else
+      "{to_u8} x"
+    to_u16 = if r.to_int() in 0..65535
+      const v = r.to_u16()
+      "{to_u16} {v}"
+    else
+      "{to_u16} x"
+    to_u32 = if r.to_int() in 0..4294967295
+      const v = r.to_u32()
+      "{to_u32} {v}"
+    else
+      "{to_u32} x"
+    to_i64 = if r.to_int() in -9223372036854775808..9223372036854775807
+      const v = r.to_i64()
+      "{to_i64} {v}"
+    else
+      "{to_i64} x"
+    to_u64 = if r.to_int() in 0..18446744073709551615
+      const v = r.to_u64()
+      "{to_u64} {v}"
+    else
+      "{to_u64} x"
+    const i = r.to_int()
+    to_int = "{to_int} {i}"
+    const back = r.to_i64().to_int().to_i8()
+    round = "{round} {back}"
+  @console.print("I8 to I8:{to_i8}")
+  @console.print("I8 to I16:{to_i16}")
+  @console.print("I8 to I32:{to_i32}")
+  @console.print("I8 to U8:{to_u8}")
+  @console.print("I8 to U16:{to_u16}")
+  @console.print("I8 to U32:{to_u32}")
+  @console.print("I8 to I64:{to_i64}")
+  @console.print("I8 to U64:{to_u64}")
+  @console.print("I8 to Int:{to_int}")
+  @console.print("I8 round trip:{round}")
+
+--- Every conversion of a raw `I16` `r`, the result of a method, at each edge of `xs`: to
+--- each type of 32 bits or fewer, `I64`, `U64` and `Int`. A value outside the target, which
+--- narrowing by range excludes (`spec/18 §4`), is `x`: its guard computes on `Int`. A round
+--- trip through `Int` and back gives the value again.
+convert_i16(xs: List[I16]) -> Unit
+  uses @console: Console[print]
+=
+  var to_i8 = ""
+  var to_i16 = ""
+  var to_i32 = ""
+  var to_u8 = ""
+  var to_u16 = ""
+  var to_u32 = ""
+  var to_i64 = ""
+  var to_u64 = ""
+  var to_int = ""
+  var round = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    to_i8 = if r.to_int() in -128..127
+      const v = r.to_i8()
+      "{to_i8} {v}"
+    else
+      "{to_i8} x"
+    to_i16 = if r.to_int() in -32768..32767
+      const v = r.to_i16()
+      "{to_i16} {v}"
+    else
+      "{to_i16} x"
+    to_i32 = if r.to_int() in -2147483648..2147483647
+      const v = r.to_i32()
+      "{to_i32} {v}"
+    else
+      "{to_i32} x"
+    to_u8 = if r.to_int() in 0..255
+      const v = r.to_u8()
+      "{to_u8} {v}"
+    else
+      "{to_u8} x"
+    to_u16 = if r.to_int() in 0..65535
+      const v = r.to_u16()
+      "{to_u16} {v}"
+    else
+      "{to_u16} x"
+    to_u32 = if r.to_int() in 0..4294967295
+      const v = r.to_u32()
+      "{to_u32} {v}"
+    else
+      "{to_u32} x"
+    to_i64 = if r.to_int() in -9223372036854775808..9223372036854775807
+      const v = r.to_i64()
+      "{to_i64} {v}"
+    else
+      "{to_i64} x"
+    to_u64 = if r.to_int() in 0..18446744073709551615
+      const v = r.to_u64()
+      "{to_u64} {v}"
+    else
+      "{to_u64} x"
+    const i = r.to_int()
+    to_int = "{to_int} {i}"
+    const back = r.to_i64().to_int().to_i16()
+    round = "{round} {back}"
+  @console.print("I16 to I8:{to_i8}")
+  @console.print("I16 to I16:{to_i16}")
+  @console.print("I16 to I32:{to_i32}")
+  @console.print("I16 to U8:{to_u8}")
+  @console.print("I16 to U16:{to_u16}")
+  @console.print("I16 to U32:{to_u32}")
+  @console.print("I16 to I64:{to_i64}")
+  @console.print("I16 to U64:{to_u64}")
+  @console.print("I16 to Int:{to_int}")
+  @console.print("I16 round trip:{round}")
+
+--- Every conversion of a raw `I32` `r`, the result of a method, at each edge of `xs`: to
+--- each type of 32 bits or fewer, `I64`, `U64` and `Int`. A value outside the target, which
+--- narrowing by range excludes (`spec/18 §4`), is `x`: its guard computes on `Int`. A round
+--- trip through `Int` and back gives the value again.
+convert_i32(xs: List[I32]) -> Unit
+  uses @console: Console[print]
+=
+  var to_i8 = ""
+  var to_i16 = ""
+  var to_i32 = ""
+  var to_u8 = ""
+  var to_u16 = ""
+  var to_u32 = ""
+  var to_i64 = ""
+  var to_u64 = ""
+  var to_int = ""
+  var round = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    to_i8 = if r.to_int() in -128..127
+      const v = r.to_i8()
+      "{to_i8} {v}"
+    else
+      "{to_i8} x"
+    to_i16 = if r.to_int() in -32768..32767
+      const v = r.to_i16()
+      "{to_i16} {v}"
+    else
+      "{to_i16} x"
+    to_i32 = if r.to_int() in -2147483648..2147483647
+      const v = r.to_i32()
+      "{to_i32} {v}"
+    else
+      "{to_i32} x"
+    to_u8 = if r.to_int() in 0..255
+      const v = r.to_u8()
+      "{to_u8} {v}"
+    else
+      "{to_u8} x"
+    to_u16 = if r.to_int() in 0..65535
+      const v = r.to_u16()
+      "{to_u16} {v}"
+    else
+      "{to_u16} x"
+    to_u32 = if r.to_int() in 0..4294967295
+      const v = r.to_u32()
+      "{to_u32} {v}"
+    else
+      "{to_u32} x"
+    to_i64 = if r.to_int() in -9223372036854775808..9223372036854775807
+      const v = r.to_i64()
+      "{to_i64} {v}"
+    else
+      "{to_i64} x"
+    to_u64 = if r.to_int() in 0..18446744073709551615
+      const v = r.to_u64()
+      "{to_u64} {v}"
+    else
+      "{to_u64} x"
+    const i = r.to_int()
+    to_int = "{to_int} {i}"
+    const back = r.to_i64().to_int().to_i32()
+    round = "{round} {back}"
+  @console.print("I32 to I8:{to_i8}")
+  @console.print("I32 to I16:{to_i16}")
+  @console.print("I32 to I32:{to_i32}")
+  @console.print("I32 to U8:{to_u8}")
+  @console.print("I32 to U16:{to_u16}")
+  @console.print("I32 to U32:{to_u32}")
+  @console.print("I32 to I64:{to_i64}")
+  @console.print("I32 to U64:{to_u64}")
+  @console.print("I32 to Int:{to_int}")
+  @console.print("I32 round trip:{round}")
+
+--- Every conversion of a raw `U8` `r`, the result of a method, at each edge of `xs`: to
+--- each type of 32 bits or fewer, `I64`, `U64` and `Int`. A value outside the target, which
+--- narrowing by range excludes (`spec/18 §4`), is `x`: its guard computes on `Int`. A round
+--- trip through `Int` and back gives the value again.
+convert_u8(xs: List[U8]) -> Unit
+  uses @console: Console[print]
+=
+  var to_i8 = ""
+  var to_i16 = ""
+  var to_i32 = ""
+  var to_u8 = ""
+  var to_u16 = ""
+  var to_u32 = ""
+  var to_i64 = ""
+  var to_u64 = ""
+  var to_int = ""
+  var round = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    to_i8 = if r.to_int() in -128..127
+      const v = r.to_i8()
+      "{to_i8} {v}"
+    else
+      "{to_i8} x"
+    to_i16 = if r.to_int() in -32768..32767
+      const v = r.to_i16()
+      "{to_i16} {v}"
+    else
+      "{to_i16} x"
+    to_i32 = if r.to_int() in -2147483648..2147483647
+      const v = r.to_i32()
+      "{to_i32} {v}"
+    else
+      "{to_i32} x"
+    to_u8 = if r.to_int() in 0..255
+      const v = r.to_u8()
+      "{to_u8} {v}"
+    else
+      "{to_u8} x"
+    to_u16 = if r.to_int() in 0..65535
+      const v = r.to_u16()
+      "{to_u16} {v}"
+    else
+      "{to_u16} x"
+    to_u32 = if r.to_int() in 0..4294967295
+      const v = r.to_u32()
+      "{to_u32} {v}"
+    else
+      "{to_u32} x"
+    to_i64 = if r.to_int() in -9223372036854775808..9223372036854775807
+      const v = r.to_i64()
+      "{to_i64} {v}"
+    else
+      "{to_i64} x"
+    to_u64 = if r.to_int() in 0..18446744073709551615
+      const v = r.to_u64()
+      "{to_u64} {v}"
+    else
+      "{to_u64} x"
+    const i = r.to_int()
+    to_int = "{to_int} {i}"
+    const back = r.to_i64().to_int().to_u8()
+    round = "{round} {back}"
+  @console.print("U8 to I8:{to_i8}")
+  @console.print("U8 to I16:{to_i16}")
+  @console.print("U8 to I32:{to_i32}")
+  @console.print("U8 to U8:{to_u8}")
+  @console.print("U8 to U16:{to_u16}")
+  @console.print("U8 to U32:{to_u32}")
+  @console.print("U8 to I64:{to_i64}")
+  @console.print("U8 to U64:{to_u64}")
+  @console.print("U8 to Int:{to_int}")
+  @console.print("U8 round trip:{round}")
+
+--- Every conversion of a raw `U16` `r`, the result of a method, at each edge of `xs`: to
+--- each type of 32 bits or fewer, `I64`, `U64` and `Int`. A value outside the target, which
+--- narrowing by range excludes (`spec/18 §4`), is `x`: its guard computes on `Int`. A round
+--- trip through `Int` and back gives the value again.
+convert_u16(xs: List[U16]) -> Unit
+  uses @console: Console[print]
+=
+  var to_i8 = ""
+  var to_i16 = ""
+  var to_i32 = ""
+  var to_u8 = ""
+  var to_u16 = ""
+  var to_u32 = ""
+  var to_i64 = ""
+  var to_u64 = ""
+  var to_int = ""
+  var round = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    to_i8 = if r.to_int() in -128..127
+      const v = r.to_i8()
+      "{to_i8} {v}"
+    else
+      "{to_i8} x"
+    to_i16 = if r.to_int() in -32768..32767
+      const v = r.to_i16()
+      "{to_i16} {v}"
+    else
+      "{to_i16} x"
+    to_i32 = if r.to_int() in -2147483648..2147483647
+      const v = r.to_i32()
+      "{to_i32} {v}"
+    else
+      "{to_i32} x"
+    to_u8 = if r.to_int() in 0..255
+      const v = r.to_u8()
+      "{to_u8} {v}"
+    else
+      "{to_u8} x"
+    to_u16 = if r.to_int() in 0..65535
+      const v = r.to_u16()
+      "{to_u16} {v}"
+    else
+      "{to_u16} x"
+    to_u32 = if r.to_int() in 0..4294967295
+      const v = r.to_u32()
+      "{to_u32} {v}"
+    else
+      "{to_u32} x"
+    to_i64 = if r.to_int() in -9223372036854775808..9223372036854775807
+      const v = r.to_i64()
+      "{to_i64} {v}"
+    else
+      "{to_i64} x"
+    to_u64 = if r.to_int() in 0..18446744073709551615
+      const v = r.to_u64()
+      "{to_u64} {v}"
+    else
+      "{to_u64} x"
+    const i = r.to_int()
+    to_int = "{to_int} {i}"
+    const back = r.to_i64().to_int().to_u16()
+    round = "{round} {back}"
+  @console.print("U16 to I8:{to_i8}")
+  @console.print("U16 to I16:{to_i16}")
+  @console.print("U16 to I32:{to_i32}")
+  @console.print("U16 to U8:{to_u8}")
+  @console.print("U16 to U16:{to_u16}")
+  @console.print("U16 to U32:{to_u32}")
+  @console.print("U16 to I64:{to_i64}")
+  @console.print("U16 to U64:{to_u64}")
+  @console.print("U16 to Int:{to_int}")
+  @console.print("U16 round trip:{round}")
+
+--- Every conversion of a raw `U32` `r`, the result of a method, at each edge of `xs`: to
+--- each type of 32 bits or fewer, `I64`, `U64` and `Int`. A value outside the target, which
+--- narrowing by range excludes (`spec/18 §4`), is `x`: its guard computes on `Int`. A round
+--- trip through `Int` and back gives the value again.
+convert_u32(xs: List[U32]) -> Unit
+  uses @console: Console[print]
+=
+  var to_i8 = ""
+  var to_i16 = ""
+  var to_i32 = ""
+  var to_u8 = ""
+  var to_u16 = ""
+  var to_u32 = ""
+  var to_i64 = ""
+  var to_u64 = ""
+  var to_int = ""
+  var round = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    to_i8 = if r.to_int() in -128..127
+      const v = r.to_i8()
+      "{to_i8} {v}"
+    else
+      "{to_i8} x"
+    to_i16 = if r.to_int() in -32768..32767
+      const v = r.to_i16()
+      "{to_i16} {v}"
+    else
+      "{to_i16} x"
+    to_i32 = if r.to_int() in -2147483648..2147483647
+      const v = r.to_i32()
+      "{to_i32} {v}"
+    else
+      "{to_i32} x"
+    to_u8 = if r.to_int() in 0..255
+      const v = r.to_u8()
+      "{to_u8} {v}"
+    else
+      "{to_u8} x"
+    to_u16 = if r.to_int() in 0..65535
+      const v = r.to_u16()
+      "{to_u16} {v}"
+    else
+      "{to_u16} x"
+    to_u32 = if r.to_int() in 0..4294967295
+      const v = r.to_u32()
+      "{to_u32} {v}"
+    else
+      "{to_u32} x"
+    to_i64 = if r.to_int() in -9223372036854775808..9223372036854775807
+      const v = r.to_i64()
+      "{to_i64} {v}"
+    else
+      "{to_i64} x"
+    to_u64 = if r.to_int() in 0..18446744073709551615
+      const v = r.to_u64()
+      "{to_u64} {v}"
+    else
+      "{to_u64} x"
+    const i = r.to_int()
+    to_int = "{to_int} {i}"
+    const back = r.to_i64().to_int().to_u32()
+    round = "{round} {back}"
+  @console.print("U32 to I8:{to_i8}")
+  @console.print("U32 to I16:{to_i16}")
+  @console.print("U32 to I32:{to_i32}")
+  @console.print("U32 to U8:{to_u8}")
+  @console.print("U32 to U16:{to_u16}")
+  @console.print("U32 to U32:{to_u32}")
+  @console.print("U32 to I64:{to_i64}")
+  @console.print("U32 to U64:{to_u64}")
+  @console.print("U32 to Int:{to_int}")
+  @console.print("U32 round trip:{round}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const i8s: List[I8] = [-128, -127, -1, 0, 1, 126, 127]
+  convert_i8(i8s)
+  const i16s: List[I16] = [-32768, -32767, -1, 0, 1, 32766, 32767]
+  convert_i16(i16s)
+  const i32s: List[I32] = [-2147483648, -2147483647, -1, 0, 1, 2147483646, 2147483647]
+  convert_i32(i32s)
+  const u8s: List[U8] = [0, 1, 2, 127, 128, 254, 255]
+  convert_u8(u8s)
+  const u16s: List[U16] = [0, 1, 2, 32767, 32768, 65534, 65535]
+  convert_u16(u16s)
+  const u32s: List[U32] = [0, 1, 2, 2147483647, 2147483648, 4294967294, 4294967295]
+  convert_u32(u32s)

@@ -16,6 +16,8 @@
 //!   ADR's Evidence (k1 is ADR 0107's);
 //! - FNV-1a over 32 bits of a `List[U8]` (ADR 0107 rules 1 and 4, P1), whose `U32` methods
 //!   are inline and call no `una_rt_fixed`;
+//! - unary `-` on `I32`, of a raw value and of a parameter, with raw `+`, `-`, `*` and
+//!   conversions beside it (ADR 0107 rules 1 and 4, P2a, #3351), which call no `una_rt_int_neg`;
 //! - the minimal shapes of #3161 (`at` then `or_else` over a `List[Int]`), #3162 (`==` on
 //!   `Option[U8]`) and an append to a list in a record field across calls (#3026, #3065);
 //! - kernels 2 to 4 of the ADR 0107 amendment of 2026-12-20, item 12: `at` then `or_else` over a
@@ -209,6 +211,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("k7", 1),
     ("listsum", 1),
     ("mix", 1),
+    ("neg_i32", 1),
     ("options_into_generic", 1),
     ("same_at", 1),
     ("same_at_signed", 1),
@@ -1262,6 +1265,37 @@ pub main() -> Unit
     xs = xs.append(item: x)
     x = x.wrapping_add(by: 7)
   @console.print(\"{hash(xs)}\")
+";
+
+/// ADR 0107 rules 1 and 4, P2a (#3351): per iteration, unary `-` of a raw `I32`, the result of
+/// a method and a conversion, and of a helper's parameter, a word, with raw `+` and `*` and
+/// conversions beside them. The word path called `una_rt_int_neg` for each `-`,
+/// twice per iteration; the raw path calls nothing.
+const NEG_I32: &str = "module main
+
+--- The negation of `x`, a word, computed raw.
+flip(x: I32) -> I32
+  requires x > -2147483648
+=
+  -x
+
+--- The sum, over `i` in `0..<n`, of `3 * (i mod 1024) - (i mod 1024)` and of `-i`, as `I32`.
+mixed(n: Int) -> I32
+  requires n >= 0 and n <= 100000
+=
+  var total: I32 = 0
+  for i in 0..<n
+    const low = i.to_u32().bit_and(mask: 1023).to_i32()
+    const negated = -low
+    const tripled = low * 3
+    const step = tripled + negated
+    total = total.wrapping_add(by: step).wrapping_add(by: flip(i.to_i32()))
+  total
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"{mixed(SIZE)}\")
 ";
 
 /// #3026, #3065: an append to a list in a record field, by a function that takes the record by
@@ -2352,6 +2386,70 @@ fn a_u32_hash_calls_no_fixed_width_method_of_the_runtime_rule_1_4() {
                 "runtime calls to una_rt_poll: 1",
                 "runtime calls to una_rt_release: 10004",
                 "runtime calls to una_rt_retain: 10001",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+        ],
+    });
+}
+
+/// ADR 0107 rules 1 and 4, P2a (#3351), the counted measure of ADR 0132 rule 17: unary `-` of
+/// a raw value and of a parameter, with raw `+`, `-` and `*` and conversions beside it, calls
+/// no `una_rt_int_neg`, where the word path called it twice per iteration (2,000 and 20,000
+/// calls at these sizes). The rest of the report is pinned as observed.
+#[test]
+fn raw_negation_calls_no_runtime_function_p2a_3351() {
+    check(&Kernel {
+        name: "neg_i32",
+        source: Source::Shape(NEG_I32),
+        sizes: [1_000, 10_000],
+        output: ["499500\n", "-39953160\n"],
+        counts: [
+            &[
+                "objects allocated: 3",
+                "retains: 1",
+                "releases: 3",
+                "runtime calls: 3021",
+                "runtime calls to una_rt_budget: 1000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_enter: 1001",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 1001",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_release: 3",
+                "runtime calls to una_rt_retain: 1",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+            &[
+                "objects allocated: 3",
+                "retains: 1",
+                "releases: 3",
+                "runtime calls: 30021",
+                "runtime calls to una_rt_budget: 10000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_enter: 10001",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 10001",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_release: 3",
+                "runtime calls to una_rt_retain: 1",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
                 "runtime calls to una_rt_text_literal: 1",
