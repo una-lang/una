@@ -154,3 +154,193 @@ Conformance cases, each rejected and accepted forms, in edition `0.3`, and the s
 - **Keep the refinement on inferred type arguments always.** Not chosen: `fold(xs, initial: p, step: fn(acc, x) -> acc - x)` would instantiate the accumulator with `Pos` from `initial` and refute the lambda, an obligation that a program accepted by edition `0.2` never had. Rule 5 keeps a refinement only when every value that determines it agrees.
 - **Lookups at `K`,** with an obligation on the key of `get`. Not chosen: a lookup stores nothing, and the obligation would reject a correct program that looks up a key the map cannot hold.
 - **Allow it in edition `0.2`.** Not chosen: edition `0.2` keeps its promise that a later release does not change what it accepts (`spec/13 §7`).
+
+## Amendment (2026-12-08, Accepted): a join flows into its expected type branch by branch, in the preview editions
+
+- Status: Accepted by the Owner on 2026-12-08 (decision 59, item 2). The accepted text of this record above this amendment is unchanged; where they differ, this amendment governs.
+- Issue: #2766.
+
+**Why.** Rule 6 says that a join keeps a refinement at a nested position "when every branch has it there, as the same refined kind or range, or when the expected type gives it, and then every branch flows into it". The checker and tier 1 implement only the first clause. A join whose branches carry different refinements at a nested position therefore gets a type with no refinement there. Its flow into a refined expected type is then refuted at the whole value, even when each branch's refinement implies the expected one. #2766 implements the second clause. That accepts programs that today's releases reject, including function types that edition `0.2` can express (ADR 0037). This amendment names that loosening, so that it does not rest on a reading of rule 9.
+
+**The change.**
+
+1. **The rule.** Take a join (`if`, `when`, `if none use e`, `if error use e`) that flows into an expected type at a flow site of `spec/12 §3`. At each nested position that the expected type gives, the join takes the expected type, refinements included (rule 5). A position is given when the declaration spells it, as a parameter, field, annotation or result type does. Each branch that completes normally then flows into the expected type on its own:
+   - **Site.** The flow is at the branch's span, under the branch's own path context. That context is the hypotheses of the path that reaches the branch's value, its condition or arm included.
+   - **Obligations.** Each refinement of the expected type that the branch's type does not carry, as the same refined kind or range, is one `refinement` obligation of that branch. Positions compare by variance as rule 4 states, and function types as ADR 0037 rule 1 states. No obligation for these positions is generated at the whole join.
+   - **Failing branches.** A branch that ends in `fail`, an exit or an unreachable point gives no value, so it owes nothing.
+   - **Nested joins.** A join nested in a branch applies the rule again, so the obligations sit at the innermost branches.
+2. **What it accepts.** Branches whose different refinements each imply the expected one are accepted. For example, results `{x > 1}` and `{x > 2}` flowing into `fn(Int) -> Pos` were refused at the whole `if` and are now proven at each branch. A branch whose refinement does not imply the expected one is refused at that branch. A join with `k` such branches reports `k` U5001.
+3. **What it leaves as today.**
+   - **The top of the type.** At the top, a join's type and its obligation are as today (rule 6).
+   - **No given expected type.** A join without one keeps rule 6's first clause: only a refinement every branch carries survives, and no branch obligation arises.
+   - **Type variables.** A position that the expected type leaves to a type variable of a generic callee keeps its flow at the whole value.
+   - **Labels and effects.** The join's labels, `uses` and `fails` are never taken from the expected type. Their checks (U4001, U3003, U3009) stay at the whole value.
+4. **Rule 9, "What it does not loosen."** That bullet reads with this sentence added: "At a join of rule 6, the whole-value obligation at a nested position is replaced by one obligation per completing branch. Each proves the same refinement of every value that reaches the flow site (amendment of 2026-12-08)."
+
+**Editions.**
+- The rule applies in every preview edition: `0.3`, `0.4` and `0.5`, each marked "is a preview" in `spec/13 §7`. Later editions get it by cumulativity.
+- **Edition `0.3`.** ADR 0121 rule 13 keeps edition `0.3` on the preview rule of `spec/13 §7`, with the allowances of ADRs 0103, 0104 and 0114 as its only exceptions. This amendment widens ADR 0103's allowance. `spec/13 §7` gains, after the sentence of ADR 0103: "(ADR 0103, amendment of 2026-12-08.) A later release MAY also accept, in a package of edition `0.3` or later, a join whose branches carry different refinements at a nested position, function types included, when each branch's refinement implies the one the expected type gives there; each branch is then proven against the expected type under its own path (`spec/12 §3`)."
+- **Editions `0.4` and `0.5`.** ADR 0121 rule 3 allows a preview to accept what earlier releases reject. Editions `0.3` and `0.4` both get the change, so a program that edition `0.3` can express keeps its result in edition `0.4` (ADR 0121 rule 18). The change adds no ledger entry and no clash, and the pinned differences of the edition test do not move.
+- **Editions `0.1` and `0.2`** are unchanged. They keep their stability promise (`spec/13 §7`), and `main` stops serving them at ADR 0140 card 5 (#2523).
+
+**Why it is sound.**
+- **Every value is covered.** Every value that reaches the flow site is the value of exactly one branch that completes normally. A failing branch produces no value.
+- **Each value is proven.** Each branch's value is obligated against the expected type at every refined position, under that branch's own path facts. Covariant positions prove `φ_branch ⇒ φ_E` over a fresh binder that holds the branch's refinements. Contravariant positions prove `φ_E ⇒ φ_branch`. Invariant positions prove both.
+- **Function types.** Function types are compared position by position, nested ones included, as ADR 0037 rule 1 and `spec/12 §3` ("Function types") state. If the expected type gives no refinement at a parameter, a branch whose parameter is refined is refused at that branch.
+- **The invariant of rule 2 holds.** Once every branch obligation is proven, every value at the expected type's refined position satisfies its refinement. The facts on access of rule 6 stay sound by rule 7's argument. No hypothesis is added and no obligation is dropped without a branch obligation in its place.
+- **The fragment.** Every query stays in `QF_UFLIA`, and the binders are never quantified. An `unknown` branch obligation is U5002, never accepted.
+- **Evidence and limits.** This argument was checked by the adversarial review of the #2766 design (review 2, 2026-12-08). It is human-reviewed, not proven: refinement soundness is not a theorem of F1 (The formal track). A branch obligation is a different query from the whole-value one, so under the fixed `step_budget` a U5002 can appear or disappear. Either way it is reported.
+
+**Conformance.** Edition `0.5` packages in `tests/conformance/verification/` unless stated otherwise. Each `_ok` case is accepted with no obligation at the join, and each `_bad` case fails without the change:
+- `join_branch_sites`:
+  - `distinct_refinements_ok`: results `{x > 1}` and `{x > 2}` into `fn(Int) -> Pos`, accepted;
+  - `distinct_refinements_bad`: one branch `{x > -1}`, U5001 at that branch only;
+  - `distinct_elements_ok` / `_bad`: `List[{x > 1}]` and `List[{x > 2}]` into `List[Pos]`, and a `List[Int]` branch refused at that branch. This pair is not in design v2's table and must be added;
+  - `arg_fn_param_bad` / `_ok`: the contravariant case, refused at the branch;
+  - `top_bad` / `top_ok`: the top refinement, still at the whole `if`.
+- `join_branch_fail`: a failing branch owes nothing, and the other branch is refused at its own span.
+- `join_branch_nested`: obligations at the innermost branch only.
+- `join_branch_generic`: a type-variable position, still at the whole value.
+- `join_branch_hint` and the existing `fn_type_join_not_refined`: no given expected type, so the result is unchanged.
+- `tests/conformance/security/join_branch_labels`: U4001 still at the whole value.
+- **The edition test:** the pair `0.3` against `0.4` shows no new difference.
+
+**Cost.** Let `d` be the number of refined positions of the expected type, and `k` the number of completing leaf branches of the join, nested joins included.
+- **Before:** at most `d` obligations at the whole value, two at an invariant position.
+- **After:** at most `k · d` obligations, each the size of today's query plus its branch's path context.
+- This is linear in the size of the join for types of bounded depth. Type checking is unchanged, O(d) per flow (Complexity).
+
+**Changelog** (fragment `changelog.d/2766-join-branch-obligations.md`, PR 3):
+
+`- **A join whose branches carry different refinements, each implying the expected one, is accepted in edition 0.3 and later** (#2766, ADR 0103 amendment of 2026-12-08). Each branch is proven against the expected type under its own path, function types position by position, where the whole join was refused before. Editions 0.1 and 0.2 are unchanged.`
+
+## Amendment (2026-12-20, Accepted): the site of a join's nested function-type flows, what the expected type gives, and the element of a `together for` (#2766, second)
+
+- Status: Accepted by the Owner on 2026-12-20 (decision 133). It completes the amendment of 2026-12-08 (decision 59, item 2), which is unchanged. It records Owner decision 55 item 5 (2026-12-08), whose `together for` part applies from edition `0.6` (decision 133). The accepted text of this record above this amendment, and the amendment of 2026-12-08, are unchanged. Where they differ, this amendment governs.
+- Amends, in editions `0.3` and later: `spec/03 §7`; the reading of rule 6 and of `spec/12 §3` (Function types, rule 1) at a join (items 1 and 2); and rules 3 and 5, by a note for editions `0.3` to `0.5` (item 4). From edition `0.6`: rule 3; rule 9; `spec/19 §2` rule 2; `spec/13 §7`.
+- Issue: #2766.
+
+**Why.** The amendment of 2026-12-08 moves a join's nested obligations to its branches. A comparison of the checker and tier 1 at edition `0.3` (#2758) found four gaps in the record:
+- It does not say where "the value's span" of `spec/12 §3` (Function types, rule 1) is at a join. Tier 1 places a join's collection flows at each branch, but its function-type flows at the whole join.
+- `spec/03 §7` states only the first clause of rule 6.
+- Rule 3 makes the body of a `together for` flow into its element type "when the element type is refined". Read literally, a function type with no refinement then gets no check. Tier 1 has checked it since #2858. This amendment puts that in the record.
+- Rule 5 fixes the element type of a `together for` from the expected type. The element is still typed from the body. Tier 1 then generates obligations into that inferred type, which the body's own type proves.
+
+This amendment closes the first two in editions `0.3` and later, and the last two from edition `0.6`. In editions `0.3` to `0.5`, the element of a `together for` keeps its typing (item 4). It names what it removes (item 6), so that nothing rests on a reading.
+
+**The change.**
+
+1. **The value's span at a join.** At a join, "the value's span" of `spec/12 §3` (Function types, rule 1) is the span of the completing branch whose value flows, at the innermost join. So the site rule of the amendment of 2026-12-08 holds for function-type positions at any depth, contravariant ones included, as for every other given nested position. It holds at every flow site of `spec/12 §3` and of rule 3.
+   - No obligation for a given nested position (item 2) is at the join's span.
+   - A branch that is itself a flow site puts the obligation where its own flow puts it. A call whose type argument the given type fixes (rule 5) puts it at the argument. A constructor puts it at the field. A nested join puts it at its innermost branch.
+   - What the amendment of 2026-12-08 leaves as today stays (its item 3): the top of the type; a position that the expected type leaves to a type variable of a generic callee, which keeps its flow at the whole value; and the labels, `uses` and `fails`, whose checks (U4001, U3003, U3009) stay at the whole value.
+
+2. **What the expected type gives.**
+   - A position is given when the declaration that supplies the expected type spells it concretely.
+   - A position that the declaration states through a type parameter, such as a field of `Some` or of a generic kind, is given only when the expected type of the construct that holds it is itself given.
+   - A branch of a join whose expected type is given has that type given, recursively. So does the body of a `together for` whose element type is given. In editions `0.3` to `0.5`, item 4's note states what that gives.
+   - A type that the checker only infers or hints is never given. This includes a join's first branch, an unannotated `let` and a type variable of a generic callee.
+   - Where nothing is given, rule 6's first clause applies, and no branch obligation arises.
+
+3. **`spec/03 §7`.** In the note tagged "(v0.3, ADR 0103 rule 5.)", the tag reads "(v0.3, ADR 0103 rules 5 and 6.)". Its sentence "A join (`if`, `when`, `if none use`, `if error use`) keeps a nested refinement only when every branch has it." is replaced by:
+   > A join (`if`, `when`, `if none use`, `if error use`) keeps a nested refinement when every branch has it, or when the expected type gives it (ADR 0103, amendment of 2026-12-20, item 2). In that case each branch flows into the expected type at its own span (`spec/12 §3`; ADR 0103 rule 6, amendments of 2026-12-08 and 2026-12-20).
+
+4. **Rule 3, the body of a `together for`.** From edition `0.6`, the second and third sentences of its bullet change. The bullet's first sentence ("**The body of a `together for`** ... which makes one element per task.") and its last sentence ("Without an expected type, ...") are unchanged.
+   - **Old:** "When the element type is refined, given by an annotated `let`, an assignment's place or another expected type, the body's value flows into it. That is one obligation over the body's normal return paths, as for a lambda's result, with the loop variable's refinement as a hypothesis."
+   - **Reads:**
+     > When an annotated `let`, an assignment's place or another expected type gives the element type (amendment of 2026-12-20, item 2), the element type is that type, refinements included (rule 5). Only refinements come from it. The labels, `uses` and `fails` of the element come from the body, and their checks are as before. The body's value flows into the element type. That is one flow over the body's normal return paths, each at its value's span, with the loop variable's refinement as a hypothesis, as for a lambda's result. The top refinements of the element are proven under the facts of each path. Nested positions are compared by rule 4, closed. A function type at any position is compared by ADR 0037 rule 1, under the path context of the flow (`spec/12 §3`). The flow is always made. It gives an obligation wherever rule 4 or ADR 0037 rule 1 gives one, in either direction, by variance, the invariance of ADR 0046 included. No test on the element type alone may skip it.
+   - `first of` is not changed by this amendment.
+   - **Editions `0.3` to `0.5`.** The bullet gains this note, after its last sentence. In those editions it is also a note on rule 5:
+     > (Amendment of 2026-12-20, Owner decision 133.) In editions `0.3`, `0.4` and `0.5`, item 4 of this amendment and loosening 1 of rule 9 do not apply. The second and third sentences of this bullet hold there as this note states them, and the note governs where they differ. The element type of a `together for` is the one the release gave it before this amendment:
+     > - Where the construct is the value of an annotated `let` (`const` or `var` in edition `0.5`) or of an assignment, the element type is that of the binder or the place, refinements included. The same holds where the construct is the last line of the body of a function with an `edit` parameter, or of a branch that is that last line, where the element type is that of the declared result, refinements included. Each task's value flows into it over the body's normal return paths: the top refinements under the facts of each path, the nested positions by rule 4, closed, and a function type by ADR 0037 rule 1. The exception is an annotated `let`, or an assignment to a name, whose type holds a function type at a position of rule 2 and is not the construct's type. There the element type is as in the next point, and the list then flows into the binder as a whole collection, as in the next point.
+     > - Elsewhere, a return included, the element type is inferred from the body, even where rule 5 would fix it from the expected type. Each task's value flows into it. Where the construct is the last line of a branch of an `if` or `when` that updates a binding of the enclosing scope, the element type is that of the join of the branches' types (rule 6, first clause): it carries a refinement only where every branch carries it, never one that the body does not give, and the join's value then flows into the expected type as a whole collection. Where the expected type is given (item 2), the list flows into it as a whole collection: its refined positions by rule 4, closed, and its function types by ADR 0037 rule 1.
+     > - In those editions, this departure from rule 5 stands.
+     > - The checker checks the body's type against the element of the expected type, as today. Where the element type is as in the second point, this gives no tier 1 obligation into that element. Only the element type of the list is as stated above.
+     > - The body's value always flows into the element type, function types included, as tier 1 does since #2858 (`spec/12 §3`).
+     > - The checker records each task's flow into the element type as a pending flow. This only adds forecasts, and changes no outcome in those editions.
+     > - No obligation is dropped, and no site moves, in those editions. Item 4 of this amendment, and loosening 1 of rule 9, apply from edition `0.6`.
+
+5. **`spec/19 §2` rule 2.** It gains this note:
+   > (v0.6, ADR 0103 rules 3 and 5, amendment of 2026-12-20.) In edition `0.6` and later, when an expected type gives the element type, `T` is that type, and the body's value flows into it (ADR 0103 rule 3). Otherwise `T` is inferred from the body by ADR 0103 rule 5.
+
+6. **Rule 9, "What it does not loosen."** That bullet gains this sentence, after the sentence of the amendment of 2026-12-08:
+   > Loosening 1 (#2766), from edition `0.6`. Where the expected type gives the element type of a `together for` (rule 3), each task's value flows into that type, and not into a type inferred from the body. Every obligation into the given type stays, contravariant and invariant ones included. Without an expected type, the element type is inferred from the body (rule 5). A task's value then owes no flow into it only when its own type carries every refinement of the element as the same formula, at every position, and no flow of ADR 0037 rule 1 is pending. Any other value flows into it as rule 3 states. The obligations that go are those of a value into a type inferred from the body's own values. By the construction of rule 5 each one is valid, so dropping it changes an outcome only where it was unknown under the step budget (U5002). No fact rests on them. The facts of the result (`spec/19 §4` rule 2) are those of the given element type, or, without one, those that every value's own type carries (amendment of 2026-12-20).
+   > Loosening 1b (#2766), from edition `0.6`. Where the expected type gives the element type of a `together for` at a site where edition `0.5` infers the element from the body and compares the list with the expected type as a whole collection (rule 4, closed, and ADR 0037 rule 1 for its function types), such as a return, or an annotated binder whose function type keeps the temporary, each task's value is proven against the given element under the facts of its path (rule 3). No obligation goes: the closed flow of the list is replaced by the flow of each task's value, which has at least its hypotheses. So a program that edition `0.5` refutes there with U5001, or leaves unknown with U5002, can be accepted, and a U5001 that stays moves from the `together for` to the task's value, or turns into U5002 or U5001 there.
+
+**Editions.**
+- Items 1 and 2 apply where the amendment of 2026-12-08 applies: editions `0.3`, `0.4` and `0.5`, each a preview (`spec/13 §7`). Later editions get them by cumulativity.
+- Items 4 to 6 apply from edition `0.6` (Owner decision 133, under decision 77 item 2). Later editions get them by cumulativity. In editions `0.3` to `0.5`, item 4's note applies. The checker's records that it asks for add forecasts only, and change no outcome in those editions.
+- Item 3 is a note of `spec/03 §7`, tagged `v0.3`. Item 5 is a note of `spec/19 §2`, tagged `v0.6`.
+- Editions `0.1` and `0.2` are unchanged.
+- **The preview rule.** ADR 0121 rule 13 keeps the allowances of ADRs 0103, 0104 and 0114 as the only exceptions for edition `0.3`.
+  - Items 1 and 2 stay inside the allowance that the amendment of 2026-12-08 widened.
+- **Edition `0.6`.** Items 4 to 6 target edition `0.6`. They depend on the card that opens edition `0.6` (`Edition` in `crates/una-project/src/manifest.rs` ends at `V0_5`). Their changes are listed in the edition `0.6` ledger (ADR 0121 rule 9) and under the changelog heading of ADR 0121 rule 6 for edition `0.6`.
+  - Item 4 moves sites and refuses at a task's value. That is stricter.
+  - Loosening 1 removes obligations that come from the refinements rule 5 infers. ADR 0121 rule 18 allows it as a clash that the edition `0.6` ledger lists (rule 9) and the edition test pins, of kind `Looser` (rule 11). `spec/13 §7` gains, in the paragraph that the card opening edition `0.6` adds:
+    > (ADR 0103, amendment of 2026-12-20.) A later release MAY also omit, in a package of edition `0.6` or later, the obligations of a `together for` body's value into an element type inferred from that body, as ADR 0103 rule 9 names them (loosening 1). Every value still flows into the element type the expected type gives.
+    > (ADR 0103, amendment of 2026-12-20.) In a package of edition `0.6` or later, a later release MAY also prove each value of a `together for` body against the element type that the expected type gives under the facts of its path, at a return and wherever edition `0.5` compares the list with the expected type as a whole collection (ADR 0103 rule 9, loosening 1b). Such a package can then be accepted where edition `0.5` rejects it.
+  - The section that ADR 0121 rule 10 requires:
+    - **Words:** none.
+    - **Clashes,** for a program that edition `0.5` can express, checked in edition `0.6`. The `0.5` to `0.6` pair of the edition test pins each one, as the run shows it (ADR 0121 rules 11 and 18).
+      1. The element type of a `together for` under an expected type, and the facts of its result, are those of the given type, not those inferred from the body (items 4 and 6). Diagnostic: U5001, or U5002, at a later obligation that relied on a fact of the inferred element that the given type lacks, where a program has one.
+      2. A U5001 moves from the binder to a task's value (item 4, stricter; looser where the task's path facts prove it (loosening 1b)). Diagnostic: U5001 at the task's value.
+      3. An outcome changes where an obligation that loosening 1 removes was U5002 (looser). Diagnostic: that U5002 is gone.
+      4. A U5001 or U5002 at a `together for` whose list flowed into the expected type as a whole collection (rule 4, closed, and ADR 0037 rule 1 for its function types), such as at a return, or at an annotated binder whose function type keeps the temporary, where edition `0.5` infers the element from the body, is now an obligation of each task's value under its path's facts (loosening 1b, looser). Diagnostic: the U5001 at the `together for` is gone, or moves to the task's value, or turns into U5002 or U5001 there. Migration: none needed where the program is accepted; a U5001 that stays is repaired at the task's value.
+    - **Migration:** no mechanical repair, since a refinement repair has no mechanical edit (`spec/13 §3`). Clash 1: give the element of the expected type the refinement that the later obligation relies on. Clash 2: repair the U5001 at the task's value, by the repairs of `spec/13 §3` for a function value. Clash 3: none needed.
+    - **Unsettled points:** none.
+    - **Trust:** no change. No new `checked`, `trusted` or declassification.
+    - **Security:** the labels, `uses` and `fails` of the element come from the body, and their checks are as before (item 4). Nothing new in `tcb` or `out_of_model`.
+- **ADR 0144 G1.** This amendment and the amendment of 2026-12-08 together are the G1 entry "ADR 0103 loosening 2 (#2766)", for what they change in editions `0.3` to `0.5`. Both record Owner decision 55 item 5, made before decision 77. Loosening 1 is not part of that entry. For G1, items 4 to 6 are moved to edition `0.6` by this dated amendment (decision 133), as G1 allows: "or a dated amendment moves it".
+- Editions `0.3` and `0.4` change together. The pinned differences of the edition test do not move for editions `0.3` to `0.5` (ADR 0121 rule 18).
+
+**Why it is sound.**
+- **Joins.** This is the argument of the amendment of 2026-12-08, unchanged:
+  - every value that reaches the flow site is the value of exactly one branch that completes normally;
+  - each such value is obligated at every given position, under its own path;
+  - item 1 makes function-type positions follow the same rule;
+  - every position that is not given keeps its flow at the whole value (item 1, last bullet). So no position loses its check.
+- **What "given" means (item 2).** Item 2 only narrows when the expected type counts as given. Where it does not count, rule 6's first clause applies. That clause adds no fact that a branch did not carry, and the whole-value flow stays.
+- **`together for`, from edition `0.6` (items 4 and 6).**
+  - Every element is the value of one task's normal return.
+  - Item 4 obligates each such value against the given element type at every position, function types and invariant positions included, under its path. So rule 2's invariant holds for that type.
+  - The facts on access (rule 6, `spec/19 §4` rule 2) come from that type only. No fact comes from the inferred type.
+  - Without an expected type, a value skips its flow only when its own type carries every refinement of the element as the same formula at every position. So each fact of the inferred element is a fact of every value's own type.
+  - The obligations that item 6 removes are valid by the construction of rule 5. A covariant position keeps a refinement only when every value carries it. A contravariant position meets the values' refinements, so its goal is implied by a conjunction that holds the value's own formula. This is argued, not proven. Soundness does not rest on it, only the claim about outcomes does.
+- **`together for`, editions `0.3` to `0.5` (item 4's note).** The facts on access come from the element type the release gives, and tier 1 proves each task's value into it under its path, so rule 2's invariant holds for that type. Where that type is inferred from the body, the list's flow into the expected type obligates every given position, closed. Nothing is dropped, and the checker's added records are forecasts only.
+- **The fragment.** Every query stays in `QF_UFLIA`. An unknown obligation is U5002, never accepted.
+- **Evidence and limits.**
+  - The join argument for loosening 2 was checked by review 2 of the #2766 design, in its section "Checked and sound" (2026-12-08).
+  - The rule that the `together for` flow is always made answers that review's H1. The guard on the inferred-element skip answers its M3.
+  - Review 2 found no program on `main` where a value's type and the inferred element differ below the top, and it warned not to rely on that (its M3).
+  - This is human-reviewed, not proven. Refinement soundness is not a theorem of F1 (The formal track).
+
+**What changes for programs.**
+- **Positions** (stricter):
+  - The U5001 of a bad branch at a nested function-type position moves from the join to the branch, or to the argument of a generic call in it.
+  - From edition `0.6`, the U5001 of a `together for` value whose function type does not fit the given element moves from the binder to the task's value.
+- **Acceptance.**
+  - Loosening 2 of the amendment of 2026-12-08 is unchanged in scope.
+  - A join with `k` failing branches reports `k` U5001.
+  - A branch query differs from the whole-join query, so a U5002 can appear or disappear.
+  - From edition `0.6`, loosening 1 can change an outcome only where a removed obligation was U5002.
+  - From edition `0.6`, loosening 1b: wherever edition `0.5` compared the list of a `together for` with the expected type as a whole collection (rule 4, closed, and ADR 0037 rule 1 for its function types), such as a return, or an annotated binder whose function type keeps the temporary, each task's value is proven under its path's facts. A U5001 of edition `0.5` at the `together for` can then be accepted, or move to the task's value.
+- **Item 2** keeps today's outcome where an expected type was only hinted.
+
+**Cost.**
+- Joins: as in the amendment of 2026-12-08, at most `k · d` obligations.
+- `together for`: one flow per normal return path of the body, as before. From edition `0.6`, there are fewer obligations where item 6 applies. In editions `0.3` to `0.5`, the obligations are today's; the checker's added records are forecasts, not queries.
+- Type checking is unchanged, O(d) per flow.
+
+**Changelog.** Two fragments.
+
+The fragment `changelog.d/2766-join-sites.md` is listed under the headings "Edition `0.3` preview", "Edition `0.4` preview" and "Edition `0.5` preview: changes that may need edits":
+
+```
+- **Edition 0.3 and later: a join's function-type obligations are proven at each branch** (#2766, ADR 0103 amendment of 2026-12-20; kind: stricter, U5001). A U5001 at a nested position of a join, at a function type's parameter or result included, moves from the join to the failing branch, or to the argument of a generic call inside it. Editions 0.1 and 0.2 are unchanged.
+```
+
+The fragment `changelog.d/2766-together-element.md` is listed under the heading "Edition `0.6` preview: changes that may need edits":
+
+```
+- **Edition 0.6 and later: a `together for` takes its element type from the expected type** (#2766, ADR 0103 amendment of 2026-12-20; kind: stricter, looser, U5001). A `together for` task's value is checked at its own span against the element type the expected type gives, at function types and invariant positions included. Loosening 1: the obligations of a task's value into a type inferred from the body itself are no longer generated. They hold by construction, so loosening 1 changes a result only where one was unknown (U5002). Loosening 1b: at a return, or wherever edition 0.5 compared the list with the expected type as a whole, each task's value is now proven under the facts of its own path, so a U5001 of edition 0.5 at the `together for` can disappear or move to the task's value. Editions 0.1 to 0.5 are unchanged.
+```

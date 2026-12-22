@@ -1284,6 +1284,9 @@ impl<'a> Checker<'_, 'a, '_> {
             false,
         );
         self.part_close();
+        // ADR 0103, amendment of 2026-12-20 (item 4's note): each task's value flows into the
+        // element type of the list, a forecast of tier 1's flow.
+        self.task_flows(&together.block, together.span);
         let seed = self.timing_end();
         self.construct_seed(construct, seed);
         self.locals.truncate(mark);
@@ -1315,6 +1318,27 @@ impl<'a> Checker<'_, 'a, '_> {
             self.returned_value(together.span, &ty, expected, role);
         }
         ty
+    }
+
+    /// Records, in pass 2 and edition `0.3` and later, the value of each normal return path
+    /// of `block`, the body of the `together for` at `together`, as a task's value flowing into
+    /// the list's element type (ADR 0103, amendment of 2026-12-20, item 4's note): only a
+    /// forecast, decided over Core IR once the element type is known.
+    fn task_flows(&mut self, block: &Block, together: Span) {
+        if self.pass != super::authority::Pass::Check || self.edition() < una_project::Edition::V0_3
+        {
+            return;
+        }
+        let mut values = Vec::new();
+        block_values(block, &mut values);
+        for span in values {
+            self.records.task_flows.push(super::records::TaskFlow {
+                span,
+                together,
+                module: self.module,
+                function: self.current,
+            });
+        }
     }
 
     /// What a `for` loop or a `together for` visits: the type of its variable, the label that
@@ -2294,6 +2318,51 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         // The field of each binding.
         self.ordered(pattern, order);
+    }
+}
+
+/// The spans of the values of `block`'s normal return paths: its final expression, or each
+/// branch's of a final `if` or `when`, nested ones included. Linear in the branches.
+fn block_values(block: &Block, out: &mut Vec<Span>) {
+    match block.stmts.last() {
+        Some(Stmt::Handled(handled)) if handled.handlings.is_empty() => {
+            expr_values(&handled.expr, out);
+        }
+        Some(Stmt::Handled(handled)) => out.push(handled.expr.span),
+        Some(Stmt::BlockExpr(BlockExpr::If(block))) => if_values(block, out),
+        Some(Stmt::BlockExpr(BlockExpr::When(when))) => {
+            for arm in &when.arms {
+                match &arm.body {
+                    Body::Line(expr) => expr_values(expr, out),
+                    Body::Block(block) => block_values(block, out),
+                }
+            }
+        }
+        Some(Stmt::BlockExpr(expr)) => out.push(block_expr_span(expr)),
+        _ => {}
+    }
+}
+
+/// [`block_values`] of a block `if`.
+fn if_values(block: &IfBlock, out: &mut Vec<Span>) {
+    block_values(&block.then_block, out);
+    match block.otherwise.as_ref() {
+        ElseBranch::Block(otherwise) => block_values(otherwise, out),
+        ElseBranch::If(inner) => if_values(inner, out),
+    }
+}
+
+/// [`block_values`] of an expression: each branch of an `if ... then ... else`.
+fn expr_values(expr: &Expr, out: &mut Vec<Span>) {
+    match &expr.kind {
+        ExprKind::IfLine {
+            then, otherwise, ..
+        } => {
+            expr_values(then, out);
+            expr_values(otherwise, out);
+        }
+        ExprKind::Paren(inner) => expr_values(inner, out),
+        _ => out.push(expr.span),
     }
 }
 

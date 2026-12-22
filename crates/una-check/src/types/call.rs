@@ -849,7 +849,9 @@ impl<'a> Checker<'_, 'a, '_> {
         // ADR 0037 rule 2: a refinement of a function type that the flow does not carry over
         // is a pending `refinement` obligation at the value. A lambda's written parameter types
         // are the lambda's own flow, recorded by [`Checker::lambda`].
-        if !param && refinement_flow(&expected, &found) {
+        // A join whose expected type is given flows branch by branch, each at its own span
+        // (ADR 0103, amendment of 2026-12-20, item 1): none of these is the whole join's.
+        if !param && !self.branch_joins.contains(&span) && refinement_flow(&expected, &found) {
             self.obligation(ObligationKind::Refinement, span, None);
         }
         let direct = matches!(expected, Ty::Fn(_));

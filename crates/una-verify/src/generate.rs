@@ -491,6 +491,9 @@ pub(crate) struct Index<'p> {
     /// The profile of each module of a dependency, by its path, when its package's differs
     /// from the root's (ADR 0122 rule 50): its obligations are generated under it.
     module_profiles: BTreeMap<&'p str, Profile>,
+    /// The joins whose function-type flows sit at each completing branch (ADR 0103, amendment
+    /// of 2026-12-20, item 1), by span: [`Program::branch_joins`].
+    branch_joins: &'p BTreeSet<Span>,
     /// Whether a map's update keeps its other keys, in edition `0.4` (ADR 0069, amendment of
     /// 2026-10-19; ADR 0119 V3).
     map_frames: bool,
@@ -668,6 +671,7 @@ impl<'p> Index<'p> {
                     (own != program.profile).then_some((module.path.as_str(), own))
                 })
                 .collect(),
+            branch_joins: &program.branch_joins,
         };
         for signature in &program.library {
             index
@@ -1740,7 +1744,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         self.forget_loops();
         self.walk(&fun.body, &ctx, &mut leaves);
         // ADR 0037 rule 2: a function value returned into a declared function type.
-        self.returned_functions(&ctx, &leaves, &fun.result, None);
+        self.returned_functions(&ctx, &leaves, &fun.result, None, false);
         let result = Tv {
             f: constant("result", &fun.result),
             ty: fun.result.clone(),
@@ -1870,7 +1874,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         };
         // ADR 0037 rule 2: a function value returned by a handler operation flows into the
         // operation's declared result, as a function's does into its own (flow sweep).
-        self.returned_functions(&ctx, &leaves, &signature.result, None);
+        self.returned_functions(&ctx, &leaves, &signature.result, None, false);
         let result = Tv {
             f: constant("result", &signature.result),
             ty: signature.result.clone(),
@@ -2484,6 +2488,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                                     &task_leaves,
                                     &component.ty,
                                     Some(*span),
+                                    false,
                                 );
                                 if !task_leaves.is_empty() {
                                     let options: Vec<F> = task_leaves
@@ -2519,7 +2524,8 @@ impl<'p, 'i> Walker<'p, 'i> {
                             }
                             // ADR 0037 rule 2: the value of each path flows into the binder,
                             // at the bound expression.
-                            self.returned_functions(&ctx, &inner_leaves, ty, Some(*span));
+                            let joined = self.index.branch_joins.contains(span);
+                            self.returned_functions(&ctx, &inner_leaves, ty, Some(*span), joined);
                             std::rc::Rc::make_mut(&mut ctx.types).insert(name.clone(), ty.clone());
                             let x = own(&ctx, name);
                             // `spec/03 §7`: a value in the refinement language is selfified;
@@ -4217,13 +4223,16 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// The values of the normal return paths `leaves` flowing into `target`, a declared result
     /// or a binder: their nested positions (ADR 0103 rule 4), and when `target` holds a
     /// function type, its flows (ADR 0037 rule 2), at each returned expression, or at `at`,
-    /// the expression a binder is bound to. The top refinements of `target` are the caller's.
+    /// the expression a binder is bound to. With `joined`, the bound expression is a join whose
+    /// function-type flows sit at each completing branch, from edition `0.3` (ADR 0103,
+    /// amendment of 2026-12-20, item 1). The top refinements of `target` are the caller's.
     fn returned_functions(
         &mut self,
         entry: &Ctx,
         leaves: &[Leaf],
         target: &Type,
         at: Option<Span>,
+        joined: bool,
     ) {
         // Each path at its own value, as a function's returns are, a bound expression's too.
         // A path with no value is never skipped (#2858).
@@ -4245,7 +4254,15 @@ impl<'p, 'i> Walker<'p, 'i> {
             let mut ctx = entry.clone();
             ctx.hyps = leaf.hyps.clone();
             let who = self.who(value);
-            self.fn_flow(&value.ty, target, &who, at.unwrap_or(leaf.span), &ctx);
+            // ADR 0103, amendment of 2026-12-20, item 1: at a join, "the value's span" of
+            // `spec/12 §3` is the completing branch's, from edition `0.3`; editions `0.1` and
+            // `0.2` keep the bound expression's.
+            let site = if joined {
+                leaf.span
+            } else {
+                at.unwrap_or(leaf.span)
+            };
+            self.fn_flow(&value.ty, target, &who, site, &ctx);
         }
     }
 
@@ -4771,7 +4788,7 @@ impl<'p, 'i> Walker<'p, 'i> {
         who: &Who,
         span: Span,
     ) {
-        self.returned_functions(entry, leaves, expected, None);
+        self.returned_functions(entry, leaves, expected, None, false);
         let result = Tv {
             f: constant("result", expected),
             ty: expected.clone(),

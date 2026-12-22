@@ -2691,6 +2691,12 @@ pub struct Program {
     /// `--task-depth` with one on its stack, or at one, writes no `aborted` event and no line on
     /// standard error. Not exported.
     pub raised_calls: std::collections::BTreeSet<Span>,
+    /// The joins, by their spans, whose expected type is given, in a module of edition `0.3` or
+    /// later (ADR 0103 rule 6, amendments of 2026-12-08 and 2026-12-20, items 1 and 2): the
+    /// temporary or binder they are bound to has the expected type's refinements at its nested
+    /// positions, and the verifier puts the function-type flows of their values at each
+    /// completing branch, as their other nested flows. Not exported.
+    pub branch_joins: std::collections::BTreeSet<Span>,
 }
 
 /// The condition that a call or a `with` asks of its callee or handler, written on the callee's

@@ -34,6 +34,9 @@ impl<'a> Checker<'_, 'a, '_> {
         // A branching expression's paths flow on their own, each at its value (ADR 0103).
         if matches!(expr.kind, ExprKind::IfLine { .. }) {
             self.flow_hints.insert(expr.span);
+            if let Some(expected) = expected {
+                self.given_join(expr.span, expected);
+            }
         }
         let ty = self.infer(expr, expected);
         match expected {
