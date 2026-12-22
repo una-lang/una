@@ -14,6 +14,10 @@ use cap::Cap;
 static ALLOCATOR: Cap<System> = Cap::new(System, usize::MAX);
 
 fn main() -> ExitCode {
+    #[cfg(feature = "f64-canonical-modes")]
+    if !f64_canonical_mode() {
+        return ExitCode::from(2);
+    }
     // The solver child (ADR 0124 rule 3): `una __solver <limits...>`, before anything else
     // reads the environment or the package; it exits with the front end's own status.
     // Read as OS strings, since an argument of another command need not be UTF-8.
@@ -85,6 +89,20 @@ fn main() -> ExitCode {
 /// native backend, the copies and drops of the program) at the deepest Core IR the checker
 /// accepts.
 const MAIN_STACK_BYTES: usize = una_core::depth::STACK_BYTES;
+
+/// The measurement builds of ADR 0114 rule 6.1 only (#3336, feature `f64-canonical-modes`):
+/// UNA_F64_CANONICAL chooses the canonicalizations that native code generation inserts. The
+/// binary reads it, so that the library never does (`compiler/conventions.md §1`). `false`,
+/// and `una` exits with 2 before it does anything, for a value other than `every`, `elided` or
+/// `none`, so that a misspelt mode never times the default by mistake.
+#[cfg(feature = "f64-canonical-modes")]
+#[allow(clippy::disallowed_methods)]
+fn f64_canonical_mode() -> bool {
+    match std::env::var("UNA_F64_CANONICAL") {
+        Ok(mode) => una_codegen::measure_f64_canonical(&mode),
+        Err(_) => true,
+    }
+}
 
 /// A variable of the process environment, for programs that `una run` grants `env`
 /// (`spec/14 §3`). The binary reads it, so that the library never does

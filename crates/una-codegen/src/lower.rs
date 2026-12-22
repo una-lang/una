@@ -6834,7 +6834,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let mut unboxed: Vec<(Value, Value)> = Vec::new();
         let mut operands = Vec::with_capacity(args.len());
         for arg in args {
-            operands.push(self.float_operand(arg, env, &mut unboxed)?);
+            let operand = self.float_operand(arg, env, &mut unboxed)?;
+            // The measurement's `every` mode (ADR 0114 rule 6.1): no operand counts as
+            // canonical by construction, a literal or a value loaded from memory included.
+            let operand = if canonical_mode() == Canonical::Every {
+                self.canonical_f64(operand)
+            } else {
+                operand
+            };
+            operands.push(operand);
         }
         let a = *operands
             .first()
@@ -6858,7 +6866,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 self.wordless_values.insert(raw);
                 return Ok(Some(raw));
             }
-            let bits = self.float_bits(raw);
+            // The measurement's `every` mode canonicalizes again at the store.
+            let stored = if canonical_mode() == Canonical::Every {
+                self.canonical_f64(raw)
+            } else {
+                raw
+            };
+            let bits = self.float_bits(stored);
             let word = self.call("una_rt_box_f64", &[bits])?;
             self.floats.insert(word, raw);
             return Ok(Some(word));
@@ -6946,8 +6960,12 @@ impl<'p> Lowerer<'_, 'p, '_> {
     }
 
     /// `x`, a raw `F64`, with a NaN replaced by the canonical NaN, `0x7FF8000000000000` (ADR
-    /// 0114 rule 6.1): an unordered compare of `x` with itself and a select. O(1).
+    /// 0114 rule 6.1): an unordered compare of `x` with itself and a select. O(1). Only in a
+    /// measurement build ([`Canonical`]) may the mode `none` skip it.
     fn canonical_f64(&mut self, x: Value) -> Value {
+        if canonical_mode() == Canonical::None {
+            return x;
+        }
         let nan = self.builder.ins().fcmp(FloatCC::Unordered, x, x);
         let canonical = self
             .builder
@@ -7834,6 +7852,54 @@ fn raw_reads_of(
             }
         }
     });
+}
+
+/// Which canonicalizations of ADR 0114 rule 6.1 the raw `F64` lowering inserts (#3336).
+/// Shipped builds always use [`Canonical::Elided`]; the other two exist for the measurement
+/// that rule 6.1 asks for before merge ("Measured before merge"), in builds with the feature
+/// `f64-canonical-modes` only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "f64-canonical-modes"), allow(dead_code))]
+enum Canonical {
+    /// Every raw operand and every store is canonicalized, none taken as canonical by
+    /// construction.
+    Every,
+    /// Every result of a raw operation is canonicalized; a literal and a value loaded from
+    /// memory are canonical by construction (rule 6.1, "Elision"). The default.
+    Elided,
+    /// No canonicalization: a reference that breaks rule 6.1, for timing only.
+    None,
+}
+
+/// The mode a measurement build set ([`set_canonical_mode`]), once per process.
+#[cfg(feature = "f64-canonical-modes")]
+static MODE: std::sync::OnceLock<Canonical> = std::sync::OnceLock::new();
+
+/// Sets the mode of [`Canonical`] of this process from its name, `every`, `elided` or `none`,
+/// for a measurement build only (feature `f64-canonical-modes`); `false` for another name, or
+/// when a mode is already set. Never called by a shipped `una`.
+#[cfg(feature = "f64-canonical-modes")]
+pub(crate) fn set_canonical_mode(name: &str) -> bool {
+    let mode = match name {
+        "every" => Canonical::Every,
+        "elided" => Canonical::Elided,
+        "none" => Canonical::None,
+        _ => return false,
+    };
+    MODE.set(mode).is_ok()
+}
+
+/// The mode of [`Canonical`] of this build: [`Canonical::Elided`], unless a measurement build
+/// set another ([`set_canonical_mode`]).
+fn canonical_mode() -> Canonical {
+    #[cfg(feature = "f64-canonical-modes")]
+    {
+        MODE.get().copied().unwrap_or(Canonical::Elided)
+    }
+    #[cfg(not(feature = "f64-canonical-modes"))]
+    {
+        Canonical::Elided
+    }
 }
 
 /// Whether the lowering computes the operation `op` of `F64` raw, in trusted code
