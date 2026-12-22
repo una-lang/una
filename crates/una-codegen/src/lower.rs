@@ -6578,6 +6578,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// - Unary `-` on a type of 32 bits or fewer, raw whatever its operand: the word path is a
     ///   call of `una_rt_int_neg`, which the raw form, an unboxing at most, never costs more
     ///   than. Its `overflow` test is the same, so `-` of an unsigned value holds only for 0.
+    /// - `/` and `mod` on a type of 32 bits or fewer, raw whatever their operands (#3352): the
+    ///   word path is a call of `una_rt_int_div` or `una_rt_int_mod`, which the raw form, an
+    ///   unboxing of each word operand at most, never costs more than. First the zero-divisor
+    ///   test, which stays in every build (ADR 0112, #2461) and faults with the interpreter's
+    ///   U8001 message, then the Euclidean quotient or remainder of `spec/18 §2` and `spec/11`
+    ///   ([`raw_divide`]), then the `overflow` test of `spec/18 §3`, which only the least value
+    ///   of a signed type divided by -1 fails (its quotient is `2^(w - 1)`); a remainder lies in
+    ///   `[0, |b|)`, inside the type, so its test never fails.
     /// - A comparison, when an operand is raw: a signed comparison of the raw values, which
     ///   hold the integers sign- or zero-extended to 64 bits.
     /// - A conversion of a raw value: the narrowing test of `spec/18 §4` exactly when the
@@ -6627,6 +6635,22 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     _ => self.raw_operand(a, int, env)?,
                 };
                 let exact = self.builder.ins().ineg(a);
+                Ok(Some(self.raw_overflow_test(exact, prim, int, span)))
+            }
+            (Prim::Div | Prim::Mod, [a, b]) => {
+                let Some(int) = raw_int(ty) else {
+                    return Ok(None);
+                };
+                let a = self.raw_operand(a, int, env)?;
+                let b = self.raw_operand(b, int, env)?;
+                let fault = if prim == Prim::Div {
+                    una_core::Fault::Div
+                } else {
+                    una_core::Fault::Mod
+                };
+                let nonzero = self.builder.ins().icmp_imm_s(IntCC::NotEqual, b, 0);
+                self.fault_unless(nonzero, fault, None, span);
+                let exact = raw_divide(&mut self.builder, prim, int, a, b);
                 Ok(Some(self.raw_overflow_test(exact, prim, int, span)))
             }
             (Prim::Eq | Prim::Ne | Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge, [a, b]) => {
@@ -7949,6 +7973,60 @@ fn raw_in(builder: &mut FunctionBuilder<'_>, value: Value, least: i128, greatest
     builder
         .ins()
         .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, shifted, extent)
+}
+
+/// `a / b` or `a mod b` (`prim`) on the raw values `a` and `b` of `int`, a type of 32 bits or
+/// fewer ([`raw_type`]), Euclidean as on every integer type (`spec/18 §2`, `spec/11`): the
+/// remainder `r` lies in `[0, |b|)` and the quotient `q` satisfies `a = b * q + r`. The exact
+/// result in 64 bits, before the `overflow` test of `spec/18 §3` ([`raw_fits`]), with no runtime
+/// call and no branch (ADR 0107 rule 1, #3352).
+///
+/// - An unsigned type: both values are zero-extended, so the unsigned quotient and remainder are
+///   the Euclidean ones.
+/// - A signed type: the truncating quotient and remainder of the sign-extended values, then,
+///   when the remainder is negative, the remainder plus `|b|` and the quotient less the sign of
+///   `b` (so `-7 / 2` is -4, `-7 / -2` is 4, and both remainders are 1). The values lie within
+///   `2^31` in magnitude, so the 64-bit `sdiv` never overflows, and the least value of the type
+///   divided by -1 gives `2^(w - 1)`, which the `overflow` test then sees.
+///
+/// The zero-divisor test is the caller's, before this. Still, the divisor is made 1 where it is
+/// 0, so the division never traps whatever reaches it (as [`unsigned_remainder_word`] does).
+/// O(1): one division, or two on a signed quotient, and at most eight other instructions.
+fn raw_divide(
+    builder: &mut FunctionBuilder<'_>,
+    prim: Prim,
+    int: una_core::IntType,
+    a: Value,
+    b: Value,
+) -> Value {
+    let zero = builder.ins().icmp_imm_s(IntCC::Equal, b, 0);
+    let zero = builder.ins().uextend(types::I64, zero);
+    let divisor = builder.ins().bor(b, zero);
+    if !int.signed() {
+        return if prim == Prim::Div {
+            builder.ins().udiv(a, divisor)
+        } else {
+            builder.ins().urem(a, divisor)
+        };
+    }
+    let r = builder.ins().srem(a, divisor);
+    // -1 when the truncated remainder is negative, else 0.
+    let negative = builder.ins().sshr_imm_s(r, 63);
+    // -1 when the divisor is negative, else 0.
+    let sign_mask = builder.ins().sshr_imm_s(divisor, 63);
+    if prim == Prim::Div {
+        let q = builder.ins().sdiv(a, divisor);
+        // The sign of the divisor, 1 or -1, subtracted only when the remainder is negative.
+        let sign = builder.ins().bor_imm_s(sign_mask, 1);
+        let step = builder.ins().band(negative, sign);
+        builder.ins().isub(q, step)
+    } else {
+        // `|b|` as `(b ^ s) - s`, added only when the remainder is negative.
+        let flipped = builder.ins().bxor(divisor, sign_mask);
+        let magnitude = builder.ins().isub(flipped, sign_mask);
+        let step = builder.ins().band(negative, magnitude);
+        builder.ins().iadd(r, step)
+    }
 }
 
 /// The method `op` of `spec/18 §5` on the raw values `a` and `b` of `int`, a type of 32 bits or
@@ -10260,6 +10338,185 @@ mod tests {
         assert!(fits_folded(Prim::Neg, IntType::U8, 0, 0));
         assert!(!fits_folded(Prim::Neg, IntType::I32, -2_147_483_648, 0));
         assert!(fits_folded(Prim::Mul, IntType::U32, 65535, 65537));
+    }
+
+    /// The value [`raw_divide`] gives for `prim`, `/` or `mod`, on the raw values `a` and `b`
+    /// of `int`, and whether the `overflow` test ([`raw_fits`]) passes it, as the mid-end of
+    /// `una build` folds them: the 64-bit semantics of the instructions it emits, without
+    /// running them.
+    fn divide_folded(prim: Prim, int: IntType, a: i64, b: i64) -> (i64, bool) {
+        use cranelift_codegen::Context;
+        use cranelift_codegen::control::ControlPlane;
+        use cranelift_codegen::ir::{Function, InstructionData, Signature, UserFuncName};
+        use cranelift_frontend::FunctionBuilderContext;
+
+        let isa = crate::isa().unwrap();
+        let mut signature = Signature::new(isa.default_call_conv());
+        signature.returns.push(AbiParam::new(types::I64));
+        signature.returns.push(AbiParam::new(types::I64));
+        let mut func = Function::with_name_signature(UserFuncName::user(0, 0), signature);
+        let mut context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut func, &mut context);
+            let block = builder.create_block();
+            builder.switch_to_block(block);
+            builder.seal_block(block);
+            let x = builder.ins().iconst(types::I64, a);
+            let y = builder.ins().iconst(types::I64, b);
+            let exact = raw_divide(&mut builder, prim, int, x, y);
+            let flag = raw_fits(&mut builder, exact, int);
+            let fits = builder.ins().uextend(types::I64, flag);
+            builder.ins().return_(&[exact, fits]);
+            builder.finalize(isa.frontend_config());
+        }
+        let mut context = Context::for_function(func);
+        context
+            .optimize(isa.as_ref(), &mut ControlPlane::default())
+            .unwrap();
+        let func = context.func;
+        let entry = func.layout.entry_block().unwrap();
+        let last = func.layout.last_inst(entry).unwrap();
+        let constant = |index: usize| {
+            let returned = func.dfg.inst_args(last)[index];
+            let defined = func.dfg.value_def(returned).unwrap_inst();
+            match func.dfg.insts[defined] {
+                InstructionData::UnaryImm { imm, .. } => imm.bits(),
+                _ => panic!(
+                    "{prim:?} on {int:?} at ({a}, {b}) is not folded:\n{}",
+                    func.display()
+                ),
+            }
+        };
+        (constant(0), constant(1) != 0)
+    }
+
+    /// `spec/18 §2`, `spec/11` and #3352: raw `/` and `mod` are Euclidean on the six raw types,
+    /// at every pair of edges with a nonzero divisor, negative operands among them: the
+    /// remainder lies in `[0, |b|)` and `a = b * q + r`, as `i128`'s `div_euclid` and
+    /// `rem_euclid` give them. The `overflow` test fails exactly where the exact quotient leaves
+    /// the type, which is only the least value of a signed type divided by -1; the remainder of
+    /// that value by -1 is 0. A zero divisor, which the caller's test stops first, never traps.
+    #[test]
+    fn raw_division_and_remainder_are_euclidean_on_every_raw_type_3352() {
+        let mut checked = 0;
+        for int in IntType::ALL.into_iter().filter(|int| raw_type(*int)) {
+            let mut edges = raw_edges(int);
+            for extra in [-7, -3, 3, 7] {
+                if int.least() <= extra && extra <= int.greatest() && !edges.contains(&extra) {
+                    edges.push(extra);
+                }
+            }
+            for &a in &edges {
+                for &b in &edges {
+                    let (x, y) = (i64::try_from(a).unwrap(), i64::try_from(b).unwrap());
+                    if b == 0 {
+                        // Defined, with no trap, whatever it gives.
+                        let _ = divide_folded(Prim::Div, int, x, y);
+                        let _ = divide_folded(Prim::Mod, int, x, y);
+                        continue;
+                    }
+                    let (q, r) = (a.div_euclid(b), a.rem_euclid(b));
+                    assert!(0 <= r && r < b.abs() && a == b * q + r);
+                    let (got, fits) = divide_folded(Prim::Div, int, x, y);
+                    let inside = int.least() <= q && q <= int.greatest();
+                    assert_eq!(fits, inside, "div on {int:?} at ({a}, {b})");
+                    assert_eq!(i128::from(got), q, "div on {int:?} at ({a}, {b})");
+                    let (got, fits) = divide_folded(Prim::Mod, int, x, y);
+                    assert!(fits, "mod on {int:?} at ({a}, {b})");
+                    assert_eq!(i128::from(got), r, "mod on {int:?} at ({a}, {b})");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 1_000, "{checked} cases");
+        // The named edges.
+        assert_eq!(divide_folded(Prim::Div, IntType::I8, -7, 2), (-4, true));
+        assert_eq!(divide_folded(Prim::Mod, IntType::I8, -7, 2), (1, true));
+        assert_eq!(divide_folded(Prim::Div, IntType::I8, -7, -2), (4, true));
+        assert_eq!(divide_folded(Prim::Mod, IntType::I8, -7, -2), (1, true));
+        assert_eq!(divide_folded(Prim::Div, IntType::I16, 7, -2), (-3, true));
+        for (int, least) in [
+            (IntType::I8, -128),
+            (IntType::I16, -32768),
+            (IntType::I32, -2_147_483_648),
+        ] {
+            assert_eq!(divide_folded(Prim::Div, int, least, -1), (-least, false));
+            assert_eq!(divide_folded(Prim::Mod, int, least, -1), (0, true));
+        }
+        assert_eq!(
+            divide_folded(Prim::Div, IntType::U32, 4_294_967_295, 2),
+            (2_147_483_647, true)
+        );
+        assert_eq!(
+            divide_folded(Prim::Mod, IntType::U32, 4_294_967_295, 4_294_967_294),
+            (1, true)
+        );
+    }
+
+    /// The functions of the division shape tests (#3352): `/` and `mod` on `I16` and `U32`,
+    /// of a raw value `r` made by a method by a parameter, and of two parameters.
+    fn division_shapes() -> una_core::Program {
+        let mut decls = Vec::new();
+        for (int, tag) in [(IntType::I16, "i16"), (IntType::U32, "u32")] {
+            for (prim, op) in [(Prim::Div, "div"), (Prim::Mod, "mod")] {
+                decls.push(fun_decl(
+                    &format!("{op}_raw_{tag}"),
+                    &[("a", fixed(int)), ("b", fixed(int))],
+                    fixed(int),
+                    bind(
+                        "r",
+                        fixed(int),
+                        raw_of_method(int, "a", "b"),
+                        bind(
+                            "q",
+                            fixed(int),
+                            prim_rhs(prim, vec![var("r"), var("b")]),
+                            returned(var("q")),
+                        ),
+                    ),
+                ));
+                decls.push(fun_decl(
+                    &format!("{op}_params_{tag}"),
+                    &[("a", fixed(int)), ("b", fixed(int))],
+                    fixed(int),
+                    bind(
+                        "q",
+                        fixed(int),
+                        prim_rhs(prim, vec![var("a"), var("b")]),
+                        returned(var("q")),
+                    ),
+                ));
+            }
+        }
+        package_of(decls)
+    }
+
+    /// ADR 0107 rule 1 ("no runtime call", :56) and #3352: raw `/` and `mod` on a type of 32
+    /// bits or fewer are inline, of a raw value and of two parameters alike. The only call left
+    /// in their code is the cold U8001 fault of the zero-divisor or `overflow` test, where the
+    /// word-only entry of the same function keeps the word path, with `una_rt_int_div` or
+    /// `una_rt_int_mod`.
+    #[test]
+    fn raw_division_calls_no_runtime_function_3352() {
+        let program = division_shapes();
+        for tag in ["i16", "u32"] {
+            for (op, runtime) in [("div", "una_rt_int_div"), ("mod", "una_rt_int_mod")] {
+                for shape in ["raw", "params"] {
+                    let name = format!("{op}_{shape}_{tag}");
+                    let plain = lowered(&program, &name, false, true);
+                    let mut calls = plain.calls.clone();
+                    calls.sort_unstable();
+                    calls.dedup();
+                    assert_eq!(calls, ["una_rt_fault"], "{name}");
+                    let word = lowered(&program, &name, true, true);
+                    assert!(
+                        word.calls.iter().any(|call| call == runtime),
+                        "{name}: {:?}",
+                        word.calls
+                    );
+                }
+            }
+        }
     }
 
     /// `bit_or(a, b)` on `int`, the method that makes a raw value in these tests.
