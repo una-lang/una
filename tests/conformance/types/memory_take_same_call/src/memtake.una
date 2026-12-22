@@ -1,0 +1,70 @@
+-- test: edition 0.6: a `take` argument together with a use of its binding in the same call, in the `with` bindings or an earlier argument, the receiver included, is U2018; a use in a later argument or a lambda argument stays U2017 (spec/17 §3 rules 3 and 4, Owner decision 184, #3438)
+-- spec: spec/17 §3
+-- expect: error U2018 at src/memtake.una:39:46
+-- expect: error U2018 at src/memtake.una:45:49
+-- expect: error U2018 at src/memtake.una:51:18
+-- expect: error U2017 at src/memtake.una:57:29
+-- expect: error U2018 at src/memtake.una:63:13
+-- expect: error U2017 at src/memtake.una:69:35
+module memtake
+
+pub kind Point
+  x: Int
+  y: Int
+
+capability Probe
+  op read() -> Int
+
+handler fixed(at: Point) for Probe
+  op read() = at.x
+
+handler fixed_at(n: Int) for Probe
+  op read() = n
+
+poke(take p: Point) -> Int
+  uses @probe: Probe[read]
+=
+  const n = @probe.read()
+  p.x + n
+
+look(p: Point, take q: Point) -> Int = p.x + q.y
+
+grab(take p: Point, q: Point) -> Int = p.x + q.y
+
+apply(take p: Point, f: fn(Int) -> Int) -> Int = f(p.x)
+
+pub whole() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const n = poke(take p) with @probe = fixed(p)
+  n
+
+pub field() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const n = poke(take p) with @probe = fixed_at(p.x)
+  n
+
+pub use_first() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const n = look(p, q: take p)
+  n
+
+pub take_first() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const n = grab(take p, q: p)
+  n
+
+pub receiver() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const n = p.look(q: take p)
+  n
+
+pub lambda() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const n = apply(f: fn(k) -> k + p.y, take p)
+  n

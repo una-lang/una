@@ -2525,7 +2525,29 @@ impl<'a> Checker<'_, 'a, '_> {
             uses.push((0, place));
         }
         if !edits.is_empty() {
-            self.exclusive(&edits, &uses);
+            self.exclusive(Convention::Edit, &edits, &uses);
+        }
+        // From edition 0.6, a `take` argument and a use of its binding in the same call (Owner
+        // decision 184). A use checked after the `take`, a later argument that is not a lambda
+        // or any lambda, is U2017 already (rule 3), and an `edit` argument of the same binding
+        // is U2018 above, so only the receiver and the earlier arguments that are neither
+        // lambdas nor `edit` arguments count here. O(t · n) for t `take` arguments.
+        if self.edition() >= Edition::V0_6 {
+            let is_lambda = |expr: &Expr| matches!(expr.kind, ExprKind::Lambda { .. });
+            for (index, arg) in args.iter().enumerate() {
+                if arg.marker != Some(Convention::Take) {
+                    continue;
+                }
+                let earlier: Vec<(usize, &Expr)> = uses
+                    .iter()
+                    .filter(|(other, expr)| {
+                        (*other == 0 || (*other <= index && !is_lambda(expr)))
+                            && !edits.iter().any(|(edit, _)| edit == other)
+                    })
+                    .copied()
+                    .collect();
+                self.exclusive(Convention::Take, &[(index + 1, &arg.value)], &earlier);
+            }
         }
         if !problem {
             let missing: Vec<String> = params

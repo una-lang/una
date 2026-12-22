@@ -1,0 +1,70 @@
+-- test: edition 0.6: a `take` argument with a use of its binding in another call, or with a use of another binding in the same call, is accepted (spec/17 §3 rule 4, Owner decision 184, #3438)
+-- spec: spec/17 §3
+-- expect: ok
+module memtake
+
+pub kind Point
+  x: Int
+  y: Int
+
+capability Probe
+  op read() -> Int
+
+handler fixed(at: Point) for Probe
+  op read() = at.x
+
+handler fixed_at(n: Int) for Probe
+  op read() = n
+
+poke(take p: Point) -> Int
+  uses @probe: Probe[read]
+=
+  const n = @probe.read()
+  p.x + n
+
+look(p: Point, take q: Point) -> Int = p.x + q.y
+
+grab(take p: Point, q: Point) -> Int = p.x + q.y
+
+pub before() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const m = p.x
+  const n = poke(take p) with @probe = fixed_at(m)
+  n
+
+pub other_in_with() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const r = Point(x: 3, y: 4)
+  const n = poke(take p) with @probe = fixed(r)
+  n
+
+pub other_first() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const r = Point(x: 3, y: 4)
+  const n = look(r, q: take p)
+  n
+
+pub other_after() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const r = Point(x: 3, y: 4)
+  const n = grab(take p, q: r)
+  n
+
+pub other_receiver() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const r = Point(x: 3, y: 4)
+  const n = r.look(q: take p)
+  n
+
+pub earlier_call() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const r = Point(x: 3, y: 4)
+  const m = look(p, q: take r)
+  const n = grab(take p, q: Point(x: m, y: m))
+  n

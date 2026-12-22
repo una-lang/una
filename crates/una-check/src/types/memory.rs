@@ -507,12 +507,26 @@ impl<'a> Checker<'_, 'a, '_> {
         true
     }
 
-    /// U2018: an `edit` argument together with another use of its root binding in the same
-    /// call (`spec/17 §3` rule 4). `uses` are the other arguments of the call, the receiver
-    /// included, by index. Two `edit` arguments of one binding are one conflict, reported once.
-    pub(crate) fn exclusive(&mut self, edits: &[(usize, &Expr)], uses: &[(usize, &Expr)]) {
+    /// U2018: an `edit` argument, or from edition `0.6` a `take` argument, together with another
+    /// use of its root binding in the same call (`spec/17 §3` rule 4; Owner decision 184 of
+    /// 2026-12-22 for `take`). `marked` are the call's arguments with that `marker`, and `uses`
+    /// the other arguments of the call, the receiver included, by index. Two `edit` arguments of
+    /// one binding are one conflict, reported once.
+    pub(crate) fn exclusive(
+        &mut self,
+        marker: Convention,
+        marked: &[(usize, &Expr)],
+        uses: &[(usize, &Expr)],
+    ) {
+        let word = marker.as_str();
+        // An `edit` place is used again; a `take` may follow the use it excludes.
+        let again = if marker == Convention::Take {
+            "also use it"
+        } else {
+            "use it again"
+        };
         let mut reported: Vec<(usize, usize)> = Vec::new();
-        for (index, place) in edits {
+        for (index, place) in marked {
             let Some((root, _)) = place_root(place) else {
                 continue;
             };
@@ -530,12 +544,13 @@ impl<'a> Checker<'_, 'a, '_> {
                     Code::U2018,
                     other_span,
                     format!(
-                        "`{name}` is passed as `edit` in this call, so the call cannot use it again"
+                        "`{name}` is passed as `{word}` in this call, so the call cannot {again}"
                     ),
                 );
-                diagnostic
-                    .related
-                    .push(self.report.related(place.span, "passed as `edit` here"));
+                diagnostic.related.push(
+                    self.report
+                        .related(place.span, format!("passed as `{word}` here")),
+                );
                 self.report.push(diagnostic);
             }
         }
@@ -545,36 +560,42 @@ impl<'a> Checker<'_, 'a, '_> {
     /// 2026-12-21): in editions `0.3` and later they are part of the call, so an `edit`
     /// argument of `expr`, the receiver included, together with a use of its root binding in
     /// the arguments of a handler that `with` installs is U2018, reported at that handler
-    /// argument. Decision 175 covers `edit` only; `take` is the open question of #3438. Edition
-    /// `0.2` keeps its rule: under value semantics nothing aliases. O(m · w) for m `edit`
-    /// arguments and w nodes in the handlers' arguments, so O(w) per argument.
+    /// argument. From edition `0.6` a `take` argument is checked the same way (Owner decision
+    /// 184 of 2026-12-22); editions `0.3` to `0.5` keep accepting it. Edition `0.2` keeps its
+    /// rule: under value semantics nothing aliases. O(m · w) for m marked arguments and w nodes
+    /// in the handlers' arguments, so O(w) per argument.
     pub(crate) fn exclusive_with(&mut self, expr: &Expr, with: &[CapBinding]) {
-        if self.edition() < una_project::Edition::V0_3 {
+        let edition = self.edition();
+        if edition < una_project::Edition::V0_3 {
             return;
         }
-        fn edit_args(args: &[Arg]) -> Vec<&Expr> {
+        let with_take = edition >= una_project::Edition::V0_6;
+        fn marked_args(args: &[Arg], with_take: bool) -> Vec<(Convention, &Expr)> {
             args.iter()
-                .filter(|arg| arg.marker == Some(Convention::Edit))
-                .map(|arg| &arg.value)
+                .filter_map(|arg| match arg.marker {
+                    Some(Convention::Edit) => Some((Convention::Edit, &arg.value)),
+                    Some(Convention::Take) if with_take => Some((Convention::Take, &arg.value)),
+                    _ => None,
+                })
                 .collect()
         }
-        let edits = match &expr.kind {
-            ExprKind::Call { args, .. } => edit_args(args),
+        let places = match &expr.kind {
+            ExprKind::Call { args, .. } => marked_args(args, with_take),
             ExprKind::MethodCall {
                 receiver,
                 target,
                 args,
                 ..
             } => {
-                let mut edits = edit_args(args);
+                let mut places = marked_args(args, with_take);
                 if *receiver == Some(Convention::Edit) {
-                    edits.insert(0, &**target);
+                    places.insert(0, (Convention::Edit, &**target));
                 }
-                edits
+                places
             }
             _ => return,
         };
-        if edits.is_empty() {
+        if places.is_empty() {
             return;
         }
         let uses: Vec<&Expr> = with
@@ -585,10 +606,10 @@ impl<'a> Checker<'_, 'a, '_> {
             })
             .flat_map(|call| call.args.iter().map(|arg| &arg.value))
             .collect();
-        // One diagnostic per root binding: two `edit` arguments of one binding are reported
+        // One diagnostic per root binding: two marked arguments of one binding are reported
         // among the arguments already.
         let mut reported: Vec<String> = Vec::new();
-        for place in edits {
+        for (marker, place) in places {
             let Some((root, _)) = place_root(place) else {
                 continue;
             };
@@ -604,16 +625,23 @@ impl<'a> Checker<'_, 'a, '_> {
             else {
                 continue;
             };
+            let word = marker.as_str();
+            let again = if marker == Convention::Take {
+                "also use it"
+            } else {
+                "use it again"
+            };
             let mut diagnostic = self.report.make(
                 Code::U2018,
                 other,
                 format!(
-                    "`{name}` is passed as `edit` in this call, so the call cannot use it again, its `with` bindings included"
+                    "`{name}` is passed as `{word}` in this call, so the call cannot {again}, its `with` bindings included"
                 ),
             );
-            diagnostic
-                .related
-                .push(self.report.related(place.span, "passed as `edit` here"));
+            diagnostic.related.push(
+                self.report
+                    .related(place.span, format!("passed as `{word}` here")),
+            );
             self.report.push(diagnostic);
             reported.push(name);
         }
