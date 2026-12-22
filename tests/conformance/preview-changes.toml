@@ -330,7 +330,8 @@ kind = "stricter"
 ref = "-"
 issue = 3257
 
-# New cases of #3212 (Owner decision 178 of 2026-12-22): a dependency's module is held to the
+# New cases of #3212 (Owner decision 178 of 2026-12-22; a security fix by Owner decision 180,
+# so its entries are of kind `fix`): a dependency's module is held to the
 # smaller of its own `checked` budget and the root's (`spec/06 §6`, `spec/30 §12`). The previous
 # release accepts each case below, holding it to the root's budget (1, 2 and 1), and the
 # candidate reports U7003, holding it to the dependency's own smaller budget (0, 1 and 0). No case
@@ -341,20 +342,30 @@ issue = 3257
 [[change]]
 case = "project/ita_path_dep_checked_over_own_budget_error"
 edition = "0.5"
-kind = "stricter"
+kind = "fix"
 ref = "-"
 issue = 3212
 
 [[change]]
 case = "project/ita_path_dep_checked_over_own_nonzero_budget_error"
 edition = "0.5"
-kind = "stricter"
+kind = "fix"
 ref = "-"
 issue = 3212
 
 [[change]]
 case = "project/ita_path_dep_checked_over_own_budget_edition_0_4_error"
 edition = "0.4"
-kind = "stricter"
+kind = "fix"
+ref = "-"
+issue = 3212
+
+# Owner decision 180: the report-only difference of this new case (the report's `escapes.checked`
+# gives the dependency module's applied budget) is covered at stage 2 by the same security fix.
+
+[[change]]
+case = "project/ita_path_dep_checked_own_budget_below_root"
+edition = "0.5"
+kind = "fix"
 ref = "-"
 issue = 3212
