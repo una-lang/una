@@ -1289,6 +1289,9 @@ pub fn project(package: &Package) -> (Manifest, Vec<Diagnostic>) {
                 edition: settings.edition,
                 // ADR 0122 rule 50: the dependency is checked under its own profile.
                 profile: settings.profile,
+                // `spec/06 §6`, `spec/30 §12` rule 4 (#3212): and under its own budget of
+                // `checked`, which its `escapes` section gives.
+                checked_per_module: settings.checked_per_module,
             });
             let manifest_text = package.sources.file(manifest_id).text();
             manifest.boundaries.push(una_project::Boundary {

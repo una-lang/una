@@ -1,0 +1,17 @@
+-- test: a dependency's module is held to the `checked` budget of its own `ita.una`, 0 without an `escapes` section, not to the root's budget of 1 (#3212)
+-- spec: spec/06 §6
+-- expect: error U7003 at deps/util/src/num.una:8:3
+module main
+
+-- Rule: `spec/06 §6`; `spec/30 §12` rules 1, 2 and 4 (a dependency's `escapes` section is read, allowed, and its modules are checked as when the package is checked alone); `spec/13 §6`.
+
+import util.num (natural)
+
+pub kind MainError = | Bad
+
+pub double(x: Int) -> Int
+  fails MainError
+=
+  const n = natural(x)
+    if error fail Bad
+  n + n

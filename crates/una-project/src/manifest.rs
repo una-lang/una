@@ -81,6 +81,10 @@ pub struct Mount {
     /// The profile of its `ita.una`, `app` when it names none, under which its modules are
     /// checked whatever the root's is (ADR 0122 rule 50, ADR 0109 amendment of 2026-10-19).
     pub profile: Profile,
+    /// `checked per module` of its `ita.una`'s `escapes` section, 0 without one: the budget of
+    /// `checked` that each of its modules is held to, whatever the root's is (`spec/06 §6`,
+    /// `spec/30 §12` rules 1, 2 and 4, #3212).
+    pub checked_per_module: u64,
 }
 
 impl Manifest {
@@ -90,6 +94,16 @@ impl Manifest {
         self.mounts
             .iter()
             .find(|mount| path.starts_with(&mount.src))
+    }
+
+    /// The `checked` budget of each mounted dependency, by its local name (`spec/06 §6`,
+    /// #3212): built once in O(m log m) for m mounts, so that the budget of a module is one
+    /// O(log m) lookup. A module of the root has [`Manifest::checked_per_module`].
+    pub fn checked_budgets(&self) -> BTreeMap<&str, u64> {
+        self.mounts
+            .iter()
+            .map(|mount| (mount.local.as_str(), mount.checked_per_module))
+            .collect()
     }
 }
 

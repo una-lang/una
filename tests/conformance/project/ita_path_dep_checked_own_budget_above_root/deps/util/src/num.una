@@ -1,0 +1,13 @@
+module num
+
+pub kind NumError = Negative | Large
+
+pub natural(x: Int) -> Int
+  fails NumError
+=
+  checked(x, it >= 0) else fail Negative
+
+pub small(x: Int) -> Int
+  fails NumError
+=
+  checked(x, it < 100) else fail Large

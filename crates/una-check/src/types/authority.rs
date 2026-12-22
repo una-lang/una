@@ -4408,7 +4408,10 @@ pub(crate) fn via_clock_timing(env: &Env<'_>, findings: &Findings, report: &mut 
 }
 
 /// U7003: each module uses `checked` at most `[escape_budget] checked_per_module` times; the
-/// first use beyond the budget is reported, with the later ones related (`spec/06 §6`).
+/// first use beyond the budget is reported, with the later ones related (`spec/06 §6`). The
+/// budget is that of the module's own package: a dependency's module has the `escapes` section
+/// of its own `ita.una`, 0 without one, never the root's (`spec/30 §12` rules 1, 2 and 4,
+/// #3212). Cost: one O(log m) lookup per module that uses `checked`, for m dependencies.
 pub(crate) fn budget(
     env: &Env<'_>,
     findings: &Findings,
@@ -4419,26 +4422,43 @@ pub(crate) fn budget(
     for (module, span) in &findings.checked {
         by_module.entry(*module).or_default().push(*span);
     }
-    let allowed = usize::try_from(settings.checked_per_module).unwrap_or(usize::MAX);
-    // The budget in the words of the package's manifest (#2626).
-    let (budget, raise) = match settings.format {
+    let budgets = settings.checked_budgets();
+    // The budget in the words of the package's manifest (#2626); a dependency's is always
+    // `ita.una` (ADR 0122 rule 47).
+    let words = |format: una_project::Format| match format {
         una_project::Format::Toml => (
-            "`[escape_budget] checked_per_module`",
-            "raise `checked_per_module` in `[escape_budget]` of `una.toml`",
+            "`[escape_budget] checked_per_module`".to_owned(),
+            "raise `checked_per_module` in `[escape_budget]` of `una.toml`".to_owned(),
         ),
         una_project::Format::Ita => (
-            "`checked per module` in the `escapes` section",
-            "raise `checked per module` in the `escapes` section of `ita.una`",
+            "`checked per module` in the `escapes` section".to_owned(),
+            "raise `checked per module` in the `escapes` section of `ita.una`".to_owned(),
         ),
     };
     for (module, spans) in by_module {
+        let info = env.modules.get(module);
+        let mount = info.and_then(|m| m.mount);
+        let (own, (budget, raise)) = match mount {
+            // A mount always has its budget; a missing one is the strictest, 0.
+            Some(local) => (
+                budgets.get(local).copied().unwrap_or(0),
+                (
+                    format!("`checked per module` in the `escapes` section of `{local}`"),
+                    format!(
+                        "raise `checked per module` in the `escapes` section of the `ita.una` of `{local}`"
+                    ),
+                ),
+            ),
+            None => (settings.checked_per_module, words(settings.format)),
+        };
+        let allowed = usize::try_from(own).unwrap_or(usize::MAX);
         if spans.len() <= allowed {
             continue;
         }
         let Some(first) = spans.get(allowed) else {
             continue;
         };
-        let path = env.modules.get(module).map_or("", |m| m.path.as_str());
+        let path = info.map_or("", |m| m.path.as_str());
         let mut diagnostic = report.make(
             Code::U7003,
             *first,
