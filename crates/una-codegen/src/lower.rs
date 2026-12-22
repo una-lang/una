@@ -4139,9 +4139,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
                             scope.remove(other);
                             self.release(text, Kind::Text);
                         }
+                        // Each growth or copy is reserved against the memory budget at the
+                        // interpolation (`spec/11 §7`, #3229).
+                        let site = self.site(*span);
                         let mut text = text;
                         for part in values {
-                            text = self.call("una_rt_text_append_owned", &[text, part])?;
+                            text = self.call("una_rt_text_append_owned", &[site, text, part])?;
+                            self.stop_if_refused(text);
                         }
                         return Ok(text);
                     }
@@ -4996,6 +5000,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let stopped = self.call("una_rt_stopped", &[])?;
         self.stop_if(stopped);
         Ok(value)
+    }
+
+    /// Stops the task when the runtime answered `value` 0, which no handle is (a handle is at
+    /// least 2): its call refused an allocation over the memory budget and already stopped the
+    /// run or the task with U6003 at its site (`spec/11 §7`, #3229). A call that fits costs one
+    /// comparison and no runtime call more.
+    fn stop_if_refused(&mut self, value: Value) {
+        let refused = self.builder.ins().icmp_imm_s(IntCC::Equal, value, 0);
+        self.stop_if(refused);
     }
 
     /// Stops the task at once when `stopping` is not 0: for an abort only (see `stop`).
@@ -5916,12 +5929,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     self.retain(empty, Kind::Text);
                     return Ok(empty);
                 };
+                // Each text made is reserved against the memory budget at the interpolation
+                // (`spec/11 §7`, #3229); the text it was made from is released before a refused
+                // one stops the task.
+                let site = self.site(span);
                 let mut owned = false;
                 for &(part, _) in parts {
-                    let joined = self.call("una_rt_text_concat", &[text, part])?;
+                    let joined = self.call("una_rt_text_concat", &[site, text, part])?;
                     if owned {
                         self.release(text, Kind::Text);
                     }
+                    self.stop_if_refused(joined);
                     text = joined;
                     owned = true;
                 }

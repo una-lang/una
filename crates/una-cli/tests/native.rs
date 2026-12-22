@@ -2356,6 +2356,88 @@ fn an_executable_loop_over_its_memory_budget_is_u6003() {
 }
 
 #[test]
+fn an_interpolation_past_the_budget_is_u6003_at_its_line_in_both_backends() {
+    // #3229: the text of 6 MiB that `"{t}{t}"` makes does not fit beside `t`, 3 MiB, under
+    // 8 MiB, so native code, which reserves it before it allocates it, stops with U6003 at the
+    // interpolation, as `una run` does. Without the reservation the text fitted under the
+    // allocator's hard ceiling of twice the budget and the stop moved to the next call; past
+    // the ceiling the executable aborted ("memory allocation of 360448 bytes failed", exit
+    // code 134, in the conformance case `interpolation_memory_budget`). Within 64 MiB both
+    // complete.
+    let name = "grow_text";
+    let program = "module grow_text\n\ncount(t: Text) -> Int = t.len\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  let edit t = \"abc\"\n  for i in 0..<20\n    t = \"{t}{t}\"\n  let wide = \"{t}{t}\"\n  @console.print(\"wide {count(t)} {count(wide)}\")\n";
+    let dir = package(name, "", &[("src/grow_text.una", program)]);
+    std::fs::write(
+        dir.join("una.toml"),
+        "[package]\nname = \"grow_text\"\nversion = \"0.1.0\"\nedition = \"0.2\"\n\n[run]\nentry = \"grow_text\"\ngrants = [\"console\"]\n",
+    )
+    .unwrap();
+    let built = una(&dir, &["build"]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let expected = "[U6003] Error: this call exceeds the memory limit of 8 MiB\n";
+    let native = native_run(&dir, name, "8");
+    let run = una(&dir, &["run", "--max-memory", "8"]);
+    for (engine, output) in [("native", &native), ("una run", &run)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{engine}: {stderr}");
+        assert!(stderr.starts_with(expected), "{engine}: {stderr}");
+        assert!(
+            stderr.contains("src/grow_text.una:11:14"),
+            "{engine}: {stderr}"
+        );
+        assert!(output.stdout.is_empty(), "{engine}");
+    }
+    let native = native_run(&dir, name, "64");
+    let run = una(&dir, &["run", "--max-memory", "64"]);
+    for (engine, output) in [("native", &native), ("una run", &run)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{engine}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "wide 3145728 6291456\n",
+            "{engine}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_interpolation_past_the_budget_in_a_task_is_u6003_at_its_line_in_both_backends() {
+    // #3229: a task's interpolation whose text does not fit stops the task there, and its block
+    // reports U6003 at the interpolation, in both engines. Native code answers 0 for the
+    // refused text, and the task leaves on that answer with no runtime call more per
+    // interpolation; the sibling task completes.
+    let name = "grow_text_task";
+    let program = "module grow_text_task\n\ngrow(n: Int) -> Int\n=\n  let edit t = \"abcdefgh\"\n  for i in 0..<n\n    t = \"{t}{t}\"\n  t.len\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"start\")\n  together\n    let a = grow(40)\n    let b = grow(3)\n  @console.print(\"done {a} {b}\")\n";
+    let dir = package(name, "", &[("src/grow_text_task.una", program)]);
+    std::fs::write(
+        dir.join("una.toml"),
+        "[package]\nname = \"grow_text_task\"\nversion = \"0.1.0\"\nedition = \"0.2\"\n\n[run]\nentry = \"grow_text_task\"\ngrants = [\"console\"]\n",
+    )
+    .unwrap();
+    let built = una(&dir, &["build"]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let expected = "[U6003] Error: this call exceeds the memory limit of 8 MiB\n";
+    let native = native_run(&dir, name, "8");
+    let run = una(&dir, &["run", "--max-memory", "8"]);
+    for (engine, output) in [("native", &native), ("una run", &run)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{engine}: {stderr}");
+        assert!(stderr.starts_with(expected), "{engine}: {stderr}");
+        assert!(
+            stderr.contains("src/grow_text_task.una:7:9"),
+            "{engine}: {stderr}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "start\n",
+            "{engine}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_json_parse_over_its_memory_budget_is_u6003_in_both_engines() {
     // #314 (review finding H-2): `parse_json` checks the budget as it reads, so a large
     // input ends with U6003 at the call, in the interpreter and natively, rather than with an

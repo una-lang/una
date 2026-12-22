@@ -1,0 +1,19 @@
+-- test: `t = "{t}{p}"` appends to `t` in place, and reserves each growth of its buffer, with the copy of the part it appends, against the memory budget before it allocates it, so a text that outgrows its budget of 1 MiB stops with U6003 at the interpolation, never an abort of the process at the allocator's hard ceiling of twice the budget. The buffer doubles, so its growths are O(log n) for n bytes. Where each engine runs out is not exact (ADR 0061 rule 5), but each stops at the interpolation, with nothing printed, so the engines agree. Without the reservation native code grew the buffer unchecked, and the run stopped at the loop or aborted (#3229)
+-- spec: spec/11 §7
+-- grant: console
+-- expect: error U6003 at src/main.una:18:9
+module main
+
+--- The length of `t`, at a call, where both engines check the memory budget.
+length_of(t: Text) -> Int = t.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var p = "abcdefgh"
+  for i in 0..<7
+    p = "{p}{p}"
+  var t = ""
+  for i in 0..<4096
+    t = "{t}{p}"
+  @console.print("built {length_of(t)}")
