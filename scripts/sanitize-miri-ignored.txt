@@ -21,6 +21,8 @@ ffi::tests::a_refused_task_aborts_the_run_scenario
 ffi::tests::a_replace_of_an_empty_pattern_scenario
 ffi::tests::a_set_outside_the_list_aborts_the_run
 ffi::tests::a_set_outside_the_list_copied_scenario
+ffi::tests::a_set_outside_the_list_list_scenario
+ffi::tests::a_set_outside_the_list_owned_list_scenario
 ffi::tests::a_set_outside_the_list_owned_scenario
 ffi::tests::a_slice_before_the_text_scenario
 ffi::tests::a_slice_ending_before_it_starts_scenario
