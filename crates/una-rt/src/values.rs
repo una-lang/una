@@ -3829,6 +3829,22 @@ fn set_outside(site: i64) -> i64 {
 /// against the memory budget before it is allocated; when it does not fit, the run or the task
 /// stops with U6003 at `site`, and the answer is 0, which the caller drops (#3199).
 pub fn set(site: i64, xs: i64, index: i64, item: i64) -> i64 {
+    if set_position(xs, index).is_none() {
+        return set_outside(site);
+    }
+    // 0: the copy did not fit the memory budget, and the run or the task stopped (#3199).
+    match set_list(site, xs, index, item) {
+        0 => 0,
+        updated => with_unit(updated),
+    }
+}
+
+/// [`set`]'s new list alone, with its one reference, for a call site that binds the call's two
+/// results at once: the result `unit` needs no word, so no tuple is made (ADR 0107 rule 6,
+/// #1497). Outside the range, the run aborts at the call `site` as [`set`] does. O(n). The copy
+/// is reserved against the memory budget before it is allocated, as in [`set`]; when it does not
+/// fit, the run or the task stops with U6003 at `site`, and the answer is 0 (#3199).
+pub fn set_list(site: i64, xs: i64, index: i64, item: i64) -> i64 {
     let Some(position) = set_position(xs, index) else {
         return set_outside(site);
     };
@@ -3840,7 +3856,12 @@ pub fn set(site: i64, xs: i64, index: i64, item: i64) -> i64 {
         retain(item);
         release(std::mem::replace(cell, item));
     }
-    let updated = alloc(Object::List(cells));
+    alloc(Object::List(cells))
+}
+
+/// The tuple of `updated`, whose reference it takes over, and `unit`: the two results of a
+/// `set` (`spec/17 §4`).
+fn with_unit(updated: i64) -> i64 {
     let tuple = data(0);
     push(tuple, updated);
     release(updated);
@@ -3852,13 +3873,29 @@ pub fn set(site: i64, xs: i64, index: i64, item: i64) -> i64 {
 /// last use (#30): the item is replaced in place when nothing else holds the list, and the list
 /// is copied otherwise. Outside the range, the run aborts at the call `site` (#480).
 pub fn set_owned(site: i64, xs: i64, index: i64, item: i64) -> i64 {
+    if set_position(xs, index).is_none() {
+        return set_outside(site);
+    }
+    // 0: the copy did not fit the memory budget, and the run or the task stopped (#3199).
+    match set_owned_list(site, xs, index, item) {
+        0 => 0,
+        updated => with_unit(updated),
+    }
+}
+
+/// [`set_owned`]'s list alone, which holds the reference the caller gave up, for a call site
+/// that binds the call's two results at once, with no tuple (ADR 0107 rule 6, #1497): `xs`
+/// itself, updated in place, when nothing else holds it, in O(1); else a copy, in O(n).
+/// Outside the range, the run aborts at the call `site` as [`set_owned`] does. A copy past the
+/// memory budget stops the run or the task with U6003 at `site`, and the answer is 0 (#3199).
+pub fn set_owned_list(site: i64, xs: i64, index: i64, item: i64) -> i64 {
     let Some(position) = set_position(xs, index) else {
         return set_outside(site);
     };
     if !unique(xs) {
-        let tuple = set(site, xs, index, item);
+        let updated = set_list(site, xs, index, item);
         release(xs);
-        return tuple;
+        return updated;
     }
     retain(item);
     let old = with_cells(xs, |cells| {
@@ -3869,11 +3906,7 @@ pub fn set_owned(site: i64, xs: i64, index: i64, item: i64) -> i64 {
     .flatten();
     // `set_position` found the cell, so `old` is the item it held.
     release(old.unwrap_or(item));
-    let tuple = data(0);
-    push(tuple, xs);
-    release(xs);
-    push(tuple, 0);
-    tuple
+    xs
 }
 
 /// A variant or record at position `tag`, made from `old`, a value of the same kind that the
@@ -5624,6 +5657,31 @@ mod tests {
         assert_eq!(field(tuple, 0), updated);
         release(tuple);
         release(other);
+        // The entries that return the list alone (ADR 0107 rule 6, #1497) make no tuple: held
+        // once, the list is updated in place and comes back itself; held twice, it is copied.
+        let objects = live();
+        let xs = list();
+        push(xs, n(1));
+        push(xs, n(2));
+        let same = set_owned_list(0, xs, n(0), n(-3));
+        assert_eq!(same, xs);
+        assert_eq!(int_value(field(same, 0)).to_string(), "-3");
+        assert_eq!(copies(), before.1 + 1);
+        retain(same);
+        let copy = set_owned_list(0, same, n(1), n(-4));
+        assert_ne!(copy, same);
+        assert_eq!(copies(), before.1 + 2);
+        assert_eq!(int_value(field(same, 1)).to_string(), "2");
+        assert_eq!(int_value(field(copy, 1)).to_string(), "-4");
+        let fresh = set_list(0, copy, n(0), n(5));
+        assert_eq!(copies(), before.1 + 3);
+        assert_eq!(int_value(field(copy, 0)).to_string(), "-3");
+        assert_eq!(int_value(field(fresh, 0)).to_string(), "5");
+        // Three lists, and not one tuple.
+        assert_eq!(live() - objects, 3);
+        release(fresh);
+        release(copy);
+        release(same);
         // A record nothing else holds is reused for the new fields.
         let record = data(0);
         push(record, n(1));

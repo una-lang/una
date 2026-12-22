@@ -1188,6 +1188,23 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         expr = rest;
                         continue;
                     }
+                    // ADR 0107 rule 6 (#1497, R6c): `let t = set(xs, i, v) in let (list, unit)
+                    // = t in rest`, with `t` read only there, binds the new list and `unit`
+                    // directly, the list owned by the scope as the tuple's unpacking at its last
+                    // use would own it (#3026), and builds no tuple, in the runtime or here.
+                    if let Bound::Rhs(rhs) = value.as_ref()
+                        && let Some((names, rest)) = set_value(name, rhs, body, &self.reads)
+                    {
+                        let items = self.set_items(rhs, env, scope, catch, body)?;
+                        for ((item, item_ty), &value) in names.iter().zip(&items) {
+                            let item_ty = range::unrefined(item_ty);
+                            let item_kind = kind(&item_ty)?;
+                            scope.push((value, item_kind));
+                            env.insert(item.clone(), (value, item_ty));
+                        }
+                        expr = rest;
+                        continue;
+                    }
                     let kind = kind(ty)?;
                     let bound = match value.as_ref() {
                         Bound::Rhs(rhs) => self.rhs(rhs, ty, env, scope, catch, body)?,
@@ -3495,6 +3512,39 @@ impl<'p> Lowerer<'_, 'p, '_> {
             });
         }
         Ok(passed)
+    }
+
+    /// The two results of the prelude's `set` of a list, `rhs`, whose tuple [`set_value`] binds
+    /// directly (ADR 0107 rule 6, #1497, R6c): the new list, with its own reference, and
+    /// `unit`. At the list's last use in `rest`, the scope gives it up and the runtime updates
+    /// it in place when nothing else holds it (`una_rt_set_owned_list`, #30); otherwise it is
+    /// copied (`una_rt_set_list`). The same arguments, site and stop check as [`Lowerer::rhs`],
+    /// with no tuple.
+    fn set_items(
+        &mut self,
+        rhs: &Rhs,
+        env: &Env,
+        scope: &mut Scope,
+        catch: &Catch,
+        rest: &Expr,
+    ) -> Result<Vec<Value>, CodegenError> {
+        let Rhs::Call { args, span, .. } = rhs else {
+            return Err(internal("the results of a `set` that is no call"));
+        };
+        let values = self.call_words(args, None, env)?;
+        let moved = args
+            .first()
+            .and_then(|list| self.moving(list, env, scope, catch, rest));
+        let entry = match moved {
+            Some(position) => {
+                scope.remove(position);
+                "una_rt_set_owned_list"
+            }
+            None => "una_rt_set_list",
+        };
+        let list = self.set(entry, &values, *span)?;
+        let (unit, _) = self.atom(&Atom::Unit, env)?;
+        Ok(vec![list, unit])
     }
 
     /// The items of a call of a marked function `rhs`, a call or a `declassify`, whose tuple
@@ -6806,6 +6856,37 @@ fn call_value<'e>(
     }
     let items = marked_items(function);
     (items > 0 && names.len() == items).then_some((names.as_slice(), rest.as_ref()))
+}
+
+/// `let tuple = set(xs, index, item) in body`, the prelude's `set` of a list, where `body` is
+/// `let (list, unit) = tuple in rest` and `tuple` is read only there (ADR 0107 rule 6, #1497,
+/// R6c): the two names and `rest`, so the new list and `unit` bind the names with no tuple
+/// between. O(log n) per site with the body's read counts (`Lowerer::reads`), as
+/// [`call_value`].
+fn set_value<'e>(
+    tuple: &str,
+    rhs: &Rhs,
+    body: &'e Expr,
+    reads: &BTreeMap<String, usize>,
+) -> Option<(&'e [(Name, Type)], &'e Expr)> {
+    let Rhs::Call { function, args, .. } = rhs else {
+        return None;
+    };
+    if function.module != PRELUDE_MODULE || function.name != "set" || args.len() != 3 {
+        return None;
+    }
+    let Expr::LetTuple {
+        names,
+        value: Atom::Var(value),
+        body: rest,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    count_work(1);
+    (value == tuple && reads.get(tuple) == Some(&1) && names.len() == 2)
+        .then_some((names.as_slice(), rest.as_ref()))
 }
 
 /// The kinds of the `count` components of the tuple type `ty`.

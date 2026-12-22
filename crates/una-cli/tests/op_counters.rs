@@ -25,6 +25,8 @@
 //!   an option read from a `List[Option[Int]]` passed to generic code; and kernels 1 and 5
 //!   (`==` of two options read by `at` over a `List[U8]`, #3162) at the amendment's sizes,
 //!   10^5, 10^6 and 10^7, by their allocations alone.
+//! - `set` on a list held once, in a loop (ADR 0107 rule 6, #1497, R6c), whose two results
+//!   reach the loop with no tuple.
 //!
 //! The counts were observed on aarch64-apple-darwin. Nothing in them is known to depend on the
 //! platform: the generated code's calls follow the lowering, and the objects and references
@@ -230,6 +232,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("same_at", 1),
     ("same_at_signed", 1),
     ("same_pairs_bool", 1),
+    ("set_in_place", 2),
     ("sum_pairs", 1),
     ("sum_pairs_signed", 1),
     ("sum_pairs_u8", 1),
@@ -2244,6 +2247,142 @@ fn edit_call_results_allocate_nothing_per_call_1497() {
             .windows(2)
             .all(|pair| (pair[0].1, pair[0].2) == (pair[1].1, pair[1].2)),
         "the objects allocated and the calls of una_rt_data grow with the calls: {counts:?}"
+    );
+}
+
+/// ADR 0107 rule 6 (#1497, R6c): `set` on a list that only the loop holds, at its last use, so
+/// the runtime updates it in place. Before R6c, `una_rt_set_owned` made the tuple of the new
+/// list and `unit` at every call, which the loop then took apart: 1,006 objects at 1,000 calls
+/// and 10,006 at 10,000, with 2,000 and 20,000 retains, 3,004 and 30,004 releases, and 1,000
+/// and 10,000 calls each of `una_rt_field` and `una_rt_take_field`. Now the call returns the
+/// list alone, and the objects are the run's own, 6 at every size. The balance, 2, is the
+/// same before and after.
+const SET_IN_PLACE: &str = "module main
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var xs: List[Int] = [0, 0, 0, 0, 0, 0, 0, 0]
+  for i in 0..<SIZE
+    set(edit xs, index: i mod 8, item: i)
+  @console.print(\"{xs.len} {xs.at(index: 7).or_else(default: 0)}\")
+";
+
+#[test]
+fn set_on_a_list_held_once_in_a_loop() {
+    check(&Kernel {
+        name: "set_in_place",
+        source: Source::Shape(SET_IN_PLACE),
+        sizes: [1_000, 10_000],
+        output: ["8 999\n", "8 9999\n"],
+        counts: [
+            &[
+                "objects allocated: 6",
+                "retains: 1000",
+                "releases: 1004",
+                "runtime calls: 6035",
+                "runtime calls to una_rt_at_read: 1",
+                "runtime calls to una_rt_budget: 1000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_mod: 1000",
+                "runtime calls to una_rt_int_text: 2",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_list_len: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 8",
+                "runtime calls to una_rt_release: 1004",
+                "runtime calls to una_rt_retain: 1000",
+                "runtime calls to una_rt_set_owned_list: 1000",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 1004",
+                "runtime calls to una_rt_text_append_owned: 2",
+                "runtime calls to una_rt_text_literal: 2",
+            ],
+            &[
+                "objects allocated: 6",
+                "retains: 10000",
+                "releases: 10004",
+                "runtime calls: 60035",
+                "runtime calls to una_rt_at_read: 1",
+                "runtime calls to una_rt_budget: 10000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_mod: 10000",
+                "runtime calls to una_rt_int_text: 2",
+                "runtime calls to una_rt_list: 1",
+                "runtime calls to una_rt_list_len: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 8",
+                "runtime calls to una_rt_release: 10004",
+                "runtime calls to una_rt_retain: 10000",
+                "runtime calls to una_rt_set_owned_list: 10000",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 10004",
+                "runtime calls to una_rt_text_append_owned: 2",
+                "runtime calls to una_rt_text_literal: 2",
+            ],
+        ],
+    });
+}
+
+/// ADR 0107 rule 6 (#1497, R6c), "the result of `set_owned`: no tuple": `SET_IN_PLACE` at
+/// 1,000, 10,000 and 100,000 calls makes as many objects at every size (the run's own), copies
+/// no list, calls neither `una_rt_set_owned` nor `una_rt_set`, which make the tuple, nor
+/// `una_rt_data`, and keeps its ownership balance. So each call is O(1) and allocates nothing.
+/// The run exits with 0, so the debug runtime found no value still referenced after `main`
+/// and none used after its release (`runtime::run`). The output is checked at each size too.
+#[test]
+fn set_results_allocate_nothing_per_call_1497() {
+    let kernel = Kernel {
+        name: "set_in_place_scaled",
+        source: Source::Shape(SET_IN_PLACE),
+        sizes: [0, 0],
+        output: ["", ""],
+        counts: [&[], &[]],
+    };
+    let mut counts = Vec::new();
+    for size in [1_000_usize, 10_000, 100_000] {
+        let (output, report) = run(&kernel, size);
+        assert_eq!(output, format!("8 {}\n", size - 1), "at {size}");
+        if !cfg!(debug_assertions) {
+            assert!(
+                report.is_empty(),
+                "a release runtime reported counts: {report:?}"
+            );
+            continue;
+        }
+        assert_eq!(
+            count(&report, "lists, maps and texts copied"),
+            0,
+            "at {size}"
+        );
+        assert_eq!(balance(&report), 2, "at {size}");
+        for entry in ["una_rt_set_owned", "una_rt_set", "una_rt_data"] {
+            assert_eq!(called(&report, entry), 0, "{entry} at {size}");
+        }
+        assert_eq!(
+            called(&report, "una_rt_set_owned_list"),
+            i64::try_from(size).unwrap(),
+            "at {size}"
+        );
+        counts.push((size, count(&report, "objects allocated")));
+    }
+    assert!(
+        counts.windows(2).all(|pair| pair[0].1 == pair[1].1),
+        "the objects allocated grow with the calls: {counts:?}"
     );
 }
 

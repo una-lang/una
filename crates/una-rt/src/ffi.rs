@@ -396,6 +396,8 @@ exported! {
     una_rt_set => values::set, (site, xs, index, item);
     una_rt_append_owned => values::append_owned, (site, xs, item);
     una_rt_set_owned => values::set_owned, (site, xs, index, item);
+    una_rt_set_list => values::set_list, (site, xs, index, item);
+    una_rt_set_owned_list => values::set_owned_list, (site, xs, index, item);
     una_rt_map_len => values::map_len, (map);
     una_rt_map_has => values::map_has, (map, key);
     una_rt_map_get => values::map_get, (map, key);
@@ -1548,6 +1550,8 @@ mod tests {
     /// of its own since an abort ends the process.
     const SET_COPIED: &str = "ffi::tests::a_set_outside_the_list_copied_scenario";
     const SET_OWNED: &str = "ffi::tests::a_set_outside_the_list_owned_scenario";
+    const SET_LIST: &str = "ffi::tests::a_set_outside_the_list_list_scenario";
+    const SET_OWNED_LIST: &str = "ffi::tests::a_set_outside_the_list_owned_list_scenario";
 
     /// The site of the `set` call in the scenarios.
     const SET_META: &str = r#"{"grants":[],"uses":[],"sites":[{"file":"src/s.una","start":{"line":7,"col":3},"end":{"line":7,"col":33}}]}"#;
@@ -1579,13 +1583,38 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "run by `a_set_outside_the_list_aborts_the_run`, in a process of its own"]
+    fn a_set_outside_the_list_list_scenario() {
+        runtime::start(&[], SET_META, || {
+            let xs = values::list();
+            values::push(xs, values::int_word(&1.into()));
+            let list = values::set_list(0, xs, values::int_word(&1.into()), 0);
+            eprintln!("{MARK}: set returned {list}");
+            0
+        });
+    }
+
+    #[test]
+    #[ignore = "run by `a_set_outside_the_list_aborts_the_run`, in a process of its own"]
+    fn a_set_outside_the_list_owned_list_scenario() {
+        runtime::start(&[], SET_META, || {
+            let xs = values::list();
+            values::push(xs, values::int_word(&1.into()));
+            let list = values::set_owned_list(0, xs, values::int_word(&(-1).into()), 0);
+            eprintln!("{MARK}: set returned {list}");
+            0
+        });
+    }
+
+    #[test]
     #[cfg_attr(miri, ignore = "runs a process of its own, which Miri cannot")]
     fn a_set_outside_the_list_aborts_the_run() {
         // #480, `spec/17 §7.3`: `set`'s `requires` keeps its index in range, and outside it the
         // interpreter aborts with a fault. Native code used to leave the list unchanged and go
         // on; now both the copying and the in-place update abort at the call with U8001, the
-        // interpreter's message, and exit code 3, and nothing after them runs.
-        for scenario in [SET_COPIED, SET_OWNED] {
+        // interpreter's message, and exit code 3, and nothing after them runs. So do the entries
+        // that return the list alone, with no tuple (ADR 0107 rule 6, #1497).
+        for scenario in [SET_COPIED, SET_OWNED, SET_LIST, SET_OWNED_LIST] {
             let output = Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--ignored",
