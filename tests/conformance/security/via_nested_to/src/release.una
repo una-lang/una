@@ -1,0 +1,12 @@
+trusted module release
+
+pub kind Pos = Int where it > 0
+
+pub policy lower
+  from internal List[Int]
+  to public List[Pos]
+  via clamp
+  purpose "show counts"
+  owner ops
+
+clamp(ns: internal List[Int]) -> public List[Int] = ns

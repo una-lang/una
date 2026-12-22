@@ -1,0 +1,35 @@
+-- test: edition 0.4: a via whose list element or Option payload differs in refinement from its policy's from or to type is U4005 at each via (#2889)
+-- spec: spec/07 §5, §7
+-- expect: error U4005 at src/release.una:13:7
+-- expect: error U4005 at src/release.una:22:7
+-- expect: error U4005 at src/release.una:31:7
+trusted module release
+
+pub kind Pos = Int where it > 0
+
+pub policy to_list
+  from internal List[Pos]
+  to public List[Pos]
+  via clamp
+  purpose "show counts"
+  owner ops
+
+clamp(ns: internal List[Pos]) -> public List[Int] = ns
+
+pub policy from_list
+  from internal List[Int]
+  to public Int
+  via count
+  purpose "show counts"
+  owner ops
+
+count(ns: internal List[Pos]) -> public Int = ns.len
+
+pub policy to_option
+  from internal Pos
+  to public Option[Pos]
+  via wrap
+  purpose "show counts"
+  owner ops
+
+wrap(n: internal Pos) -> public Option[Int] = Some(n)

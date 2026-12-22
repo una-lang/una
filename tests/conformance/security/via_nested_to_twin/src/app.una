@@ -1,0 +1,8 @@
+-- test: the accepted twin of via_nested_to: a via whose list element has the refinement of the policy's to type (#2889)
+-- spec: spec/07 §5, §7
+-- expect: ok
+module app
+
+import release (Pos, lower)
+
+pub shown(ns: internal List[Pos]) -> List[Pos] = lower(ns)

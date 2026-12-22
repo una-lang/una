@@ -2592,22 +2592,17 @@ fn predicate_body_span(body: &una_syntax::ast::Body) -> Span {
 }
 
 /// Whether two written types carry the same refinements (ADR 0047 rule 1): the same refined
-/// kinds and ranges, in order, and the same refinements of the function types they contain.
-/// A range compares by its text, wherever it is written.
+/// kinds and ranges, in order, at the top and at every nested position (list elements, map
+/// keys and values, `Option` and `Result` payloads, type arguments, #2889), and the same
+/// refinements of the function types they contain. A range compares by its text, wherever it
+/// is written. O(size of the types).
 /// D-169: ADR 0047 does not say whether an alias without a `where` clause of
 /// its own, `kind P2 = Pos`, is another refined kind than `Pos`; it carries exactly the
 /// refinements of `Pos`, so the policy call's check against `from` still meets every
 /// assumption of the `via` body, and it matches.
 fn same_refinements(a: &Declared, b: &Declared) -> bool {
-    let same = |x: &Refinement, y: &Refinement| match (x, y) {
-        (Refinement::Range(x, _), Refinement::Range(y, _)) => x == y,
-        (x, y) => x == y,
-    };
-    a.refinements.len() == b.refinements.len()
-        && a.refinements
-            .iter()
-            .zip(&b.refinements)
-            .all(|(x, y)| same(x, y))
+    super::ty::same_refinement_list(&a.refinements, &b.refinements)
+        && a.base.same_nested_refinements(&b.base)
         && !super::call::refinement_flow(&a.base, &b.base)
         && !super::call::refinement_flow(&b.base, &a.base)
 }

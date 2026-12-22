@@ -1,0 +1,12 @@
+trusted module release
+
+pub kind Pos = Int where it > 0
+
+pub policy lower
+  from internal Int
+  to public Option[Pos]
+  via wrap
+  purpose "show counts"
+  owner ops
+
+wrap(n: internal Int) -> public Option[Int] = Some(n)
