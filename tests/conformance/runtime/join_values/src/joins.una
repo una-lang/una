@@ -1,4 +1,4 @@
--- test: the values an `if` or a `when` that updates bindings carries to its join travel to it with no tuple between, in both engines (ADR 0107 rule 6, amendment of 2026-12-20 on joins): an `if` with no `else` that updates an `Int` and a list held once, in a loop; an `if` with `else` that updates a text and a list read again after the join; an `if` whose value is used beside its updates; a `when` whose arms bind fields of the scrutinee and update with them; nested branches; branches that `skip` and `stop`; a function whose `if` updates its `edit` parameters after a branch that fails, which leaves the caller's bindings at their values from before; and an `if` that replaces a record, its other branch reading the record's fields
+-- test: the values an `if` or a `when` that updates bindings carries to its join travel to it with no tuple between, in both engines (ADR 0107 rule 6, amendment of 2026-12-20 on joins): an `if` with no `else` that updates an `Int` and a list held once, in a loop; an `if` with `else` that updates a text and a list read again after the join; an `if` whose value is used beside its updates; a `when` whose arms bind fields of the scrutinee and update with them; nested branches; branches that `skip` and `stop`; a function whose `if` updates its `edit` parameters after a branch that fails, which leaves the caller's bindings at their values from before; an `if` that replaces a record, its other branch reading the record's fields; and a valued `when` in a function with `edit` parameters whose arm fails after it updated one, while a list of the function's scope that the `when` reads is still live after it, which leaves the caller's bindings at their values from before the call
 -- spec: spec/17 §4
 -- grant: console
 -- expect: run-output "guarded: 90 [0, 2, 4, 6, 8, 10, 12, 14, 16, 18] 10"
@@ -9,6 +9,7 @@
 -- expect: run-output "exits: 11 7 [1, 3, 5]"
 -- expect: run-output "failed: 2 -1 [1, 2] 3"
 -- expect: run-output "replaced: 4 2 16"
+-- expect: run-output "picked: high 3 2 | refused | mid 2 2 | low 2 | [5, 0] 3"
 module joins
 
 pub kind Tone = Low | Mid | High(level: Int)
@@ -161,6 +162,44 @@ replaced(n: Int) -> Text
       last = p.x + p.y + i
   "{p.x} {moved} {last}"
 
+--- A valued `when` whose `High` arm fails, after it updated `tally`, while `local`, a list
+--- of the function's scope that the arms read and the line after the `when` reads again, is
+--- still live: the failure releases it with the branch's words (ADR 0107 rule 6, "On a
+--- failure").
+pick(edit tally: List[Int], edit seen: Int, tone: Tone) -> Text
+  fails Refusal
+=
+  const local = ["tmp", "{seen}"]
+  const label = when tone
+    is High(level) ->
+      tally = tally.append(item: level + local.len)
+      if level mod 2 == 0
+        fail Refused
+      seen = seen + 1
+      "high {level}"
+    is Mid ->
+      seen = seen + local.len
+      "mid {local.len}"
+    is Low ->
+      tally = tally.append(item: 0)
+      "low"
+  "{label} {local.len}"
+
+--- `pick` accepted, refused, and accepted again by each other arm.
+picked() -> Text
+=
+  var tally: List[Int] = []
+  var seen = 0
+  const first = pick(edit tally, edit seen, tone: High(level: 3))
+    if error use "refused"
+  const second = pick(edit tally, edit seen, tone: High(level: 4))
+    if error use "refused"
+  const third = pick(edit tally, edit seen, tone: Mid)
+    if error use "refused"
+  const fourth = pick(edit tally, edit seen, tone: Low)
+    if error use "refused"
+  "{first} | {second} | {third} | {fourth} | {tally} {seen}"
+
 pub main() -> Unit
   uses @console: Console[print]
 =
@@ -172,3 +211,4 @@ pub main() -> Unit
   @console.print("exits: {exits(xs: [1, 0, 2, 3, 0, 5, 200, 7])}")
   @console.print("failed: {failed()}")
   @console.print("replaced: {replaced(n: 8)}")
+  @console.print("picked: {picked()}")
