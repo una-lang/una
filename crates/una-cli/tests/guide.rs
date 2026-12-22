@@ -2241,6 +2241,17 @@ const NOTES_PARTS: [&str; 4] = [
     "## Platforms",
 ];
 
+/// Whether the `una` under test is a development build, which says so on the last line of its
+/// `--version` (ADR 0124 rule 19).
+fn development_build() -> bool {
+    let output = Command::new(pinned_una::una_with_runtime())
+        .env("HOME", env!("CARGO_TARGET_TMPDIR"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).ends_with("development build\n")
+}
+
 /// The workspace's version, as `Cargo.toml` writes it.
 fn workspace_version() -> String {
     let manifest = std::fs::read_to_string(repository().join("Cargo.toml")).unwrap();
@@ -2407,7 +2418,7 @@ fn check_notes_package(path: &str, dir: &Path, files: &[&Block]) {
 /// release refuses names its code in a `-- fails with` line; the "Now" block checks clean and
 /// canonical, declares at least one test (#2619), and `una test` runs its tests. No other block,
 /// attribute or fence is accepted.
-fn check_release_notes(version: &str, base: usize) -> [usize; 4] {
+fn check_release_notes(version: &str, base: usize) -> [usize; 5] {
     let path = format!("{RELEASE_NOTES}/{version}.md");
     let root = repository();
     let text = std::fs::read_to_string(root.join(&path)).unwrap();
@@ -2421,7 +2432,7 @@ fn check_release_notes(version: &str, base: usize) -> [usize; 4] {
         );
     }
     let all = blocks(&text);
-    let mut counted = [0; 4];
+    let mut counted = [0; 5];
     // The line of a "Before" block that its "Now" block has not followed yet.
     let mut before: Option<usize> = None;
     // The directory of the code that the next commands run in.
@@ -2627,6 +2638,15 @@ fn check_release_notes(version: &str, base: usize) -> [usize; 4] {
                         counted[2] += 1;
                         continue;
                     }
+                    // A development build after a release keeps its version until the next
+                    // release commit, but is not that release: once it serves an edition that
+                    // the release does not, as edition `0.6` (#3462), its `--version` differs
+                    // from what the release printed. That one block is pinned in the notes of
+                    // the release, and is compared by the release's own build only.
+                    if args == "--version" && development_build() {
+                        counted[4] += 1;
+                        continue;
+                    }
                 }
                 let dir = match value("in") {
                     Some(dir) => {
@@ -2796,14 +2816,17 @@ fn every_release_note_has_the_parts_of_the_format() {
 fn every_example_of_the_release_notes_is_checked() {
     // #2134: the notes of every release are checked with this `una`, as the guides are; the
     // notes of the workspace's version pin no output to a release, so each one they show is
-    // compared, and they show at least one.
+    // compared, and they show at least one. The one exception is their `--version` block, which
+    // a development build after the release no longer prints once it serves another edition
+    // (#3462): it may be pinned to the release, and then the release's own build compares it.
     let current = workspace_version();
     for (index, version) in noted_versions().iter().enumerate() {
-        let [_, shown, pinned, _] = check_release_notes(version, 6_000_000 + index * 100_000);
+        let [_, shown, pinned, _, moved] =
+            check_release_notes(version, 6_000_000 + index * 100_000);
         if *version == current {
             assert!(
-                shown > 0 && pinned == 0,
-                "{RELEASE_NOTES}/{version}.md: {shown} outputs compared, {pinned} not run"
+                shown + moved > 0 && pinned == 0 && moved <= 1,
+                "{RELEASE_NOTES}/{version}.md: {shown} outputs compared, {pinned} not run, {moved} `--version` pinned"
             );
         }
     }

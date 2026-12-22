@@ -349,16 +349,22 @@ pub enum Edition {
     /// `0.4`, collections (ADR 0119, `spec/28`) and the numeric foundation (ADR 0120,
     /// `spec/29` but `F64`), which ADR 0139 rule 6 moves here from edition `0.4`.
     V0_5,
+    /// Edition `0.6`, a preview in development and not released (ADR 0121, as ADR 0139
+    /// extends it; Owner decision 181, #3462): every construct of edition `0.5`, and the
+    /// constructs that target `0.6` as they land. It opens with none, so it accepts and rejects
+    /// what edition `0.5` does, with the same results.
+    V0_6,
 }
 
 impl Edition {
     /// Every edition, oldest first.
-    pub const ALL: [Edition; 5] = [
+    pub const ALL: [Edition; 6] = [
         Edition::V0_1,
         Edition::V0_2,
         Edition::V0_3,
         Edition::V0_4,
         Edition::V0_5,
+        Edition::V0_6,
     ];
 
     /// The edition that collections (ADR 0119) and the numeric foundation (ADR 0120) exist
@@ -372,13 +378,13 @@ impl Edition {
     }
 
     /// Whether this release serves the edition as a preview (`spec/13 §7`, ADR 0121, as its
-    /// amendment of 2026-11-06 extends it): `0.3`, `0.4` and `0.5` until the releases that
-    /// make them stable. `una --version` and the report name the previews by it (ADR 0121
+    /// amendment of 2026-11-06 extends it): `0.3`, `0.4`, `0.5` and `0.6` until the releases
+    /// that make them stable. `una --version` and the report name the previews by it (ADR 0121
     /// rules 7 and 8), and a test checks it against the markers of `spec/13 §7`.
     pub fn is_preview(self) -> bool {
         match self {
             Edition::V0_1 | Edition::V0_2 => false,
-            Edition::V0_3 | Edition::V0_4 | Edition::V0_5 => true,
+            Edition::V0_3 | Edition::V0_4 | Edition::V0_5 | Edition::V0_6 => true,
         }
     }
 
@@ -410,10 +416,12 @@ impl Edition {
             Edition::V0_3 => "0.3",
             Edition::V0_4 => "0.4",
             Edition::V0_5 => "0.5",
+            Edition::V0_6 => "0.6",
         }
     }
 
-    /// Every edition's name, quoted, as a message lists them: `"0.1", "0.2", "0.3", "0.4" and "0.5"`.
+    /// Every edition's name, quoted, as a message lists them: `"0.1", "0.2", "0.3", "0.4", "0.5"
+    /// and "0.6"`.
     pub(crate) fn listed() -> String {
         let names: Vec<String> = Edition::ALL
             .iter()
@@ -434,6 +442,7 @@ impl Edition {
             "0.3" => Some(Edition::V0_3),
             "0.4" => Some(Edition::V0_4),
             "0.5" => Some(Edition::V0_5),
+            "0.6" => Some(Edition::V0_6),
             _ => None,
         }
     }

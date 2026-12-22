@@ -60,7 +60,7 @@ test "2x^2 - 3x + 1 rises by 3 from 1 to 2"
 ## First route
 
 1. Detect what you were given: a directory with `ita.una` (edition `0.4` or later), a directory with `una.toml`, or a single `.una` file.
-2. Run `una --version`. It prints the release and the editions it serves, for example `editions: 0.1, 0.2, 0.3, 0.4, 0.5` and `preview: 0.3, 0.4, 0.5`.
+2. Run `una --version`. It prints the release and the editions it serves, for example `editions: 0.1, 0.2, 0.3, 0.4, 0.5, 0.6` and `preview: 0.3, 0.4, 0.5, 0.6`.
 3. Read the `edition` line of the manifest and pick the guide for it in the table above. A single file is edition `0.1`.
 4. Run `una fmt <path>`, `una check <path>` and `una fix <path>`: the loop of §1.
 

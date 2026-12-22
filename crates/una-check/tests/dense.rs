@@ -27,7 +27,7 @@ fn run(edition: &str, source: &str) -> (Vec<Diagnostic>, TypeCheck) {
         Edition::V0_2 => KeywordSet::V0_2,
         Edition::V0_3 => KeywordSet::V0_3,
         Edition::V0_4 => KeywordSet::V0_4,
-        Edition::V0_5 => KeywordSet::V0_5,
+        Edition::V0_5 | Edition::V0_6 => KeywordSet::V0_5,
     };
     let id = db.add("src/m.una", source.as_bytes());
     let lexed = lex_in(db.file(id), id, &mut interner, keywords);

@@ -424,8 +424,11 @@ fn only_the_edition_error_itself_is_not_a_refusal() {
         let reasons = migrate(&toml, Some(LOCK), None).unwrap_err();
         assert!(reasons.iter().any(|r| r.contains("U7002")), "{reasons:?}");
     }
-    let toml = "[package]\nname = \"a\"\nversion = \"1.0.0\"\nedition = \"0.5\"\n";
-    assert!(migrate(toml, Some(LOCK), None).is_ok());
+    for edition in ["0.5", "0.6"] {
+        let toml =
+            format!("[package]\nname = \"a\"\nversion = \"1.0.0\"\nedition = \"{edition}\"\n");
+        assert!(migrate(&toml, Some(LOCK), None).is_ok(), "{edition}");
+    }
 }
 
 #[test]

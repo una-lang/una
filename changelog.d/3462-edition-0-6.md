@@ -1,0 +1,3 @@
+- **Edition `0.6` opens as a preview, in development and not released** (#3462, Owner decision 181, ADR 0139 rule 6, ADR 0121 as its amendment of 2026-11-06 extends it). `ita.una` may name `edition 0.6`; `una --version` lists it on `editions:` and `preview:`, and the report's `edition.preview` is `true` for it. It has every construct, keyword and rule of edition `0.5` and none of its own yet, so a package of edition `0.6` gets the results it gets in edition `0.5`: the edition test gains the pair `0.5` to `0.6` (#2919), in which every edition `0.5` conformance package checks byte-identically. `una.toml` naming `"0.6"` is U7002 with `una migrate` as its repair, as for `"0.4"` and `"0.5"`. Editions `0.1` to `0.5` do not change.
+editions: none
+kind: none
