@@ -179,3 +179,17 @@ edition = "0.5"
 kind = "fix"
 ref = "-"
 issue = 2889
+
+[[change]]
+case = "security/via_nested_collection"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2889
+
+[[change]]
+case = "security/via_nested_dense"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2889

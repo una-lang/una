@@ -1,0 +1,17 @@
+-- test: the accepted twin of via_nested_collection: a via whose HashMap value has the refinement of the policy's to type (#2889)
+-- spec: spec/07 §5, §7
+-- expect: ok
+trusted module release
+
+import std.collections (HashMap)
+
+pub kind Pos = Int where it > 0
+
+pub policy lower
+  from internal HashMap[Text, Pos]
+  to public HashMap[Text, Pos]
+  via clamp
+  purpose "show counts"
+  owner ops
+
+clamp(m: internal HashMap[Text, Pos]) -> public HashMap[Text, Pos] = m

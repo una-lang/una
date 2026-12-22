@@ -1,0 +1,15 @@
+-- test: a via parameter whose nested refined kind has an argument that differs from the policy's from type only in its label is accepted, since types match except for labels (#2889)
+-- spec: spec/07 §5, §7
+-- expect: ok
+trusted module release
+
+pub kind NonEmpty[T] = List[T] where it.len > 0
+
+pub policy lower
+  from internal List[NonEmpty[internal Int]]
+  to public Int
+  via count
+  purpose "show counts"
+  owner ops
+
+count(ns: internal List[NonEmpty[Int]]) -> public Int = ns.len
