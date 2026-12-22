@@ -4996,16 +4996,8 @@ fn prim_apply<'p>(prim: Prim, args: &[Value<'p>]) -> Flow<'p> {
                 ));
             }
         },
-        Prim::Concat => {
-            let mut out = String::new();
-            for value in args {
-                match value {
-                    Value::Text(t) => out.push_str(t),
-                    _ => return Err(fault("`concat` of a value that is not a `Text`")),
-                }
-            }
-            Value::text(&out)
-        }
+        // Made at its call, within the memory budget (`Machine::concat`, #3258).
+        Prim::Concat => return Err(fault("`concat` outside its call")),
         Prim::Convert(target) => {
             let value = int(0)?;
             if let Some(int) = target
@@ -5684,6 +5676,116 @@ mod tests {
             }
             assert!(matches!(&held, Value::List(list) if list.iter().all(|v| is_int(v, 1))));
         });
+    }
+
+    /// The bytes one piece of `chars` or `split` holds besides its buffer: its element of
+    /// the list and its `Rc<Text>` block, two counts and the text (#3258).
+    const PIECE: usize = std::mem::size_of::<Value<'static>>()
+        + std::mem::size_of::<una_core::Text>()
+        + 2 * std::mem::size_of::<usize>();
+
+    /// Runs `body` at `cost - 1` and `cost` bytes left of the 1 MiB budget: under the
+    /// boundary and at it (#3258).
+    fn at_the_boundary(cost: usize, mut body: impl FnMut(&mut Machine<'_, '_>, Span, bool)) {
+        with_fixed_heap((1 << 20) - cost + 1, |machine, span| {
+            body(machine, span, false)
+        });
+        with_fixed_heap((1 << 20) - cost, |machine, span| body(machine, span, true));
+    }
+
+    #[test]
+    fn chars_and_split_reserve_every_piece_at_the_boundary() {
+        // #3258: `chars` of 1,000 scalar values, 1,500 bytes, holds 1,000 pieces, each its
+        // element, its block and its exact buffer: one byte less than that stops with U6003,
+        // that much fits. The counting allocator counts each buffer at its exact bytes, so
+        // no allocator rounding is added.
+        let t = Rc::new(una_core::Text::new("aé".repeat(500)));
+        let cost = 1_000 * PIECE + 1_500;
+        at_the_boundary(cost, |machine, span, fits| match machine.chars(&t, span) {
+            Ok(Value::List(pieces)) if fits => {
+                assert_eq!(pieces.len(), 1_000);
+                assert_eq!(pieces.capacity(), 1_000);
+            }
+            Err(Stop::Abort(Abort::Memory { limit: 1, .. })) if !fits => {}
+            _ => panic!("`chars` at {cost} bytes: fits {fits}"),
+        });
+        // `split` of 1,000 pieces "ab," gives 1,001 pieces, the last empty, of 2,000 bytes.
+        let t = "ab,".repeat(1_000);
+        let cost = 1_001 * PIECE + 2_000;
+        at_the_boundary(cost, |machine, span, fits| {
+            match machine.split(&t, ",", span) {
+                Ok(Value::List(pieces)) if fits => assert_eq!(pieces.len(), 1_001),
+                Err(Stop::Abort(Abort::Memory { limit: 1, .. })) if !fits => {}
+                _ => panic!("`split` at {cost} bytes: fits {fits}"),
+            }
+        });
+    }
+
+    /// A text of 6,400 scalar values of 2 bytes, its buffer and its index of 100 entries
+    /// full: the next scalar value appended adds an entry, and the index doubles.
+    fn indexed_text() -> una_core::Text {
+        let built = una_core::Text::new("é".repeat(6_400));
+        let _ = built.offset(1);
+        // A copy of the text holds its buffer and its index at their exact lengths.
+        let text = built.clone();
+        assert_eq!(text.capacity(), 12_800);
+        assert_eq!(text.index_bytes(), 800);
+        text
+    }
+
+    #[test]
+    fn an_append_in_place_reserves_the_growth_of_its_index_at_the_boundary() {
+        // #3258: appending "é" to the text held alone grows its buffer from 12,800 bytes to
+        // 25,600 and its index from 100 entries to 200, 12,800 + 800 bytes. Without the
+        // index's 800, the run grew past what it reserved.
+        let cost = 12_800 + 800;
+        let parts = vec![Value::text("é")];
+        at_the_boundary(cost, |machine, span, fits| {
+            let text = Rc::new(indexed_text());
+            match machine.append_in_place(text, &parts, span) {
+                Ok(Value::Text(grown)) if fits => {
+                    assert_eq!(grown.scalars(), 6_401);
+                    assert_eq!(grown.capacity(), 25_600);
+                    assert_eq!(grown.index_bytes(), 101 * 8);
+                }
+                Err(Stop::Abort(Abort::Memory { limit: 1, .. })) if !fits => {}
+                _ => panic!("an append in place at {cost} bytes: fits {fits}"),
+            }
+        });
+    }
+
+    #[test]
+    fn an_append_to_a_shared_text_reserves_its_copy_and_index_at_the_boundary() {
+        // #3258: another value holds the text, so the append copies it: a block, a buffer
+        // grown from the copy's 12,800 bytes to 25,600 and an index grown from the copy's
+        // 100 entries to 200, 1,600 bytes. Without the index's growth, the copy was counted
+        // at its 800 bytes.
+        let cost = PIECE - std::mem::size_of::<Value<'static>>() + 25_600 + 1_600;
+        let parts = vec![Value::text("é")];
+        at_the_boundary(cost, |machine, span, fits| {
+            let text = Rc::new(indexed_text());
+            let held = Rc::clone(&text);
+            match machine.append_in_place(text, &parts, span) {
+                Ok(Value::Text(copy)) if fits => {
+                    assert!(!Rc::ptr_eq(&copy, &held));
+                    assert_eq!(copy.scalars(), 6_401);
+                    assert_eq!(held.scalars(), 6_400);
+                }
+                Err(Stop::Abort(Abort::Memory { limit: 1, .. })) if !fits => {}
+                _ => panic!("an append to a shared text at {cost} bytes: fits {fits}"),
+            }
+        });
+    }
+
+    #[test]
+    fn concat_outside_its_call_is_a_fault() {
+        // #3258: interpolation makes its text at its call, reserved; `prim_apply` never
+        // makes one unreserved.
+        let args = [Value::text("a"), Value::text("b")];
+        assert!(matches!(
+            prim_apply(Prim::Concat, &args),
+            Err(Stop::Abort(Abort::Fault { .. }))
+        ));
     }
 
     #[test]
