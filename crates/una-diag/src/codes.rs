@@ -140,7 +140,7 @@ pub enum Code {
     U2016,
     /// Use of a binding after it was passed by `take`.
     U2017,
-    /// An `edit` argument together with another use of its binding in the same call.
+    /// An `edit` argument, or from edition 0.6 a `take` argument, together with another use of its binding in the same call.
     U2018,
     /// Assignment to a binding that is not editable.
     U2019,
@@ -671,7 +671,7 @@ impl Code {
             Code::U2018 => &Entry {
                 code: "U2018",
                 domain: Domain::Types,
-                meaning: "An `edit` argument together with another use of its binding in the same call",
+                meaning: "An `edit` argument, or from edition 0.6 a `take` argument, together with another use of its binding in the same call",
             },
             Code::U2019 => &Entry {
                 code: "U2019",

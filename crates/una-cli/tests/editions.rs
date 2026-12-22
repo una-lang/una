@@ -17,7 +17,7 @@
 //!
 //! Every edition `0.5` package, checked as edition `0.6`, gives a byte-identical result, but for
 //! the packages of `EXPECTED_DIFFERENCES_0_6`: the rules that target edition `0.6` (#2919, #3462,
-//! #3434).
+//! #3434, #3438).
 
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(
@@ -1004,11 +1004,13 @@ fn every_edition_0_4_package_checks_the_same_in_edition_0_5() {
 const ITA_EDITION_0_6: &str = "  edition 0.6";
 
 /// The kind of a difference between editions `0.5` and `0.6` (ADR 0121 rule 11). Only `Looser`
-/// has an entry so far; `New` and `Stricter` join with the first entry of their kind.
+/// and `Stricter` have entries so far; `New` joins with the first entry of its kind.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Change06 {
     /// Edition `0.6` accepts what edition `0.5` refuses: it removes diagnostics and adds none.
     Looser,
+    /// Edition `0.6` refuses what edition `0.5` accepts: it adds diagnostics and removes none.
+    Stricter,
 }
 
 /// An edition `0.5` package whose output in edition `0.6` differs by design: the kind of the
@@ -1051,6 +1053,22 @@ const EXPECTED_DIFFERENCES_0_6: &[Difference06] = &[
         change: Change06::Looser,
         added: &[],
         removed: &[("U4005", "src/release.una:11:7")],
+    },
+    // Owner decision 184 (#3438): from edition 0.6 a `take` argument together with a use of its
+    // binding in the same call, in the `with` bindings or an earlier argument, the receiver
+    // included, is U2018, as decision 175 ruled for `edit` (`spec/17 §3` rule 4); editions 0.1
+    // to 0.5 keep accepting it. No ledger construct carries this clash, so the entry cites
+    // decision 184 in its place.
+    Difference06 {
+        case: "types/memory_take_same_call_0_5",
+        change: Change06::Stricter,
+        added: &[
+            ("U2018", "src/memtake.una:35:46"),
+            ("U2018", "src/memtake.una:41:49"),
+            ("U2018", "src/memtake.una:47:18"),
+            ("U2018", "src/memtake.una:59:13"),
+        ],
+        removed: &[],
     },
 ];
 
@@ -1097,10 +1115,13 @@ fn ita_output_as(
 /// same `una --json check` stdout and stderr, messages included; but for the packages of
 /// `EXPECTED_DIFFERENCES_0_6`, whose diagnostics in edition `0.6` are those of edition `0.5`, in
 /// order, with exactly `added` among them and exactly `removed` gone, a `Looser` entry adding
-/// none, and which exit 0 in edition `0.6` when none is left. A rule of edition `0.6` that
+/// none and a `Stricter` entry removing none, and which exit 0 in edition `0.6` when none is
+/// left. A rule of edition `0.6` that
 /// changes the result of a `0.5` package adds its entry there, with the kind of rule 11 (`New`,
-/// `Stricter` or `Looser`) and, for `Stricter`, the ledger id of its clash, in the pull request
-/// that lands it; any other difference fails. Linear in the packages, each checked twice.
+/// `Stricter` or `Looser`), in the pull request that lands it; any other difference fails. Each
+/// `Stricter` entry cites the ledger id of its clash (ADR 0121 rule 11) or, for a rule change
+/// that no ledger construct carries, the Owner decision that rules it. Linear in the packages,
+/// each checked twice.
 #[test]
 fn every_edition_0_5_package_checks_the_same_in_edition_0_6() {
     let root = conformance();
@@ -1190,7 +1211,8 @@ fn every_edition_0_5_package_checks_the_same_in_edition_0_6() {
 /// Whether `after`, the output of a package of `EXPECTED_DIFFERENCES_0_6` in edition `0.6`,
 /// differs from `before`, its output in edition `0.5`, exactly by `difference`: the diagnostics
 /// of `0.6` are those of `0.5`, in order, with exactly `added` among them and exactly `removed`
-/// gone; a `Looser` difference adds none; and edition `0.6` exits 0 when nothing is left.
+/// gone; a `Looser` difference adds none and a `Stricter` difference removes none; and edition
+/// `0.6` exits 0 when nothing is left.
 fn listed_difference(
     difference: &Difference06,
     before: &(Option<i32>, Vec<u8>, Vec<u8>),
@@ -1198,6 +1220,9 @@ fn listed_difference(
 ) -> Result<(), String> {
     if difference.change == Change06::Looser && !difference.added.is_empty() {
         return Err("a looser difference adds no diagnostic".to_owned());
+    }
+    if difference.change == Change06::Stricter && !difference.removed.is_empty() {
+        return Err("a stricter difference removes no diagnostic".to_owned());
     }
     let mut old = sites(&serde_json::from_slice(&before.1).unwrap());
     let mut new = sites(&serde_json::from_slice(&after.1).unwrap());
