@@ -346,11 +346,13 @@ The registry client verifies what it reads with these rules, each a pure functio
    - its `ita.una` names the package the need names (U7008 otherwise);
    - the need says `accept name`, since a local package carries a name a registry may hold, and no client can tell offline which owners a registry serves (U7012 otherwise);
    - its edition is the package's or earlier (U7012 otherwise);
-   - and, in this release, it has no needs of its own, no labels, no trusted modules, no boundaries and no contracts, and the need's `may` lines name host capabilities only (U7008 at the need otherwise).
+   - and, in this release, it has no needs of its own, no labels, no boundaries and no contracts, and the need's `may` lines name host capabilities only (U7008 at the need otherwise).
 
    Each of these problems is reported at the need's line in `ita.una`, from its first column, whichever part of the need it concerns.
 
    A dependency that is not used is not checked, and its modules are not importable.
+
+   **Its trusted modules** are trusted only by the root's explicit grant, which §13 states (#2948).
 
    **Its budget of `checked`.** A dependency's modules use `checked` at most the smaller of its own `[escape_budget] checked_per_module` and the root's (`spec/06 §6`; Owner decision 178 of 2026-12-22, #3212); the build report shows that budget for them (`spec/13 §6`).
 3. **Modules.** A dependency's module `m` is the module `<local>.m` of the program, where `<local>` is the need's local name: the root writes `import util.text (shout)`. A dependency's modules import their own modules by their own paths, and the standard modules, never a module of the root (U1001). A module of the root whose first path segment is a local name is U1010. Each module's file path is checked against its own package's `src/` (U1008).
@@ -363,7 +365,7 @@ The registry client verifies what it reads with these rules, each a pure functio
 
 ## 13. Trust a dependency adds
 
-1. **A dependency's trusted modules** (its `trusted` section and `trusted module` headers) are trusted in the program only if a trust line of the root names the package and each of them by its module path in the package (U7012 at the need otherwise). A trust line names a package the root needs directly by its name alone, its major line and source being the need's; a path package has no source, so a trust line with `from` names a registry package, never a path one.
+1. **A dependency's trusted modules** (its `trusted` section and `trusted module` headers) are trusted in the program only if a trust line of the root names the package and each of them by its module path in the package (U7012 at the need otherwise). A trust line names a package the root needs directly by its name alone, its major line and source being the need's; a path package has no source, so a trust line with `from` names a registry package, never a path one. This grant, a trust line of the root and the consent its lock records (rule 2), is the only one (#2948): a dependency's own `trusted` section and headers declare its trusted modules but grant them nothing, a trust line in its own `ita.una` binds nothing for the root, and the root's `trusted` section naming a dependency's module is U7008 at its line.
 2. **Consent is pinned to the whole package.** The lock records, for the package, `consented "<digest>"` with its content digest, and `trusted modules ...`. Loading compares the recorded digest with the package's content as it is now, and every trusted module with those recorded; any difference, a change of any file of the package included, is U7012 until `una ita lock --accept-trust <package>@<digest>` records it again, with the digest of the content reviewed. The digest is computed from the bytes the package was loaded from, the same ones checked, and never from its files read again. A policy's `via` may call any function of its package, so pinning the trusted module's file alone would not pin the code it runs.
 3. **An extent of its own** (rule 53.1). A consented trusted module `m` of the dependency `<local>` is the program's trusted module `<local>.m`, and an extent of its own inside its package's: calls into it from outside it, the package's other modules included, are crossings, granted with `with` (U3020). A release whose policy it declares is not a release into a boundary, whoever reaches it (no U3024); every other release stays U3024.
 4. **One ceiling, for now.** Until a crossing's ceiling depends on its direction, the package's extent and its trusted extents share one ceiling: the intersection of the root's `may` lines for the package and those under its trust line. It is never wider than either, so a program this accepts is one rule 53.1 accepts.

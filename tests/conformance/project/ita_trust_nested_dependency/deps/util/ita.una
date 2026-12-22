@@ -1,0 +1,10 @@
+ita util
+  version 0.1.0
+  edition 0.4
+
+needs
+  inner from path "../inner"
+    accept name
+
+trusted
+  keys

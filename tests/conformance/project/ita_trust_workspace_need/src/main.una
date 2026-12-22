@@ -1,0 +1,10 @@
+-- test: a need of a workspace member is refused in this release, so a trust line reaches no module of it
+-- spec: spec/30 §3, §12
+-- expect: error U7008 at ita.una:6:3
+-- expect: error U1001 at src/main.una:8:8
+-- expect: error U1001 at src/main.una:10:36
+module main
+
+import util.keys (reveal)
+
+pub show(t: secret Text) -> Text = reveal(t)

@@ -223,6 +223,23 @@ fn published_registry_sections(
     authority: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     sections: &str,
 ) -> (TestRegistry, Vec<SigningKey>, PathBuf) {
+    published_registry_trusting(
+        name,
+        module,
+        authority,
+        sections,
+        &std::collections::BTreeSet::new(),
+    )
+}
+
+/// [`published_registry_sections`] whose statement gives the trusted modules `trust`.
+fn published_registry_trusting(
+    name: &str,
+    module: &[u8],
+    authority: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    sections: &str,
+    trust: &std::collections::BTreeSet<String>,
+) -> (TestRegistry, Vec<SigningKey>, PathBuf) {
     let (mut registry, signing) = acme_with(40 * DAY);
     let inbox = scratch("ita-registry-inbox", name);
     let size = registry.entries.len() as u64;
@@ -255,7 +272,7 @@ fn published_registry_sections(
         &manifest,
         files,
         authority,
-        &std::collections::BTreeSet::new(),
+        trust,
         &state,
         &signers(&signing),
     )
@@ -1142,4 +1159,101 @@ fn a_registry_release_is_held_to_the_smaller_checked_budget() {
             "{name}"
         );
     }
+}
+
+// --- #2948: a registry release's trusted module is trusted only by the root's grant ------------
+
+/// A module of `acme/ledger` that its release trusts: a policy that releases `secret` text.
+const LEDGER_TRUSTED: &[u8] = b"trusted module ledger\n\npub policy reveal\n  from secret Text\n  to Text\n  via shown\n  purpose \"show a token\"\n  owner team\n\nshown(t: secret Text) -> Text = t\n";
+
+/// `spec/30 §12` rule 2, `§13` rule 1 and `§14` rule 10 (#2948): a dependency's trusted module
+/// is trusted only by the root's explicit grant, a trust line and the lock's consent. A registry
+/// release with trusted modules is refused without that grant (U7012, by `una ita lock`), and in
+/// this release it is not mounted even with it (U7008 at the need), so no route through a
+/// registry trusts a dependency's module.
+#[test]
+fn a_registry_release_with_trusted_modules_is_never_trusted_without_the_roots_grant() {
+    let trust = std::collections::BTreeSet::from(["ledger".to_owned()]);
+    // No trust line: `una ita lock` refuses, with or without `--accept-trust`, and writes no lock.
+    let (registry, _, _) = published_registry_trusting(
+        "trusted-no-line",
+        LEDGER_TRUSTED,
+        &std::collections::BTreeMap::new(),
+        "\ntrusted\n  ledger\n",
+        &trust,
+    );
+    let (dir, _, itaoca) = project("trusted-no-line", &registry);
+    let (status, out, err) = una_in(&["una", "--json", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 1, "{out}{err}");
+    assert_eq!(codes_of(&out), ["U7012"], "{out}");
+    assert!(
+        out.contains("which no trust line of the root names"),
+        "{out}"
+    );
+    assert!(!dir.join("ita.lock").exists());
+    // A trust line for another major line, or for another source, is no grant either.
+    let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
+    // A second source, which serves another owner, for a trust line from another source.
+    let other = manifest.replace(
+        "    owners acme\n",
+        &format!(
+            "    owners acme\n  other \"https://ita.other.example\"\n    root \"sha256:{}\"\n    owners beta\n",
+            "a".repeat(64)
+        ),
+    );
+    for (manifest, line) in [
+        (&manifest, "acme/ledger 1 from acme modules ledger"),
+        (&other, "acme/ledger 0.3 from other modules ledger"),
+    ] {
+        std::fs::write(
+            dir.join("ita.una"),
+            format!("{manifest}\ntrust\n  {line}\n"),
+        )
+        .unwrap();
+        let (status, out, err) = una_in(&["una", "--json", "ita", "lock", path(&dir)], &itaoca);
+        assert_eq!(status, 1, "{line}: {out}{err}");
+        assert!(
+            codes_of(&out).contains(&"U7012".to_owned()),
+            "{line}: {out}"
+        );
+        assert!(!dir.join("ita.lock").exists(), "{line}");
+    }
+    // The root's grant: the trust line and `--accept-trust` lock it, and this release still
+    // does not mount it (U7008 at the need, `spec/30 §14` rule 10).
+    std::fs::write(
+        dir.join("ita.una"),
+        format!("{manifest}\ntrust\n  acme/ledger 0.3 from acme modules ledger\n"),
+    )
+    .unwrap();
+    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 1, "{out}{err}");
+    let at = format!("{out}{err}");
+    let flag = at
+        .rfind("--accept-trust acme/ledger@sha256:")
+        .map(|start| {
+            let rest = &at[start + "--accept-trust ".len()..];
+            rest[..rest
+                .find(|c: char| c.is_whitespace() || c == '`')
+                .unwrap_or(rest.len())]
+                .to_owned()
+        })
+        .unwrap_or_else(|| panic!("no --accept-trust flag: {at}"));
+    let (status, out, err) = una_in(
+        &["una", "ita", "lock", "--accept-trust", &flag, path(&dir)],
+        &itaoca,
+    );
+    assert_eq!(status, 0, "{out}{err}");
+    let lock = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    assert!(lock.contains("  trusted modules ledger\n"), "{lock}");
+    let (status, out, err) = una_in(&["una", "ita", "fetch", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    let (status, out, _) = una_in(&["una", "--json", "check", path(&dir)], &itaoca);
+    assert_eq!(status, 1, "{out}");
+    assert_eq!(codes_of(&out), ["U7008"], "{out}");
+    assert!(
+        out.contains(
+            "has trusted modules, which this release does not load for a registry package yet"
+        ),
+        "{out}"
+    );
 }
