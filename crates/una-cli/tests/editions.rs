@@ -1036,6 +1036,22 @@ const EXPECTED_DIFFERENCES_0_6: &[Difference06] = &[
         added: &[],
         removed: &[("U4005", "src/release.una:11:7")],
     },
+    // The same rule with only the `via` function's parameter differing by a label (#3481
+    // review M1).
+    Difference06 {
+        case: "security/via_top_label_param_0_5",
+        change: Change06::Looser,
+        added: &[],
+        removed: &[("U4005", "src/release.una:11:7")],
+    },
+    // The same rule with only the `via` function's result differing by a label (#3481 review
+    // M1).
+    Difference06 {
+        case: "security/via_top_label_result_0_5",
+        change: Change06::Looser,
+        added: &[],
+        removed: &[("U4005", "src/release.una:11:7")],
+    },
 ];
 
 /// The exit status and the whole stdout and stderr of `una --json check .` on a fresh copy of
