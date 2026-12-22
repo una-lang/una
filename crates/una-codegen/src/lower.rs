@@ -5972,32 +5972,40 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     _ => Err(unsupported("this length")),
                 }
             }
-            Prim::Concat => {
-                let mut parts = args.iter();
-                let Some(&(mut text, _)) = parts.next() else {
+            // The text is made once, with no intermediate text: the runtime sizes all the parts,
+            // reserves the whole text against the memory budget at the interpolation and
+            // allocates it once (`spec/11 §7`, #3229, #3444), as the interpreter does. A refused
+            // text is 0, which stops the task there. O(n + total bytes) for n parts.
+            Prim::Concat => match args {
+                [] => {
                     let empty = self.literal("una_rt_text_literal", "")?;
                     self.retain(empty, Kind::Text);
-                    return Ok(empty);
-                };
-                // Each text made is reserved against the memory budget at the interpolation
-                // (`spec/11 §7`, #3229); the text it was made from is released before a refused
-                // one stops the task.
-                let site = self.site(span);
-                let mut owned = false;
-                for &(part, _) in parts {
-                    let joined = self.call("una_rt_text_concat", &[site, text, part])?;
-                    if owned {
-                        self.release(text, Kind::Text);
-                    }
+                    Ok(empty)
+                }
+                [(text, _)] => {
+                    self.retain(*text, Kind::Text);
+                    Ok(*text)
+                }
+                [(a, _), (b, _)] => {
+                    let site = self.site(span);
+                    let joined = self.call("una_rt_text_concat", &[site, *a, *b])?;
                     self.stop_if_refused(joined);
-                    text = joined;
-                    owned = true;
+                    Ok(joined)
                 }
-                if !owned {
-                    self.retain(text, Kind::Text);
+                // Three parts or more reach the runtime in a list of them, which the run
+                // releases before a refused text stops the task.
+                _ => {
+                    let site = self.site(span);
+                    let parts = self.call("una_rt_list", &[])?;
+                    for &(part, _) in args {
+                        self.runtime("una_rt_push", &[parts, part]);
+                    }
+                    let joined = self.call("una_rt_text_concat_all", &[site, parts])?;
+                    self.release(parts, Kind::List);
+                    self.stop_if_refused(joined);
+                    Ok(joined)
                 }
-                Ok(text)
-            }
+            },
             Prim::ToText => {
                 let (a, kind) = operand(first)?;
                 match kind {

@@ -1,0 +1,40 @@
+-- test: an interpolation of one, two, three and many parts makes the same text in both engines, with its parts in order: empty parts add nothing, and an integer, a `Bool`, a record and a list are written in their Una form; native code makes a text of three parts or more once, sized from all its parts (#3444)
+-- spec: spec/11 §5
+-- grant: console
+-- expect: run-output "w"
+-- expect: run-output "wv"
+-- expect: run-output "[]"
+-- expect: run-output "[w]"
+-- expect: run-output "<w|v>"
+-- expect: run-output "many: w42true|Point(x: 1, y: -2)|[1, 2]|wv:end"
+-- expect: run-output "ab cd ef 42"
+-- expect: run-output "0123456789"
+module main
+
+pub kind Point
+  x: Int
+  y: Int
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const e = ""
+  const w = "w"
+  const v = "v"
+  const n = 42
+  const b = true
+  const p = Point(x: 1, y: -2)
+  const xs = [1, 2]
+  @console.print("{w}")
+  @console.print("{w}{v}")
+  @console.print("[{e}{e}{e}]")
+  @console.print("[{e}{w}{e}]")
+  @console.print("<{w}|{v}>")
+  @console.print("many: {w}{e}{n}{e}{b}|{p}|{xs}|{w}{v}{e}:end")
+  const ab = "ab"
+  const cd = "cd"
+  @console.print("{ab} {cd} ef {n}")
+  var digits = ""
+  for i in 0..<10
+    digits = "{e}{digits}{i}"
+  @console.print("{digits}{e}{e}")
