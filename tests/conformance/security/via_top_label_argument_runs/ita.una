@@ -1,0 +1,11 @@
+ita case
+  version 0.1.0
+  edition 0.6
+
+trusted
+  release
+
+run
+  entry app
+  grants
+    console

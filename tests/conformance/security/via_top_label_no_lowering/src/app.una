@@ -1,0 +1,11 @@
+-- test: in edition 0.6, a via whose parameter is unlabeled and whose result is public lowers nothing: a policy call still checks its argument against from with its labels, U4001 for a secret value, and its result is the to type with its labels, U4001 where it meets a public result (#3434)
+-- spec: spec/07 §5, §7
+-- expect: error U4001 at src/app.una:9:87
+-- expect: error U4001 at src/app.una:11:67
+module app
+
+import release (NonEmpty, keep)
+
+pub raised(ns: secret NonEmpty[secret Int]) -> internal NonEmpty[internal Int] = keep(ns)
+
+pub shown(ns: internal NonEmpty[internal Int]) -> NonEmpty[Int] = keep(ns)

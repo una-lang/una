@@ -1,0 +1,13 @@
+-- test: in edition 0.6, a policy whose via takes the from type's refined kind with no label on its argument runs, and releases only the count its to type names (#3434)
+-- spec: spec/07 §5, §7
+-- grant: console
+-- expect: run-output "3"
+module app
+
+import release (NonEmpty, tally)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const ns: internal NonEmpty[internal Int] = [4, 5, 6]
+  @console.print("{tally(ns)}")

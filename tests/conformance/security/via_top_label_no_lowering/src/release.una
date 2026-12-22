@@ -1,0 +1,12 @@
+trusted module release
+
+pub kind NonEmpty[T] = List[T] where it.len > 0
+
+pub policy keep
+  from internal NonEmpty[internal Int]
+  to internal NonEmpty[internal Int]
+  via pass_on
+  purpose "keep counts"
+  owner ops
+
+pass_on(ns: NonEmpty[Int]) -> public NonEmpty[Int] = ns
