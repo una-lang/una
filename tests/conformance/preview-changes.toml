@@ -330,12 +330,13 @@ kind = "stricter"
 ref = "-"
 issue = 3257
 
-# New cases of #3212: the previous release accepts each, holding a dependency's module to the
-# root's `checked` budget (1 and 2), and the candidate reports U7003, holding it to the budget of
-# the dependency's own `ita.una` (0 and 1; `spec/06 §6`, `spec/30 §12` rules 1, 2 and 4). The
-# new case `project/ita_path_dep_checked_own_budget_above_root`, which the previous release
-# refuses (U7003, the root's budget 0) and the candidate accepts (its own budget 2), is the
-# looser direction of the same change; no kind of this file is "looser" (see the pull request).
+# New cases of #3212 (Owner decision 178 of 2026-12-22): a dependency's module is held to the
+# smaller of its own `checked` budget and the root's (`spec/06 §6`, `spec/30 §12`). The previous
+# release accepts each case below, holding it to the root's budget (1, 2 and 1), and the
+# candidate reports U7003, holding it to the dependency's own smaller budget (0, 1 and 0). No case
+# of the change is looser: `project/ita_path_dep_checked_own_budget_above_root_error` is refused
+# by both (the root's budget 0), and `project/ita_path_dep_checked_own_budget_below_root` is
+# accepted by both.
 
 [[change]]
 case = "project/ita_path_dep_checked_over_own_budget_error"
@@ -347,6 +348,13 @@ issue = 3212
 [[change]]
 case = "project/ita_path_dep_checked_over_own_nonzero_budget_error"
 edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3212
+
+[[change]]
+case = "project/ita_path_dep_checked_over_own_budget_edition_0_4_error"
+edition = "0.4"
 kind = "stricter"
 ref = "-"
 issue = 3212

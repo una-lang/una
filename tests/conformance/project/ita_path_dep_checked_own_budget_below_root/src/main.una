@@ -1,0 +1,17 @@
+-- test: a dependency whose own `ita.una` allows one `checked` per module uses one, under a root that allows two: within the smaller budget, its own 1, it is accepted (Owner decision 178, #3212)
+-- spec: spec/06 §6
+-- expect: ok
+module main
+
+-- Rule: `spec/06 §6`; `spec/30 §12` (Owner decision 178 of 2026-12-22: a dependency's modules use `checked` at most the smaller of its own budget and the root's); `spec/13 §6`.
+
+import util.num (natural)
+
+pub kind MainError = | Bad
+
+pub double(x: Int) -> Int
+  fails MainError
+=
+  const n = natural(x)
+    if error fail Bad
+  n + n

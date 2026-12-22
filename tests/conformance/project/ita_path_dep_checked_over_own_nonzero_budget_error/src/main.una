@@ -3,7 +3,7 @@
 -- expect: error U7003 at deps/util/src/num.una:13:3
 module main
 
--- Rule: `spec/06 §6`; `spec/30 §12` rules 1, 2 and 4 (a dependency's `escapes` section is read, allowed, and its modules are checked as when the package is checked alone); `spec/13 §6`.
+-- Rule: `spec/06 §6`; `spec/30 §12` (Owner decision 178 of 2026-12-22: a dependency's modules use `checked` at most the smaller of its own budget and the root's); `spec/13 §6`.
 
 import util.num (natural)
 

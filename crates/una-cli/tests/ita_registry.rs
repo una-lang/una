@@ -153,9 +153,9 @@ fn log_submission(registry: &mut TestRegistry, inbox: &Path, submission: &Submis
 
 /// The files of the release `acme/ledger` at `version`, with the module `ledger` given, as a
 /// publisher's package holds them.
-fn ledger_files_with(version: &str, module: &[u8]) -> (String, Vec<File>) {
+fn ledger_files_with(version: &str, module: &[u8], sections: &str) -> (String, Vec<File>) {
     let manifest = format!(
-        "ita acme/ledger\n  version {version}\n  edition 0.4\n  about \"Ledgers\"\n  license \"Apache-2.0\"\n  publish to acme\n"
+        "ita acme/ledger\n  version {version}\n  edition 0.4\n  about \"Ledgers\"\n  license \"Apache-2.0\"\n  publish to acme\n{sections}"
     );
     let files = vec![
         File {
@@ -213,6 +213,16 @@ fn published_registry_with(
     module: &[u8],
     authority: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
 ) -> (TestRegistry, Vec<SigningKey>, PathBuf) {
+    published_registry_sections(name, module, authority, "")
+}
+
+/// [`published_registry_with`] whose release's `ita.una` ends with `sections`.
+fn published_registry_sections(
+    name: &str,
+    module: &[u8],
+    authority: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    sections: &str,
+) -> (TestRegistry, Vec<SigningKey>, PathBuf) {
     let (mut registry, signing) = acme_with(40 * DAY);
     let inbox = scratch("ita-registry-inbox", name);
     let size = registry.entries.len() as u64;
@@ -238,7 +248,7 @@ fn published_registry_with(
     )
     .unwrap();
     let state = NameState::read(&mut reader, "acme/ledger").unwrap();
-    let (text, files) = ledger_files_with("0.3.1", module);
+    let (text, files) = ledger_files_with("0.3.1", module, sections);
     let (manifest, errors) = una_syntax::ita::parse_manifest(&text);
     assert!(errors.is_empty(), "{errors:?}");
     let submission = submit::release(
@@ -1071,4 +1081,65 @@ fn a_statement_with_the_of_clause_of_its_code_is_fetched_and_reviewed() {
     );
     let (status, out, err) = una_in(&["una", "ita", "fetch", path(&dir)], &itaoca);
     assert_eq!(status, 0, "{out}{err}");
+}
+
+// --- #3212: a registry release's modules are held to its own budget of `checked` ---------------
+
+/// A module of `acme/ledger` that uses `checked` once.
+const LEDGER_CHECKED: &[u8] = b"module ledger\n\npub kind LedgerError = | Negative\n\npub natural(x: Int) -> Int\n  fails LedgerError\n=\n  checked(x, it >= 0) else fail Negative\n";
+
+/// A registry release is a dependency like a path one (`spec/30 §12`, Owner decision 178 of
+/// 2026-12-22): its module is held to the smaller of its own budget of `checked`, from the
+/// `escapes` section of its `ita.una`, and the root's, and the report's `escapes.checked` shows
+/// that budget. A release over its own budget never reaches the check, since `una ita lock`
+/// checks its archive alone (U7010), so the refusal here is under a root whose budget is the
+/// smaller one, and the message names the root's `ita.una`.
+#[test]
+fn a_registry_release_is_held_to_the_smaller_checked_budget() {
+    for (name, root, own) in [
+        ("checked-root-smaller-error", 0, 1),
+        ("checked-root-smaller", 1, 3),
+        ("checked-own-smaller", 3, 2),
+    ] {
+        let (registry, _, _) = published_registry_sections(
+            name,
+            LEDGER_CHECKED,
+            &std::collections::BTreeMap::new(),
+            &format!("\nescapes\n  checked per module {own}\n"),
+        );
+        let (dir, _, itaoca) = project(name, &registry);
+        let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
+        std::fs::write(
+            dir.join("ita.una"),
+            format!("{manifest}\nescapes\n  checked per module {root}\n"),
+        )
+        .unwrap();
+        let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+        assert_eq!(status, 0, "{name}: {out}{err}");
+        let (status, out, err) = una_in(&["una", "ita", "fetch", path(&dir)], &itaoca);
+        assert_eq!(status, 0, "{name}: {out}{err}");
+        let (status, out, _) = una_in(&["una", "--json", "check", path(&dir)], &itaoca);
+        if root == 0 {
+            assert_eq!(status, 1, "{name}: {out}");
+            assert_eq!(codes_of(&out), ["U7003"], "{name}: {out}");
+            let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(
+                document["diagnostics"][0]["message"],
+                "module `ledger.ledger` uses `checked` 1 time, and `checked per module` in the `escapes` section of the root's `ita.una` allows 0",
+                "{name}"
+            );
+            continue;
+        }
+        assert_eq!(status, 0, "{name}: {out}");
+        let (status, out, err) = una_in(&["una", "--json", "report", path(&dir)], &itaoca);
+        assert_eq!(status, 0, "{name}: {err}");
+        let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            report["escapes"],
+            serde_json::json!({ "checked": [
+                { "module": "ledger.ledger", "count": 1, "budget": root.min(own) },
+            ] }),
+            "{name}"
+        );
+    }
 }

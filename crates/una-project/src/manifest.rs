@@ -81,10 +81,13 @@ pub struct Mount {
     /// The profile of its `ita.una`, `app` when it names none, under which its modules are
     /// checked whatever the root's is (ADR 0122 rule 50, ADR 0109 amendment of 2026-10-19).
     pub profile: Profile,
-    /// `checked per module` of its `ita.una`'s `escapes` section, 0 without one: the budget of
-    /// `checked` that each of its modules is held to, whatever the root's is (`spec/06 §6`,
-    /// `spec/30 §12` rules 1, 2 and 4, #3212).
+    /// `checked per module` of its `ita.una`'s `escapes` section, 0 without one. Each of its
+    /// modules is held to the smaller of this and the root's budget (`spec/06 §6`, `spec/30 §12`,
+    /// Owner decision 178 of 2026-12-22, #3212): see [`Manifest::checked_budget`].
     pub checked_per_module: u64,
+    /// The path of its `ita.una` in the source database, such as `deps/util/ita.una`, which a
+    /// diagnostic about its own settings names.
+    pub manifest: String,
 }
 
 impl Manifest {
@@ -96,13 +99,20 @@ impl Manifest {
             .find(|mount| path.starts_with(&mount.src))
     }
 
-    /// The `checked` budget of each mounted dependency, by its local name (`spec/06 §6`,
-    /// #3212): built once in O(m log m) for m mounts, so that the budget of a module is one
-    /// O(log m) lookup. A module of the root has [`Manifest::checked_per_module`].
-    pub fn checked_budgets(&self) -> BTreeMap<&str, u64> {
+    /// The budget of `checked` that each module of the mounted dependency `mount` is held to:
+    /// the smaller of its own and the root's (`spec/06 §6`, `spec/30 §12`, Owner decision 178
+    /// of 2026-12-22, #3212). A module of the root has [`Manifest::checked_per_module`].
+    pub fn checked_budget(&self, mount: &Mount) -> u64 {
+        mount.checked_per_module.min(self.checked_per_module)
+    }
+
+    /// Each mounted dependency by its local name, the first segment of its modules' paths:
+    /// built once in O(m log m) for m mounts, so that finding a module's mount is one O(log m)
+    /// lookup (#3212).
+    pub fn mounts_by_local(&self) -> BTreeMap<&str, &Mount> {
         self.mounts
             .iter()
-            .map(|mount| (mount.local.as_str(), mount.checked_per_module))
+            .map(|mount| (mount.local.as_str(), mount))
             .collect()
     }
 }
