@@ -428,6 +428,10 @@ struct Exit {
     stop: Block,
     /// The kinds of the state.
     kinds: Vec<Kind>,
+    /// For each item of the state, its raw type when it travels raw (ADR 0107 rules 1 and 6,
+    /// #3353): the blocks' parameter holds the raw value, not a word, and is never counted.
+    /// `None` for a word item. As long as `kinds`.
+    raws: Vec<Option<una_core::IntType>>,
     /// The words that enclosing expressions of the body own.
     outer: Scope,
     /// Where the words of the current scope that the body owns start.
@@ -614,6 +618,20 @@ struct Lowerer<'e, 'p, 'b> {
     /// a call, a block's arguments or a return, where only words go. [`raw_crossing`] checks
     /// that of the whole body once it is lowered.
     raw_values: EntitySet<Value>,
+    /// The block parameters that hold a raw value (ADR 0107 rules 1 and 6, #3353): the items
+    /// of a loop's state of a raw type ([`Exit::raws`]) and the parameter of a join whose
+    /// value is of a raw type ([`Lowerer::raw_joins`]). Each is in [`Lowerer::raw_values`]
+    /// too. [`raw_crossing`] checks that a jump passes a raw value to exactly these
+    /// parameters, and a word to every other one.
+    raw_params: EntitySet<Value>,
+    /// The join blocks whose parameter is raw, with its type (ADR 0107 rules 1 and 4, #3353):
+    /// a branch passes the raw value of its result, and the join's value is the canonical word
+    /// of that raw value. Looked up, never iterated.
+    raw_joins: BTreeMap<Block, una_core::IntType>,
+    /// The raw type of the value of the next [`Lowerer::expr`], when it is one and a join
+    /// may carry it raw (#3353): set by a `let` of a raw type just before its expression,
+    /// taken by `expr` at its entry, and used by the `if` or `when` the expression ends in.
+    join_raw: Option<una_core::IntType>,
     /// The `Bool` words known to be 0 or 1 by how they were made: a literal, a comparison's
     /// flag ([`Lowerer::flag`]), and a raw `Bool` parameter or call result (P2b of #3319).
     /// Crossing into a raw `Bool` position, any other `Bool` word is tested first (ADR 0107
@@ -799,6 +817,9 @@ pub(crate) fn function<'p>(
         sret: None,
         reads,
         raw_values: EntitySet::new(),
+        raw_params: EntitySet::new(),
+        raw_joins: BTreeMap::new(),
+        join_raw: None,
         bools: EntitySet::new(),
         raw_result: body.raw_result,
     };
@@ -949,10 +970,15 @@ pub(crate) fn function<'p>(
     let two = lowerer.builder.ins().iconst(types::I64, 2);
     lowerer.give_back(two, None, word)?;
     lowerer.builder.seal_all_blocks();
-    // ADR 0107 rule 4 (P2a of #3319, #3351): a raw value never crosses into a word position.
-    if let Some((inst, value)) = raw_crossing(lowerer.builder.func, &lowerer.raw_values) {
+    // ADR 0107 rule 4 (P2a of #3319, #3351): a raw value never crosses into a word position,
+    // and a word never into a raw block parameter (#3353).
+    if let Some((inst, value)) = raw_crossing(
+        lowerer.builder.func,
+        &lowerer.raw_values,
+        &lowerer.raw_params,
+    ) {
         return Err(internal(format!(
-            "the raw value {value} reaches a word position at `{}`",
+            "the value {value} crosses between a raw and a word position at `{}`",
             lowerer.builder.func.dfg.display_inst(inst)
         )));
     }
@@ -960,16 +986,47 @@ pub(crate) fn function<'p>(
     Ok(())
 }
 
-/// The first instruction of `func` that passes a value of `raw` where only words go, with
-/// that value: a call's argument, a branch's or a jump's block argument, or a returned value
-/// (ADR 0107 rule 4: a raw value is boxed at every word position; P2a of #3319, #3351). Raw
-/// values are read only by the instructions that compute on them, box them or test them.
+/// The first instruction of `func` that passes a value of `raw` where only words go, or a
+/// word where only raw values go, with that value (ADR 0107 rule 4: a raw value is boxed at
+/// every word position; P2a of #3319, #3351):
+/// - a call's argument and a returned value are words;
+/// - a branch's condition is a word;
+/// - a block argument of a branch or a jump is raw exactly when the parameter it is passed to
+///   is in `raw_params`, the raw items of a loop's state and the raw joins (rules 1 and 6,
+///   #3353). Every parameter in `raw_params` is in `raw` too, so a raw parameter passed on
+///   to a call, a return or a word parameter is found as any raw value is.
+///
+/// Raw values are read only by the instructions that compute on them, box them or test them.
 /// O(n) in the instructions of `func`.
-fn raw_crossing(func: &Function, raw: &EntitySet<Value>) -> Option<(Inst, Value)> {
+fn raw_crossing(
+    func: &Function,
+    raw: &EntitySet<Value>,
+    raw_params: &EntitySet<Value>,
+) -> Option<(Inst, Value)> {
     func.layout.blocks().find_map(|block| {
         func.layout.block_insts(block).find_map(|inst| {
-            let opcode = func.dfg.insts[inst].opcode();
-            if !(opcode.is_call() || opcode.is_branch() || opcode.is_return()) {
+            let data = &func.dfg.insts[inst];
+            let opcode = data.opcode();
+            if opcode.is_branch() {
+                if let Some(&value) = func.dfg.inst_args(inst).iter().find(|v| raw.contains(**v)) {
+                    return Some((inst, value));
+                }
+                let pool = &func.dfg.value_lists;
+                return data
+                    .branch_destination(&func.dfg.jump_tables, &func.dfg.exception_tables)
+                    .iter()
+                    .find_map(|call| {
+                        let params = func.dfg.block_params(call.block(pool));
+                        call.args(pool).enumerate().find_map(|(index, arg)| {
+                            let value = arg.as_value()?;
+                            let to_raw = params
+                                .get(index)
+                                .is_some_and(|param| raw_params.contains(*param));
+                            (raw.contains(value) != to_raw).then_some((inst, value))
+                        })
+                    });
+            }
+            if !(opcode.is_call() || opcode.is_return()) {
                 return None;
             }
             func.dfg
@@ -994,6 +1051,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let mut expr = expr;
         // Whether `expr` is the tail of a loop's body or of a marked function's (`Lowerer::tail`).
         let mut tail = std::mem::take(&mut self.tail);
+        // The raw type of `expr`'s value, when an `if` or a `when` it ends in may join it raw
+        // (#3353): kept through the continuations below, which give their body's value.
+        let join_raw = self.join_raw.take();
         loop {
             // The tail of a marked function's body, `let t = (items) in t` with its arity (ADR
             // 0107 rule 6, #1497, R6b): the items are returned as multiple results, with no
@@ -1081,7 +1141,19 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     return self.quiet(body, *timing, env, scope, catch);
                 }
                 Expr::Atom { atom, .. } => {
-                    let (value, kind) = self.atom(atom, env)?;
+                    // A raw value of the type that a raw join takes (#3353) goes to the join
+                    // raw ([`Lowerer::branch_in`]): no word use, so its word is not tested.
+                    let joining = match (join_raw, atom) {
+                        (Some(int), Atom::Var(name)) => env
+                            .get(name.as_str())
+                            .map(|&(word, _)| word)
+                            .filter(|word| self.raw.get(word).is_some_and(|raw| raw.int == int)),
+                        _ => None,
+                    };
+                    let (value, kind) = match joining {
+                        Some(word) => (word, Kind::Int),
+                        None => self.atom(atom, env)?,
+                    };
                     // A binding the scope owns moves out as the result; another word is
                     // retained, and the scope released (#30).
                     // An alias `let b = a` that does not move shares `a`'s word, with its own
@@ -1089,7 +1161,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     let mut moved = matches!(atom, Atom::Var(_))
                         .then(|| scope.iter().rposition(|&(owned, _)| owned == value))
                         .flatten();
-                    if moved.is_none() {
+                    // ADR 0107 rule 1, "never retained, released" (#3353): the word of a raw
+                    // value is a small integer, never a handle, which no scope owns.
+                    if moved.is_none() && !self.raw.contains_key(&value) {
                         self.retain(value, kind);
                     }
                     for (position, &(owned, kind)) in scope.iter().enumerate().rev() {
@@ -1155,7 +1229,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         for ((item, item_ty), &value) in names.iter().zip(&finals.values) {
                             let item_ty = range::unrefined(item_ty);
                             let item_kind = kind(&item_ty)?;
-                            scope.push((value, item_kind));
+                            // A raw item's canonical word is never counted (#3353).
+                            if !self.raw.contains_key(&value) {
+                                scope.push((value, item_kind));
+                            }
                             env.insert(item.clone(), (value, item_ty));
                         }
                         expr = rest;
@@ -1213,6 +1290,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
                             // its scope, so a branch can update it in place (#30).
                             let mut owned = self.handed_down(inner, body, env, scope, catch);
                             let nested = catch.nested(scope);
+                            // ADR 0107 rules 1 and 4 (#3353): an `if` or a `when` of a raw
+                            // type joins its value raw.
+                            self.join_raw = self.raw_item(ty);
                             match self.expr(inner, &mut env.clone(), &mut owned, &nested)? {
                                 Some(value) => value,
                                 None => return Ok(None),
@@ -1236,7 +1316,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     let (condition, _) = self.atom(cond, env)?;
                     let then_block = self.builder.create_block();
                     let else_block = self.builder.create_block();
-                    let join = self.join();
+                    let join = self.join_of(join_raw);
                     self.builder
                         .ins()
                         .brif(condition, then_block, &[], else_block, &[]);
@@ -1244,6 +1324,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     for (block, branch) in [(then_block, then), (else_block, otherwise)] {
                         self.builder.switch_to_block(block);
                         self.tail = tail;
+                        self.join_raw = join_raw;
                         reached |= self.branch(branch, env, scope, join, catch)?;
                     }
                     return self.joined(join, reached);
@@ -1267,7 +1348,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                             (Some(value), self.tag(value)?)
                         }
                     };
-                    let join = self.join();
+                    let join = self.join_of(join_raw);
                     let mut reached = false;
                     for arm in arms {
                         let arm_block = self.builder.create_block();
@@ -1299,12 +1380,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
                             }
                         }
                         self.tail = tail;
+                        self.join_raw = join_raw;
                         reached |= self.branch_in(&arm.body, &mut inner, scope, join, catch)?;
                         self.builder.switch_to_block(next);
                     }
                     match otherwise {
                         Some(otherwise) => {
                             self.tail = tail;
+                            self.join_raw = join_raw;
                             reached |= self.branch(otherwise, env, scope, join, catch)?;
                         }
                         // The checker proves the arms exhaustive.
@@ -1430,7 +1513,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             .exit
             .clone()
             .ok_or_else(|| internal("an exit outside a loop"))?;
-        if state.len() != exit.kinds.len() {
+        if state.len() != exit.kinds.len() || exit.raws.len() != exit.kinds.len() {
             return Err(internal(format!(
                 "an exit carries {} state items to a loop of {}",
                 state.len(),
@@ -1438,9 +1521,18 @@ impl<'p> Lowerer<'_, 'p, '_> {
             )));
         }
         let mut values: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
-        for (atom, &kind) in state.iter().zip(&exit.kinds) {
-            let (value, _) = self.atom(atom, env)?;
-            self.retain(value, kind);
+        for ((atom, &kind), &raw) in state.iter().zip(&exit.kinds).zip(&exit.raws) {
+            let value = match raw {
+                // ADR 0107 rule 6, "in its representation of rule 1" (#3353): a raw item
+                // goes as its raw value, with no boxing, and nothing is retained for it. A
+                // word, unboxed with its check, is a small integer, which holds no reference.
+                Some(int) => self.raw_operand(atom, int, env)?,
+                None => {
+                    let (value, _) = self.atom(atom, env)?;
+                    self.retain(value, kind);
+                    value
+                }
+            };
             values.push(value.into());
         }
         for &(owned, kind) in scope.iter().skip(exit.base).rev() {
@@ -1643,10 +1735,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let crossing = catch.exit.as_ref().map(|outer| {
             let next = self.builder.create_block();
             let stop = self.builder.create_block();
-            for _ in &outer.kinds {
-                self.builder.append_block_param(next, types::I64);
-                self.builder.append_block_param(stop, types::I64);
-            }
+            self.item_params(next, &outer.raws);
+            self.item_params(stop, &outer.raws);
             (outer.clone(), next, stop)
         });
         // The body's failures release what `catch` would release of `scope`, and the restoring
@@ -1689,9 +1779,143 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
     /// A join block with one parameter, the value of the construct.
     fn join(&mut self) -> Block {
+        self.join_of(None)
+    }
+
+    /// A join block with one parameter, the value of an `if` or a `when`: with `raw`, the raw
+    /// value of that type, which each branch passes with no boxing ([`Lowerer::branch_in`])
+    /// and the construct's value is the canonical word of ([`Lowerer::joined`]): ADR 0107 rules
+    /// 1 and 4, #3353. The parameter is never counted. O(log n) to record.
+    fn join_of(&mut self, raw: Option<una_core::IntType>) -> Block {
         let join = self.builder.create_block();
-        self.builder.append_block_param(join, types::I64);
+        match raw {
+            Some(int) => {
+                self.item_param(join, Some(int));
+                self.raw_joins.insert(join, int);
+            }
+            None => {
+                self.builder.append_block_param(join, types::I64);
+            }
+        }
         join
+    }
+
+    /// The raw type that an item of type `ty`, of a loop's state or of a join, travels in:
+    /// a fixed-width type of 32 bits or fewer, refined or not ([`raw_int`]), in trusted code
+    /// only ([`Lowerer::trusted`]); `None` for a word (ADR 0107 rules 1 and 6, #3353). `Bool`
+    /// is a word of 0 or 1 already, which is its raw value, and is never counted.
+    fn raw_item(&self, ty: &Type) -> Option<una_core::IntType> {
+        if self.trusted() { raw_int(ty) } else { None }
+    }
+
+    /// Appends to `block` the parameter of one item of type `raw` ([`Lowerer::raw_item`]): for
+    /// a raw item, a raw value of the body, recorded in [`Lowerer::raw_params`] (#3353).
+    fn item_param(&mut self, block: Block, raw: Option<una_core::IntType>) -> Value {
+        let param = self.builder.append_block_param(block, types::I64);
+        if raw.is_some() {
+            self.raw_value(param);
+            self.raw_params.insert(param);
+        }
+        param
+    }
+
+    /// The value a loop passes into its first iteration for the item `atom` of kind `kind` and
+    /// raw type `raw`, which the loop owns: for a word item, a binding at its last use before
+    /// `rest` moves in, any other word is retained (#30); for a raw item, its raw value
+    /// ([`Lowerer::raw_operand`]), with nothing moved or retained, since it holds no
+    /// reference (ADR 0107 rule 6, #3353).
+    #[allow(clippy::too_many_arguments)]
+    fn initial_item(
+        &mut self,
+        atom: &Atom,
+        kind: Kind,
+        raw: Option<una_core::IntType>,
+        env: &Env,
+        scope: &mut Scope,
+        catch: &Catch,
+        rest: &Expr,
+    ) -> Result<Value, CodegenError> {
+        if let Some(int) = raw {
+            return self.raw_operand(atom, int, env);
+        }
+        let (value, _) = self.atom(atom, env)?;
+        match self.moving(atom, env, scope, catch, rest) {
+            Some(position) => {
+                scope.remove(position);
+            }
+            None => self.retain(value, kind),
+        }
+        Ok(value)
+    }
+
+    /// Binds in `env` each item of a loop's `state` to its parameter in `params`
+    /// ([`Lowerer::item_word`]), of the types `types` and the raw types `raws` (#3353).
+    fn bind_items(
+        &mut self,
+        env: &mut Env,
+        state: &[(Name, Type)],
+        params: &[Value],
+        types: &[Type],
+        raws: &[Option<una_core::IntType>],
+    ) {
+        for ((((name, _), &value), ty), &raw) in state.iter().zip(params).zip(types).zip(raws) {
+            let word = self.item_word(value, raw);
+            env.insert(name.clone(), (word, ty.clone()));
+        }
+    }
+
+    /// The words of a loop's final state at its exit block `exit`, of the raw types `raws`
+    /// ([`Lowerer::item_word`]): a word item's parameter, owned, and a raw item's canonical
+    /// word, which nothing owns (#3353).
+    fn item_words(&mut self, exit: Block, raws: &[Option<una_core::IntType>]) -> Vec<Value> {
+        let params = self.builder.block_params(exit).to_vec();
+        params
+            .into_iter()
+            .zip(raws)
+            .map(|(value, &raw)| self.item_word(value, raw))
+            .collect()
+    }
+
+    /// The words of `values`, of kinds `kinds`, that a scope owns: all but the canonical words
+    /// of raw values, which are never counted (ADR 0107 rule 1, #3353).
+    fn owned_words(&self, values: &[Value], kinds: &[Kind]) -> Scope {
+        values
+            .iter()
+            .zip(kinds)
+            .filter(|(value, _)| !self.raw.contains_key(value))
+            .map(|(&value, &kind)| (value, kind))
+            .collect()
+    }
+
+    /// Appends to `block` one parameter per item of a loop's state, of the raw types `raws`.
+    fn item_params(&mut self, block: Block, raws: &[Option<una_core::IntType>]) {
+        for &raw in raws {
+            self.item_param(block, raw);
+        }
+    }
+
+    /// The word a binding of an item holds, from `value`, the item's parameter: for a raw
+    /// item, the canonical word of the raw value ([`Lowerer::boxed`]), which the mid-end removes
+    /// when no word use reads it, so a raw use reads the raw value with no unboxing; for a
+    /// word item, `value` itself (#3353).
+    fn item_word(&mut self, value: Value, raw: Option<una_core::IntType>) -> Value {
+        match raw {
+            Some(int) => self.boxed(value, int),
+            None => value,
+        }
+    }
+
+    /// The words of the items `values`, of kinds `kinds`, that a scope owns: the word items
+    /// only, since a raw item is never counted (ADR 0107 rule 6, "raw items need nothing",
+    /// #3353).
+    fn owned_items(values: &[Value], kinds: &[Kind], raws: &[Option<una_core::IntType>]) -> Scope {
+        values
+            .iter()
+            .zip(kinds)
+            .zip(raws)
+            .filter(|(_, raw)| raw.is_none())
+            .map(|((&value, &kind), _)| (value, kind))
+            .collect()
     }
 
     /// Lowers `branch` in the current block, with its own copies of `env` and `scope`, and
@@ -1717,6 +1941,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
     ) -> Result<bool, CodegenError> {
         match self.expr(branch, env, &mut scope.clone(), catch)? {
             Some(value) => {
+                // A raw join takes the branch's raw value (#3353): the one the lowering holds
+                // for the word, else the unboxing of the word with its check, which proves it
+                // a small integer, so the word's reference, if any, is nothing to release.
+                let value = match self.raw_joins.get(&join).copied() {
+                    Some(int) => self.unboxed_word(value, RawTy::Int(int)),
+                    None => value,
+                };
                 self.builder.ins().jump(join, &[value.into()]);
                 Ok(true)
             }
@@ -1724,7 +1955,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
         }
     }
 
-    /// Continues at `join`, whose parameter is the construct's value, when a branch reaches it.
+    /// Continues at `join`, whose parameter is the construct's value, when a branch reaches it:
+    /// for a raw join, the canonical word of its raw value (#3353), which no scope owns.
     fn joined(&mut self, join: Block, reached: bool) -> Result<Option<Value>, CodegenError> {
         self.builder.switch_to_block(join);
         if !reached {
@@ -1732,7 +1964,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
             self.builder.ins().trap(TRAP);
             return Ok(None);
         }
-        self.param(join).map(Some)
+        let value = self.param(join)?;
+        let raw = self.raw_joins.get(&join).copied();
+        Ok(Some(self.item_word(value, raw)))
     }
 
     /// A `for ever` loop with its `on stop` (`spec/26 §5`): as [`Self::lower_until`], without
@@ -1753,7 +1987,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let finals = self.lower_ever_items(expr, env, scope, catch)?;
         let tuple = match on_stop {
             Some(on_stop) => {
-                for (&value, &kind) in finals.saved.iter().zip(&finals.kinds) {
+                for (value, kind) in self.owned_words(&finals.saved, &finals.kinds) {
                     self.release(value, kind);
                 }
                 match self.lower_on_stop(
@@ -1812,33 +2046,33 @@ impl<'p> Lowerer<'_, 'p, '_> {
         }
         let types: Vec<Type> = state.iter().map(|(_, ty)| range::unrefined(ty)).collect();
         let kinds: Vec<Kind> = types.iter().map(kind).collect::<Result<_, _>>()?;
+        let raws: Vec<_> = types.iter().map(|ty| self.raw_item(ty)).collect();
         let mut initial: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
         let mut saved: Vec<Value> = Vec::new();
-        for (atom, &kind) in init.iter().zip(&kinds) {
-            let (value, _) = self.atom(atom, env)?;
-            match self.moving(atom, env, scope, catch, body) {
-                Some(position) => {
-                    scope.remove(position);
-                }
-                None => self.retain(value, kind),
-            }
-            // The copy that `on stop` runs on after a failure.
+        for ((atom, &kind), &raw) in init.iter().zip(&kinds).zip(&raws) {
+            let item = self.initial_item(atom, kind, raw, env, scope, catch, body)?;
+            // The copy that `on stop` runs on after a failure: for a raw item, the canonical
+            // word of its raw value, which is never counted (#3353).
             if on_stop.is_some() {
-                self.retain(value, kind);
+                let value = match raw {
+                    Some(int) => self.boxed(item, int),
+                    None => {
+                        self.retain(item, kind);
+                        item
+                    }
+                };
                 saved.push(value);
             }
-            initial.push(value.into());
+            initial.push(item.into());
         }
         let site = self.site(*span);
         let head = self.builder.create_block();
         let following = self.builder.create_block();
         let exit = self.builder.create_block();
         let failing = self.join();
-        for _ in &kinds {
-            self.builder.append_block_param(head, types::I64);
-            self.builder.append_block_param(following, types::I64);
-            self.builder.append_block_param(exit, types::I64);
-        }
+        self.item_params(head, &raws);
+        self.item_params(following, &raws);
+        self.item_params(exit, &raws);
         // The iterations this instance of the loop has started, from 0 at each entry: the
         // budget of `--stop-after-iterations` is per loop instance (ADR 0116 rule 19, #1472).
         let count = self.builder.declare_var(types::I64);
@@ -1866,15 +2100,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
             self.runtime("una_rt_deadline_iteration", &[]);
         }
         let mut inner = env.clone();
-        for ((name, _), (&value, ty)) in state.iter().zip(current.iter().zip(&types)) {
-            inner.insert(name.clone(), (value, ty.clone()));
-        }
+        self.bind_items(&mut inner, state, &current, &types, &raws);
         let unit_value = self.builder.ins().iconst(types::I64, 0);
         inner.insert(var.0.clone(), (unit_value, range::unrefined(&var.1)));
         let exits = Exit {
             next: following,
             stop: exit,
             kinds: kinds.clone(),
+            raws: raws.clone(),
             outer: Scope::new(),
             base: 0,
         };
@@ -1886,13 +2119,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
             base: 0,
             exit: Some(exits),
         };
-        let mut owned: Scope = current.iter().copied().zip(kinds.iter().copied()).collect();
+        let mut owned = Self::owned_items(&current, &kinds, &raws);
         // The iteration's budget: a stop there leaves as a failure of the body would.
         let budget = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(budget, &owned, &nested);
         self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
-            self.unpack_state(tuple, &kinds, following)?;
+            self.unpack_state(tuple, &kinds, &raws, following)?;
         }
 
         // The next iteration, from the end of the body or a `skip`.
@@ -1942,7 +2175,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let skipping = self.builder.create_block();
                 self.builder.ins().brif(run, running, &[], skipping, &[]);
                 self.builder.switch_to_block(skipping);
-                for (&value, &kind) in saved.iter().zip(&kinds) {
+                for (value, kind) in self.owned_words(&saved, &kinds) {
                     self.release(value, kind);
                 }
                 self.fail(failure, scope, catch);
@@ -1974,7 +2207,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
         // The final state, out of the body, which goes through `on stop` when there is one.
         self.builder.switch_to_block(exit);
-        let values = self.builder.block_params(exit).to_vec();
+        let values = self.item_words(exit, &raws);
         if within.is_some() {
             self.runtime("una_rt_deadline_leave", &[]);
         }
@@ -2005,8 +2238,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let tuple = self.call("una_rt_data", &[zero])?;
         for (&value, &kind) in values.iter().zip(kinds) {
+            // The canonical word of a raw item (#3353) is tested at this word use, as
+            // [`Lowerer::atom`] tests one (rule 9), and holds no reference to give up.
+            let raw = self.raw.get(&value).copied();
+            if let Some(raw) = raw {
+                let inside = self.small_in(value, raw.int.least(), raw.int.greatest());
+                self.builder.ins().trapz(inside, TRAP);
+            }
             self.runtime("una_rt_push", &[tuple, value]);
-            self.release(value, kind);
+            if raw.is_none() {
+                self.release(value, kind);
+            }
         }
         Ok(tuple)
     }
@@ -2025,17 +2267,29 @@ impl<'p> Lowerer<'_, 'p, '_> {
     }
 
     /// The end of a loop's body whose tail was not lowered as a jump: `tuple`, owned, holds the
-    /// new state, whose items, retained, go to `following`, and the tuple is released.
+    /// new state, whose items, retained, go to `following`, and the tuple is released. A raw
+    /// item (`raws`, #3353) goes as the unboxing of its field with its check, which proves the
+    /// field a small integer, so nothing is retained for it.
     fn unpack_state(
         &mut self,
         tuple: Value,
         kinds: &[Kind],
+        raws: &[Option<una_core::IntType>],
         following: Block,
     ) -> Result<(), CodegenError> {
+        if raws.len() != kinds.len() {
+            return Err(internal("a loop's state has raw types of another arity"));
+        }
         let mut next: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
-        for (index, &kind) in kinds.iter().enumerate() {
+        for (index, (&kind, &raw)) in kinds.iter().zip(raws).enumerate() {
             let value = self.field(tuple, index)?;
-            self.retain(value, kind);
+            let value = match raw {
+                Some(int) => self.unboxed_word(value, RawTy::Int(int)),
+                None => {
+                    self.retain(value, kind);
+                    value
+                }
+            };
             next.push(value.into());
         }
         self.release(tuple, Kind::Tuple);
@@ -2058,7 +2312,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         for ((name, ty), &value) in on_stop.state.iter().zip(values) {
             inner.insert(name.clone(), (value, range::unrefined(ty)));
         }
-        let mut owned: Scope = values.iter().copied().zip(kinds.iter().copied()).collect();
+        let mut owned = self.owned_words(values, kinds);
         let mut nested = catch.nested(scope);
         nested.exit = None;
         self.expr(&on_stop.body, &mut inner, &mut owned, &nested)
@@ -2110,37 +2364,28 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let kinds: Vec<Kind> = types.iter().map(kind).collect::<Result<_, _>>()?;
         // The loop owns its initial state: a binding at its last use moves in, any other word
         // is retained (#30).
+        let raws: Vec<_> = types.iter().map(|ty| self.raw_item(ty)).collect();
         let mut initial: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
-        for (atom, &kind) in init.iter().zip(&kinds) {
-            let (value, _) = self.atom(atom, env)?;
-            match self.moving(atom, env, scope, catch, body) {
-                Some(position) => {
-                    scope.remove(position);
-                }
-                None => self.retain(value, kind),
-            }
-            initial.push(value.into());
+        for ((atom, &kind), &raw) in init.iter().zip(&kinds).zip(&raws) {
+            let item = self.initial_item(atom, kind, raw, env, scope, catch, body)?;
+            initial.push(item.into());
         }
         let site = self.site(*span);
         let head = self.builder.create_block();
         let iteration = self.builder.create_block();
         let following = self.builder.create_block();
         let exit = self.builder.create_block();
-        for _ in &kinds {
-            self.builder.append_block_param(head, types::I64);
-            self.builder.append_block_param(following, types::I64);
-            self.builder.append_block_param(exit, types::I64);
-        }
+        self.item_params(head, &raws);
+        self.item_params(following, &raws);
+        self.item_params(exit, &raws);
         self.builder.ins().jump(head, &initial);
 
         // The head: the condition, with the state borrowed; a failure releases the state.
         self.builder.switch_to_block(head);
         let current = self.builder.block_params(head).to_vec();
         let mut inner = env.clone();
-        for ((name, _), (&value, ty)) in state.iter().zip(current.iter().zip(&types)) {
-            inner.insert(name.clone(), (value, ty.clone()));
-        }
-        let owned_state: Scope = current.iter().copied().zip(kinds.iter().copied()).collect();
+        self.bind_items(&mut inner, state, &current, &types, &raws);
+        let owned_state = Self::owned_items(&current, &kinds, &raws);
         let mut guarded = catch.nested(scope);
         guarded.outer.extend(owned_state.iter().copied());
         guarded.exit = None;
@@ -2164,6 +2409,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             next: following,
             stop: exit,
             kinds: kinds.clone(),
+            raws: raws.clone(),
             outer: Scope::new(),
             base: 0,
         });
@@ -2172,7 +2418,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.stop_or_fail(stopping, &owned, &nested);
         self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
-            self.unpack_state(tuple, &kinds, following)?;
+            self.unpack_state(tuple, &kinds, &raws, following)?;
         }
 
         // The next iteration, from the end of the body or a `skip`.
@@ -2187,7 +2433,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
         // The final state, which the exit owns.
         self.builder.switch_to_block(exit);
-        let values = self.builder.block_params(exit).to_vec();
+        let values = self.item_words(exit, &raws);
         Ok(Finals {
             values,
             kinds,
@@ -2280,16 +2526,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let kinds: Vec<Kind> = types.iter().map(kind).collect::<Result<_, _>>()?;
         // The loop owns its initial state: a binding at its last use moves in, any other word
         // is retained (#30).
+        let raws: Vec<_> = types.iter().map(|ty| self.raw_item(ty)).collect();
         let mut initial = Vec::new();
-        for (atom, &kind) in init.iter().zip(&kinds) {
-            let (value, _) = self.atom(atom, env)?;
-            match self.moving(atom, env, scope, catch, body) {
-                Some(position) => {
-                    scope.remove(position);
-                }
-                None => self.retain(value, kind),
-            }
-            initial.push(value);
+        for ((atom, &kind), &raw) in init.iter().zip(&kinds).zip(&raws) {
+            initial.push(self.initial_item(atom, kind, raw, env, scope, catch, body)?);
         }
         let site = self.site(*span);
         // What the loop visits: the items of a list, by index, or the integers of a range, by
@@ -2326,10 +2566,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let leave = self.builder.create_block();
         let exit = self.builder.create_block();
         self.builder.append_block_param(head, types::I64);
-        for _ in &kinds {
-            self.builder.append_block_param(head, types::I64);
-            self.builder.append_block_param(exit, types::I64);
-        }
+        self.item_params(head, &raws);
+        self.item_params(exit, &raws);
         let mut arguments: Vec<cranelift_codegen::ir::BlockArg> = vec![start.into()];
         arguments.extend(
             initial
@@ -2379,19 +2617,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
         };
         let mut inner = env.clone();
         inner.insert(var.0.clone(), (item, range::unrefined(&var.1)));
-        for ((name, _), (&value, ty)) in state.iter().zip(current.iter().zip(&types)) {
-            inner.insert(name.clone(), (value, ty.clone()));
-        }
+        self.bind_items(&mut inner, state, &current, &types, &raws);
         // The iteration owns the current state, which its body releases at its end or moves to
         // its last use, so `acc = acc.append(item: x)` updates the list in place (#30). A
         // failure in the body releases the state with the body's scope, and the cursor; a
         // `skip` or a `stop` releases the body's scope only (`spec/26 §3`).
         let following = self.builder.create_block();
         let stopping = self.builder.create_block();
-        for _ in &kinds {
-            self.builder.append_block_param(following, types::I64);
-            self.builder.append_block_param(stopping, types::I64);
-        }
+        self.item_params(following, &raws);
+        self.item_params(stopping, &raws);
         let mut nested = catch.nested(scope);
         if list.is_none() {
             nested.outer.push((bound, Kind::Int));
@@ -2401,17 +2635,18 @@ impl<'p> Lowerer<'_, 'p, '_> {
             next: following,
             stop: stopping,
             kinds: kinds.clone(),
+            raws: raws.clone(),
             outer: Scope::new(),
             base: 0,
         });
-        let mut owned: Scope = current.iter().copied().zip(kinds.iter().copied()).collect();
+        let mut owned = Self::owned_items(&current, &kinds, &raws);
         // The iteration's budget: a stop there leaves as a failure of the body would, the state
         // and a range's cursor released.
         let budget = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(budget, &owned, &nested);
         self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
-            self.unpack_state(tuple, &kinds, following)?;
+            self.unpack_state(tuple, &kinds, &raws, following)?;
         }
 
         // `stop`: a range's cursor is released, and the state goes to the exit.
@@ -2466,7 +2701,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         if list.is_none() {
             self.release(bound, Kind::Int);
         }
-        let values = self.builder.block_params(exit).to_vec();
+        let values = self.item_words(exit, &raws);
         Ok(Finals {
             values,
             kinds,
@@ -2893,10 +3128,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let crossing = catch.exit.as_ref().map(|outer| {
             let next = self.builder.create_block();
             let stop = self.builder.create_block();
-            for _ in &outer.kinds {
-                self.builder.append_block_param(next, types::I64);
-                self.builder.append_block_param(stop, types::I64);
-            }
+            self.item_params(next, &outer.raws);
+            self.item_params(stop, &outer.raws);
             (outer.clone(), next, stop)
         });
         let inner = Catch {
@@ -2907,6 +3140,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 next: *next,
                 stop: *stop,
                 kinds: outer.kinds.clone(),
+                raws: outer.raws.clone(),
                 outer: Scope::new(),
                 base: 0,
             }),
@@ -9531,6 +9765,8 @@ mod tests {
         /// The functions it calls, runtime entry points and entries of the package, by name,
         /// in the order of the code.
         calls: Vec<String>,
+        /// The calls of `calls` that stand in a loop's blocks ([`in_loops`]), in the same order.
+        loop_calls: Vec<String>,
         /// The keys of the entries of the package declared so far ([`Emitter::functions`]).
         entries: Vec<String>,
         /// For each body still to compile (lambdas, callees), whether it is word-only.
@@ -9602,6 +9838,8 @@ mod tests {
             func = context.func;
         }
         let mut calls = Vec::new();
+        let mut loop_calls = Vec::new();
+        let looping = loop_blocks(&func);
         for block in func.layout.blocks() {
             for inst in func.layout.block_insts(block) {
                 if let InstructionData::Call { func_ref, .. } = func.dfg.insts[inst]
@@ -9612,13 +9850,18 @@ mod tests {
                         .module
                         .declarations()
                         .get_function_decl(cranelift_module::FuncId::from_u32(index));
-                    calls.push(declared.name.clone().unwrap_or_default());
+                    let name = declared.name.clone().unwrap_or_default();
+                    if looping.contains(&block) {
+                        loop_calls.push(name.clone());
+                    }
+                    calls.push(name);
                 }
             }
         }
         Lowered {
             func,
             calls,
+            loop_calls,
             entries: emitter.functions.keys().cloned().collect(),
             pending_word_only: emitter
                 .pending
@@ -10217,13 +10460,17 @@ mod tests {
 
     /// P2a's check that a raw value never reaches a word position ([`raw_crossing`]): a raw
     /// value is found as a call's argument, a jump's or a branch's block argument and a
-    /// returned value; a raw value that only an arithmetic instruction reads is not.
+    /// returned value; a raw value that only an arithmetic instruction reads is not. Since
+    /// #3353 a block parameter may be raw: a raw value passed to it is not found, and a word
+    /// passed to it is, as is the raw parameter passed on to a word position.
     #[test]
     fn a_raw_value_at_a_word_position_is_found_p2a() {
         use cranelift_codegen::ir::{Function, Signature, UserFuncName};
         use cranelift_frontend::FunctionBuilderContext;
 
-        // `site` 0: a call, 1: a jump, 2: a branch, 3: a return, 4: none.
+        // `site` 0: a call, 1: a jump, 2: a branch, 3: a return, 4: none; with a raw
+        // parameter (#3353), 5: a raw value to it, 6: a word to it, 7: a raw value to it and
+        // the parameter returned, 8: a raw value to it in one branch and a word in the other.
         let crossing = |site: usize| {
             let isa = crate::isa().unwrap();
             let mut signature = Signature::new(isa.default_call_conv());
@@ -10231,11 +10478,16 @@ mod tests {
             let mut func = Function::with_name_signature(UserFuncName::user(0, 0), signature);
             let mut context = FunctionBuilderContext::new();
             let mut raw = EntitySet::new();
+            let mut raw_params = EntitySet::new();
             {
                 let mut builder = FunctionBuilder::new(&mut func, &mut context);
                 let entry = builder.create_block();
                 let next = builder.create_block();
-                builder.append_block_param(next, types::I64);
+                let param = builder.append_block_param(next, types::I64);
+                if site >= 5 {
+                    raw.insert(param);
+                    raw_params.insert(param);
+                }
                 builder.switch_to_block(entry);
                 let value = builder.ins().iconst(types::I64, 5);
                 raw.insert(value);
@@ -10260,23 +10512,44 @@ mod tests {
                     3 => {
                         builder.ins().return_(&[value]);
                     }
+                    5 | 7 => {
+                        builder.ins().jump(next, &[value.into()]);
+                    }
+                    6 => {
+                        builder.ins().jump(next, &[word.into()]);
+                    }
+                    8 => {
+                        builder
+                            .ins()
+                            .brif(word, next, &[value.into()], next, &[word.into()]);
+                    }
                     _ => {
                         builder.ins().jump(next, &[word.into()]);
                     }
                 }
                 builder.switch_to_block(next);
-                let param = builder.block_params(next)[0];
-                builder.ins().return_(&[param]);
+                // A raw parameter is boxed before it is returned, except at site 7.
+                let returned = if site >= 5 && site != 7 {
+                    builder.ins().iadd_imm_s(param, 1)
+                } else {
+                    param
+                };
+                builder.ins().return_(&[returned]);
                 builder.seal_all_blocks();
                 builder.finalize(isa.frontend_config());
             }
-            raw_crossing(&func, &raw).map(|(inst, _)| func.dfg.insts[inst].opcode().to_string())
+            raw_crossing(&func, &raw, &raw_params)
+                .map(|(inst, _)| func.dfg.insts[inst].opcode().to_string())
         };
         assert_eq!(crossing(0).as_deref(), Some("call_indirect"));
         assert_eq!(crossing(1).as_deref(), Some("jump"));
         assert_eq!(crossing(2).as_deref(), Some("brif"));
         assert_eq!(crossing(3).as_deref(), Some("return"));
         assert_eq!(crossing(4), None);
+        assert_eq!(crossing(5), None);
+        assert_eq!(crossing(6).as_deref(), Some("jump"));
+        assert_eq!(crossing(7).as_deref(), Some("return"));
+        assert_eq!(crossing(8).as_deref(), Some("brif"));
     }
 
     // ADR 0107 rules 1, 4 and 7, P2b of #3319: raw parameters and results of direct calls, in
@@ -10767,5 +11040,344 @@ mod tests {
             size(&small.func),
             size(&large.func)
         );
+    }
+
+    // ADR 0107 rules 1, 4 and 6, #3353: raw loop state and raw join values.
+
+    /// The blocks of `func` that stand in a loop, by Cranelift's loop analysis.
+    fn loop_blocks(func: &cranelift_codegen::ir::Function) -> BTreeSet<Block> {
+        use cranelift_codegen::dominator_tree::DominatorTree;
+        use cranelift_codegen::flowgraph::ControlFlowGraph;
+        use cranelift_codegen::loop_analysis::LoopAnalysis;
+
+        let cfg = ControlFlowGraph::with_function(func);
+        let domtree = DominatorTree::with_function(func, &cfg);
+        let mut loops = LoopAnalysis::new();
+        loops.compute(func, &cfg, &domtree);
+        func.layout
+            .blocks()
+            .filter(|&block| loops.innermost_loop(block).is_some())
+            .collect()
+    }
+
+    /// The instructions named `names` in the blocks of `func` that stand in a loop: the work of
+    /// each iteration.
+    fn in_loops(func: &cranelift_codegen::ir::Function, names: &[&str]) -> usize {
+        let looping = loop_blocks(func);
+        looping
+            .iter()
+            .flat_map(|&block| func.layout.block_insts(block))
+            .filter(|&inst| {
+                let opcode = func.dfg.insts[inst].opcode().to_string();
+                names.contains(&opcode.as_str())
+            })
+            .count()
+    }
+
+    /// The instructions that box, unbox or test a word, or test its tag for a retain or a
+    /// release, with an immediate or a constant operand: a tag (`ishl`, `bor`), an untag
+    /// (`sshr`), a range test's trap (`trapz`, `trapnz`) and a tag test (`band`).
+    const BOXING: &[&str] = &[
+        "ishl", "ishl_imm", "bor", "bor_imm", "sshr", "sshr_imm", "band", "band_imm", "trapz",
+        "trapnz",
+    ];
+
+    /// `for x in xs` over `xs: List[Int]` with the state `state`, initialized by `init`, and
+    /// the body `body`, whose final state `let (names) = t` binds before `rest`.
+    fn list_loop(state: &[(&str, Type)], init: Vec<Atom>, body: Expr, rest: Expr) -> Expr {
+        let state: Vec<(Name, Type)> = state
+            .iter()
+            .map(|(name, ty)| ((*name).to_owned(), ty.clone()))
+            .collect();
+        let names = state.clone();
+        let looped = Expr::Loop {
+            source: Box::new(LoopSource::List(var("xs"))),
+            var: Box::new(("x".to_owned(), base(Base::Int))),
+            init,
+            on_stop: None,
+            state,
+            body: Box::new(body),
+            span: span(),
+        };
+        Expr::Let {
+            name: "t".to_owned(),
+            ty: unknown(),
+            value: Box::new(Bound::Expr(looped)),
+            body: Box::new(Expr::LetTuple {
+                names,
+                value: var("t"),
+                body: Box::new(rest),
+                span: span(),
+            }),
+            span: span(),
+            written: false,
+        }
+    }
+
+    /// `int.wrapping_add(by: k)` on `a`: a method that computes raw.
+    fn wrapped(int: IntType, a: &str, k: &str) -> Rhs {
+        prim_rhs(
+            Prim::Fixed(una_core::FixedOp::WrappingAdd, int),
+            vec![var(a), Atom::Int(k.to_owned())],
+        )
+    }
+
+    /// The program of the loop tests of #3353:
+    /// - `sums(xs: List[Int]) -> U8`: a `U8` and an `I32` item, each updated by a raw method
+    ///   at each iteration, the result the `U8` item;
+    /// - `mixed(xs: List[Int]) -> Int`: a `U16` item beside an `Int` item;
+    /// - `joined(c: Bool, xs: List[Int]) -> U8`: a `U8` item whose next value is the value
+    ///   of an `if` of `U8`.
+    fn raw_loops() -> una_core::Program {
+        let u8_ = || fixed(IntType::U8);
+        let i32_ = || fixed(IntType::I32);
+        let u16_ = || fixed(IntType::U16);
+        let list = || {
+            base(Base::Named {
+                module: PRELUDE_MODULE.to_owned(),
+                name: "List".to_owned(),
+                args: vec![base(Base::Int)],
+            })
+        };
+        let zero = || Atom::Int("0".to_owned());
+        package_of(vec![
+            fun_decl(
+                "sums",
+                &[("xs", list())],
+                u8_(),
+                list_loop(
+                    &[("a", u8_()), ("b", i32_())],
+                    vec![zero(), zero()],
+                    bind(
+                        "a1",
+                        u8_(),
+                        wrapped(IntType::U8, "a", "3"),
+                        bind(
+                            "b1",
+                            i32_(),
+                            wrapped(IntType::I32, "b", "7"),
+                            state_tuple_tail(vec![var("a1"), var("b1")]),
+                        ),
+                    ),
+                    returned(var("a")),
+                ),
+            ),
+            fun_decl(
+                "mixed",
+                &[("xs", list())],
+                base(Base::Int),
+                list_loop(
+                    &[("w", u16_()), ("n", base(Base::Int))],
+                    vec![zero(), zero()],
+                    bind(
+                        "w1",
+                        u16_(),
+                        wrapped(IntType::U16, "w", "1"),
+                        bind(
+                            "n1",
+                            base(Base::Int),
+                            prim_rhs(Prim::Add, vec![var("n"), var("x")]),
+                            state_tuple_tail(vec![var("w1"), var("n1")]),
+                        ),
+                    ),
+                    returned(var("n")),
+                ),
+            ),
+            fun_decl(
+                "joined",
+                &[("c", base(Base::Bool)), ("xs", list())],
+                u8_(),
+                list_loop(
+                    &[("a", u8_())],
+                    vec![zero()],
+                    bind(
+                        "a1",
+                        u8_(),
+                        wrapped(IntType::U8, "a", "1"),
+                        Expr::Let {
+                            name: "j".to_owned(),
+                            ty: u8_(),
+                            value: Box::new(Bound::Expr(Expr::If {
+                                cond: var("c"),
+                                then: Box::new(returned(var("a1"))),
+                                otherwise: Box::new(returned(var("a"))),
+                            })),
+                            body: Box::new(state_tuple_tail(vec![var("j")])),
+                            span: span(),
+                            written: false,
+                        },
+                    ),
+                    returned(var("a")),
+                ),
+            ),
+        ])
+    }
+
+    /// ADR 0107 rule 6, "in its representation of rule 1", and rule 4 (#3353): after the
+    /// mid-end, an iteration of a loop whose state items are of raw types neither boxes,
+    /// unboxes nor tests an item, and has no retain or release for one: the items are the loop's block
+    /// parameters, raw. An `Int` item beside a raw one keeps its word, its tag tests and its
+    /// counting; an `if` of `U8` in the body joins its value raw. The instruction counts of
+    /// each loop's blocks are pinned: (function, the boxing instructions of [`BOXING`] in the
+    /// loop, retains and releases in the loop). The `Int` item of `mixed` keeps its 6 and 3.
+    /// Before #3353 (origin/main 4bfc6348e) they were `("sums", 17, 2)`, `("mixed", 15, 4)` and
+    /// `("joined", 11, 3)`.
+    #[test]
+    fn raw_loop_state_is_neither_boxed_nor_counted_per_iteration_3353() {
+        let program = raw_loops();
+        let mut counts = Vec::new();
+        for name in ["sums", "mixed", "joined"] {
+            let lowered = lowered_entry(&program, name, Abi::Raw, true);
+            let counted = lowered
+                .loop_calls
+                .iter()
+                .filter(|call| *call == "una_rt_retain" || *call == "una_rt_release")
+                .count();
+            counts.push((name, in_loops(&lowered.func, BOXING), counted));
+        }
+        assert_eq!(
+            counts,
+            [("sums", 0, 0), ("mixed", 6, 3), ("joined", 0, 0)],
+            "(function, boxing instructions in the loop, retains and releases in the loop)"
+        );
+    }
+
+    /// The loop's block parameters of a raw item are recorded raw, so [`raw_crossing`] holds
+    /// them to raw values (#3353): every jump into the loop passes a raw value for the `U8`
+    /// and the `I32` item of `sums`, which the unoptimized code shows as the parameters'
+    /// absence from every call and return. In `exact` code and a word-only entry the items
+    /// stay words, as before.
+    #[test]
+    fn raw_items_are_raw_only_in_trusted_code_3353() {
+        let program = raw_loops();
+        let plain = lowered_entry(&program, "sums", Abi::Raw, false);
+        let word_only = lowered_entry(&program, "sums", Abi::WordOnly, false);
+        let counted = |calls: &[String]| {
+            calls
+                .iter()
+                .filter(|call| *call == "una_rt_retain" || *call == "una_rt_release")
+                .count()
+        };
+        // Raw: no test, no retain or release in the loop, and no call of the runtime's
+        // fixed-width methods.
+        assert_eq!(
+            in_loops(&plain.func, &["trapz", "trapnz"]),
+            0,
+            "{}",
+            plain.func
+        );
+        assert_eq!(counted(&plain.loop_calls), 0, "{:?}", plain.loop_calls);
+        assert!(!plain.loop_calls.iter().any(|call| call == "una_rt_fixed"));
+        // Words: each item is retained at the end of the body and released with it, and its
+        // methods are the runtime's.
+        assert_eq!(
+            counted(&word_only.loop_calls),
+            6,
+            "{:?}",
+            word_only.loop_calls
+        );
+        assert!(
+            word_only
+                .loop_calls
+                .iter()
+                .any(|call| call == "una_rt_fixed")
+        );
+    }
+
+    /// The scaling test of #3353 (una CLAUDE.md, Performance): a loop of `k` raw state items
+    /// lowers in code linear in `k` (ten times the items, at most eleven times the
+    /// instructions), with no boxing instruction in the loop at any size: the lowering is O(k)
+    /// per loop, and an iteration does O(1) work per raw item, none of it boxing. Before #3353
+    /// the loop of 10 items held 90 boxing instructions, 9 per item.
+    #[test]
+    fn raw_loop_state_lowers_linearly_3353() {
+        let u8_ = || fixed(IntType::U8);
+        let program = |k: usize| {
+            let names: Vec<String> = (0..k).map(|i| format!("s{i}")).collect();
+            let state: Vec<(&str, Type)> = names.iter().map(|n| (n.as_str(), u8_())).collect();
+            let mut body = state_tuple_tail(names.iter().map(|n| var(&format!("{n}x"))).collect());
+            for name in names.iter().rev() {
+                body = bind(
+                    &format!("{name}x"),
+                    u8_(),
+                    wrapped(IntType::U8, name, "1"),
+                    body,
+                );
+            }
+            let list = base(Base::Named {
+                module: PRELUDE_MODULE.to_owned(),
+                name: "List".to_owned(),
+                args: vec![base(Base::Int)],
+            });
+            package_of(vec![fun_decl(
+                "many",
+                &[("xs", list)],
+                u8_(),
+                list_loop(
+                    &state,
+                    (0..k).map(|_| Atom::Int("0".to_owned())).collect(),
+                    body,
+                    returned(var("s0")),
+                ),
+            )])
+        };
+        let lower = |k| lowered_entry(&program(k), "many", Abi::Raw, true);
+        let (small, large) = (lower(10), lower(100));
+        for lowered in [&small, &large] {
+            assert_eq!(in_loops(&lowered.func, BOXING), 0, "{}", lowered.func);
+        }
+        let ratio = size(&large.func) as f64 / size(&small.func) as f64;
+        assert!(
+            ratio < 11.0,
+            "10 items: {}, 100 items: {} instructions",
+            size(&small.func),
+            size(&large.func)
+        );
+    }
+
+    /// ADR 0107 rules 1 and 4 (#3353): the value of an `if` or a `when` of a raw type joins
+    /// raw. `pick(c, x)` binds `j: U8 = if c then r else 7`, `r` a raw value, then returns
+    /// `j.wrapping_add(by: 1)` from its raw entry: after the mid-end nothing is boxed,
+    /// unboxed or tested. A `when` joins through the same block ([`Lowerer::join_of`]); the
+    /// conformance case `runtime/raw_loop_join` runs both in both engines.
+    /// Before #3353, the join was a word, unboxed with its test before the method: 9 boxing
+    /// instructions.
+    #[test]
+    fn a_raw_join_boxes_nothing_3353() {
+        let u8_ = || fixed(IntType::U8);
+        let joined = |join: Expr| {
+            bind(
+                "r",
+                u8_(),
+                raw_of_method(IntType::U8, "x", "x"),
+                Expr::Let {
+                    name: "j".to_owned(),
+                    ty: u8_(),
+                    value: Box::new(Bound::Expr(join)),
+                    body: Box::new(bind(
+                        "y",
+                        u8_(),
+                        wrapped(IntType::U8, "j", "1"),
+                        returned(var("y")),
+                    )),
+                    span: span(),
+                    written: false,
+                },
+            )
+        };
+        let program = package_of(vec![fun_decl(
+            "pick",
+            &[("c", base(Base::Bool)), ("x", u8_())],
+            u8_(),
+            joined(Expr::If {
+                cond: var("c"),
+                then: Box::new(returned(var("r"))),
+                otherwise: Box::new(returned(Atom::Int("7".to_owned()))),
+            }),
+        )]);
+        let lowered = lowered_entry(&program, "pick", Abi::Raw, true);
+        let boxing: usize = BOXING.iter().map(|op| opcodes(&lowered.func, op)).sum();
+        assert_eq!(boxing, 0, "{}", lowered.func);
+        assert!(lowered.calls.is_empty(), "{:?}", lowered.calls);
     }
 }

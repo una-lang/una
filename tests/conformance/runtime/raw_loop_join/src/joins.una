@@ -1,0 +1,320 @@
+-- test: a loop's state items of the raw types (`I8` to `I32`, `U8` to `U32`) and the values of the raw types that an `if` or a `when` gives travel raw in native code and keep the interpreter's values (ADR 0107 rules 1, 4 and 6, #3353): each raw type at its edges through `for`, `for until` and `for ever` with and without `on stop`, raw items beside a list, a text and an `Int`, `skip` and `stop`, a `skip` out of a `tasks` block, an `if` that updates raw items before more of the body, nested loops, a failure that leaves a loop under `attempt` and under `on stop`, raw items read where a word goes (rendering, a list, a map key, generic code, a closure), a raw result whose tail is a loop's state, and `if` and `when` values of raw types from raw values, literals, words read from a list and nested branches, in both engines
+-- spec: spec/16 §4, §5
+-- grant: console
+-- expect: run-output "widths: 6 124 2 32764 2 -2147483644"
+-- expect: run-output "edges: 255 0 -128 127 65535 4294967295 -2147483648"
+-- expect: run-output "mixed: [0, 7, 14, 21] 0-7-14-21 4 6 28"
+-- expect: run-output "exits: 5 6 12"
+-- expect: run-output "branches: 6 3 9 19"
+-- expect: run-output "until: 15 3"
+-- expect: run-output "ever: 6 300 stopped 6"
+-- expect: run-output "ever failed: 0 refused"
+-- expect: run-output "failures: false 3 true 10"
+-- expect: run-output "nested: 72 6"
+-- expect: run-output "tasks: 3 3"
+-- expect: run-output "words: [1, 2, 3] {1: \"x\", 2: \"x\", 3: \"x\"} 3 9 0"
+-- expect: run-output "looped: 65530 130"
+-- expect: run-output "joins: 200 7 9 low low 0 0 -1"
+-- expect: run-output "when: 8 29 250 4"
+-- expect: run-output "bools: true 3"
+module joins
+
+pub kind Tone = Low | Mid | High(level: U8)
+
+pub kind Refusal = | Refused
+
+--- Six raw items, one of each raw type, through a range: each wraps past its edge.
+widths(n: Int) -> Text
+=
+  var a: U8 = 250
+  var b: I8 = -120
+  var c: U16 = 65530
+  var d: I16 = -32760
+  var e: U32 = 4294967290
+  var f: I32 = 2147483640
+  for i in 0..<n
+    a = a.wrapping_add(by: 3)
+    b = b.wrapping_sub(by: 3)
+    c = c.wrapping_add(by: 2)
+    d = d.wrapping_sub(by: 3)
+    e = e.wrapping_add(by: 2)
+    f = f.wrapping_add(by: 3)
+  "{a} {b} {c} {d} {e} {f}"
+
+--- Raw items that reach each edge of their type and stay there.
+edges(n: Int) -> Text
+=
+  var top: U8 = 0
+  var low: U8 = 9
+  var least: I8 = 0
+  var most: I8 = 0
+  var wide: U16 = 0
+  var full: U32 = 0
+  var neg: I32 = 0
+  for i in 0..<n
+    top = if top < 255 then top + 1 else top
+    low = if low > 0 then low - 1 else low
+    least = if least > -128 then least - 1 else least
+    most = if most < 127 then most + 1 else most
+    wide = wide.bit_or(mask: 65535)
+    full = full.bit_not().bit_or(mask: full)
+    neg = -2147483648
+  "{top} {low} {least} {most} {wide} {full} {neg}"
+
+--- Raw items beside a list, a text and an `Int`, the raw ones read where words go.
+mixed(n: Int) -> Text
+=
+  var step: U8 = 0
+  var xs: List[U8] = []
+  var line = ""
+  var count: U16 = 0
+  var total = 0
+  for i in 0..<n
+    xs = xs.append(item: step)
+    line = if line == "" then "{step}" else "{line}-{step}"
+    count = count.wrapping_add(by: 1)
+    total = total + i
+    step = step.wrapping_add(by: 7)
+  "{xs} {line} {count} {total} {step}"
+
+--- `skip` and `stop` that carry raw items, `stop` with an `if` before it.
+exits(xs: List[U8]) -> Text
+=
+  var kept: U8 = 0
+  var seen: U16 = 0
+  var sum: U32 = 0
+  for x in xs
+    seen = seen.wrapping_add(by: 1)
+    if x == 0
+      skip
+    if x > 200
+      stop
+    kept = x
+    sum = sum.wrapping_add(by: x.to_u32())
+  "{kept} {seen} {sum}"
+
+--- An `if` that updates raw items before more of the body, and a `when` that does.
+branches(xs: List[I8]) -> Text
+=
+  var pos: U8 = 0
+  var neg: U8 = 0
+  var floor: U8 = 255
+  var mark: U32 = 0
+  for x in xs
+    if x > 0
+      pos = pos.wrapping_add(by: 1)
+    if x <= 0
+      neg = neg.wrapping_add(by: 1)
+    const t: Tone = if x > 50 then High(level: 9) else if x > 0 then Mid else Low
+    mark = when t
+      is High(level) ->
+        floor = level
+        mark
+      is Mid -> mark.wrapping_add(by: 1)
+      is Low -> mark.wrapping_add(by: 2)
+    mark = mark.wrapping_add(by: 1)
+  "{pos} {neg} {floor} {mark}"
+
+--- `for until` whose condition reads a raw item.
+until(limit: U16) -> Text
+=
+  var sum: U16 = 0
+  var rounds: U8 = 0
+  var left: Nat = 100
+  for until sum >= limit or left == 0 decreases left
+    sum = sum.wrapping_add(by: 4).bit_or(mask: 3)
+    rounds = rounds.wrapping_add(by: 1)
+    left = left - 1
+  "{sum} {rounds}"
+
+--- `for ever` with `on stop`, which reads and updates its raw items.
+forever() -> Text
+  diverges
+=
+  var k: U8 = 0
+  var sum: U16 = 0
+  var note = ""
+  for ever
+    stop when k == 6
+    k = k.wrapping_add(by: 1)
+    sum = sum.wrapping_add(by: 50)
+  on stop
+    note = "stopped {k}"
+  "{k} {sum} {note}"
+
+--- `x`, failing at 3.
+refuse_at_three(x: U8) -> U8
+  fails Refusal
+=
+  if x == 3 then fail Refused else x
+
+--- `for ever` with `on stop` whose body fails: `on stop` runs on the state before the loop.
+ever_failing() -> Text
+  fails Refusal
+  diverges
+=
+  var k: U8 = 0
+  var note = "none"
+  for ever
+    const kept = refuse_at_three(k)
+      if error pass
+    k = kept.wrapping_add(by: 1)
+  on stop
+    note = "refused"
+  "{k} {note}"
+
+--- A failure leaving a loop with raw items.
+failing(xs: List[U8]) -> U8
+  fails Refusal
+=
+  var acc: U8 = 0
+  for x in xs
+    const kept = refuse_at_three(x)
+      if error pass
+    acc = kept.wrapping_add(by: acc)
+  acc
+
+--- A loop in a loop, each with raw items.
+nested(n: Int) -> Text
+=
+  var outer: U16 = 0
+  var rows: U8 = 0
+  for i in 0..<n
+    var inner: U16 = 0
+    for j in 0..<n
+      inner = inner.wrapping_add(by: 2)
+    outer = outer.wrapping_add(by: inner)
+    rows = rows.wrapping_add(by: 1)
+  "{outer} {rows}"
+
+--- Does nothing.
+noop() -> Unit = unit
+
+--- A `skip` out of a `tasks` block, carrying raw items.
+skipping(n: Int) -> Text
+=
+  var ran: U8 = 0
+  var skipped: U16 = 0
+  for i in 0..<n
+    ran = ran.wrapping_add(by: 1)
+    tasks
+      start noop()
+      if i == 1
+        skipped = skipped.wrapping_add(by: 1)
+        skip
+    skipped = skipped.wrapping_add(by: 1)
+  "{ran} {skipped}"
+
+--- `x` through generic code.
+id[T](x: T) -> T = x
+
+--- Raw items read where words go: a list, a map key, generic code and a closure.
+words(n: Int) -> Text
+=
+  var k: U8 = 0
+  var xs: List[U8] = []
+  var keys: Map[U8, Text] = empty_map()
+  var last: U32 = 0
+  var big: U32 = 4294967290
+  for i in 0..<n
+    k = k.wrapping_add(by: 1)
+    xs = xs.append(item: id(k))
+    keys = keys.with(key: k, value: "x")
+    const add = fn(m: U32) -> m.wrapping_add(by: k.to_u32())
+    last = add(6)
+    big = big.wrapping_add(by: k.to_u32())
+  "{xs} {keys} {k} {last} {big}"
+
+--- A raw result whose tail is a loop's state.
+looped(xs: List[U16]) -> U16
+=
+  var t: U16 = 0
+  for x in xs
+    t = t.wrapping_add(by: x)
+  t
+
+--- A raw `U8` result whose tail is a loop's state, from a `for until`.
+counted_up(limit: U8) -> U8
+=
+  var c: U8 = 0
+  var left: Nat = 50
+  for until c >= limit or left == 0 decreases left
+    c = c.wrapping_add(by: 10)
+    left = left - 1
+  c
+
+--- The value of `if` and `when` of raw types: raw values, literals, words, nested branches.
+joins(xs: List[U8], flag: Bool) -> Text
+=
+  const a: U8 = 200
+  const b: U8 = a.bit_and(mask: 7)
+  const picked: U8 = if flag then a else b
+  const literal: U8 = if flag then 7 else 8
+  const read: U8 = if flag then xs.at(index: 1).or_else(default: 0) else 1
+  const tone: Tone = High(level: b)
+  const named = when tone
+    is High(level) -> if level > 5 then "high" else "low"
+    is Mid -> "mid"
+    is Low -> "low"
+  const lowered: Text = if picked > 100 then "low" else "high"
+  const deep: U8 = if flag then (if b > 5 then b.wrapping_mul(by: 3) else 0) else 1
+  const zero: I32 = if flag then 0 else -1
+  const minus: I32 = if not flag then 0 else -1
+  "{picked} {literal} {read} {lowered} {named} {deep} {zero} {minus}"
+
+--- A `when` of a raw type in a loop's body, before more of the body.
+when_loop(tones: List[Tone]) -> Text
+=
+  var sum: U8 = 0
+  var top: U8 = 0
+  var count: U16 = 0
+  for t in tones
+    const v: U8 = when t
+      is High(level) -> level
+      is Mid -> 5
+      is Low -> 0
+    sum = sum.wrapping_add(by: v)
+    top = if v > top then v else top
+    count = count.wrapping_add(by: 1)
+  "{sum} {sum.wrapping_add(by: 21)} {top} {count}"
+
+--- `Bool` items, whose word is already their raw 0 or 1.
+bools(n: Int) -> Text
+=
+  var odd = false
+  var flips: U8 = 0
+  for i in 0..<n
+    odd = not odd
+    flips = if odd then flips.wrapping_add(by: 1) else flips
+  "{odd} {flips}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  @console.print("widths: {widths(4)}")
+  @console.print("edges: {edges(300)}")
+  @console.print("mixed: {mixed(4)}")
+  @console.print("exits: {exits([4, 0, 3, 0, 5, 201, 8])}")
+  @console.print("branches: {branches([60, -3, 5, 0, 70, 1, 2, 3, -9])}")
+  @console.print("until: {until(13)}")
+  @console.print("ever: {forever()}")
+  const failed = attempt ever_failing()
+  const failed_note = when failed
+    is Ok(text) -> text
+    is Err(e) -> "0 refused"
+  @console.print("ever failed: {failed_note}")
+  const bad = attempt failing([1, 2, 3, 4])
+  const good = failing([1, 2, 3, 4])
+    if error use 3
+  const fine = attempt failing([4, 5])
+  const sum = failing([4, 6])
+    if error use 0
+  @console.print("failures: {bad.is_ok()} {good} {fine.is_ok()} {sum}")
+  @console.print("nested: {nested(6)}")
+  @console.print("tasks: {skipping(3)}")
+  @console.print("words: {words(3)}")
+  @console.print("looped: {looped([65000, 530])} {counted_up(123)}")
+  @console.print("joins: {joins([1, 9, 3], flag: true)}")
+  @console.print("when: {when_loop([High(level: 9), Mid, Low, High(level: 250)])}")
+  @console.print("bools: {bools(5)}")
