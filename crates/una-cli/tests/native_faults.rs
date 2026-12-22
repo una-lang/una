@@ -1396,3 +1396,40 @@ fn a_join_of_an_outer_raw_wide_value_keeps_it_live_for_a_raw_read_3320() {
         None,
     );
 }
+
+/// A module whose `main` prints `before`, then calls `pick` over `[1.5, 0.25, 2.0]`: in `pick`,
+/// an `if` in an inner loop ends, on one branch, in `r`, a raw `F64` of the outer loop whose
+/// word is a boxed `F64` that the outer scope owns, and `body` reads the join's value `j`
+/// (#3336, the class of #3320's review round 1, H1: a word with a raw value beside it is still
+/// a handle).
+fn outer_raw_float_join(body: &str) -> String {
+    format!(
+        "module m\n\npick(xs: List[F64]) -> Unit\n  uses @console: Console[print]\n=\n  for a in xs\n    const r = a * 3.0\n    for b in xs\n      const s = b + 0.5\n      const j = if b < a then r else s\n{body}\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"before\")\n  const xs: List[F64] = [1.5, 0.25, 2.0]\n  pick(xs)\n"
+    )
+}
+
+/// #3336: a branch that ends in a raw `F64` of an enclosing scope gives the join its own
+/// reference to the boxed word: the enclosing scope's word stays live, as a word read of the
+/// join's value (`{j}`) shows, as the interpreter prints it, and the debug runtime counts no
+/// use of a released value.
+#[test]
+fn a_join_of_an_outer_raw_float_keeps_it_live_for_a_word_read_3336() {
+    agree(
+        "float-join-word",
+        &outer_raw_float_join("      @console.print(\"{j}\")\n"),
+        "2.0\n4.5\n2.5\n2.0\n0.75\n2.5\n6.0\n6.0\n2.5\n",
+        None,
+    );
+}
+
+/// #3336: as above, with a raw read of the join's value (`*`), which unboxes the word, as the
+/// interpreter computes it.
+#[test]
+fn a_join_of_an_outer_raw_float_keeps_it_live_for_a_raw_read_3336() {
+    agree(
+        "float-join-raw",
+        &outer_raw_float_join("      const k = j * 2.0\n      @console.print(\"{k}\")\n"),
+        "4.0\n9.0\n5.0\n4.0\n1.5\n5.0\n12.0\n12.0\n5.0\n",
+        None,
+    );
+}

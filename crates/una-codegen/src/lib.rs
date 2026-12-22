@@ -497,6 +497,8 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("una_rt_box_i64", 1, true),
     ("una_rt_box_u64", 1, true),
     ("una_rt_int_bits", 1, true),
+    ("una_rt_box_f64", 1, true),
+    ("una_rt_f64_bits", 1, true),
     ("una_rt_int_neg", 1, true),
     ("una_rt_int_compare", 2, true),
     ("una_rt_int_text", 2, true),

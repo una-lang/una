@@ -384,6 +384,8 @@ exported! {
     una_rt_f64_literal => values::f64_literal, (bits);
     una_rt_f64_op => values::f64_op, (op, a, b, c);
     una_rt_f64_from_bits => values::f64_from_bits, (bits);
+    una_rt_box_f64 => values::box_f64, (bits);
+    una_rt_f64_bits => values::f64_bits, (word);
     una_rt_f32_op => values::f32_op, (op, a, b, c);
     una_rt_f32_from_bits => values::f32_from_bits, (bits);
     una_rt_parse_f32 => values::parse_f32, (t);
@@ -1336,6 +1338,47 @@ mod tests {
         assert_eq!(super::una_rt_int_fits(past, u64_type), 0);
         assert_eq!(super::una_rt_int_bits(past), 0);
         assert_eq!(super::una_rt_int_bits(values::text_word("7".to_owned())), 0);
+    }
+
+    #[test]
+    fn a_raw_f64_boxes_canonically_and_unboxes_its_bits_3336() {
+        // ADR 0107 rule 4 and its note of 2026-10-16, ADR 0114 rules 6.1 and 9.4 (#3336): the
+        // boxing of a raw `F64` stores it canonical, whatever NaN it is given, and unboxing gives
+        // the stored bits back; a word that holds no `F64` counts a fault and gives the
+        // canonical NaN, as every operation of `F64` on it did.
+        let canonical = i64::from_ne_bytes(una_core::float::CANONICAL_NAN.to_ne_bytes());
+        let live = values::live();
+        for bits in [
+            0_u64,
+            1 << 63,
+            0x3FF0_0000_0000_0000,
+            0x7FF0_0000_0000_0000,
+            0xFFF0_0000_0000_0000,
+            1,
+            0x7FEF_FFFF_FFFF_FFFF,
+            0x7FF8_0000_0000_0000,
+            0xFFF8_0000_0000_0000,
+            0x7FF0_0000_0000_0001,
+            0xFFFF_FFFF_FFFF_FFFF,
+        ] {
+            let raw = i64::from_ne_bytes(bits.to_ne_bytes());
+            let word = super::una_rt_box_f64(raw);
+            let nan = f64::from_bits(bits).is_nan();
+            let expected = if nan { canonical } else { raw };
+            assert_eq!(super::una_rt_f64_bits(word), expected, "{bits:#x}");
+            assert_eq!(
+                values::f64_value(word).to_bits(),
+                u64::from_ne_bytes(expected.to_ne_bytes()),
+                "{bits:#x}"
+            );
+            values::release(word);
+        }
+        assert_eq!(values::live(), live);
+        let faults = values::faults();
+        let text = values::text_word("7".to_owned());
+        assert_eq!(super::una_rt_f64_bits(text), canonical);
+        assert_eq!(values::faults(), faults + 1);
+        values::release(text);
     }
 
     /// A lambda with no parameter, as `together` makes, returning a value that no other
