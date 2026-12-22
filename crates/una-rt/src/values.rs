@@ -1162,7 +1162,7 @@ pub fn concat(site: i64, a: i64, b: i64) -> i64 {
 /// nothing else holds `t`, in amortized O(length of `part`), and `t` is copied otherwise, then
 /// released. A growth of the buffer in place, to the larger of twice its capacity and what is
 /// needed, is reserved against the memory budget with the copy of `part` it is made from, before
-/// either is allocated, as [`concat`] reserves its copy (#3229), and as the interpreter and a
+/// either is allocated, as [`concat()`] reserves its copy (#3229), and as the interpreter and a
 /// list's `append` in place reserve theirs: the growth, not the new buffer. The run then holds at
 /// most the budget once the buffer has grown, and at most one and a half times it while the old
 /// buffer and the new one are both held, within the allocator's hard ceiling of twice the budget
