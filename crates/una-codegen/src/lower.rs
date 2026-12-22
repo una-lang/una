@@ -1317,12 +1317,12 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     // by the scope, as the tuple's unpacking at its last use would own it
                     // (#3026), and builds no tuple.
                     if let Bound::Expr(inner) = value.as_ref()
-                        && let Some((names, rest)) = join_value(name, inner, body, &self.reads)
+                        && let Some((names, rest)) = join_value(name, ty, inner, body, &self.reads)
                     {
                         let mut owned = self.handed_down(inner, body, env, scope, catch);
                         let nested = catch.nested(scope);
                         let Some(items) =
-                            self.join_items(inner, ty, names, env, &mut owned, &nested)?
+                            self.join_items(inner, names, env, &mut owned, &nested)?
                         else {
                             return Ok(None);
                         };
@@ -2022,19 +2022,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
         Ok(Some(self.item_word(value, raw)))
     }
 
-    /// The values of the `if` or `when` `inner`, the tuple of type `ty` that elaboration binds
-    /// and `names` unpacks (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359): each
-    /// branch passes them to one join block as its parameters, one per item, with no tuple,
-    /// and the parameters are the values, each with one reference that the caller's scope
-    /// owns; `None` when no branch reaches the join. A branch whose tail is the tuple `let t =
-    /// (items) in t` jumps with the items ([`Lowerer::lower_join`]); a branch that reaches the
-    /// end of `inner` with a tuple object instead (a tail of another form) unpacks it there as
-    /// the tuple's unpacking at its last use does (#3026) and jumps with its fields. Linear in
-    /// the size of `inner`, as the tuple's lowering.
+    /// The values of the `if` or `when` `inner`, the tuple that elaboration binds and `names`
+    /// unpacks (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359): each branch passes
+    /// them to one join block as its parameters, one per item, with no tuple, and the
+    /// parameters are the values, each with one reference that the caller's scope owns; `None`
+    /// when no branch reaches the join. Every branch's tail is the tuple `let t = (items) in t`,
+    /// which jumps with the items ([`Lowerer::lower_join`]), or ends its path otherwise (a
+    /// `fail`, an exit, `unreachable`); a branch that reaches the end of `inner` with a tuple
+    /// object is a lowering bug (#3470). Linear in the size of `inner`, as the tuple's lowering.
     fn join_items(
         &mut self,
         inner: &'p Expr,
-        ty: &Type,
         names: &[(Name, Type)],
         env: &Env,
         owned: &mut Scope,
@@ -2058,23 +2056,19 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.tail = Tail::Join(join);
         let tuple = self.expr(inner, &mut env.clone(), owned, catch)?;
         self.tail = Tail::None;
-        if let Some(tuple) = tuple {
-            // The tuple is owned, by no scope: its fields are taken over as `let (...)` takes
-            // them at the tuple's last use (#3307), then it is released.
-            let mut values: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
-            for (index, &item_kind) in kinds.iter().enumerate() {
-                let component = if item_kind.counted() {
-                    let at = i64::try_from(index).map_err(crate::internal)?;
-                    let at = self.builder.ins().iconst(types::I64, at);
-                    self.call("una_rt_take_field", &[tuple, at])?
-                } else {
-                    self.field(tuple, index)?
-                };
-                values.push(component.into());
-            }
-            self.release(tuple, kind(ty)?);
-            self.builder.ins().jump(join, &values);
-            self.reach(join)?;
+        if tuple.is_some() {
+            // INVARIANT: elaboration ends every branch of a join with `let t = (value,
+            // names...) in t` of the join's arity (`wrap_tail` of una-check's `types/elab.rs`,
+            // `spec/17 §4`; a name it cannot find makes the program broken, never lowered), or
+            // with a path that ends otherwise (`fail`, a `skip` or `stop` exit, `unreachable`),
+            // and closes it with `let` and `let (...)` alone, through which `expr` carries
+            // `Tail::Join` ([`TAIL_CONTINUES`]). So [`Lowerer::lower_join`] lowers every tail
+            // that reaches the join, and no branch reaches the end of `inner` with a value
+            // (#3470, the unit test
+            // `a_join_branch_ending_in_a_tuple_object_is_an_internal_error_3470`).
+            return Err(internal(
+                "a branch of a join reaches its end with a tuple object, not its items",
+            ));
         }
         let reached = self
             .joins
@@ -7341,15 +7335,17 @@ fn set_value<'e>(
         .then_some((names.as_slice(), rest.as_ref()))
 }
 
-/// `let tuple = inner in body` where `inner` is an `if` or a `when` and `body` is `let (names)
-/// = tuple in rest`, with as many names as the tuple's type has components and `tuple` read
-/// only there (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359): the names and
-/// `rest`, so the values each branch carries bind the names with no tuple between. Programs
-/// have no `let (...)` of their own: this shape is the join that elaboration makes for an `if`
-/// or a `when` that updates bindings of its scope (`spec/17 §4`). O(log n) per site with the
-/// body's read counts (`Lowerer::reads`), as [`call_value`].
+/// `let tuple: ty = inner in body` where `inner` is an `if` or a `when` and `body` is `let
+/// (names) = tuple in rest`, with as many names, one or more, as the tuple type `ty` has
+/// components and `tuple` read only there (ADR 0107 rule 6, amendment of 2026-12-20 on joins,
+/// #3359): the names and `rest`, so the values each branch carries bind the names with no tuple
+/// between. Programs have no `let (...)` of their own: this shape is the join that elaboration
+/// makes for an `if` or a `when` that updates bindings of its scope (`spec/17 §4`). O(log n)
+/// per site with the body's read counts (`Lowerer::reads`), as [`call_value`], and O(1) for the
+/// arity.
 fn join_value<'e>(
     tuple: &str,
+    ty: &Type,
     inner: &Expr,
     body: &'e Expr,
     reads: &BTreeMap<String, usize>,
@@ -7357,6 +7353,13 @@ fn join_value<'e>(
     if !matches!(inner, Expr::If { .. } | Expr::Case { .. }) {
         return None;
     }
+    let Type::Base {
+        base: Base::Tuple(components),
+        ..
+    } = ty
+    else {
+        return None;
+    };
     let Expr::LetTuple {
         names,
         value: Atom::Var(value),
@@ -7367,8 +7370,11 @@ fn join_value<'e>(
         return None;
     };
     count_work(1);
-    (value == tuple && reads.get(tuple) == Some(&1) && !names.is_empty())
-        .then_some((names.as_slice(), rest.as_ref()))
+    (value == tuple
+        && reads.get(tuple) == Some(&1)
+        && !names.is_empty()
+        && names.len() == components.len())
+    .then_some((names.as_slice(), rest.as_ref()))
 }
 
 /// The kinds of the `count` components of the tuple type `ty`.
@@ -9743,8 +9749,9 @@ mod tests {
         };
         let rest = returned(var("a2"));
         let after = unpacked(&["v", "a2"], "t", rest.clone());
+        let pair = base(Base::Tuple(vec![base(Base::Unit), base(Base::Int)]));
         for inner in [&branched, &matched] {
-            let (names, found) = join_value("t", inner, &after, &reads_of(&after)).unwrap();
+            let (names, found) = join_value("t", &pair, inner, &after, &reads_of(&after)).unwrap();
             assert_eq!(
                 names
                     .iter()
@@ -9753,14 +9760,115 @@ mod tests {
                 ["v", "a2"]
             );
             assert_eq!(found, &rest);
-            assert!(join_value("u", inner, &after, &reads_of(&after)).is_none());
+            assert!(join_value("u", &pair, inner, &after, &reads_of(&after)).is_none());
             let reread = unpacked(&["v", "a2"], "t", returned(var("t")));
-            assert!(join_value("t", inner, &reread, &reads_of(&reread)).is_none());
-            assert!(join_value("t", inner, &rest, &reads_of(&rest)).is_none());
+            assert!(join_value("t", &pair, inner, &reread, &reads_of(&reread)).is_none());
+            assert!(join_value("t", &pair, inner, &rest, &reads_of(&rest)).is_none());
+            // The names are exactly the tuple's components (#3470): a type of another arity,
+            // or not a tuple, keeps the tuple.
+            for other in [
+                base(Base::Tuple(vec![base(Base::Unit)])),
+                base(Base::Tuple(vec![
+                    base(Base::Unit),
+                    base(Base::Int),
+                    base(Base::Int),
+                ])),
+                base(Base::Int),
+            ] {
+                assert!(join_value("t", &other, inner, &after, &reads_of(&after)).is_none());
+            }
         }
         let looped = range_loop(&["a"], state_tuple_tail(vec![var("a")]), None);
-        assert!(join_value("t", &looped, &after, &reads_of(&after)).is_none());
-        assert!(join_value("t", &returned(var("a")), &after, &reads_of(&after)).is_none());
+        assert!(join_value("t", &pair, &looped, &after, &reads_of(&after)).is_none());
+        assert!(join_value("t", &pair, &returned(var("a")), &after, &reads_of(&after)).is_none());
+    }
+
+    /// #3470: elaboration ends every branch of a join with the tuple `let t = (items) in t`
+    /// of the join's arity, or with a path that ends otherwise (`wrap_tail` of una-check's
+    /// `types/elab.rs`), so the lowering takes every tail that reaches the join to it with its
+    /// items. A branch that reaches the end of the `if` with a tuple object instead, here the
+    /// parameter `p`, which elaboration never makes, is an internal error, never code that
+    /// would take the tuple apart; the same join with both tails well formed lowers.
+    #[test]
+    fn a_join_branch_ending_in_a_tuple_object_is_an_internal_error_3470() {
+        let pair = base(Base::Tuple(vec![base(Base::Int), base(Base::Int)]));
+        let tail = |name: &str| {
+            bind(
+                name,
+                pair.clone(),
+                Rhs::Tuple(vec![var("n"), var("n")]),
+                returned(var(name)),
+            )
+        };
+        let joined = |then: Expr| {
+            let branched = Expr::If {
+                cond: var("c"),
+                then: Box::new(then),
+                otherwise: Box::new(tail("u")),
+            };
+            Expr::Let {
+                name: "t".to_owned(),
+                ty: pair.clone(),
+                value: Box::new(Bound::Expr(branched)),
+                body: Box::new(unpacked(&["v", "a"], "t", returned(var("a")))),
+                span: span(),
+                written: false,
+            }
+        };
+        let params = [
+            ("c", base(Base::Bool)),
+            ("p", pair.clone()),
+            ("n", base(Base::Int)),
+        ];
+        let lowering = |body: Expr| {
+            let program = package_of(vec![fun_decl("f", &params, base(Base::Int), body)]);
+            lowering_of(&program, "f")
+        };
+        assert!(lowering(joined(tail("w"))).is_ok());
+        match lowering(joined(returned(var("p")))) {
+            Err(CodegenError::Internal(message)) => {
+                assert!(message.contains("tuple object"), "{message}");
+            }
+            other => panic!("a branch ending in a tuple object lowered: {other:?}"),
+        }
+    }
+
+    /// The lowering of the function `name` of module `m` of `program` from its plain entry, as
+    /// [`lowered`] runs it, with its result instead of its code.
+    fn lowering_of(program: &una_core::Program, name: &str) -> Result<(), CodegenError> {
+        use cranelift_codegen::ir::UserFuncName;
+        use cranelift_frontend::FunctionBuilderContext;
+
+        let mut emitter = crate::Emitter::new(program, crate::isa().unwrap()).unwrap();
+        let path = Path {
+            module: "m".to_owned(),
+            name: name.to_owned(),
+        };
+        let callee = emitter.function_entry(&path, false, Abi::Word).unwrap();
+        let position = emitter
+            .pending
+            .iter()
+            .position(|(id, _)| *id == callee.entry.defined())
+            .unwrap();
+        let (id, body) = emitter.pending.remove(position);
+        let signature = emitter
+            .module
+            .declarations()
+            .get_function_decl(id)
+            .signature
+            .clone();
+        let mut func = cranelift_codegen::ir::Function::with_name_signature(
+            UserFuncName::user(0, id.as_u32()),
+            signature,
+        );
+        let mut context = FunctionBuilderContext::new();
+        let config = emitter.module.target_config();
+        function(
+            &mut emitter,
+            FunctionBuilder::new(&mut func, &mut context),
+            &body,
+            config,
+        )
     }
 
     /// The read counts of `expr`, as [`function`] computes them for a body.

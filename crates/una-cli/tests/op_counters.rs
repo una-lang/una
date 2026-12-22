@@ -32,7 +32,8 @@
 //! - a loop whose state items are a `U8`, a `U16` and a `U32`, updated through an `if` of
 //!   `U8` (ADR 0107 rules 1, 4 and 6, #3353), whose items and join value travel raw.
 //! - the values that an `if` and a `when` carry to their joins in a loop (ADR 0107 rule 6,
-//!   amendment of 2026-12-20 on joins, #3359), which reach the join with no tuple.
+//!   amendment of 2026-12-20 on joins, #3359), which reach the join with no tuple, and a join
+//!   whose arm fails while a list of the scope is live (#3470).
 //!
 //! The counts were observed on aarch64-apple-darwin. Nothing in them is known to depend on the
 //! platform: the generated code's calls follow the lowering, and the objects and references
@@ -223,6 +224,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("fib", 1),
     ("first_of_int", 1),
     ("hash_u32", 1),
+    ("join_failing_arm", 7),
     ("k1", 1),
     ("k2", 2),
     ("k3", 2),
@@ -2506,6 +2508,145 @@ fn join_values_allocate_nothing_per_execution_3359() {
              the iterations: {counts:?}"
         );
     }
+}
+
+/// ADR 0107 rule 6, amendment of 2026-12-20 on joins, "On a failure" (#3470, from the review
+/// of #3359): a valued `when` in a function with `edit` parameters, whose `High` arm fails
+/// after it updated `tally` while `local`, a list of the function's scope that the arms read and
+/// the line after the `when` reads again, is still live. A third of the calls take that arm
+/// and half of those fail. A failing branch never reaches the join: the failure releases the
+/// branch's words and `local` and leaves the caller's bindings at their values from before the
+/// call. Its balance was measured with the lowering of the join's tuple, as before #3359.
+const JOIN_FAILING_ARM: &str = "module main
+
+kind Tone = Low | Mid | High(level: Int)
+
+kind Refusal = | Refused
+
+pick(edit tally: List[Int], edit seen: Int, tone: Tone) -> Text
+  fails Refusal
+=
+  const local = [\"tmp\", \"{seen}\"]
+  const label = when tone
+    is High(level) ->
+      tally = tally.append(item: level + local.len)
+      if level mod 2 == 0
+        fail Refused
+      seen = seen + 1
+      \"high {level}\"
+    is Mid ->
+      seen = seen + local.len
+      \"mid {local.len}\"
+    is Low ->
+      tally = tally.append(item: 0)
+      \"low\"
+  \"{label} {local.len}\"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var tally: List[Int] = []
+  var seen = 0
+  var refused = 0
+  for i in 0..<SIZE
+    var tone = Low
+    if i mod 3 == 0
+      tone = High(level: i)
+    if i mod 3 == 1
+      tone = Mid
+    const label = pick(edit tally, edit seen, tone: tone)
+      if error use \"refused\"
+    if label == \"refused\"
+      refused = refused + 1
+  @console.print(\"{tally.len} {seen} {refused}\")
+";
+
+#[test]
+fn a_join_arm_that_fails_with_a_list_of_the_scope_live_3470() {
+    check(&Kernel {
+        name: "join_failing_arm",
+        source: Source::Shape(JOIN_FAILING_ARM),
+        sizes: [100, 1_000],
+        output: ["50 83 17\n", "500 833 167\n"],
+        counts: [
+            &[
+                "lists, maps and texts copied: 100",
+                "objects allocated: 629",
+                "retains: 1083",
+                "releases: 1705",
+                "runtime calls: 5367",
+                "runtime calls to una_rt_append: 67",
+                "runtime calls to una_rt_budget: 100",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_data: 100",
+                "runtime calls to una_rt_enter: 100",
+                "runtime calls to una_rt_equal_at: 100",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 34",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_mod: 234",
+                "runtime calls to una_rt_int_text: 236",
+                "runtime calls to una_rt_leave: 100",
+                "runtime calls to una_rt_list: 101",
+                "runtime calls to una_rt_list_len: 184",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 534",
+                "runtime calls to una_rt_release: 1472",
+                "runtime calls to una_rt_retain: 683",
+                "runtime calls to una_rt_reuse: 34",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 338",
+                "runtime calls to una_rt_tag: 34",
+                "runtime calls to una_rt_take_field: 300",
+                "runtime calls to una_rt_text_append_owned: 170",
+                "runtime calls to una_rt_text_concat: 50",
+                "runtime calls to una_rt_text_literal: 386",
+            ],
+            &[
+                "lists, maps and texts copied: 1000",
+                "objects allocated: 6179",
+                "retains: 10833",
+                "releases: 17005",
+                "runtime calls: 53367",
+                "runtime calls to una_rt_append: 667",
+                "runtime calls to una_rt_budget: 1000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_data: 1000",
+                "runtime calls to una_rt_enter: 1000",
+                "runtime calls to una_rt_equal_at: 1000",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_field: 334",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_mod: 2334",
+                "runtime calls to una_rt_int_text: 2336",
+                "runtime calls to una_rt_leave: 1000",
+                "runtime calls to una_rt_list: 1001",
+                "runtime calls to una_rt_list_len: 1834",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_push: 5334",
+                "runtime calls to una_rt_release: 14672",
+                "runtime calls to una_rt_retain: 6833",
+                "runtime calls to una_rt_reuse: 334",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3338",
+                "runtime calls to una_rt_tag: 334",
+                "runtime calls to una_rt_take_field: 3000",
+                "runtime calls to una_rt_text_append_owned: 1670",
+                "runtime calls to una_rt_text_concat: 500",
+                "runtime calls to una_rt_text_literal: 3836",
+            ],
+        ],
+    });
 }
 
 /// ADR 0107 amendment of 2026-12-20, item 12, kernel 5 at the signed sizes, 10^5, 10^6 and
