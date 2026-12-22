@@ -52,78 +52,80 @@ pub fn deeper_than(expr: &Expr, limit: usize, fallback: Span) -> Option<Span> {
             return Some(here);
         }
         let next = depth + 1;
-        let mut push = |child| stack.push((child, next, here));
-        match expr {
-            Expr::Atom { .. }
-            | Expr::Exit { .. }
-            | Expr::Fail { .. }
-            | Expr::Unreachable { .. } => {}
-            Expr::Let { value, body, .. } => {
-                match value.as_ref() {
-                    Bound::Expr(inner) => push(inner),
-                    Bound::Rhs(rhs) => match rhs {
-                        Rhs::Lambda { body, .. } => push(body),
-                        Rhs::Checked { predicate, .. } => push(predicate),
-                        _ => {}
-                    },
-                }
-                push(body);
-            }
-            Expr::LetTuple { body, .. }
-            | Expr::Tasks { body, .. }
-            | Expr::Quiet { body, .. }
-            | Expr::Attempt { body, .. }
-            | Expr::Within { body, .. }
-            | Expr::With { body, .. } => push(body),
-            Expr::Start { task, .. } => push(task),
-            Expr::Loop {
-                source,
-                body,
-                on_stop,
-                ..
-            } => {
-                if let LoopSource::Until { cond, .. } = source.as_ref() {
-                    push(cond);
-                }
-                push(body);
-                if let Some(on_stop) = on_stop {
-                    push(&on_stop.body);
-                }
-            }
-            Expr::TogetherFor { source, task, .. } => {
-                if let LoopSource::Until { cond, .. } = source.as_ref() {
-                    push(cond);
-                }
-                push(task);
-            }
-            Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
-                for task in tasks {
-                    push(task);
-                }
-            }
-            Expr::If {
-                then, otherwise, ..
-            } => {
-                push(then);
-                push(otherwise);
-            }
-            Expr::Case {
-                arms, otherwise, ..
-            } => {
-                for arm in arms {
-                    push(&arm.body);
-                }
-                if let Some(otherwise) = otherwise {
-                    push(otherwise);
-                }
-            }
-            Expr::Handle { body, handler, .. } => {
-                push(body);
-                push(handler);
-            }
-        }
+        children(expr, &mut |child| stack.push((child, next, here)));
     }
     None
+}
+
+/// Calls `push` with each expression nested directly in `expr`: the value and body of a `let`,
+/// the branches, arms, handled bodies, loop bodies, tasks and lambda bodies. O(children).
+pub(crate) fn children<'e>(expr: &'e Expr, push: &mut dyn FnMut(&'e Expr)) {
+    match expr {
+        Expr::Atom { .. } | Expr::Exit { .. } | Expr::Fail { .. } | Expr::Unreachable { .. } => {}
+        Expr::Let { value, body, .. } => {
+            match value.as_ref() {
+                Bound::Expr(inner) => push(inner),
+                Bound::Rhs(rhs) => match rhs {
+                    Rhs::Lambda { body, .. } => push(body),
+                    Rhs::Checked { predicate, .. } => push(predicate),
+                    _ => {}
+                },
+            }
+            push(body);
+        }
+        Expr::LetTuple { body, .. }
+        | Expr::Tasks { body, .. }
+        | Expr::Quiet { body, .. }
+        | Expr::Attempt { body, .. }
+        | Expr::Within { body, .. }
+        | Expr::With { body, .. } => push(body),
+        Expr::Start { task, .. } => push(task),
+        Expr::Loop {
+            source,
+            body,
+            on_stop,
+            ..
+        } => {
+            if let LoopSource::Until { cond, .. } = source.as_ref() {
+                push(cond);
+            }
+            push(body);
+            if let Some(on_stop) = on_stop {
+                push(&on_stop.body);
+            }
+        }
+        Expr::TogetherFor { source, task, .. } => {
+            if let LoopSource::Until { cond, .. } = source.as_ref() {
+                push(cond);
+            }
+            push(task);
+        }
+        Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
+            for task in tasks {
+                push(task);
+            }
+        }
+        Expr::If {
+            then, otherwise, ..
+        } => {
+            push(then);
+            push(otherwise);
+        }
+        Expr::Case {
+            arms, otherwise, ..
+        } => {
+            for arm in arms {
+                push(&arm.body);
+            }
+            if let Some(otherwise) = otherwise {
+                push(otherwise);
+            }
+        }
+        Expr::Handle { body, handler, .. } => {
+            push(body);
+            push(handler);
+        }
+    }
 }
 
 /// The position of `expr` in the source, when it has one of its own.

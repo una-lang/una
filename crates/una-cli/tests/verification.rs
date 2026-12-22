@@ -4100,3 +4100,133 @@ fn counterexamples_through_a_product_agree_with_the_sign_fact_838() {
         }
     }
 }
+
+/// A package of `edition` under the test's temporary directory: `una.toml` for editions `0.2`
+/// and `0.3`, `ita.una` from `0.4` (ADR 0122), with the lock of the conformance cases.
+fn package_in_edition(name: &str, edition: &str, source: &str) -> PathBuf {
+    if matches!(edition, "0.2" | "0.3") {
+        return package_of_edition(name, edition, &[("src/app.una", source)]);
+    }
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("verification")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("ita.una"),
+        format!("ita {name}\n  version 0.1.0\n  edition {edition}\n"),
+    )
+    .unwrap();
+    std::fs::copy(
+        repository().join("tests/conformance/verification/constraint_facts/ita.lock"),
+        root.join("ita.lock"),
+    )
+    .unwrap();
+    std::fs::write(root.join("src/app.una"), source).unwrap();
+    root
+}
+
+/// The U5001 sites of tier 1 on `root`, as `line:col`, sorted.
+fn refuted_sites(root: &Path) -> Vec<String> {
+    let checked = una_cli::check(root, Tier::One).unwrap();
+    let mut sites: Vec<String> = checked
+        .diagnostics
+        .iter()
+        .map(|d| {
+            format!(
+                "{:?} {}:{}",
+                d.code, d.primary.start.line, d.primary.start.col
+            )
+        })
+        .collect();
+    sites.sort();
+    sites
+}
+
+const JOIN_SITES: &str = "module app
+
+pub kind Pos = Int where it > 0
+
+pub zero(x: Int) -> Int = 0
+
+pub one(x: Int) -> Pos = 1
+
+pub make() -> fn(Int) -> Int = zero
+
+pub take_f(v: fn(Int) -> Pos) -> Int = 0
+
+pub fn_bad(c: Bool) -> Int = take_f(if c then make() else one)
+
+pub bound_bad(c: Bool) -> Int
+=
+  KW f: fn(Int) -> Pos = if c then make() else one
+  f(1)
+";
+
+#[test]
+fn a_join_s_function_type_obligations_sit_at_its_branch_from_edition_0_3_only() {
+    // ADR 0103, amendment of 2026-12-20, item 1: from edition `0.3`, "the value's span" of
+    // `spec/12 §3` at a join is the completing branch's, `make()`; editions `0.1` and `0.2` are
+    // unchanged, at the whole `if`.
+    let source = |keyword: &str| JOIN_SITES.replace("KW", keyword);
+    let root = package_in_edition("join_sites_0_2", "0.2", &source("let"));
+    assert_eq!(refuted_sites(&root), ["U5001 13:37", "U5001 17:27"]);
+    for edition in ["0.3", "0.4"] {
+        let root = package_in_edition(
+            &format!("join_sites_{}", edition.replace('.', "_")),
+            edition,
+            &source("let"),
+        );
+        assert_eq!(
+            refuted_sites(&root),
+            ["U5001 13:47", "U5001 17:37"],
+            "{edition}"
+        );
+    }
+    let root = package_in_edition("join_sites_0_5", "0.5", &source("const"));
+    assert_eq!(refuted_sites(&root), ["U5001 13:47", "U5001 17:39"]);
+}
+
+#[test]
+fn a_together_for_drops_no_obligation_in_editions_0_3_to_0_5() {
+    // ADR 0103, amendment of 2026-12-20, item 4's note: in editions `0.3` to `0.5` the element
+    // of a `together for` returned by a function without an `edit` parameter is typed from the
+    // body, each task's value flows into it, and the list flows into the declared result as a
+    // whole collection: `ranged` is refuted at the `together for` (loosening 1b is edition
+    // `0.6`'s), and the obligation of `kept`'s task value into its element stays.
+    for edition in ["0.3", "0.4", "0.5"] {
+        let keyword = if edition == "0.5" { "const" } else { "let" };
+        let source = format!(
+            "module app
+
+pub kind Pos = Int where it > 0
+
+pub kept(n: Int) -> List[Int]
+=
+  together for i in 1..n
+    {keyword} k: Pos = i
+    k
+
+pub ranged(n: Int) -> List[Pos]
+=
+  together for i in 1..n
+    i
+"
+        );
+        let name = format!("together_drops_none_{}", edition.replace('.', "_"));
+        let root = package_in_edition(&name, edition, &source);
+        assert_eq!(refuted_sites(&root), ["U5001 13:3"], "{edition}");
+        let (_, obligations) = generated(&root);
+        let checked = una_cli::check(&root, Tier::Zero).unwrap();
+        let at_task: Vec<String> = obligations
+            .iter()
+            .filter(|o| o.kind == una_diag::ObligationKind::Refinement)
+            .map(|o| {
+                let location = checked.sources.location(o.source);
+                format!("{}:{}", location.start.line, location.start.col)
+            })
+            .filter(|site| site == "9:5")
+            .collect();
+        assert_eq!(at_task, ["9:5"], "{edition}");
+    }
+}

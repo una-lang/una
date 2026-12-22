@@ -930,6 +930,75 @@ impl Ty {
         shape.with_label(&label)
     }
 
+    /// `self`, the type of a join, with the refinements of `given`, its expected type, at
+    /// every nested position the two share, function types' parameters and results included;
+    /// its own top refinements, labels, `uses` and `fails` kept (ADR 0103 rule 6, amendments
+    /// of 2026-12-08 and 2026-12-20, items 1 and 2): each branch then flows into the
+    /// expected type at its own span, and the join's value at those positions holds what the
+    /// branches' obligations prove. Linear in the size of the types.
+    pub(crate) fn nested_from(&self, given: &Ty) -> Ty {
+        let label = self.top_label();
+        let shape = match (self.unlabeled(), given.unlabeled()) {
+            (Ty::List(a), Ty::List(b)) => Ty::List(Shared::new(a.position_from(b))),
+            (Ty::Dense(dense, a), Ty::Dense(_, b)) => {
+                Ty::Dense(*dense, Shared::new(a.position_from(b)))
+            }
+            (Ty::Map(ak, av), Ty::Map(bk, bv)) => Ty::Map(
+                Shared::new(ak.position_from(bk)),
+                Shared::new(av.position_from(bv)),
+            ),
+            (Ty::Kind(i, a), Ty::Kind(j, b)) if i == j && a.len() == b.len() => Ty::Kind(
+                *i,
+                a.iter()
+                    .zip(b.iter())
+                    .map(|(x, y)| x.position_from(y))
+                    .collect(),
+            ),
+            (Ty::Coll(i, a), Ty::Coll(j, b)) if i == j && a.len() == b.len() => Ty::Coll(
+                *i,
+                a.iter()
+                    .zip(b.iter())
+                    .map(|(x, y)| x.position_from(y))
+                    .collect(),
+            ),
+            (Ty::Fn(a), Ty::Fn(b)) if a.params.len() == b.params.len() => {
+                Ty::Fn(Shared::new(FnTy {
+                    params: a
+                        .params
+                        .iter()
+                        .zip(&b.params)
+                        .map(|(x, y)| x.nested_from(y))
+                        .collect(),
+                    result: a.result.nested_from(&b.result),
+                    refinements: b.refinements.clone(),
+                    ..(**a).clone()
+                }))
+            }
+            (own, _) => own.clone(),
+        };
+        let shape = match self.refinements() {
+            Some(refinements) if !matches!(shape, Ty::Error(_) | Ty::Never) => {
+                Ty::refined(refinements.clone(), Shared::new(shape))
+            }
+            _ => shape,
+        };
+        shape.with_label(&label)
+    }
+
+    /// [`Ty::nested_from`] at a nested position: the refinements of `given`'s top too.
+    fn position_from(&self, given: &Ty) -> Ty {
+        let label = self.top_label();
+        let nested = self.nested_from(given);
+        let shape = nested.unlabeled().clone();
+        let shape = match given.refinements() {
+            Some(refinements) if !matches!(shape, Ty::Error(_) | Ty::Never) => {
+                Ty::refined(refinements.clone(), Shared::new(shape))
+            }
+            _ => shape,
+        };
+        shape.with_label(&label)
+    }
+
     /// Whether `self` and `other`, two types that unify, carry the same refinements at every
     /// nested position, their labels set aside (ADR 0047 rule 1, `spec/07 §5` rule 4 and §7
     /// rule 5, #2889): list and dense elements, map keys and values, the arguments of

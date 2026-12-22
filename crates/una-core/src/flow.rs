@@ -343,3 +343,40 @@ fn mentions_param(ty: &Type, param: &str) -> bool {
         }
     }
 }
+
+/// The element type of each `together for` that a `let` binds, by the span of the `together
+/// for`: the first type argument of the binder's type, which tier 1 flows each task's value
+/// into (ADR 0103 rule 3, and the note of its amendment of 2026-12-20 on rules 3 and 5 for
+/// editions `0.3` to `0.5`). A `together for` that no `let` binds has none. One visit per
+/// node of the program, with an explicit stack.
+pub fn together_elements(program: &Program) -> BTreeMap<una_syntax::Span, Type> {
+    let mut stack: Vec<&crate::Expr> = Vec::new();
+    for module in &program.modules {
+        for decl in &module.decls {
+            match decl {
+                Decl::Fun(fun) => stack.push(&fun.body),
+                Decl::Handler { ops, .. } => stack.extend(ops.iter().map(|op| &op.body)),
+                Decl::Pred { body, .. } => stack.push(body),
+                _ => {}
+            }
+        }
+        stack.extend(module.examples.iter().map(|example| &example.body));
+        stack.extend(module.constants.iter().map(|check| &check.body));
+    }
+    let mut elements = BTreeMap::new();
+    while let Some(expr) = stack.pop() {
+        if let crate::Expr::Let { ty, value, .. } = expr
+            && let crate::Bound::Expr(inner) = value.as_ref()
+            && let crate::Expr::TogetherFor { span, .. } = inner
+            && let Type::Base {
+                base: Base::Named { args, .. },
+                ..
+            } = ty
+            && let Some(element) = args.first()
+        {
+            elements.insert(*span, element.clone());
+        }
+        crate::depth::children(expr, &mut |child| stack.push(child));
+    }
+    elements
+}

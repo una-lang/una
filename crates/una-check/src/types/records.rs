@@ -156,6 +156,15 @@ pub(crate) struct Records {
     /// they were taken from, unresolved: a lambda's parameters and the lambda itself. Their
     /// refinements are refitted to that type's final value (ADR 0103 rule 5).
     pub(crate) refits: Vec<(Span, Ty)>,
+    /// The joins that flow into a given expected type branch by branch, by span, with that
+    /// type, unresolved: the join's type takes its refinements at the nested positions (ADR
+    /// 0103 rule 6, amendments of 2026-12-08 and 2026-12-20).
+    pub(crate) join_refits: Vec<(Span, Ty)>,
+    /// Each task's value of a `together for`, in edition `0.3` and later, with the span of its
+    /// `together for`: it flows into the element type tier 1 gives the list, a pending
+    /// `refinement` forecast decided over Core IR (ADR 0103, amendment of 2026-12-20, the note
+    /// of item 4 on rules 3 and 5).
+    pub(crate) task_flows: Vec<TaskFlow>,
     /// Each flow of a value into a type, in edition `0.3`, for the pending `refinement`
     /// obligations that ADR 0103 adds: where tier 1 generates one, as
     /// `una_core::flow::Kinds::pending` decides over Core IR (#615).
@@ -174,6 +183,16 @@ pub(crate) struct Records {
     /// outcome is rendered at in a run's trace (S-45, #1552, `spec/11 §5`): the decision's
     /// label on `Unit`, the result and the failure type.
     pub(crate) outcomes: BTreeMap<Span, Vec<Ty>>,
+}
+
+/// A task's value at `span` of the `together for` at `together`, in the module `module` and
+/// the function `function`, whose type parameters name the types' parameters.
+#[derive(Clone, Debug)]
+pub(crate) struct TaskFlow {
+    pub(crate) span: Span,
+    pub(crate) together: Span,
+    pub(crate) module: usize,
+    pub(crate) function: Option<usize>,
 }
 
 /// A flow of a value at `span` into `target`, in the module `module` and the function
@@ -218,6 +237,7 @@ impl Records {
                 .extend(parts.iter().map(&resolve));
         }
         self.annotations.extend(other.annotations);
+        self.task_flows.extend(other.task_flows);
         self.lambda_params.extend(other.lambda_params);
         // A lambda's own type takes the refinements of the type arguments its call settles
         // on, in its flow as in its record (ADR 0103 rule 5).
@@ -251,6 +271,14 @@ impl Records {
                 let refitted = recorded.refit(&resolve(&from));
                 self.types.insert(span, refitted);
             }
+        }
+        for (span, given) in other.join_refits {
+            let given = resolve(&given);
+            if let Some(recorded) = self.types.get(&span) {
+                let refitted = recorded.nested_from(&given);
+                self.types.insert(span, refitted);
+            }
+            self.join_refits.push((span, given));
         }
     }
 }

@@ -1192,7 +1192,14 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     // ADR 0103: the pending `refinement` obligations of the flows into refined positions,
     // decided by the rule tier 1 uses (#615).
     let kinds = una_core::flow::Kinds::new(&program);
-    let flows = elab::refined_flows(&env, &findings, package.sources, &standard.sources);
+    let elements = una_core::flow::together_elements(&program);
+    let flows = elab::refined_flows(
+        &env,
+        &findings,
+        package.sources,
+        &standard.sources,
+        &elements,
+    );
     let before = findings.obligations.len();
     for (span, target, source) in flows {
         if kinds.pending(&source, &target) || nested_fn_pending(&source, &target) {

@@ -19,7 +19,7 @@ use super::env::{Constraint, Entity, Env, FnAst, FnDef, FnKind, HandlerDef};
 use super::facts::KindFacts;
 use super::label::Label;
 use super::records::{Records, Res};
-use super::ty::{CapId, Declared, FnUse, KindId, Names, Refinement, Show, Ty};
+use super::ty::{CapId, Declared, Flagged, FnUse, KindId, Names, Refinement, Show, Ty};
 use super::unify::{Origin, Vars};
 use super::{Findings, Report};
 
@@ -403,6 +403,10 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// items, a branch of a branching expression or a default value: not flows of their own
     /// (ADR 0103), so no `refinement` flow is recorded there.
     pub(crate) flow_hints: std::collections::BTreeSet<Span>,
+    /// In pass 2 and edition `0.3` and later, the joins whose expected type is given (ADR
+    /// 0103, amendment of 2026-12-20, item 2): each branch flows into it at its own span, so
+    /// no `refinement` obligation of a nested position is the whole join's (item 1).
+    pub(crate) branch_joins: std::collections::BTreeSet<Span>,
     /// The outer form of the editable binding being opened, for the example of an annotation.
     pub(crate) edit_outer: String,
     /// The function or predicate whose body is checked.
@@ -696,6 +700,7 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             edit_bounds: BTreeMap::new(),
             edit_open: Vec::new(),
             flow_hints: std::collections::BTreeSet::new(),
+            branch_joins: std::collections::BTreeSet::new(),
             edit_outer: String::new(),
             current: None,
             handler: None,
@@ -1186,6 +1191,24 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
                     source: source.clone(),
                 });
         }
+    }
+
+    /// Records, in pass 2 and edition `0.3` and later, that the join at `span` flows into
+    /// `expected` branch by branch, when `expected` is given (ADR 0103 rule 6, amendments of
+    /// 2026-12-08 and 2026-12-20, items 1 and 2): the join takes the refinements of `expected`
+    /// at its nested positions, and its own top. A type that is still a variable, as a type
+    /// argument of a generic callee, is never given; its positions keep their flow at the
+    /// whole value.
+    pub(crate) fn given_join(&mut self, span: Span, expected: &Ty) {
+        if self.pass != Pass::Check || self.edition() < Edition::V0_3 {
+            return;
+        }
+        let resolved = self.resolve(expected);
+        if resolved.flags().var || matches!(resolved.unlabeled(), Ty::Var(_) | Ty::Error(_)) {
+            return;
+        }
+        self.branch_joins.insert(span);
+        self.records.join_refits.push((span, expected.clone()));
     }
 
     /// Records, in pass 2, the type of the expression or binder at `span`.

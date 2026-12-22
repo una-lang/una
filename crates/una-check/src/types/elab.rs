@@ -156,6 +156,13 @@ pub(crate) fn program(
         // counter whose frames hush a started task that ends alone.
         task_chain: env.task_chain,
         raised_calls: findings.raised_calls.clone(),
+        // ADR 0103, amendment of 2026-12-20, item 1: the joins that flow branch by branch.
+        branch_joins: findings
+            .records
+            .join_refits
+            .iter()
+            .map(|(span, _)| *span)
+            .collect(),
     };
     gaps.missing = missing(env, &program);
     (program, gaps)
@@ -517,29 +524,43 @@ fn host(
 /// The flows the checker recorded (ADR 0103), each with its target's and value's Core IR
 /// types, for `una_core::flow::Kinds::pending` to decide which are pending `refinement`
 /// obligations, as tier 1 decides (#615). Linear in the flows and their types.
+///
+/// Each task's value of a `together for` flows into `elements`' type for it, the element type
+/// of the list that tier 1 flows it into (ADR 0103, amendment of 2026-12-20, item 4's note); a
+/// value whose type is `Never` gives none.
 pub(crate) fn refined_flows(
     env: &Env<'_>,
     findings: &Findings,
     sources: &SourceDb,
     standard: &SourceDb,
+    elements: &BTreeMap<Span, Type>,
 ) -> Vec<(Span, Type, Type)> {
     let dbs = Dbs { sources, standard };
-    findings
-        .records
-        .refined_flows
-        .iter()
-        .map(|flow| {
-            let mut fx = Fx::new(env, findings, dbs, flow.module);
-            if let Some(def) = flow.function.and_then(|id| env.functions.get(id)) {
-                fx.type_params.clone_from(&def.type_params);
-            }
-            (
-                flow.span,
-                fx.convert(&flow.target),
-                fx.convert(&flow.source),
-            )
-        })
-        .collect()
+    let records = &findings.records;
+    let flows = records.refined_flows.iter().map(|flow| {
+        let mut fx = Fx::new(env, findings, dbs, flow.module);
+        if let Some(def) = flow.function.and_then(|id| env.functions.get(id)) {
+            fx.type_params.clone_from(&def.type_params);
+        }
+        (
+            flow.span,
+            fx.convert(&flow.target),
+            fx.convert(&flow.source),
+        )
+    });
+    let tasks = records.task_flows.iter().filter_map(|flow| {
+        let element = elements.get(&flow.together)?;
+        let value = records.types.get(&flow.span)?;
+        if matches!(value.unlabeled(), Ty::Never) {
+            return None;
+        }
+        let mut fx = Fx::new(env, findings, dbs, flow.module);
+        if let Some(def) = flow.function.and_then(|id| env.functions.get(id)) {
+            fx.type_params.clone_from(&def.type_params);
+        }
+        Some((flow.span, element.clone(), fx.convert(value)))
+    });
+    flows.chain(tasks).collect()
 }
 
 fn records_of<'f>(env: &Env<'_>, findings: &'f Findings, module: usize) -> &'f Records {

@@ -1,0 +1,37 @@
+-- test: in edition 0.4, a join whose expected type is given flows into it branch by branch: a function-type or list branch that does not fit is refuted at that branch, as an argument and at an annotated binding, never at the whole join, and each `together for` task's value still flows into the list's element type, so no obligation is dropped (ADR 0103, amendments of 2026-12-08 and 2026-12-20)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/join_sites.una:20:47
+-- expect: error U5001 at src/join_sites.una:24:79
+-- expect: error U5001 at src/join_sites.una:30:37
+module join_sites
+
+pub kind Pos = Int where it > 0
+
+pub zero(x: Int) -> Int = 0
+
+pub one(x: Int) -> Pos = 1
+
+pub make() -> fn(Int) -> Int = zero
+
+pub take_f(v: fn(Int) -> Pos) -> Int = 0
+
+pub take_l(v: List[Pos]) -> Int = 0
+
+pub fn_bad(c: Bool) -> Int = take_f(if c then make() else one)
+
+pub fn_ok(c: Bool) -> Int = take_f(if c then one else one)
+
+pub list_bad(c: Bool, xs: List[Int], ps: List[Pos]) -> Int = take_l(if c then xs else ps)
+
+pub list_ok(c: Bool, ps: List[Pos], qs: List[Pos]) -> Int = take_l(if c then ps else qs)
+
+pub bound_bad(c: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = if c then make() else one
+  f(1)
+
+pub kept(n: Int) -> List[Int]
+=
+  together for i in 1..n
+    let k: Pos = i
+    k
