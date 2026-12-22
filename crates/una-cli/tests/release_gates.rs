@@ -1503,7 +1503,8 @@ fn the_clone_release_tag_is_undone_and_only_in_the_clone() {
 /// with a `run` entry is run. A conformance fix (ADR 0121 amendment of 2026-12-22) holds at both
 /// stages only with a spec rule that the base and the candidate have and its rule 6 line names
 /// exactly; one that makes a refused program accepted needs a line that also says `looser`, and
-/// one that makes a case or program gain a grant fails, while a `fix` is not bound so (#3478).
+/// one that makes a case or program gain a grant, a ceiling or a trusted module fails, while a
+/// `fix` is not bound so (#3478).
 #[test]
 fn the_preview_gate_passes_its_self_test() {
     let output = Command::new("python3")
@@ -1521,7 +1522,7 @@ fn the_preview_gate_passes_its_self_test() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        stdout.contains("preview gate self-test: 116 of 116 passed"),
+        stdout.contains("preview gate self-test: 151 of 151 passed"),
         "{stdout}"
     );
 }

@@ -9,7 +9,7 @@
 # (`soundness` or `security` for fix, `stricter`, `U7007`, `unsettled`, `reformat`, or
 # `conformance fix` for conformance-fix, whose line also names its spec rule). A conformance
 # fix that makes a refused case accepted also says `looser` in that `kind:` clause, and it may
-# not make a case gain a grant (#3478):
+# not make a case gain a grant, a ceiling or a trusted module (#3478):
 #
 #   [[change]]
 #   case = "security/example_case"   # its path under tests/conformance at the base
