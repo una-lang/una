@@ -658,3 +658,18 @@ On the weekly calendar the two windows were:
 - **Users.** Stable life is at least 7 weeks, and warning at least 6 weeks, from publication to the retirement's gated commit. That is at least what the weekly calendar gave. Fewer releases may carry the warning, but every release in the window carries it, and every user has the same six weeks.
 - **The date.** Floor (a) starts at the stabilizing release's publication, which comes after its gated commit, so the retirement's gated commit cannot be on 2027-04-16. It falls at least 7 weeks after that publication. For example, a stabilizing release gated on Friday 2027-02-26 and published on Saturday 2027-02-27 puts the earliest retirement on 2027-04-17.
 - **Rule 2 (d).** If increments ship faster than one a week, the first increment of the maturity gate (#2680) may come sooner in calendar time while floors (a) and (b) keep their weeks. Rule 2 (d) can then send the retirement past v1.0.0 with a smaller slip than the five weeks of §2 (:123). That lengthens the stable life of `0.3` and `0.4`, and it keeps four editions on `main` until then. Rule 2 (d) is not changed: the cutoff stays at the first increment of #2680, which errs toward a longer stable life.
+
+## Amendment (2026-12-22, Accepted): a path package may have trusted modules, granted by the root (rule 16a, #2948)
+
+- Status: Accepted by the Owner on 2026-12-22 (decision 191). Written on 2026-12-22 for #2948 (una PR #3466, review round 1 item M2). The accepted text of this record above this amendment is unchanged; where they differ, this amendment governs.
+- Issue: #2948.
+
+**Why.** Rule 16a, "Limits in the current release", quotes `spec/30 §12` rule 2 as refusing a path package with trusted modules. Since #2948, `§12` rule 2 no longer lists trusted modules: a path dependency's trusted modules are trusted only by the root's explicit grant, which `spec/30 §13` states (ADR 0122 rules 10 and 53). The quotation is now stale. It is stricter than the spec and the binary, not looser, and rule 16a's own steps 4 (rewrite the `trust` line without `from`, give `--accept-trust` again for the copy's digest) already assume that a path package may have trusted modules.
+
+**The change.**
+
+1. **Rule 16a, "Limits in the current release".**
+   - **Old (:244):** "A path package must have no needs of its own, no labels, no trusted modules, no boundaries and no contracts, and the `may` lines of its need name host capabilities only (`spec/30 §12` rule 2)."
+   - **Reads:** "A path package must have no needs of its own, no labels, no boundaries and no contracts, and the `may` lines of its need name host capabilities only (`spec/30 §12` rule 2). Its trusted modules are trusted only by the root's grant: a trust line of the root that names the package and each module, and the consent its lock records for the package's content digest (`spec/30 §13` rules 1 and 2, #2948)."
+
+Nothing else of this record changes. A registry release with trusted modules is still not mounted in this release (`spec/30 §14` rule 10), which does not affect rule 16a: the consumer's copy is a path package.
