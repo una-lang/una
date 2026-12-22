@@ -1,0 +1,25 @@
+-- test: the twin of `set_memory_budget`: `set` on a list of 10,000 integers that another value still holds copies it within a budget of 4 MiB in both engines, the copy reserved before it is allocated, and only the copy holds the change: 7 in place of 0 adds 7 to its sum (#3199)
+-- spec: spec/11 §7
+-- grant: console
+-- expect: run-output "set 49995007 49995000"
+module main
+
+--- The integers from 0 below `n`, grown one `append` at a time.
+numbers(n: Int) -> List[Int]
+=
+  var out: List[Int] = []
+  for i in 0..<n
+    out = out.append(item: i)
+  out
+
+--- The sum of `items`, at a call, where both engines check the memory budget.
+total_of(items: List[Int]) -> Int = items.sum()
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var items = numbers(10000)
+  const kept = items
+  if items.len > 0
+    edit items.set(index: 0, item: 7)
+  @console.print("set {total_of(items)} {total_of(kept)}")

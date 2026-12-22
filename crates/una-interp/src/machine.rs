@@ -4487,7 +4487,7 @@ impl<'p, 'w> Machine<'p, 'w> {
     /// The functions of the prelude (`spec/14 §1`).
     fn prelude(&mut self, name: &str, args: Vec<Value<'p>>, span: Span) -> Flow<'p> {
         if matches!(name, "append" | "set") {
-            return update(name, args, span);
+            return self.update(name, args, span);
         }
         // Dense values (`spec/29 §17`, ADR 0120).
         if dense::is_dense(name) {
@@ -5485,13 +5485,37 @@ pub fn list_copies() -> usize {
     LIST_COPIES.with(Cell::get)
 }
 
-/// `append` and `set` of the prelude (`spec/14 §1`, `spec/17 §4`). They update the list in
-/// place when they hold its only reference, which a binding at its last use gives up (#201),
-/// and copy it otherwise: no other name ever sees the change.
-fn update<'p>(name: &str, args: Vec<Value<'p>>, span: Span) -> Flow<'p> {
+impl<'p> Machine<'p, '_> {
+    /// `append` and `set` of the prelude (`spec/14 §1`, `spec/17 §4`). They update the list in
+    /// place when they hold its only reference, which a binding at its last use gives up
+    /// (#201), and copy it otherwise: no other name ever sees the change. A growth or a copy
+    /// is reserved against the memory budget before it is allocated (`lists.rs`, #3199).
+    fn update(&self, name: &str, args: Vec<Value<'p>>, span: Span) -> Flow<'p> {
+        update(name, args, span, |items, change| match change {
+            Change::Append(item) => self.append(items, item, span),
+            Change::Set(slot, item) => self.set_at(items, slot, item, span),
+        })
+    }
+}
+
+/// The change that `append` or `set` makes to a list.
+enum Change<'p> {
+    /// `append`: the item added at the end.
+    Append(Value<'p>),
+    /// `set`: the position, inside the list, and the item put there.
+    Set(usize, Value<'p>),
+}
+
+/// `append` and `set` of the prelude, their arguments checked and their change made by `make`.
+fn update<'p>(
+    name: &str,
+    args: Vec<Value<'p>>,
+    span: Span,
+    make: impl FnOnce(Rc<Vec<Value<'p>>>, Change<'p>) -> Flow<'p>,
+) -> Flow<'p> {
     let bad = || fault(format!("`{name}` applied to values of the wrong types"));
     let mut args = args.into_iter();
-    let Some(Value::List(mut items)) = args.next() else {
+    let Some(Value::List(items)) = args.next() else {
         return Err(bad());
     };
     if Rc::strong_count(&items) > 1 {
@@ -5499,8 +5523,7 @@ fn update<'p>(name: &str, args: Vec<Value<'p>>, span: Span) -> Flow<'p> {
     }
     if name == "append" {
         let item = args.next().ok_or_else(bad)?;
-        Rc::make_mut(&mut items).push(item);
-        return Ok(Value::List(items));
+        return make(items, Change::Append(item));
     }
     // `set` has an `edit` parameter: it returns the new list and its result, `unit`
     // (`spec/17 §4`, `§8`). Its `requires` keeps the index in range.
@@ -5518,10 +5541,8 @@ fn update<'p>(name: &str, args: Vec<Value<'p>>, span: Span) -> Flow<'p> {
                 span: Some(span),
             })
         })?;
-    if let Some(cell) = Rc::make_mut(&mut items).get_mut(slot) {
-        *cell = item;
-    }
-    Ok(Value::Tuple(Rc::new(vec![Value::List(items), Value::Unit])))
+    let list = make(items, Change::Set(slot, item))?;
+    Ok(Value::Tuple(Rc::new(vec![list, Value::Unit])))
 }
 
 #[cfg(test)]
@@ -5531,37 +5552,138 @@ mod tests {
     #[test]
     fn a_set_outside_the_list_faults_at_the_call() {
         // #480: the fault points at the `set` call, as native code's abort does.
-        let mut sources = una_syntax::SourceDb::new();
-        let span = Span::at(sources.add("src/s.una", b"set"), 0);
-        let outcome = update(
-            "set",
-            vec![
-                Value::List(Rc::new(vec![Value::int(1)])),
-                Value::int(1),
-                Value::int(9),
-            ],
-            span,
-        );
-        match outcome {
-            Err(Stop::Abort(Abort::Fault { message, span: at })) => {
-                assert_eq!(at, Some(span));
-                assert!(
-                    message.contains("`set` at an index outside the list"),
-                    "{message}"
-                );
+        with_fixed_heap(0, |machine, span| {
+            let outcome = machine.update(
+                "set",
+                vec![
+                    Value::List(Rc::new(vec![Value::int(1)])),
+                    Value::int(1),
+                    Value::int(9),
+                ],
+                span,
+            );
+            match outcome {
+                Err(Stop::Abort(Abort::Fault { message, span: at })) => {
+                    assert_eq!(at, Some(span));
+                    assert!(
+                        message.contains("`set` at an index outside the list"),
+                        "{message}"
+                    );
+                }
+                _ => panic!("an out-of-range `set` did not fault"),
             }
-            _ => panic!("an out-of-range `set` did not fault"),
-        }
-        let inside = update(
-            "set",
-            vec![
-                Value::List(Rc::new(vec![Value::int(1)])),
-                Value::int(0),
-                Value::int(9),
-            ],
-            span,
-        );
-        assert!(inside.is_ok());
+            let inside = machine.update(
+                "set",
+                vec![
+                    Value::List(Rc::new(vec![Value::int(1)])),
+                    Value::int(0),
+                    Value::int(9),
+                ],
+                span,
+            );
+            assert!(inside.is_ok());
+        });
+    }
+
+    /// Whether `value` is the integer `k`.
+    fn is_int(value: &Value<'_>, k: i64) -> bool {
+        compare(value, &Value::int(k)).is_eq()
+    }
+
+    /// A list of `n` integers whose buffer is full: its capacity is its length.
+    fn full_list<'p>(n: usize) -> Rc<Vec<Value<'p>>> {
+        let mut items = Vec::with_capacity(n);
+        items.extend((0..n).map(|_| Value::int(1)));
+        assert_eq!(items.capacity(), n);
+        Rc::new(items)
+    }
+
+    #[test]
+    fn append_reserves_the_growth_of_a_full_buffer_it_holds_alone() {
+        // #3199: an `append` that holds its list alone grows its full buffer of 16,384
+        // elements to 32,768, 655,360 bytes, which do not fit the 600,000 left of 1 MiB, so it
+        // stops with U6003 before the buffer grows. Without the reservation the buffer grew.
+        let left = 600_000;
+        with_fixed_heap((1 << 20) - left, |machine, span| {
+            let args = vec![Value::List(full_list(16_384)), Value::int(2)];
+            assert!(matches!(
+                machine.update("append", args, span),
+                Err(Stop::Abort(Abort::Memory { limit: 1, .. }))
+            ));
+            // The twin: a buffer of 8,192 elements grows by 327,680 bytes, which fit, in place.
+            let items = full_list(8_192);
+            let before = Rc::as_ptr(&items);
+            match machine.update("append", vec![Value::List(items), Value::int(2)], span) {
+                Ok(Value::List(grown)) => {
+                    assert_eq!(Rc::as_ptr(&grown), before, "the list was copied");
+                    assert_eq!(grown.len(), 8_193);
+                    assert_eq!(grown.capacity(), 16_384);
+                }
+                _ => panic!("an append within the budget did not grow its list"),
+            }
+            // A buffer with room left allocates nothing, so it appends with no room at all.
+        });
+        with_fixed_heap(1 << 20, |machine, span| {
+            let mut items = Vec::with_capacity(8);
+            items.push(Value::int(1));
+            let args = vec![Value::List(Rc::new(items)), Value::int(2)];
+            assert!(matches!(
+                machine.update("append", args, span),
+                Ok(Value::List(grown)) if grown.len() == 2
+            ));
+        });
+    }
+
+    #[test]
+    fn append_and_set_reserve_the_copy_of_a_list_another_value_holds() {
+        // #3199: another value holds the list of 20,000 elements, so `append` and `set` copy
+        // it, 800,000 bytes and more, which do not fit the 600,000 left of 1 MiB: both stop
+        // with U6003 before the copy, and the list they were given is unchanged. Without the
+        // reservation the copy was allocated.
+        let left = 600_000;
+        with_fixed_heap((1 << 20) - left, |machine, span| {
+            let items = full_list(20_000);
+            let held = Value::List(items.clone());
+            let args = vec![Value::List(items.clone()), Value::int(2)];
+            assert!(matches!(
+                machine.update("append", args, span),
+                Err(Stop::Abort(Abort::Memory { limit: 1, .. }))
+            ));
+            let args = vec![Value::List(items.clone()), Value::int(0), Value::int(2)];
+            assert!(matches!(
+                machine.update("set", args, span),
+                Err(Stop::Abort(Abort::Memory { limit: 1, .. }))
+            ));
+            assert!(matches!(&held, Value::List(list) if list.iter().all(|v| is_int(v, 1))));
+            // The twins: a list of 10,000 elements, 400,040 bytes copied, fits; the copies
+            // hold the change and the list they were given does not.
+            let items = full_list(10_000);
+            let held = Value::List(items.clone());
+            match machine.update(
+                "append",
+                vec![Value::List(items.clone()), Value::int(2)],
+                span,
+            ) {
+                Ok(Value::List(copy)) => {
+                    assert_eq!(copy.len(), 10_001);
+                    assert!(copy.last().is_some_and(|v| is_int(v, 2)));
+                }
+                _ => panic!("an append of a shared list within the budget did not copy it"),
+            }
+            let args = vec![Value::List(items.clone()), Value::int(9_999), Value::int(2)];
+            match machine.update("set", args, span) {
+                Ok(Value::Tuple(pair)) => match pair.first() {
+                    Some(Value::List(copy)) => {
+                        assert_eq!(copy.len(), 10_000);
+                        assert!(copy.last().is_some_and(|v| is_int(v, 2)));
+                        assert!(copy.first().is_some_and(|v| is_int(v, 1)));
+                    }
+                    _ => panic!("`set` returned no list"),
+                },
+                _ => panic!("a set of a shared list within the budget did not copy it"),
+            }
+            assert!(matches!(&held, Value::List(list) if list.iter().all(|v| is_int(v, 1))));
+        });
     }
 
     #[test]

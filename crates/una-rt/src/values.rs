@@ -3589,25 +3589,118 @@ pub fn at_read(xs: i64, index: i64) -> (i64, i64) {
     read
 }
 
-/// `append(xs, item)` of the prelude.
-pub fn append(xs: i64, item: i64) -> i64 {
-    copied();
-    let list = list();
-    for existing in items(xs) {
-        push(list, existing);
+/// The bytes of one item of a list: a word.
+const LIST_WORD: usize = size_of::<i64>();
+
+/// The capacity of the first buffer that an `append` in place allocates, as the interpreter's
+/// (`una_interp`'s `lists.rs`), so a list that grows from empty grows its buffer once for its
+/// first few items.
+const FIRST_LIST_CAPACITY: usize = 4;
+
+/// A copy of the items of the list `xs`, each retained, in a buffer with room for `extra` items
+/// more, reserved against the memory budget before it is allocated and allocated fallibly
+/// (`spec/11 §7`, #3199): `None` when it does not fit, after the refusal at the call `site`,
+/// which stops the run or the task with U6003 there. The items are copied in place, with no
+/// snapshot of the list. O(n) for n items.
+fn list_copy(site: i64, xs: i64, extra: usize) -> Option<Vec<i64>> {
+    let at = usize::try_from(site).unwrap_or(usize::MAX);
+    let len = with(xs, |object| object.cells().len()).unwrap_or(0);
+    let n = len.checked_add(extra);
+    let bytes = n.and_then(|n| n.checked_mul(LIST_WORD));
+    let Some(reservation) = bytes.and_then(crate::runtime::try_reserve) else {
+        crate::runtime::refuse(at, None);
+        return None;
+    };
+    let mut cells: Vec<i64> = Vec::new();
+    let made = cells.try_reserve_exact(n.unwrap_or(usize::MAX));
+    drop(reservation);
+    if made.is_err() {
+        crate::runtime::refuse(at, None);
+        return None;
     }
-    push(list, item);
-    list
+    with(xs, |object| cells.extend_from_slice(object.cells()));
+    for &word in &cells {
+        retain(word);
+    }
+    Some(cells)
 }
 
-/// `append(xs, item)` when the caller gives up its reference to `xs`, at the list's last use
-/// (#30): the list is updated in place when nothing else holds it, and copied otherwise.
-pub fn append_owned(xs: i64, item: i64) -> i64 {
+/// Makes room for one item more in the list `xs`, which the caller holds alone: a full buffer
+/// grows to twice its capacity, at least [`FIRST_LIST_CAPACITY`], and the growth is reserved
+/// against the memory budget before it is allocated, exactly, as the interpreter's `append` in
+/// place does (#3199). False when it does not fit, after the refusal at the call `site`. The
+/// buffer grows O(log n) times for n items, so the check is O(1) amortized per item; the run
+/// then holds at most the budget once the buffer has grown, and at most one and a half times it
+/// while the old buffer and the new one are both held, within the allocator's hard ceiling of
+/// twice the budget (ADR 0061 rule 3).
+fn list_room_for_one(site: i64, xs: i64) -> bool {
+    let at = usize::try_from(site).unwrap_or(usize::MAX);
+    let (len, capacity) = with(xs, |object| {
+        let cells = object.cells();
+        (cells.len(), object_capacity(object))
+    })
+    .unwrap_or((0, 0));
+    if len < capacity {
+        return true;
+    }
+    let room = capacity
+        .saturating_mul(2)
+        .max(FIRST_LIST_CAPACITY)
+        .saturating_sub(len);
+    let Some(reservation) = room
+        .checked_mul(LIST_WORD)
+        .and_then(crate::runtime::try_reserve)
+    else {
+        crate::runtime::refuse(at, None);
+        return false;
+    };
+    let made = with_cells(xs, |cells| cells.try_reserve_exact(room).is_ok()).unwrap_or(true);
+    drop(reservation);
+    if !made {
+        crate::runtime::refuse(at, None);
+    }
+    made
+}
+
+/// The capacity of the cells of a list, read in place. Total, as every entry point is on any
+/// word (`ffi`'s `every_entry_point_takes_any_word_in_a_run`): the checker lets only lists reach
+/// `append`, and any other object reads as full, its length as its capacity, so an `append` on
+/// it reserves a growth it never makes, which can only refuse earlier, never later.
+fn object_capacity(object: &Object) -> usize {
+    match object {
+        Object::List(cells) => cells.capacity(),
+        other => other.cells().len(),
+    }
+}
+
+/// `append(xs, item)` of the prelude, at the call `site`: a copy of the list with `item` at its
+/// end, reserved against the memory budget before it is allocated (#3199). When it does not fit,
+/// the run or the task stops with U6003 at `site`, and the answer is 0, which the caller drops.
+pub fn append(site: i64, xs: i64, item: i64) -> i64 {
+    copied();
+    let Some(mut cells) = list_copy(site, xs, 1) else {
+        return 0;
+    };
+    retain(item);
+    cells.push(item);
+    alloc(Object::List(cells))
+}
+
+/// `append(xs, item)` at the call `site` when the caller gives up its reference to `xs`, at the
+/// list's last use (#30): the list is updated in place when nothing else holds it, its buffer
+/// grown within the memory budget, and copied otherwise. When the growth or the copy does not
+/// fit, the run or the task stops with U6003 at `site` (#3199), `xs` is released and the answer
+/// is 0, which the caller drops.
+pub fn append_owned(site: i64, xs: i64, item: i64) -> i64 {
     if unique(xs) {
+        if !list_room_for_one(site, xs) {
+            release(xs);
+            return 0;
+        }
         push(xs, item);
         return xs;
     }
-    let list = append(xs, item);
+    let list = append(site, xs, item);
     release(xs);
     list
 }
@@ -3656,17 +3749,22 @@ fn set_outside(site: i64) -> i64 {
 /// with an `edit` parameter returns the parameter's new value with the result, so this is the
 /// tuple of the list with `item` at `index`, and `unit`. The list is copied: updating a list
 /// that nothing else holds in place is #30. Its `requires` keeps `index` in range; outside it,
-/// the run aborts with U8001 at the call, as in the interpreter (#480).
+/// the run aborts with U8001 at the call, as in the interpreter (#480). The copy is reserved
+/// against the memory budget before it is allocated; when it does not fit, the run or the task
+/// stops with U6003 at `site`, and the answer is 0, which the caller drops (#3199).
 pub fn set(site: i64, xs: i64, index: i64, item: i64) -> i64 {
     let Some(position) = set_position(xs, index) else {
         return set_outside(site);
     };
     copied();
-    let position = Some(position);
-    let updated = list();
-    for (at, existing) in items(xs).into_iter().enumerate() {
-        push(updated, if Some(at) == position { item } else { existing });
+    let Some(mut cells) = list_copy(site, xs, 0) else {
+        return 0;
+    };
+    if let Some(cell) = cells.get_mut(position) {
+        retain(item);
+        release(std::mem::replace(cell, item));
     }
+    let updated = alloc(Object::List(cells));
     let tuple = data(0);
     push(tuple, updated);
     release(updated);
@@ -5384,7 +5482,7 @@ mod tests {
         // 1,000 appends to a list that only the caller holds copy nothing.
         let mut xs = list();
         for i in 0..1000 {
-            xs = append_owned(xs, n(i));
+            xs = append_owned(0, xs, n(i));
         }
         assert_eq!(count(xs), 1000);
         assert_eq!(copies(), before.1);
@@ -5433,10 +5531,10 @@ mod tests {
         release(made);
         release(held);
         let mut xs = list();
-        xs = append_owned(xs, n(1));
+        xs = append_owned(0, xs, n(1));
         retain(xs);
         let other = xs;
-        let longer = append_owned(xs, n(2));
+        let longer = append_owned(0, xs, n(2));
         assert_eq!((copies(), fallbacks()), (before.1 + 1, before.2 + 1));
         release(longer);
         release(other);
@@ -5633,7 +5731,7 @@ mod tests {
         for value in [3, 1, 2] {
             push(xs, n(value));
         }
-        let longer = append(xs, n(4));
+        let longer = append(0, xs, n(4));
         assert_eq!(count(longer), 4);
         assert_eq!(int(sum(longer)), "10");
         assert_eq!(contains(0, longer, n(4)), 1);
@@ -5646,7 +5744,7 @@ mod tests {
         let parsed = to_int(text_word("-12".to_owned()));
         assert_eq!(int(or_else(parsed, n(0))), "-12");
         assert_eq!(to_int(text_word("1x".to_owned())), NONE);
-        assert_eq!(equal(0, xs, append(xs, n(4))), 0);
+        assert_eq!(equal(0, xs, append(0, xs, n(4))), 0);
         let same = list();
         for value in [3, 1, 2] {
             push(same, n(value));

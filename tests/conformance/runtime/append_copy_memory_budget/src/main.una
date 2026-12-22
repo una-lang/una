@@ -1,0 +1,22 @@
+-- test: `append` to a list that another value still holds copies it, and reserves the copy against the memory budget before it allocates it: the copy of 30,000 integers and one more, 1,200,040 bytes at 40 bytes an element in the interpreter, is more than 1 MiB on its own, so the run stops with U6003 at that `append`, never an abort of the process. Before the reservation, the copy and the doubling of its buffer held about three times the list beside it, past the allocator's hard ceiling of twice the budget (#3199). The list is built by `append` in place, whose largest growth, 655,360 bytes, fits. The conformance runner counts no heap besides these reservations; `una run`, which also counts the heap the process holds, stops earlier, at an `append` of `numbers`. The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list 8 bytes an element and its point of U6003 differs (#2983)
+-- spec: spec/11 §7
+-- expect: error U6003 at src/main.una:21:18
+module main
+
+--- The integers from 0 below `n`, grown one `append` at a time.
+numbers(n: Int) -> List[Int]
+=
+  var out: List[Int] = []
+  for i in 0..<n
+    out = out.append(item: i)
+  out
+
+--- The length of `items`, at a call, where both engines check the memory budget.
+count_of(items: List[Int]) -> Int = items.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const items = numbers(30000)
+  const longer = items.append(item: 0)
+  @console.print("append {count_of(items)} {count_of(longer)}")
