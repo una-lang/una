@@ -5208,13 +5208,28 @@ impl<'p> Lowerer<'_, 'p, '_> {
         args: &[Value],
         span: Span,
     ) -> Result<Value, CodegenError> {
+        self.made_at(function, args, span)
+    }
+
+    /// The runtime function `function` applied to the call's `site`, then `args`, for a text
+    /// function of the prelude that makes a text or a list of texts (`split`, `join`, `trim`,
+    /// `trim_start`, `trim_end`, `to_upper`, `to_lower` and `chars`), or an `append`: what it
+    /// allocates is reserved against the memory budget at `site`, and over it the run or the task
+    /// stops with U6003 there (`spec/11 §7`, #3199, #3443). The runtime then answers 0, which no
+    /// handle is, so a stopped task leaves here on that answer alone, with one comparison and no
+    /// runtime call more.
+    fn made_at(
+        &mut self,
+        function: &'static str,
+        args: &[Value],
+        span: Span,
+    ) -> Result<Value, CodegenError> {
         let site = self.site(span);
         let mut operands = vec![site];
         operands.extend_from_slice(args);
-        let list = self.call(function, &operands)?;
-        let refused = self.builder.ins().icmp_imm_s(IntCC::Equal, list, 0);
-        self.stop_if(refused);
-        Ok(list)
+        let made = self.call(function, &operands)?;
+        self.stop_if_refused(made);
+        Ok(made)
     }
 
     /// The runtime function `function` applied to the call's `site`, then `args`, as [`set`]
@@ -5479,26 +5494,28 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     "`json_decimal` called without the scale of its argument",
                 ));
             }
-            "split" => "una_rt_split",
-            "join" => "una_rt_join",
+            "split" => return self.made_at("una_rt_split", args, span),
+            "join" => return self.made_at("una_rt_join", args, span),
             "ends_with" => "una_rt_ends_with",
             "contains_text" => "una_rt_contains_text",
             "find" => "una_rt_find",
-            // Outside their `requires`, they abort at the call's site as `set` does (#693).
+            // Outside their `requires`, they abort at the call's site as `set` does (#693); a
+            // result over the memory budget stops the run or the task there with U6003 too, which
+            // the check of a stop after the call already sees (#3443).
             "replace" => return self.set("una_rt_replace", args, span),
             "slice" => return self.set("una_rt_slice", args, span),
-            "to_upper" => "una_rt_to_upper",
-            "to_lower" => "una_rt_to_lower",
-            "chars" => "una_rt_chars",
-            "trim_start" => "una_rt_trim_start",
-            "trim_end" => "una_rt_trim_end",
+            "to_upper" => return self.made_at("una_rt_to_upper", args, span),
+            "to_lower" => return self.made_at("una_rt_to_lower", args, span),
+            "chars" => return self.made_at("una_rt_chars", args, span),
+            "trim_start" => return self.made_at("una_rt_trim_start", args, span),
+            "trim_end" => return self.made_at("una_rt_trim_end", args, span),
             "bytes" => "una_rt_bytes",
             "abs" => "una_rt_abs",
             "min" => "una_rt_min",
             "max" => "una_rt_max",
             "is_digits" => "una_rt_is_digits",
             "starts_with" => "una_rt_starts_with",
-            "trim" => "una_rt_trim",
+            "trim" => return self.made_at("una_rt_trim", args, span),
             "to_int" => "una_rt_to_int",
             "is_empty" => "una_rt_is_empty",
             "first" => "una_rt_first",

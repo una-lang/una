@@ -1,6 +1,7 @@
--- test: `chars` reserves its result against the memory budget before it allocates: the 100,000 texts of one scalar value of a text of 100,000 bytes do not fit 1 MiB, so the run stops with U6003 at the call, never an abort of the process. The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list unchecked and its outcome at this size is the allocator's (#2983)
+-- test: `chars` reserves its result against the memory budget before it allocates: the 100,000 texts of one scalar value of a text of 100,000 bytes do not fit 1 MiB, so the run stops with U6003 at the call, never an abort of the process. In native code the slots of the texts, the list's buffer and the texts' buffers are reserved together before any is made, so it stops at the call too; before, it built the list unchecked and its outcome at this size was the allocator's (#2983, #3443)
 -- spec: spec/11 §7
--- expect: error U6003 at src/main.una:21:19
+-- grant: console
+-- expect: error U6003 at src/main.una:22:19
 module main
 
 --- A text of `b` bytes: `head`, then `fill`, one byte, until it is `b` bytes long.
