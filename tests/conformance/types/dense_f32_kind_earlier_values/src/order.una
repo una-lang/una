@@ -1,0 +1,33 @@
+-- test: an alias Named = Bin[F32] and a capability operation's parameter and result of type Bin[F32], with Bin declared before them, are U2002 once each where Bin is written, and a value of them, of a field or a parameter of type Named, of the parameter of the operation in a handler, or of the result of a call of the operation, is not refused again: one diagnostic per mistake, whatever the order of the declarations (spec/02 §1)
+-- spec: spec/29 §17
+-- expect: error U2002 at src/order.una:11:18
+-- expect: error U2002 at src/order.una:21:13
+-- expect: error U2002 at src/order.una:27:21
+module order
+
+pub kind Bin[T]
+  items: Array[T]
+
+pub kind Named = Bin[F32]
+
+pub kind Holder
+  x: Named
+
+pub size(h: Holder) -> Int = h.x.items.len
+
+pub named(n: Named) -> Int = n.items.len
+
+pub capability Sink
+  op put(b: Bin[F32]) -> Int
+
+handler counted() for Sink
+  op put(b) = b.items.len
+
+pub capability Source
+  op get(n: Int) -> Bin[F32]
+
+pub fetched() -> Int
+  uses @source: Source[get]
+=
+  const got = @source.get(n: 1)
+  got.items.len

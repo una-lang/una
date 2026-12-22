@@ -301,3 +301,31 @@ edition = "0.5"
 kind = "stricter"
 ref = "-"
 issue = 3257
+
+[[change]]
+case = "types/dense_f32_kind_later_field_uses"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_f32_kind_earlier_field_uses"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_f32_kind_later_values"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_f32_kind_earlier_values"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257

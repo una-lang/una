@@ -1630,33 +1630,7 @@ impl<'a> Env<'a> {
             self.capability_signature(id, report);
         }
         for id in 0..self.kinds.len() {
-            let Some((module, params, ast)) = self
-                .kinds
-                .get(id)
-                .map(|k| (k.module, k.params.clone(), k.ast))
-            else {
-                continue;
-            };
-            match &ast.body {
-                KindBody::Sum(variants) => {
-                    let lowered: Vec<Vec<FieldDef<'a>>> = variants
-                        .iter()
-                        .map(|variant| self.fields(module, &variant.fields, &params, report))
-                        .collect();
-                    if let Some(def) = self.kinds.get_mut(id) {
-                        for (variant, fields) in def.variants.iter_mut().zip(lowered) {
-                            variant.fields = fields;
-                        }
-                    }
-                }
-                KindBody::Record(fields) => {
-                    let lowered = self.fields(module, fields, &params, report);
-                    if let Some(def) = self.kinds.get_mut(id) {
-                        def.record = Some(lowered);
-                    }
-                }
-                KindBody::Alias { .. } => {}
-            }
+            self.lower_kind_fields(id, report);
         }
         self.fields_lowered = true;
         self.refuse_deferred_arrays(report);
@@ -1737,6 +1711,37 @@ impl<'a> Env<'a> {
                 def.uses = uses;
                 def.capability = capability;
             }
+        }
+    }
+
+    /// Lowers the fields of kind `id`, of its record or of each of its variants.
+    fn lower_kind_fields(&mut self, id: KindId, report: &mut Report<'_>) {
+        let Some((module, params, ast)) = self
+            .kinds
+            .get(id)
+            .map(|k| (k.module, k.params.clone(), k.ast))
+        else {
+            return;
+        };
+        match &ast.body {
+            KindBody::Sum(variants) => {
+                let lowered: Vec<Vec<FieldDef<'a>>> = variants
+                    .iter()
+                    .map(|variant| self.fields(module, &variant.fields, &params, report))
+                    .collect();
+                if let Some(def) = self.kinds.get_mut(id) {
+                    for (variant, fields) in def.variants.iter_mut().zip(lowered) {
+                        variant.fields = fields;
+                    }
+                }
+            }
+            KindBody::Record(fields) => {
+                let lowered = self.fields(module, fields, &params, report);
+                if let Some(def) = self.kinds.get_mut(id) {
+                    def.record = Some(lowered);
+                }
+            }
+            KindBody::Alias { .. } => {}
         }
     }
 
@@ -2345,8 +2350,6 @@ impl<'a> Env<'a> {
         Ty::error()
     }
 
-    /// Lowers the base of an alias; an alias reached again while its own base is lowered is
-    /// defined through itself (U2002).
     /// Keeps `ty`, a generic kind or alias written at `span` with the arguments `args`, which
     /// does not hold an `Array` of refused elements with the fields lowered so far, to be walked
     /// again once every kind's fields are ([`Env::refuse_deferred_arrays`]). Only before then can
@@ -2369,55 +2372,84 @@ impl<'a> Env<'a> {
     /// then at `F32` or a complex type that holds an `Array` of them (`spec/29 §17`): U2002 where
     /// its name is written, as when the kinds it names were declared first, since declarations
     /// may appear in any order (`spec/02 §1`). In the order the types were written, so the
-    /// diagnostics are deterministic. Each declared type that holds a refused one, a kind's
-    /// field, an alias's base or an operation's parameter or result, becomes an error type, so a
-    /// value of it is not refused again where its declaration is checked: one diagnostic per
-    /// mistake. One walk per kept type, as when it was written, and one lookup per declared type.
+    /// diagnostics are deterministic.
+    ///
+    /// When one is refused, the declared types of the package written before then, aliases'
+    /// bases, operations' parameters and results and kinds' fields, are lowered again with every
+    /// field known, and their diagnostics, already reported, are dropped. The refused type is
+    /// then an error type exactly where it is written, as in the other order: `Option[Bin[F32]]`
+    /// is `Option` of an error type, so the uses of the field are checked as in that order, and
+    /// an alias's error reaches the fields and operations that name it, so a value of them is not
+    /// refused again where its declaration is checked: one diagnostic per mistake. Linear in the
+    /// size of the declared types, plus one walk per generic kind or alias at a refused argument,
+    /// as when it was written; only when something is refused.
     fn refuse_deferred_arrays(&mut self, report: &mut Report<'_>) {
         let deferred = std::mem::take(&mut self.deferred_arrays);
-        let mut refused: BTreeSet<(FileId, usize)> = BTreeSet::new();
+        let mut refused = false;
         for (ty, span, what) in deferred {
             if let Some(message) = refused_array_refusal(self, &ty, what) {
                 report.error(Code::U2002, span, message.to_owned());
-                refused.insert((span.file, span.start));
+                refused = true;
             }
         }
-        if refused.is_empty() {
+        if !refused {
             return;
         }
-        let holds = |span: Span| {
-            refused
-                .range((span.file, span.start)..(span.file, span.end))
-                .next()
-                .is_some()
-        };
-        for kind in &mut self.kinds {
-            let variants = kind.variants.iter_mut().flat_map(|v| v.fields.iter_mut());
-            for field in kind.record.iter_mut().flatten().chain(variants) {
-                if holds(field.span) {
-                    field.ty = Declared::error();
-                }
+        let diagnostics = report.diagnostics.len();
+        let map_keys = self.map_keys.len();
+        for id in 0..self.aliases.len() {
+            let package = self
+                .aliases
+                .get(id)
+                .is_some_and(|alias| self.reports(alias.module));
+            if package && let Some(state) = self.alias_state.get_mut(id) {
+                *state = AliasState::Pending;
             }
         }
-        for alias in &mut self.aliases {
-            if holds(alias.ty.span) {
-                alias.base = Declared::error();
-            }
+        for id in 0..self.aliases.len() {
+            self.lower_alias(id, report);
         }
-        for capability in &mut self.capabilities {
-            for op in &mut capability.ops {
-                for param in &mut op.params {
-                    if holds(param.span) {
-                        param.ty = Declared::error();
+        for id in 0..self.capabilities.len() {
+            let Some((module, ast)) = self.capabilities.get(id).map(|c| (c.module, c.ast)) else {
+                continue;
+            };
+            if !self.reports(module) {
+                continue;
+            }
+            for (index, op) in ast.ops.iter().enumerate() {
+                let params: Vec<Declared> = op
+                    .params
+                    .iter()
+                    .map(|param| self.lower_type(module, &param.ty, &[], report))
+                    .collect();
+                let result = self.lower_type(module, &op.result, &[], report);
+                if let Some(def) = self
+                    .capabilities
+                    .get_mut(id)
+                    .and_then(|capability| capability.ops.get_mut(index))
+                {
+                    for (param, ty) in def.params.iter_mut().zip(params) {
+                        param.ty = ty;
                     }
-                }
-                if holds(op.result_span) {
-                    op.result = Declared::error();
+                    def.result = result;
                 }
             }
         }
+        for id in 0..self.kinds.len() {
+            if self
+                .kinds
+                .get(id)
+                .is_some_and(|kind| self.reports(kind.module))
+            {
+                self.lower_kind_fields(id, report);
+            }
+        }
+        report.diagnostics.truncate(diagnostics);
+        self.map_keys.truncate(map_keys);
     }
 
+    /// Lowers the base of an alias; an alias reached again while its own base is lowered is
+    /// defined through itself (U2002).
     fn lower_alias(&mut self, id: AliasId, report: &mut Report<'_>) {
         if self.alias_state.get(id) != Some(&AliasState::Pending) {
             return;
