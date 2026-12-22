@@ -1109,38 +1109,114 @@ pub fn text_literal(text: &str) -> i64 {
     word
 }
 
-/// `a` followed by `b`.
-pub fn concat(a: i64, b: i64) -> i64 {
-    let mut text = text_value(a);
-    text.push_str(&text_value(b));
-    text_word(text)
+/// Reserves `bytes`, which a text about to be made or grown allocates, against the memory
+/// budget when the buffer it makes, of `size` bytes, reaches
+/// [`una_core::INT_TEXT_RESERVED_FROM`] (`spec/11 §7`, #3229), as a write's growing text does
+/// (`render::put`, #1223): a smaller buffer is within the slack of every check, and costs no
+/// reservation. `None` for `size` is a size whose computation overflowed, which does not fit.
+/// `Err` when the bytes do not fit, after the refusal at the call `site`, which stops the run or
+/// the task with U6003 there; the caller then answers 0.
+fn text_room(
+    site: i64,
+    size: Option<usize>,
+    bytes: usize,
+) -> Result<Option<crate::runtime::Reservation>, Refused> {
+    let reserved = match size {
+        Some(size) if size < una_core::INT_TEXT_RESERVED_FROM => return Ok(None),
+        Some(_) => crate::runtime::try_reserve(bytes),
+        None => None,
+    };
+    reserved.map(Some).ok_or_else(|| {
+        crate::runtime::refuse(usize::try_from(site).unwrap_or(usize::MAX), None);
+        Refused(None)
+    })
 }
 
-/// `concat(t, part)` when the caller gives up its reference to `t`, at the text's last use, as
-/// in `t = "{t}..."` (#261): `part` is appended in place when nothing else holds `t`, in
-/// amortized O(length of `part`), and `t` is copied otherwise, then released.
-pub fn text_append_owned(t: i64, part: i64) -> i64 {
+/// `a` followed by `b`, at the interpolation `site`: a new text whose buffer is reserved
+/// against the memory budget before it is allocated, with exactly the bytes of both, and
+/// allocated fallibly (#3229). When it does not fit, the run or the task stops with U6003 at
+/// `site`, and the answer is 0, which no text is (a handle is at least 2): the generated code
+/// stops the task on it with no runtime call more. O(length of `a` and `b`).
+pub fn concat(site: i64, a: i64, b: i64) -> i64 {
+    let size = with_texts(a, b, |x, y| x.len().checked_add(y.len()));
+    let Ok(reservation) = text_room(site, size, size.unwrap_or(usize::MAX)) else {
+        return 0;
+    };
+    let mut text = String::new();
+    if text.try_reserve_exact(size.unwrap_or(usize::MAX)).is_err() {
+        drop(reservation);
+        crate::runtime::refuse(usize::try_from(site).unwrap_or(usize::MAX), None);
+        return 0;
+    }
+    with_texts(a, b, |x, y| {
+        text.push_str(x);
+        text.push_str(y);
+    });
+    let word = text_word(text);
+    drop(reservation);
+    word
+}
+
+/// `concat(t, part)` at the interpolation `site` when the caller gives up its reference to
+/// `t`, at the text's last use, as in `t = "{t}..."` (#261): `part` is appended in place when
+/// nothing else holds `t`, in amortized O(length of `part`), and `t` is copied otherwise, then
+/// released. A growth of the buffer in place, to the larger of twice its capacity and what is
+/// needed, is reserved against the memory budget with the copy of `part` it is made from, before
+/// either is allocated, as [`concat()`] reserves its copy (#3229), and as the interpreter and a
+/// list's `append` in place reserve theirs: the growth, not the new buffer. The run then holds at
+/// most the budget once the buffer has grown, and at most one and a half times it while the old
+/// buffer and the new one are both held, within the allocator's hard ceiling of twice the budget
+/// (ADR 0061 rule 3). The buffer grows O(log n) times for n bytes, so the check costs O(1)
+/// amortized per append. When the growth or the copy does
+/// not fit, the run or the task stops with U6003 at `site`, `t` is released, and the answer is 0.
+pub fn text_append_owned(site: i64, t: i64, part: i64) -> i64 {
     let literal = HEAP.with(|heap| heap.borrow().literal_words.contains(&t));
     if !literal && unique(t) && t != part {
-        let tail = text_value(part);
-        let appended = slot(t).and_then(|index| {
-            HEAP.with(|heap| match heap.borrow_mut().slots.get_mut(index) {
-                Some(Slot {
-                    object: Some(Object::Text(text)),
-                    ..
-                }) => {
-                    text.push_str(&tail);
-                    Some(())
+        let sizes = with(t, |object| match object {
+            Object::Text(text) => Some((text.as_str().len(), text.capacity())),
+            _ => None,
+        })
+        .flatten();
+        if let Some((len, capacity)) = sizes {
+            let tail_len = with_text(part, str::len);
+            // The buffer grows, when it must, as `String::push_str` grows it; the growth and
+            // the copy of `part` are what the append allocates.
+            let grown = len.checked_add(tail_len).map(|need| {
+                if need > capacity {
+                    need.max(capacity.saturating_mul(2))
+                } else {
+                    capacity
                 }
-                _ => None,
-            })
-        });
-        if appended.is_some() {
-            return t;
+            });
+            let size = grown.map(|grown| grown.max(tail_len));
+            let bytes = grown.map_or(usize::MAX, |grown| {
+                (grown - capacity).saturating_add(tail_len)
+            });
+            let Ok(reservation) = text_room(site, size, bytes) else {
+                release(t);
+                return 0;
+            };
+            let tail = text_value(part);
+            let appended = slot(t).and_then(|index| {
+                HEAP.with(|heap| match heap.borrow_mut().slots.get_mut(index) {
+                    Some(Slot {
+                        object: Some(Object::Text(text)),
+                        ..
+                    }) => {
+                        text.push_str(&tail);
+                        Some(())
+                    }
+                    _ => None,
+                })
+            });
+            drop(reservation);
+            if appended.is_some() {
+                return t;
+            }
         }
     }
     copied();
-    let text = concat(t, part);
+    let text = concat(site, t, part);
     release(t);
     text
 }
@@ -4819,6 +4895,52 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_text_of_an_interpolation_answers_0_and_releases_what_it_was_given() {
+        // #3229: a text of 64 KiB or more that an interpolation makes, or a growth of a text's
+        // buffer in place to that size, is reserved before it is allocated. A refused reservation
+        // answers 0, which no text is, and an append in place releases the text it took over; a
+        // smaller text takes no reservation at all.
+        let refuse_next = || crate::runtime::REFUSE_STEP.with(|cell| cell.set(Some((0, 1))));
+        let untouched = || crate::runtime::REFUSE_STEP.with(|cell| cell.take().is_some());
+        let freed = |word: i64| {
+            let index = slot(word).unwrap();
+            HEAP.with(|heap| heap.borrow().slots.get(index).unwrap().object.is_none())
+        };
+        let half = text_word("a".repeat(una_core::INT_TEXT_RESERVED_FROM / 2));
+        refuse_next();
+        assert_eq!(concat(0, half, half), 0);
+        assert!(!untouched(), "a text of 64 KiB was not reserved");
+        // One byte less is made with no reservation, and the refusal is left unused.
+        let small = text_word("a".repeat(una_core::INT_TEXT_RESERVED_FROM / 2 - 1));
+        refuse_next();
+        let made = concat(0, half, small);
+        assert!(untouched(), "a text under 64 KiB was reserved");
+        assert_eq!(
+            with_text(made, str::len),
+            una_core::INT_TEXT_RESERVED_FROM - 1
+        );
+        // In place: the buffer of `made` is full, so appending `half` grows it past 64 KiB.
+        refuse_next();
+        assert_eq!(text_append_owned(0, made, half), 0);
+        assert!(!untouched(), "a growth to 64 KiB was not reserved");
+        assert!(freed(made), "a refused append kept the text it took over");
+        // Within the budget, the same append grows the text in place.
+        let grown = text_word("a".repeat(una_core::INT_TEXT_RESERVED_FROM - 1));
+        assert_eq!(text_append_owned(0, grown, half), grown);
+        assert_eq!(
+            with_text(grown, str::len),
+            una_core::INT_TEXT_RESERVED_FROM / 2 * 3 - 1
+        );
+        assert_eq!(
+            crate::runtime::LIVE_RESERVATIONS.with(std::cell::Cell::get),
+            0
+        );
+        for word in [half, small, grown] {
+            release(word);
+        }
+    }
+
+    #[test]
     fn i4_a_refused_doubling_of_the_slot_table_falls_back_to_the_exact_growth() {
         // ADR 0113 rule 5: when the step that doubles the slot table is refused, the step of
         // exactly what the import needs is taken, and the import completes.
@@ -5408,8 +5530,8 @@ mod tests {
     fn texts_concatenate_compare_and_count_scalars() {
         let a = text_word("hé".to_owned());
         let b = text_word("llo".to_owned());
-        assert_eq!(text_value(concat(a, b)), "héllo");
-        assert_eq!(int(text_len(concat(a, b))), "5");
+        assert_eq!(text_value(concat(0, a, b)), "héllo");
+        assert_eq!(int(text_len(concat(0, a, b))), "5");
         assert_eq!(text_compare(a, b), -1);
         assert_eq!(text_equal(a, text_word("hé".to_owned())), 1);
         assert_eq!(crate::render::int_written(n(-42)).as_deref(), Some("-42"));

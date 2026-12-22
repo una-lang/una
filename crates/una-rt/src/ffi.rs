@@ -341,8 +341,8 @@ exported! {
     una_rt_int_compare => values::compare, (a, b);
     una_rt_int_text => runtime::int_text, (site, a);
     una_rt_bool_text => values::bool_text, (a);
-    una_rt_text_concat => values::concat, (a, b);
-    una_rt_text_append_owned => values::text_append_owned, (t, part);
+    una_rt_text_concat => values::concat, (site, a, b);
+    una_rt_text_append_owned => values::text_append_owned, (site, t, part);
     una_rt_text_equal => values::text_equal, (a, b);
     una_rt_text_compare => values::text_compare, (a, b);
     una_rt_text_len => values::text_len, (a);
