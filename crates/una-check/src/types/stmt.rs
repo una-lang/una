@@ -1294,6 +1294,23 @@ impl<'a> Checker<'_, 'a, '_> {
         self.restore_pc(saved_pc);
         // How many elements there are depends on the label of what the tasks visit.
         let ty = Ty::List(Shared::new(element)).with_label(&label);
+        // The list is the value, so it meets the expected type as a plain expression's value
+        // does (`spec/19 §2` rule 2, `spec/10 §8` T-Fun): a `List[T]` where `Unit`, `Int` or
+        // `T` is expected is U2001, never a list dropped or given another type (#2966). The
+        // elements already flowed into an expected element type at the body's value, where
+        // tier 1 generates their obligations, so this unification only propagates the expected
+        // type, as for a list literal's items: no `refinement` flow of its own (ADR 0103, #3204).
+        let ty = match expected {
+            Some(expected) => {
+                self.flow_hints.insert(together.span);
+                if self.unify_at(together.span, expected, &ty, role) {
+                    ty
+                } else {
+                    expected.clone()
+                }
+            }
+            None => ty,
+        };
         if tail {
             self.returned_value(together.span, &ty, expected, role);
         }

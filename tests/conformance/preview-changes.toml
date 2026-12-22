@@ -193,3 +193,48 @@ edition = "0.5"
 kind = "fix"
 ref = "-"
 issue = 2889
+
+# New cases of #2966: `v0.5.7` accepts each, the candidate reports U2001 at each `together for`
+# whose list does not meet the type its position expects (`spec/19 §2` rule 2).
+
+[[change]]
+case = "types/together_for_tail_unit_plain_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 2966
+
+[[change]]
+case = "types/together_for_tail_unit_carried_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 2966
+
+[[change]]
+case = "types/together_for_tail_unit_plain_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 2966
+
+[[change]]
+case = "types/together_for_tail_unit_carried_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 2966
+
+[[change]]
+case = "types/together_for_tail_unit_plain_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2966
+
+[[change]]
+case = "types/together_for_tail_unit_carried_0_5"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2966

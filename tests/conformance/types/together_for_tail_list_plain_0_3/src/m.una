@@ -1,0 +1,64 @@
+-- test: the twin of together_for_tail_unit_plain_0_3: the same `together for`s, where their position expects the list they make, refined elements included from edition 0.3, are accepted (edition 0.3, #2966)
+-- spec: spec/19 §2
+-- expect: ok
+module m
+
+pub kind Pos = Int where it > 0
+
+pub plain(xs: List[Int]) -> List[Int]
+=
+  together for x in xs
+    x * 2
+
+pub ranged(n: Int) -> List[Int]
+=
+  together for i in 1..n
+    i
+
+pub counted(xs: List[Int]) -> List[Int]
+=
+  together for x in xs
+    x
+
+pub generic[T](xs: List[T]) -> List[T]
+=
+  together for x in xs
+    x
+
+pub bound(xs: List[Int]) -> List[Int]
+=
+  let n: List[Int] = together for x in xs
+    x
+  n
+
+pub assigned(xs: List[Int]) -> List[Int]
+=
+  let edit n: List[Int] = []
+  n = together for x in xs
+    x
+  n
+
+pub branched(xs: List[Int], c: Bool) -> List[Int]
+=
+  if c
+    []
+  else
+    together for x in xs
+      x
+
+pub used(xs: List[Int]) -> Unit
+=
+  let doubled = together for x in xs
+    x * 2
+  unit
+
+pub refined(xs: List[Pos]) -> List[Pos]
+=
+  together for x in xs
+    x
+
+pub refined_bound(xs: List[Pos]) -> Int
+=
+  let ys: List[Pos] = together for x in xs
+    x
+  ys.len

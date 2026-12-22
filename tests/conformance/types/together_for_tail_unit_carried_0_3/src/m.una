@@ -1,0 +1,42 @@
+-- test: a `together for` as the last line of a function declared `Unit` is U2001 when its elements carry a label, a failure kind's value or a `Result` of a call that can fail, as a plain expression is: the list is never silently dropped (edition 0.3, #2966)
+-- spec: spec/19 §2
+-- expect: error U2001 at src/m.una:19:3
+-- expect: error U2001 at src/m.una:24:3
+-- expect: error U2001 at src/m.una:29:3
+-- expect: error U2001 at src/m.una:35:3
+-- expect: error U2001 at src/m.una:41:3
+module m
+
+pub kind Oops = Bad | Worse
+
+half(n: Int) -> Int
+  fails Oops
+=
+  if n < 0 then fail Bad else n / 2
+
+pub labeled(xs: List[Int], key: secret Int) -> Unit
+=
+  together for x in xs
+    x + key
+
+pub labeled_list(xs: secret List[Int]) -> Unit
+=
+  together for x in xs
+    x
+
+pub failures(xs: List[Int]) -> Unit
+=
+  together for x in xs
+    if x < 0 then Bad else Worse
+
+pub failing(xs: List[Int]) -> Unit
+  fails Oops
+=
+  together for x in xs
+    half(x)
+      if error pass
+
+pub attempted(xs: List[Int]) -> Unit
+=
+  together for x in xs
+    attempt half(x)

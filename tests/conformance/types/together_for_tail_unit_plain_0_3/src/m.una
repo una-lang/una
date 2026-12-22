@@ -1,0 +1,51 @@
+-- test: a `together for` is checked against the type its position expects, as a plain expression is: a list of plain values is U2001 as the last line of a function declared `Unit`, `Int` or `T`, as the value of a binding or an assignment of type `Int`, and as a branch of a tail `if`, never dropped or given another type (edition 0.3, #2966)
+-- spec: spec/19 §2
+-- expect: error U2001 at src/m.una:14:3
+-- expect: error U2001 at src/m.una:19:3
+-- expect: error U2001 at src/m.una:24:3
+-- expect: error U2001 at src/m.una:29:3
+-- expect: error U2001 at src/m.una:34:16
+-- expect: error U2001 at src/m.una:41:7
+-- expect: error U2001 at src/m.una:50:5
+module m
+
+pub plain(xs: List[Int]) -> Unit
+=
+  together for x in xs
+    x * 2
+
+pub ranged(n: Int) -> Unit
+=
+  together for i in 1..n
+    i
+
+pub counted(xs: List[Int]) -> Int
+=
+  together for x in xs
+    x
+
+pub generic[T](xs: List[T]) -> T
+=
+  together for x in xs
+    x
+
+pub bound(xs: List[Int]) -> Int
+=
+  let n: Int = together for x in xs
+    x
+  n
+
+pub assigned(xs: List[Int]) -> Int
+=
+  let edit n = 0
+  n = together for x in xs
+    x
+  n
+
+pub branched(xs: List[Int], c: Bool) -> Unit
+=
+  if c
+    unit
+  else
+    together for x in xs
+      x
