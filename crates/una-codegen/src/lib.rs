@@ -536,6 +536,8 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("una_rt_set", 4, true),
     ("una_rt_append_owned", 3, true),
     ("una_rt_set_owned", 4, true),
+    ("una_rt_set_list", 4, true),
+    ("una_rt_set_owned_list", 4, true),
     ("una_rt_map_empty", 0, true),
     ("una_rt_map_len", 1, true),
     ("una_rt_map_has", 2, true),
