@@ -1223,8 +1223,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         .then(|| scope.iter().rposition(|&(owned, _)| owned == value))
                         .flatten();
                     // ADR 0107 rule 1, "never retained, released" (#3353): the word of a raw
-                    // value is a small integer, never a handle, which no scope owns.
-                    if moved.is_none() && !self.raw.contains_key(&value) {
+                    // value of 32 bits or fewer is a small integer, never a handle, which no
+                    // scope owns. That of an `I64` or a `U64` may be a promoted `Int` that an
+                    // enclosing scope owns, so it is retained as any word (#3320).
+                    if moved.is_none() && !self.never_a_handle(value) {
                         self.retain(value, kind);
                     }
                     for (position, &(owned, kind)) in scope.iter().enumerate().rev() {
@@ -1290,8 +1292,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         for ((item, item_ty), &value) in names.iter().zip(&finals.values) {
                             let item_ty = range::unrefined(item_ty);
                             let item_kind = kind(&item_ty)?;
-                            // A raw item's canonical word is never counted (#3353).
-                            if !self.raw.contains_key(&value) {
+                            // A raw item's canonical word is never counted (#3353); a wide
+                            // word may be a handle, and is counted (#3320).
+                            if !self.never_a_handle(value) {
                                 scope.push((value, item_kind));
                             }
                             env.insert(item.clone(), (value, item_ty));
@@ -1894,9 +1897,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
     }
 
     /// The raw type that an item of type `ty`, of a loop's state or of a join, travels in:
-    /// a fixed-width type of 32 bits or fewer, refined or not ([`raw_int`], [`raw_type`]), in trusted code
-    /// only ([`Lowerer::trusted`]); `None` for a word (ADR 0107 rules 1 and 6, #3353). `Bool`
-    /// is a word of 0 or 1 already, which is its raw value, and is never counted.
+    /// a fixed-width type of 32 bits or fewer, refined or not ([`raw_int`], [`raw_type`]), in
+    /// trusted code only ([`Lowerer::trusted`]); `None` for a word (ADR 0107 rules 1 and 6,
+    /// #3353). `Bool` is a word of 0 or 1 already, which is its raw value, and is never counted.
     fn raw_item(&self, ty: &Type) -> Option<una_core::IntType> {
         // An `I64` or a `U64` item stays a word (#3320): its raw value may lie past the tagged
         // range, which the unboxing of a branch's word and the item's word here do not handle.
@@ -1976,12 +1979,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
     }
 
     /// The words of `values`, of kinds `kinds`, that a scope owns: all but the canonical words
-    /// of raw values, which are never counted (ADR 0107 rule 1, #3353).
+    /// of raw values of 32 bits or fewer, which are never counted (ADR 0107 rule 1, #3353;
+    /// [`Lowerer::never_a_handle`], #3320).
     fn owned_words(&self, values: &[Value], kinds: &[Kind]) -> Scope {
         values
             .iter()
             .zip(kinds)
-            .filter(|(value, _)| !self.raw.contains_key(value))
+            .filter(|(value, _)| !self.never_a_handle(**value))
             .map(|(&value, &kind)| (value, kind))
             .collect()
     }
@@ -2447,15 +2451,20 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let tuple = self.call("una_rt_data", &[zero])?;
         for (&value, &kind) in values.iter().zip(kinds) {
-            // The canonical word of a raw item (#3353) is tested at this word use, as
-            // [`Lowerer::atom`] tests one (rule 9), and holds no reference to give up.
-            let raw = self.raw.get(&value).copied();
-            if let Some(raw) = raw {
+            // The canonical word of a raw item of 32 bits or fewer (#3353) is tested at this word
+            // use, as [`Lowerer::atom`] tests one (rule 9), and holds no reference to give up.
+            // That of an `I64` or a `U64` may be a promoted `Int`, owned as any word (#3320).
+            let narrow = self
+                .raw
+                .get(&value)
+                .copied()
+                .filter(|raw| raw_type(raw.int));
+            if let Some(raw) = narrow {
                 let inside = self.small_in(value, raw.int.least(), raw.int.greatest());
                 self.builder.ins().trapz(inside, TRAP);
             }
             self.runtime("una_rt_push", &[tuple, value]);
-            if raw.is_none() {
+            if !self.never_a_handle(value) {
                 self.release(value, kind);
             }
         }
@@ -6530,12 +6539,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
         small_in_word(&mut self.builder, a, least, greatest)
     }
 
-    /// The method `op` of `spec/18 §5` on operands of `int`, any fixed-width type (`I64` and
-    /// `U64` since #3320), outside `exact` code (ADR 0107 rules 1 and 4, P1): computed raw by
-    /// [`fixed_raw`], with no runtime call, and returned as its canonical word ([`Lowerer::boxed`]), which the
-    /// [`Lowerer::raw`] map ties to the raw result. A shift's amount, an `Int` word, is tested
-    /// first, as before: outside `0` to `w - 1` the run aborts at `span` with the interpreter's
-    /// message (#2461). O(1): a few instructions and no branch past that test.
+    /// The method `op` of `spec/18 §5` on operands of `int`, any fixed-width type (`I64` and `U64`
+    /// since #3320), outside `exact` code (ADR 0107 rules 1 and 4, P1): computed raw by
+    /// [`fixed_raw`], with no runtime call, and returned as its canonical word
+    /// ([`Lowerer::boxed`]), which the [`Lowerer::raw`] map ties to the raw result. A shift's
+    /// amount, an `Int` word, is tested first, as before: outside `0` to `w - 1` the run aborts at
+    /// `span` with the interpreter's message (#2461). O(1): a few instructions and no branch past
+    /// that test.
     fn fixed_inline(
         &mut self,
         op: una_core::FixedOp,
@@ -6719,8 +6729,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.raw.get(word).copied().filter(|raw| raw.int == int)
     }
 
-    /// The raw type of `atom`'s binding: a fixed-width type of 32 bits or fewer, refined or
-    /// not; `None` for a literal and for every other type.
+    /// The raw type of `atom`'s binding: a fixed-width type, refined or not (`I64` and `U64`
+    /// since #3320); `None` for a literal and for every other type.
     fn raw_int_of(&self, atom: &Atom, env: &Env) -> Option<una_core::IntType> {
         let Atom::Var(name) = atom else {
             return None;
@@ -8513,8 +8523,9 @@ fn raw_in(builder: &mut FunctionBuilder<'_>, value: Value, least: i128, greatest
 }
 
 /// `a / b` or `a mod b` (`prim`) on the raw values `a` and `b` of `int`, any fixed-width type
-/// (`I64` and `U64` since #3320), Euclidean as on every integer type (`spec/18 §2`, `spec/11`): the
-/// remainder `r` lies in `[0, |b|)` and the quotient `q` satisfies `a = b * q + r`. The exact
+/// (`I64` and `U64` since #3320), Euclidean as on every integer type (`spec/18 §2`,
+/// `spec/11`): the remainder `r` lies in `[0, |b|)` and the quotient `q` satisfies
+/// `a = b * q + r`. The exact
 /// result in 64 bits, before the `overflow` test of `spec/18 §3` ([`raw_fits`]), with no runtime
 /// call and no branch (ADR 0107 rule 1, #3352).
 ///
@@ -8586,9 +8597,9 @@ fn raw_divide(
 }
 
 /// The method `op` of `spec/18 §5` on the raw values `a` and `b` of `int`, any fixed-width type
-/// (`I64` and `U64` since #3320), as a raw value of `int` (ADR 0107 rule 1: one or two instructions, no
-/// runtime call, no arbitrary-precision integer). `b` is the second operand, or the shift's
-/// amount, already tested to lie in `0` to `w - 1`; `bit_not` ignores it.
+/// (`I64` and `U64` since #3320), as a raw value of `int` (ADR 0107 rule 1: one or two
+/// instructions, no runtime call, no arbitrary-precision integer). `b` is the second operand, or
+/// the shift's amount, already tested to lie in `0` to `w - 1`; `bit_not` ignores it.
 ///
 /// A raw value of `int` is its integer in 64 bits: sign-extended when `int` is signed,
 /// zero-extended otherwise. Each operand is below `2^32` in magnitude, so a sum or difference

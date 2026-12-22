@@ -1359,3 +1359,40 @@ fn a_raw_wide_conversion_faults_in_both_engines_3320() {
         );
     }
 }
+
+/// A module whose `main` prints `before`, then calls `pick` over `[2^62, 1, 2]`: in `pick`, an
+/// `if` in an inner loop ends, on one branch, in `r`, a raw `I64` of the outer loop past the
+/// tagged range, and `body` reads the join's value `j` (#3320, review round 1, H1).
+fn outer_raw_join(body: &str) -> String {
+    format!(
+        "module m\n\npick(xs: List[I64]) -> Unit\n  uses @console: Console[print]\n=\n  for a in xs\n    const r = a.bit_or(mask: 0)\n    for b in xs\n      const s = b.bit_or(mask: 0)\n      const j = if b < a then r else s\n{body}\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"before\")\n  const xs: List[I64] = [4611686018427387904, 1, 2]\n  pick(xs)\n"
+    )
+}
+
+/// #3320, review round 1, H1: a branch that ends in a raw `I64` of an enclosing scope, whose
+/// word is a promoted `Int` past the tagged range, gives the join its own reference: the
+/// enclosing scope's word stays live, as a word read of the join's value (`{j}`) shows, as the
+/// interpreter prints it.
+#[test]
+fn a_join_of_an_outer_raw_wide_value_keeps_it_live_for_a_word_read_3320() {
+    let big = "4611686018427387904";
+    agree(
+        "wide-join-word",
+        &outer_raw_join("      @console.print(\"{j}\")\n"),
+        &format!("{big}\n{big}\n{big}\n{big}\n1\n2\n{big}\n2\n2\n"),
+        None,
+    );
+}
+
+/// #3320, review round 1, H1: as above, with a raw read of the join's value (`wrapping_add`),
+/// which unboxes the promoted word, as the interpreter computes it.
+#[test]
+fn a_join_of_an_outer_raw_wide_value_keeps_it_live_for_a_raw_read_3320() {
+    agree(
+        "wide-join-raw",
+        &outer_raw_join("      const k = j.wrapping_add(by: s)\n      @console.print(\"{k}\")\n"),
+        "-9223372036854775808\n4611686018427387905\n4611686018427387906\n\
+         -9223372036854775808\n2\n4\n-9223372036854775808\n3\n4\n",
+        None,
+    );
+}
