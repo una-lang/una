@@ -558,3 +558,20 @@ What does not change: the terms of a preview edition; the second opt-in of rule 
 - Rules 1 to 20, as the earlier amendments and notes read them.
 
 **Cost.** Not applicable: no algorithm and no run-time or check-time work.
+
+## Amendment (2026-12-22, Accepted): a conformance fix justifies a preview change (rule 12)
+
+- Status: Accepted by the Owner on 2026-12-22 (decision 188). The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs.
+- Issue: #3467.
+
+**Why.** Rule 12 names four justifications for a change to a case of a preview edition. A fix that makes the implementation meet the specification is none of them: item 4 (c) of the amendment of 2026-12-10 gives it to stable editions only. So the three runtime cases of #3467, `filter_memory_budget`, `map_memory_budget` and `interpolation_memory_budget`, changed after such fixes with no justification the gate accepts.
+
+**The change.**
+1. **Rule 12, "Justify".** For a preview edition, the list gains (e) a conformance fix: the implementation is made to meet the specification (a crash on a valid program, a valid program rejected against the spec, a difference between engines), or a test fixture is changed so that it keeps testing the same rule after such a fix. It cites the spec rule it restores.
+2. **The check.** The `preview` gate checks it mechanically, at both stages: the entry names a spec rule that the candidate's specification has, and its changelog line under rule 6 cites the issue, names the edition's preview, says `kind:` conformance fix and names that spec rule.
+3. **Its bound.** A conformance fix never widens authority, labels or trust, and never makes a refused program accepted except where the spec says it is valid.
+4. **Edition `0.3`.** Rule 13 is unchanged: edition `0.3` admits no conformance fix.
+
+**What does not change.** The four justifications of rule 12 and their checks; item 4 of the amendment of 2026-12-10 for stable editions, with its lane S card and its review; the differential of item 3 and its corpus.
+
+**Cost.** Stage 1 stays O(c + b) and stage 2 O(p): a conformance fix adds one lookup per entry, a read of the one specification file its spec rule names.

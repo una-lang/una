@@ -52,15 +52,20 @@ The kinds of justification (ADR 0121 rule 12):
   stricter  the candidate expects errors, every error code of BASE stays, and at least one is
             added (rule 5, "an added error"); not for a deleted case
   reformat  only the source changed and the expectations did not (B2); not for a deleted case
+  conformance-fix
+            the implementation is made to meet the specification, or a test fixture keeps testing
+            the same rule after such a fix (ADR 0121 amendment of 2026-12-22, Owner decision
+            188): `ref` names a spec rule, `spec/NN §N` (optionally followed by ` rule N`), whose
+            file and section the candidate's docs/spec has, and its rule 6 line names that rule
 Edition 0.3 keeps its own terms (rule 13): only `stricter`, `fix` and `reformat`. Every kind
 needs a rule 6 entry of the window (strict, D of Owner decision 83): one line that cites the
 issue, names the edition's preview (the edition in backquotes and the word "preview") and says
 `kind:` with the kind's word: `soundness` or `security` for fix, `stricter`, `U7007`,
-`unsettled` or `reformat`.
+`unsettled`, `reformat` or `conformance fix`.
 
 A difference of stage 2 is justified by the entry of its program: `case` is the path under
 tests/conformance of a conformance case, and the path in the repository of any other program
-(such as `examples/hello`). `fix`, `u7007` and `unsettled` hold as in stage 1 (u7007: the
+(such as `examples/hello`). `fix`, `conformance-fix`, `u7007` and `unsettled` hold as in stage 1 (u7007: the
 candidate's `una check` reports U7007 on the program); `stricter` holds when the candidate's
 `una check` keeps every error code of the previous binary and adds one; `reformat` never
 justifies a difference of behavior.
@@ -115,7 +120,7 @@ MANIFEST = "crates/una-project/src/manifest.rs"
 # 2 is INCOMPLETE, never PASS, and its result line names it (M1 of the review of #3385).
 MISSING_CORPUS = ("the hunt's fixed slice (ADR 0144 G6 item 2), not built yet",)
 SCHEMA = "una.preview-changes/1"
-KINDS = ("u7007", "unsettled", "fix", "stricter", "reformat")
+KINDS = ("u7007", "unsettled", "fix", "stricter", "reformat", "conformance-fix")
 EDITIONS = ("0.3", "0.4", "0.5")  # ADR 0144: the editions of G6, previews or not
 NARROW_EDITIONS = {"0.3": ("stricter", "fix", "reformat")}  # ADR 0121 rule 13
 DIRECTIVES = ("expect", "grant", "pending")
@@ -127,10 +132,12 @@ DIRECTIVE = re.compile(r"-- ([a-z][a-z0-9-]*): (.*)")
 ERROR = re.compile(r"error (U[0-9]{4}) at \S+")
 # The word that the `kind:` clause of a rule 6 line names, per kind (D of Owner decision 83).
 KIND_WORDS = {"fix": r"(?:soundness|security)", "stricter": "stricter", "u7007": "U7007",
-              "unsettled": "unsettled", "reformat": "reformat"}
+              "unsettled": "unsettled", "reformat": "reformat", "conformance-fix": "conformance fix"}
 
 KIND_TEXT = {"fix": "soundness or security", "stricter": "stricter", "u7007": "U7007",
-             "unsettled": "unsettled", "reformat": "reformat"}
+             "unsettled": "unsettled", "reformat": "reformat", "conformance-fix": "conformance fix"}
+# The spec rule that a conformance fix restores (ADR 0121, amendment of 2026-12-22).
+SPEC_RULE = re.compile(r"spec/([0-9]{2}) §([0-9]+)(?: rule [0-9]+)?")
 
 
 def kind_clause(kind):
@@ -139,6 +146,35 @@ def kind_clause(kind):
 
 class Unreadable(Exception):
     """An input the gate cannot read: never a PASS."""
+
+
+def spec_rule(tree, ref):
+    """Why `ref` is not a spec rule of the tree, or None: `spec/NN §N` names a file
+    docs/spec/NN-*.md with a heading `## N.` (a conformance fix, ADR 0121 amendment of
+    2026-12-22)."""
+    m = SPEC_RULE.fullmatch(ref)
+    if not m:
+        return "`ref` is not a spec rule, `spec/NN §N` or `spec/NN §N rule N`"
+    files = [p for p in tree.blobs if p.startswith(f"docs/spec/{m[1]}-") and p.endswith(".md")]
+    if len(files) != 1:
+        return f"the candidate has no single docs/spec/{m[1]}-*.md"
+    if not re.search(rf"^## {m[2]}\.", tree.text(files[0]), re.MULTILINE):
+        return f"{files[0]} has no section {m[2]}"
+    return None
+
+
+def rule6(e, edition, changelog):
+    """Why no rule 6 line of the window holds for the entry, or None (D of Owner decision 83; a
+    conformance fix's line also names its spec rule)."""
+    kind = e["kind"]
+    clause = kind_clause(kind)
+    named = e["ref"] if kind == "conformance-fix" else ""
+    if not any(re.search(rf"#{e['issue']}(?![0-9])", line) and f"`{edition}`" in line
+               and "preview" in line and clause.search(line) and named in line for line in changelog):
+        return (f"no rule 6 entry of the window cites #{e['issue']}, names the edition `{edition}` "
+                f"preview and says `kind:` {KIND_TEXT[kind]}"
+                + (f" and the spec rule {named}" if named else ""))
+    return None
 
 
 def git(repo, *args, data=None):
@@ -542,6 +578,8 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, miss
             failures.append(f"{e['case']} (edition {e['edition']}): two justifications")
         else:
             used[key] = e
+    spec_problems = {e["ref"]: spec_rule(cand, e["ref"]) for e in used.values()
+                     if e["kind"] == "conformance-fix"}
     for key, (what, was, now) in sorted(changes.items()):
         path, edition = key
         e = used.get(key)
@@ -549,7 +587,7 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, miss
         if e is None:
             failures.append(f"{head}: no justification in {CHANGES} added since {base_rev}")
             continue
-        problem = check(e, edition, was, now, names, unsettled, base_unsettled, changelog)
+        problem = check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spec_problems)
         if problem:
             failures.append(f"{head}: {e['kind']} {e['ref']!r} (#{e['issue']}): {problem}")
         else:
@@ -564,7 +602,8 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, miss
                 failures.append(f"{head}: no justification in {CHANGES} added since {base_rev}")
                 failures.append("  " + excerpt(detail))
                 continue
-            problem = check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog)
+            problem = check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog,
+                                       spec_problems)
             if problem:
                 failures.append(f"{head}: {e['kind']} {e['ref']!r} (#{e['issue']}): {problem}")
             else:
@@ -596,7 +635,7 @@ def check_codes(detail, side):
     return collections.Counter(detail["errors"][side])
 
 
-def check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog):
+def check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog, spec_problems):
     """Whether a justification holds for a difference of stage 2."""
     kind = e["kind"]
     allowed = NARROW_EDITIONS.get(edition, KINDS)
@@ -604,13 +643,11 @@ def check_difference(e, edition, detail, names, unsettled, base_unsettled, chang
         return f"edition {edition} allows only {', '.join(allowed)} (ADR 0121 rule 13)"
     if kind == "reformat":
         return "a reformat changes the source alone, never what a binary does with it"
-    clause = kind_clause(kind)
-    if not any(re.search(rf"#{e['issue']}(?![0-9])", line) and f"`{edition}`" in line
-               and "preview" in line and clause.search(line) for line in changelog):
-        return (f"no rule 6 entry of the window cites #{e['issue']}, names the edition `{edition}` "
-                f"preview and says `kind:` {KIND_TEXT[kind]}")
-    if kind == "fix":
-        return None
+    if kind == "conformance-fix" and spec_problems.get(e["ref"]):
+        return spec_problems[e["ref"]]
+    problem = rule6(e, edition, changelog)
+    if problem or kind in ("fix", "conformance-fix"):
+        return problem
     if kind == "u7007":
         if e["ref"] not in names:
             return "not a construct of the ledger"
@@ -630,18 +667,16 @@ def check_difference(e, edition, detail, names, unsettled, base_unsettled, chang
     return None
 
 
-def check(e, edition, was, now, names, unsettled, base_unsettled, changelog):
+def check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spec_problems):
     kind, ref = e["kind"], e["ref"]
     allowed = NARROW_EDITIONS.get(edition, KINDS)
     if kind not in allowed:
         return f"edition {edition} allows only {', '.join(allowed)} (ADR 0121 rule 13)"
-    clause = kind_clause(kind)
-    if not any(re.search(rf"#{e['issue']}(?![0-9])", line) and f"`{edition}`" in line
-               and "preview" in line and clause.search(line) for line in changelog):
-        return (f"no rule 6 entry of the window cites #{e['issue']}, names the edition `{edition}` "
-                f"preview and says `kind:` {KIND_TEXT[kind]}")
-    if kind == "fix":
-        return None
+    if kind == "conformance-fix" and spec_problems.get(ref):
+        return spec_problems[ref]
+    problem = rule6(e, edition, changelog)
+    if problem or kind in ("fix", "conformance-fix"):
+        return problem
     if kind == "reformat":
         if now is None:
             return "a deleted or moved case is not a reformat"
@@ -778,7 +813,7 @@ def self_test():
             return out
 
         sh("init", "-q", "-b", "main")
-        write(SPEC, "**Edition `0.3` is a preview** ...\n**Edition `0.4` is a preview** ...\n")
+        write(SPEC, "## 7. Editions\n\n**Edition `0.3` is a preview** ...\n**Edition `0.4` is a preview** ...\n")
         write(SEAL, 'pub const SEAL: &str = "[package]\\nedition = \\"0.1\\"\\n";\n')
         write(LEDGER, 'const A: &[Unsettled] = &[Unsettled {\n    name: "the order",\n    reason: "r",\n}];\n'
                       'pub static LEDGER = [\n    Entry {\n        name: "for ever",\n    },\n];\n')
@@ -976,6 +1011,41 @@ def self_test():
             write("changelog.d/9-z.md", log(9, "reformat", "0.3"))
         scenario("B2: edition 0.3 admits reformat (rule 13)", True, reformat_03)
 
+        # ADR 0121 amendment of 2026-12-22 (Owner decision 188): a conformance fix.
+        def conformance(target=A, expect=("ok",), case_path="types/a", edition="0.4", ref="spec/13 §7",
+                        line="- **z** (#12, `spec/13 §7`, a change of the edition `0.4` preview; "
+                             "kind: conformance fix)\n", body="module m\n"):
+            def edits():
+                write(target, case(list(expect), body=body))
+                write(CHANGES, changes((case_path, edition, "conformance-fix", ref, 12)))
+                write("changelog.d/12-z.md", line)
+            return edits
+        scenario("conformance fix: a changed result with its spec rule passes", True, conformance())
+        scenario("conformance fix: a fixture edited to keep testing its rule passes", True,
+                 conformance(target=G, expect=g_expect, case_path="types/g", body="module m\nconst k = 1\n"))
+        scenario("conformance fix: a `kind:` that says another kind fails", False,
+                 conformance(line="- **z** (#12, `spec/13 §7`, a change of the edition `0.4` preview; "
+                                  "kind: soundness fix)\n"))
+        scenario("conformance fix: a rule 6 line that names no spec rule fails", False,
+                 conformance(line="- **z** (#12, a change of the edition `0.4` preview; kind: conformance fix)\n"))
+        scenario("conformance fix: a rule 6 line that names another spec rule fails", False,
+                 conformance(line="- **z** (#12, `spec/13 §6`, a change of the edition `0.4` preview; "
+                                  "kind: conformance fix)\n"))
+        scenario("conformance fix: a `ref` that is not a spec rule fails", False,
+                 conformance(ref="-", line="- **z** (#12, -, a change of the edition `0.4` preview; "
+                                           "kind: conformance fix)\n"))
+        scenario("conformance fix: a spec rule whose section the candidate lacks fails", False,
+                 conformance(ref="spec/13 §9", line="- **z** (#12, `spec/13 §9`, a change of the edition "
+                                                    "`0.4` preview; kind: conformance fix)\n"))
+        scenario("conformance fix: a spec rule whose file the candidate lacks fails", False,
+                 conformance(ref="spec/12 §7", line="- **z** (#12, `spec/12 §7`, a change of the edition "
+                                                    "`0.4` preview; kind: conformance fix)\n"))
+        scenario("conformance fix: edition 0.3 keeps rule 13 and admits none", False,
+                 conformance(target=f"{CONFORMANCE}/types/old/src/main.una", expect=("error U2001 at src/main.una:5:1",),
+                             case_path="types/old", edition="0.3",
+                             line="- **z** (#12, `spec/13 §7`, a change of the edition `0.3` preview; "
+                                  "kind: conformance fix)\n"))
+
         def moved():
             write(f"{CONFORMANCE}/types/e/ita.una", "ita c\n  version 0.1.0\n  edition 0.5\n")
         scenario("a case moved to another edition", False, moved)
@@ -1152,6 +1222,17 @@ def self_test():
                   {"h": {"check": {"old": diag2, "new": diag}}}, justify("stricter", "stricter"))
         scenario2("differential: stricter by an added warning alone fails (rule 5: an added error)", "FAIL",
                   {"h": {"check": {"old": diag, "new": diag_warning}}}, justify("stricter", "stricter"))
+        def justify_conformance(line):
+            def edits():
+                write(CHANGES, changes(("types/h", "0.4", "conformance-fix", "spec/13 §7", 11)))
+                write("changelog.d/11-h.md", line)
+            return edits
+        scenario2("differential: a difference justified as a conformance fix with its spec rule passes", "PASS",
+                  report_differs, justify_conformance(
+                      "- **x** (#11, `spec/13 §7`, a change of the edition `0.4` preview; kind: conformance fix)\n"))
+        scenario2("differential: a conformance fix whose rule 6 line names no spec rule fails", "FAIL",
+                  report_differs, justify_conformance(
+                      "- **x** (#11, a change of the edition `0.4` preview; kind: conformance fix)\n"))
         scenario2("differential: a reformat never justifies a difference", "FAIL",
                   report_differs, justify("reformat", "reformat"))
         scenario2("differential: a justification of no change fails", "FAIL", {}, justify("fix", "soundness fix"))
