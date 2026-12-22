@@ -1,0 +1,39 @@
+-- test: a generic kind or alias written at Complex[F64] or Complex[F32], whose fields hold an Array of complex elements, which edition 0.5 refuses (ADR 0120, amendment of 2026-12-20), is U2002 where its name is written, in a record kind's field, a variant's field, inside an Option, through a generic alias and through another generic kind, as an alias's base, and in a capability operation's parameter and result, when the kinds it names are declared after the declarations that name them and no value of these types exists: declarations may appear in any order (spec/02 §1)
+-- spec: spec/29 §17
+-- expect: error U2002 at src/order.una:14:6
+-- expect: error U2002 at src/order.una:16:27
+-- expect: error U2002 at src/order.una:19:13
+-- expect: error U2002 at src/order.una:22:6
+-- expect: error U2002 at src/order.una:25:6
+-- expect: error U2002 at src/order.una:27:18
+-- expect: error U2002 at src/order.una:30:13
+-- expect: error U2002 at src/order.una:31:21
+module order
+
+pub kind Holder
+  b: Bin[Complex[F64]]
+
+pub kind Shape = Boxed(b: Bin[Complex[F64]]) | Empty
+
+pub kind Nested
+  b: Option[Bin[Complex[F64]]]
+
+pub kind Wrapped
+  w: Wrap[Complex[F64]]
+
+pub kind Through
+  m: Mid[Complex[F64]]
+
+pub kind Named = Bin[Complex[F64]]
+
+pub capability Store
+  op put(b: Bin[Complex[F64]]) -> Int
+  op get(n: Int) -> Bin[Complex[F32]]
+
+pub kind Wrap[T] = Bin[T]
+
+pub kind Mid[T]
+  b: Bin[T]
+
+pub kind Bin[T]
+  items: Array[T]

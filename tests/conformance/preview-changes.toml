@@ -259,3 +259,73 @@ edition = "0.3"
 kind = "stricter"
 ref = "-"
 issue = 2962
+
+# #3257: a generic kind or alias written at `F32` or a complex type, whose fields hold an `Array`
+# of them, is U2002 where it is written whatever the order of declarations (`spec/29 §17`,
+# `spec/02 §1`). `main` before #3257 accepted the new cases written before the kinds they name,
+# and, in the cases written after them, an alias's base and a capability operation's types, which
+# are lowered before any kind's fields; `dense_f32_elements` now refuses `Late[F32]` at the field
+# of `Early`.
+
+[[change]]
+case = "types/dense_f32_kind_declared_later"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_complex_kind_declared_later"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_f32_elements"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_f32_kind_declared_earlier"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_complex_kind_declared_earlier"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_f32_kind_later_field_uses"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_f32_kind_earlier_field_uses"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_f32_kind_later_values"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257
+
+[[change]]
+case = "types/dense_f32_kind_earlier_values"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3257

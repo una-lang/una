@@ -1,0 +1,19 @@
+-- test: a field of type Option[Bin[F32]], with Bin declared after the kind of the field, is U2002 at Bin, and only the Bin[F32] inside the Option is an error type, so the field's uses are checked as an Option: returned as an Int and given an Int, U2001, and read for a field, U1001, the same diagnostics whatever the order of the declarations (spec/02 §1); the twin of dense_f32_kind_earlier_field_uses
+-- spec: spec/29 §17
+-- expect: error U2002 at src/order.una:10:13
+-- expect: error U2001 at src/order.una:12:24
+-- expect: error U2001 at src/order.una:14:24
+-- expect: error U1001 at src/order.una:16:29
+module order
+
+pub kind H
+  b: Option[Bin[F32]]
+
+pub got(h: H) -> Int = h.b
+
+pub made() -> H = H(b: 3)
+
+pub read(h: H) -> Int = h.b.items.len
+
+pub kind Bin[T]
+  items: Array[T]

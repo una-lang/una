@@ -1,0 +1,39 @@
+-- test: the twin of dense_complex_kind_declared_later with the generic kinds and alias declared first: the same U2002 at the same positions of the same declarations, since the order of declarations changes nothing (spec/02 §1)
+-- spec: spec/29 §17
+-- expect: error U2002 at src/order.una:22:6
+-- expect: error U2002 at src/order.una:24:27
+-- expect: error U2002 at src/order.una:27:13
+-- expect: error U2002 at src/order.una:30:6
+-- expect: error U2002 at src/order.una:33:6
+-- expect: error U2002 at src/order.una:35:18
+-- expect: error U2002 at src/order.una:38:13
+-- expect: error U2002 at src/order.una:39:21
+module order
+
+pub kind Wrap[T] = Bin[T]
+
+pub kind Mid[T]
+  b: Bin[T]
+
+pub kind Bin[T]
+  items: Array[T]
+
+pub kind Holder
+  b: Bin[Complex[F64]]
+
+pub kind Shape = Boxed(b: Bin[Complex[F64]]) | Empty
+
+pub kind Nested
+  b: Option[Bin[Complex[F64]]]
+
+pub kind Wrapped
+  w: Wrap[Complex[F64]]
+
+pub kind Through
+  m: Mid[Complex[F64]]
+
+pub kind Named = Bin[Complex[F64]]
+
+pub capability Store
+  op put(b: Bin[Complex[F64]]) -> Int
+  op get(n: Int) -> Bin[Complex[F32]]
