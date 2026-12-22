@@ -4408,7 +4408,12 @@ pub(crate) fn via_clock_timing(env: &Env<'_>, findings: &Findings, report: &mut 
 }
 
 /// U7003: each module uses `checked` at most `[escape_budget] checked_per_module` times; the
-/// first use beyond the budget is reported, with the later ones related (`spec/06 §6`).
+/// first use beyond the budget is reported, with the later ones related (`spec/06 §6`). A root
+/// module has the root's budget; a dependency's module has the smaller of its own package's,
+/// the `escapes` section of its `ita.una` (0 without one), and the root's (`spec/30 §12`, Owner
+/// decision 178 of 2026-12-22, #3212). The message names the file whose budget applies, the
+/// dependency's when the two are equal. Cost: one O(log m) lookup per module that uses
+/// `checked`, for m dependencies.
 pub(crate) fn budget(
     env: &Env<'_>,
     findings: &Findings,
@@ -4419,26 +4424,69 @@ pub(crate) fn budget(
     for (module, span) in &findings.checked {
         by_module.entry(*module).or_default().push(*span);
     }
-    let allowed = usize::try_from(settings.checked_per_module).unwrap_or(usize::MAX);
-    // The budget in the words of the package's manifest (#2626).
-    let (budget, raise) = match settings.format {
+    let mounts = settings.mounts_by_local();
+    // The root's budget in the words of its manifest (#2626).
+    let (root_budget, root_raise, root_file) = match settings.format {
         una_project::Format::Toml => (
             "`[escape_budget] checked_per_module`",
             "raise `checked_per_module` in `[escape_budget]` of `una.toml`",
+            "una.toml",
         ),
         una_project::Format::Ita => (
             "`checked per module` in the `escapes` section",
             "raise `checked per module` in the `escapes` section of `ita.una`",
+            "ita.una",
         ),
     };
     for (module, spans) in by_module {
+        let info = env.modules.get(module);
+        let mount = info
+            .and_then(|m| m.mount)
+            .map(|local| mounts.get(local).copied());
+        let (own, budget, raise) = match mount {
+            // A dependency's module whose own budget is not above the root's: its own
+            // `ita.una` (always `ita.una`, ADR 0122 rule 47) is the one to change.
+            Some(Some(dependency))
+                if dependency.checked_per_module <= settings.checked_per_module =>
+            {
+                (
+                    dependency.checked_per_module,
+                    format!(
+                        "`checked per module` in the `escapes` section of `{}`",
+                        dependency.manifest
+                    ),
+                    format!(
+                        "raise `checked per module` in the `escapes` section of `{}`",
+                        dependency.manifest
+                    ),
+                )
+            }
+            // A dependency's module under a root whose budget is the smaller one.
+            Some(Some(_)) => (
+                settings.checked_per_module,
+                format!("{root_budget} of the root's `{root_file}`"),
+                root_raise.to_owned(),
+            ),
+            // A module of a mount that is not recorded, which never happens: the strictest, 0.
+            Some(None) => (
+                0,
+                "the budget of an unrecorded dependency".to_owned(),
+                root_raise.to_owned(),
+            ),
+            None => (
+                settings.checked_per_module,
+                root_budget.to_owned(),
+                root_raise.to_owned(),
+            ),
+        };
+        let allowed = usize::try_from(own).unwrap_or(usize::MAX);
         if spans.len() <= allowed {
             continue;
         }
         let Some(first) = spans.get(allowed) else {
             continue;
         };
-        let path = env.modules.get(module).map_or("", |m| m.path.as_str());
+        let path = info.map_or("", |m| m.path.as_str());
         let mut diagnostic = report.make(
             Code::U7003,
             *first,

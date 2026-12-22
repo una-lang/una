@@ -2892,3 +2892,120 @@ fn a_statement_that_predates_of_clauses_loads_and_a_wrong_one_does_not() {
     let codes = codes_in(&dir, &itaoca);
     assert!(codes.iter().any(|c| c == "U7010"), "{codes:?}");
 }
+
+// --- #3212: a dependency's modules are held to its own budget of `checked` --------------------
+
+/// A root `store` of edition 0.5 whose `escapes` allow `root` uses of `checked` per module, with
+/// one use in `store.app`, and a dependency `parcels` whose own `escapes` allow `own`, with two
+/// uses in `parcels.label`; locked.
+fn checked_store(name: &str, root: u64, own: u64) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("ita-checked-budget")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src/store")).unwrap();
+    std::fs::create_dir_all(dir.join("deps/parcels/src")).unwrap();
+    std::fs::write(
+        dir.join("ita.una"),
+        format!(
+            "ita store\n  version 0.1.0\n  edition 0.5\n\nneeds\n  parcels from path \"deps/parcels\"\n    accept name\n\nescapes\n  checked per module {root}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("deps/parcels/ita.una"),
+        format!(
+            "ita parcels\n  version 1.2.0\n  edition 0.5\n\nescapes\n  checked per module {own}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("deps/parcels/src/label.una"),
+        "module label\n\npub kind LabelError = Negative | Large\n\npub natural(x: Int) -> Int\n  fails LabelError\n=\n  checked(x, it >= 0) else fail Negative\n\npub small(x: Int) -> Int\n  fails LabelError\n=\n  checked(x, it < 100) else fail Large\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/store/app.una"),
+        "module store.app\n\nimport parcels.label (natural)\n\npub kind AppError = | Bad\n\npub double(x: Int) -> Int\n  fails AppError\n=\n  const n = natural(x)\n    if error fail Bad\n  const m = checked(n, it < 1000) else fail Bad\n  m + m\n",
+    )
+    .unwrap();
+    let (code, out, err) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!(code, 0, "{out}{err}");
+    dir
+}
+
+/// Owner decision 178 of 2026-12-22 (#3212): a dependency's module is held to the smaller of
+/// its own budget of `checked` and the root's. A dependency whose own budget, 5, is above the
+/// root's, 2, uses `checked` twice in one module and is accepted, and the report's
+/// `escapes.checked` gives it the budget it is held to, the root's 2, not its own 5
+/// (`spec/13 §6`), in `--json` and in the human report.
+#[test]
+fn a_dependency_is_held_to_the_smaller_checked_budget_and_the_report_shows_it() {
+    let dir = checked_store("own-above-root", 2, 5);
+    let (code, out, err) = una(&["una", "check", path(&dir)]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    let (code, out, err) = una(&["una", "--json", "report", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        report["escapes"],
+        serde_json::json!({ "checked": [
+            { "module": "parcels.label", "count": 2, "budget": 2 },
+            { "module": "store.app", "count": 1, "budget": 2 },
+        ] })
+    );
+    let (code, out, err) = una(&["una", "report", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    let escapes: Vec<&str> = out
+        .lines()
+        .skip_while(|l| *l != "escapes:")
+        .skip(1)
+        .take(2)
+        .collect();
+    assert_eq!(
+        escapes,
+        [
+            "  parcels.label: 2 checked, budget 2",
+            "  store.app: 1 checked, budget 2"
+        ]
+    );
+    // Its own budget the smaller one, 2 under a root of 3: the report shows its own.
+    let dir = checked_store("own-below-root", 3, 2);
+    let (code, out, err) = una(&["una", "--json", "report", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+    let report: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        report["escapes"],
+        serde_json::json!({ "checked": [
+            { "module": "parcels.label", "count": 2, "budget": 2 },
+            { "module": "store.app", "count": 1, "budget": 3 },
+        ] })
+    );
+}
+
+/// U7003 for a dependency's module names the file whose budget applies, so that it can be
+/// changed (Owner decision 178): the dependency's own `ita.una` when its budget, 1, is the
+/// smaller, under a root that allows 2; the root's when the root's, 1, is the smaller, under a
+/// dependency that allows 2. The root's module, within the root's budget, is not reported.
+#[test]
+fn a_dependency_over_the_smaller_checked_budget_is_u7003_naming_its_file() {
+    for (name, root, own, file) in [
+        ("u7003-own-smaller", 2, 1, "`deps/parcels/ita.una`"),
+        ("u7003-root-smaller", 1, 2, "the root's `ita.una`"),
+    ] {
+        let dir = checked_store(name, root, own);
+        let checked = una_cli::check(&dir, una_cli::Tier::Zero).unwrap();
+        let found: Vec<String> = checked
+            .diagnostics
+            .iter()
+            .map(|d| format!("{} {}", d.code, d.message))
+            .collect();
+        assert_eq!(
+            found,
+            [format!(
+                "U7003 module `parcels.label` uses `checked` 2 times, and `checked per module` in the `escapes` section of {file} allows 1"
+            )],
+            "{name}"
+        );
+    }
+}

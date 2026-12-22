@@ -904,13 +904,29 @@ fn build(
             }
         })
         .collect();
+    // Each module's budget is the one it is held to (`spec/13 §6`, `spec/06 §6`): a dependency's
+    // module `<local>.m` the smaller of its own `ita.una`'s and the root's (Owner decision 178,
+    // #3212), a root module, whose first segment is never a local name (U1010), the root's.
+    // One O(log m) lookup per module, for m dependencies.
+    let budgets: BTreeMap<&str, u64> = analysis
+        .mounts
+        .iter()
+        .map(|mount| (mount.local.as_str(), manifest.checked_budget(mount)))
+        .collect();
     let escapes = EscapesDoc {
         checked: checked
             .into_iter()
-            .map(|(module, count)| EscapeDoc {
-                module,
-                count,
-                budget: manifest.checked_per_module,
+            .map(|(module, count)| {
+                let first = module.split('.').next().unwrap_or_default();
+                let budget = budgets
+                    .get(first)
+                    .copied()
+                    .unwrap_or(manifest.checked_per_module);
+                EscapeDoc {
+                    module,
+                    count,
+                    budget,
+                }
             })
             .collect(),
     };
