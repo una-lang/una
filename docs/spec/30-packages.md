@@ -228,7 +228,7 @@ For a package of edition `0.4` and later, the key of a proof cache entry (`spec/
 ```
 
 1. **Edition 0.4 and later are not written in `una.toml`.** `una.toml` naming `edition = "0.4"`, or (ADR 0139) `edition = "0.5"` or `edition = "0.6"`, is U7002 at the value, with the repair `una migrate`; the package is still checked in the edition it names. No released `una` accepted that form, so this changes no released form (ADR 0122 Question 8.1).
-2. **`una migrate [path] [--dry-run] [--name <name>]`** moves the package at `path`, `.` by default, from `una.toml` and `verification.lock`, of any edition from `0.1` to `0.5`, to `ita.una` and `ita.lock` of edition `0.4`, or of edition `0.5` when `una.toml` names it, since no migration lowers an edition, and nothing else: a directory that already has `ita.una`, or that is not a package with `una.toml` and `src/`, is a usage error (exit code 2).
+2. **`una migrate [path] [--dry-run] [--name <name>]`** moves the package at `path`, `.` by default, from `una.toml` and `verification.lock`, of any edition from `0.1` to `0.6`, to `ita.una` and `ita.lock` of edition `0.4`, or of the later edition, `0.5` or `0.6` (#3462), that `una.toml` names, since no migration lowers an edition, and nothing else: a directory that already has `ita.una`, or that is not a package with `una.toml` and `src/`, is a usage error (exit code 2).
 3. **What it maps.**
 
    | `una.toml` / `verification.lock` | `ita.una` / `ita.lock` |
