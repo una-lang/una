@@ -1,4 +1,4 @@
--- test: `map` reserves its list of results against the memory budget before its first application: the list of 50,000 results, at least 24 bytes an element in the interpreter, is more than 1 MiB on its own, so the run stops with U6003 at the call, never an abort of the process. The list it maps is built by `append`, which grows a list without a reservation of this size, so the reservation of `map` alone exceeds the budget. The conformance runner counts no heap besides these reservations; `una run`, which also counts the heap the process holds, stops earlier, at an `append` of `numbers`, since the list it maps is itself more than 1 MiB. Without the reservation the run printed "map 50000". The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list unchecked, 8 bytes an element (#2983)
+-- test: `map` reserves its list of results against the memory budget before its first application: the list of 30,000 results, 40 bytes an element in the interpreter, 1,200,000 bytes, is more than 1 MiB on its own, so the run stops with U6003 at the call, never an abort of the process. The list it maps is built by `append`, which reserves each growth of its buffer (#3199): its largest, from 16,384 to 32,768 elements, is 655,360 bytes and fits, so the reservation of `map` is the first that does not. The conformance runner counts no heap besides these reservations; `una run`, which also counts the heap the process holds, stops earlier, at an `append` of `numbers`, since the list it maps is itself more than 1 MiB. Without the reservation the run printed "map 30000". The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list 8 bytes an element and its point of U6003 differs (#2983)
 -- spec: spec/11 §7
 -- expect: error U6003 at src/main.una:21:19
 module main
@@ -17,6 +17,6 @@ count_of(items: List[Int]) -> Int = items.len
 pub main() -> Unit
   uses @console: Console[print]
 =
-  const items = numbers(50000)
+  const items = numbers(30000)
   const doubled = items.map(each: fn(i) -> i * 2)
   @console.print("map {count_of(doubled)}")

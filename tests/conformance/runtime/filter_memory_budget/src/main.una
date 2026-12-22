@@ -1,6 +1,6 @@
--- test: `filter` reserves each growth of its result against the memory budget before it allocates it. Of the integers from 0 below 262,144 it keeps the 131,072 below 131,072, so its buffer doubles from 4 elements, and its growth from 65,536 to 131,072 elements, 65,536 elements of at least 24 bytes in the interpreter, is more than 1 MiB on its own: the run stops with U6003 at the call, at that growth or an earlier one, never an abort of the process. The list it filters is built by `append`, which grows a list without a reservation of this size, so a growth of `filter` alone exceeds the budget. The conformance runner counts no heap besides these reservations; `una run`, which also counts the heap the process holds, stops earlier, at an `append` of `numbers`, since the list it filters is itself more than 1 MiB. Without the reservation the run printed "filter 131072". The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list unchecked, 8 bytes an element (#2983)
+-- test: `filter` reserves each growth of its result against the memory budget before it allocates it, together with the heap of the element it keeps there. Its list holds 32,768 integers, the 16,385th of them 2^(2^22), whose clone allocates 65,537 limbs, 524,296 bytes. `filter` keeps them all, so when it keeps that one its buffer grows from 16,384 to 32,768 elements, 655,360 bytes at 40 bytes an element in the interpreter: with the clone's 524,296 bytes, 1,179,656 bytes, more than 1 MiB, so the run stops with U6003 at the call, never an abort of the process. Either alone fits: without the growth's reservation, or without the clone's heap in it, the run printed "filter 32768". The list is built by `append`, which reserves each growth of its buffer (#3199), at most 655,360 bytes here, and moves the wide integer in without a clone. The conformance runner counts no heap besides these reservations; `una run`, which also counts the heap the process holds, stops earlier, at an `append`, since the list is itself more than 1 MiB. The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list 8 bytes an element and its point of U6003 differs (#2983)
 -- spec: spec/11 §7
--- expect: error U6003 at src/main.una:21:16
+-- expect: error U6003 at src/main.una:32:16
 module main
 
 --- The integers from 0 below `n`, grown one `append` at a time.
@@ -11,12 +11,23 @@ numbers(n: Int) -> List[Int]
     out = out.append(item: i)
   out
 
+--- 2 to the power 2^k, by k squarings.
+wide(k: Int) -> Int
+=
+  var w = 2
+  for i in 0..<k
+    w = w * w
+  w
+
 --- The length of `items`, at a call, where both engines check the memory budget.
 count_of(items: List[Int]) -> Int = items.len
 
 pub main() -> Unit
   uses @console: Console[print]
 =
-  const items = numbers(262144)
-  const kept = items.filter(keep: fn(i) -> i < 131072)
+  var items = numbers(16384)
+  items = items.append(item: wide(22))
+  for i in 0..<16383
+    items = items.append(item: i)
+  const kept = items.filter(keep: fn(i) -> i >= 0)
   @console.print("filter {count_of(kept)}")

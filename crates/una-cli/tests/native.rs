@@ -1974,6 +1974,86 @@ fn copies_program(name: &str, body: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn an_append_that_copies_past_the_budget_is_u6003_at_the_call_in_both_backends() {
+    // #3199: another value holds the list of 500,000 integers, so `append` copies it. Native
+    // code copied it unchecked, and the copy's buffer grew by doubling beside a snapshot of
+    // the list: under 5 MiB the executable aborted ("memory allocation of 4194304 bytes
+    // failed", exit code 134). The copy is now reserved before it is allocated, so it stops
+    // with U6003 at the `append`. `una run`, 40 bytes an element, stops earlier, at an
+    // `append` that builds the list, as it may (`spec/11 §7`, Determinism); both stop with
+    // U6003, and within 64 MiB both complete.
+    let name = "grow_copy";
+    let program = "module grow_copy\n\nnumbers(n: Int) -> List[Int]\n=\n  let edit out: List[Int] = []\n  for i in 0..<n\n    out = out.append(item: i)\n  out\n\ncount(xs: List[Int]) -> Int = xs.len\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  let items = numbers(500000)\n  let longer = items.append(item: 0)\n  @console.print(\"append {count(items)} {count(longer)}\")\n";
+    let dir = package(name, "", &[("src/grow_copy.una", program)]);
+    std::fs::write(
+        dir.join("una.toml"),
+        "[package]\nname = \"grow_copy\"\nversion = \"0.1.0\"\nedition = \"0.2\"\n\n[run]\nentry = \"grow_copy\"\ngrants = [\"console\"]\n",
+    )
+    .unwrap();
+    let built = una(&dir, &["build"]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let expected = "[U6003] Error: this call exceeds the memory limit of 5 MiB\n";
+    let native = native_run(&dir, name, "5");
+    let run = una(&dir, &["run", "--max-memory", "5"]);
+    for (engine, output) in [("native", &native), ("una run", &run)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{engine}: {stderr}");
+        assert!(stderr.starts_with(expected), "{engine}: {stderr}");
+        assert!(output.stdout.is_empty(), "{engine}");
+    }
+    let stderr = String::from_utf8_lossy(&native.stderr);
+    assert!(stderr.contains("src/grow_copy.una:16:16"), "{stderr}");
+    let native = native_run(&dir, name, "64");
+    let run = una(&dir, &["run", "--max-memory", "64"]);
+    for (engine, output) in [("native", &native), ("una run", &run)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{engine}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "append 500000 500001\n",
+            "{engine}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_append_past_the_budget_in_a_task_is_u6003_at_the_call_in_both_backends() {
+    // #3199: a task's `append` in place whose growth does not fit stops the task at the call,
+    // and its block reports U6003 there, in both engines. Native code answers 0 for the
+    // refused growth, and the task leaves on that answer with no runtime call more per
+    // `append`.
+    let name = "grow_task";
+    let program = "module grow_task\n\ngrow(n: Int) -> Int\n=\n  let edit out: List[Int] = []\n  for i in 0..<n\n    out = out.append(item: i)\n  out.len\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"start\")\n  together\n    let a = grow(10000000)\n    let b = grow(10)\n  @console.print(\"done {a} {b}\")\n";
+    let dir = package(name, "", &[("src/grow_task.una", program)]);
+    std::fs::write(
+        dir.join("una.toml"),
+        "[package]\nname = \"grow_task\"\nversion = \"0.1.0\"\nedition = \"0.2\"\n\n[run]\nentry = \"grow_task\"\ngrants = [\"console\"]\n",
+    )
+    .unwrap();
+    let built = una(&dir, &["build"]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let expected = "[U6003] Error: this call exceeds the memory limit of 8 MiB\n";
+    let native = native_run(&dir, name, "8");
+    let run = una(&dir, &["run", "--max-memory", "8"]);
+    for (engine, output) in [("native", &native), ("una run", &run)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{engine}: {stderr}");
+        assert!(stderr.starts_with(expected), "{engine}: {stderr}");
+        assert!(
+            stderr.contains("src/grow_task.una:7:11"),
+            "{engine}: {stderr}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "start\n",
+            "{engine}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Runs the native executable `name` of `dir` with `--max-memory` `mib`: its output.
 fn native_run(dir: &Path, name: &str, mib: &str) -> Output {
     Command::new(dir.join(format!("target/una/{name}")))

@@ -4274,7 +4274,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         if function.name == "set" {
                             return self.set(owned, &values, *span);
                         }
-                        return self.call(owned, &values);
+                        return self.append(owned, &values, *span);
                     }
                     // `fold` hands its state to the step as owned: an initial value at
                     // its last use moves in, unless it is the list folded over, which the loop
@@ -4909,6 +4909,26 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.sited(function, site, args)
     }
 
+    /// `append` of the prelude, by `function` (`una_rt_append` or `una_rt_append_owned`), at
+    /// the call's site: a growth or a copy of the list over the memory budget stops the run or
+    /// the task with U6003 there (`spec/11 §7`, #3199). The runtime then answers 0, which no
+    /// list is (a handle is at least 2), so a stopped task leaves here on that answer alone: an
+    /// `append` that fits costs one comparison and no runtime call more than before.
+    fn append(
+        &mut self,
+        function: &'static str,
+        args: &[Value],
+        span: Span,
+    ) -> Result<Value, CodegenError> {
+        let site = self.site(span);
+        let mut operands = vec![site];
+        operands.extend_from_slice(args);
+        let list = self.call(function, &operands)?;
+        let refused = self.builder.ins().icmp_imm_s(IntCC::Equal, list, 0);
+        self.stop_if(refused);
+        Ok(list)
+    }
+
     /// The runtime function `function` applied to the call's `site`, then `args`, as [`set`]
     /// calls it: a task stopped by it stops here.
     ///
@@ -5186,7 +5206,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             "is_empty" => "una_rt_is_empty",
             "first" => "una_rt_first",
             "at" => "una_rt_at",
-            "append" => "una_rt_append",
+            "append" => return self.append("una_rt_append", args, span),
             // Its comparisons check the memory budget at this call's site (#815).
             "contains" => return self.set("una_rt_contains_at", args, span),
             "set" => return self.set("una_rt_set", args, span),

@@ -391,10 +391,10 @@ exported! {
     una_rt_is_empty => values::is_empty, (xs);
     una_rt_first => values::first, (xs);
     una_rt_at => values::at, (xs, index);
-    una_rt_append => values::append, (xs, item);
+    una_rt_append => values::append, (site, xs, item);
     una_rt_contains_at => values::contains, (site, xs, item);
     una_rt_set => values::set, (site, xs, index, item);
-    una_rt_append_owned => values::append_owned, (xs, item);
+    una_rt_append_owned => values::append_owned, (site, xs, item);
     una_rt_set_owned => values::set_owned, (site, xs, index, item);
     una_rt_map_len => values::map_len, (map);
     una_rt_map_has => values::map_has, (map, key);
@@ -1732,7 +1732,7 @@ mod tests {
         let freed = values::text_word("freed".to_owned());
         values::release(freed);
         let text = values::text_literal("abc");
-        let some_list = values::append(values::list(), text);
+        let some_list = values::append(0, values::list(), text);
         let mut pool = vec![
             0,
             1,

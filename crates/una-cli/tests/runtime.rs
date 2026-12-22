@@ -849,6 +849,107 @@ pub main() -> Unit
     assert_eq!(document["diagnostics"][0]["primary"]["start"]["line"], 11);
 }
 
+/// A list of 131,072 integers built by `append` in place, still held by `kept` when `CHANGE`
+/// changes `items`, so that the change copies it (#3199).
+const COPY_HOG: &str = "module hog
+
+numbers(n: Int) -> List[Int]
+=
+  var out: List[Int] = []
+  for i in 0..<n
+    out = out.append(item: i)
+  out
+
+count_of(items: List[Int]) -> Int = items.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var items = numbers(131072)
+  const kept = items
+CHANGE
+  @console.print(\"{count_of(items)} {count_of(kept)}\")
+";
+
+#[test]
+fn an_append_or_a_set_that_copies_past_the_memory_budget_is_u6003_at_the_call() {
+    // #3199, ADR 0061, measured on the heap `una run` holds: the list of 131,072 integers, 40
+    // bytes an element in the interpreter, holds 5,242,880 bytes, within 7 MiB. Another value
+    // holds it, so `append` and `set` copy it, and each reserves the copy before it allocates
+    // it: it does not fit beside the list, so the run stops with U6003 at the call. Before,
+    // `append` cloned the list and then doubled the clone's buffer, about three times the list
+    // at once, past the allocator's hard ceiling of twice the budget: the process aborted
+    // ("memory allocation of 10485760 bytes failed", exit code 134). Within 16 MiB both copy.
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("runtime")
+        .join("copy_hog");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("ita.una"),
+        "ita copy_hog\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry hog\n  grants\n    console\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        repository().join("tests/conformance/runtime/stack_queue_run/ita.lock"),
+        root.join("ita.lock"),
+    )
+    .unwrap();
+    let dir = root.to_str().unwrap();
+    let changes = [
+        (
+            "  items = items.append(item: 0)",
+            (17, 11),
+            "131073 131072\n",
+        ),
+        (
+            "  if items.len > 0\n    edit items.set(index: 0, item: 7)",
+            (18, 5),
+            "131072 131072\n",
+        ),
+    ];
+    for (change, (line, col), printed) in changes {
+        std::fs::write(root.join("src/hog.una"), COPY_HOG.replace("CHANGE", change)).unwrap();
+        let output = una(&[
+            "--json",
+            "run",
+            dir,
+            "--grant",
+            "console",
+            "--max-memory",
+            "7",
+        ]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{change}: {}",
+            stderr(&output)
+        );
+        let document = json(&output);
+        assert_eq!(document["status"], "aborted", "{change}");
+        assert_eq!(document["output"], json!([]), "{change}");
+        let diagnostic = &document["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "U6003", "{change}");
+        assert_eq!(
+            diagnostic["message"], "this call exceeds the memory limit of 7 MiB",
+            "{change}"
+        );
+        assert_eq!(
+            diagnostic["primary"]["start"],
+            json!({"line": line, "col": col}),
+            "{change}"
+        );
+        let output = una(&["run", dir, "--grant", "console", "--max-memory", "16"]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{change}: {}",
+            stderr(&output)
+        );
+        assert_eq!(stdout(&output), printed, "{change}");
+    }
+}
+
 const FILES: &str = "module files
 
 pub describe(failure: FileError) -> Text

@@ -1,19 +1,22 @@
-//! The prelude's list functions that build a new list (`spec/20 §6`, `spec/23 §4` rule 2):
-//! `sort`, a sorted copy; `map`, one result per element; and `filter`, the elements its
-//! predicate keeps. Each one reserves the list it allocates against the memory budget before
-//! it allocates it (`spec/11 §7`, #3084), as the text builders of `texts.rs` do (#3025): a list
-//! that does not fit aborts the run with U6003, `this call exceeds the memory limit of N MiB`,
-//! at the call, never the process at the allocator's hard ceiling. The sizes are computed in
-//! checked arithmetic, so a size whose computation overflows fails the check. The costs are
-//! unchanged: `sort` O(n log n) comparisons in O(n) space, `map` and `filter` O(n)
-//! applications, and the checks add O(n) for `sort` and O(1) per element for `filter`.
+//! The prelude's list functions that build or grow a list (`spec/20 §6`, `spec/23 §4` rule 2,
+//! `spec/14 §1`): `sort`, a sorted copy; `map`, one result per element; `filter`, the elements
+//! its predicate keeps; and `append` and `set`, which update a list in place when they hold it
+//! alone and copy it otherwise (#201). Each one reserves the list it allocates, or the growth
+//! of its buffer, against the memory budget before it allocates it (`spec/11 §7`, #3084,
+//! #3199), as the text builders of `texts.rs` do (#3025): a list that does not fit aborts the
+//! run with U6003, `this call exceeds the memory limit of N MiB`, at the call, never the
+//! process at the allocator's hard ceiling. The sizes are computed in checked arithmetic, so a
+//! size whose computation overflows fails the check. The costs are unchanged: `sort`
+//! O(n log n) comparisons in O(n) space, `map` and `filter` O(n) applications, `append` O(1)
+//! amortized in place and `append` and `set` O(n) when they copy; the checks add O(n) for
+//! `sort` and for a copy, and O(1) per element for `filter` and per `append` in place.
 
 use std::rc::Rc;
 
 use una_syntax::Span;
 
 use super::dense::clone_heap;
-use super::{Flow, Machine};
+use super::{Flow, Machine, Stop};
 use crate::value::{Value, compare};
 
 /// The bytes of one element of a list.
@@ -71,28 +74,121 @@ impl<'p> Machine<'p, '_> {
                 continue;
             }
             // `out.len() < items.len()` here, so a full buffer grows by at least one.
-            let room = if out.len() < out.capacity() {
-                0
-            } else {
-                out.capacity()
-                    .saturating_mul(2)
-                    .max(FIRST_CAPACITY)
-                    .min(items.len())
-                    .saturating_sub(out.len())
-            };
-            let cost = room
-                .checked_mul(ELEMENT)
-                .and_then(|bytes| bytes.checked_add(clone_heap(item)));
-            match cost {
-                Some(0) => {}
-                Some(cost) if self.fits(cost) => {}
-                _ => return Err(self.over_budget(span)),
-            }
-            out.try_reserve_exact(room)
-                .map_err(|_| self.over_budget(span))?;
+            self.room_for_one(&mut out, items.len(), clone_heap(item), span)?;
             out.push(item.clone());
         }
         Ok(Value::List(Rc::new(out)))
+    }
+
+    /// Makes room in `out` for one element more, within the memory budget: a full buffer grows
+    /// to twice its capacity, at least [`FIRST_CAPACITY`] and at most `most` elements, which
+    /// must exceed its length. The growth, and `extra` bytes more that the caller allocates
+    /// with the element, are reserved before the buffer grows, exactly. Twice the capacity
+    /// keeps the growths O(log n) for n elements, so the check costs O(1) amortized per element.
+    /// The run then holds at most the budget once the buffer has grown, and at most one and a
+    /// half times it while the old buffer and the new one are both held, well within the
+    /// allocator's hard ceiling of twice the budget (ADR 0061 rule 3, #3199).
+    fn room_for_one(
+        &self,
+        out: &mut Vec<Value<'p>>,
+        most: usize,
+        extra: usize,
+        span: Span,
+    ) -> Result<(), Stop<'p>> {
+        let room = if out.len() < out.capacity() {
+            0
+        } else {
+            out.capacity()
+                .saturating_mul(2)
+                .max(FIRST_CAPACITY)
+                .min(most)
+                .saturating_sub(out.len())
+        };
+        let cost = room
+            .checked_mul(ELEMENT)
+            .and_then(|bytes| bytes.checked_add(extra));
+        match cost {
+            Some(0) => {}
+            Some(cost) if self.fits(cost) => {}
+            _ => return Err(self.over_budget(span)),
+        }
+        out.try_reserve_exact(room)
+            .map_err(|_| self.over_budget(span))
+    }
+
+    /// `append(xs, item)` (`spec/14 §1`): in place when the call holds the list alone, its
+    /// buffer grown as [`Machine::room_for_one`] reserves it, so a list of n elements built by
+    /// n appends grows O(log n) times (#201, #3199). Otherwise a copy of its `n + 1` elements,
+    /// reserved before it is allocated with the heap the clones of its elements allocate of
+    /// their own ([`Machine::clones_heap`]), as `sort` reserves its copy.
+    pub(super) fn append(
+        &self,
+        mut items: Rc<Vec<Value<'p>>>,
+        item: Value<'p>,
+        span: Span,
+    ) -> Flow<'p> {
+        if let Some(out) = Rc::get_mut(&mut items) {
+            self.room_for_one(out, usize::MAX, 0, span)?;
+            out.push(item);
+            return Ok(Value::List(items));
+        }
+        let n = items
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.over_budget(span))?;
+        let mut out = self.copy_reserved(n, Self::clones_heap(items.iter()), span)?;
+        out.extend(items.iter().cloned());
+        out.push(item);
+        Ok(Value::List(Rc::new(out)))
+    }
+
+    /// `set(edit xs, index, item)` (`spec/14 §1`, `spec/17 §4`) at `slot`, which the caller
+    /// checked is inside the list: in place when the call holds the list alone, with no
+    /// allocation. Otherwise a copy of its n elements, reserved before it is allocated with the
+    /// heap the clones of the elements it keeps allocate of their own, as `append` reserves its
+    /// copy (#3199).
+    pub(super) fn set_at(
+        &self,
+        mut items: Rc<Vec<Value<'p>>>,
+        slot: usize,
+        item: Value<'p>,
+        span: Span,
+    ) -> Flow<'p> {
+        if let Some(cells) = Rc::get_mut(&mut items) {
+            if let Some(cell) = cells.get_mut(slot) {
+                *cell = item;
+            }
+            return Ok(Value::List(items));
+        }
+        let kept = items
+            .iter()
+            .enumerate()
+            .filter(|&(at, _)| at != slot)
+            .map(|(_, value)| value);
+        let mut out = self.copy_reserved(items.len(), Self::clones_heap(kept), span)?;
+        let mut item = Some(item);
+        for (at, value) in items.iter().enumerate() {
+            out.push(match item.take_if(|_| at == slot) {
+                Some(item) => item,
+                None => value.clone(),
+            });
+        }
+        Ok(Value::List(Rc::new(out)))
+    }
+
+    /// An empty buffer with room for `n` elements, reserved with `extra` bytes more against the
+    /// memory budget before it is allocated, and allocated fallibly.
+    fn copy_reserved(
+        &self,
+        n: usize,
+        extra: usize,
+        span: Span,
+    ) -> Result<Vec<Value<'p>>, Stop<'p>> {
+        self.reserve_with(n, ELEMENT, extra, span)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(n)
+            .map_err(|_| self.over_budget(span))?;
+        Ok(out)
     }
 }
 
