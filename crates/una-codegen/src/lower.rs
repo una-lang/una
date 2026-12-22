@@ -671,6 +671,18 @@ struct Lowerer<'e, 'p, 'b> {
     /// [`call_value`]). Counted by name, so a name bound twice counts the reads of both
     /// bindings: more reads, never fewer, so a direct binding is only ever missed, never wrong.
     reads: BTreeMap<String, usize>,
+    /// The join blocks of the `if` and `when` constructs whose values travel as block
+    /// parameters (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359), by block: the
+    /// kinds of their items, and whether a branch reached the block. O(log n) per lookup.
+    joins: BTreeMap<Block, JoinItems>,
+}
+
+/// A join block whose parameters are the values of an `if` or a `when` ([`Lowerer::joins`]).
+struct JoinItems {
+    /// The kinds of the items, in the order of the Core tuple `(value, names...)`.
+    kinds: Vec<Kind>,
+    /// Whether a branch jumps to the block.
+    reached: bool,
 }
 
 /// Which tail a [`Lowerer::expr`] lowers ([`Lowerer::tail`]).
@@ -686,6 +698,10 @@ enum Tail {
     /// The tail of the body of a raw entry whose result is raw (ADR 0107 rule 7, P2b of
     /// #3319), an atom: its raw value is returned at once, with no boxing.
     Raw,
+    /// The tail of a branch of an `if` or a `when` whose values go to the join block, whose
+    /// tuple is those values (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359): its
+    /// items go to the block as its parameters ([`Lowerer::lower_join`]).
+    Join(Block),
 }
 
 /// The constructs through which [`Lowerer::expr`] carries a function's tail on, and so the ones
@@ -822,6 +838,7 @@ pub(crate) fn function<'p>(
         join_raw: None,
         bools: EntitySet::new(),
         raw_result: body.raw_result,
+        joins: BTreeMap::new(),
     };
     // A raw result is returned as `[tag, result, payload]` in registers, never by a marked
     // function, whose result is a tuple; any other entry but a marked one is a `Pair`.
@@ -1086,6 +1103,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 self.lower_exit(ExitTag::Next, state, env, scope, catch)?;
                 return Ok(None);
             }
+            // The tail of a branch of an `if` or a `when` whose values travel to its join, `let
+            // t = (items) in t` with the join's arity (ADR 0107 rule 6, amendment of 2026-12-20
+            // on joins, #3359): the items go to the join block as its parameters, with no
+            // tuple, as a loop's tail goes to its next iteration.
+            if let Tail::Join(join) = tail
+                && let Some(arity) = self.joins.get(&join).map(|items| items.kinds.len())
+                && let Some(items) = tail_state(expr, arity)
+            {
+                self.lower_join(join, items, env, scope)?;
+                return Ok(None);
+            }
             match expr {
                 // `let (x, ...) = t in e` (`spec/17 §4`): the components are borrowed from the
                 // tuple, which its own binding keeps alive until the end of the scope. At the
@@ -1273,6 +1301,31 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         && let Some((names, rest)) = set_value(name, rhs, body, &self.reads)
                     {
                         let items = self.set_items(rhs, env, scope, catch, body)?;
+                        for ((item, item_ty), &value) in names.iter().zip(&items) {
+                            let item_ty = range::unrefined(item_ty);
+                            let item_kind = kind(&item_ty)?;
+                            scope.push((value, item_kind));
+                            env.insert(item.clone(), (value, item_ty));
+                        }
+                        expr = rest;
+                        continue;
+                    }
+                    // ADR 0107 rule 6, amendment of 2026-12-20 on joins (#3359): `let t = <if
+                    // or when> in let (value, names...) = t in rest`, with `t` read only there,
+                    // the join of elaboration (`spec/17 §4`), binds the values each branch
+                    // carries to `value` and `names` directly, as block parameters, each owned
+                    // by the scope, as the tuple's unpacking at its last use would own it
+                    // (#3026), and builds no tuple.
+                    if let Bound::Expr(inner) = value.as_ref()
+                        && let Some((names, rest)) = join_value(name, inner, body, &self.reads)
+                    {
+                        let mut owned = self.handed_down(inner, body, env, scope, catch);
+                        let nested = catch.nested(scope);
+                        let Some(items) =
+                            self.join_items(inner, ty, names, env, &mut owned, &nested)?
+                        else {
+                            return Ok(None);
+                        };
                         for ((item, item_ty), &value) in names.iter().zip(&items) {
                             let item_ty = range::unrefined(item_ty);
                             let item_kind = kind(&item_ty)?;
@@ -1967,6 +2020,122 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let value = self.param(join)?;
         let raw = self.raw_joins.get(&join).copied();
         Ok(Some(self.item_word(value, raw)))
+    }
+
+    /// The values of the `if` or `when` `inner`, the tuple of type `ty` that elaboration binds
+    /// and `names` unpacks (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359): each
+    /// branch passes them to one join block as its parameters, one per item, with no tuple,
+    /// and the parameters are the values, each with one reference that the caller's scope
+    /// owns; `None` when no branch reaches the join. A branch whose tail is the tuple `let t =
+    /// (items) in t` jumps with the items ([`Lowerer::lower_join`]); a branch that reaches the
+    /// end of `inner` with a tuple object instead (a tail of another form) unpacks it there as
+    /// the tuple's unpacking at its last use does (#3026) and jumps with its fields. Linear in
+    /// the size of `inner`, as the tuple's lowering.
+    fn join_items(
+        &mut self,
+        inner: &'p Expr,
+        ty: &Type,
+        names: &[(Name, Type)],
+        env: &Env,
+        owned: &mut Scope,
+        catch: &Catch,
+    ) -> Result<Option<Vec<Value>>, CodegenError> {
+        let kinds = names
+            .iter()
+            .map(|(_, item_ty)| kind(&range::unrefined(item_ty)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let join = self.builder.create_block();
+        for _ in &kinds {
+            self.builder.append_block_param(join, types::I64);
+        }
+        self.joins.insert(
+            join,
+            JoinItems {
+                kinds: kinds.clone(),
+                reached: false,
+            },
+        );
+        self.tail = Tail::Join(join);
+        let tuple = self.expr(inner, &mut env.clone(), owned, catch)?;
+        self.tail = Tail::None;
+        if let Some(tuple) = tuple {
+            // The tuple is owned, by no scope: its fields are taken over as `let (...)` takes
+            // them at the tuple's last use (#3307), then it is released.
+            let mut values: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
+            for (index, &item_kind) in kinds.iter().enumerate() {
+                let component = if item_kind.counted() {
+                    let at = i64::try_from(index).map_err(crate::internal)?;
+                    let at = self.builder.ins().iconst(types::I64, at);
+                    self.call("una_rt_take_field", &[tuple, at])?
+                } else {
+                    self.field(tuple, index)?
+                };
+                values.push(component.into());
+            }
+            self.release(tuple, kind(ty)?);
+            self.builder.ins().jump(join, &values);
+            self.reach(join)?;
+        }
+        let reached = self
+            .joins
+            .remove(&join)
+            .ok_or_else(|| internal("a join block lost its items"))?
+            .reached;
+        self.builder.switch_to_block(join);
+        if !reached {
+            // No branch reaches the join: it is never reached.
+            self.builder.ins().trap(TRAP);
+            return Ok(None);
+        }
+        Ok(Some(self.builder.block_params(join).to_vec()))
+    }
+
+    /// The tail of a branch of an `if` or a `when` whose values travel to `join`, the tuple's
+    /// `items` (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359): each item, owned,
+    /// goes to `join` as its parameter, retained as a tuple's field was, and the branch's words
+    /// are released, as the tail `t` of the tuple releases them, so the reference counts are
+    /// the tuple's, less its allocation and its release. Every item is retained before any
+    /// word is released, so an item borrowed from a word of the scope (a `case` field, a
+    /// record) outlives its release. The count must be the join's: a mismatch is a lowering
+    /// bug, never truncated. O(k) in the k items, besides the releases.
+    fn lower_join(
+        &mut self,
+        join: Block,
+        items: &[Atom],
+        env: &Env,
+        scope: &Scope,
+    ) -> Result<(), CodegenError> {
+        let kinds = self
+            .joins
+            .get(&join)
+            .map(|join_items| join_items.kinds.clone())
+            .ok_or_else(|| internal("a branch's tail reaches no join"))?;
+        if items.len() != kinds.len() {
+            return Err(internal(format!(
+                "a branch carries {} values to a join of {}",
+                items.len(),
+                kinds.len()
+            )));
+        }
+        let mut values: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
+        for (atom, &item_kind) in items.iter().zip(&kinds) {
+            let (value, _) = self.atom(atom, env)?;
+            self.retain(value, item_kind);
+            values.push(value.into());
+        }
+        for &(owned, owned_kind) in scope.iter().rev() {
+            self.release(owned, owned_kind);
+        }
+        self.builder.ins().jump(join, &values);
+        self.reach(join)
+    }
+
+    /// Records that a branch reaches the join block `join` ([`Lowerer::joins`]).
+    fn reach(&mut self, join: Block) -> Result<(), CodegenError> {
+        self.joins
+            .get_mut(&join)
+            .map(|join_items| join_items.reached = true)
+            .ok_or_else(|| internal("a branch reaches a join block of no items"))
     }
 
     /// A `for ever` loop with its `on stop` (`spec/26 §5`): as [`Self::lower_until`], without
@@ -7148,6 +7317,36 @@ fn set_value<'e>(
         .then_some((names.as_slice(), rest.as_ref()))
 }
 
+/// `let tuple = inner in body` where `inner` is an `if` or a `when` and `body` is `let (names)
+/// = tuple in rest`, with as many names as the tuple's type has components and `tuple` read
+/// only there (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359): the names and
+/// `rest`, so the values each branch carries bind the names with no tuple between. Programs
+/// have no `let (...)` of their own: this shape is the join that elaboration makes for an `if`
+/// or a `when` that updates bindings of its scope (`spec/17 §4`). O(log n) per site with the
+/// body's read counts (`Lowerer::reads`), as [`call_value`].
+fn join_value<'e>(
+    tuple: &str,
+    inner: &Expr,
+    body: &'e Expr,
+    reads: &BTreeMap<String, usize>,
+) -> Option<(&'e [(Name, Type)], &'e Expr)> {
+    if !matches!(inner, Expr::If { .. } | Expr::Case { .. }) {
+        return None;
+    }
+    let Expr::LetTuple {
+        names,
+        value: Atom::Var(value),
+        body: rest,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    count_work(1);
+    (value == tuple && reads.get(tuple) == Some(&1) && !names.is_empty())
+        .then_some((names.as_slice(), rest.as_ref()))
+}
+
 /// The kinds of the `count` components of the tuple type `ty`.
 fn tuple_kinds(ty: &Type, count: usize) -> Result<Vec<Kind>, CodegenError> {
     match ty {
@@ -9446,6 +9645,44 @@ mod tests {
         assert!(loop_value("t", &stopping, &after, &reads_of(&after)).is_none());
         assert!(loop_value("t", &returned(var("a")), &after, &reads_of(&after)).is_none());
         assert!(loop_value("t", &looped, &rest, &reads_of(&rest)).is_none());
+    }
+
+    /// ADR 0107 rule 6, amendment of 2026-12-20 on joins (#3359): the values of an `if` or a
+    /// `when` bind their names directly only as `let t = <if or when> in let (names) = t in
+    /// rest` with `t` read nowhere in `rest`; a loop, an atom, another tuple, `t` read again or
+    /// no `let (...)` keeps the shapes of the other steps or the tuple.
+    #[test]
+    fn only_an_if_or_when_value_unpacked_at_once_skips_its_join_tuple_3359() {
+        let branched = Expr::If {
+            cond: var("c"),
+            then: Box::new(state_tuple_tail(vec![Atom::Unit, var("a")])),
+            otherwise: Box::new(state_tuple_tail(vec![Atom::Unit, var("b")])),
+        };
+        let matched = Expr::Case {
+            scrutinee: var("o"),
+            arms: Vec::new(),
+            otherwise: Some(Box::new(state_tuple_tail(vec![Atom::Unit, var("a")]))),
+        };
+        let rest = returned(var("a2"));
+        let after = unpacked(&["v", "a2"], "t", rest.clone());
+        for inner in [&branched, &matched] {
+            let (names, found) = join_value("t", inner, &after, &reads_of(&after)).unwrap();
+            assert_eq!(
+                names
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>(),
+                ["v", "a2"]
+            );
+            assert_eq!(found, &rest);
+            assert!(join_value("u", inner, &after, &reads_of(&after)).is_none());
+            let reread = unpacked(&["v", "a2"], "t", returned(var("t")));
+            assert!(join_value("t", inner, &reread, &reads_of(&reread)).is_none());
+            assert!(join_value("t", inner, &rest, &reads_of(&rest)).is_none());
+        }
+        let looped = range_loop(&["a"], state_tuple_tail(vec![var("a")]), None);
+        assert!(join_value("t", &looped, &after, &reads_of(&after)).is_none());
+        assert!(join_value("t", &returned(var("a")), &after, &reads_of(&after)).is_none());
     }
 
     /// The read counts of `expr`, as [`function`] computes them for a body.

@@ -1,0 +1,174 @@
+-- test: the values an `if` or a `when` that updates bindings carries to its join travel to it with no tuple between, in both engines (ADR 0107 rule 6, amendment of 2026-12-20 on joins): an `if` with no `else` that updates an `Int` and a list held once, in a loop; an `if` with `else` that updates a text and a list read again after the join; an `if` whose value is used beside its updates; a `when` whose arms bind fields of the scrutinee and update with them; nested branches; branches that `skip` and `stop`; a function whose `if` updates its `edit` parameters after a branch that fails, which leaves the caller's bindings at their values from before; and an `if` that replaces a record, its other branch reading the record's fields
+-- spec: spec/17 §4
+-- grant: console
+-- expect: run-output "guarded: 90 [0, 2, 4, 6, 8, 10, 12, 14, 16, 18] 10"
+-- expect: run-output "both: a-b-a-b-a 3 2 [1, 2, 3] [1, 2, 3, 9]"
+-- expect: run-output "valued: 18 4 10"
+-- expect: run-output "when: 16 2 [\"high 9\", \"mid\", \"low\", \"high 4\"] 1"
+-- expect: run-output "nested: 6 3 2 [3, 6, 7]"
+-- expect: run-output "exits: 11 7 [1, 3, 5]"
+-- expect: run-output "failed: 2 -1 [1, 2] 3"
+-- expect: run-output "replaced: 4 2 16"
+module joins
+
+pub kind Tone = Low | Mid | High(level: Int)
+
+pub kind Refusal = | Refused
+
+pub kind Point
+  x: Int
+  y: Int
+
+--- An `if` with no `else` that updates an `Int` and a list held once, in a loop.
+guarded(n: Int) -> Text
+=
+  var sum = 0
+  var evens: List[Int] = []
+  var count = 0
+  for i in 0..<n
+    if i mod 2 == 0
+      sum = sum + i
+      evens = evens.append(item: i)
+      count = count + 1
+  "{sum} {evens} {count}"
+
+--- An `if` with `else` that updates a text and an `Int` in each branch, and a list read
+--- again after the join, which the branch copies.
+both(n: Int) -> Text
+=
+  var line = ""
+  var a = 0
+  var b = 0
+  var xs = [1, 2, 3]
+  const kept = xs
+  for i in 0..<n
+    if i mod 2 == 0
+      line = if line == "" then "a" else "{line}-a"
+      a = a + 1
+    else
+      line = "{line}-b"
+      b = b + 1
+  if a > b
+    xs = xs.append(item: 9)
+  "{line} {a} {b} {kept} {xs}"
+
+--- An `if` whose value is used beside the bindings it updates.
+valued(n: Int) -> Text
+=
+  var hits = 0
+  var total = 0
+  for i in 0..<n
+    const step = if i mod 3 == 0
+      hits = hits + 1
+      i
+    else
+      0
+    total = total + step
+  "{total} {hits} {n}"
+
+--- A `when` whose arms bind fields of the scrutinee and update bindings with them.
+toned(tones: List[Tone]) -> Text
+=
+  var sum = 0
+  var highs = 0
+  var names: List[Text] = []
+  var plain = 0
+  for t in tones
+    when t
+      is High(level) ->
+        sum = sum + level
+        highs = highs + 1
+        names = names.append(item: "high {level}")
+      is Mid ->
+        sum = sum + 3
+        names = names.append(item: "mid")
+      is Low ->
+        plain = plain + 1
+        names = names.append(item: "low")
+  "{sum} {highs} {names} {plain}"
+
+--- Nested branches, each updating bindings of the outer scope.
+nested(n: Int) -> Text
+=
+  var small = 0
+  var mid = 0
+  var big = 0
+  var marks: List[Int] = []
+  for i in 0..<n
+    if i < 6
+      if i mod 2 == 0
+        small = small + 2
+      else
+        mid = mid + 1
+        if i mod 3 == 0
+          marks = marks.append(item: i)
+    else
+      big = big + 1
+      marks = marks.append(item: i)
+  "{small} {mid} {big} {marks}"
+
+--- Branches that `skip` and `stop` beside a branch that updates.
+exits(xs: List[Int]) -> Text
+=
+  var sum = 0
+  var seen = 0
+  var odd: List[Int] = []
+  for x in xs
+    seen = seen + 1
+    if x == 0
+      skip
+    else if x > 100
+      stop
+    else
+      sum = sum + x
+      if x mod 2 == 1
+        odd = odd.append(item: x)
+  "{sum} {seen} {odd}"
+
+--- A branch that fails: the caller's bindings keep their values from before the call.
+refuse(edit xs: List[Int], edit n: Int, x: Int) -> Int
+  fails Refusal
+=
+  if x < 0
+    fail Refused
+  if x > 0
+    xs = xs.append(item: x)
+    n = n + 1
+  xs.len
+
+--- `refuse` once accepted and once refused.
+failed() -> Text
+=
+  var xs = [1]
+  var n = 2
+  const kept = refuse(edit xs, edit n, x: 2)
+    if error use -1
+  const refused = refuse(edit xs, edit n, x: -1)
+    if error use -1
+  "{kept} {refused} {xs} {n}"
+
+--- An `if` that replaces a record, its other branch reading the record's fields.
+replaced(n: Int) -> Text
+=
+  var p = Point(x: 0, y: 0)
+  var moved = 0
+  var last = 0
+  for i in 0..<n
+    if i mod 4 == 0
+      p = Point(x: i, y: i + 1)
+      moved = moved + 1
+    else
+      last = p.x + p.y + i
+  "{p.x} {moved} {last}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("guarded: {guarded(n: 20)}")
+  @console.print("both: {both(n: 5)}")
+  @console.print("valued: {valued(n: 10)}")
+  @console.print("when: {toned(tones: [High(level: 9), Mid, Low, High(level: 4)])}")
+  @console.print("nested: {nested(n: 8)}")
+  @console.print("exits: {exits(xs: [1, 0, 2, 3, 0, 5, 200, 7])}")
+  @console.print("failed: {failed()}")
+  @console.print("replaced: {replaced(n: 8)}")

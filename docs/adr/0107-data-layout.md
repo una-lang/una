@@ -574,3 +574,14 @@ Rule 12's steps keep their content, and each stays its own pull request with the
 **What does not change.** Every result, failure, trace and output, in both engines. Rule 9's checks. A closure, task or handler created inside such code is under the same rule.
 
 **Cost.** A function reachable from exact code may also get a word-only entry. Since a function may already have a borrowed entry (`spec/16 §4` rule 7), it then has up to four entries, two more than today; the number of entries stays linear in the program. Raw speed is not available inside exact code.
+
+## Amendment (2026-12-20): the values an `if` or `when` carries to its join (rule 6, Owner decision 148, #1497)
+
+- Status: Accepted (2026-12-20) by the Owner, decision 148. The accepted text of this record above this amendment, and its earlier amendments, are unchanged; where they differ, this amendment governs.
+- Issue: #1497.
+
+**The change.** Rule 6's list gains a fourth kind of tuple: the values that an `if` or a `when` which updates bindings of its enclosing scope carries from each branch to the point where its branches join. They become multiple values, as a loop's state does: each branch passes them to the join as block parameters (Cranelift) or local variables (C), one per value, in its representation of rule 1, with no heap object.
+
+**What does not change.** A tuple that the program builds as a value stays an object of rule 3. Retains and releases are those the tuple's fields had, so reference counts, updates in place, failures, outputs and traces are unchanged. The interpreter is unchanged. Rule 12's order is unchanged: this is part of rule 6.
+
+**Cost.** One heap allocation fewer each time such an `if` or `when` runs, and k pushes and one release fewer for k values. Lowering stays linear in the size of the program.
