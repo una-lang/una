@@ -5,6 +5,7 @@
   "folders": ["docs/guide", "docs/spec", "docs/std", "examples"],
   "excludeFolders": ["docs/plan", "docs/validation", "docs/reviews", "docs/release-notes"],
   "rules": [
+    "The site is https://una-lang.org: the guide, the language reference, install, and llms.txt for agents (https://una-lang.org/llms.txt).",
     "New packages use edition 0.5, named in ita.una; it is a preview edition and may still ask for edits (ADR 0121).",
     "After each edit run `una --json check <path>`; exit code 0 means every proof obligation is proven.",
     "Apply the ranked repairs of a diagnostic with `una fix <path>`; it never widens authority or visibility.",
