@@ -1502,8 +1502,8 @@ fn the_clone_release_tag_is_undone_and_only_in_the_clone() {
 /// and an edition that `Edition::is_preview` no longer marks stops it; a package of `examples/`
 /// with a `run` entry is run. A conformance fix (ADR 0121 amendment of 2026-12-22) holds at both
 /// stages only with a spec rule that the base and the candidate have and its rule 6 line names
-/// exactly; a `fix` or `conformance-fix` that makes a refused program accepted needs a line that
-/// also says `looser`, and one that makes a case or program gain a grant fails (#3478).
+/// exactly; one that makes a refused program accepted needs a line that also says `looser`, and
+/// one that makes a case or program gain a grant fails, while a `fix` is not bound so (#3478).
 #[test]
 fn the_preview_gate_passes_its_self_test() {
     let output = Command::new("python3")
