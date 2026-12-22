@@ -1,0 +1,17 @@
+-- test: in edition 0.6, a via parameter of another refined kind than the policy's from type, with the same argument but for its label, is U4005, since only labels are set aside at the top (#3434)
+-- spec: spec/07 §5, §7
+-- expect: error U4005 at src/release.una:13:7
+trusted module release
+
+pub kind NonEmpty[T] = List[T] where it.len > 0
+
+pub kind Short[T] = List[T] where it.len < 10
+
+pub policy lower
+  from internal NonEmpty[internal Int]
+  to public Int
+  via count
+  purpose "show counts"
+  owner ops
+
+count(ns: internal Short[Int]) -> public Int = ns.len

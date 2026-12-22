@@ -1,0 +1,15 @@
+-- test: in edition 0.6, a via parameter and result whose refined kind has an argument that differs from the policy's from and to types only in its label are accepted, since types match except for labels at the top too (#3434, Owner decision 183)
+-- spec: spec/07 §5, §7
+-- expect: ok
+trusted module release
+
+pub kind NonEmpty[T] = List[T] where it.len > 0
+
+pub policy lower
+  from internal NonEmpty[internal Int]
+  to public NonEmpty[Int]
+  via pass_on
+  purpose "show counts"
+  owner ops
+
+pass_on(ns: internal NonEmpty[Int]) -> public NonEmpty[internal Int] = ns

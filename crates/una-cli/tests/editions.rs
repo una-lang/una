@@ -15,8 +15,9 @@
 //! note of ADR 0122 Question 8.1 on ADR 0121 rule 11 says, since edition `0.4` is written in
 //! `ita.una`; what the migration alone changes, the manifest's own diagnostics, is not compared.
 //!
-//! Every edition `0.5` package, checked as edition `0.6`, gives a byte-identical result: edition
-//! `0.6` opens with no construct of its own (#2919, #3462).
+//! Every edition `0.5` package, checked as edition `0.6`, gives a byte-identical result, but for
+//! the packages of `EXPECTED_DIFFERENCES_0_6`: the rules that target edition `0.6` (#2919, #3462,
+//! #3434).
 
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(
@@ -1002,6 +1003,57 @@ fn every_edition_0_4_package_checks_the_same_in_edition_0_5() {
 /// The edition line of `ita.una` that moves a package to edition `0.6`.
 const ITA_EDITION_0_6: &str = "  edition 0.6";
 
+/// The kind of a difference between editions `0.5` and `0.6` (ADR 0121 rule 11). Only `Looser`
+/// has an entry so far; `New` and `Stricter` join with the first entry of their kind.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Change06 {
+    /// Edition `0.6` accepts what edition `0.5` refuses: it removes diagnostics and adds none.
+    Looser,
+}
+
+/// An edition `0.5` package whose output in edition `0.6` differs by design: the kind of the
+/// difference, and the diagnostics edition `0.6` adds and removes, a code and `file:line:col`
+/// each.
+struct Difference06 {
+    /// The package, relative to `tests/conformance`.
+    case: &'static str,
+    /// The kind of the difference.
+    change: Change06,
+    /// The diagnostics edition `0.6` reports and edition `0.5` does not.
+    added: &'static [(&'static str, &'static str)],
+    /// The diagnostics edition `0.5` reports and edition `0.6` does not.
+    removed: &'static [(&'static str, &'static str)],
+}
+
+/// The edition `0.5` packages whose output in edition `0.6` differs by design.
+const EXPECTED_DIFFERENCES_0_6: &[Difference06] = &[
+    // Owner decision 183 (#3434): from edition 0.6 the arguments of a refined kind at the top of
+    // a policy's `from` and `to` compare with its `via` without their labels, as `spec/07 §5`
+    // rule 4 and §7 rule 5 say; editions 0.1 to 0.5 keep the stricter comparison (decision 77).
+    Difference06 {
+        case: "security/via_top_label_argument_0_5",
+        change: Change06::Looser,
+        added: &[],
+        removed: &[("U4005", "src/release.una:11:7")],
+    },
+    // The same rule with only the `via` function's parameter differing by a label (#3481
+    // review M1).
+    Difference06 {
+        case: "security/via_top_label_param_0_5",
+        change: Change06::Looser,
+        added: &[],
+        removed: &[("U4005", "src/release.una:11:7")],
+    },
+    // The same rule with only the `via` function's result differing by a label (#3481 review
+    // M1).
+    Difference06 {
+        case: "security/via_top_label_result_0_5",
+        change: Change06::Looser,
+        added: &[],
+        removed: &[("U4005", "src/release.una:11:7")],
+    },
+];
+
 /// The exit status and the whole stdout and stderr of `una --json check .` on a fresh copy of
 /// `package` at `work`, its `ita.una` edition line `from` replaced by `to`. Only the package's
 /// own `ita.una` changes: a dependency keeps its edition.
@@ -1040,12 +1092,14 @@ fn ita_output_as(
 }
 
 /// The edition test of the pair `0.5` to `0.6` (ADR 0121 rule 11, as its amendment of
-/// 2026-11-06 extends it; #2919, #3462). Edition `0.6` opens with no construct of its own, so
-/// every edition `0.5` package of the conformance suite, its `ita.una` moved to edition `0.6`,
-/// checks byte-identically: the same exit status and the same `una --json check` stdout and
-/// stderr, messages included. There is no list of expected differences yet. A construct of
-/// edition `0.6` that changes the result of a `0.5` package adds its entry here, with the kind
-/// of rule 11 (`New`, `Stricter` or `Looser`) and the ledger id of its clash, in the pull request
+/// 2026-11-06 extends it; #2919, #3462). Every edition `0.5` package of the conformance suite,
+/// its `ita.una` moved to edition `0.6`, checks byte-identically: the same exit status and the
+/// same `una --json check` stdout and stderr, messages included; but for the packages of
+/// `EXPECTED_DIFFERENCES_0_6`, whose diagnostics in edition `0.6` are those of edition `0.5`, in
+/// order, with exactly `added` among them and exactly `removed` gone, a `Looser` entry adding
+/// none, and which exit 0 in edition `0.6` when none is left. A rule of edition `0.6` that
+/// changes the result of a `0.5` package adds its entry there, with the kind of rule 11 (`New`,
+/// `Stricter` or `Looser`) and, for `Stricter`, the ledger id of its clash, in the pull request
 /// that lands it; any other difference fails. Linear in the packages, each checked twice.
 #[test]
 fn every_edition_0_5_package_checks_the_same_in_edition_0_6() {
@@ -1075,6 +1129,12 @@ fn every_edition_0_5_package_checks_the_same_in_edition_0_6() {
         "only {} edition 0.5 packages",
         cases.len()
     );
+    for Difference06 { case: name, .. } in EXPECTED_DIFFERENCES_0_6 {
+        assert!(
+            cases.iter().any(|(case, _)| case == name),
+            "{name} is not an edition 0.5 package"
+        );
+    }
     let workers = 4;
     let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editions_0_6");
     let results: Vec<(String, Result<(), String>)> = std::thread::scope(|scope| {
@@ -1092,7 +1152,12 @@ fn every_edition_0_5_package_checks_the_same_in_edition_0_6() {
                                 ita_output_as(package, &work, ITA_EDITION_0_5, ITA_EDITION_0_5);
                             let after =
                                 ita_output_as(package, &work, ITA_EDITION_0_5, ITA_EDITION_0_6);
-                            let result = if before == after {
+                            let listed = EXPECTED_DIFFERENCES_0_6
+                                .iter()
+                                .find(|difference| difference.case == name);
+                            let result = if let Some(difference) = listed {
+                                listed_difference(difference, &before, &after)
+                            } else if before == after {
                                 Ok(())
                             } else {
                                 Err(format!(
@@ -1120,6 +1185,50 @@ fn every_edition_0_5_package_checks_the_same_in_edition_0_6() {
         .collect();
     wrong.sort();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Whether `after`, the output of a package of `EXPECTED_DIFFERENCES_0_6` in edition `0.6`,
+/// differs from `before`, its output in edition `0.5`, exactly by `difference`: the diagnostics
+/// of `0.6` are those of `0.5`, in order, with exactly `added` among them and exactly `removed`
+/// gone; a `Looser` difference adds none; and edition `0.6` exits 0 when nothing is left.
+fn listed_difference(
+    difference: &Difference06,
+    before: &(Option<i32>, Vec<u8>, Vec<u8>),
+    after: &(Option<i32>, Vec<u8>, Vec<u8>),
+) -> Result<(), String> {
+    if difference.change == Change06::Looser && !difference.added.is_empty() {
+        return Err("a looser difference adds no diagnostic".to_owned());
+    }
+    let mut old = sites(&serde_json::from_slice(&before.1).unwrap());
+    let mut new = sites(&serde_json::from_slice(&after.1).unwrap());
+    let mut missing = Vec::new();
+    for (list, wanted, which) in [
+        (&mut new, difference.added, "added"),
+        (&mut old, difference.removed, "removed"),
+    ] {
+        for (code, at) in wanted {
+            match list.iter().position(|(c, a)| c == code && a == at) {
+                Some(index) => {
+                    list.remove(index);
+                }
+                None => missing.push(format!("{which} {code} at {at}")),
+            }
+        }
+    }
+    if !missing.is_empty() {
+        Err(format!("lacks the listed {}", missing.join(", ")))
+    } else if old != new {
+        Err(format!(
+            "edition 0.6 reports {new:?} besides the listed diagnostics, and edition 0.5 {old:?}"
+        ))
+    } else if new.is_empty() && after.0 != Some(0) {
+        Err(format!(
+            "exits {:?} in edition 0.6 with nothing left",
+            after.0
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 /// Runs `una` with `args` in `dir`, with the hermetic environment of these tests.

@@ -1850,14 +1850,16 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             && self.vars.unify(&target.result.base, &to.base);
         // ADR 0047 rule 1: the types match except for labels, refinements included, so the
         // argument of a policy call, checked against `from`, meets every assumption of the
-        // `via` body, and its result is the `to` type.
+        // `via` body, and its result is the `to` type. From edition 0.6 the arguments of a
+        // refined kind at the top compare without their labels too (Owner decision 183, #3434).
         let erase = |ty: &Ty| self.vars.erase(ty);
+        let blind = self.edition() >= Edition::V0_6;
         let refined = fits
             && target
                 .params
                 .iter()
-                .all(|p| same_refinements(&p.ty, &from, &erase))
-            && same_refinements(&target.result, &to, &erase);
+                .all(|p| same_refinements(&p.ty, &from, &erase, blind))
+            && same_refinements(&target.result, &to, &erase, blind);
         if !fits || !refined {
             let expected = format!(
                 "fn({}) -> {}",
@@ -2623,14 +2625,20 @@ fn predicate_body_span(body: &una_syntax::ast::Body) -> Span {
 /// keys and values, `Option` and `Result` payloads, type arguments, #2889), and the same
 /// refinements of the function types they contain. A range compares by its text, wherever it
 /// is written. O(size of the types). The arguments of a refined kind at a nested position
-/// compare without their labels, through `erase`; those at the top compare with them, as
-/// before #2889, so editions `0.1` and `0.2` accept and refuse what they did.
+/// compare without their labels, through `erase`. Those at the top compare without them too
+/// when `blind`, from edition `0.6`, as `spec/07 §5` rule 4 and §7 rule 5 say (Owner decision
+/// 183, #3434); in editions `0.1` to `0.5` they compare with them, as before, so those editions
+/// accept and refuse what they did (decision 77). Labels are a shape matter here only: the
+/// argument of a policy call still flows into `from` with its labels, and its result is `to`.
 /// D-169: ADR 0047 does not say whether an alias without a `where` clause of
 /// its own, `kind P2 = Pos`, is another refined kind than `Pos`; it carries exactly the
 /// refinements of `Pos`, so the policy call's check against `from` still meets every
 /// assumption of the `via` body, and it matches.
-fn same_refinements(a: &Declared, b: &Declared, erase: &dyn Fn(&Ty) -> Ty) -> bool {
-    super::ty::same_refinement_list(&a.refinements, &b.refinements, &|x, y| x == y)
+fn same_refinements(a: &Declared, b: &Declared, erase: &dyn Fn(&Ty) -> Ty, blind: bool) -> bool {
+    let same_arg = |x: &Ty, y: &Ty| {
+        if blind { erase(x) == erase(y) } else { x == y }
+    };
+    super::ty::same_refinement_list(&a.refinements, &b.refinements, &same_arg)
         && a.base.same_nested_refinements(&b.base, erase)
         && !super::call::refinement_flow(&a.base, &b.base)
         && !super::call::refinement_flow(&b.base, &a.base)
