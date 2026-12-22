@@ -3662,8 +3662,14 @@ fn list_room_for_one(site: i64, xs: i64) -> bool {
     made
 }
 
-/// The capacity of the cells of a list, read in place.
+/// The capacity of the cells of a list, read in place. Only a list reaches it: the checker
+/// lets only lists reach `append`. Any other object reads as full, so an `append` on it would
+/// reserve a growth it never makes, which only refuses earlier.
 fn object_capacity(object: &Object) -> usize {
+    debug_assert!(
+        matches!(object, Object::List(_)),
+        "`append` reached an object that is not a list"
+    );
     match object {
         Object::List(cells) => cells.capacity(),
         other => other.cells().len(),
