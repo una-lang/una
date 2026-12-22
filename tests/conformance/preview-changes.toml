@@ -6,14 +6,17 @@
 # changed files, or edits its source beyond ordinary comments, adds one entry here, and a rule 6
 # entry in its changelog fragment: one line that cites the issue, names the edition's preview
 # (such as "a change of the edition `0.4` preview") and says `kind:` with the kind's word
-# (`soundness` or `security` for fix, `stricter`, `U7007`, `unsettled` or `reformat`):
+# (`soundness` or `security` for fix, `stricter`, `U7007`, `unsettled`, `reformat`, or
+# `conformance fix` for conformance-fix, whose line also names its spec rule):
 #
 #   [[change]]
 #   case = "security/example_case"   # its path under tests/conformance at the base
 #   edition = "0.5"                  # its edition at the base
-#   kind = "stricter"                # u7007, unsettled, fix, stricter or reformat
+#   kind = "stricter"                # u7007, unsettled, fix, stricter, reformat or
+#                                    # conformance-fix (ADR 0121 amendment of 2026-12-22)
 #                                    # (edition 0.3: stricter, fix or reformat)
-#   ref = "-"                        # u7007: a ledger construct; unsettled: an unsettled point
+#   ref = "-"                        # u7007: a ledger construct; unsettled: an unsettled point;
+#                                    # conformance-fix: the spec rule it restores, `spec/11 §7`
 #   issue = 1234                     # the issue that the changelog entry cites
 #
 # The gate reads only the entries added since the previous release's tag, so entries are never
@@ -259,6 +262,37 @@ edition = "0.3"
 kind = "stricter"
 ref = "-"
 issue = 2962
+
+# Conformance fixes (ADR 0121 amendment of 2026-12-22, Owner decision 188; #3467): test fixtures
+# changed so that they keep testing the same rule, `spec/11 §7`, after fixes that make a run over
+# its memory budget end with U6003 rather than abort the process. #3199 (3f47e878c): `append` and
+# `set` reserve what they allocate, so `filter_memory_budget` and `map_memory_budget`, whose
+# inputs `append` built unreserved and which would now stop there first, are resized so that the
+# reservation of `filter` and of `map` is again the first that does not fit. #3229 (06f41076b):
+# native code reserves interpolation texts, where it aborted with exit code 134 and the
+# interpreter reported U6003, so `interpolation_memory_budget` gains `grant: console` and runs in
+# both engines.
+
+[[change]]
+case = "runtime/filter_memory_budget"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/11 §7"
+issue = 3199
+
+[[change]]
+case = "runtime/map_memory_budget"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/11 §7"
+issue = 3199
+
+[[change]]
+case = "runtime/interpolation_memory_budget"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/11 §7"
+issue = 3229
 
 # #3257: a generic kind or alias written at `F32` or a complex type, whose fields hold an `Array`
 # of them, is U2002 where it is written whatever the order of declarations (`spec/29 §17`,
