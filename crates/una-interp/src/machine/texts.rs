@@ -170,10 +170,11 @@ impl<'p> Machine<'p, '_> {
     }
 
     /// Appends `parts` to `text` in place, an interpolation `"{t}..."` whose `t` nothing reads
-    /// later (`Machine::appends_in_place`): the growth of its buffer is reserved first, the
-    /// buffer, its block and its index copied when another reference holds the text, which
-    /// `Rc::make_mut` then copies, else only the bytes the buffer grows by. The buffer grows
-    /// once, to the larger of twice its capacity and what is needed, as an append always did.
+    /// later (`Machine::appends_in_place`): the growth is reserved first (#3025, #3258). When
+    /// another reference holds the text, `Rc::make_mut` copies it, so the copy's block, buffer
+    /// and built index count whole; else only what its buffer and its built index grow by.
+    /// Each grows once, to the larger of twice its capacity and what is needed, exactly as
+    /// counted ([`Text::reserve`]), so an append stays O(appended part) amortized.
     pub(super) fn append_in_place(
         &self,
         mut text: Rc<Text>,
@@ -183,30 +184,22 @@ impl<'p> Machine<'p, '_> {
         let added = added_bytes(parts)
             .ok_or_else(|| fault(NOT_TEXT))?
             .ok_or_else(|| self.over_budget(span))?;
-        let need = text
-            .len()
-            .checked_add(added)
-            .ok_or_else(|| self.over_budget(span))?;
+        // At most `added`, so the sum does not overflow where the bytes' did not.
+        let scalars = parts.iter().fold(0usize, |sum, part| match part {
+            Value::Text(part) => sum.saturating_add(part.scalars()),
+            _ => sum,
+        });
         let shared = Rc::strong_count(&text) > 1 || Rc::weak_count(&text) > 0;
-        // A copy's buffer has exactly the text's bytes.
-        let capacity = if shared { text.len() } else { text.capacity() };
-        let grown = if need > capacity {
-            need.max(capacity.saturating_mul(2))
-        } else {
-            capacity
-        };
-        let cost = if shared {
-            grown
-                .saturating_add(TEXT_BLOCK)
-                .saturating_add(text.index_bytes())
-        } else {
-            grown - capacity
-        };
+        let block = if shared { TEXT_BLOCK } else { 0 };
+        let cost = text
+            .growth(added, scalars, shared)
+            .and_then(|growth| growth.checked_add(block))
+            .ok_or_else(|| self.over_budget(span))?;
         if !self.fits(cost) {
             return Err(self.over_budget(span));
         }
         let out = Rc::make_mut(&mut text);
-        out.reserve(added);
+        out.reserve(added, scalars);
         for part in parts {
             if let Value::Text(part) = part {
                 out.push_str(part);
