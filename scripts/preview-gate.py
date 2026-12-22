@@ -56,12 +56,33 @@ The kinds of justification (ADR 0121 rule 12):
             the implementation is made to meet the specification, or a test fixture keeps testing
             the same rule after such a fix (ADR 0121 amendment of 2026-12-22, Owner decision
             188): `ref` names a spec rule, `spec/NN §N` (optionally followed by ` rule N`), whose
-            file and section the candidate's docs/spec has, and its rule 6 line names that rule
+            file, section and numbered rule both BASE's and the candidate's docs/spec have (the
+            rule it restores was there before the fix; #3478), and its rule 6 line names that
+            rule exactly (`spec/13 §70` does not name `spec/13 §7`)
 Edition 0.3 keeps its own terms (rule 13): only `stricter`, `fix` and `reformat`. Every kind
 needs a rule 6 entry of the window (strict, D of Owner decision 83): one line that cites the
 issue, names the edition's preview (the edition in backquotes and the word "preview") and says
 `kind:` with the kind's word: `soundness` or `security` for fix, `stricter`, `U7007`,
-`unsettled`, `reformat` or `conformance fix`.
+`unsettled`, `reformat` or `conformance fix`. The `kind:` clause is the text after `kind:` up to
+`)`, the line's end or the next `kind:`, and an item of it, between commas or semicolons, must
+begin with the word as a whole token, in backquotes or not, so "kind: soundness fix, not a
+conformance fix" says no conformance fix, and "looser-ish" is not looser.
+
+The bound of `conformance-fix` (ADR 0121 amendment of 2026-12-22, item 3; item 6 of the
+amendment of 2026-12-10, the rule 6 kind "looser"; #3478), at both stages:
+  - a case refused at BASE (an `error` expectation other than a run-time fault, U6xxx) that the
+    candidate does not refuse, or a program whose `una check` reports an error with the previous
+    binary and none with the candidate's, needs a rule 6 line of the entry whose `kind:` clause
+    also says `looser`: that line and the spec rule of `ref` are what the gate can check of
+    "except where the spec says it is valid"; whether the rule makes the program valid is
+    review's;
+  - a case or program that gains authority or trust fails, with no exception: a spec of its
+    `grant:` directives, of its manifest's grants (each with its limit lines), `may` ceilings
+    or trusted modules (`manifest_grants`) at the candidate that BASE's have not; a program
+    that BASE has not, new or renamed, gains every spec it has, and a conformance fix of a
+    deleted case, or of one moved to another edition, fails. Labels are review's.
+Item 3 bounds conformance fixes only, and rule 17 lets a soundness or security fix change any
+edition, so `fix` is not bound so.
 
 A difference of stage 2 is justified by the entry of its program: `case` is the path under
 tests/conformance of a conformance case, and the path in the repository of any other program
@@ -137,43 +158,100 @@ KIND_WORDS = {"fix": r"(?:soundness|security)", "stricter": "stricter", "u7007":
 KIND_TEXT = {"fix": "soundness or security", "stricter": "stricter", "u7007": "U7007",
              "unsettled": "unsettled", "reformat": "reformat", "conformance-fix": "conformance fix"}
 # The spec rule that a conformance fix restores (ADR 0121, amendment of 2026-12-22).
-SPEC_RULE = re.compile(r"spec/([0-9]{2}) §([0-9]+)(?: rule [0-9]+)?")
+SPEC_RULE = re.compile(r"spec/([0-9]{2}) §([0-9]+)(?: rule ([0-9]+))?")
+# A `kind:` clause: the text after `kind:` up to `)`, the line's end or the next `kind:`.
+KIND_CLAUSE = re.compile(r"\bkind:((?:(?!\bkind:)[^)\n])*)", re.IGNORECASE)
+# A `grant:` directive of a case, as `directives` keeps it: `grant: <spec>` in a single file,
+# `<file>: grant: <spec>` in a package.
+GRANT_LINE = re.compile(r"(?:\S+\.una: )?grant: (.*)")
 
 
-def kind_clause(kind):
-    return re.compile(r"\bkind:[^)\n]*\b" + KIND_WORDS[kind] + r"\b", re.IGNORECASE)
+def says_kind(line, word):
+    """Whether a `kind:` clause of the line has an item, between commas or semicolons, that
+    begins with the word, in backquotes or not, as a whole token (L3 of the review of #3469:
+    "not a conformance fix" says none; review of #3488: "looser-ish" is not looser)."""
+    return any(re.match(word + r"(?![\w-])", item.strip().lstrip("`"), re.IGNORECASE)
+               for m in KIND_CLAUSE.finditer(line) for item in re.split(r"[,;]", m.group(1)))
+
+
+def names_rule(line, ref):
+    """Whether the line names the spec rule `ref` exactly: `spec/13 §7` is not named by
+    `spec/13 §70`, `spec/13 §7a`, `spec/13 §7.2`, `spec/13 §7 rule 2` or `xspec/13 §7` (L1 of
+    the review of #3469, L2 of the review of #3488)."""
+    tail = r"(?![0-9A-Za-z])(?!\.[0-9])" + ("" if " rule " in ref else r"(?! rule [0-9])")
+    return re.search(r"(?<!\w)" + re.escape(ref) + tail, line) is not None
 
 
 class Unreadable(Exception):
     """An input the gate cannot read: never a PASS."""
 
 
-def spec_rule(tree, ref):
+def spec_rule(tree, ref, which="the candidate"):
     """Why `ref` is not a spec rule of the tree, or None: `spec/NN §N` names a file
-    docs/spec/NN-*.md with a heading `## N.` (a conformance fix, ADR 0121 amendment of
-    2026-12-22)."""
+    docs/spec/NN-*.md with a heading `## N.`, and a trailing ` rule R` a line `R. ` of that
+    section, which ends at the next `## ` heading (a conformance fix, ADR 0121 amendment of
+    2026-12-22; L2 of the review of #3469)."""
     m = SPEC_RULE.fullmatch(ref)
     if not m:
         return "`ref` is not a spec rule, `spec/NN §N` or `spec/NN §N rule N`"
     files = [p for p in tree.blobs if p.startswith(f"docs/spec/{m[1]}-") and p.endswith(".md")]
     if len(files) != 1:
-        return f"the candidate has no single docs/spec/{m[1]}-*.md"
-    if not re.search(rf"^## {m[2]}\.", tree.text(files[0]), re.MULTILINE):
-        return f"{files[0]} has no section {m[2]}"
+        return f"{which} has no single docs/spec/{m[1]}-*.md"
+    text = tree.text(files[0])
+    head = re.search(rf"^## {m[2]}\.", text, re.MULTILINE)
+    if not head:
+        return f"{files[0]} of {which} has no section {m[2]}"
+    if m[3] is not None:
+        end = re.compile(r"^## ", re.MULTILINE).search(text, head.end())
+        section = text[head.end():end.start() if end else len(text)]
+        if not re.search(rf"^{m[3]}\. ", section, re.MULTILINE):
+            return f"section {m[2]} of {files[0]} of {which} has no rule {m[3]}"
     return None
 
 
-def rule6(e, edition, changelog):
-    """Why no rule 6 line of the window holds for the entry, or None (D of Owner decision 83; a
-    conformance fix's line also names its spec rule)."""
+def spec_rule_both(base, cand, base_rev, ref):
+    """Why `ref` is not a spec rule of both revisions, or None: the rule a conformance fix
+    restores was in the specification before the fix, so a rule written in the window cannot be
+    "restored" (M2 of the review of #3469, #3478)."""
+    problem = spec_rule(cand, ref)
+    if problem is None:
+        problem = spec_rule(base, ref, f"the base {base_rev}")
+        if problem is not None:
+            problem += ": the rule a conformance fix restores must be in the specification before it"
+    return problem
+
+
+def rule6_lines(e, edition, changelog):
+    """The rule 6 lines of the window that hold for the entry (D of Owner decision 83; a
+    conformance fix's line also names its spec rule, exactly)."""
     kind = e["kind"]
-    clause = kind_clause(kind)
-    named = e["ref"] if kind == "conformance-fix" else ""
-    if not any(re.search(rf"#{e['issue']}(?![0-9])", line) and f"`{edition}`" in line
-               and "preview" in line and clause.search(line) and named in line for line in changelog):
+    return [line for line in changelog
+            if re.search(rf"#{e['issue']}(?![0-9])", line) and f"`{edition}`" in line
+            and "preview" in line and says_kind(line, KIND_WORDS[kind])
+            and (kind != "conformance-fix" or names_rule(line, e["ref"]))]
+
+
+def rule6(e, edition, changelog):
+    """Why no rule 6 line of the window holds for the entry, or None."""
+    if not rule6_lines(e, edition, changelog):
+        named = e["ref"] if e["kind"] == "conformance-fix" else ""
         return (f"no rule 6 entry of the window cites #{e['issue']}, names the edition `{edition}` "
-                f"preview and says `kind:` {KIND_TEXT[kind]}"
+                f"preview and says `kind:` {KIND_TEXT[e['kind']]}"
                 + (f" and the spec rule {named}" if named else ""))
+    return None
+
+
+def bound(e, edition, loosens, gained, changelog):
+    """Why a `conformance-fix` entry does not keep its bound, or None (ADR 0121 amendment of
+    2026-12-22, item 3; #3478). `loosens`: a refused program becomes accepted; `gained`: the
+    grant specs the case or program gains."""
+    if gained:
+        return (f"it gains the grant {', '.join(sorted(gained))}, which widens authority: a "
+                "conformance fix never does (ADR 0121 amendment of 2026-12-22, item 3)")
+    if loosens and not any(says_kind(line, "looser") for line in rule6_lines(e, edition, changelog)):
+        return ("a refused program becomes accepted, and no rule 6 line of the entry also says "
+                "`kind:` looser (ADR 0121 amendment of 2026-12-10, item 6; amendment of "
+                "2026-12-22, item 3)")
     return None
 
 
@@ -424,6 +502,114 @@ def source_edited(base, cand, was, now):
                for n in differing)
 
 
+def ita_tree(text):
+    """The lines of an `ita.una` as a tree by indentation: [(line, children)], blank lines and
+    comment lines (`--`) left out."""
+    root = []
+    stack = [(-1, root)]
+    for line in text.splitlines():
+        word = line.strip()
+        if not word or word.startswith("--"):
+            continue
+        indent = len(line) - len(line.lstrip(" \t"))
+        while stack[-1][0] >= indent:
+            stack.pop()
+        node = (word, [])
+        stack[-1][1].append(node)
+        stack.append((indent, node[1]))
+    return root
+
+
+def whole(node):
+    """A line and every line below it, as one spec (H2 of the review of #3488: a grant and its
+    limit lines are one grant; dropping or moving a limit widens it)."""
+    word, children = node
+    return word + ("" if not children else " { " + "; ".join(sorted(whole(c) for c in children)) + " }")
+
+
+def capabilities(text):
+    """The items of a `may` line, split at the commas outside brackets."""
+    items, depth, item = [], 0, ""
+    for ch in text:
+        depth += (ch == "[") - (ch == "]")
+        if ch == "," and depth == 0:
+            items.append(item.strip())
+            item = ""
+        else:
+            item += ch
+    return items + [item.strip()] if item.strip() else items
+
+
+def manifest_grants(ita, toml):
+    """The authority and the trust that a package manifest declares (ADR 0121 amendment of
+    2026-12-22, item 3; #3478), each as one spec, so that a spec of the candidate that the base
+    has not is gained:
+      - each grant of `run`'s `grants`, with its limit or item lines (`whole`), as it is, so that
+        a `grant:` directive of the same grant is the same spec; `grants` with words after it
+        (`grants none`) after `run: `;
+      - each capability of a `may` line of `needs`, `trust` or `boundaries`, after the section
+        and the first word of the line above it (the package or the module), a ceiling the
+        package grants (spec/30 §3 rule 1, ADR 0093);
+      - each module of a `trust` line and of `trusted`.
+    In `una.toml`, `[run] grants`, and the rest of the file as one spec, so that any other change
+    counts (fail closed); a file that does not read gives its whole text."""
+    if ita is not None:
+        found = set()
+        for section, lines in ita_tree(ita):
+            for word, children in lines:
+                if section == "run" and (word == "grants" or word.startswith("grants ")):
+                    if word != "grants":
+                        found.add(f"run: {word}")
+                    found |= {whole(c) for c in children}
+                elif section in ("needs", "trust", "boundaries"):
+                    owner = word.split(" ", 1)[0]
+                    if section == "trust" and " modules " in f" {word} ":
+                        found |= {f"trust {owner}: module {m}"
+                                  for m in capabilities(f" {word} ".split(" modules ", 1)[1])}
+                    for line, _ in children:
+                        if line.startswith("may "):
+                            found |= {f"{section} {owner}: may {c}" for c in capabilities(line[4:])}
+                elif section == "trusted":
+                    found.add(f"trusted: {word}")
+        return found
+    if toml is not None:
+        try:
+            doc = tomllib.loads(toml)
+        except tomllib.TOMLDecodeError:
+            return {"una.toml: " + toml}
+        run = doc.get("run")
+        grants = run.pop("grants", None) if isinstance(run, dict) else None
+        if grants is not None and not (isinstance(grants, list) and all(isinstance(g, str) for g in grants)):
+            return {"una.toml: " + toml}
+        return set(grants or ()) | {"una.toml: " + json.dumps(doc, sort_keys=True, default=str)}
+    return set()
+
+
+def case_grants(tree, case):
+    """The grant specs of a conformance case: those of its `grant:` directives and of its
+    manifest's grants."""
+    found = {m.group(1) for line in case.expect[0] for m in [GRANT_LINE.fullmatch(line)] if m}
+    names = dict(case.files)
+    if "ita.una" in names or "una.toml" in names:
+        found |= manifest_grants(tree.text(file_path(case, "ita.una")) if "ita.una" in names else None,
+                                 tree.text(file_path(case, "una.toml")) if "una.toml" in names else None)
+    return found
+
+
+def program_grants(tree, table, path, conformance):
+    """The grant specs of a program of stage 2 at one revision, by its entry path, or None when
+    the revision does not have it: a conformance case's, or its package manifest's."""
+    if path in table:
+        return case_grants(tree, table[path])
+    if conformance:
+        return None
+    ita = tree.text(f"{path}/ita.una", required=False)
+    toml = tree.text(f"{path}/una.toml", required=False)
+    if ita is None and toml is None:
+        return None
+    return manifest_grants(ita, toml)
+
+
 def ledger(tree):
     text = tree.text(LEDGER)
     unsettled = set(re.findall(r'Unsettled\s*\{\s*name:\s*"([^"]*)"', text))
@@ -470,6 +656,13 @@ def justifications(tree, where):
 def error_codes(expect):
     return collections.Counter(m.group(1) for line in expect[0]
                                for m in [ERROR.search(line)] if m)
+
+
+def refused(expect):
+    """Whether a case's expectations refuse the program: an error that `una check` reports. A
+    run-time fault (U6xxx, a run of a program the check accepts) is no refusal, as at stage 2,
+    which reads `una check` alone (M2 of the review of #3488: a crash fix is a conformance fix)."""
+    return any(not code.startswith("U6") for code in error_codes(expect))
 
 
 def non_outcome(expect):
@@ -578,8 +771,19 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, miss
             failures.append(f"{e['case']} (edition {e['edition']}): two justifications")
         else:
             used[key] = e
-    spec_problems = {e["ref"]: spec_rule(cand, e["ref"]) for e in used.values()
+    spec_problems = {e["ref"]: spec_rule_both(base, cand, base_rev, e["ref"]) for e in used.values()
                      if e["kind"] == "conformance-fix"}
+
+    def gained(key):
+        """The grant specs that the case or program of a `conformance-fix` entry gains."""
+        if used.get(key, {}).get("kind") != "conformance-fix":
+            return set()
+        conformance = key[0] in old or key[0] in new
+        before = program_grants(base, old, key[0], conformance)
+        after = program_grants(cand, new, key[0], conformance)
+        # A program the base has not (a new or renamed one) gains every grant it has (H1 of the
+        # review of #3488).
+        return set() if after is None else after - (before or set())
     for key, (what, was, now) in sorted(changes.items()):
         path, edition = key
         e = used.get(key)
@@ -587,7 +791,8 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, miss
         if e is None:
             failures.append(f"{head}: no justification in {CHANGES} added since {base_rev}")
             continue
-        problem = check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spec_problems)
+        problem = check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spec_problems,
+                        gained(key) if now is not None else set())
         if problem:
             failures.append(f"{head}: {e['kind']} {e['ref']!r} (#{e['issue']}): {problem}")
         else:
@@ -603,7 +808,7 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, miss
                 failures.append("  " + excerpt(detail))
                 continue
             problem = check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog,
-                                       spec_problems)
+                                       spec_problems, gained(key))
             if problem:
                 failures.append(f"{head}: {e['kind']} {e['ref']!r} (#{e['issue']}): {problem}")
             else:
@@ -635,7 +840,8 @@ def check_codes(detail, side):
     return collections.Counter(detail["errors"][side])
 
 
-def check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog, spec_problems):
+def check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog, spec_problems,
+                     gained=frozenset()):
     """Whether a justification holds for a difference of stage 2."""
     kind = e["kind"]
     allowed = NARROW_EDITIONS.get(edition, KINDS)
@@ -646,8 +852,11 @@ def check_difference(e, edition, detail, names, unsettled, base_unsettled, chang
     if kind == "conformance-fix" and spec_problems.get(e["ref"]):
         return spec_problems[e["ref"]]
     problem = rule6(e, edition, changelog)
-    if problem or kind in ("fix", "conformance-fix"):
+    if problem or kind == "fix":
         return problem
+    if kind == "conformance-fix":
+        loosens = bool(check_codes(detail, "base")) and not check_codes(detail, "candidate")
+        return bound(e, edition, loosens, gained, changelog)
     if kind == "u7007":
         if e["ref"] not in names:
             return "not a construct of the ledger"
@@ -667,7 +876,8 @@ def check_difference(e, edition, detail, names, unsettled, base_unsettled, chang
     return None
 
 
-def check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spec_problems):
+def check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spec_problems,
+          gained=frozenset()):
     kind, ref = e["kind"], e["ref"]
     allowed = NARROW_EDITIONS.get(edition, KINDS)
     if kind not in allowed:
@@ -675,8 +885,15 @@ def check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spe
     if kind == "conformance-fix" and spec_problems.get(ref):
         return spec_problems[ref]
     problem = rule6(e, edition, changelog)
-    if problem or kind in ("fix", "conformance-fix"):
+    if problem or kind == "fix":
         return problem
+    if kind == "conformance-fix":
+        if now is None:
+            # H1 of the review of #3488: its new copy, at another path or edition, is never
+            # compared, so the bound cannot be checked.
+            return ("a conformance fix of a deleted case, or of one moved to another edition, cannot "
+                    "be held to its bound (ADR 0121 amendment of 2026-12-22, item 3)")
+        return bound(e, edition, refused(was.expect) and not refused(now.expect), gained, changelog)
     if kind == "reformat":
         if now is None:
             return "a deleted or moved case is not a reformat"
@@ -813,7 +1030,9 @@ def self_test():
             return out
 
         sh("init", "-q", "-b", "main")
-        write(SPEC, "## 7. Editions\n\n**Edition `0.3` is a preview** ...\n**Edition `0.4` is a preview** ...\n")
+        SPEC_TEXT = ("## 7. Editions\n\n**Edition `0.3` is a preview** ...\n**Edition `0.4` is a preview** ...\n\n"
+                     "1. A rule.\n2. Another rule.\n\n## 8. Next\n\n3. A rule of another section.\n")
+        write(SPEC, SPEC_TEXT)
         write(SEAL, 'pub const SEAL: &str = "[package]\\nedition = \\"0.1\\"\\n";\n')
         write(LEDGER, 'const A: &[Unsettled] = &[Unsettled {\n    name: "the order",\n    reason: "r",\n}];\n'
                       'pub static LEDGER = [\n    Entry {\n        name: "for ever",\n    },\n];\n')
@@ -835,6 +1054,24 @@ def self_test():
               case(["ok"], body="module m\n-- key: h\n").replace("-- expect: ok\n", "-- expect: ok\n-- grant: console\n"))
         write(f"{CONFORMANCE}/types/old/una.toml", '[package]\nname = "old"\nedition = "0.3"\n')
         write(f"{CONFORMANCE}/types/old/src/main.una", case(["ok"]))
+        # A case whose manifest grants `console` (#3478: a `grant:` directive of a grant the
+        # manifest already holds is not a gained grant).
+        # Its manifest has the shapes of examples/proxy (a grant with limit lines) and a ceiling.
+        granted = ("ita c\n  version 0.1.0\n  edition 0.4\n\nboundaries\n  m\n    may Console[print]\n\n"
+                   "run\n  entry m\n  grants\n    console\n    serve \"http://127.0.0.1:8082\"\n"
+                   "      at most 600 per minute\n      at most 256 at once\n"
+                   "    http \"https://a.example\" get\n      at most 10 per second\n"
+                   "    http \"https://b.example\" get\n")
+        write(f"{CONFORMANCE}/types/i/ita.una", granted)
+        # A case whose run stops at a run-time fault, which `una check` accepts (M2 of the
+        # review of #3488).
+        write(f"{CONFORMANCE}/types/j/ita.una", manifest)
+        write(f"{CONFORMANCE}/types/j/src/main.una", case(["error U6003 at src/main.una:5:1"], body="module m\n-- key: j\n"))
+        write(f"{CONFORMANCE}/types/i/src/main.una", case(["error U2001 at src/main.una:5:1"]))
+        # A package of examples/ at the base, for the grants of stage 2 (#3478).
+        kept = "ita kept\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry m\n  grants\n    console\n"
+        write("examples/kept/ita.una", kept)
+        write("examples/kept/src/main.una", "module m\n-- key: kept\n")
         sh("add", "-A")
         sh("commit", "-q", "-m", "base")
         sh("tag", "v0.6.0")
@@ -886,14 +1123,18 @@ def self_test():
             write(CHANGES, changes(("types/a", "0.4", "unsettled", "late", 7)))
         scenario("unsettled point declared after base", False, unsettled_late)
 
-        def fix():
-            write(A, case(["ok"]))
-            write(CHANGES, changes(("types/a", "0.4", "fix", "-", 8)))
-            write("changelog.d/8-y.md", log(8, "soundness fix, U4001"))
-        scenario("fix", True, fix)
+        moved_error = ["error U2001 at src/main.una:6:1"]  # a changed result, still refused
+
+        def fix(expect=moved_error, line_kind="soundness fix, U4001"):
+            def edits():
+                write(A, case(expect))
+                write(CHANGES, changes(("types/a", "0.4", "fix", "-", 8)))
+                write("changelog.d/8-y.md", log(8, line_kind))
+            return edits
+        scenario("fix", True, fix())
 
         def fix_unlisted():
-            write(A, case(["ok"]))
+            write(A, case(moved_error))
             write(CHANGES, changes(("types/a", "0.4", "fix", "-", 8)))
             write("changelog.d/8-y.md", log(8, "U4001"))
         scenario("fix without a soundness or security entry", False, fix_unlisted)
@@ -901,7 +1142,7 @@ def self_test():
         # D of Owner decision 83: the rule 6 line is strict for every kind.
         def fix_line(line):
             def edits():
-                write(A, case(["ok"]))
+                write(A, case(moved_error))
                 write(CHANGES, changes(("types/a", "0.4", "fix", "-", 8)))
                 write("changelog.d/8-y.md", line)
             return edits
@@ -1012,7 +1253,7 @@ def self_test():
         scenario("B2: edition 0.3 admits reformat (rule 13)", True, reformat_03)
 
         # ADR 0121 amendment of 2026-12-22 (Owner decision 188): a conformance fix.
-        def conformance(target=A, expect=("ok",), case_path="types/a", edition="0.4", ref="spec/13 §7",
+        def conformance(target=A, expect=tuple(moved_error), case_path="types/a", edition="0.4", ref="spec/13 §7",
                         line="- **z** (#12, `spec/13 §7`, a change of the edition `0.4` preview; "
                              "kind: conformance fix)\n", body="module m\n"):
             def edits():
@@ -1040,6 +1281,151 @@ def self_test():
         scenario("conformance fix: a spec rule whose file the candidate lacks fails", False,
                  conformance(ref="spec/12 §7", line="- **z** (#12, `spec/12 §7`, a change of the edition "
                                                     "`0.4` preview; kind: conformance fix)\n"))
+        # #3478, item 2: the spec rule is in the base's specification too.
+        def spec_added():
+            conformance(ref="spec/13 §9", line="- **z** (#12, `spec/13 §9`, a change of the edition "
+                                               "`0.4` preview; kind: conformance fix)\n")()
+            write(SPEC, SPEC_TEXT + "\n## 9. A rule written in the window\n")
+        scenario("conformance fix: a spec rule the candidate adds and the base lacks fails", False, spec_added)
+
+        # #3478, item 3: the spec rule is matched exactly, and the `kind:` item begins with its word.
+        def rule_line(ref, named=None, kind="conformance fix"):
+            return conformance(ref=ref, line=f"- **z** (#12, `{named or ref}`, a change of the edition "
+                                             f"`0.4` preview; kind: {kind})\n")
+        scenario("conformance fix: a line that names `spec/13 §70` does not name `spec/13 §7`", False,
+                 rule_line("spec/13 §7", "spec/13 §70"))
+        scenario("conformance fix: a line that names `spec/13 §7 rule 2` does not name `spec/13 §7`", False,
+                 rule_line("spec/13 §7", "spec/13 §7 rule 2"))
+        scenario("conformance fix: a spec rule with a numbered rule of its section passes", True,
+                 rule_line("spec/13 §7 rule 2"))
+        scenario("conformance fix: a line that names `rule 20` does not name `rule 2`", False,
+                 rule_line("spec/13 §7 rule 2", "spec/13 §7 rule 20"))
+        scenario("conformance fix: a rule number its section lacks fails", False, rule_line("spec/13 §7 rule 99"))
+        scenario("conformance fix: a rule number of another section fails", False, rule_line("spec/13 §7 rule 3"))
+        scenario("conformance fix: a `ref` with trailing text fails", False, rule_line("spec/13 §7 x"))
+        scenario("conformance fix: a `kind:` that negates the kind fails", False,
+                 rule_line("spec/13 §7", kind="soundness fix, not a conformance fix"))
+
+        # #3478, item 1: the bound of item 3 of the amendment of 2026-12-22.
+        looser_line = ("- **z** (#12, `spec/13 §7`, a change of the edition `0.4` preview; "
+                       "kind: conformance fix, looser)\n")
+        scenario("bound: a conformance fix that makes a refused case accepted, line silent on looser, fails",
+                 False, conformance(expect=("ok",)))
+        scenario("bound: a conformance fix that makes a refused case accepted, line says looser, passes",
+                 True, conformance(expect=("ok",), line=looser_line))
+        scenario("bound: a line that says `not looser` does not say looser", False,
+                 conformance(expect=("ok",), line=looser_line.replace("fix, looser", "fix, not looser")))
+        # Item 3 bounds conformance fixes only; rule 17 lets a soundness or security fix change any
+        # edition, so these pass, and a change to that shows here.
+        scenario("not bound: a fix that makes a refused case accepted, line silent on looser, passes", True,
+                 fix(expect=["ok"]))
+
+        def with_grant(spec, target=A, expect=moved_error):
+            return lambda: write(target, case(expect).replace("-- expect:", f"-- grant: {spec}\n-- expect:", 1))
+        def then(*steps):
+            return lambda: [step() for step in steps]
+        scenario("bound: a conformance fix whose case gains a grant fails", False,
+                 then(conformance(), with_grant("net")))
+        scenario("bound: a conformance fix whose case gains a grant fails, even when its line says looser",
+                 False, then(conformance(line=looser_line), with_grant("net")))
+        scenario("not bound: a fix whose case gains a grant passes", True, then(fix(), with_grant("net")))
+        I = f"{CONFORMANCE}/types/i/src/main.una"
+        scenario("bound: a `grant:` of a grant the case's manifest holds is not gained, passes", True,
+                 then(conformance(target=I, case_path="types/i"), with_grant("console", I)))
+        scenario("bound: a grant the case's manifest gains fails", False,
+                 then(conformance(target=I, case_path="types/i"),
+                      lambda: write(f"{CONFORMANCE}/types/i/ita.una", granted + "    clock\n")))
+
+        # H2 of the review of #3488: a grant and its limit lines are one grant.
+        def i_manifest(old, new):
+            assert old in granted, old
+            return then(conformance(target=I, case_path="types/i"),
+                        lambda: write(f"{CONFORMANCE}/types/i/ita.una", granted.replace(old, new)))
+        A_LIMIT = '    http "https://a.example" get\n      at most 10 per second\n'
+        scenario("bound: a limit line dropped from a grant widens it: fails", False,
+                 i_manifest(A_LIMIT, '    http "https://a.example" get\n'))
+        scenario("bound: a limit line moved to another grant widens it: fails", False,
+                 i_manifest(A_LIMIT + '    http "https://b.example" get\n',
+                            '    http "https://a.example" get\n    http "https://b.example" get\n'
+                            '      at most 10 per second\n'))
+        scenario("bound: a limit line dropped from a `serve` grant (examples/proxy's shape) fails", False,
+                 i_manifest("      at most 256 at once\n", ""))
+        scenario("bound: the limit lines of a grant reordered are the same grant: passes", True,
+                 i_manifest("      at most 600 per minute\n      at most 256 at once\n",
+                            "      at most 256 at once\n      at most 600 per minute\n"))
+
+        def shapes():
+            """Every limit or item line of examples/proxy's and examples/orders' grants, dropped,
+            widens its grant (H2 of the review of #3488)."""
+            proxy = ('ita proxy\n  version 0.1.0\n  edition 0.4\n\nrun\n  entry proxy\n  grants\n'
+                     '    serve "http://127.0.0.1:8082"\n      at most 600 per minute\n      at most 256 at once\n'
+                     '    http "https://upstream.example" get\n')
+            orders = ('ita orders\n  version 0.1.0\n  edition 0.4\n\nrun\n  grants\n'
+                      '    serve "http://127.0.0.1:8081"\n      at most 6000 per minute\n      body at most 64 KiB\n'
+                      '    http "http://127.0.0.1:5984" get, put\n\nserve\n  module api\n')
+            missed = []
+            for text in (proxy, orders):
+                for line in text.splitlines(keepends=True):
+                    if line.startswith("      ") and not manifest_grants(text.replace(line, "", 1), None) \
+                            - manifest_grants(text, None):
+                        missed.append(line.strip())
+            return missed
+        missed = shapes()
+        results.append(("bound: each limit line of examples/proxy and examples/orders, dropped, widens its grant",
+                        not missed, missed))
+
+        # M1 of the review of #3488: a ceiling (`may`) and trust widen authority too.
+        scenario("bound: a `may` ceiling widened fails", False,
+                 i_manifest("    may Console[print]\n", "    may Console[print, read]\n"))
+        scenario("bound: a `may` ceiling dropped narrows it: passes", True,
+                 i_manifest("  m\n    may Console[print]\n", "  m\n"))
+        scenario("bound: a need with a `may` ceiling added fails", False,
+                 i_manifest("boundaries\n", 'needs\n  util from path "dep"\n    may Console[print]\n\nboundaries\n'))
+        scenario("bound: a trusted dependency module added fails", False,
+                 i_manifest("boundaries\n", 'trust\n  util modules util.raw\n\nboundaries\n'))
+        scenario("bound: a trusted module added fails", False,
+                 i_manifest("boundaries\n", "trusted\n  m\n\nboundaries\n"))
+
+        # H1 of the review of #3488: a case moved escapes no bound.
+        def replaced():
+            remove(A)
+            remove(f"{CONFORMANCE}/types/a/ita.una")
+            write(f"{CONFORMANCE}/types/z/ita.una", manifest)
+            write(f"{CONFORMANCE}/types/z/src/main.una",
+                  case(["ok"]).replace("-- expect:", "-- grant: console\n-- expect:", 1))
+            write(CHANGES, changes(("types/a", "0.4", "conformance-fix", "spec/13 §7", 12)))
+            write("changelog.d/12-z.md", "- **z** (#12, `spec/13 §7`, a change of the edition `0.4` preview; "
+                                         "kind: conformance fix)\n")
+        scenario("bound: a conformance fix of a case replaced by another path fails", False, replaced)
+
+        def moved_and_accepted():
+            conformance(expect=("ok",))()
+            write(f"{CONFORMANCE}/types/a/ita.una", "ita c\n  version 0.1.0\n  edition 0.5\n")
+            write(A, case(["ok"]).replace("-- expect:", "-- grant: console\n-- expect:", 1))
+        scenario("bound: a conformance fix of a case moved to another edition fails", False, moved_and_accepted)
+
+        # M2 of the review of #3488: a run-time fault is not a refusal.
+        J = f"{CONFORMANCE}/types/j/src/main.una"
+        scenario("bound: a conformance fix from a run-time fault (U6003) to ok, line silent on looser, passes",
+                 True, conformance(target=J, case_path="types/j", expect=("ok",), body="module m\n-- key: j\n"))
+        scenario("bound: a conformance fix from a check error to a run-time fault, line silent on looser, fails",
+                 False, conformance(expect=("error U6003 at src/main.una:5:1",)))
+
+        # L2 of the review of #3488: tokens and section boundaries.
+        scenario("conformance fix: a line that names `spec/13 §7a` does not name `spec/13 §7`", False,
+                 rule_line("spec/13 §7", "spec/13 §7a"))
+        scenario("conformance fix: a line that names `xspec/13 §7` does not name `spec/13 §7`", False,
+                 rule_line("spec/13 §7", "xspec/13 §7"))
+        scenario("conformance fix: a kind word after the `kind:` clause's `)` does not count", False,
+                 conformance(line="- **z** (#12, `spec/13 §7`, a change of the edition `0.4` preview; "
+                                  "kind: soundness fix), conformance fix\n"))
+        scenario("bound: `looser-ish` does not say looser", False,
+                 conformance(expect=("ok",), line=looser_line.replace("fix, looser", "fix, looser-ish")))
+        scenario("bound: `looser` in backquotes says looser", True,
+                 conformance(expect=("ok",), line=looser_line.replace("fix, looser", "fix, `looser`")))
+        scenario("bound: a second `kind:` clause that says looser counts", True,
+                 conformance(expect=("ok",), line=looser_line.replace("fix, looser", "fix; kind: looser")))
+
         scenario("conformance fix: edition 0.3 keeps rule 13 and admits none", False,
                  conformance(target=f"{CONFORMANCE}/types/old/src/main.una", expect=("error U2001 at src/main.una:5:1",),
                              case_path="types/old", edition="0.3",
@@ -1222,17 +1608,124 @@ def self_test():
                   {"h": {"check": {"old": diag2, "new": diag}}}, justify("stricter", "stricter"))
         scenario2("differential: stricter by an added warning alone fails (rule 5: an added error)", "FAIL",
                   {"h": {"check": {"old": diag, "new": diag_warning}}}, justify("stricter", "stricter"))
-        def justify_conformance(line):
+        def justify_conformance(line, ref="spec/13 §7"):
             def edits():
-                write(CHANGES, changes(("types/h", "0.4", "conformance-fix", "spec/13 §7", 11)))
+                write(CHANGES, changes(("types/h", "0.4", "conformance-fix", ref, 11)))
                 write("changelog.d/11-h.md", line)
             return edits
+
+        def conf2(ref, named=None, kind="conformance fix"):
+            return justify_conformance(f"- **x** (#11, `{named or ref}`, a change of the edition `0.4` preview; "
+                                       f"kind: {kind})\n", ref)
         scenario2("differential: a difference justified as a conformance fix with its spec rule passes", "PASS",
                   report_differs, justify_conformance(
                       "- **x** (#11, `spec/13 §7`, a change of the edition `0.4` preview; kind: conformance fix)\n"))
         scenario2("differential: a conformance fix whose rule 6 line names no spec rule fails", "FAIL",
                   report_differs, justify_conformance(
                       "- **x** (#11, a change of the edition `0.4` preview; kind: conformance fix)\n"))
+        # #3478: the stage-2 spec check, the base's spec, and the bound.
+        scenario2("differential: a conformance fix whose spec rule the candidate lacks fails", "FAIL",
+                  report_differs, then(justify_conformance(
+                      "- **x** (#11, `spec/13 §9`, a change of the edition `0.4` preview; kind: conformance fix)\n"),
+                      lambda: write(CHANGES, changes(("types/h", "0.4", "conformance-fix", "spec/13 §9", 11)))))
+        scenario2("differential: a conformance fix whose spec rule the base lacks fails", "FAIL",
+                  report_differs, then(justify_conformance(
+                      "- **x** (#11, `spec/13 §9`, a change of the edition `0.4` preview; kind: conformance fix)\n"),
+                      lambda: write(CHANGES, changes(("types/h", "0.4", "conformance-fix", "spec/13 §9", 11))),
+                      lambda: write(SPEC, SPEC_TEXT + "\n## 9. A rule written in the window\n")))
+        accepts = {"h": {"check": {"old": diag}}}
+        scenario2("differential: a conformance fix that the previous binary refuses and the candidate's "
+                  "accepts, line silent on looser, fails", "FAIL", accepts, justify_conformance(
+                      "- **x** (#11, `spec/13 §7`, a change of the edition `0.4` preview; kind: conformance fix)\n"))
+        scenario2("differential: the same, line says looser, passes", "PASS", accepts, justify_conformance(
+                      "- **x** (#11, `spec/13 §7`, a change of the edition `0.4` preview; kind: conformance fix, "
+                      "looser)\n"))
+        scenario2("differential: not bound: a fix that the previous binary refuses and the candidate's "
+                  "accepts, line silent on looser, passes", "PASS", accepts, justify("fix", "soundness fix"))
+
+        def justify_kept(grants="", kind="conformance-fix"):
+            def edits():
+                write("examples/kept/ita.una", kept + grants)
+                if kind == "fix":
+                    write(CHANGES, changes(("examples/kept", "0.5", "fix", "-", 13)))
+                    write("changelog.d/13-k.md", log(13, "soundness fix", "0.5"))
+                else:
+                    write(CHANGES, changes(("examples/kept", "0.5", "conformance-fix", "spec/13 §7", 13)))
+                    write("changelog.d/13-k.md", "- **k** (#13, `spec/13 §7`, a change of the edition `0.5` "
+                                                 "preview; kind: conformance fix)\n")
+            return edits
+        kept_differs = {"kept": {"report": {"new": {"schema": "una.report/3", "native": {"linker": "x"},
+                                                    "proven": {"semantic": 1}}}}}
+        scenario2("differential: a conformance fix of a package of examples/ that keeps its grants passes",
+                  "PASS", kept_differs, justify_kept())
+        scenario2("differential: a conformance fix of a package of examples/ that gains a grant fails", "FAIL",
+                  kept_differs, justify_kept("    clock\n"))
+        scenario2("differential: not bound: a fix of a package of examples/ that gains a grant passes", "PASS",
+                  kept_differs, justify_kept("    clock\n", kind="fix"))
+        # L3 of the review of #3488: the checks of stage 1, at stage 2 too.
+        for name, ref, named, kind, verdict in (
+                ("a line that names `spec/13 §70` does not name `spec/13 §7`", "spec/13 §7", "spec/13 §70", None, "FAIL"),
+                ("a line that names `spec/13 §7 rule 2` does not name `spec/13 §7`", "spec/13 §7", "spec/13 §7 rule 2",
+                 None, "FAIL"),
+                ("a line that names `rule 20` does not name `rule 2`", "spec/13 §7 rule 2", "spec/13 §7 rule 20", None,
+                 "FAIL"),
+                ("a numbered rule of its section passes", "spec/13 §7 rule 2", None, None, "PASS"),
+                ("a rule number its section lacks fails", "spec/13 §7 rule 99", None, None, "FAIL"),
+                ("a rule number of another section fails", "spec/13 §7 rule 3", None, None, "FAIL"),
+                ("a `ref` with trailing text fails", "spec/13 §7 x", None, None, "FAIL"),
+                ("a `kind:` that negates the kind fails", "spec/13 §7", None, "soundness fix, not a conformance fix",
+                 "FAIL")):
+            scenario2(f"differential: conformance fix: {name}", verdict, report_differs,
+                      conf2(ref, named, kind or "conformance fix"))
+        scenario2("differential: bound: a line that says `not looser` does not say looser", "FAIL", accepts,
+                  conf2("spec/13 §7", kind="conformance fix, not looser"))
+        scenario2("differential: bound: a run-time fault (U6003) turned into a run that ends, line silent on "
+                  "looser, passes", "PASS",
+                  {"h": {"run": {"old": {"schema": "una.run/1", "status": "error", "output": [], "trace": []}}}},
+                  conf2("spec/13 §7"))
+
+        def i_keyed(grant=None):
+            def edits():
+                text = case(["error U2001 at src/main.una:6:1"], body="module m\n-- key: i\n")
+                write(f"{CONFORMANCE}/types/i/src/main.una",
+                      text if grant is None else text.replace("-- expect:", f"-- grant: {grant}\n-- expect:", 1))
+                write(CHANGES, changes(("types/i", "0.4", "conformance-fix", "spec/13 §7", 14)))
+                write("changelog.d/14-i.md", "- **i** (#14, `spec/13 §7`, a change of the edition `0.4` preview; "
+                                             "kind: conformance fix)\n")
+            return edits
+        i_differs = {"i": {"report": {"new": {"schema": "una.report/3", "native": {"linker": "x"},
+                                              "proven": {"semantic": 1}}}}}
+        scenario2("differential: bound: a `grant:` of a grant the case's manifest holds is not gained, passes",
+                  "PASS", i_differs, i_keyed("console"))
+        scenario2("differential: bound: a conformance case that gains a `grant:` fails", "FAIL", i_differs,
+                  i_keyed("net"))
+        scenario2("differential: bound: a gained grant fails even when the line says looser", "FAIL", kept_differs,
+                  then(justify_kept("    clock\n"),
+                       lambda: write("changelog.d/13-k.md", "- **k** (#13, `spec/13 §7`, a change of the edition "
+                                                            "`0.5` preview; kind: conformance fix, looser)\n")))
+
+        # H1 of the review of #3488: a renamed program gains every grant it has.
+        def h_renamed():
+            os.rename(os.path.join(tmp, CONFORMANCE, "types/h"), os.path.join(tmp, CONFORMANCE, "types/h2"))
+            path = os.path.join(tmp, CONFORMANCE, "types/h2/src/main.una")
+            text = open(path, encoding="utf-8").read()
+            write(f"{CONFORMANCE}/types/h2/src/main.una", text.replace("-- grant: console\n",
+                                                                         "-- grant: console\n-- grant: clock\n"))
+            write(CHANGES, changes(("types/h", "0.4", "conformance-fix", "spec/13 §7", 11),
+                                   ("types/h2", "0.4", "conformance-fix", "spec/13 §7", 11)))
+            write("changelog.d/11-h.md", "- **x** (#11, `spec/13 §7`, a change of the edition `0.4` preview; "
+                                         "kind: conformance fix)\n")
+        scenario2("differential: bound: a case renamed with a grant added fails", "FAIL", report_differs, h_renamed)
+
+        def kept_renamed():
+            os.rename(os.path.join(tmp, "examples/kept"), os.path.join(tmp, "examples/kept2"))
+            write("examples/kept2/ita.una", kept + "    clock\n")
+            write(CHANGES, changes(("examples/kept", "0.5", "conformance-fix", "spec/13 §7", 13),
+                                   ("examples/kept2", "0.5", "conformance-fix", "spec/13 §7", 13)))
+            write("changelog.d/13-k.md", "- **k** (#13, `spec/13 §7`, a change of the edition `0.5` preview; "
+                                         "kind: conformance fix)\n")
+        scenario2("differential: bound: a package of examples/ renamed with a grant added fails", "FAIL",
+                  kept_differs, kept_renamed)
         scenario2("differential: a reformat never justifies a difference", "FAIL",
                   report_differs, justify("reformat", "reformat"))
         scenario2("differential: a justification of no change fails", "FAIL", {}, justify("fix", "soundness fix"))
