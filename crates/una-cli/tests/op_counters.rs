@@ -18,6 +18,8 @@
 //!   are inline and call no `una_rt_fixed`;
 //! - unary `-` on `I32`, of a raw value and of a parameter, with raw `+`, `-`, `*` and
 //!   conversions beside it (ADR 0107 rules 1 and 4, P2a, #3351), which call no `una_rt_int_neg`;
+//! - Euclidean `/` and `mod` on `I32` by literals of each sign (ADR 0107 rule 1, #3352), which
+//!   call no `una_rt_int_div` nor `una_rt_int_mod`;
 //! - the minimal shapes of #3161 (`at` then `or_else` over a `List[Int]`), #3162 (`==` on
 //!   `Option[U8]`) and an append to a list in a record field across calls (#3026, #3065);
 //! - kernels 2 to 4 of the ADR 0107 amendment of 2026-12-20, item 12: `at` then `or_else` over a
@@ -231,6 +233,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("listsum", 1),
     ("mix", 1),
     ("neg_i32", 1),
+    ("div_i32", 1),
     ("options_into_generic", 1),
     ("raw_calls_u32", 1),
     ("raw_loop_join", 2),
@@ -1339,6 +1342,34 @@ mixed(n: Int) -> I32
     const tripled = low * 3
     const step = tripled + negated
     total = total.wrapping_add(by: step).wrapping_add(by: flip(i.to_i32()))
+  total
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"{mixed(SIZE)}\")
+";
+
+/// ADR 0107 rule 1 (:56), #3352: per iteration, the Euclidean `/` and `mod` of an `I32` that
+/// runs from -50,000 upward, by 7 and by -7. The word path called `una_rt_int_div` or
+/// `una_rt_int_mod` for each, four times per iteration; the raw path calls neither. (A variable
+/// divisor in a verified program needs a guard on `Int`, whose own `/` or `mod` is a word
+/// operation; the unit tests of `una-codegen` and `native_faults` cover raw divisors.)
+const DIV_I32: &str = "module main
+
+--- The sum, over `i` in `0..<n`, of the Euclidean quotients and remainders of `i - 50000` by
+--- 7 and by -7, as `I32`.
+mixed(n: Int) -> I32
+  requires n >= 0 and n <= 100000
+=
+  var total: I32 = 0
+  for i in 0..<n
+    const a = i.to_i32() - 50000
+    const q = a / 7
+    const r = a mod 7
+    const p = a / -7
+    const m = a mod -7
+    total = total.wrapping_add(by: q).wrapping_add(by: r).wrapping_add(by: p).wrapping_add(by: m)
   total
 
 pub main() -> Unit
@@ -3006,4 +3037,68 @@ fn raw_loop_state_work_per_iteration_is_constant_3353() {
                 == (pair[1].1, pair[1].2, pair[1].3, pair[1].4)),
         "the work besides the budget grows with the size: {fixed:?}"
     );
+}
+
+/// ADR 0107 rule 1 (:56), #3352, the counted measure of ADR 0132 rule 17: Euclidean `/` and
+/// `mod` on `I32` by literals of each sign call no `una_rt_int_div` nor `una_rt_int_mod`, where
+/// the word path's code calls one of them for each, four times per iteration. The rest of the
+/// report is pinned as observed.
+#[test]
+fn raw_division_calls_no_runtime_function_3352() {
+    check(&Kernel {
+        name: "div_i32",
+        source: Source::Shape(DIV_I32),
+        sizes: [1_000, 10_000],
+        output: ["6006\n", "59996\n"],
+        counts: [
+            &[
+                "objects allocated: 3",
+                "retains: 1",
+                "releases: 3",
+                "runtime calls: 1021",
+                "runtime calls to una_rt_budget: 1000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_enter: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_release: 3",
+                "runtime calls to una_rt_retain: 1",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+            &[
+                "objects allocated: 3",
+                "retains: 1",
+                "releases: 3",
+                "runtime calls: 10021",
+                "runtime calls to una_rt_budget: 10000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_enter: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 1",
+                "runtime calls to una_rt_leave: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_release: 3",
+                "runtime calls to una_rt_retain: 1",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 3",
+                "runtime calls to una_rt_text_literal: 1",
+            ],
+        ],
+    });
 }

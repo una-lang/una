@@ -1015,3 +1015,128 @@ fn raw_parameters_fault_inside_their_callee_in_both_engines_3319() {
         );
     }
 }
+
+/// The helpers of the raw division canaries (#3352): on each type of 32 bits or fewer, `/` and
+/// `mod` whose left operand is raw, the result of a method, and the same of two parameters,
+/// which a direct call passes raw (P2b of #3319).
+fn raw_division_helpers() -> String {
+    let mut text = String::new();
+    for int in ["I8", "I16", "I32", "U8", "U16", "U32"] {
+        let name = int.to_lowercase();
+        for (op, symbol) in [("div", "/"), ("mod", "mod")] {
+            text.push_str(&format!(
+                "{op}_{name}(x: {int}, y: {int}) -> {int} = x.bit_or(mask: 0) {symbol} y\n\n\
+                 {op}_params_{name}(x: {int}, y: {int}) -> {int} = x {symbol} y\n\n"
+            ));
+        }
+    }
+    // One newline after the last helper, as `module` adds the blank line before `main`.
+    text.truncate(text.trim_end().len());
+    text.push('\n');
+    text
+}
+
+/// ADR 0107 rule 1 (:56) and `spec/18 §2`, #3352: raw `/` and `mod` on every type of 32 bits or
+/// fewer fault on a zero divisor with the interpreter's message, U8001 and exit code 3, of a raw
+/// operand and of two parameters alike; their twins, Euclidean on negative operands, run on
+/// with the interpreter's values. On the signed types the least value divided by -1 faults with
+/// the `overflow` message, and its twin, the least value plus one divided by -1, and the least
+/// value mod -1, which is 0, run on.
+#[test]
+fn raw_division_faults_in_both_engines_3352() {
+    let div = "`div` by zero, which a proof obligation excludes once tier 1 verifies it";
+    let rem = "`mod` by zero, which a proof obligation excludes once tier 1 verifies it";
+    let helpers = raw_division_helpers();
+    let mut cases: Vec<(String, String, String, String, String)> = Vec::new();
+    for (int, least, greatest) in [
+        ("I8", -128_i64, 127_i64),
+        ("I16", -32768, 32767),
+        ("I32", -2_147_483_648, 2_147_483_647),
+    ] {
+        let name = int.to_lowercase();
+        cases.push((
+            format!("raw-div-zero-{name}"),
+            format!("div_{name}(-7, y: 2)"),
+            "-4".to_owned(),
+            format!("div_{name}(-7, y: 0)"),
+            div.to_owned(),
+        ));
+        cases.push((
+            format!("raw-div-params-zero-{name}"),
+            format!("div_params_{name}(-7, y: -2)"),
+            "4".to_owned(),
+            format!("div_params_{name}({greatest}, y: 0)"),
+            div.to_owned(),
+        ));
+        cases.push((
+            format!("raw-mod-zero-{name}"),
+            format!("mod_{name}(-7, y: -2)"),
+            "1".to_owned(),
+            format!("mod_{name}({least}, y: 0)"),
+            rem.to_owned(),
+        ));
+        cases.push((
+            format!("raw-mod-params-zero-{name}"),
+            format!("mod_params_{name}({least}, y: -1)"),
+            "0".to_owned(),
+            format!("mod_params_{name}(-1, y: 0)"),
+            rem.to_owned(),
+        ));
+        cases.push((
+            format!("raw-min-div-{name}"),
+            format!("div_{name}({}, y: -1)", least + 1),
+            greatest.to_string(),
+            format!("div_{name}({least}, y: -1)"),
+            outside("div", int),
+        ));
+        cases.push((
+            format!("raw-min-div-params-{name}"),
+            format!("div_params_{name}({least}, y: {greatest})"),
+            "-2".to_owned(),
+            format!("div_params_{name}({least}, y: -1)"),
+            outside("div", int),
+        ));
+    }
+    for (int, greatest) in [("U8", 255_i64), ("U16", 65535), ("U32", 4_294_967_295)] {
+        let name = int.to_lowercase();
+        cases.push((
+            format!("raw-div-zero-{name}"),
+            format!("div_{name}({greatest}, y: 2)"),
+            (greatest / 2).to_string(),
+            format!("div_{name}({greatest}, y: 0)"),
+            div.to_owned(),
+        ));
+        cases.push((
+            format!("raw-div-params-zero-{name}"),
+            format!("div_params_{name}(7, y: {greatest})"),
+            "0".to_owned(),
+            format!("div_params_{name}(0, y: 0)"),
+            div.to_owned(),
+        ));
+        cases.push((
+            format!("raw-mod-zero-{name}"),
+            format!("mod_{name}({greatest}, y: {})", greatest - 1),
+            "1".to_owned(),
+            format!("mod_{name}({greatest}, y: 0)"),
+            rem.to_owned(),
+        ));
+        cases.push((
+            format!("raw-mod-params-zero-{name}"),
+            format!("mod_params_{name}({greatest}, y: 7)"),
+            (greatest % 7).to_string(),
+            format!("mod_params_{name}(1, y: 0)"),
+            rem.to_owned(),
+        ));
+    }
+    for (name, inside, printed, past, message) in &cases {
+        agree(
+            name,
+            &module(
+                &helpers,
+                &[&format!("\"{{{inside}}}\""), &format!("\"{{{past}}}\"")],
+            ),
+            &format!("{printed}\n"),
+            Some(message),
+        );
+    }
+}

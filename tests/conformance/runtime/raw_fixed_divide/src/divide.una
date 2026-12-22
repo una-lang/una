@@ -1,0 +1,314 @@
+-- test: raw `/` and `mod` on the six types of 32 bits or fewer, which native code computes inline on the raw integer outside `exact` code (ADR 0107 rule 1, #3352), are Euclidean and give the interpreter's results at the edges of each type, negative operands and the least value by -1 among them, with word, raw and literal divisors
+-- spec: spec/18 §2, §3
+-- grant: console
+-- expect: run-output "I8 div: 1 2 19 64 x x -128 -64 -19 -2 -2 1 1 19 64 127 x -127 -64 -19 -2 -1 1 1 1 4 7 x -7 -4 -1 -1 -1 1 1 1 1 2 x -2 -1 -1 -1 -1 1 1 1 1 1 x -1 -1 -1 -1 -1 0 0 0 0 0 x 0 0 0 0 0 0 0 0 0 -1 x 1 0 0 0 0 0 0 0 -1 -2 x 2 1 0 0 0 0 0 -1 -3 -7 x 7 3 1 0 0 0 0 -18 -63 -126 x 126 63 18 1 0 0 -1 -18 -63 -127 x 127 63 18 1 1"
+-- expect: run-output "I8 mod: 0 126 5 0 0 x 0 0 5 124 126 1 0 6 1 0 x 0 1 6 125 0 121 120 0 1 0 x 0 1 0 119 120 126 125 5 0 0 x 0 0 5 124 125 127 126 6 1 0 x 0 1 6 125 126 0 0 0 0 0 x 0 0 0 0 0 1 1 1 1 0 x 0 1 1 1 1 2 2 2 0 0 x 0 0 2 2 2 7 7 0 1 0 x 0 1 0 7 7 126 126 0 0 0 x 0 0 0 0 126 127 0 1 1 0 x 0 1 1 1 0"
+-- expect: run-output "I8 raw div: 1 2 19 64 x x -128 -64 -19 -2 -2 1 1 19 64 127 x -127 -64 -19 -2 -1 1 1 1 4 7 x -7 -4 -1 -1 -1 1 1 1 1 2 x -2 -1 -1 -1 -1 1 1 1 1 1 x -1 -1 -1 -1 -1 0 0 0 0 0 x 0 0 0 0 0 0 0 0 0 -1 x 1 0 0 0 0 0 0 0 -1 -2 x 2 1 0 0 0 0 0 -1 -3 -7 x 7 3 1 0 0 0 0 -18 -63 -126 x 126 63 18 1 0 0 -1 -18 -63 -127 x 127 63 18 1 1"
+-- expect: run-output "I8 raw mod: 0 126 5 0 0 x 0 0 5 124 126 1 0 6 1 0 x 0 1 6 125 0 121 120 0 1 0 x 0 1 0 119 120 126 125 5 0 0 x 0 0 5 124 125 127 126 6 1 0 x 0 1 6 125 126 0 0 0 0 0 x 0 0 0 0 0 1 1 1 1 0 x 0 1 1 1 1 2 2 2 0 0 x 0 0 2 2 2 7 7 0 1 0 x 0 1 0 7 7 126 126 0 0 0 x 0 0 0 0 126 127 0 1 1 0 x 0 1 1 1 0"
+-- expect: run-output "I8 lit: -19,5 -19,6 -1,0 -1,5 -1,6 0,0 0,1 0,2 1,0 18,0 18,1"
+-- expect: run-output "I16 div: 1 2 4682 16384 x x -32768 -16384 -4682 -2 -2 1 1 4681 16384 32767 x -32767 -16384 -4681 -2 -1 1 1 1 4 7 x -7 -4 -1 -1 -1 1 1 1 1 2 x -2 -1 -1 -1 -1 1 1 1 1 1 x -1 -1 -1 -1 -1 0 0 0 0 0 x 0 0 0 0 0 0 0 0 0 -1 x 1 0 0 0 0 0 0 0 -1 -2 x 2 1 0 0 0 0 0 -1 -3 -7 x 7 3 1 0 0 0 0 -4680 -16383 -32766 x 32766 16383 4680 1 0 0 -1 -4681 -16383 -32767 x 32767 16383 4681 1 1"
+-- expect: run-output "I16 mod: 0 32766 6 0 0 x 0 0 6 32764 32766 1 0 0 1 0 x 0 1 0 32765 0 32761 32760 0 1 0 x 0 1 0 32759 32760 32766 32765 5 0 0 x 0 0 5 32764 32765 32767 32766 6 1 0 x 0 1 6 32765 32766 0 0 0 0 0 x 0 0 0 0 0 1 1 1 1 0 x 0 1 1 1 1 2 2 2 0 0 x 0 0 2 2 2 7 7 0 1 0 x 0 1 0 7 7 32766 32766 6 0 0 x 0 0 6 0 32766 32767 0 0 1 0 x 0 1 0 1 0"
+-- expect: run-output "I16 raw div: 1 2 4682 16384 x x -32768 -16384 -4682 -2 -2 1 1 4681 16384 32767 x -32767 -16384 -4681 -2 -1 1 1 1 4 7 x -7 -4 -1 -1 -1 1 1 1 1 2 x -2 -1 -1 -1 -1 1 1 1 1 1 x -1 -1 -1 -1 -1 0 0 0 0 0 x 0 0 0 0 0 0 0 0 0 -1 x 1 0 0 0 0 0 0 0 -1 -2 x 2 1 0 0 0 0 0 -1 -3 -7 x 7 3 1 0 0 0 0 -4680 -16383 -32766 x 32766 16383 4680 1 0 0 -1 -4681 -16383 -32767 x 32767 16383 4681 1 1"
+-- expect: run-output "I16 raw mod: 0 32766 6 0 0 x 0 0 6 32764 32766 1 0 0 1 0 x 0 1 0 32765 0 32761 32760 0 1 0 x 0 1 0 32759 32760 32766 32765 5 0 0 x 0 0 5 32764 32765 32767 32766 6 1 0 x 0 1 6 32765 32766 0 0 0 0 0 x 0 0 0 0 0 1 1 1 1 0 x 0 1 1 1 1 2 2 2 0 0 x 0 0 2 2 2 7 7 0 1 0 x 0 1 0 7 7 32766 32766 6 0 0 x 0 0 6 0 32766 32767 0 0 1 0 x 0 1 0 1 0"
+-- expect: run-output "I16 lit: -4682,6 -4681,0 -1,0 -1,5 -1,6 0,0 0,1 0,2 1,0 4680,6 4681,0"
+-- expect: run-output "I32 div: 1 2 306783379 1073741824 x x -2147483648 -1073741824 -306783379 -2 -2 1 1 306783379 1073741824 2147483647 x -2147483647 -1073741824 -306783379 -2 -1 1 1 1 4 7 x -7 -4 -1 -1 -1 1 1 1 1 2 x -2 -1 -1 -1 -1 1 1 1 1 1 x -1 -1 -1 -1 -1 0 0 0 0 0 x 0 0 0 0 0 0 0 0 0 -1 x 1 0 0 0 0 0 0 0 -1 -2 x 2 1 0 0 0 0 0 -1 -3 -7 x 7 3 1 0 0 0 0 -306783378 -1073741823 -2147483646 x 2147483646 1073741823 306783378 1 0 0 -1 -306783378 -1073741823 -2147483647 x 2147483647 1073741823 306783378 1 1"
+-- expect: run-output "I32 mod: 0 2147483646 5 0 0 x 0 0 5 2147483644 2147483646 1 0 6 1 0 x 0 1 6 2147483645 0 2147483641 2147483640 0 1 0 x 0 1 0 2147483639 2147483640 2147483646 2147483645 5 0 0 x 0 0 5 2147483644 2147483645 2147483647 2147483646 6 1 0 x 0 1 6 2147483645 2147483646 0 0 0 0 0 x 0 0 0 0 0 1 1 1 1 0 x 0 1 1 1 1 2 2 2 0 0 x 0 0 2 2 2 7 7 0 1 0 x 0 1 0 7 7 2147483646 2147483646 0 0 0 x 0 0 0 0 2147483646 2147483647 0 1 1 0 x 0 1 1 1 0"
+-- expect: run-output "I32 raw div: 1 2 306783379 1073741824 x x -2147483648 -1073741824 -306783379 -2 -2 1 1 306783379 1073741824 2147483647 x -2147483647 -1073741824 -306783379 -2 -1 1 1 1 4 7 x -7 -4 -1 -1 -1 1 1 1 1 2 x -2 -1 -1 -1 -1 1 1 1 1 1 x -1 -1 -1 -1 -1 0 0 0 0 0 x 0 0 0 0 0 0 0 0 0 -1 x 1 0 0 0 0 0 0 0 -1 -2 x 2 1 0 0 0 0 0 -1 -3 -7 x 7 3 1 0 0 0 0 -306783378 -1073741823 -2147483646 x 2147483646 1073741823 306783378 1 0 0 -1 -306783378 -1073741823 -2147483647 x 2147483647 1073741823 306783378 1 1"
+-- expect: run-output "I32 raw mod: 0 2147483646 5 0 0 x 0 0 5 2147483644 2147483646 1 0 6 1 0 x 0 1 6 2147483645 0 2147483641 2147483640 0 1 0 x 0 1 0 2147483639 2147483640 2147483646 2147483645 5 0 0 x 0 0 5 2147483644 2147483645 2147483647 2147483646 6 1 0 x 0 1 6 2147483645 2147483646 0 0 0 0 0 x 0 0 0 0 0 1 1 1 1 0 x 0 1 1 1 1 2 2 2 0 0 x 0 0 2 2 2 7 7 0 1 0 x 0 1 0 7 7 2147483646 2147483646 0 0 0 x 0 0 0 0 2147483646 2147483647 0 1 1 0 x 0 1 1 1 0"
+-- expect: run-output "I32 lit: -306783379,5 -306783379,6 -1,0 -1,5 -1,6 0,0 0,1 0,2 1,0 306783378,0 306783378,1"
+-- expect: run-output "U8 div: x 0 0 0 0 0 0 0 x 1 0 0 0 0 0 0 x 2 1 0 0 0 0 0 x 7 3 1 0 0 0 0 x 127 63 18 1 0 0 0 x 128 64 18 1 1 0 0 x 254 127 36 2 1 1 0 x 255 127 36 2 1 1 1"
+-- expect: run-output "U8 mod: x 0 0 0 0 0 0 0 x 0 1 1 1 1 1 1 x 0 0 2 2 2 2 2 x 0 1 0 7 7 7 7 x 0 1 1 0 127 127 127 x 0 0 2 1 0 128 128 x 0 0 2 0 126 0 254 x 0 1 3 1 127 1 0"
+-- expect: run-output "U8 raw div: x 0 0 0 0 0 0 0 x 1 0 0 0 0 0 0 x 2 1 0 0 0 0 0 x 7 3 1 0 0 0 0 x 127 63 18 1 0 0 0 x 128 64 18 1 1 0 0 x 254 127 36 2 1 1 0 x 255 127 36 2 1 1 1"
+-- expect: run-output "U8 raw mod: x 0 0 0 0 0 0 0 x 0 1 1 1 1 1 1 x 0 0 2 2 2 2 2 x 0 1 0 7 7 7 7 x 0 1 1 0 127 127 127 x 0 0 2 1 0 128 128 x 0 0 2 0 126 0 254 x 0 1 3 1 127 1 0"
+-- expect: run-output "U8 lit: 0,0 0,1 0,2 1,0 18,1 18,2 36,2 36,3"
+-- expect: run-output "U16 div: x 0 0 0 0 0 0 0 x 1 0 0 0 0 0 0 x 2 1 0 0 0 0 0 x 7 3 1 0 0 0 0 x 32767 16383 4681 1 0 0 0 x 32768 16384 4681 1 1 0 0 x 65534 32767 9362 2 1 1 0 x 65535 32767 9362 2 1 1 1"
+-- expect: run-output "U16 mod: x 0 0 0 0 0 0 0 x 0 1 1 1 1 1 1 x 0 0 2 2 2 2 2 x 0 1 0 7 7 7 7 x 0 1 0 0 32767 32767 32767 x 0 0 1 1 0 32768 32768 x 0 0 0 0 32766 0 65534 x 0 1 1 1 32767 1 0"
+-- expect: run-output "U16 raw div: x 0 0 0 0 0 0 0 x 1 0 0 0 0 0 0 x 2 1 0 0 0 0 0 x 7 3 1 0 0 0 0 x 32767 16383 4681 1 0 0 0 x 32768 16384 4681 1 1 0 0 x 65534 32767 9362 2 1 1 0 x 65535 32767 9362 2 1 1 1"
+-- expect: run-output "U16 raw mod: x 0 0 0 0 0 0 0 x 0 1 1 1 1 1 1 x 0 0 2 2 2 2 2 x 0 1 0 7 7 7 7 x 0 1 0 0 32767 32767 32767 x 0 0 1 1 0 32768 32768 x 0 0 0 0 32766 0 65534 x 0 1 1 1 32767 1 0"
+-- expect: run-output "U16 lit: 0,0 0,1 0,2 1,0 4681,0 4681,1 9362,0 9362,1"
+-- expect: run-output "U32 div: x 0 0 0 0 0 0 0 x 1 0 0 0 0 0 0 x 2 1 0 0 0 0 0 x 7 3 1 0 0 0 0 x 2147483647 1073741823 306783378 1 0 0 0 x 2147483648 1073741824 306783378 1 1 0 0 x 4294967294 2147483647 613566756 2 1 1 0 x 4294967295 2147483647 613566756 2 1 1 1"
+-- expect: run-output "U32 mod: x 0 0 0 0 0 0 0 x 0 1 1 1 1 1 1 x 0 0 2 2 2 2 2 x 0 1 0 7 7 7 7 x 0 1 1 0 2147483647 2147483647 2147483647 x 0 0 2 1 0 2147483648 2147483648 x 0 0 2 0 2147483646 0 4294967294 x 0 1 3 1 2147483647 1 0"
+-- expect: run-output "U32 raw div: x 0 0 0 0 0 0 0 x 1 0 0 0 0 0 0 x 2 1 0 0 0 0 0 x 7 3 1 0 0 0 0 x 2147483647 1073741823 306783378 1 0 0 0 x 2147483648 1073741824 306783378 1 1 0 0 x 4294967294 2147483647 613566756 2 1 1 0 x 4294967295 2147483647 613566756 2 1 1 1"
+-- expect: run-output "U32 raw mod: x 0 0 0 0 0 0 0 x 0 1 1 1 1 1 1 x 0 0 2 2 2 2 2 x 0 1 0 7 7 7 7 x 0 1 1 0 2147483647 2147483647 2147483647 x 0 0 2 1 0 2147483648 2147483648 x 0 0 2 0 2147483646 0 4294967294 x 0 1 3 1 2147483647 1 0"
+-- expect: run-output "U32 lit: 0,0 0,1 0,2 1,0 306783378,1 306783378,2 613566756,2 613566756,3"
+module divide
+
+--- `/` and `mod` of a raw `I8` `r`, the result of a method, by each edge `b` of `xs`, a
+--- word, and by `s`, raw too; and by the literal 7. A zero
+--- divisor, and a quotient that would leave `I8`, is `x`: its guard computes on `Int`.
+divide_i8(xs: List[I8]) -> Unit
+  uses @console: Console[print]
+=
+  var div = ""
+  var rem = ""
+  var raw_div = ""
+  var raw_rem = ""
+  var lit = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const q7 = r / 7
+    const m7 = r mod 7
+    lit = "{lit} {q7},{m7}"
+    for b in xs
+      const s = b.bit_or(mask: 0)
+      div = if b != 0 and r.to_int() / b.to_int() in -128..127
+        const v = r / b
+        "{div} {v}"
+      else
+        "{div} x"
+      rem = if b != 0 and r.to_int() mod b.to_int() in -128..127
+        const v = r mod b
+        "{rem} {v}"
+      else
+        "{rem} x"
+      raw_div = if s != 0 and r.to_int() / s.to_int() in -128..127
+        const v = r / s
+        "{raw_div} {v}"
+      else
+        "{raw_div} x"
+      raw_rem = if s != 0 and r.to_int() mod s.to_int() in -128..127
+        const v = r mod s
+        "{raw_rem} {v}"
+      else
+        "{raw_rem} x"
+  @console.print("I8 div:{div}")
+  @console.print("I8 mod:{rem}")
+  @console.print("I8 raw div:{raw_div}")
+  @console.print("I8 raw mod:{raw_rem}")
+  @console.print("I8 lit:{lit}")
+
+--- `/` and `mod` of a raw `I16` `r`, the result of a method, by each edge `b` of `xs`, a
+--- word, and by `s`, raw too; and by the literal 7. A zero
+--- divisor, and a quotient that would leave `I16`, is `x`: its guard computes on `Int`.
+divide_i16(xs: List[I16]) -> Unit
+  uses @console: Console[print]
+=
+  var div = ""
+  var rem = ""
+  var raw_div = ""
+  var raw_rem = ""
+  var lit = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const q7 = r / 7
+    const m7 = r mod 7
+    lit = "{lit} {q7},{m7}"
+    for b in xs
+      const s = b.bit_or(mask: 0)
+      div = if b != 0 and r.to_int() / b.to_int() in -32768..32767
+        const v = r / b
+        "{div} {v}"
+      else
+        "{div} x"
+      rem = if b != 0 and r.to_int() mod b.to_int() in -32768..32767
+        const v = r mod b
+        "{rem} {v}"
+      else
+        "{rem} x"
+      raw_div = if s != 0 and r.to_int() / s.to_int() in -32768..32767
+        const v = r / s
+        "{raw_div} {v}"
+      else
+        "{raw_div} x"
+      raw_rem = if s != 0 and r.to_int() mod s.to_int() in -32768..32767
+        const v = r mod s
+        "{raw_rem} {v}"
+      else
+        "{raw_rem} x"
+  @console.print("I16 div:{div}")
+  @console.print("I16 mod:{rem}")
+  @console.print("I16 raw div:{raw_div}")
+  @console.print("I16 raw mod:{raw_rem}")
+  @console.print("I16 lit:{lit}")
+
+--- `/` and `mod` of a raw `I32` `r`, the result of a method, by each edge `b` of `xs`, a
+--- word, and by `s`, raw too; and by the literal 7. A zero
+--- divisor, and a quotient that would leave `I32`, is `x`: its guard computes on `Int`.
+divide_i32(xs: List[I32]) -> Unit
+  uses @console: Console[print]
+=
+  var div = ""
+  var rem = ""
+  var raw_div = ""
+  var raw_rem = ""
+  var lit = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const q7 = r / 7
+    const m7 = r mod 7
+    lit = "{lit} {q7},{m7}"
+    for b in xs
+      const s = b.bit_or(mask: 0)
+      div = if b != 0 and r.to_int() / b.to_int() in -2147483648..2147483647
+        const v = r / b
+        "{div} {v}"
+      else
+        "{div} x"
+      rem = if b != 0 and r.to_int() mod b.to_int() in -2147483648..2147483647
+        const v = r mod b
+        "{rem} {v}"
+      else
+        "{rem} x"
+      raw_div = if s != 0 and r.to_int() / s.to_int() in -2147483648..2147483647
+        const v = r / s
+        "{raw_div} {v}"
+      else
+        "{raw_div} x"
+      raw_rem = if s != 0 and r.to_int() mod s.to_int() in -2147483648..2147483647
+        const v = r mod s
+        "{raw_rem} {v}"
+      else
+        "{raw_rem} x"
+  @console.print("I32 div:{div}")
+  @console.print("I32 mod:{rem}")
+  @console.print("I32 raw div:{raw_div}")
+  @console.print("I32 raw mod:{raw_rem}")
+  @console.print("I32 lit:{lit}")
+
+--- `/` and `mod` of a raw `U8` `r`, the result of a method, by each edge `b` of `xs`, a
+--- word, and by `s`, raw too; and by the literal 7. A zero
+--- divisor, and a quotient that would leave `U8`, is `x`: its guard computes on `Int`.
+divide_u8(xs: List[U8]) -> Unit
+  uses @console: Console[print]
+=
+  var div = ""
+  var rem = ""
+  var raw_div = ""
+  var raw_rem = ""
+  var lit = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const q7 = r / 7
+    const m7 = r mod 7
+    lit = "{lit} {q7},{m7}"
+    for b in xs
+      const s = b.bit_or(mask: 0)
+      div = if b != 0 and r.to_int() / b.to_int() in 0..255
+        const v = r / b
+        "{div} {v}"
+      else
+        "{div} x"
+      rem = if b != 0 and r.to_int() mod b.to_int() in 0..255
+        const v = r mod b
+        "{rem} {v}"
+      else
+        "{rem} x"
+      raw_div = if s != 0 and r.to_int() / s.to_int() in 0..255
+        const v = r / s
+        "{raw_div} {v}"
+      else
+        "{raw_div} x"
+      raw_rem = if s != 0 and r.to_int() mod s.to_int() in 0..255
+        const v = r mod s
+        "{raw_rem} {v}"
+      else
+        "{raw_rem} x"
+  @console.print("U8 div:{div}")
+  @console.print("U8 mod:{rem}")
+  @console.print("U8 raw div:{raw_div}")
+  @console.print("U8 raw mod:{raw_rem}")
+  @console.print("U8 lit:{lit}")
+
+--- `/` and `mod` of a raw `U16` `r`, the result of a method, by each edge `b` of `xs`, a
+--- word, and by `s`, raw too; and by the literal 7. A zero
+--- divisor, and a quotient that would leave `U16`, is `x`: its guard computes on `Int`.
+divide_u16(xs: List[U16]) -> Unit
+  uses @console: Console[print]
+=
+  var div = ""
+  var rem = ""
+  var raw_div = ""
+  var raw_rem = ""
+  var lit = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const q7 = r / 7
+    const m7 = r mod 7
+    lit = "{lit} {q7},{m7}"
+    for b in xs
+      const s = b.bit_or(mask: 0)
+      div = if b != 0 and r.to_int() / b.to_int() in 0..65535
+        const v = r / b
+        "{div} {v}"
+      else
+        "{div} x"
+      rem = if b != 0 and r.to_int() mod b.to_int() in 0..65535
+        const v = r mod b
+        "{rem} {v}"
+      else
+        "{rem} x"
+      raw_div = if s != 0 and r.to_int() / s.to_int() in 0..65535
+        const v = r / s
+        "{raw_div} {v}"
+      else
+        "{raw_div} x"
+      raw_rem = if s != 0 and r.to_int() mod s.to_int() in 0..65535
+        const v = r mod s
+        "{raw_rem} {v}"
+      else
+        "{raw_rem} x"
+  @console.print("U16 div:{div}")
+  @console.print("U16 mod:{rem}")
+  @console.print("U16 raw div:{raw_div}")
+  @console.print("U16 raw mod:{raw_rem}")
+  @console.print("U16 lit:{lit}")
+
+--- `/` and `mod` of a raw `U32` `r`, the result of a method, by each edge `b` of `xs`, a
+--- word, and by `s`, raw too; and by the literal 7. A zero
+--- divisor, and a quotient that would leave `U32`, is `x`: its guard computes on `Int`.
+divide_u32(xs: List[U32]) -> Unit
+  uses @console: Console[print]
+=
+  var div = ""
+  var rem = ""
+  var raw_div = ""
+  var raw_rem = ""
+  var lit = ""
+  for a in xs
+    const r = a.bit_or(mask: 0)
+    const q7 = r / 7
+    const m7 = r mod 7
+    lit = "{lit} {q7},{m7}"
+    for b in xs
+      const s = b.bit_or(mask: 0)
+      div = if b != 0 and r.to_int() / b.to_int() in 0..4294967295
+        const v = r / b
+        "{div} {v}"
+      else
+        "{div} x"
+      rem = if b != 0 and r.to_int() mod b.to_int() in 0..4294967295
+        const v = r mod b
+        "{rem} {v}"
+      else
+        "{rem} x"
+      raw_div = if s != 0 and r.to_int() / s.to_int() in 0..4294967295
+        const v = r / s
+        "{raw_div} {v}"
+      else
+        "{raw_div} x"
+      raw_rem = if s != 0 and r.to_int() mod s.to_int() in 0..4294967295
+        const v = r mod s
+        "{raw_rem} {v}"
+      else
+        "{raw_rem} x"
+  @console.print("U32 div:{div}")
+  @console.print("U32 mod:{rem}")
+  @console.print("U32 raw div:{raw_div}")
+  @console.print("U32 raw mod:{raw_rem}")
+  @console.print("U32 lit:{lit}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const i8s: List[I8] = [-128, -127, -7, -2, -1, 0, 1, 2, 7, 126, 127]
+  divide_i8(i8s)
+  const i16s: List[I16] = [-32768, -32767, -7, -2, -1, 0, 1, 2, 7, 32766, 32767]
+  divide_i16(i16s)
+  const i32s: List[I32] = [-2147483648, -2147483647, -7, -2, -1, 0, 1, 2, 7, 2147483646, 2147483647]
+  divide_i32(i32s)
+  const u8s: List[U8] = [0, 1, 2, 7, 127, 128, 254, 255]
+  divide_u8(u8s)
+  const u16s: List[U16] = [0, 1, 2, 7, 32767, 32768, 65534, 65535]
+  divide_u16(u16s)
+  const u32s: List[U32] = [0, 1, 2, 7, 2147483647, 2147483648, 4294967294, 4294967295]
+  divide_u32(u32s)
