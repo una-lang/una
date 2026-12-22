@@ -296,6 +296,27 @@ kind = "conformance-fix"
 ref = "spec/11 §7"
 issue = 3229
 
+# #3443 (#3452, 9f85be2eb): native `split` and `chars`, among the text functions, reserve their
+# results against the memory budget, where they aborted with exit code 134 and the interpreter
+# reported U6003 at the call (`spec/11 §7`). Their cases `split_memory_budget` and
+# `chars_memory_budget` gain `grant: console`, so the native differential runs them, and so keep
+# testing the same rule in both engines; their programs are unchanged, and the U6003 site moves
+# down one line only because of the added directive.
+
+[[change]]
+case = "runtime/chars_memory_budget"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/11 §7"
+issue = 3443
+
+[[change]]
+case = "runtime/split_memory_budget"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/11 §7"
+issue = 3443
+
 # #3257: a generic kind or alias written at `F32` or a complex type, whose fields hold an `Array`
 # of them, is U2002 where it is written whatever the order of declarations (`spec/29 §17`,
 # `spec/02 §1`). `main` before #3257 accepted the new cases written before the kinds they name,
