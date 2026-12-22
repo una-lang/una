@@ -1,0 +1,17 @@
+-- test: a via result whose HashMap value lacks the refinement of the policy's to type is U4005 (#2889)
+-- spec: spec/07 §5, §7
+-- expect: error U4005 at src/release.una:13:7
+trusted module release
+
+import std.collections (HashMap)
+
+pub kind Pos = Int where it > 0
+
+pub policy lower
+  from internal HashMap[Text, Int]
+  to public HashMap[Text, Pos]
+  via clamp
+  purpose "show counts"
+  owner ops
+
+clamp(m: internal HashMap[Text, Int]) -> public HashMap[Text, Int] = m

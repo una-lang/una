@@ -1828,9 +1828,13 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         // ADR 0047 rule 1: the types match except for labels, refinements included, so the
         // argument of a policy call, checked against `from`, meets every assumption of the
         // `via` body, and its result is the `to` type.
+        let erase = |ty: &Ty| self.vars.erase(ty);
         let refined = fits
-            && target.params.iter().all(|p| same_refinements(&p.ty, &from))
-            && same_refinements(&target.result, &to);
+            && target
+                .params
+                .iter()
+                .all(|p| same_refinements(&p.ty, &from, &erase))
+            && same_refinements(&target.result, &to, &erase);
         if !fits || !refined {
             let expected = format!(
                 "fn({}) -> {}",
@@ -2592,22 +2596,19 @@ fn predicate_body_span(body: &una_syntax::ast::Body) -> Span {
 }
 
 /// Whether two written types carry the same refinements (ADR 0047 rule 1): the same refined
-/// kinds and ranges, in order, and the same refinements of the function types they contain.
-/// A range compares by its text, wherever it is written.
+/// kinds and ranges, in order, at the top and at every nested position (list elements, map
+/// keys and values, `Option` and `Result` payloads, type arguments, #2889), and the same
+/// refinements of the function types they contain. A range compares by its text, wherever it
+/// is written. O(size of the types). The arguments of a refined kind at a nested position
+/// compare without their labels, through `erase`; those at the top compare with them, as
+/// before #2889, so editions `0.1` and `0.2` accept and refuse what they did.
 /// D-169: ADR 0047 does not say whether an alias without a `where` clause of
 /// its own, `kind P2 = Pos`, is another refined kind than `Pos`; it carries exactly the
 /// refinements of `Pos`, so the policy call's check against `from` still meets every
 /// assumption of the `via` body, and it matches.
-fn same_refinements(a: &Declared, b: &Declared) -> bool {
-    let same = |x: &Refinement, y: &Refinement| match (x, y) {
-        (Refinement::Range(x, _), Refinement::Range(y, _)) => x == y,
-        (x, y) => x == y,
-    };
-    a.refinements.len() == b.refinements.len()
-        && a.refinements
-            .iter()
-            .zip(&b.refinements)
-            .all(|(x, y)| same(x, y))
+fn same_refinements(a: &Declared, b: &Declared, erase: &dyn Fn(&Ty) -> Ty) -> bool {
+    super::ty::same_refinement_list(&a.refinements, &b.refinements, &|x, y| x == y)
+        && a.base.same_nested_refinements(&b.base, erase)
         && !super::call::refinement_flow(&a.base, &b.base)
         && !super::call::refinement_flow(&b.base, &a.base)
 }

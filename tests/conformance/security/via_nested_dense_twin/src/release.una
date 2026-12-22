@@ -1,0 +1,15 @@
+-- test: the accepted twin of via_nested_dense: a via whose Array element has the refinement of the policy's to type (#2889)
+-- spec: spec/07 §5, §7
+-- expect: ok
+trusted module release
+
+pub kind Pos = Int where it > 0
+
+pub policy lower
+  from internal Array[Pos]
+  to public Array[Pos]
+  via clamp
+  purpose "show counts"
+  owner ops
+
+clamp(m: internal Array[Pos]) -> public Array[Pos] = m

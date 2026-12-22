@@ -1,0 +1,12 @@
+trusted module release
+
+pub kind Pos = Int where it > 0
+
+pub policy lower
+  from internal List[Int]
+  to public Int
+  via count
+  purpose "show counts"
+  owner ops
+
+count(ns: internal List[Pos]) -> public Int = ns.len

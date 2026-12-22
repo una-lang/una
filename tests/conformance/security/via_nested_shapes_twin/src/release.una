@@ -1,0 +1,45 @@
+-- test: the accepted twin of via_nested_shapes: each via matches its policy's types at every position, refinements included (#2889)
+-- spec: spec/07 §5, §7
+-- expect: ok
+trusted module release
+
+pub kind Pos = Int where it > 0
+
+pub kind Box[T]
+  item: T
+
+pub policy keys
+  from internal Map[Pos, Int]
+  to public Map[Pos, Int]
+  via by_key
+  purpose "show counts"
+  owner ops
+
+by_key(m: internal Map[Pos, Int]) -> public Map[Pos, Int] = m
+
+pub policy values
+  from internal Map[Int, Int]
+  to public Int
+  via by_value
+  purpose "show counts"
+  owner ops
+
+by_value(m: internal Map[Int, Int]) -> public Int = m.len
+
+pub policy outcome
+  from internal Int
+  to public Result[Pos, Int]
+  via decide
+  purpose "show counts"
+  owner ops
+
+decide(n: internal Int) -> public Result[Pos, Int] = Err(n)
+
+pub policy boxed
+  from internal Box[Int]
+  to public Int
+  via unbox
+  purpose "show counts"
+  owner ops
+
+unbox(b: internal Box[Int]) -> public Int = b.item

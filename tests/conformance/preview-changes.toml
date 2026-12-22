@@ -134,3 +134,62 @@ edition = "0.4"
 kind = "stricter"
 ref = "-"
 issue = 2658
+
+# New cases of #2889: the previous release accepts each, the candidate reports U4005 at each `via`
+# whose nested refinements differ from its policy's `from` or `to` (spec/07 §5 rule 4, §7 rule 5).
+
+[[change]]
+case = "security/via_nested_0_3"
+edition = "0.3"
+kind = "fix"
+ref = "-"
+issue = 2889
+
+[[change]]
+case = "security/via_nested_0_4"
+edition = "0.4"
+kind = "fix"
+ref = "-"
+issue = 2889
+
+[[change]]
+case = "security/via_nested_from"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2889
+
+[[change]]
+case = "security/via_nested_option"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2889
+
+[[change]]
+case = "security/via_nested_shapes"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2889
+
+[[change]]
+case = "security/via_nested_to"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2889
+
+[[change]]
+case = "security/via_nested_collection"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2889
+
+[[change]]
+case = "security/via_nested_dense"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2889

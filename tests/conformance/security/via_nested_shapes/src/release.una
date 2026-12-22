@@ -1,0 +1,48 @@
+-- test: a via whose map key, map value, Result payload or record type argument differs in refinement from the policy's types is U4005 at each via (#2889)
+-- spec: spec/07 §5, §7
+-- expect: error U4005 at src/release.una:17:7
+-- expect: error U4005 at src/release.una:26:7
+-- expect: error U4005 at src/release.una:35:7
+-- expect: error U4005 at src/release.una:44:7
+trusted module release
+
+pub kind Pos = Int where it > 0
+
+pub kind Box[T]
+  item: T
+
+pub policy keys
+  from internal Map[Int, Int]
+  to public Map[Pos, Int]
+  via by_key
+  purpose "show counts"
+  owner ops
+
+by_key(m: internal Map[Int, Int]) -> public Map[Int, Int] = m
+
+pub policy values
+  from internal Map[Int, Int]
+  to public Int
+  via by_value
+  purpose "show counts"
+  owner ops
+
+by_value(m: internal Map[Int, Pos]) -> public Int = m.len
+
+pub policy outcome
+  from internal Int
+  to public Result[Pos, Int]
+  via decide
+  purpose "show counts"
+  owner ops
+
+decide(n: internal Int) -> public Result[Int, Int] = Ok(n)
+
+pub policy boxed
+  from internal Box[Int]
+  to public Int
+  via unbox
+  purpose "show counts"
+  owner ops
+
+unbox(b: internal Box[Pos]) -> public Int = b.item

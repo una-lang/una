@@ -360,6 +360,24 @@ fn mix(a: &[Refinement], b: &[Refinement], common: bool) -> Vec<Refinement> {
     }
 }
 
+/// Whether two lists of refinements are the same, in order: the same refined kinds, whose
+/// arguments `same_arg` finds the same, and ranges that read the same, wherever they are
+/// written (ADR 0047 rule 1).
+pub(crate) fn same_refinement_list(
+    a: &[Refinement],
+    b: &[Refinement],
+    same_arg: &dyn Fn(&Ty, &Ty) -> bool,
+) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|pair| match pair {
+            (Refinement::Range(x, _), Refinement::Range(y, _)) => x == y,
+            (Refinement::Alias(i, xs), Refinement::Alias(j, ys)) => {
+                i == j && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| same_arg(x, y))
+            }
+            _ => false,
+        })
+}
+
 /// The refinements of a nested position where two types meet (ADR 0103 rule 5): those both
 /// carry (`common`), as a join of covariant positions keeps, or those of either, as a meet
 /// keeps. Two ranges are the same when they read the same, wherever they are written.
@@ -910,6 +928,54 @@ impl Ty {
             _ => shape,
         };
         shape.with_label(&label)
+    }
+
+    /// Whether `self` and `other`, two types that unify, carry the same refinements at every
+    /// nested position, their labels set aside (ADR 0047 rule 1, `spec/07 §5` rule 4 and §7
+    /// rule 5, #2889): list and dense elements, map keys and values, the arguments of
+    /// collections and kinds, so `Option` and `Result` payloads and the fields a kind's type
+    /// argument reaches, measured magnitudes, and the parameters, result and error kind of
+    /// function types. The refinements of a function type's own parameters and result, kept
+    /// beside its base types, are [`super::call::refinement_flow`]'s. Positions whose shapes
+    /// differ are left to unification, which has reported them. One visit per node of the
+    /// smaller type, O(size of the types). The arguments of a refined kind compare as types
+    /// do, without their labels, through `erase` (the checker's [`super::unify::Vars::erase`]):
+    /// `List[NonEmpty[internal Int]]` matches `List[NonEmpty[Int]]`.
+    pub(crate) fn same_nested_refinements(&self, other: &Ty, erase: &dyn Fn(&Ty) -> Ty) -> bool {
+        if !self.flags().refined && !other.flags().refined {
+            return true;
+        }
+        let own = self.refinements().map_or(&[][..], |r| &r[..]);
+        let theirs = other.refinements().map_or(&[][..], |r| &r[..]);
+        if !same_refinement_list(own, theirs, &|x, y| erase(x) == erase(y)) {
+            return false;
+        }
+        let all = |a: &[Ty], b: &[Ty]| {
+            a.len() != b.len()
+                || a.iter()
+                    .zip(b)
+                    .all(|(x, y)| x.same_nested_refinements(y, erase))
+        };
+        match (self.unlabeled(), other.unlabeled()) {
+            (Ty::List(a), Ty::List(b)) | (Ty::Dense(_, a), Ty::Dense(_, b)) => {
+                a.same_nested_refinements(b, erase)
+            }
+            (Ty::Measured(_, a), Ty::Measured(_, b)) => a.same_nested_refinements(b, erase),
+            (Ty::Map(ak, av), Ty::Map(bk, bv)) => {
+                ak.same_nested_refinements(bk, erase) && av.same_nested_refinements(bv, erase)
+            }
+            (Ty::Kind(i, a), Ty::Kind(j, b)) if i == j => all(a, b),
+            (Ty::Coll(i, a), Ty::Coll(j, b)) if i == j => all(a, b),
+            (Ty::Fn(a), Ty::Fn(b)) => {
+                all(&a.params, &b.params)
+                    && a.result.same_nested_refinements(&b.result, erase)
+                    && match (&a.fails, &b.fails) {
+                        (Some(x), Some(y)) => x.same_nested_refinements(y, erase),
+                        _ => true,
+                    }
+            }
+            _ => true,
+        }
     }
 
     /// `self` with every refinement removed, at every position (ADR 0103 rule 5): the base of

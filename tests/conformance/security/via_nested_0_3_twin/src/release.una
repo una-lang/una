@@ -1,0 +1,33 @@
+-- test: edition 0.3: the accepted twin of via_nested_0_3: each via matches its policy's types at every position, refinements included (#2889)
+-- spec: spec/07 §5, §7
+-- expect: ok
+trusted module release
+
+pub kind Pos = Int where it > 0
+
+pub policy to_list
+  from internal List[Pos]
+  to public List[Pos]
+  via clamp
+  purpose "show counts"
+  owner ops
+
+clamp(ns: internal List[Pos]) -> public List[Pos] = ns
+
+pub policy from_list
+  from internal List[Pos]
+  to public Int
+  via count
+  purpose "show counts"
+  owner ops
+
+count(ns: internal List[Pos]) -> public Int = ns.len
+
+pub policy to_option
+  from internal Pos
+  to public Option[Pos]
+  via wrap
+  purpose "show counts"
+  owner ops
+
+wrap(n: internal Pos) -> public Option[Pos] = Some(n)

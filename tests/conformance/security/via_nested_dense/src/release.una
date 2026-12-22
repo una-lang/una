@@ -1,0 +1,15 @@
+-- test: a via result whose Array element lacks the refinement of the policy's to type is U4005 (#2889)
+-- spec: spec/07 §5, §7
+-- expect: error U4005 at src/release.una:11:7
+trusted module release
+
+pub kind Pos = Int where it > 0
+
+pub policy lower
+  from internal Array[Int]
+  to public Array[Pos]
+  via clamp
+  purpose "show counts"
+  owner ops
+
+clamp(m: internal Array[Int]) -> public Array[Int] = m

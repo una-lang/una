@@ -1,0 +1,8 @@
+-- test: a via parameter whose list element has a refinement that the policy's from type lacks is U4005, since a policy call checks its argument against from only (#2889)
+-- spec: spec/07 §5, §7
+-- expect: error U4005 at src/release.una:8:7
+module app
+
+import release (lower)
+
+pub shown(ns: internal List[Int]) -> Int = lower(ns)
