@@ -2244,7 +2244,7 @@ Every problem has a stable code, precise positions (1-based line and column, col
 | Code | Meaning |
 | --- | --- |
 | U2017 | use of a binding after it was passed by `take` |
-| U2018 | an `edit` argument together with another use of its binding in the same call |
+| U2018 | an `edit` argument, or from edition 0.6 a `take` argument, together with another use of its binding in the same call |
 | U2019 | assignment to a binding that is not editable |
 | U2020 | a parameter convention (`edit`, `take`) not matched at the call site, or declared where none is allowed |
 | U2021 | a function with `edit` or `take` parameters used as a value |
