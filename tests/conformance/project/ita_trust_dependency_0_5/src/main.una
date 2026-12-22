@@ -1,0 +1,8 @@
+-- test: in edition 0.5, a dependency's trusted module is trusted by a trust line of the root and the lock's consent
+-- spec: spec/30 §13
+-- expect: ok
+module main
+
+import util.keys (reveal)
+
+pub show(t: secret Text) -> Text = reveal(t)

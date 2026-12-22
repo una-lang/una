@@ -1,0 +1,8 @@
+-- test: a trust line that names the dependency's major line grants its trusted modules, as one by its name alone does
+-- spec: spec/30 §13
+-- expect: ok
+module main
+
+import util.keys (reveal)
+
+pub show(t: secret Text) -> Text = reveal(t)

@@ -1,0 +1,9 @@
+-- test: a dependency's module whose header alone says trusted is not trusted, even under a trust line of the root
+-- spec: spec/30 §12, §13
+-- expect: error U3024 at src/main.una:9:36
+-- expect: error U7005 at deps/util/src/keys.una:1:1
+module main
+
+import util.keys (reveal)
+
+pub show(t: secret Text) -> Text = reveal(t)
