@@ -1057,7 +1057,8 @@ const EXPECTED_DIFFERENCES_0_6: &[Difference06] = &[
     // Owner decision 184 (#3438): from edition 0.6 a `take` argument together with a use of its
     // binding in the same call, in the `with` bindings or an earlier argument, the receiver
     // included, is U2018, as decision 175 ruled for `edit` (`spec/17 §3` rule 4); editions 0.1
-    // to 0.5 keep accepting it. A rule of edition 0.6, not a construct, so it has no ledger clash.
+    // to 0.5 keep accepting it. No ledger construct carries this clash, so the entry cites
+    // decision 184 in its place.
     Difference06 {
         case: "types/memory_take_same_call_0_5",
         change: Change06::Stricter,
@@ -1117,8 +1118,10 @@ fn ita_output_as(
 /// none and a `Stricter` entry removing
 /// none, and which exit 0 in edition `0.6` when none is left. A rule of edition `0.6` that
 /// changes the result of a `0.5` package adds its entry there, with the kind of rule 11 (`New`,
-/// `Stricter` or `Looser`) and, for `Stricter`, the ledger id of its clash, in the pull request
-/// that lands it; any other difference fails. Linear in the packages, each checked twice.
+/// `Stricter` or `Looser`), in the pull request that lands it; any other difference fails. Each
+/// `Stricter` entry cites the ledger id of its clash (ADR 0121 rule 11) or, for a rule change
+/// that no ledger construct carries, the Owner decision that rules it. Linear in the packages,
+/// each checked twice.
 #[test]
 fn every_edition_0_5_package_checks_the_same_in_edition_0_6() {
     let root = conformance();

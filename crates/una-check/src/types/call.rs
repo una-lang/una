@@ -2529,9 +2529,10 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         // From edition 0.6, a `take` argument and a use of its binding in the same call (Owner
         // decision 184). A use checked after the `take`, a later argument that is not a lambda
-        // or any lambda, is U2017 already (rule 3), and an `edit` argument of the same binding
-        // is U2018 above, so only the receiver and the earlier arguments that are neither
-        // lambdas nor `edit` arguments count here. O(t · n) for t `take` arguments.
+        // or any lambda, is U2017 already (rule 3), an `edit` argument of the same binding is
+        // U2018 above, and a second `take` of it is U2017 at that `take`, so only the receiver
+        // and the earlier arguments that are neither lambdas nor `edit` or `take` arguments
+        // count here. O(t · n) for t `take` arguments.
         if self.edition() >= Edition::V0_6 {
             let is_lambda = |expr: &Expr| matches!(expr.kind, ExprKind::Lambda { .. });
             for (index, arg) in args.iter().enumerate() {
@@ -2543,6 +2544,10 @@ impl<'a> Checker<'_, 'a, '_> {
                     .filter(|(other, expr)| {
                         (*other == 0 || (*other <= index && !is_lambda(expr)))
                             && !edits.iter().any(|(edit, _)| edit == other)
+                            && other
+                                .checked_sub(1)
+                                .and_then(|earlier| args.get(earlier))
+                                .is_none_or(|earlier| earlier.marker != Some(Convention::Take))
                     })
                     .copied()
                     .collect();

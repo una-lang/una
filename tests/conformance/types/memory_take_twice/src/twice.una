@@ -1,0 +1,16 @@
+-- test: edition 0.6: a binding passed by `take` twice in one call is U2017 at the second `take`, and only there, in edition 0.5 and in edition 0.6 alike (spec/17 §3 rules 3 and 4, Owner decision 184, #3438)
+-- spec: spec/17 §3
+-- expect: error U2017 at src/twice.una:15:34
+module twice
+
+pub kind Point
+  x: Int
+  y: Int
+
+both(take p: Point, take q: Point) -> Int = p.x + q.y
+
+pub twice() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const n = both(take p, q: take p)
+  n
