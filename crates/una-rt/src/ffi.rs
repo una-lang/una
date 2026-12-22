@@ -337,6 +337,9 @@ exported! {
     una_rt_int_mod => values::rem, (a, b);
     una_rt_fault => values::fault_word, (site, kind, detail, amount);
     una_rt_int_fits => values::int_fits, (a, int);
+    una_rt_box_i64 => values::box_i64, (value);
+    una_rt_box_u64 => values::box_u64, (bits);
+    una_rt_int_bits => values::int_bits, (a);
     una_rt_int_neg => values::neg, (a);
     una_rt_int_compare => values::compare, (a, b);
     una_rt_int_text => runtime::int_text, (site, a);
@@ -1256,6 +1259,83 @@ mod tests {
         if !cfg!(miri) {
             tagged(super::una_rt_clock_now(), "clock_now");
         }
+    }
+
+    #[test]
+    fn a_wide_raw_value_boxes_canonically_and_unboxes_whole_3320() {
+        // ADR 0107 rule 4 (#3320): the boxing of a raw `I64` or `U64` is the tagged word when
+        // the value fits the tagged range and a promoted `Int` otherwise, the same word an
+        // `Int` of that value is (`una_rt_int_literal`); unboxing gives the 64 bits back, a
+        // `U64` past 2^63 as its bits; `una_rt_int_fits` bounds the unboxing of each type.
+        let literal = |digits: &str| {
+            // SAFETY: `digits` is a live slice of `len` bytes for the call; the literal is
+            // copied before the call returns, so the whole-process lifetime is not needed.
+            unsafe { super::una_rt_int_literal(digits.as_ptr(), digits.len()) }
+        };
+        let index = |int: una_core::IntType| {
+            una_core::IntType::ALL
+                .iter()
+                .position(|x| *x == int)
+                .and_then(|i| i64::try_from(i).ok())
+                .unwrap()
+        };
+        let (i64_type, u64_type) = (index(una_core::IntType::I64), index(una_core::IntType::U64));
+        let live = values::live();
+        for value in [
+            i64::MIN,
+            i64::MIN + 1,
+            -(1_i64 << 62) - 1,
+            -(1_i64 << 62),
+            -1,
+            0,
+            1,
+            (1_i64 << 62) - 1,
+            1_i64 << 62,
+            i64::MAX,
+        ] {
+            let word = super::una_rt_box_i64(value);
+            let digits = value.to_string();
+            let tagged = (-(1_i64 << 62)..(1_i64 << 62)).contains(&value);
+            assert_eq!(word & 1 == 1, tagged, "{value}");
+            assert_eq!(values::compare(word, literal(&digits)), 0, "{value}");
+            assert_eq!(super::una_rt_int_bits(word), value, "{value}");
+            assert_eq!(super::una_rt_int_fits(word, i64_type), 1);
+            assert_eq!(
+                super::una_rt_int_fits(word, u64_type),
+                i64::from(value >= 0),
+                "{value}"
+            );
+            values::release(word);
+        }
+        for value in [
+            0_u64,
+            1,
+            (1 << 62) - 1,
+            1 << 62,
+            1 << 63,
+            u64::MAX - 1,
+            u64::MAX,
+        ] {
+            let bits = i64::from_ne_bytes(value.to_ne_bytes());
+            let word = super::una_rt_box_u64(bits);
+            assert_eq!(word & 1 == 1, value < (1 << 62), "{value}");
+            assert_eq!(
+                values::compare(word, literal(&value.to_string())),
+                0,
+                "{value}"
+            );
+            assert_eq!(super::una_rt_int_bits(word), bits, "{value}");
+            assert_eq!(super::una_rt_int_fits(word, u64_type), 1);
+            values::release(word);
+        }
+        // Every promoted word made here was released.
+        assert_eq!(values::live(), live);
+        // A word that is no integer of 64 bits unboxes to 0, never a truncation of it; the
+        // generated code never passes one, since `una_rt_int_fits` refused it first.
+        let past = literal("18446744073709551616");
+        assert_eq!(super::una_rt_int_fits(past, u64_type), 0);
+        assert_eq!(super::una_rt_int_bits(past), 0);
+        assert_eq!(super::una_rt_int_bits(values::text_word("7".to_owned())), 0);
     }
 
     /// A lambda with no parameter, as `together` makes, returning a value that no other

@@ -1140,3 +1140,259 @@ fn raw_division_faults_in_both_engines_3352() {
         );
     }
 }
+
+/// The helpers of the 64-bit canaries (#3320): on `I64` and `U64`, `+`, `-`, `*`, unary `-`, `/`
+/// and `mod` whose left operand is raw, the result of a method, which native code computes on
+/// the raw 64-bit word; a shift of a raw value; and conversions of a raw value.
+fn raw_wide_helpers() -> String {
+    let mut text = String::new();
+    for int in ["I64", "U64"] {
+        let name = int.to_lowercase();
+        for (op, symbol) in [
+            ("add", "+"),
+            ("sub", "-"),
+            ("mul", "*"),
+            ("div", "/"),
+            ("mod", "mod"),
+        ] {
+            text.push_str(&format!(
+                "{op}_{name}(x: {int}, y: {int}) -> {int} = x.bit_or(mask: 0) {symbol} y\n\n"
+            ));
+        }
+        text.push_str(&format!(
+            "neg_{name}(x: {int}) -> {int}\n=\n  const r = x.bit_or(mask: 0)\n  -r\n\n\
+             shifted_{name}(x: {int}, by: Int) -> {int} = x.bit_or(mask: 0).shift_right(by: by)\n\n"
+        ));
+    }
+    for (from, to) in [
+        ("I64", "U64"),
+        ("U64", "I64"),
+        ("I64", "I32"),
+        ("I64", "U8"),
+        ("U64", "U32"),
+        ("U64", "I8"),
+    ] {
+        let (f, t) = (from.to_lowercase(), to.to_lowercase());
+        text.push_str(&format!(
+            "{f}_to_{t}(x: {from}) -> {to} = x.bit_or(mask: 0).to_{t}()\n\n"
+        ));
+    }
+    text.truncate(text.trim_end().len());
+    text.push('\n');
+    text
+}
+
+/// ADR 0107 rules 1 and 4, #3320: raw `+`, `-`, `*`, unary `-`, `/` and `mod` on `I64` and
+/// `U64`, whose raw values are whole 64-bit words, fault at the 64-bit edges with the
+/// interpreter's message, U8001 and exit code 3, and their twins run on: greatest + 1, least -
+/// 1, a product just past the type (and its twin just inside it), the negation of the least
+/// `I64` and of 1 in `U64`, the least `I64` divided by -1 (while the least `I64` mod -1 is 0),
+/// and zero divisors. The values cross the tagged range, so the raw operands are unboxed from
+/// promoted words and the results boxed into them.
+#[test]
+fn raw_wide_arithmetic_faults_in_both_engines_3320() {
+    let div = "`div` by zero, which a proof obligation excludes once tier 1 verifies it";
+    let rem = "`mod` by zero, which a proof obligation excludes once tier 1 verifies it";
+    let (least, greatest) = ("-9223372036854775808", "9223372036854775807");
+    let top = "18446744073709551615";
+    let cases: Vec<(&str, String, &str, String, String)> = vec![
+        (
+            "wide-add-i64",
+            "add_i64(9223372036854775806, y: 1)".to_owned(),
+            greatest,
+            format!("add_i64({greatest}, y: 1)"),
+            outside("+", "I64"),
+        ),
+        (
+            "wide-sub-i64",
+            "sub_i64(-9223372036854775807, y: 1)".to_owned(),
+            least,
+            format!("sub_i64({least}, y: 1)"),
+            outside("-", "I64"),
+        ),
+        (
+            "wide-mul-i64",
+            "mul_i64(3037000499, y: 3037000499)".to_owned(),
+            "9223372030926249001",
+            "mul_i64(3037000500, y: -3037000500)".to_owned(),
+            outside("*", "I64"),
+        ),
+        (
+            "wide-mul-least-i64",
+            format!("mul_i64({least}, y: 1)"),
+            least,
+            format!("mul_i64({least}, y: -1)"),
+            outside("*", "I64"),
+        ),
+        (
+            "wide-neg-i64",
+            "neg_i64(-9223372036854775807)".to_owned(),
+            greatest,
+            format!("neg_i64({least})"),
+            outside("neg", "I64"),
+        ),
+        (
+            "wide-div-i64",
+            "div_i64(-9223372036854775807, y: -1)".to_owned(),
+            greatest,
+            format!("div_i64({least}, y: -1)"),
+            outside("div", "I64"),
+        ),
+        (
+            "wide-mod-i64",
+            format!("mod_i64({least}, y: -1)"),
+            "0",
+            format!("mod_i64({least}, y: 0)"),
+            rem.to_owned(),
+        ),
+        (
+            "wide-div-zero-i64",
+            format!("div_i64({least}, y: 2)"),
+            "-4611686018427387904",
+            "div_i64(-7, y: 0)".to_owned(),
+            div.to_owned(),
+        ),
+        (
+            "wide-add-u64",
+            "add_u64(18446744073709551614, y: 1)".to_owned(),
+            top,
+            format!("add_u64({top}, y: 1)"),
+            outside("+", "U64"),
+        ),
+        (
+            "wide-sub-u64",
+            "sub_u64(9223372036854775808, y: 9223372036854775808)".to_owned(),
+            "0",
+            "sub_u64(0, y: 1)".to_owned(),
+            outside("-", "U64"),
+        ),
+        (
+            "wide-mul-u64",
+            "mul_u64(4294967295, y: 4294967297)".to_owned(),
+            top,
+            "mul_u64(4294967296, y: 4294967296)".to_owned(),
+            outside("*", "U64"),
+        ),
+        (
+            "wide-neg-u64",
+            "neg_u64(0)".to_owned(),
+            "0",
+            "neg_u64(1)".to_owned(),
+            outside("neg", "U64"),
+        ),
+        (
+            "wide-div-zero-u64",
+            format!("div_u64({top}, y: 2)"),
+            greatest,
+            "div_u64(1, y: 0)".to_owned(),
+            div.to_owned(),
+        ),
+        (
+            "wide-mod-zero-u64",
+            format!("mod_u64({top}, y: 9223372036854775808)"),
+            greatest,
+            format!("mod_u64({top}, y: 0)"),
+            rem.to_owned(),
+        ),
+        (
+            "wide-shift-i64",
+            format!("shifted_i64({least}, by: 63)"),
+            "-1",
+            format!("shifted_i64({least}, by: 64)"),
+            "`shift_right` by 64, outside `0` to `63`, which a precondition excludes".to_owned(),
+        ),
+    ];
+    let helpers = raw_wide_helpers();
+    for (name, inside, printed, past, message) in &cases {
+        agree(
+            name,
+            &module(
+                &helpers,
+                &[&format!("\"{{{inside}}}\""), &format!("\"{{{past}}}\"")],
+            ),
+            &format!("{printed}\n"),
+            Some(message),
+        );
+    }
+}
+
+/// ADR 0107 rules 1 and 4, #3320, and `spec/18 §4` rule 4: a conversion of a raw `I64` or
+/// `U64` whose target's range does not hold the source's tests the value, so `I64` to `U64` at
+/// -1, `U64` to `I64` at `2^63`, and the narrowings to 32 bits and fewer fault with the
+/// interpreter's message one past the target's edge; their twins at the edge run on.
+#[test]
+fn a_raw_wide_conversion_faults_in_both_engines_3320() {
+    let conversions = [
+        ("i64_to_u64", "9223372036854775807", "-1", "U64"),
+        (
+            "u64_to_i64",
+            "9223372036854775807",
+            "9223372036854775808",
+            "I64",
+        ),
+        ("i64_to_i32", "-2147483648", "-9223372036854775808", "I32"),
+        ("i64_to_u8", "255", "4611686018427387904", "U8"),
+        ("u64_to_u32", "4294967295", "18446744073709551615", "U32"),
+        ("u64_to_i8", "127", "9223372036854775808", "I8"),
+    ];
+    let helpers = raw_wide_helpers();
+    for (helper, edge, past, to) in conversions {
+        let message = format!(
+            "`to_{}` of a value outside `{to}`, which an `overflow` obligation excludes",
+            to.to_lowercase()
+        );
+        agree(
+            &format!(
+                "wide-{}-{}",
+                helper.replace('_', "-"),
+                past.replace('-', "minus")
+            ),
+            &module(
+                &helpers,
+                &[
+                    &format!("\"{{{helper}({edge})}}\""),
+                    &format!("\"{{{helper}({past})}}\""),
+                ],
+            ),
+            &format!("{edge}\n"),
+            Some(&message),
+        );
+    }
+}
+
+/// A module whose `main` prints `before`, then calls `pick` over `[2^62, 1, 2]`: in `pick`, an
+/// `if` in an inner loop ends, on one branch, in `r`, a raw `I64` of the outer loop past the
+/// tagged range, and `body` reads the join's value `j` (#3320, review round 1, H1).
+fn outer_raw_join(body: &str) -> String {
+    format!(
+        "module m\n\npick(xs: List[I64]) -> Unit\n  uses @console: Console[print]\n=\n  for a in xs\n    const r = a.bit_or(mask: 0)\n    for b in xs\n      const s = b.bit_or(mask: 0)\n      const j = if b < a then r else s\n{body}\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"before\")\n  const xs: List[I64] = [4611686018427387904, 1, 2]\n  pick(xs)\n"
+    )
+}
+
+/// #3320, review round 1, H1: a branch that ends in a raw `I64` of an enclosing scope, whose
+/// word is a promoted `Int` past the tagged range, gives the join its own reference: the
+/// enclosing scope's word stays live, as a word read of the join's value (`{j}`) shows, as the
+/// interpreter prints it.
+#[test]
+fn a_join_of_an_outer_raw_wide_value_keeps_it_live_for_a_word_read_3320() {
+    let big = "4611686018427387904";
+    agree(
+        "wide-join-word",
+        &outer_raw_join("      @console.print(\"{j}\")\n"),
+        &format!("{big}\n{big}\n{big}\n{big}\n1\n2\n{big}\n2\n2\n"),
+        None,
+    );
+}
+
+/// #3320, review round 1, H1: as above, with a raw read of the join's value (`wrapping_add`),
+/// which unboxes the promoted word, as the interpreter computes it.
+#[test]
+fn a_join_of_an_outer_raw_wide_value_keeps_it_live_for_a_raw_read_3320() {
+    agree(
+        "wide-join-raw",
+        &outer_raw_join("      const k = j.wrapping_add(by: s)\n      @console.print(\"{k}\")\n"),
+        "-9223372036854775808\n4611686018427387905\n4611686018427387906\n\
+         -9223372036854775808\n2\n4\n-9223372036854775808\n3\n4\n",
+        None,
+    );
+}

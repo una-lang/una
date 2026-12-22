@@ -1068,6 +1068,37 @@ pub fn int_fits(a: i64, int: i64) -> i64 {
     bool_word(int.is_some_and(|int| crate::generic::in_range(a, int)))
 }
 
+/// `una_rt_box_i64`: the canonical word of the `I64` value `value`, the boxing of a raw value
+/// at a word position (ADR 0107 rule 4, #3320), which the generated code calls only for a value
+/// outside the tagged range: through [`int_word`], so a value that fits is still its tagged
+/// word, and any other a new promoted `Int`, owned by the caller. O(1).
+pub fn box_i64(value: i64) -> i64 {
+    int_word(&BigInt::from(value))
+}
+
+/// `una_rt_box_u64`: the canonical word of the `U64` value whose 64 bits are `bits`, read
+/// unsigned, as [`box_i64`] (ADR 0107 rule 4, #3320). O(1).
+pub fn box_u64(bits: i64) -> i64 {
+    int_word(&BigInt::from(u64::from_ne_bytes(bits.to_ne_bytes())))
+}
+
+/// `una_rt_int_bits`: the 64 bits of the integer of the word `a` when it lies in the range of
+/// `I64` or of `U64` (a `U64` past `2^63` as its bits), the unboxing of a word into a raw
+/// value (ADR 0107 rule 4, #3320). The generated code calls it only after `una_rt_int_fits`
+/// found the word in its type's range, so nothing is truncated; any other word, which it never
+/// passes, gives 0. O(1).
+pub fn int_bits(a: i64) -> i64 {
+    let value = int_value(a);
+    i64::try_from(&value)
+        .ok()
+        .or_else(|| {
+            u64::try_from(&value)
+                .ok()
+                .map(|bits| i64::from_ne_bytes(bits.to_ne_bytes()))
+        })
+        .unwrap_or(0)
+}
+
 /// The order of two integers: -1, 0 or 1.
 pub fn compare(a: i64, b: i64) -> i64 {
     ordering(int_value(a).cmp(&int_value(b)))

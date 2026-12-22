@@ -20,6 +20,10 @@
 //!   conversions beside it (ADR 0107 rules 1 and 4, P2a, #3351), which call no `una_rt_int_neg`;
 //! - Euclidean `/` and `mod` on `I32` by literals of each sign (ADR 0107 rule 1, #3352), which
 //!   call no `una_rt_int_div` nor `una_rt_int_mod`;
+//! - since #3320 (ADR 0107 rules 1 and 4), `I64` and `U64` raw: k1, k5, k6, k6c and k7 call no
+//!   `una_rt_fixed`, their `I64` and `U64` methods being inline, and k2 (FNV-1a over 64 bits)
+//!   allocates half as much, a hash past the tagged range being boxed once per byte as the
+//!   loop's state, not by each of its two methods;
 //! - the minimal shapes of #3161 (`at` then `or_else` over a `List[Int]`), #3162 (`==` on
 //!   `Option[U8]`) and an append to a list in a record field across calls (#3026, #3065);
 //! - kernels 2 to 4 of the ADR 0107 amendment of 2026-12-20, item 12: `at` then `or_else` over a
@@ -532,6 +536,7 @@ fn adr_0106_listsum() {
 }
 
 // ADR 0107's kit: a small record per iteration, a list of `U8` built then read, two `Int`s.
+// Re-pinned by #3320: 3 `una_rt_fixed` calls per iteration fewer, the `I64` methods inline.
 
 #[test]
 fn adr_0107_k1() {
@@ -550,14 +555,13 @@ fn adr_0107_k1() {
                 "objects allocated: 1003",
                 "retains: 1",
                 "releases: 1003",
-                "runtime calls: 10019",
+                "runtime calls: 7019",
                 "runtime calls to una_rt_budget: 1000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 1000",
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
-                "runtime calls to una_rt_fixed: 3000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_op_code: 1",
@@ -576,14 +580,13 @@ fn adr_0107_k1() {
                 "objects allocated: 10003",
                 "retains: 1",
                 "releases: 10003",
-                "runtime calls: 100019",
+                "runtime calls: 70019",
                 "runtime calls to una_rt_budget: 10000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 10000",
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
-                "runtime calls to una_rt_fixed: 30000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_op_code: 1",
@@ -602,6 +605,9 @@ fn adr_0107_k1() {
     });
 }
 
+// Re-pinned by #3320: no `una_rt_fixed` call, and the `U64` hash, past the tagged range about
+// three times in four, boxed (`una_rt_box_u64`) once per byte as the loop's state, where it was
+// allocated by each of its two methods: allocations halve.
 #[test]
 fn adr_0107_k2() {
     check(&Kernel {
@@ -616,11 +622,12 @@ fn adr_0107_k2() {
         output: ["14179590954923099957\n", "810539083506514661\n"],
         counts: [
             &[
-                "objects allocated: 1501",
+                "objects allocated: 753",
                 "retains: 1750",
-                "releases: 3249",
-                "runtime calls: 11017",
+                "releases: 2501",
+                "runtime calls: 10513",
                 "runtime calls to una_rt_append_owned: 1000",
+                "runtime calls to una_rt_box_u64: 748",
                 "runtime calls to una_rt_budget: 2000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_count: 1",
@@ -628,8 +635,9 @@ fn adr_0107_k2() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 1000",
-                "runtime calls to una_rt_fixed: 2000",
                 "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_bits: 748",
+                "runtime calls to una_rt_int_fits: 748",
                 "runtime calls to una_rt_int_literal: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_list: 1",
@@ -637,18 +645,19 @@ fn adr_0107_k2() {
                 "runtime calls to una_rt_operation_begin: 1",
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
-                "runtime calls to una_rt_release: 3249",
+                "runtime calls to una_rt_release: 2501",
                 "runtime calls to una_rt_retain: 1750",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
                 "runtime calls to una_rt_text_literal: 1",
             ],
             &[
-                "objects allocated: 15046",
+                "objects allocated: 7525",
                 "retains: 17522",
-                "releases: 32566",
-                "runtime calls: 110106",
+                "releases: 25045",
+                "runtime calls: 105147",
                 "runtime calls to una_rt_append_owned: 10000",
+                "runtime calls to una_rt_box_u64: 7520",
                 "runtime calls to una_rt_budget: 20000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_count: 1",
@@ -656,8 +665,9 @@ fn adr_0107_k2() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 10000",
-                "runtime calls to una_rt_fixed: 20000",
                 "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_bits: 7521",
+                "runtime calls to una_rt_int_fits: 7521",
                 "runtime calls to una_rt_int_literal: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_list: 1",
@@ -665,7 +675,7 @@ fn adr_0107_k2() {
                 "runtime calls to una_rt_operation_begin: 1",
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
-                "runtime calls to una_rt_release: 32566",
+                "runtime calls to una_rt_release: 25045",
                 "runtime calls to una_rt_retain: 17522",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
@@ -831,6 +841,8 @@ pub main() -> Unit
   @console.print(\"{total}\")
 ";
 
+// Re-pinned by #3320: 1 `una_rt_fixed` call per iteration fewer, the `I64` and
+// `U64` methods inline.
 #[test]
 fn adr_0108_k5() {
     check(&Kernel {
@@ -843,7 +855,7 @@ fn adr_0108_k5() {
                 "objects allocated: 7",
                 "retains: 3",
                 "releases: 6",
-                "runtime calls: 5031",
+                "runtime calls: 4031",
                 "runtime calls to una_rt_budget: 1000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 1",
@@ -852,7 +864,6 @@ fn adr_0108_k5() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 1000",
-                "runtime calls to una_rt_fixed: 1000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_leave: 1000",
@@ -873,7 +884,7 @@ fn adr_0108_k5() {
                 "objects allocated: 7",
                 "retains: 3",
                 "releases: 6",
-                "runtime calls: 50031",
+                "runtime calls: 40031",
                 "runtime calls to una_rt_budget: 10000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 1",
@@ -882,7 +893,6 @@ fn adr_0108_k5() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 10000",
-                "runtime calls to una_rt_fixed: 10000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_leave: 10000",
@@ -903,6 +913,8 @@ fn adr_0108_k5() {
     });
 }
 
+// Re-pinned by #3320: 4 `una_rt_fixed` calls per iteration fewer, the `I64` and
+// `U64` methods inline.
 #[test]
 fn adr_0108_k6() {
     check(&Kernel {
@@ -915,7 +927,7 @@ fn adr_0108_k6() {
                 "objects allocated: 1003",
                 "retains: 3001",
                 "releases: 4003",
-                "runtime calls: 24019",
+                "runtime calls: 20019",
                 "runtime calls to una_rt_budget: 1000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 1000",
@@ -923,7 +935,6 @@ fn adr_0108_k6() {
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
-                "runtime calls to una_rt_fixed: 4000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_leave: 3000",
@@ -943,7 +954,7 @@ fn adr_0108_k6() {
                 "objects allocated: 10003",
                 "retains: 30001",
                 "releases: 40003",
-                "runtime calls: 240019",
+                "runtime calls: 200019",
                 "runtime calls to una_rt_budget: 10000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 10000",
@@ -951,7 +962,6 @@ fn adr_0108_k6() {
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
-                "runtime calls to una_rt_fixed: 40000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 1",
                 "runtime calls to una_rt_leave: 30000",
@@ -971,6 +981,8 @@ fn adr_0108_k6() {
     });
 }
 
+// Re-pinned by #3320: 1 `una_rt_fixed` call per iteration fewer, the `I64` and
+// `U64` methods inline.
 #[test]
 fn adr_0108_k6c() {
     check(&Kernel {
@@ -983,7 +995,7 @@ fn adr_0108_k6c() {
                 "objects allocated: 6",
                 "retains: 1000",
                 "releases: 1004",
-                "runtime calls: 9028",
+                "runtime calls: 8028",
                 "runtime calls to una_rt_budget: 1000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 1",
@@ -991,7 +1003,6 @@ fn adr_0108_k6c() {
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
-                "runtime calls to una_rt_fixed: 1000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 2",
                 "runtime calls to una_rt_leave: 2000",
@@ -1012,7 +1023,7 @@ fn adr_0108_k6c() {
                 "objects allocated: 6",
                 "retains: 10000",
                 "releases: 10004",
-                "runtime calls: 90028",
+                "runtime calls: 80028",
                 "runtime calls to una_rt_budget: 10000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 1",
@@ -1020,7 +1031,6 @@ fn adr_0108_k6c() {
                 "runtime calls to una_rt_event: 1",
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
-                "runtime calls to una_rt_fixed: 10000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_text: 2",
                 "runtime calls to una_rt_leave: 20000",
@@ -1041,6 +1051,8 @@ fn adr_0108_k6c() {
     });
 }
 
+// Re-pinned by #3320: 3 `una_rt_fixed` calls per iteration fewer, the `I64` and
+// `U64` methods inline.
 #[test]
 fn adr_0108_k7() {
     check(&Kernel {
@@ -1053,7 +1065,7 @@ fn adr_0108_k7() {
                 "objects allocated: 10",
                 "retains: 4007",
                 "releases: 4016",
-                "runtime calls: 18052",
+                "runtime calls: 15052",
                 "runtime calls to una_rt_budget: 1000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 7",
@@ -1062,7 +1074,6 @@ fn adr_0108_k7() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 1000",
-                "runtime calls to una_rt_fixed: 3000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_mod: 1000",
                 "runtime calls to una_rt_int_text: 1",
@@ -1084,7 +1095,7 @@ fn adr_0108_k7() {
                 "objects allocated: 37",
                 "retains: 40034",
                 "releases: 40070",
-                "runtime calls: 180196",
+                "runtime calls: 150196",
                 "runtime calls to una_rt_budget: 10000",
                 "runtime calls to una_rt_console_print: 1",
                 "runtime calls to una_rt_data: 34",
@@ -1093,7 +1104,6 @@ fn adr_0108_k7() {
                 "runtime calls to una_rt_event_arg: 1",
                 "runtime calls to una_rt_event_end: 1",
                 "runtime calls to una_rt_field: 10000",
-                "runtime calls to una_rt_fixed: 30000",
                 "runtime calls to una_rt_host_instance: 1",
                 "runtime calls to una_rt_int_mod: 10000",
                 "runtime calls to una_rt_int_text: 1",
