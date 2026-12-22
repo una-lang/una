@@ -1,0 +1,3 @@
+- **Native code compares two `Option[Bool]` results of `at` correctly in `exact` code** (#3335, ADR 0107 amendment of 2026-12-20, rule 3a "Canonical results"): in an opaque predicate run by `checked`, and in any function such code calls, `xs.at(index: 0) == xs.at(index: 1)` over a `List[Bool]` sent the `Bool` payloads, raw 0 and 1, to the comparison of integers, which took `false` for a handle, so `Some(false) == Some(true)` was `true` natively and `false` in the interpreter. A `Bool` payload now compares as a whole word in every body, and the native result matches the interpreter's. Payloads of integer types keep their paths. The conformance package `option_at_equal` gains these gates and `U16` and `I16` payloads.
+editions: none
+kind: none

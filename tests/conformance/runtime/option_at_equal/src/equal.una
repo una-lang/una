@@ -1,4 +1,4 @@
--- test: `==` and `!=` of two `Option`s read by `at` give the same answers natively, where they compare inline off the heap, as in the interpreter: equal and unequal `Some`, `Some` against `None` both ways, `None` against `None`, promoted `Int` payloads equal by value in distinct objects, the edges of the tagged range, the extremes of `I64` and `U64`, `Bool`, `U8`, `I8`, `U32` and `I32`, and the edges of the index; and so do the mixed and ineligible forms, which keep the heap form (ADR 0107 amendment of 2026-12-20, rule 3a "Canonical results", rule 11 item 8, rule 12 step A)
+-- test: `==` and `!=` of two `Option`s read by `at` give the same answers natively, where they compare inline off the heap, as in the interpreter: equal and unequal `Some`, `Some` against `None` both ways, `None` against `None`, promoted `Int` payloads equal by value in distinct objects, the edges of the tagged range, the extremes of `I64` and `U64`, `Bool`, `U8`, `I8`, `U16`, `I16`, `U32` and `I32`, and the edges of the index; so do `Bool` and `U16` payloads compared in the body of an opaque predicate, which `checked` runs as `exact` code, where a `Bool` payload compares as a word and never as an integer (#3335), each gate admitting one list and rejecting its twin; and so do the mixed and ineligible forms, which keep the heap form (ADR 0107 amendment of 2026-12-20, rule 3a "Canonical results", rule 11 item 8, rule 12 step A; amendment "exact code keeps words")
 -- spec: spec/16 §5
 -- grant: console
 -- expect: run-output "ints true/false false/true false/true false/true true/false true/false true/false false/true false/true true/false true/false false/true false/true false/true"
@@ -11,6 +11,10 @@
 -- expect: run-output "signed bytes true/false true/false false/true false/true false/true"
 -- expect: run-output "halves true/false false/true false/true false/true"
 -- expect: run-output "signed halves true/false true/false false/true false/true"
+-- expect: run-output "sixteens true/false false/true false/true false/true true/false"
+-- expect: run-output "signed sixteens true/false true/false false/true false/true false/true"
+-- expect: run-output "exact flags 0 1 0 1 1 0 0 1"
+-- expect: run-output "exact sixteens 1 0 0 1"
 -- expect: run-output "mixed true false true false false true"
 -- expect: run-output "kept Some(4611686018427387904) true 4611686018427387904 9"
 -- expect: run-output "captured true false true"
@@ -85,6 +89,20 @@ signed_byte_pair(xs: List[I8], ys: List[I8], i: Int, j: Int) -> Text
   const differ = xs.at(index: i) != ys.at(index: j)
   "{same}/{differ}"
 
+--- `==` and `!=` over a `List[U16]`.
+sixteen_pair(xs: List[U16], ys: List[U16], i: Int, j: Int) -> Text
+=
+  const same = xs.at(index: i) == ys.at(index: j)
+  const differ = xs.at(index: i) != ys.at(index: j)
+  "{same}/{differ}"
+
+--- `==` and `!=` over a `List[I16]`.
+signed_sixteen_pair(xs: List[I16], ys: List[I16], i: Int, j: Int) -> Text
+=
+  const same = xs.at(index: i) == ys.at(index: j)
+  const differ = xs.at(index: i) != ys.at(index: j)
+  "{same}/{differ}"
+
 --- `==` and `!=` over a `List[U32]`.
 half_pair(xs: List[U32], ys: List[U32], i: Int, j: Int) -> Text
 =
@@ -98,6 +116,86 @@ signed_half_pair(xs: List[I32], ys: List[I32], i: Int, j: Int) -> Text
   const same = xs.at(index: i) == ys.at(index: j)
   const differ = xs.at(index: i) != ys.at(index: j)
   "{same}/{differ}"
+
+pub kind Rejected = Unequal | Equal
+
+--- Whether the first two flags are equal, two options read by `at` and compared in the body
+--- of an opaque predicate, which runs only as the predicate of `checked`: `exact` code, whose
+--- callees take word-only entries (#3335).
+pub predicate opaque first_flags_equal(xs: List[Bool]) -> Bool = xs.at(index: 0) == xs.at(index: 1)
+
+--- The same with `!=`.
+pub predicate opaque first_flags_differ(xs: List[Bool]) -> Bool = xs.at(index: 0) != xs.at(index: 1)
+
+--- Whether the first two `U16` items are equal, in `exact` code, where they compare as words of
+--- integers.
+pub predicate opaque first_sixteens_equal(xs: List[U16]) -> Bool = xs.at(index: 0) == xs.at(index: 1)
+
+--- `xs` when its first two flags are equal.
+equal_flags(xs: List[Bool]) -> List[Bool]
+  fails Rejected
+=
+  checked(xs, first_flags_equal(it)) else fail Unequal
+
+--- `xs` when its first two flags differ.
+differing_flags(xs: List[Bool]) -> List[Bool]
+  fails Rejected
+=
+  checked(xs, first_flags_differ(it)) else fail Equal
+
+--- `xs` when its first two items are equal.
+equal_sixteens(xs: List[U16]) -> List[U16]
+  fails Rejected
+=
+  checked(xs, first_sixteens_equal(it)) else fail Unequal
+
+--- 1 when `equal_flags` admits `xs`, 0 when it rejects it.
+equal_admitted(xs: List[Bool]) -> Int
+=
+  const r = attempt equal_flags(xs)
+  when r
+    is Ok(v) -> 1
+    is Err(e) -> 0
+
+--- 1 when `differing_flags` admits `xs`, 0 when it rejects it.
+differing_admitted(xs: List[Bool]) -> Int
+=
+  const r = attempt differing_flags(xs)
+  when r
+    is Ok(v) -> 1
+    is Err(e) -> 0
+
+--- 1 when `equal_sixteens` admits `xs`, 0 when it rejects it.
+sixteens_admitted(xs: List[U16]) -> Int
+=
+  const r = attempt equal_sixteens(xs)
+  when r
+    is Ok(v) -> 1
+    is Err(e) -> 0
+
+--- The gates over each pair of flags, `[false, true]` and `[true, false]` first, whose payloads
+--- 0 and 1 differ by their low bit, then `[false, false]` and `[true, true]`: each list that one
+--- gate admits, its twin rejects.
+exact_flags() -> Text
+=
+  const a = equal_admitted([false, true])
+  const b = differing_admitted([false, true])
+  const c = equal_admitted([true, false])
+  const d = differing_admitted([true, false])
+  const e = equal_admitted([false, false])
+  const f = differing_admitted([false, false])
+  const g = differing_admitted([true, true])
+  const h = equal_admitted([true, true])
+  "exact flags {a} {b} {c} {d} {e} {f} {g} {h}"
+
+--- The `U16` gate over its edges: equal maxima, 0 against 65535, 1 against 0, equal zeros.
+exact_sixteens() -> Text
+=
+  const a = sixteens_admitted([65535, 65535])
+  const b = sixteens_admitted([0, 65535])
+  const c = sixteens_admitted([1, 0])
+  const d = sixteens_admitted([0, 0])
+  "exact sixteens {a} {b} {c} {d}"
 
 --- An option from `at` compared with a parameter, with `Some(3)` and with `None`: the heap
 --- form, both sides.
@@ -245,6 +343,30 @@ signed_bytes() -> Text
   const e = signed_byte_pair(xs, ys, i: 3, j: 0)
   "signed bytes {a} {b} {c} {d} {e}"
 
+--- `U16`: its edges, 0 against 1, `Some(0)` against `None`, then two reads past the end.
+sixteens() -> Text
+=
+  const xs: List[U16] = [65535, 0]
+  const ys: List[U16] = [65535, 1]
+  const a = sixteen_pair(xs, ys, i: 0, j: 0)
+  const b = sixteen_pair(xs, ys, i: 1, j: 0)
+  const c = sixteen_pair(xs, ys, i: 1, j: 1)
+  const d = sixteen_pair(xs, ys, i: 1, j: 2)
+  const e = sixteen_pair(xs, ys, i: 2, j: 2)
+  "sixteens {a} {b} {c} {d} {e}"
+
+--- `I16`: its edges, -1 against 1, then a read past the end.
+signed_sixteens() -> Text
+=
+  const xs: List[I16] = [-32768, 32767, -1]
+  const ys: List[I16] = [-32768, 32767, 1]
+  const a = signed_sixteen_pair(xs, ys, i: 0, j: 0)
+  const b = signed_sixteen_pair(xs, ys, i: 1, j: 1)
+  const c = signed_sixteen_pair(xs, ys, i: 2, j: 2)
+  const d = signed_sixteen_pair(xs, ys, i: 0, j: 1)
+  const e = signed_sixteen_pair(xs, ys, i: 3, j: 0)
+  "signed sixteens {a} {b} {c} {d} {e}"
+
 --- `U32`: its edges, and `Some(0)` against `None`.
 halves() -> Text
 =
@@ -288,6 +410,10 @@ pub main() -> Unit
   @console.print(signed_bytes())
   @console.print(halves())
   @console.print(signed_halves())
+  @console.print(sixteens())
+  @console.print(signed_sixteens())
+  @console.print(exact_flags())
+  @console.print(exact_sixteens())
   @console.print(mixed([1, 2, 3], o: Some(1)))
   @console.print(kept(xs, ys))
   @console.print(captured(xs, ys))

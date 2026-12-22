@@ -4742,10 +4742,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// item 7). Both options are borrowed: nothing is retained, moved or released.
     ///
     /// - A payload whose word is its value ([`payload_words_compare`]) compares as a word.
-    ///   Under `None` it is 0 on both sides, so the tags and the payloads compare at once.
-    /// - Any other payload is an `Int`, `I64` or `U64` word, which may be a promoted handle.
-    ///   Under two `Some` it compares through [`Lowerer::compare_ints`]: inline when both
-    ///   are tagged, by the runtime's order of integers otherwise, so two handles of one value
+    ///   Under `None` it is 0 on both sides, so the tags and the payloads compare at once. A
+    ///   `Bool` payload is one in every body, `exact` code and word-only entries included: its
+    ///   word is its raw 0 or 1 (ADR 0107 rule 1), never a tagged integer, so the comparison
+    ///   of integers would take it for a handle (#3335). It compares as a whole 64-bit word,
+    ///   so a word other than 0 or 1 never equals one by its low bits.
+    /// - Any other payload is an integer word, which may be a promoted handle: an `Int`, an
+    ///   `I64` or a `U64`, and in `exact` code or a word-only entry any integer type. Under
+    ///   two `Some` it compares through [`Lowerer::compare_ints`]: inline when both are
+    ///   tagged, by the runtime's order of integers otherwise, so two handles of one value
     ///   are equal. Otherwise the options are equal when their tags are.
     ///
     /// O(1) on the inline path; a promoted payload costs the runtime's comparison.
@@ -4759,7 +4764,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.check_unboxed(a_tag, a.payload);
         self.check_unboxed(b_tag, b.payload);
         let same = self.builder.ins().icmp(IntCC::Equal, a_tag, b_tag);
-        let equal = if self.trusted() && payload_words_compare(ty) {
+        let equal = if payload_words_compare(ty, self.trusted()) {
             let payloads = self.builder.ins().icmp(IntCC::Equal, a.payload, b.payload);
             let both = self.builder.ins().band(same, payloads);
             self.flag(both)
@@ -6593,11 +6598,14 @@ fn unboxed_kind(ty: &Type) -> Option<Kind> {
 
 /// Whether two payloads of `ty`, an unboxed option's type, are equal exactly when their words
 /// are (ADR 0107 amendment of 2026-12-20, rule 3a, "Canonical results", #3162): a `Bool`, whose
-/// word is 0 or 1, or an integer type whose every value fits a tagged word, from `I8` to `I32`
-/// and from `U8` to `U32`. Such a value is always tagged, never a handle (`spec/16 §4` rule 2;
-/// `int_word` of `una-rt`, EL-2a of ADR 0112). An `Int`, refined or not, an `I64` and a `U64`
-/// may hold a promoted handle, which only the runtime's order of integers compares by value.
-fn payload_words_compare(ty: &Type) -> bool {
+/// word is 0 or 1 in every body (#3335), or, where `trusted` ([`Lowerer::trusted`]: outside
+/// `exact` code and word-only entries), an integer type whose every value fits a tagged word,
+/// from `I8` to `I32` and from `U8` to `U32`. Such a value is always tagged, never a handle
+/// (`spec/16 §4` rule 2; `int_word` of `una-rt`, EL-2a of ADR 0112). An `Int`, refined or not,
+/// an `I64` and a `U64` may hold a promoted handle, which only the runtime's order of integers
+/// compares by value, and so may any integer of `exact` code, which computes exactly
+/// (`spec/18 §2` rule 4; ADR 0107 amendment of 2026-12-20, "exact code keeps words").
+fn payload_words_compare(ty: &Type, trusted: bool) -> bool {
     let Type::Base {
         base: Base::Named { args, .. },
         ..
@@ -6611,7 +6619,7 @@ fn payload_words_compare(ty: &Type) -> bool {
                 base: Base::Bool, ..
             },
         ] => true,
-        [payload] => range::machine_width(&range::unrefined(payload)),
+        [payload] => trusted && range::machine_width(&range::unrefined(payload)),
         _ => false,
     }
 }
@@ -10020,6 +10028,64 @@ mod tests {
             lowered(&program, "h", false, false).pending_word_only,
             [false]
         );
+    }
+
+    /// #3335: `at(xs, 0) == at(xs, 1)` over a `List[Bool]` compares the two unboxed payloads
+    /// as whole words in the plain entry and in the word-only entry alike, never through the
+    /// comparison of integers, which would take the raw 0 of `false` for a handle. Over a
+    /// `List[U16]` the word-only entry keeps the comparison of integers, whose words `exact`
+    /// code computes exactly, and the plain entry compares the words.
+    #[test]
+    fn a_bool_payload_compares_as_a_word_in_every_entry_3335() {
+        let list_of = |inner: Base| {
+            base(Base::Named {
+                module: PRELUDE_MODULE.to_owned(),
+                name: "List".to_owned(),
+                args: vec![base(inner)],
+            })
+        };
+        let same = |inner: Base| {
+            let at = |index: &str| prelude_call("at", vec![var("xs"), Atom::Int(index.to_owned())]);
+            fun_decl(
+                "same",
+                &[("xs", list_of(inner.clone()))],
+                base(Base::Bool),
+                bind(
+                    "a",
+                    option_of(inner.clone()),
+                    at("0"),
+                    bind(
+                        "b",
+                        option_of(inner.clone()),
+                        at("1"),
+                        compared("v", Prim::Eq, ("a", "b"), returned(var("v"))),
+                    ),
+                ),
+            )
+        };
+        let compares = |lowered: &Lowered| {
+            assert!(
+                lowered.calls.iter().any(|name| name == "una_rt_at_read"),
+                "the options are not unboxed: {:?}",
+                lowered.calls
+            );
+            lowered
+                .calls
+                .iter()
+                .any(|name| name == "una_rt_int_compare")
+        };
+        let flags = package_of(vec![same(Base::Bool)]);
+        for word_only in [false, true] {
+            let lowered = lowered(&flags, "same", word_only, false);
+            assert!(
+                !compares(&lowered),
+                "word-only {word_only}: {:?}",
+                lowered.calls
+            );
+        }
+        let halves = package_of(vec![same(Base::Fixed(IntType::U16))]);
+        assert!(!compares(&lowered(&halves, "same", false, false)));
+        assert!(compares(&lowered(&halves, "same", true, false)));
     }
 
     /// P2a's check that a raw value never reaches a word position ([`raw_crossing`]): a raw
