@@ -1,0 +1,34 @@
+-- test: the accepted twin of dense_f32_kind_declared_later: the same declarations at F64, an element type that an Array takes in edition 0.5, are accepted when the generic kinds are declared after the declarations that name them, with values of them
+-- spec: spec/29 §17
+-- expect: ok
+module order
+
+pub kind Holder
+  b: Bin[F64]
+
+pub kind Shape = Boxed(b: Bin[F64]) | Empty
+
+pub kind Nested
+  b: Option[Bin[F64]]
+
+pub kind Wrapped
+  w: Wrap[F64]
+
+pub kind Through
+  m: Mid[F64]
+
+pub kind Named = Bin[F64]
+
+pub capability Store
+  op put(b: Bin[F64]) -> Int
+  op get(n: Int) -> Bin[F64]
+
+pub kind Wrap[T] = Bin[T]
+
+pub kind Mid[T]
+  b: Bin[T]
+
+pub kind Bin[T]
+  items: Array[T]
+
+pub total(h: Holder, t: Through) -> Int = h.b.items.len + t.m.b.items.len

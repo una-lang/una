@@ -1,0 +1,39 @@
+-- test: a generic kind or alias written at F32, whose fields hold an Array of F32 elements, which edition 0.5 refuses (ADR 0120, amendment of 2026-12-20), is U2002 where its name is written, in a record kind's field, a variant's field, inside an Option, through a generic alias and through another generic kind, as an alias's base, and in a capability operation's parameter and result, when the kinds it names are declared after the declarations that name them and no value of these types exists: declarations may appear in any order (spec/02 §1)
+-- spec: spec/29 §17
+-- expect: error U2002 at src/order.una:14:6
+-- expect: error U2002 at src/order.una:16:27
+-- expect: error U2002 at src/order.una:19:13
+-- expect: error U2002 at src/order.una:22:6
+-- expect: error U2002 at src/order.una:25:6
+-- expect: error U2002 at src/order.una:27:18
+-- expect: error U2002 at src/order.una:30:13
+-- expect: error U2002 at src/order.una:31:21
+module order
+
+pub kind Holder
+  b: Bin[F32]
+
+pub kind Shape = Boxed(b: Bin[F32]) | Empty
+
+pub kind Nested
+  b: Option[Bin[F32]]
+
+pub kind Wrapped
+  w: Wrap[F32]
+
+pub kind Through
+  m: Mid[F32]
+
+pub kind Named = Bin[F32]
+
+pub capability Store
+  op put(b: Bin[F32]) -> Int
+  op get(n: Int) -> Bin[F32]
+
+pub kind Wrap[T] = Bin[T]
+
+pub kind Mid[T]
+  b: Bin[T]
+
+pub kind Bin[T]
+  items: Array[T]

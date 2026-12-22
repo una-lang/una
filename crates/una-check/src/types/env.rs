@@ -494,6 +494,15 @@ pub(crate) struct Env<'a> {
     /// The key type of each map type written in the package, which must satisfy `Ord`
     /// (`spec/21 §1` rule 2, U2025).
     pub(crate) map_keys: Vec<MapKey>,
+    /// Whether every kind's fields are lowered: until they are, a generic kind or alias
+    /// written at `F32` or a complex type may hold an `Array` of them through a field not
+    /// lowered yet, so its refusal waits in [`Env::deferred_arrays`] (`spec/02 §1`, `spec/29
+    /// §17`).
+    fields_lowered: bool,
+    /// The generic kinds and aliases written at refused element types before every kind's
+    /// fields were lowered, in the order they were written, each with the type to walk, where
+    /// its name is written and the message of its refusal ([`Env::refuse_deferred_arrays`]).
+    deferred_arrays: Vec<(Ty, Span, &'static str)>,
     /// The opaque predicates of the checked modules whose bodies call no other opaque
     /// predicate, set after pass 1: a function with such a body is not U2016 again, so U2016
     /// offers it as a repair (ADR 0095).
@@ -695,6 +704,8 @@ impl<'a> Env<'a> {
             of_raises: BTreeMap::new(),
             owner: None,
             map_keys: Vec::new(),
+            fields_lowered: false,
+            deferred_arrays: Vec::new(),
             opaque_plain: BTreeSet::new(),
             trusted_listed: BTreeSet::new(),
             trusted_dependencies: BTreeSet::new(),
@@ -1647,6 +1658,8 @@ impl<'a> Env<'a> {
                 KindBody::Alias { .. } => {}
             }
         }
+        self.fields_lowered = true;
+        self.refuse_deferred_arrays(report);
         for id in 0..self.functions.len() {
             self.function_signature(id, report);
         }
@@ -2334,6 +2347,77 @@ impl<'a> Env<'a> {
 
     /// Lowers the base of an alias; an alias reached again while its own base is lowered is
     /// defined through itself (U2002).
+    /// Keeps `ty`, a generic kind or alias written at `span` with the arguments `args`, which
+    /// does not hold an `Array` of refused elements with the fields lowered so far, to be walked
+    /// again once every kind's fields are ([`Env::refuse_deferred_arrays`]). Only before then can
+    /// the answer change, and only at a refused argument: any other `Array` of refused elements
+    /// that a field holds is written, so refused where it is written.
+    fn defer_array_refusal(
+        &mut self,
+        ty: &Ty,
+        args: &[Ty],
+        span: Span,
+        message: &'static str,
+        reports: bool,
+    ) {
+        if reports && !self.fields_lowered && args.iter().any(|arg| array_refused(self, arg)) {
+            self.deferred_arrays.push((ty.clone(), span, message));
+        }
+    }
+
+    /// Refuses, once every kind's fields are lowered, each generic kind or alias written before
+    /// then at `F32` or a complex type that holds an `Array` of them (`spec/29 §17`): U2002 where
+    /// its name is written, as when the kinds it names were declared first, since declarations
+    /// may appear in any order (`spec/02 §1`). In the order the types were written, so the
+    /// diagnostics are deterministic. Each declared type that holds a refused one, a kind's
+    /// field, an alias's base or an operation's parameter or result, becomes an error type, so a
+    /// value of it is not refused again where its declaration is checked: one diagnostic per
+    /// mistake. One walk per kept type, as when it was written, and one lookup per declared type.
+    fn refuse_deferred_arrays(&mut self, report: &mut Report<'_>) {
+        let deferred = std::mem::take(&mut self.deferred_arrays);
+        let mut refused: BTreeSet<(FileId, usize)> = BTreeSet::new();
+        for (ty, span, what) in deferred {
+            if let Some(message) = refused_array_refusal(self, &ty, what) {
+                report.error(Code::U2002, span, message.to_owned());
+                refused.insert((span.file, span.start));
+            }
+        }
+        if refused.is_empty() {
+            return;
+        }
+        let holds = |span: Span| {
+            refused
+                .range((span.file, span.start)..(span.file, span.end))
+                .next()
+                .is_some()
+        };
+        for kind in &mut self.kinds {
+            let variants = kind.variants.iter_mut().flat_map(|v| v.fields.iter_mut());
+            for field in kind.record.iter_mut().flatten().chain(variants) {
+                if holds(field.span) {
+                    field.ty = Declared::error();
+                }
+            }
+        }
+        for alias in &mut self.aliases {
+            if holds(alias.ty.span) {
+                alias.base = Declared::error();
+            }
+        }
+        for capability in &mut self.capabilities {
+            for op in &mut capability.ops {
+                for param in &mut op.params {
+                    if holds(param.span) {
+                        param.ty = Declared::error();
+                    }
+                }
+                if holds(op.result_span) {
+                    op.result = Declared::error();
+                }
+            }
+        }
+    }
+
     fn lower_alias(&mut self, id: AliasId, report: &mut Report<'_>) {
         if self.alias_state.get(id) != Some(&AliasState::Pending) {
             return;
@@ -3116,19 +3200,20 @@ impl<'a> Env<'a> {
                 let kind = Ty::Kind(id, bases.into());
                 // A generic kind at `F32` or a complex type, as `Bin[F32]` with a field `items:
                 // Array[T]`, holds an `Array[F32]` that no written `Array` names (`spec/29 §17`).
-                // The fields of a kind declared later are not lowered yet while kinds are; a value
-                // of such a type is refused where its declaration is checked instead.
-                if expected > 0
-                    && let Some(message) = refused_array_refusal(
-                        self,
-                        &kind,
-                        "this type holds an `Array` of `F32` or complex elements at these arguments: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20)",
-                    )
-                {
-                    if reports {
-                        report.error(Code::U2002, ident.span, message.to_owned());
+                // The fields of a kind declared later are not lowered yet while kinds are, so a
+                // type that does not hold one yet is walked again once they all are, and refused
+                // here all the same: the order of declarations changes nothing (`spec/02 §1`).
+                if expected > 0 {
+                    const HOLDS: &str = "this type holds an `Array` of `F32` or complex elements at these arguments: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20)";
+                    if let Some(message) = refused_array_refusal(self, &kind, HOLDS) {
+                        if reports {
+                            report.error(Code::U2002, ident.span, message.to_owned());
+                        }
+                        return Declared::error();
                     }
-                    return Declared::error();
+                    if let Ty::Kind(_, args) = &kind {
+                        self.defer_array_refusal(&kind, args, ident.span, HOLDS, reports);
+                    }
                 }
                 return Declared::plain(kind);
             }
@@ -3219,18 +3304,17 @@ impl<'a> Env<'a> {
         }
         let base = alias.base.base.substitute(args);
         // A generic alias at `F32` or a complex type, as `Vec[F32]` with `kind Vec[T] = Array[T]`,
-        // makes an `Array[F32]` that no written `Array` names (`spec/29 §17`).
-        if !args.is_empty()
-            && let Some(message) = refused_array_refusal(
-                self,
-                &base,
-                "this type is an `Array` of `F32` or complex elements, or holds one, at these arguments: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20)",
-            )
-        {
-            if reports {
-                report.error(Code::U2002, ident.span, message.to_owned());
+        // makes an `Array[F32]` that no written `Array` names (`spec/29 §17`); through a kind
+        // whose fields are not lowered yet, it is walked again once they are, as a kind is.
+        if !args.is_empty() {
+            const MAKES: &str = "this type is an `Array` of `F32` or complex elements, or holds one, at these arguments: those elements are edition `0.6` (ADR 0120, amendment of 2026-12-20)";
+            if let Some(message) = refused_array_refusal(self, &base, MAKES) {
+                if reports {
+                    report.error(Code::U2002, ident.span, message.to_owned());
+                }
+                return Declared::error();
             }
-            return Declared::error();
+            self.defer_array_refusal(&base, args, ident.span, MAKES, reports);
         }
         Declared { base, refinements }
     }
