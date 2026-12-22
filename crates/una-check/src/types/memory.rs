@@ -4,7 +4,9 @@
 
 use una_diag::{Code, ObligationKind};
 use una_syntax::Span;
-use una_syntax::ast::{Arg, Convention, Expr, ExprKind, Ident, Literal, TextPart};
+use una_syntax::ast::{
+    Arg, CapBinding, CapBindingValue, Convention, Expr, ExprKind, Ident, Literal, TextPart,
+};
 
 use super::check::Checker;
 use super::env::{Entity, ParamDef};
@@ -536,6 +538,88 @@ impl<'a> Checker<'_, 'a, '_> {
                     .push(self.report.related(place.span, "passed as `edit` here"));
                 self.report.push(diagnostic);
             }
+        }
+    }
+
+    /// U2018 for the `with` bindings of a call (`spec/17 §3` rule 4; Owner decision 175 of
+    /// 2026-12-21): in editions `0.3` and later they are part of the call, so an `edit` or
+    /// `take` argument of `expr`, the receiver included, together with a use of its root
+    /// binding in the arguments of a handler that `with` installs is U2018, reported at that
+    /// handler argument. Editions `0.1` and `0.2` keep their rule: under value semantics nothing
+    /// aliases. O(m · w) for m marked arguments and w nodes in the handlers' arguments, so
+    /// O(w) per argument.
+    pub(crate) fn exclusive_with(&mut self, expr: &Expr, with: &[CapBinding]) {
+        if self.edition() < una_project::Edition::V0_3 {
+            return;
+        }
+        fn marked_args(args: &[Arg]) -> Vec<(Convention, &Expr)> {
+            args.iter()
+                .filter_map(|arg| arg.marker.map(|marker| (marker, &arg.value)))
+                .collect()
+        }
+        let marked = match &expr.kind {
+            ExprKind::Call { args, .. } => marked_args(args),
+            ExprKind::MethodCall {
+                receiver,
+                target,
+                args,
+                ..
+            } => {
+                let mut marked = marked_args(args);
+                if let Some(marker) = receiver {
+                    marked.insert(0, (*marker, &**target));
+                }
+                marked
+            }
+            _ => return,
+        };
+        let uses: Vec<&Expr> = with
+            .iter()
+            .filter_map(|binding| match &binding.value {
+                CapBindingValue::Handler(call) => Some(call),
+                CapBindingValue::Cap(_) | CapBindingValue::Narrowed { .. } => None,
+            })
+            .flat_map(|call| call.args.iter().map(|arg| &arg.value))
+            .collect();
+        if uses.is_empty() {
+            return;
+        }
+        // One diagnostic per root binding: two `edit` arguments of one binding are reported
+        // among the arguments already.
+        let mut reported: Vec<String> = Vec::new();
+        for (marker, place) in marked {
+            let Some((root, _)) = place_root(place) else {
+                continue;
+            };
+            let name = self.name(root).to_owned();
+            if reported.contains(&name) {
+                continue;
+            }
+            let resolve = |ident: &Ident| self.name(ident).to_owned();
+            let Some(other) = uses
+                .iter()
+                .find(|expr| mentions(expr, &name, &resolve))
+                .map(|expr| expr.span)
+            else {
+                continue;
+            };
+            let word = match marker {
+                Convention::Edit => "edit",
+                Convention::Take => "take",
+            };
+            let mut diagnostic = self.report.make(
+                Code::U2018,
+                other,
+                format!(
+                    "`{name}` is passed as `{word}` in this call, so the call cannot use it again, its `with` bindings included"
+                ),
+            );
+            diagnostic.related.push(
+                self.report
+                    .related(place.span, format!("passed as `{word}` here")),
+            );
+            self.report.push(diagnostic);
+            reported.push(name);
         }
     }
 }

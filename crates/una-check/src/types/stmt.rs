@@ -1534,6 +1534,11 @@ impl<'a> Checker<'_, 'a, '_> {
         self.statement = saved;
         self.ctx.handled = false;
         self.ctx.top = false;
+        // Exclusivity across the `with` bindings, part of the call from edition 0.3
+        // (`spec/17 §3` rule 4, Owner decision 175).
+        if !handled.with.is_empty() {
+            self.exclusive_with(&handled.expr, &handled.with);
+        }
         let inner = self.fails_of(&handled.expr);
         if !limiters.is_empty() {
             let seed = self.timing_end();

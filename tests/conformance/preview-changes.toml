@@ -238,3 +238,24 @@ edition = "0.5"
 kind = "fix"
 ref = "-"
 issue = 2966
+
+[[change]]
+case = "types/memory_exclusive_with"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2962
+
+[[change]]
+case = "types/memory_exclusive_with_0_4"
+edition = "0.4"
+kind = "stricter"
+ref = "-"
+issue = 2962
+
+[[change]]
+case = "types/memory_exclusive_with_0_3"
+edition = "0.3"
+kind = "stricter"
+ref = "-"
+issue = 2962

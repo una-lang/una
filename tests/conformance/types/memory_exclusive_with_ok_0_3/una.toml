@@ -1,0 +1,4 @@
+[package]
+name = "memory_exclusive_with_ok_0_3"
+version = "0.1.0"
+edition = "0.3"

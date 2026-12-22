@@ -1,0 +1,48 @@
+-- test: edition 0.5: a handler in a call's `with` bindings may take a binding other than the root of an `edit` or `take` argument of the call (spec/17 §3 rule 4, Owner decision 175, #2962)
+-- spec: spec/17 §3
+-- expect: ok
+module memwith
+
+pub kind Point
+  x: Int
+  y: Int
+
+capability Probe
+  op read() -> Int
+
+handler fixed(at: Point) for Probe
+  op read() = at.x
+
+handler fixed_at(n: Int) for Probe
+  op read() = n
+
+poke(edit p: Point) -> Unit
+  uses @probe: Probe[read]
+=
+  const n = @probe.read()
+  p.y = n
+
+eat(take p: Point) -> Int
+  uses @probe: Probe[read]
+=
+  const m = @probe.read()
+  p.x + m
+
+pub whole() -> Unit
+=
+  var p = Point(x: 1, y: 2)
+  const q = Point(x: 3, y: 4)
+  poke(edit p) with @probe = fixed(q)
+
+pub field() -> Unit
+=
+  var p = Point(x: 1, y: 2)
+  const q = Point(x: 3, y: 4)
+  poke(edit p) with @probe = fixed_at(q.x)
+
+pub taken() -> Int
+=
+  const p = Point(x: 1, y: 2)
+  const q = Point(x: 3, y: 4)
+  const n = eat(take p) with @probe = fixed(q)
+  n
