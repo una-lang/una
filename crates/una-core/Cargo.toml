@@ -10,6 +10,11 @@ publish.workspace = true
 una-diag.workspace = true
 una-syntax.workspace = true
 
+[dev-dependencies]
+# The counting allocator of `una` and `una-rt` (ADR 0061 rule 4), already in the workspace:
+# `tests/text_growth.rs` checks `Text::growth` against what it counts (#3258).
+cap.workspace = true
+
 [features]
 # Counts the sets and names that labels make, for the scaling tests of ADR 0077.
 counters = []

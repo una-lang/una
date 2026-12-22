@@ -278,6 +278,29 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_text_counts_its_copy_from_the_index_length_not_its_capacity() {
+        // #3258: the index of a text of 10 scalar values, built at the capacity its
+        // collection gives, has 1 entry and room for 4; a copy, as `Rc::make_mut` makes one,
+        // holds it at 1. Appending 60 scalar values adds the entry of position 64, so the
+        // copy's index grows from 1 entry to 2, exactly: from its length, not from the
+        // original's room, and never to the allocator's minimum of 4.
+        let text = Text::new("é".repeat(10));
+        let _ = text.offset(1);
+        let (_, index) = capacities(&text);
+        assert!(index.is_some_and(|room| room > 1), "index room {index:?}");
+        assert_eq!(text.index_bytes(), 8);
+        let part = "é".repeat(60);
+        let counted = text.growth(part.len(), 60, true);
+        let mut copy = text.clone();
+        assert_eq!(capacities(&copy), (20, Some(1)));
+        copy.reserve(part.len(), 60);
+        assert_eq!(capacities(&copy), (140, Some(2)));
+        assert_eq!(counted, Some(140 + 2 * 8));
+        copy.push_str(&part);
+        assert_eq!(capacities(&copy), (140, Some(2)));
+    }
+
+    #[test]
     fn positions_agree_with_the_scalar_values_however_the_text_was_built() {
         // An index built and then extended by appends gives the offsets of one built at once,
         // and both those of a plain scan, across ASCII and multi-byte scalar values.
