@@ -1115,8 +1115,8 @@ fn ita_output_as(
 /// same `una --json check` stdout and stderr, messages included; but for the packages of
 /// `EXPECTED_DIFFERENCES_0_6`, whose diagnostics in edition `0.6` are those of edition `0.5`, in
 /// order, with exactly `added` among them and exactly `removed` gone, a `Looser` entry adding
-/// none and a `Stricter` entry removing
-/// none, and which exit 0 in edition `0.6` when none is left. A rule of edition `0.6` that
+/// none and a `Stricter` entry removing none, and which exit 0 in edition `0.6` when none is
+/// left. A rule of edition `0.6` that
 /// changes the result of a `0.5` package adds its entry there, with the kind of rule 11 (`New`,
 /// `Stricter` or `Looser`), in the pull request that lands it; any other difference fails. Each
 /// `Stricter` entry cites the ledger id of its clash (ADR 0121 rule 11) or, for a rule change
