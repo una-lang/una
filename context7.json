@@ -1,0 +1,14 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Una",
+  "description": "Una is a verification-first programming language for code written by AI agents. Each function's header states its contract, the authority it may use and how sensitive its data is; the compiler proves the body against the header with Z3.",
+  "folders": ["docs/guide", "docs/spec", "docs/std", "examples"],
+  "excludeFolders": ["docs/plan", "docs/validation", "docs/reviews", "docs/release-notes"],
+  "rules": [
+    "New packages use edition 0.5, named in ita.una; it is a preview edition and may still ask for edits (ADR 0121).",
+    "After each edit run `una --json check <path>`; exit code 0 means every proof obligation is proven.",
+    "Apply the ranked repairs of a diagnostic with `una fix <path>`; it never widens authority or visibility.",
+    "Declare every capability in the function's `uses` clause; there is no ambient authority.",
+    "A solver `unknown` is an error: strengthen a `requires` or the code, never ignore it."
+  ]
+}
