@@ -1157,6 +1157,73 @@ pub fn concat(site: i64, a: i64, b: i64) -> i64 {
     word
 }
 
+/// Calls `each` with the text of every item of the list `parts`, in order, read in place under
+/// one borrow of the heap, as [`with_texts`] reads two: no copy and no allocation. A word that
+/// is not a list reads as no parts, and an item that is not a text as the empty text; a handle
+/// whose slot holds no object counts a fault, as in `with`. `each` runs under the heap's borrow
+/// and must not call back into the heap. O(n) for n items, beside what `each` does.
+fn each_part_text(parts: i64, mut each: impl FnMut(&str)) {
+    HEAP.with(|heap| {
+        let mut heap = heap.borrow_mut();
+        fn object(heap: &Heap, word: i64) -> Option<&Object> {
+            slot(word)
+                .and_then(|index| heap.slots.get(index))
+                .and_then(|slot| slot.object.as_ref())
+        }
+        fn dead(heap: &Heap, word: i64) -> usize {
+            usize::from(slot(word).is_some() && object(heap, word).is_none())
+        }
+        fn cells(heap: &Heap, parts: i64) -> &[i64] {
+            match object(heap, parts) {
+                Some(Object::List(items)) => items,
+                _ => &[],
+            }
+        }
+        let faults = dead(&heap, parts)
+            + cells(&heap, parts)
+                .iter()
+                .map(|&word| dead(&heap, word))
+                .sum::<usize>();
+        heap.faults += faults;
+        let heap = &*heap;
+        for &word in cells(heap, parts) {
+            each(match object(heap, word) {
+                Some(Object::Text(text)) => text.as_str(),
+                _ => "",
+            });
+        }
+    });
+}
+
+/// The texts of the list `parts` joined in order, at the interpolation `site` (#3444): the
+/// whole text of an interpolation of three parts or more, made as [`concat()`] makes one of two.
+/// The parts are sized first, the text's exact size is reserved once against the memory budget
+/// before it is allocated, and the text is allocated once, fallibly, then filled; no
+/// intermediate text is made, so the run holds the parts and the result, as the interpreter does
+/// (`spec/11 §7`, ADR 0061 rule 5). When it does not fit, the run or the task stops with U6003 at
+/// `site`, and the answer is 0, which no text is. A word that is not a list joins no parts, and
+/// an item that is not a text adds nothing. The list stays the caller's. O(n + total bytes) time
+/// for n parts, one allocation of exactly the total bytes, and O(1) space beside it.
+pub fn concat_all(site: i64, parts: i64) -> i64 {
+    let mut size = Some(0_usize);
+    each_part_text(parts, |part| {
+        size = size.and_then(|size| size.checked_add(part.len()));
+    });
+    let Ok(reservation) = text_room(site, size, size.unwrap_or(usize::MAX)) else {
+        return 0;
+    };
+    let mut text = String::new();
+    if text.try_reserve_exact(size.unwrap_or(usize::MAX)).is_err() {
+        drop(reservation);
+        crate::runtime::refuse(usize::try_from(site).unwrap_or(usize::MAX), None);
+        return 0;
+    }
+    each_part_text(parts, |part| text.push_str(part));
+    let word = text_word(text);
+    drop(reservation);
+    word
+}
+
 /// `concat(t, part)` at the interpolation `site` when the caller gives up its reference to
 /// `t`, at the text's last use, as in `t = "{t}..."` (#261): `part` is appended in place when
 /// nothing else holds `t`, in amortized O(length of `part`), and `t` is copied otherwise, then
@@ -4971,6 +5038,104 @@ mod tests {
         for word in [half, small, grown] {
             release(word);
         }
+    }
+
+    #[test]
+    fn an_interpolation_of_many_parts_is_sized_from_all_of_them_and_made_once() {
+        // #3444: `concat_all` joins the texts of a list in order, reads an item that is not a
+        // text, and a word that is not a list, as nothing, and reserves the whole text once
+        // when it reaches 64 KiB, the sum of all its parts, not of any two of them.
+        let refuse_next = || crate::runtime::REFUSE_STEP.with(|cell| cell.set(Some((0, 1))));
+        let untouched = || crate::runtime::REFUSE_STEP.with(|cell| cell.take().is_some());
+        let list_of = |words: &[i64]| {
+            let parts = list();
+            for &word in words {
+                push(parts, word);
+            }
+            parts
+        };
+        let (a, b, c, empty) = (
+            text_word("ab".to_owned()),
+            text_word("c".to_owned()),
+            text_word("déf".to_owned()),
+            text_word(String::new()),
+        );
+        for (words, expected) in [
+            (vec![], ""),
+            (vec![a], "ab"),
+            (vec![a, b], "abc"),
+            (vec![empty, a, empty, b, c, empty], "abcdéf"),
+            (vec![c, b, a, a], "défcabab"),
+            (vec![a, n(7), b, 0, c], "abcdéf"),
+        ] {
+            let parts = list_of(&words);
+            let joined = concat_all(0, parts);
+            assert_eq!(text_value(joined), expected, "{words:?}");
+            release(joined);
+            release(parts);
+        }
+        // A word that is not a list joins no parts.
+        for word in [0, n(3), a] {
+            let joined = concat_all(0, word);
+            assert_eq!(text_value(joined), "");
+            release(joined);
+        }
+        // Three parts of a third of 64 KiB each, one byte short: no reservation; one byte more
+        // in the last part, and the whole text is reserved, and refused, so the answer is 0.
+        let third = una_core::INT_TEXT_RESERVED_FROM / 3;
+        let rest = una_core::INT_TEXT_RESERVED_FROM - 2 * third;
+        let x = text_word("x".repeat(third));
+        let short = text_word("y".repeat(rest - 1));
+        let full = text_word("y".repeat(rest));
+        let parts = list_of(&[x, x, short]);
+        refuse_next();
+        let made = concat_all(0, parts);
+        assert!(untouched(), "a text under 64 KiB was reserved");
+        assert_eq!(
+            with_text(made, str::len),
+            una_core::INT_TEXT_RESERVED_FROM - 1
+        );
+        assert_eq!(
+            text_value(made),
+            format!("{}{}", "x".repeat(2 * third), "y".repeat(rest - 1))
+        );
+        let refused = list_of(&[x, x, full]);
+        refuse_next();
+        assert_eq!(concat_all(0, refused), 0);
+        assert!(!untouched(), "a text of 64 KiB was not reserved");
+        assert_eq!(
+            crate::runtime::LIVE_RESERVATIONS.with(std::cell::Cell::get),
+            0
+        );
+        for word in [made, parts, refused, x, short, full, a, b, c, empty] {
+            release(word);
+        }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn an_interpolation_of_many_parts_allocates_its_bytes_once_at_every_size() {
+        // #3444, scaling: the bytes `concat_all` allocates for n parts of 16 bytes are the text
+        // itself and its slot, about 16 n, where joining two at a time allocated about 8 n^2.
+        // Counted by the debug allocator, so no time is read.
+        let part = text_word("0123456789abcdef".to_owned());
+        let allocated = |n: usize| {
+            let parts = list();
+            for _ in 0..n {
+                push(parts, part);
+            }
+            let before = crate::ffi::thread_allocated();
+            let joined = concat_all(0, parts);
+            let bytes = crate::ffi::thread_allocated() - before;
+            assert_eq!(with_text(joined, str::len), 16 * n);
+            release(joined);
+            release(parts);
+            bytes
+        };
+        let (small, large) = (allocated(1_000), allocated(10_000));
+        assert!((16_000..2 * 16_000).contains(&small), "{small}");
+        assert!((160_000..2 * 160_000).contains(&large), "{large}");
+        release(part);
     }
 
     #[test]

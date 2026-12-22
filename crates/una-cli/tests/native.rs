@@ -2465,6 +2465,93 @@ fn an_interpolation_past_the_budget_is_u6003_at_its_line_in_both_backends() {
 }
 
 #[test]
+fn a_multi_part_interpolation_is_made_once_within_the_budget_in_both_backends() {
+    // #3444: `"{t}{t}{t}{t}{t}{t}"` of a text of 1 MiB is one text of 6 MiB, which fits 8 MiB
+    // beside `t`. Native code made it two parts at a time, so the text of 5 MiB was still held
+    // when the one of 6 MiB was reserved, and it stopped with U6003 where the interpreter, which
+    // sizes the whole text once, completed. It now makes it once, as the interpreter does, and
+    // eight parts, 8 MiB, stop with U6003 at the interpolation in both engines.
+    let name = "wide_text";
+    let program = |copies: usize| {
+        format!(
+            "module wide_text\n\ncount(t: Text) -> Int = t.len\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  let edit t = \"a\"\n  for i in 0..<20\n    t = \"{{t}}{{t}}\"\n  let wide = \"{}\"\n  @console.print(\"wide {{count(wide)}}\")\n",
+            "{t}".repeat(copies)
+        )
+    };
+    for (copies, expected) in [
+        (6, Ok("wide 6291456\n")),
+        (8, Err("src/wide_text.una:11:14")),
+    ] {
+        let dir = package(name, "", &[("src/wide_text.una", &program(copies))]);
+        std::fs::write(
+            dir.join("una.toml"),
+            "[package]\nname = \"wide_text\"\nversion = \"0.1.0\"\nedition = \"0.2\"\n\n[run]\nentry = \"wide_text\"\ngrants = [\"console\"]\n",
+        )
+        .unwrap();
+        let built = una(&dir, &["build"]);
+        assert_eq!(built.status.code(), Some(0), "{built:?}");
+        let native = native_run(&dir, name, "8");
+        let run = una(&dir, &["run", "--max-memory", "8"]);
+        for (engine, output) in [("native", &native), ("una run", &run)] {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            match expected {
+                Ok(stdout) => {
+                    assert_eq!(output.status.code(), Some(0), "{engine} {copies}: {stderr}");
+                    assert_eq!(String::from_utf8_lossy(&output.stdout), stdout, "{engine}");
+                }
+                Err(at) => {
+                    assert_eq!(output.status.code(), Some(1), "{engine} {copies}: {stderr}");
+                    assert!(
+                        stderr.starts_with(
+                            "[U6003] Error: this call exceeds the memory limit of 8 MiB\n"
+                        ),
+                        "{engine}: {stderr}"
+                    );
+                    assert!(stderr.contains(at), "{engine}: {stderr}");
+                    assert!(output.stdout.is_empty(), "{engine}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_multi_part_interpolation_past_the_budget_in_a_task_is_u6003_at_its_line_in_both_backends() {
+    // #3444: a task's interpolation of four parts whose text, 8 MiB, does not fit stops the task at
+    // the interpolation, in both engines: native code answers 0 for the refused text, releases
+    // the list of its parts, and leaves the task on that answer; the sibling task completes.
+    let name = "wide_text_task";
+    let program = "module wide_text_task\n\ngrow(n: Int) -> Int\n=\n  let edit t = \"abcdefgh\"\n  for i in 0..<n\n    t = \"{t}{t}\"\n  let wide = \"{t}{t}{t}{t}\"\n  wide.len\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"start\")\n  together\n    let a = grow(18)\n    let b = grow(3)\n  @console.print(\"done {a} {b}\")\n";
+    let dir = package(name, "", &[("src/wide_text_task.una", program)]);
+    std::fs::write(
+        dir.join("una.toml"),
+        "[package]\nname = \"wide_text_task\"\nversion = \"0.1.0\"\nedition = \"0.2\"\n\n[run]\nentry = \"wide_text_task\"\ngrants = [\"console\"]\n",
+    )
+    .unwrap();
+    let built = una(&dir, &["build"]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let expected = "[U6003] Error: this call exceeds the memory limit of 8 MiB\n";
+    let native = native_run(&dir, name, "8");
+    let run = una(&dir, &["run", "--max-memory", "8"]);
+    for (engine, output) in [("native", &native), ("una run", &run)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{engine}: {stderr}");
+        assert!(stderr.starts_with(expected), "{engine}: {stderr}");
+        assert!(
+            stderr.contains("src/wide_text_task.una:8:14"),
+            "{engine}: {stderr}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "start\n",
+            "{engine}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn an_interpolation_past_the_budget_in_a_task_is_u6003_at_its_line_in_both_backends() {
     // #3229: a task's interpolation whose text does not fit stops the task there, and its block
     // reports U6003 at the interpolation, in both engines. Native code answers 0 for the
