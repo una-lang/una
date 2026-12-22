@@ -14,6 +14,9 @@
 //! 0 as its amendment of 2026-11-06 makes it. Each `0.3` package is moved to edition `0.4` by `una migrate` before the comparison, as the
 //! note of ADR 0122 Question 8.1 on ADR 0121 rule 11 says, since edition `0.4` is written in
 //! `ita.una`; what the migration alone changes, the manifest's own diagnostics, is not compared.
+//!
+//! Every edition `0.5` package, checked as edition `0.6`, gives a byte-identical result: edition
+//! `0.6` opens with no construct of its own (#2919, #3462).
 
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(
@@ -976,6 +979,129 @@ fn every_edition_0_4_package_checks_the_same_in_edition_0_5() {
                                 Err(format!("exits {status_0_5:?} in edition 0.5 and {status_0_4:?} in edition 0.4"))
                             } else {
                                 Ok(())
+                            };
+                            (name.clone(), result)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap())
+            .collect()
+    });
+    let mut wrong: Vec<String> = results
+        .into_iter()
+        .filter_map(|(name, result)| result.err().map(|why| format!("{name}: {why}")))
+        .collect();
+    wrong.sort();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The edition line of `ita.una` that moves a package to edition `0.6`.
+const ITA_EDITION_0_6: &str = "  edition 0.6";
+
+/// The exit status and the whole stdout and stderr of `una --json check .` on a fresh copy of
+/// `package` at `work`, its `ita.una` edition line `from` replaced by `to`. Only the package's
+/// own `ita.una` changes: a dependency keeps its edition.
+fn ita_output_as(
+    package: &Path,
+    work: &Path,
+    from: &str,
+    to: &str,
+) -> (Option<i32>, Vec<u8>, Vec<u8>) {
+    if work.exists() {
+        std::fs::remove_dir_all(work).unwrap();
+    }
+    copy_dir(package, work);
+    let manifest = work.join("ita.una");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let replaced: String = text
+        .lines()
+        .map(|line| if line == from { to } else { line })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&manifest, replaced).unwrap();
+    let output = una_in(work, &["--json", "check", "."]);
+    std::fs::remove_dir_all(work).unwrap();
+    // Each run exits 0 or 1 with a diagnostics document, or 3 with one for a package that the
+    // compiler rejects as internal (U8001), as some edition 0.5 cases expect; the two editions
+    // must then agree byte for byte.
+    assert!(
+        matches!(output.status.code(), Some(0 | 1 | 3)) && output.stdout.starts_with(DOCUMENT),
+        "{} as {to}: status {:?}, stdout {:?}, stderr {:?}",
+        package.display(),
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (output.status.code(), output.stdout, output.stderr)
+}
+
+/// The edition test of the pair `0.5` to `0.6` (ADR 0121 rule 11, as its amendment of
+/// 2026-11-06 extends it; #2919, #3462). Edition `0.6` opens with no construct of its own, so
+/// every edition `0.5` package of the conformance suite, its `ita.una` moved to edition `0.6`,
+/// checks byte-identically: the same exit status and the same `una --json check` stdout and
+/// stderr, messages included. There is no list of expected differences yet. A construct of
+/// edition `0.6` that changes the result of a `0.5` package adds its entry here, with the kind
+/// of rule 11 (`New`, `Stricter` or `Looser`) and the ledger id of its clash, in the pull request
+/// that lands it; any other difference fails. Linear in the packages, each checked twice.
+#[test]
+fn every_edition_0_5_package_checks_the_same_in_edition_0_6() {
+    let root = conformance();
+    let mut all = Vec::new();
+    ita_packages(&root, &mut all);
+    let cases: Vec<(String, PathBuf)> = all
+        .into_iter()
+        .filter(|package| {
+            std::fs::read_to_string(package.join("ita.una"))
+                .unwrap()
+                .lines()
+                .any(|line| line == ITA_EDITION_0_5)
+        })
+        .map(|package| {
+            let name = package
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            (name, package)
+        })
+        .collect();
+    // The suite has edition 0.5 packages, so an empty sweep cannot pass for a clean one.
+    assert!(
+        cases.len() > 100,
+        "only {} edition 0.5 packages",
+        cases.len()
+    );
+    let workers = 4;
+    let scratch = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("editions_0_6");
+    let results: Vec<(String, Result<(), String>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|worker| {
+                let cases = &cases;
+                let work = scratch.join(format!("w{worker}"));
+                scope.spawn(move || {
+                    cases
+                        .iter()
+                        .skip(worker)
+                        .step_by(workers)
+                        .map(|(name, package)| {
+                            let before =
+                                ita_output_as(package, &work, ITA_EDITION_0_5, ITA_EDITION_0_5);
+                            let after =
+                                ita_output_as(package, &work, ITA_EDITION_0_5, ITA_EDITION_0_6);
+                            let result = if before == after {
+                                Ok(())
+                            } else {
+                                Err(format!(
+                                    "edition 0.6 exits {:?} with {}, and edition 0.5 exits {:?} with {}",
+                                    after.0,
+                                    String::from_utf8_lossy(&after.1),
+                                    before.0,
+                                    String::from_utf8_lossy(&before.1)
+                                ))
                             };
                             (name.clone(), result)
                         })

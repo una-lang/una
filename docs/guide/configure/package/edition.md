@@ -9,7 +9,7 @@ codes: [U0103, U7002]
 
 ## What it does
 
-A package is one program or library: a directory with its source files under `src/` and its manifest. `edition` says which version of the Una language the package is written in. In `una.toml` it is `"0.1"`, `"0.2"`, or the preview `"0.3"`. From edition `0.4`, the manifest is `ita.una`, and its `edition` line names `0.4` or `0.5`, both previews. An edition fixes the language a package sees, so a package keeps compiling the same way when a newer `una` comes out; a preview may still change, by the terms below. Edition `0.2` adds constructs and keywords to `0.1`, and some rules differ between them. The later editions are cumulative: each has every construct, keyword and rule of the edition before it, with the exceptions listed below, and adds its own.
+A package is one program or library: a directory with its source files under `src/` and its manifest. `edition` says which version of the Una language the package is written in. In `una.toml` it is `"0.1"`, `"0.2"`, or the preview `"0.3"`. From edition `0.4`, the manifest is `ita.una`, and its `edition` line names `0.4`, `0.5` or `0.6`, all previews; `0.6` is in development, and no release has shipped it yet. An edition fixes the language a package sees, so a package keeps compiling the same way when a newer `una` comes out; a preview may still change, by the terms below. Edition `0.2` adds constructs and keywords to `0.1`, and some rules differ between them. The later editions are cumulative: each has every construct, keyword and rule of the edition before it, with the exceptions listed below, and adds its own.
 
 Learn more: [An edition is part of the package](/learn/editions/an-edition-is-part-of-the-package/) and [Edition 0.3, a preview](/learn/editions/edition-0-3-a-preview/).
 
@@ -42,7 +42,7 @@ From edition `0.4`, a package is described by `ita.una` instead:
 ```text
 ita <name>
   version <version>
-  edition 0.4 | 0.5
+  edition 0.4 | 0.5 | 0.6
 ```
 
 - **Edition `0.1`** is the v0.1 language.
@@ -59,6 +59,7 @@ ita <name>
   Edition `0.3` is a preview: the rules that target it join it as they land, so a later `0.3.x` release may add obligations or errors to an edition `0.3` package. It only gets stricter for the programs that edition `0.2` can express. A construct that a rule targeting edition `0.3` adds, such as a condition on an operation (`uses @log: Log[write where not dry_run]`), is a syntax error in earlier releases and may become accepted; it only narrows what a program may do, since erasing it gives a program that edition `0.2` accepts. Editions `0.1` and `0.2` keep their stability promise.
 - **Edition `0.4`** has every construct, keyword and rule of edition `0.3`, and is a preview under the same terms: releases `v0.4.0` to `v0.5.7` ship it as a preview, and a later release makes it stable. One word is the exception: `example` is an ordinary name in edition `0.4`. It is the edition of long-running programs: `diverges` and `within` are reserved in it, and its constructs join it as they land. The test declaration is written `test`, as in edition `0.3`, and `example` is an ordinary name there, neither a keyword nor reserved; `una fix` rewrites an `example` declaration to `test` in edition `0.3` packages only, so migrate a package's tests while it is on `0.3`. A package of edition `0.4` is described by [`ita.una`](../ita/manifest.md) and pinned by [`ita.lock`](../ita/lock.md); `una.toml` naming edition `0.4` is U7002, and [`una migrate`](../ita/migrate.md) moves a package of an earlier edition to `0.4`. Collections and the numeric types after `F64` are not in edition `0.4`: they moved to edition `0.5`, and a package of edition `0.4` that uses one, such as `import std.collections` or `F32`, gets the error edition `0.3` gives it. An unknown name, `import std.collections` and the other forms that the specification lists also carry the advice to write `edition 0.5`.
 - **Edition `0.5`** has every construct, keyword and rule of edition `0.4`, and is a preview under the same terms, until a later release makes it stable. It is the edition of collections (`std.collections`) and of the numeric foundation after `F64` (`Decimal[s]`, `F32` and the finite kinds, `Complex`, `Array`, `Matrix` and `Tensor`), and of `Map.update`. `simd` is an ordinary name in it, and `with` and `and` may label a call's arguments, as in `a.dot(with: b)`. Its binding words are `const` and `var`: `const x = e` is what `let x = e` is in edition `0.4`, and `var x = e` what `let edit x = e` is. `let` is reserved there: each `let` is U7007 with the exact rewrite, which `una fix` applies, so a package moves to edition `0.5` by changing its `edition` line and running `una fix`. In editions `0.1` to `0.4` nothing changes; a binding written `const x` or `var x` there keeps its error and gains the help that the words belong to edition `0.5`. It is named in `ita.una`, as edition `0.4` is: `edition 0.5`; `una.toml` naming it is U7002, and `una migrate` keeps it.
+- **Edition `0.6`** is in development, not released: no release has shipped it yet. It has every construct, keyword and rule of edition `0.5`, and is a preview under the same terms. It opens with no construct of its own, so a package of edition `0.6` checks, runs and builds as the same package of edition `0.5` does. The constructs that target it, such as `F32` and complex elements of dense values, the `simd required` clause and TLS serving, join it as they land; until then each gives in edition `0.6` the error it gives in edition `0.5`. It is named in `ita.una`: `edition 0.6`; `una.toml` naming it is U7002, and `una migrate` keeps it. Write new code in edition `0.5`.
 - **A single file**, outside a package, has edition `"0.1"`.
 
 ## Examples
@@ -71,7 +72,7 @@ An edition the compiler does not know is rejected:
 [package]
 name = "shop"
 version = "0.1.0"
-edition = "0.6"
+edition = "0.7"
 ```
 
 `src/shop.una`
@@ -119,11 +120,11 @@ Further rules:
 ## Diagnostics
 
 - [U0103](../../../../crates/una-explain/explain/U0103.md): a keyword of edition `0.2`, such as `edit`, in a package of edition `0.1`.
-- [U7002](../../../../crates/una-explain/explain/U7002.md): an edition in `una.toml` other than `"0.1"`, `"0.2"` and `"0.3"`; `"0.4"` and `"0.5"` belong in `ita.una`.
+- [U7002](../../../../crates/una-explain/explain/U7002.md): an edition in `una.toml` other than `"0.1"`, `"0.2"` and `"0.3"`; `"0.4"`, `"0.5"` and `"0.6"` belong in `ita.una`.
 
 ## Edition
 
-The stable editions are `0.1` and `0.2`; `0.3`, `0.4` and `0.5` are previews. `una --version` lists the editions a release serves, and on its `preview:` line the ones that are previews.
+The stable editions are `0.1` and `0.2`; `0.3`, `0.4`, `0.5` and `0.6` are previews, and `0.6` is in development, not released. `una --version` lists the editions a release serves, and on its `preview:` line the ones that are previews.
 
 The constructs of editions `0.4` and `0.5` are the entries of the compiler's edition ledger, and a test checks this list against it. A package of a preview edition may use every construct of its edition and of the previews before it. `una report` lists those a package uses on its `edition:` line, each with its record and its number of sites, and `una report --json` as `edition.preview_constructs`. An unsettled point is a part of a construct whose meaning may still change while its edition is a preview, without a new form; the changelog lists each change of one.
 

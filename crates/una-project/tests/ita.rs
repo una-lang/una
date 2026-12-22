@@ -780,10 +780,17 @@ fn edition_0_5_is_named_in_ita_una() {
     assert_eq!(manifest.edition, Edition::V0_5);
     assert!(Edition::V0_5.has_collections_and_numerics());
     assert!(!Edition::V0_4.has_collections_and_numerics());
+    // Edition 0.6 is a preview in development, with every construct of 0.5 (#3462).
+    let (manifest, errors) = parse_ita_manifest("ita case\n  version 0.1.0\n  edition 0.6\n");
+    assert_eq!(render(&errors), Vec::<String>::new());
+    assert_eq!(manifest.edition, Edition::V0_6);
+    assert!(Edition::V0_6.has_collections_and_numerics());
+    assert!(Edition::V0_6.is_preview());
+    // There is no edition 0.7: release R0.7 is a toolchain release (ADR 0139 rule 6).
     has(
-        "ita case\n  version 0.1.0\n  edition 0.6\n",
+        "ita case\n  version 0.1.0\n  edition 0.7\n",
         Code::U7008,
-        "edition `0.6` is not supported",
+        "edition `0.7` is not supported",
     );
 }
 

@@ -285,7 +285,7 @@ fn the_report_names_the_edition_and_whether_it_is_a_preview() {
     // stable edition (`una.toml`) and a preview one (`ita.una`).
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("abi-report-edition");
     let _ = std::fs::remove_dir_all(&root);
-    for (edition, preview) in [("0.2", false), ("0.4", true), ("0.5", true)] {
+    for (edition, preview) in [("0.2", false), ("0.4", true), ("0.5", true), ("0.6", true)] {
         let dir = root.join(edition);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(

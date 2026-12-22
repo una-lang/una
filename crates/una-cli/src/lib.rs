@@ -2327,14 +2327,15 @@ fn with_keywords(modules: &[FileId], keywords: KeywordSet) -> Vec<(FileId, Keywo
     modules.iter().map(|&id| (id, keywords)).collect()
 }
 
-/// The keywords of a package's edition (`spec/01 §5`, `spec/17 §9`).
+/// The keywords of a package's edition (`spec/01 §5`, `spec/17 §9`). Edition `0.6` has the
+/// keywords of edition `0.5` until a construct of `0.6` adds one (#3462).
 pub(crate) fn keyword_set(edition: una_project::Edition) -> KeywordSet {
     match edition {
         una_project::Edition::V0_1 => KeywordSet::V0_1,
         una_project::Edition::V0_2 => KeywordSet::V0_2,
         una_project::Edition::V0_3 => KeywordSet::V0_3,
         una_project::Edition::V0_4 => KeywordSet::V0_4,
-        una_project::Edition::V0_5 => KeywordSet::V0_5,
+        una_project::Edition::V0_5 | una_project::Edition::V0_6 => KeywordSet::V0_5,
     }
 }
 

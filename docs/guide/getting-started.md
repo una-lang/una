@@ -210,7 +210,7 @@ curl -fsSL https://raw.githubusercontent.com/una-lang/una/main/install.sh | sh -
 
 ### Which edition to write
 
-`una` serves every edition its `--version` lists. Write new code in edition `0.5`, the newest: the rest of this guide uses it. Editions `0.1` and `0.2` are stable. Editions `0.3`, `0.4` and `0.5` are previews: a later release may change what they accept, and its changelog lists each such change. Una plans to retire editions `0.3` and `0.4`, so do not start a package in them.
+`una` serves every edition its `--version` lists. Write new code in edition `0.5`, the newest: the rest of this guide uses it. Editions `0.1` and `0.2` are stable. Editions `0.3`, `0.4`, `0.5` and `0.6` are previews: a later release may change what they accept, and its changelog lists each such change. Edition `0.6` is in development, not released: it has no construct of its own yet. Una plans to retire editions `0.3` and `0.4`, so do not start a package in them.
 
 ### Windows: through WSL 2
 
