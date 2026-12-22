@@ -1,8 +1,8 @@
--- test: edition 0.3: the `with` bindings of a call are part of the call: an `edit` or `take` argument excludes a use of its root binding in a handler's arguments (spec/17 §3 rule 4, Owner decision 175, #2962)
+-- test: edition 0.3: the `with` bindings of a call are part of the call: an `edit` argument, the receiver included, excludes a use of its root binding in a handler's arguments (spec/17 §3 rule 4, Owner decision 175, #2962)
 -- spec: spec/17 §3
 -- expect: error U2018 at src/memwith.una:36:36
 -- expect: error U2018 at src/memwith.una:41:39
--- expect: error U2018 at src/memwith.una:46:43
+-- expect: error U2018 at src/memwith.una:46:41
 module memwith
 
 pub kind Point
@@ -24,11 +24,11 @@ poke(edit p: Point) -> Unit
   let n = @probe.read()
   p.y = n
 
-eat(take p: Point) -> Int
+bump(edit p: Point, n: Int) -> Unit
   uses @probe: Probe[read]
 =
   let m = @probe.read()
-  p.x + m
+  p.x = p.x + n + m
 
 pub whole() -> Unit
 =
@@ -40,8 +40,7 @@ pub field() -> Unit
   let edit p = Point(x: 1, y: 2)
   poke(edit p) with @probe = fixed_at(p.x)
 
-pub taken() -> Int
+pub receiver() -> Unit
 =
-  let p = Point(x: 1, y: 2)
-  let n = eat(take p) with @probe = fixed(p)
-  n
+  let edit p = Point(x: 1, y: 2)
+  edit p.bump(n: 1) with @probe = fixed(p)

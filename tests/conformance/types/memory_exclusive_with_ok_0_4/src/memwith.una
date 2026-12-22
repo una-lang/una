@@ -1,4 +1,4 @@
--- test: edition 0.4: a handler in a call's `with` bindings may take a binding other than the root of an `edit` or `take` argument of the call (spec/17 §3 rule 4, Owner decision 175, #2962)
+-- test: edition 0.4: a handler in a call's `with` bindings may take a binding other than the root of an `edit` argument of the call, the receiver included (spec/17 §3 rule 4, Owner decision 175, #2962)
 -- spec: spec/17 §3
 -- expect: ok
 module memwith
@@ -22,11 +22,11 @@ poke(edit p: Point) -> Unit
   let n = @probe.read()
   p.y = n
 
-eat(take p: Point) -> Int
+bump(edit p: Point, n: Int) -> Unit
   uses @probe: Probe[read]
 =
   let m = @probe.read()
-  p.x + m
+  p.x = p.x + n + m
 
 pub whole() -> Unit
 =
@@ -40,9 +40,8 @@ pub field() -> Unit
   let q = Point(x: 3, y: 4)
   poke(edit p) with @probe = fixed_at(q.x)
 
-pub taken() -> Int
+pub receiver() -> Unit
 =
-  let p = Point(x: 1, y: 2)
+  let edit p = Point(x: 1, y: 2)
   let q = Point(x: 3, y: 4)
-  let n = eat(take p) with @probe = fixed(q)
-  n
+  edit p.bump(n: 1) with @probe = fixed(q)
