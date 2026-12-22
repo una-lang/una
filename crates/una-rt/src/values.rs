@@ -3832,12 +3832,18 @@ pub fn set(site: i64, xs: i64, index: i64, item: i64) -> i64 {
     if set_position(xs, index).is_none() {
         return set_outside(site);
     }
-    with_unit(set_list(site, xs, index, item))
+    // 0: the copy did not fit the memory budget, and the run or the task stopped (#3199).
+    match set_list(site, xs, index, item) {
+        0 => 0,
+        updated => with_unit(updated),
+    }
 }
 
 /// [`set`]'s new list alone, with its one reference, for a call site that binds the call's two
 /// results at once: the result `unit` needs no word, so no tuple is made (ADR 0107 rule 6,
-/// #1497). Outside the range, the run aborts at the call `site` as [`set`] does. O(n).
+/// #1497). Outside the range, the run aborts at the call `site` as [`set`] does. O(n). The copy
+/// is reserved against the memory budget before it is allocated, as in [`set`]; when it does not
+/// fit, the run or the task stops with U6003 at `site`, and the answer is 0 (#3199).
 pub fn set_list(site: i64, xs: i64, index: i64, item: i64) -> i64 {
     let Some(position) = set_position(xs, index) else {
         return set_outside(site);
@@ -3870,13 +3876,18 @@ pub fn set_owned(site: i64, xs: i64, index: i64, item: i64) -> i64 {
     if set_position(xs, index).is_none() {
         return set_outside(site);
     }
-    with_unit(set_owned_list(site, xs, index, item))
+    // 0: the copy did not fit the memory budget, and the run or the task stopped (#3199).
+    match set_owned_list(site, xs, index, item) {
+        0 => 0,
+        updated => with_unit(updated),
+    }
 }
 
 /// [`set_owned`]'s list alone, which holds the reference the caller gave up, for a call site
 /// that binds the call's two results at once, with no tuple (ADR 0107 rule 6, #1497): `xs`
 /// itself, updated in place, when nothing else holds it, in O(1); else a copy, in O(n).
-/// Outside the range, the run aborts at the call `site` as [`set_owned`] does.
+/// Outside the range, the run aborts at the call `site` as [`set_owned`] does. A copy past the
+/// memory budget stops the run or the task with U6003 at `site`, and the answer is 0 (#3199).
 pub fn set_owned_list(site: i64, xs: i64, index: i64, item: i64) -> i64 {
     let Some(position) = set_position(xs, index) else {
         return set_outside(site);

@@ -2062,6 +2062,69 @@ fn a_set_that_copies_past_the_budget_is_u6003_at_the_call_in_both_backends() {
 }
 
 #[test]
+fn a_set_owned_that_copies_past_the_budget_is_u6003_at_the_call_in_both_backends() {
+    // #1497 with #3199: `items` is given up at the `set`, so native code calls
+    // `una_rt_set_owned_list`, but `kept`, a word that `same` returned, still holds the list
+    // of 500,000 integers, so the runtime copies it. That copy is reserved against the budget
+    // exactly as `set`'s is: under 5 MiB the run stops with U6003 at the `set` itself, and the
+    // refused copy's 0 never reaches a tuple. `una run`, 40 bytes an element, stops earlier, at
+    // an `append` that builds the list; both stop with U6003, and within 64 MiB both complete,
+    // with one call of `una_rt_set_owned_list` and none of `una_rt_set_list`.
+    let name = "grow_set_owned";
+    let program = "module grow_set_owned\n\nnumbers(n: Int) -> List[Int]\n=\n  let edit out: List[Int] = []\n  for i in 0..<n\n    out = out.append(item: i)\n  out\n\nsame(xs: List[Int]) -> List[Int] = xs\n\ncount(xs: List[Int]) -> Int = xs.len\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  let edit items = numbers(500000)\n  let kept = same(items)\n  if items.len > 0\n    edit items.set(index: 0, item: 7)\n  @console.print(\"set {count(items)} {count(kept)}\")\n";
+    let dir = package(name, "", &[("src/grow_set_owned.una", program)]);
+    std::fs::write(
+        dir.join("una.toml"),
+        "[package]\nname = \"grow_set_owned\"\nversion = \"0.1.0\"\nedition = \"0.2\"\n\n[run]\nentry = \"grow_set_owned\"\ngrants = [\"console\"]\n",
+    )
+    .unwrap();
+    let built = una(&dir, &["build"]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let expected = "[U6003] Error: this call exceeds the memory limit of 5 MiB\n";
+    let native = native_run(&dir, name, "5");
+    let run = una(&dir, &["run", "--max-memory", "5"]);
+    for (engine, output) in [("native", &native), ("una run", &run)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{engine}: {stderr}");
+        assert!(stderr.starts_with(expected), "{engine}: {stderr}");
+        assert!(output.stdout.is_empty(), "{engine}");
+    }
+    let stderr = String::from_utf8_lossy(&native.stderr);
+    assert!(stderr.contains("src/grow_set_owned.una:20:5"), "{stderr}");
+    let native = native_run(&dir, name, "64");
+    let run = una(&dir, &["run", "--max-memory", "64"]);
+    for (engine, output) in [("native", &native), ("una run", &run)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{engine}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "set 500000 500000\n",
+            "{engine}"
+        );
+    }
+    if cfg!(debug_assertions) {
+        // The entry the call took: a debug runtime counts its calls.
+        let counted = Command::new(dir.join(format!("target/una/{name}")))
+            .args(["--max-memory", "64"])
+            .current_dir(&dir)
+            .env("UNA_DEBUG_COUNTERS", "1")
+            .output()
+            .unwrap();
+        assert_eq!(counted.status.code(), Some(0), "{counted:?}");
+        let stderr = String::from_utf8_lossy(&counted.stderr);
+        assert!(
+            stderr.contains("runtime calls to una_rt_set_owned_list: 1\n"),
+            "{stderr}"
+        );
+        assert!(
+            !stderr.contains("runtime calls to una_rt_set_list:"),
+            "{stderr}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn an_append_past_the_budget_in_a_task_is_u6003_at_the_call_in_both_backends() {
     // #3199: a task's `append` in place whose growth does not fit stops the task at the call,
     // and its block reports U6003 there, in both engines. Native code answers 0 for the
