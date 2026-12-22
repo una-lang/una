@@ -27,6 +27,8 @@
 //!   10^5, 10^6 and 10^7, by their allocations alone.
 //! - `set` on a list held once, in a loop (ADR 0107 rule 6, #1497, R6c), whose two results
 //!   reach the loop with no tuple.
+//! - a loop whose state items are a `U8`, a `U16` and a `U32`, updated through an `if` of
+//!   `U8` (ADR 0107 rules 1, 4 and 6, #3353), whose items and join value travel raw.
 //!
 //! The counts were observed on aarch64-apple-darwin. Nothing in them is known to depend on the
 //! platform: the generated code's calls follow the lowering, and the objects and references
@@ -229,6 +231,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("neg_i32", 1),
     ("options_into_generic", 1),
     ("raw_calls_u32", 1),
+    ("raw_loop_join", 2),
     ("same_at", 1),
     ("same_at_signed", 1),
     ("same_pairs_bool", 1),
@@ -2788,4 +2791,130 @@ fn first_of_balance_holds_whatever_the_losing_branch_did_3419() {
             assert_eq!(called(&report, "una_rt_first_of"), size, "{report:#?}");
         }
     }
+}
+
+/// ADR 0107 rules 1, 4 and 6, #3353: a loop of `SIZE` iterations whose state items are a `U8`,
+/// a `U16` and a `U32`, each updated by a raw method, the `U32` from the value of an `if` of
+/// `U8`, then printed, words at last.
+const RAW_LOOP_JOIN: &str = "module main
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var h: U32 = 2166136261
+  var b: U8 = 0
+  var count: U16 = 0
+  for i in 0..<SIZE
+    b = b.wrapping_add(by: 7)
+    const step: U8 = if b > 128 then b.bit_and(mask: 15) else 3
+    h = h.bit_xor(mask: step.to_u32()).wrapping_mul(by: 16777619)
+    count = count.wrapping_add(by: 1)
+  @console.print(\"{h} {b} {count}\")
+";
+
+/// ADR 0107 rules 1, 4 and 6, #3353, the counted measure of ADR 0132 rule 17 for raw loop
+/// state and a raw join: [`RAW_LOOP_JOIN`] makes no allocation, no retain or release and no
+/// runtime call per iteration but the iteration's budget, `una_rt_budget`, at both sizes. A
+/// raw item of 32 bits or fewer boxes into a tagged word with no allocation and no call, so
+/// these counts were the same before #3353: the boxing and unboxing that it removes from each
+/// iteration are instructions, which `una-codegen` pins after the mid-end
+/// (`raw_loop_state_is_neither_boxed_nor_counted_per_iteration_3353`).
+#[test]
+fn raw_loop_state_and_join_cost_no_runtime_work_per_iteration_3353() {
+    check(&Kernel {
+        name: "raw_loop_join",
+        source: Source::Shape(RAW_LOOP_JOIN),
+        sizes: [1_000, 10_000],
+        output: ["3241398936 88 1000\n", "2932966684 112 10000\n"],
+        counts: [
+            &[
+                "objects allocated: 6",
+                "retains: 0",
+                "releases: 4",
+                "runtime calls: 1029",
+                "runtime calls to una_rt_budget: 1000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 3",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_release: 4",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 5",
+                "runtime calls to una_rt_text_append_owned: 4",
+                "runtime calls to una_rt_text_literal: 3",
+            ],
+            &[
+                "objects allocated: 6",
+                "retains: 0",
+                "releases: 4",
+                "runtime calls: 10029",
+                "runtime calls to una_rt_budget: 10000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 3",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_release: 4",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 5",
+                "runtime calls to una_rt_text_append_owned: 4",
+                "runtime calls to una_rt_text_literal: 3",
+            ],
+        ],
+    });
+}
+
+/// The scaling test of #3353 (una CLAUDE.md, Performance): [`RAW_LOOP_JOIN`] at 1,000, 10,000
+/// and 100,000 iterations makes as many objects, retains and releases at every size, and its
+/// runtime calls other than `una_rt_budget` are the same at every size, while `una_rt_budget`
+/// is called once per iteration: an iteration with raw state is O(1), with no work that grows
+/// with the run. A debug run exits with 0 only when `live()` and `faults()` are 0 once `main`
+/// returns (`runtime::run`), which [`run`] checks.
+#[test]
+fn raw_loop_state_work_per_iteration_is_constant_3353() {
+    let kernel = Kernel {
+        name: "raw_loop_join_scaling",
+        source: Source::Shape(RAW_LOOP_JOIN),
+        sizes: [0, 0],
+        output: ["", ""],
+        counts: [&[], &[]],
+    };
+    let mut fixed = Vec::new();
+    for size in [1_000_usize, 10_000, 100_000] {
+        let (_, report) = run(&kernel, size);
+        if !cfg!(debug_assertions) {
+            assert!(
+                report.is_empty(),
+                "a release runtime reported counts: {report:?}"
+            );
+            continue;
+        }
+        let budget = called(&report, "una_rt_budget");
+        assert_eq!(budget, size as i64, "one budget per iteration at {size}");
+        fixed.push((
+            size,
+            count(&report, "objects allocated"),
+            count(&report, "retains"),
+            count(&report, "releases"),
+            count(&report, "runtime calls") - budget,
+        ));
+    }
+    assert!(
+        fixed
+            .windows(2)
+            .all(|pair| (pair[0].1, pair[0].2, pair[0].3, pair[0].4)
+                == (pair[1].1, pair[1].2, pair[1].3, pair[1].4)),
+        "the work besides the budget grows with the size: {fixed:?}"
+    );
 }
