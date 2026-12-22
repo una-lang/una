@@ -107,7 +107,7 @@ fn pool() -> Vec<i64> {
     let freed = values::text_word("freed".to_owned());
     values::release(freed);
     let text = values::text_literal("abc");
-    let some_list = values::append(values::list(), text);
+    let some_list = values::append(0, values::list(), text);
     vec![
         0,
         1,
