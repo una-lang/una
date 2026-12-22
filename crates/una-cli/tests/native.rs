@@ -2587,6 +2587,148 @@ fn an_interpolation_past_the_budget_in_a_task_is_u6003_at_its_line_in_both_backe
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Builds the edition 0.2 package `name`, whose module of the same name is `program`, with the
+/// console granted, and runs it at `mib` MiB natively and with `una run`: the two outputs.
+fn budget_runs(name: &str, program: &str, mib: &str) -> [(&'static str, Output); 2] {
+    let dir = package(name, "", &[(&format!("src/{name}.una"), program)]);
+    std::fs::write(
+        dir.join("una.toml"),
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"0.2\"\n\n[run]\nentry = \"{name}\"\ngrants = [\"console\"]\n"
+        ),
+    )
+    .unwrap();
+    let built = una(&dir, &["build"]);
+    assert_eq!(built.status.code(), Some(0), "{name}: {built:?}");
+    let runs = [
+        ("native", native_run(&dir, name, mib)),
+        ("una run", una(&dir, &["run", "--max-memory", mib])),
+    ];
+    let _ = std::fs::remove_dir_all(&dir);
+    runs
+}
+
+/// Asserts that each of `runs` stopped with U6003 at `site` of `limit` MiB, having printed
+/// `printed`.
+fn stopped_at(name: &str, runs: &[(&str, Output)], limit: &str, site: &str, printed: &str) {
+    let expected = format!("[U6003] Error: this call exceeds the memory limit of {limit} MiB\n");
+    for (engine, output) in runs {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{name}, {engine}: {stderr}");
+        assert!(stderr.starts_with(&expected), "{name}, {engine}: {stderr}");
+        assert!(stderr.contains(site), "{name}, {engine}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            printed,
+            "{name}, {engine}"
+        );
+    }
+}
+
+#[test]
+fn a_text_function_past_the_budget_is_u6003_at_its_call_in_both_backends() {
+    // #3443: each text function that makes a text or a list of texts reserves what it makes
+    // before it allocates it, so beside a text of 655,360 bytes, built by doubling within
+    // 1 MiB, a result that does not fit stops native code with U6003 at the call, as `una run`
+    // does. Before, `replace`, `join`, `split` and `chars` aborted the process at the
+    // allocator's hard ceiling ("memory allocation of 1048576 bytes failed", exit code 134),
+    // and the others finished the call past the budget and stopped at the next call. Within
+    // 256 MiB both complete, the 655,361 texts of `split` included. The native differential
+    // compares the exit code, the output and the trace, not the site, so the site is pinned
+    // here. The copies (`trim`, `trim_start`, `trim_end`, `slice`, `to_upper`, `to_lower`) are
+    // tested here only: their result is no larger than their input, and the conformance runner
+    // runs the interpreter in its own process with the heap it holds unmeasured, where only a
+    // result that alone exceeds the budget is refused.
+    let cases = [
+        (
+            "replace",
+            "t.replace(pattern: \"x\", by: \"yy\")",
+            "count",
+            "1310720",
+        ),
+        ("join", "[t, t].join(separator: \"-\")", "count", "1310721"),
+        ("to_upper", "t.to_upper()", "count", "655360"),
+        ("to_lower", "t.to_lower()", "count", "655360"),
+        ("trim", "t.trim()", "count", "655360"),
+        ("trim_start", "t.trim_start()", "count", "655360"),
+        ("trim_end", "t.trim_end()", "count", "655360"),
+        ("slice", "t.slice(start: 0, end: t.len)", "count", "655360"),
+        ("split", "t.split(on: \"x\")", "items", "655361"),
+        // One piece of 655,360 bytes: its list and slot are small, and its bytes do not fit.
+        ("split_whole", "t.split(on: \"-\")", "items", "1"),
+        ("chars", "t.chars()", "items", "655360"),
+    ];
+    for (function, call, measure, length) in cases {
+        let name = format!("text_{function}_budget");
+        let program = format!(
+            "module {name}\n\ncount(t: Text) -> Int = t.len\n\nitems(xs: List[Text]) -> Int = xs.len\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  let edit t = \"xxxxxxxxxx\"\n  for i in 0..<16\n    t = \"{{t}}{{t}}\"\n  let r = {call}\n  @console.print(\"done {{{measure}(r)}}\")\n"
+        );
+        let site = format!("src/{name}.una:13:11");
+        stopped_at(function, &budget_runs(&name, &program, "1"), "1", &site, "");
+        for (engine, output) in budget_runs(&name, &program, "256") {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{function}, {engine}: {stderr}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                format!("done {length}\n"),
+                "{function}, {engine}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_text_function_past_the_budget_in_a_task_is_u6003_at_its_call_in_both_backends() {
+    // #3443: a task's `to_upper` and `split` of a text of 2.5 MiB, whose results do not fit
+    // 4 MiB, stop the task at the call, and its block reports U6003 there, in both engines. Native code answers 0 for the
+    // refused result, and the task leaves on that answer with no runtime call more per call;
+    // the sibling task completes.
+    for (function, call) in [
+        ("to_upper", "t.to_upper().len"),
+        ("split", "t.split(on: \"x\").len"),
+    ] {
+        let name = format!("text_{function}_task");
+        let program = format!(
+            "module {name}\n\ngrow(n: Int) -> Int\n=\n  let edit t = \"xxxxxxxxxx\"\n  for i in 0..<n\n    t = \"{{t}}{{t}}\"\n  {call}\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"start\")\n  together\n    let a = grow(18)\n    let b = grow(3)\n  @console.print(\"done {{a}} {{b}}\")\n"
+        );
+        let site = format!("src/{name}.una:8:3");
+        stopped_at(
+            function,
+            &budget_runs(&name, &program, "4"),
+            "4",
+            &site,
+            "start\n",
+        );
+    }
+}
+
+#[test]
+fn an_append_in_place_past_the_budget_is_u6003_at_its_interpolation_in_both_backends() {
+    // #3443 (from the review of #3229): `t = "{t}{p}"` appends to `t` in place, and native
+    // code reserves each growth of its buffer before it allocates it, so a text that outgrows
+    // 1 MiB stops with U6003 at the interpolation, as `una run` does, never at the next call
+    // or at the allocator's hard ceiling. The native differential compares the exit code, the
+    // output and the trace, not the site, so the site is pinned here. Within 64 MiB both
+    // complete.
+    let name = "append_in_place_budget";
+    let program = "module append_in_place_budget\n\ncount(t: Text) -> Int = t.len\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  let edit p = \"abcdefgh\"\n  for i in 0..<7\n    p = \"{p}{p}\"\n  let edit t = \"\"\n  for i in 0..<4096\n    t = \"{t}{p}\"\n  @console.print(\"built {count(t)}\")\n";
+    let site = "src/append_in_place_budget.una:13:9";
+    stopped_at(name, &budget_runs(name, program, "1"), "1", site, "");
+    for (engine, output) in budget_runs(name, program, "64") {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{engine}: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "built 4194304\n",
+            "{engine}"
+        );
+    }
+}
+
 #[test]
 fn a_json_parse_over_its_memory_budget_is_u6003_in_both_engines() {
     // #314 (review finding H-2): `parse_json` checks the budget as it reads, so a large

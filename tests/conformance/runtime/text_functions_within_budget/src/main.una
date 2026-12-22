@@ -1,0 +1,37 @@
+-- test: the twin of the `*_memory_budget` cases of the text functions: `split`, `join`, `replace`, `to_upper`, `to_lower`, `trim`, `trim_start`, `trim_end` and `slice` on a text of 81,920 bytes each make a result of 64 KiB or more, which both engines reserve before they allocate it, and each fits a budget of 1 MiB. Each result is made and measured in a function of its own, so it is released when that function returns, in both engines (#3443)
+-- spec: spec/11 §7
+-- grant: console
+-- expect: run-output "lengths 163841 81920 81920 81920 81920 81920 81920 81920"
+module main
+
+--- The length of `"{t} {t}"` split at its space and joined again by `-`.
+joined(t: Text) -> Int = "{t} {t}".split(on: " ").join(separator: "-").len
+
+--- The length of `t` with every `x` replaced by `y`.
+replaced(t: Text) -> Int = t.replace(pattern: "x", by: "y").len
+
+--- The length of `t` in upper case.
+upper(t: Text) -> Int = t.to_upper().len
+
+--- The length of `t` in lower case.
+lower(t: Text) -> Int = t.to_lower().len
+
+--- The length of `t` between two spaces, trimmed.
+trimmed(t: Text) -> Int = " {t} ".trim().len
+
+--- The length of `t` after a space, trimmed at its start.
+started(t: Text) -> Int = " {t}".trim_start().len
+
+--- The length of `t` before a space, trimmed at its end.
+ended(t: Text) -> Int = "{t} ".trim_end().len
+
+--- The length of the whole of `t`, sliced.
+sliced(t: Text) -> Int = t.slice(start: 0, end: t.len).len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var t = "xxxxxxxxxx"
+  for i in 0..<13
+    t = "{t}{t}"
+  @console.print("lengths {joined(t)} {replaced(t)} {upper(t)} {lower(t)} {trimmed(t)} {started(t)} {ended(t)} {sliced(t)}")

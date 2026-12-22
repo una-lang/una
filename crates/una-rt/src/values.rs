@@ -1139,6 +1139,22 @@ fn text_room(
 /// stops the task on it with no runtime call more. O(length of `a` and `b`).
 pub fn concat(site: i64, a: i64, b: i64) -> i64 {
     let size = with_texts(a, b, |x, y| x.len().checked_add(y.len()));
+    text_within(site, size, |text| {
+        with_texts(a, b, |x, y| {
+            text.push_str(x);
+            text.push_str(y);
+        });
+    })
+}
+
+/// A new text of `size` bytes, which `write` writes, made at the call `site`: its buffer is
+/// reserved against the memory budget before it is allocated, as [`text_room`] reserves it,
+/// and allocated fallibly with exactly `size` bytes (`spec/11 §7`, #3229, #3443). `None` for
+/// `size` is a size whose computation overflowed, which does not fit. When the text does not
+/// fit, the run or the task stops with U6003 at `site`, and the answer is 0, which no text is (a
+/// handle is at least 2): the generated code stops the task on it with no runtime call more.
+/// `write` runs before the text is a value, so it may read the heap in place.
+fn text_within(site: i64, size: Option<usize>, write: impl FnOnce(&mut String)) -> i64 {
     let Ok(reservation) = text_room(site, size, size.unwrap_or(usize::MAX)) else {
         return 0;
     };
@@ -1148,10 +1164,7 @@ pub fn concat(site: i64, a: i64, b: i64) -> i64 {
         crate::runtime::refuse(usize::try_from(site).unwrap_or(usize::MAX), None);
         return 0;
     }
-    with_texts(a, b, |x, y| {
-        text.push_str(x);
-        text.push_str(y);
-    });
+    write(&mut text);
     let word = text_word(text);
     drop(reservation);
     word
@@ -3481,19 +3494,60 @@ pub fn starts_with(t: i64, prefix: i64) -> i64 {
     bool_word(with_texts(t, prefix, |x, p| x.starts_with(p)))
 }
 
-/// `trim(t)` of the prelude.
-pub fn trim(t: i64) -> i64 {
-    text_word(text_value(t).trim().to_owned())
+/// `trim(t)` of the prelude, at the call `site`: a copy reserved as `text_within` reserves
+/// it (#3443).
+pub fn trim(site: i64, t: i64) -> i64 {
+    trimmed(site, t, str::trim)
 }
 
-/// A new list of the texts of `parts`.
-fn text_list(parts: impl IntoIterator<Item = String>) -> i64 {
-    let out = list();
-    for part in parts {
-        let word = text_word(part);
-        push(out, word);
-        release(word);
+/// A copy of the part of `t` that `part` keeps, a text of its own, at the call `site`: read in
+/// place, with no copy of `t`, and reserved against the memory budget with exactly its bytes
+/// before it is allocated (`spec/11 §7`, #3443): `trim`, `trim_start` and `trim_end`. Over the
+/// budget, the run or the task stops with U6003 at `site`, and the answer is 0. O(b).
+fn trimmed(site: i64, t: i64, part: fn(&str) -> &str) -> i64 {
+    let size = with_text(t, |x| part(x).len());
+    text_within(site, Some(size), |out| {
+        with_text(t, |x| out.push_str(part(x)));
+    })
+}
+
+/// A new list of `count` texts, of `bytes` bytes in all, which `piece` gives in order and then
+/// ends with `None`, made at the call `site` (#3443): what it allocates is reserved against the
+/// memory budget before any of it is, as a list's copy is (#3199), and its list's buffer is
+/// allocated fallibly. That is the slots of the texts and of the list, as the heap's slot table
+/// grows ([`reserve_slots`]), then the list's buffer, one word per text, and each text's buffer,
+/// of exactly its bytes, together. When they do not fit, the run or the task stops with U6003 at
+/// `site`, and the answer is 0, which no list is. `piece` reads the heap in place, once per
+/// text, so the texts are never collected in a buffer of their own. O(count + bytes).
+fn text_list_within(
+    site: i64,
+    count: usize,
+    bytes: usize,
+    mut piece: impl FnMut() -> Option<String>,
+) -> i64 {
+    let at = usize::try_from(site).unwrap_or(usize::MAX);
+    if reserve_slots(count.saturating_add(1)).is_err() {
+        crate::runtime::refuse(at, None);
+        return 0;
     }
+    let size = count
+        .checked_mul(LIST_WORD)
+        .and_then(|words| words.checked_add(bytes));
+    let Some(reservation) = size.and_then(crate::runtime::try_reserve) else {
+        crate::runtime::refuse(at, None);
+        return 0;
+    };
+    let mut cells: Vec<i64> = Vec::new();
+    if cells.try_reserve_exact(count).is_err() {
+        drop(reservation);
+        crate::runtime::refuse(at, None);
+        return 0;
+    }
+    while let Some(part) = piece() {
+        cells.push(text_word(part));
+    }
+    let out = alloc(Object::List(cells));
+    drop(reservation);
     out
 }
 
@@ -3503,16 +3557,71 @@ fn search(t: &str, part: &str) -> Option<usize> {
     t.find(part)
 }
 
-/// `split(t, on)` of the prelude (`spec/22 §2` rule 1).
-pub fn split(t: i64, on: i64) -> i64 {
-    let (t, on) = (text_value(t), text_value(on));
-    text_list(t.split(on.as_str()).map(str::to_owned))
+/// `split(t, on)` of the prelude (`spec/22 §2` rule 1), at the call `site`: the pieces are
+/// counted and measured first, in place, and reserved before any is made
+/// (`text_list_within`, #3443). Each piece is then read from where the last one ended, so
+/// the texts are read in place and never copied whole. O(b + m): the occurrences do not
+/// overlap, so each search from a piece's start restarts over bytes not read before but the m
+/// of its pattern.
+pub fn split(site: i64, t: i64, on: i64) -> i64 {
+    let (count, bytes) = with_texts(t, on, |x, on| {
+        x.split(on).fold((0usize, 0usize), |(count, bytes), piece| {
+            (count.saturating_add(1), bytes.saturating_add(piece.len()))
+        })
+    });
+    // The byte where the next piece starts, `None` once the last piece is made. An empty `on`,
+    // which the precondition excludes, splits as `str::split` does: an empty piece, one piece
+    // per scalar value, and an empty piece.
+    let mut from = Some(0usize);
+    let mut made = 0usize;
+    text_list_within(site, count, bytes, || {
+        let start = from?;
+        made += 1;
+        with_texts(t, on, |x, on| {
+            let rest = x.get(start..).unwrap_or_default();
+            let (piece, next) = if on.is_empty() {
+                match rest.chars().next() {
+                    Some(c) if made > 1 => (c.len_utf8(), Some(start + c.len_utf8())),
+                    None if made > 1 => (0, None),
+                    _ => (0, Some(start)),
+                }
+            } else {
+                match search(rest, on) {
+                    Some(end) => (end, Some(start + end + on.len())),
+                    None => (rest.len(), None),
+                }
+            };
+            from = next;
+            Some(rest.get(..piece)?.to_owned())
+        })
+    })
 }
 
-/// `join(parts, separator)` of the prelude.
-pub fn join(parts: i64, separator: i64) -> i64 {
-    let texts: Vec<String> = items(parts).into_iter().map(text_value).collect();
-    text_word(texts.join(&text_value(separator)))
+/// `join(parts, separator)` of the prelude, at the call `site`: the parts' bytes and the
+/// separators' are measured first, in place, and reserved as `text_within` reserves them,
+/// before the text is allocated (#3443). O(total bytes).
+pub fn join(site: i64, parts: i64, separator: i64) -> i64 {
+    let gap = with_text(separator, str::len);
+    let mut size = Some(0usize);
+    let mut first = true;
+    each_part_text(parts, |part| {
+        let before = if first { 0 } else { gap };
+        first = false;
+        size = size
+            .and_then(|size| size.checked_add(before))
+            .and_then(|size| size.checked_add(part.len()));
+    });
+    text_within(site, size, |out| {
+        let separator = text_value(separator);
+        let mut first = true;
+        each_part_text(parts, |part| {
+            if !first {
+                out.push_str(&separator);
+            }
+            first = false;
+            out.push_str(part);
+        });
+    })
 }
 
 /// `ends_with(t, suffix)` of the prelude.
@@ -3552,7 +3661,25 @@ pub fn replace(site: i64, t: i64, pattern: i64, by: i64) -> i64 {
     if pattern.is_empty() {
         return precondition_outside(site, REPLACE_EMPTY);
     }
-    text_word(text_value(t).replace(pattern.as_str(), &by))
+    // The occurrences are counted first, those that `str::replace` replaces, from the left
+    // without overlap, and the result reserved as `text_within` reserves it, before it is
+    // allocated (#3443). O(b + m + result).
+    let size = with_text(t, |x| {
+        let found = x.matches(pattern.as_str()).count();
+        let kept = x.len().checked_sub(found.checked_mul(pattern.len())?)?;
+        kept.checked_add(found.checked_mul(by.len())?)
+    });
+    text_within(site, size, |out| {
+        with_text(t, |x| {
+            let mut last = 0;
+            for (at, matched) in x.match_indices(pattern.as_str()) {
+                out.push_str(x.get(last..at).unwrap_or_default());
+                out.push_str(&by);
+                last = at.saturating_add(matched.len());
+            }
+            out.push_str(x.get(last..).unwrap_or_default());
+        });
+    })
 }
 
 /// `slice(t, start, end)` of the prelude, at the call `site`: the scalar values from `start` up
@@ -3571,38 +3698,68 @@ pub fn slice(site: i64, t: i64, start: i64, end: i64) -> i64 {
     if start > end || end > len {
         return precondition_outside(site, SLICE_OUTSIDE);
     }
-    // O(result) once the text's index is built (`spec/22 §6` rule 1).
-    let taken = with(t, |object| match object {
-        Object::Text(t) => t.slice(start, end).to_owned(),
-        _ => String::new(),
+    // O(result) once the text's index is built (`spec/22 §6` rule 1). The copy is measured
+    // first and reserved as `text_within` reserves it, before it is allocated (#3443).
+    let range = with(t, |object| match object {
+        Object::Text(t) => t.offset(start)..t.offset(end),
+        _ => 0..0,
     })
-    .unwrap_or_default();
-    text_word(taken)
+    .unwrap_or(0..0);
+    text_within(site, Some(range.len()), |out| {
+        with_text(t, |x| out.push_str(x.get(range).unwrap_or_default()));
+    })
 }
 
-/// `to_upper(t)` of the prelude: ASCII letters only (`spec/22 §3`).
-pub fn to_upper(t: i64) -> i64 {
-    text_word(text_value(t).to_ascii_uppercase())
+/// `to_upper(t)` of the prelude, at the call `site`: ASCII letters only (`spec/22 §3`), mapped
+/// in place in the copy, which is reserved as `text_within` reserves it (#3443).
+pub fn to_upper(site: i64, t: i64) -> i64 {
+    ascii_case(site, t, true)
 }
 
-/// `to_lower(t)` of the prelude: ASCII letters only (`spec/22 §3`).
-pub fn to_lower(t: i64) -> i64 {
-    text_word(text_value(t).to_ascii_lowercase())
+/// `to_lower(t)` of the prelude, at the call `site`: ASCII letters only (`spec/22 §3`), as
+/// [`to_upper()`] maps them.
+pub fn to_lower(site: i64, t: i64) -> i64 {
+    ascii_case(site, t, false)
 }
 
-/// `chars(t)` of the prelude: one text per scalar value.
-pub fn chars(t: i64) -> i64 {
-    text_list(text_value(t).chars().map(String::from))
+/// A copy of `t`, read in place and reserved with exactly its bytes before it is allocated,
+/// whose ASCII letters are then mapped in place: to upper case when `upper`. O(b).
+fn ascii_case(site: i64, t: i64, upper: bool) -> i64 {
+    let size = with_text(t, str::len);
+    text_within(site, Some(size), |out| {
+        with_text(t, |x| out.push_str(x));
+        if upper {
+            out.make_ascii_uppercase();
+        } else {
+            out.make_ascii_lowercase();
+        }
+    })
 }
 
-/// `trim_start(t)` of the prelude: without Unicode `White_Space` at its start.
-pub fn trim_start(t: i64) -> i64 {
-    text_word(text_value(t).trim_start().to_owned())
+/// `chars(t)` of the prelude, at the call `site`: one text per scalar value, the texts and
+/// their list reserved before any is made (`text_list_within`, #3443). O(b).
+pub fn chars(site: i64, t: i64) -> i64 {
+    let (count, bytes) = with_text(t, |x| (x.chars().count(), x.len()));
+    let mut from = 0usize;
+    text_list_within(site, count, bytes, || {
+        with_text(t, |x| {
+            let c = x.get(from..)?.chars().next()?;
+            from += c.len_utf8();
+            Some(String::from(c))
+        })
+    })
 }
 
-/// `trim_end(t)` of the prelude: without Unicode `White_Space` at its end.
-pub fn trim_end(t: i64) -> i64 {
-    text_word(text_value(t).trim_end().to_owned())
+/// `trim_start(t)` of the prelude, at the call `site`: without Unicode `White_Space` at its
+/// start, a copy reserved as [`trim()`]'s is.
+pub fn trim_start(site: i64, t: i64) -> i64 {
+    trimmed(site, t, str::trim_start)
+}
+
+/// `trim_end(t)` of the prelude, at the call `site`: without Unicode `White_Space` at its end,
+/// a copy reserved as [`trim()`]'s is.
+pub fn trim_end(site: i64, t: i64) -> i64 {
+    trimmed(site, t, str::trim_end)
 }
 
 /// `bytes(t)` of the prelude: the UTF-8 encoding, as `U8` integers.
@@ -5136,6 +5293,124 @@ mod tests {
         assert!((16_000..2 * 16_000).contains(&small), "{small}");
         assert!((160_000..2 * 160_000).contains(&large), "{large}");
         release(part);
+    }
+
+    #[test]
+    fn a_refused_result_of_a_text_function_answers_0_and_a_small_one_takes_no_reservation() {
+        // #3443: `trim`, `trim_start`, `trim_end`, `slice`, `to_upper`, `to_lower`, `replace`
+        // and `join` reserve a result of 64 KiB or more before they allocate it, as an
+        // interpolation does (#3229); `split` and `chars` reserve every list of texts they make,
+        // as a list's copy is reserved (#3199). A refused reservation answers 0, which no handle
+        // is, and leaves no reservation alive.
+        let refuse_next = || crate::runtime::REFUSE_STEP.with(|cell| cell.set(Some((0, 1))));
+        let untouched = || crate::runtime::REFUSE_STEP.with(|cell| cell.take().is_some());
+        let n = |value: i64| int_word(&BigInt::from(value));
+        let big = una_core::INT_TEXT_RESERVED_FROM;
+        let long = text_word(format!(" {} ", "a".repeat(big)));
+        let short = text_word(format!(" {} ", "a".repeat(big / 4)));
+        let (a, dash) = (text_word("a".to_owned()), text_word("-".to_owned()));
+        let pair = |t: i64| {
+            let parts = list();
+            push(parts, t);
+            push(parts, t);
+            parts
+        };
+        let (long_pair, short_pair) = (pair(long), pair(short));
+        type Made = Box<dyn Fn(i64) -> i64>;
+        let made: [(&str, Made); 8] = [
+            ("trim", Box::new(|t| trim(0, t))),
+            ("trim_start", Box::new(|t| trim_start(0, t))),
+            ("trim_end", Box::new(|t| trim_end(0, t))),
+            ("to_upper", Box::new(|t| to_upper(0, t))),
+            ("to_lower", Box::new(|t| to_lower(0, t))),
+            ("replace", Box::new(move |t| replace(0, t, a, dash))),
+            ("slice", Box::new(move |t| slice(0, t, n(0), text_len(t)))),
+            (
+                "join",
+                Box::new(move |t| join(0, if t == long { long_pair } else { short_pair }, dash)),
+            ),
+        ];
+        for (name, make) in &made {
+            refuse_next();
+            assert_eq!(make(long), 0, "{name} made a refused text");
+            assert!(!untouched(), "{name} did not reserve a text of 64 KiB");
+            refuse_next();
+            let word = make(short);
+            assert!(untouched(), "{name} reserved a text under 64 KiB");
+            assert_ne!(word, 0, "{name}");
+            release(word);
+        }
+        // The lists of texts are reserved at any size.
+        for (name, word) in [("split", split(0, a, dash)), ("chars", chars(0, a))] {
+            assert_ne!(word, 0, "{name}");
+            release(word);
+        }
+        // Two steps refused: a growth of the slot table falls back to the exact growth when its
+        // doubling is refused (ADR 0113 rule 5), so either that growth or the list is refused.
+        let refuse_two = || crate::runtime::REFUSE_STEP.with(|cell| cell.set(Some((0, 2))));
+        refuse_two();
+        assert_eq!(split(0, short, a), 0, "split made a refused list");
+        untouched();
+        refuse_two();
+        assert_eq!(chars(0, short), 0, "chars made a refused list");
+        untouched();
+        assert_eq!(
+            crate::runtime::LIVE_RESERVATIONS.with(std::cell::Cell::get),
+            0
+        );
+        for word in [long, short, a, dash, long_pair, short_pair] {
+            release(word);
+        }
+    }
+
+    #[test]
+    fn text_functions_read_in_place_make_what_str_makes() {
+        // #3443: the text functions read their arguments in place, measure their result and
+        // then write it; what they make is what the functions of `str` make, the pieces of
+        // `split` and `chars` read one at a time from where the last one ended.
+        let texts =
+            |word: i64| -> Vec<String> { items(word).into_iter().map(text_value).collect() };
+        let t = |text: &str| text_word(text.to_owned());
+        for (text, on) in [
+            ("a,,b", ","),
+            ("", ","),
+            (",", ","),
+            ("héllo wörld", "ö"),
+            ("abab", "ab"),
+            ("aaa", "aa"),
+            ("héllo", ""),
+            ("", ""),
+        ] {
+            let expected: Vec<&str> = text.split(on).collect();
+            assert_eq!(
+                texts(split(0, t(text), t(on))),
+                expected,
+                "{text:?} on {on:?}"
+            );
+        }
+        let expected: Vec<String> = "hé€𝄞".chars().map(String::from).collect();
+        assert_eq!(texts(chars(0, t("hé€𝄞"))), expected);
+        assert!(texts(chars(0, t(""))).is_empty());
+        let parts = list();
+        for part in ["a", "", "é"] {
+            push(parts, t(part));
+        }
+        // An item that is not a text reads as the empty text.
+        push(parts, int_word(&BigInt::from(7)));
+        assert_eq!(text_value(join(0, parts, t("-"))), "a--é-");
+        assert_eq!(text_value(join(0, list(), t("-"))), "");
+        assert_eq!(
+            text_value(replace(0, t("aXbXX"), t("X"), t("yz"))),
+            "ayzbyzyz"
+        );
+        assert_eq!(text_value(replace(0, t("aaa"), t("aa"), t("b"))), "ba");
+        assert_eq!(text_value(trim(0, t(" \u{2003}hé \n"))), "hé");
+        assert_eq!(text_value(trim_start(0, t("  hé "))), "hé ");
+        assert_eq!(text_value(trim_end(0, t("  hé "))), "  hé");
+        assert_eq!(text_value(to_upper(0, t("héllo"))), "HéLLO");
+        assert_eq!(text_value(to_lower(0, t("HÉLLO"))), "hÉllo");
+        let n = |value: i64| int_word(&BigInt::from(value));
+        assert_eq!(text_value(slice(0, t("héllo"), n(1), n(4))), "éll");
     }
 
     #[test]

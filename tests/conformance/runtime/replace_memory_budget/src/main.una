@@ -1,0 +1,17 @@
+-- test: `replace` reserves its result against the memory budget before it allocates: beside a text of 655,360 bytes, built by doubling within the budget of 1 MiB, the 1,310,720 bytes of `replace(pattern: "x", by: "yy")` do not fit, so the run stops with U6003 at the call in both engines, never later and never as an abort of the process. Native code reserves the result before it allocates it, as the interpreter does (#3025); before, native code copied the text and then aborted at the allocator's hard ceiling (exit code 134) (#3443)
+-- spec: spec/11 §7
+-- grant: console
+-- expect: error U6003 at src/main.una:16:13
+module main
+
+--- The length of `t`, at a call, where both engines check the memory budget.
+length_of(t: Text) -> Int = t.len
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var t = "xxxxxxxxxx"
+  for i in 0..<16
+    t = "{t}{t}"
+  const r = t.replace(pattern: "x", by: "yy")
+  @console.print("done {length_of(r)}")
