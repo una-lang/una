@@ -1,0 +1,3 @@
+- **The debug runtime counts the releases of a heap torn down whole** (#3419, ADR 0132 rule 17). A losing branch of `first of` that stops in the middle of its body leaves objects in its task heap, which the runtime frees all at once when the task ends. The `UNA_DEBUG_COUNTERS` report of a debug build did not count the references those objects held as releases, so `objects allocated + retains - releases` grew by about 0.07 per race, by a different amount on each run. No memory was leaked. The teardown now counts them, and the balance is the same at every size, as for a program with no task. Release builds, outputs, failures and traces are unchanged.
+editions: none
+kind: none

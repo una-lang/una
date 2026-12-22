@@ -769,7 +769,8 @@ pub(crate) mod counters {
     /// The references added to heap objects: each [`super::retain`] of a handle.
     static RETAINS: AtomicUsize = AtomicUsize::new(0);
     /// The references dropped from heap objects: each handle that [`super::release`] takes,
-    /// the ones a freed object held included.
+    /// the ones a freed object held included, and those a heap torn down whole still held
+    /// ([`torn_down`]).
     static RELEASES: AtomicUsize = AtomicUsize::new(0);
     /// The counters of the entry points called at least once, each listed at its first call.
     static LISTED: Mutex<Vec<&'static Calls>> = Mutex::new(Vec::new());
@@ -822,6 +823,13 @@ pub(crate) mod counters {
     /// Counts a reference dropped.
     pub(crate) fn released() {
         RELEASES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts the `references` that the objects of a heap torn down whole still held as
+    /// dropped (`super::tear_down`): those of a task that stopped in the middle of its body, and
+    /// the one each literal of a task's heap keeps (#3419).
+    pub(crate) fn torn_down(references: usize) {
+        RELEASES.fetch_add(references, Ordering::Relaxed);
     }
 
     /// The calls so far by entry point, by name.
@@ -1191,8 +1199,23 @@ pub(crate) fn result_list(len: usize, tuple: bool) -> Result<i64, Refused> {
 /// Tears down this thread's heap whole, its objects freed together rather than released one by
 /// one, so that it does not grow its list of free slots (ADR 0113 rule 5): a task's heap, as its
 /// thread ends.
+///
+/// A debug build counts the references the heap's objects still hold as dropped (#3419): the
+/// teardown frees those objects as surely as their releases would, so the counters'
+/// `objects allocated + retains - releases` stays the same at every size whether a task
+/// returned or stopped in the middle of its body, as a losing branch of `first of` does.
+/// O(s) for the s slots of the table, which the drop walks anyway; a release build counts
+/// nothing.
 pub(crate) fn tear_down() {
     let heap = HEAP.with(|heap| std::mem::take(&mut *heap.borrow_mut()));
+    #[cfg(debug_assertions)]
+    counters::torn_down(
+        heap.slots
+            .iter()
+            .filter(|slot| slot.object.is_some())
+            .map(|slot| usize::try_from(slot.count).unwrap_or(usize::MAX))
+            .fold(0, usize::saturating_add),
+    );
     drop(heap);
 }
 

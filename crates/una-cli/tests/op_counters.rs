@@ -162,6 +162,13 @@ fn pasted(counts: &[Vec<String>]) -> String {
 /// Builds and runs `kernel` at `size`, which must exit with 0: its standard output, and the
 /// debug runtime's notes, without their prefix.
 fn run(kernel: &Kernel, size: usize) -> (String, Vec<String>) {
+    runs(kernel, size, &[], 1).pop().unwrap()
+}
+
+/// Builds `kernel` at `size` once and runs it `times` times with the options `args`, each run
+/// exiting with 0: the standard output and the debug runtime's notes, without their prefix,
+/// of each run.
+fn runs(kernel: &Kernel, size: usize, args: &[&str], times: usize) -> Vec<(String, Vec<String>)> {
     let dir = scratch(kernel.name, size);
     let executable = package(kernel, size, &dir);
     let built = una(&dir, &["build", "."]);
@@ -171,22 +178,27 @@ fn run(kernel: &Kernel, size: usize) -> (String, Vec<String>) {
         "{} {size}: {built:?}",
         kernel.name
     );
-    let run = Command::new(dir.join("target/una").join(&executable))
-        .current_dir(&dir)
-        .env("UNA_DEBUG_COUNTERS", "1")
-        .output()
-        .unwrap();
-    assert_eq!(
-        run.status.code(),
-        Some(0),
-        "{} {size}: {run:?}",
-        kernel.name
-    );
+    let mut results = Vec::with_capacity(times);
+    for _ in 0..times {
+        let run = Command::new(dir.join("target/una").join(&executable))
+            .args(args)
+            .current_dir(&dir)
+            .env("UNA_DEBUG_COUNTERS", "1")
+            .output()
+            .unwrap();
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "{} {size}: {run:?}",
+            kernel.name
+        );
+        results.push((
+            String::from_utf8_lossy(&run.stdout).into_owned(),
+            notes(&run.stderr),
+        ));
+    }
     let _ = std::fs::remove_dir_all(&dir);
-    (
-        String::from_utf8_lossy(&run.stdout).into_owned(),
-        notes(&run.stderr),
-    )
+    results
 }
 
 /// The counted ownership balance of each kernel on main before #3377: the objects allocated plus
@@ -201,6 +213,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("field_append", 1),
     ("field_append_handled", 2),
     ("fib", 1),
+    ("first_of_int", 1),
     ("hash_u32", 1),
     ("k1", 1),
     ("k2", 2),
@@ -2559,4 +2572,81 @@ fn raw_calls_cost_no_runtime_work_per_call_p2b_3319() {
             ],
         ],
     });
+}
+
+/// #3419: a function whose body is a `first of` block of two branches over `Int`, called once
+/// per iteration. Both branches compute the same value, so the output is fixed whichever wins.
+const FIRST_OF_INT: &str = "module main
+
+--- `x` doubled.
+twice(x: Int) -> Int = x * 2
+
+--- `x` doubled, by a race of two branches that compute the same value.
+raced(x: Int) -> Int
+=
+  first of
+    twice(x)
+    twice(x)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var total = 0
+  for i in 0..<SIZE
+    total = total + raced(i)
+  @console.print(\"{total}\")
+";
+
+/// #3419, the counted measure of ADR 0132 rule 17 for `first of`: the losing branch of a race
+/// may not start, may return after the winner, or may stop in the middle of its body, by how
+/// the workers ran it, and the heap of a branch that stopped is torn down whole
+/// (`values::tear_down`) with the references its objects held. Those count as releases, so
+/// `objects allocated + retains - releases` is [`BALANCES`]'s at both sizes on every run, as
+/// for a kernel with no task: before #3419 the teardown counted none, and the balance grew by
+/// about 0.07 per call, by a different amount on each run (55 at 1,000 calls and 743 at
+/// 10,000, against 1 under `--virtual-time`, where the losing branch never starts).
+///
+/// Which branch ran how far is scheduling, so the calls each branch makes are not pinned, only
+/// the work that does not depend on it: the objects and retains of the race (5 objects and 4
+/// retains per call), the calls of `una_rt_first_of`, and the balance. Each size runs three
+/// times. `--workers 2` fixes the warm-up's work (#1254), 3 objects and 3 retains per worker,
+/// which would otherwise follow the machine's core count.
+#[test]
+fn first_of_balance_holds_whatever_the_losing_branch_did_3419() {
+    let kernel = Kernel {
+        name: "first_of_int",
+        source: Source::Shape(FIRST_OF_INT),
+        sizes: [1_000, 10_000],
+        output: ["999000\n", "99990000\n"],
+        counts: [&[], &[]],
+    };
+    let expected = BALANCES
+        .iter()
+        .find(|(name, _)| *name == kernel.name)
+        .map(|&(_, balance)| balance)
+        .unwrap();
+    let pinned: [(i64, i64); 2] = [(5_012, 4_007), (50_012, 40_007)];
+    for ((size, output), (objects, retains)) in
+        kernel.sizes.into_iter().zip(kernel.output).zip(pinned)
+    {
+        for (out, report) in runs(&kernel, size, &["--workers", "2"], 3) {
+            assert_eq!(out, output, "first_of_int at {size}: the output");
+            if !cfg!(debug_assertions) {
+                assert!(
+                    report.is_empty(),
+                    "a release runtime reported counts: {report:?}"
+                );
+                continue;
+            }
+            let size = i64::try_from(size).unwrap();
+            assert_eq!(
+                balance(&report),
+                expected,
+                "first_of_int at {size}: objects allocated + retains - releases moved: {report:#?}"
+            );
+            assert_eq!(count(&report, "objects allocated"), objects, "{report:#?}");
+            assert_eq!(count(&report, "retains"), retains, "{report:#?}");
+            assert_eq!(called(&report, "una_rt_first_of"), size, "{report:#?}");
+        }
+    }
 }
