@@ -1,0 +1,46 @@
+-- test: edition 0.3: the `with` bindings of a call are part of the call: an `edit` argument, the receiver included, excludes a use of its root binding in a handler's arguments (spec/17 §3 rule 4, Owner decision 175, #2962)
+-- spec: spec/17 §3
+-- expect: error U2018 at src/memwith.una:36:36
+-- expect: error U2018 at src/memwith.una:41:39
+-- expect: error U2018 at src/memwith.una:46:41
+module memwith
+
+pub kind Point
+  x: Int
+  y: Int
+
+capability Probe
+  op read() -> Int
+
+handler fixed(at: Point) for Probe
+  op read() = at.x
+
+handler fixed_at(n: Int) for Probe
+  op read() = n
+
+poke(edit p: Point) -> Unit
+  uses @probe: Probe[read]
+=
+  let n = @probe.read()
+  p.y = n
+
+bump(edit p: Point, n: Int) -> Unit
+  uses @probe: Probe[read]
+=
+  let m = @probe.read()
+  p.x = p.x + n + m
+
+pub whole() -> Unit
+=
+  let edit p = Point(x: 1, y: 2)
+  poke(edit p) with @probe = fixed(p)
+
+pub field() -> Unit
+=
+  let edit p = Point(x: 1, y: 2)
+  poke(edit p) with @probe = fixed_at(p.x)
+
+pub receiver() -> Unit
+=
+  let edit p = Point(x: 1, y: 2)
+  edit p.bump(n: 1) with @probe = fixed(p)
