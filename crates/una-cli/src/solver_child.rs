@@ -34,6 +34,12 @@ const PROTOCOL: u32 = 1;
 /// missed the two seconds of the rule as first written.
 const HANDSHAKE_BYTES: usize = 256;
 const HANDSHAKE_WITHIN: Duration = Duration::from_secs(10);
+/// How long the parent waits for the end of a child whose output ended before any line: a
+/// process that ends closes its pipes before its parent can read its status. The handshake is
+/// already missed then, so this only finds the reason for the message (#3498).
+const END_WITHIN: Duration = Duration::from_secs(1);
+/// The most characters of the child's stderr that a message shows.
+const STDERR_SHOWN: usize = 256;
 /// How much of the child's stderr the parent keeps, for the reason of a crash (rule 5).
 const STDERR_KEPT: usize = 4096;
 /// The most stdout the parent keeps from a child: a model is never this large, and a child
@@ -275,6 +281,88 @@ fn kernel_end(spawned: Spawned, used: Duration, cpu_seconds: u64) -> Ended {
         }
         Spawned::Signaled(signal) => Ended::Signaled(signal),
     }
+}
+
+/// Why the first line of a child is not the handshake.
+enum Unmet {
+    /// Its output ended before a whole line, or, with the error, could not be read further.
+    NoLine(Option<String>),
+    /// Any other reason, as the message gives it.
+    Other(String),
+}
+
+/// How child `pid`, whose output ended before a whole line, ended: waited for until `until`,
+/// then killed. `Err` says why there is no end of its own to report.
+fn end_of(pid: i32, cpu_seconds: u64, until: Instant) -> Result<Ended, String> {
+    loop {
+        match spawn::try_wait_with_usage(pid) {
+            Ok(Some((spawned, used))) => return Ok(kernel_end(spawned, used, cpu_seconds)),
+            Ok(None) if Instant::now() < until => std::thread::sleep(POLL),
+            Ok(None) => {
+                kill_and_wait(pid);
+                return Err("the child closed its output and did not end".to_owned());
+            }
+            Err(e) => {
+                // As in the wait of `run`: an id that is no longer a child's is not killed.
+                if e.raw_os_error() != Some(ECHILD) {
+                    kill_and_wait(pid);
+                }
+                return Err(format!("the child's end could not be read: {e}"));
+            }
+        }
+    }
+}
+
+/// The message of a child that wrote no handshake line (#3498): how it ended and the first
+/// line of its stderr. A child that refused to run (`NOT_CONFINED`) gave the whole reason
+/// there, so the message is that line alone.
+fn no_handshake(unread: Option<&str>, end: &Result<Ended, String>, stderr: &str) -> String {
+    let line = stderr.lines().map(str::trim).find(|line| !line.is_empty());
+    if let (Ok(Ended::Exited(status)), Some(line)) = (end, line)
+        && *status == i32::from(NOT_CONFINED)
+    {
+        return shown_stderr(line);
+    }
+    let end = match end {
+        Ok(Ended::Exited(status)) => format!("the child exited with status {status}"),
+        Ok(Ended::Signaled(signal)) => match spawn::signal_name(*signal) {
+            Some(name) => format!("the child was ended by signal {signal} ({name})"),
+            None => format!("the child was ended by signal {signal}"),
+        },
+        Ok(Ended::ProcessorTime) => {
+            "the child was ended by signal 9 (SIGKILL) past its processor-time limit".to_owned()
+        }
+        Ok(Ended::Memory) => "the child was ended past its memory limit".to_owned(),
+        // `run` returns these two before it asks for a handshake.
+        Ok(Ended::Wallclock | Ended::Cancelled) => "the child was ended".to_owned(),
+        Err(reason) => reason.clone(),
+    };
+    let unread = unread.map_or(String::new(), |e| {
+        format!(", its output could not be read ({e})")
+    });
+    let wrote = line.map_or("with nothing on stderr".to_owned(), |line| {
+        format!("with `{}` on stderr", shown_stderr(line))
+    });
+    format!("the solver child is not this `una`: no handshake{unread}; {end}, {wrote}")
+}
+
+/// A line of the child's stderr as a message shows it: at most [`STDERR_SHOWN`] characters,
+/// with backslashes and every character that does not print escaped, so that it never forges
+/// a line of the message or drives a terminal. The child's environment is empty, so the line
+/// holds nothing of the user's.
+fn shown_stderr(line: &str) -> String {
+    let mut shown = String::new();
+    for c in line.chars().take(STDERR_SHOWN) {
+        if matches!(c, '"' | '\'') {
+            shown.push(c);
+        } else {
+            shown.extend(c.escape_debug());
+        }
+    }
+    if line.chars().nth(STDERR_SHOWN).is_some() {
+        shown.push_str("...");
+    }
+    shown
 }
 
 /// `SIGKILL`, the same number on Linux and macOS.
@@ -524,18 +612,23 @@ impl Solver for Launcher {
                 return Err(format!("cannot start a thread for the solver child: {e}"));
             }
         };
-        let (first_line, lines) = mpsc::channel::<Result<String, String>>();
+        let (first_line, lines) = mpsc::channel::<Result<String, Unmet>>();
         let reader = std::thread::Builder::new()
             .name("una-solver-stdout".to_owned())
             .spawn(move || {
                 let mut all = Vec::new();
                 let mut sent = false;
                 let mut overflowed = false;
+                let mut unread = None;
                 let mut chunk = [0_u8; 4096];
                 loop {
                     let read = match stdout_reader.read(&mut chunk) {
-                        Ok(0) | Err(_) => break,
+                        Ok(0) => break,
                         Ok(read) => read,
+                        Err(e) => {
+                            unread = Some(e.to_string());
+                            break;
+                        }
                     };
                     // Past the limit the pipe is still drained, so the child never blocks on it,
                     // but nothing more is kept.
@@ -552,13 +645,14 @@ impl Solver for Launcher {
                             let _ = first_line.send(Ok(line));
                         } else if all.len() > HANDSHAKE_BYTES {
                             sent = true;
-                            let _ =
-                                first_line.send(Err("the first line exceeds 256 bytes".to_owned()));
+                            let _ = first_line.send(Err(Unmet::Other(
+                                "the first line exceeds 256 bytes".to_owned(),
+                            )));
                         }
                     }
                 }
                 if !sent {
-                    let _ = first_line.send(Err("no handshake".to_owned()));
+                    let _ = first_line.send(Err(Unmet::NoLine(unread)));
                 }
                 (all, overflowed)
             });
@@ -598,7 +692,9 @@ impl Solver for Launcher {
         // The wait: the deadline first, then the exit, the cancellation, the handshake and,
         // on macOS, the footprint.
         let mut handshake_seen = false;
-        let mut handshake_failure: Option<String> = None;
+        let mut handshake_failure: Option<Unmet> = None;
+        // How a child with no first line ended, when the loop left before it was waited for.
+        let mut own_end: Option<Result<Ended, String>> = None;
         #[cfg(target_os = "macos")]
         let mut footprint_read = Instant::now();
         #[cfg(target_os = "macos")]
@@ -627,19 +723,27 @@ impl Solver for Launcher {
             if !handshake_seen {
                 match lines.try_recv() {
                     Ok(Ok(line)) if line == handshake => handshake_seen = true,
-                    Ok(Ok(line)) => handshake_failure = Some(shown_first_line(&line)),
-                    Ok(Err(reason)) => handshake_failure = Some(reason),
+                    Ok(Ok(line)) => handshake_failure = Some(Unmet::Other(shown_first_line(&line))),
+                    Ok(Err(unmet)) => handshake_failure = Some(unmet),
                     Err(_) if started.elapsed() > HANDSHAKE_WITHIN => {
-                        handshake_failure = Some(format!(
+                        handshake_failure = Some(Unmet::Other(format!(
                             "no handshake within {} seconds",
                             HANDSHAKE_WITHIN.as_secs()
-                        ));
+                        )));
                     }
                     Err(_) => {}
                 }
-                if handshake_failure.is_some() {
-                    kill_and_wait(pid);
-                    break Ended::Exited(-1);
+                match &handshake_failure {
+                    Some(Unmet::NoLine(_)) => {
+                        let until = deadline.min(Instant::now() + END_WITHIN);
+                        own_end = Some(end_of(pid, cpu_seconds, until));
+                        break Ended::Exited(-1);
+                    }
+                    Some(Unmet::Other(_)) => {
+                        kill_and_wait(pid);
+                        break Ended::Exited(-1);
+                    }
+                    None => {}
                 }
             }
             #[cfg(target_os = "macos")]
@@ -692,19 +796,20 @@ impl Solver for Launcher {
             match lines.recv() {
                 // The handshake matched: nothing reads `handshake_seen` after this point.
                 Ok(Ok(line)) if line == handshake => {}
-                Ok(Ok(line)) => handshake_failure = Some(shown_first_line(&line)),
-                Ok(Err(reason)) => handshake_failure = Some(reason),
-                Err(_) => handshake_failure = Some("no handshake".to_owned()),
+                Ok(Ok(line)) => handshake_failure = Some(Unmet::Other(shown_first_line(&line))),
+                Ok(Err(unmet)) => handshake_failure = Some(unmet),
+                Err(_) => handshake_failure = Some(Unmet::NoLine(None)),
             }
         }
-        if let Some(reason) = handshake_failure {
-            let stderr = stderr.trim();
-            // Before any line, the child's own reason: it could not confine itself, or has
-            // no solver.
-            if reason == "no handshake" && !stderr.is_empty() {
-                return Err(stderr.to_owned());
+        match handshake_failure {
+            Some(Unmet::NoLine(unread)) => {
+                let end = own_end.unwrap_or(Ok(ended));
+                return Err(no_handshake(unread.as_deref(), &end, &stderr));
             }
-            return Err(format!("the solver child is not this `una`: {reason}"));
+            Some(Unmet::Other(reason)) => {
+                return Err(format!("the solver child is not this `una`: {reason}"));
+            }
+            None => {}
         }
         if overflowed {
             return Err(format!(
@@ -818,6 +923,66 @@ mod tests {
             kernel_end(Spawned::Exited(0), 62 * second, 61),
             Ended::Exited(0)
         );
+    }
+
+    #[test]
+    fn a_missing_handshake_says_how_the_child_ended() {
+        // #3498: the ends that a stand-in cannot give, or not on every system.
+        let head = "the solver child is not this `una`: no handshake";
+        let quiet = "with nothing on stderr";
+        for (end, text) in [
+            (
+                Ok(Ended::ProcessorTime),
+                "the child was ended by signal 9 (SIGKILL) past its processor-time limit",
+            ),
+            (
+                Ok(Ended::Memory),
+                "the child was ended past its memory limit",
+            ),
+            (Ok(Ended::Signaled(99)), "the child was ended by signal 99"),
+            (Err("no end".to_owned()), "no end"),
+        ] {
+            assert_eq!(
+                no_handshake(None, &end, " \n"),
+                format!("{head}; {text}, {quiet}")
+            );
+        }
+        assert_eq!(
+            no_handshake(Some("broken"), &Ok(Ended::Exited(0)), ""),
+            format!(
+                "{head}, its output could not be read (broken); the child exited with status 0, {quiet}"
+            )
+        );
+        // The refusal of a child that could not confine itself is its whole message, and only
+        // with its status: the same line from a child that a signal ended is not one.
+        let refusal = "the solver could not be confined: the solver must not run as root";
+        let status = i32::from(NOT_CONFINED);
+        assert_eq!(
+            no_handshake(None, &Ok(Ended::Exited(status)), &format!("{refusal}\n")),
+            refusal
+        );
+        assert_eq!(
+            no_handshake(None, &Ok(Ended::Signaled(SIGKILL)), refusal),
+            format!(
+                "{head}; the child was ended by signal 9 (SIGKILL), with `{refusal}` on stderr"
+            )
+        );
+        assert_eq!(
+            no_handshake(None, &Ok(Ended::Exited(status)), ""),
+            format!("{head}; the child exited with status {status}, {quiet}")
+        );
+    }
+
+    #[test]
+    fn a_line_of_stderr_is_shown_bounded_and_escaped() {
+        assert_eq!(shown_stderr("it's \"a\" b"), "it's \"a\" b");
+        assert_eq!(
+            shown_stderr("\u{1b}[2J\u{202e}x\\n"),
+            "\\u{1b}[2J\\u{202e}x\\\\n"
+        );
+        let full = "a".repeat(STDERR_SHOWN);
+        assert_eq!(shown_stderr(&full), full);
+        assert_eq!(shown_stderr(&format!("{full}b")), format!("{full}..."));
     }
 
     #[test]
