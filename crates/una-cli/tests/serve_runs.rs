@@ -1803,8 +1803,17 @@ fn the_test_build_of_una_is_held_whatever_replaces_its_path() {
     std::fs::write(&source, &hooked).unwrap();
     let held = hold_test_build(&source, &dir).unwrap();
     assert_ne!(held, source);
-    // Every process that holds the same build shares one link, and leaves nothing pending.
+    // Every process that holds the same build shares one link, and holding it again adds and
+    // removes no name in the directory, whose change time stays (#3498: macOS killed a process
+    // started from another name of the build while a staged name of it was removed).
+    let changed = |path: &Path| {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::metadata(path).unwrap();
+        (metadata.mtime(), metadata.mtime_nsec())
+    };
+    let before = changed(&dir);
     assert_eq!(hold_test_build(&source, &dir).unwrap(), held);
+    assert_eq!(changed(&dir), before);
     let names = || {
         let mut names: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
@@ -1815,7 +1824,8 @@ fn the_test_build_of_una_is_held_whatever_replaces_its_path() {
     };
     assert_eq!(names().len(), 1, "{:?}", names());
     // A later copy of the same build, as each cargo command puts one there (a new file with the
-    // build's size and time), takes the same name.
+    // build's size and time), is another file with a name of its own; the first keeps its name,
+    // which a running test may be starting.
     let copy = scratch.join("copy");
     let copied = std::process::Command::new("cp")
         .arg("-p")
@@ -1825,8 +1835,10 @@ fn the_test_build_of_una_is_held_whatever_replaces_its_path() {
         .unwrap();
     assert!(copied.success());
     std::fs::rename(&copy, &source).unwrap();
-    assert_eq!(hold_test_build(&source, &dir).unwrap(), held);
-    assert_eq!(names().len(), 1, "{:?}", names());
+    let later = hold_test_build(&source, &dir).unwrap();
+    assert_ne!(later, held);
+    let both = names();
+    assert_eq!(both.len(), 2, "{both:?}");
     // A plain build takes the path, as `cargo build -p una-cli` puts it there.
     std::fs::remove_file(&source).unwrap();
     std::fs::write(&source, "plain build\n").unwrap();
@@ -1838,8 +1850,7 @@ fn the_test_build_of_una_is_held_whatever_replaces_its_path() {
         "{refused}"
     );
     assert!(refused.contains("CARGO_TARGET_DIR"), "{refused}");
-    let only = vec![held.file_name().unwrap().to_string_lossy().into_owned()];
-    assert_eq!(names(), only);
+    assert_eq!(names(), both);
     // Only one marker is not enough either: both hooks must be in the build.
     std::fs::remove_file(&source).unwrap();
     std::fs::write(&source, native_build::TEST_HOOK_MARKERS[0]).unwrap();

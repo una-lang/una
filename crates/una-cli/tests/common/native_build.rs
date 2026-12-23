@@ -117,37 +117,59 @@ pub fn hooked_una() -> PathBuf {
 #[cfg(unix)]
 const HELD_FOR: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 
-/// Holds the file at `source` by a hard link in `dir` and checks that it holds
+/// Holds the file at `source` by a hard link in `dir`, once it is seen to hold
 /// [`TEST_HOOK_MARKERS`]: the link's path, or why the file is not a test build of `una`.
 ///
-/// The link is named by the file's size and modification time, which cargo's copy of one build
-/// keeps (each cargo command puts a new copy at `source`, with a new inode): every test process
-/// that holds the same build shares one name, and a later copy of it takes the name in one
-/// rename, so the links do not grow with the runs. A link of another key, unchanged for longer
-/// than [`HELD_FOR`], is the build of an earlier change and is removed.
+/// The link is `una-<inode>`, as the directories of `pinned_una` are named, and one `link` makes
+/// it in place or finds it made: every test process that holds the same file shares that name,
+/// and no name of a current build is ever removed or renamed. This matters beyond this
+/// directory (#3498): the pinned `una` is another name of the same file, and macOS may look for
+/// a process it is starting under whichever name of its file it saw last. It kills the process
+/// when that name is gone (#2266), so a name staged here and then removed could end a solver
+/// child that another test started from the pinned name. A link to another file, unchanged for
+/// longer than [`HELD_FOR`], is the build of an earlier change and is removed.
 #[cfg(unix)]
 pub fn hold_test_build(source: &Path, dir: &Path) -> Result<PathBuf, String> {
     use std::os::unix::fs::MetadataExt;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let pending = dir.join(format!("pending-{}", std::process::id()));
-    let _ = std::fs::remove_file(&pending);
-    std::fs::hard_link(source, &pending).map_err(|e| {
-        format!(
-            "cannot hold the test build of `una` at {}: {e}",
-            source.display()
-        )
-    })?;
-    // The key is read from the link, not from `source`, which may already name another file.
-    let file = std::fs::metadata(&pending).map_err(|e| format!("{}: {e}", pending.display()))?;
-    let held = dir.join(format!(
-        "una-{}-{}.{:09}",
-        file.len(),
-        file.mtime(),
-        file.mtime_nsec()
-    ));
-    // A rename onto a link to the same file changes nothing and leaves `pending`: remove it.
-    std::fs::rename(&pending, &held).map_err(|e| format!("{}: {e}", held.display()))?;
-    let _ = std::fs::remove_file(&pending);
+    // Cargo may put another build at `source` between the steps: each try reads it anew.
+    for _ in 0..HOLD_TRIES {
+        let cannot = |e: std::io::Error| {
+            format!(
+                "cannot hold the test build of `una` at {}: {e}",
+                source.display()
+            )
+        };
+        // The open file keeps its inode in use, so the number names this file alone.
+        let mut build = std::fs::File::open(source).map_err(cannot)?;
+        let inode = build.metadata().map_err(cannot)?.ino();
+        check_hooks(&mut build, source)?;
+        let held = dir.join(format!("una-{inode}"));
+        match std::fs::hard_link(source, &held) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(cannot(e)),
+            _ => {}
+        }
+        let linked = std::fs::metadata(&held).map_err(|e| format!("{}: {e}", held.display()))?;
+        if linked.ino() == inode {
+            remove_earlier_holds(dir, &held);
+            return Ok(held);
+        }
+    }
+    Err(format!(
+        "{} changed each time it was held",
+        source.display()
+    ))
+}
+
+/// How many times [`hold_test_build`] starts again when the build changes under it.
+#[cfg(unix)]
+const HOLD_TRIES: usize = 5;
+
+/// Removes the links of `dir` other than `held` that are unchanged for longer than
+/// [`HELD_FOR`].
+#[cfg(unix)]
+fn remove_earlier_holds(dir: &Path, held: &Path) {
+    use std::os::unix::fs::MetadataExt;
     let now = std::time::SystemTime::now();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -164,18 +186,28 @@ pub fn hold_test_build(source: &Path, dir: &Path) -> Result<PathBuf, String> {
             }
         }
     }
+}
+
+/// Checks that `build`, the open file of `source`, holds every one of [`TEST_HOOK_MARKERS`].
+/// It is read before it gets a name in the held directory, so a build that is refused leaves
+/// none to remove.
+#[cfg(unix)]
+fn check_hooks(build: &mut std::fs::File, source: &Path) -> Result<(), String> {
+    use std::io::Seek;
     for marker in TEST_HOOK_MARKERS {
+        let input = build
+            .rewind()
+            .and_then(|()| build.try_clone())
+            .map_err(|e| format!("{}: {e}", source.display()))?;
         let found = Command::new("grep")
             .env("LC_ALL", "C")
             .args(["-a", "-q", "-F", "-e", marker])
-            .arg(&held)
+            .stdin(input)
             .status()
             .map_err(|e| format!("grep: {e}"))?;
         match found.code() {
             Some(0) => {}
             Some(1) => {
-                // Nothing that is not a test build stays held.
-                let _ = std::fs::remove_file(&held);
                 return Err(format!(
                     "{} was built without the test hooks (it holds no {marker}): it is not the \
                      test build of `una` that these tests need. A cargo command that builds `una` \
@@ -185,10 +217,10 @@ pub fn hold_test_build(source: &Path, dir: &Path) -> Result<PathBuf, String> {
                     source.display()
                 ));
             }
-            _ => return Err(format!("grep {marker} {}: {found}", held.display())),
+            _ => return Err(format!("grep {marker} {}: {found}", source.display())),
         }
     }
-    Ok(held)
+    Ok(())
 }
 
 /// Runs `una` in `dir`, once the runtime library is built: `una build` links it, and cargo

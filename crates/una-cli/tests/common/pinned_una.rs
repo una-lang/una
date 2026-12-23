@@ -114,6 +114,9 @@ pub fn una_with_runtime() -> PathBuf {
 /// not do: when the pinned name exists the rename does nothing, and removing the staged name,
 /// a second name of a file that other processes are launching, got them killed in the same way
 /// (observed under nextest with the first version of this module).
+///
+/// The same holds for any other name of this file, wherever it is: `native_build::hold_test_build`
+/// links in place too, and a test that needs `una` at a place of its own copies it (#3498).
 fn pin() -> PathBuf {
     let source = Path::new(env!("CARGO_BIN_EXE_una"));
     let parent = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("pinned-una");

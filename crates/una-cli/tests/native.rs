@@ -1254,17 +1254,16 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", sha2::Sha256::digest(bytes))
 }
 
-/// A `una` placed at `install/bin/una`, a hard link to (or else a copy of) the test build's, with
-/// a file that is no runtime at each place a development build looks for one (ADR 0059 rule 2
-/// and its amendment): `bin/lib/libuna_rt.a`, `bin/libuna_rt.a` and `lib/libuna_rt.a`.
+/// A `una` placed at `install/bin/una`, a copy of the test build's (never a hard link: this
+/// name goes with its directory while other tests start the same file, #3498), with a file that
+/// is no runtime at each place a development build looks for one (ADR 0059 rule 2 and its
+/// amendment): `bin/lib/libuna_rt.a`, `bin/libuna_rt.a` and `lib/libuna_rt.a`.
 fn una_beside_junk_runtimes(install: &Path) -> PathBuf {
     let bin = install.join("bin");
     std::fs::create_dir_all(bin.join("lib")).unwrap();
     std::fs::create_dir_all(install.join("lib")).unwrap();
     let una = bin.join("una");
-    if std::fs::hard_link(pinned_una::una(), &una).is_err() {
-        std::fs::copy(pinned_una::una(), &una).unwrap();
-    }
+    std::fs::copy(pinned_una::una(), &una).unwrap();
     for junk in [
         bin.join("lib/libuna_rt.a"),
         bin.join("libuna_rt.a"),

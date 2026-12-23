@@ -874,6 +874,84 @@ fn a_handshake_missing_after_ten_seconds_is_u5003_and_never_a_proof() {
     assert!(elapsed < Duration::from_secs(40), "{elapsed:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_missing_handshake_is_u5003_and_says_how_the_child_ended() {
+    // #3498: a child that ends, or closes its output, before its handshake is U5003 and never
+    // a proof, and the message says how it ended and shows the first line of its stderr. Each
+    // stand-in is one process, so that none outlives the kill.
+    let root = package(
+        "missing-handshake",
+        &[(
+            "src/app.una",
+            "module app\n\npub kind Pos = Int where it > 0\n\npub one() -> Pos = 1\n",
+        )],
+    );
+    let long = "x".repeat(300);
+    let cases = [
+        (
+            "silent",
+            "exit 0\n".to_owned(),
+            "the child exited with status 0, with nothing on stderr".to_owned(),
+        ),
+        (
+            "status",
+            "exit 3\n".to_owned(),
+            "the child exited with status 3, with nothing on stderr".to_owned(),
+        ),
+        (
+            "killed",
+            "kill -KILL $$\n".to_owned(),
+            "the child was ended by signal 9 (SIGKILL), with nothing on stderr".to_owned(),
+        ),
+        (
+            "terminated",
+            "kill -TERM $$\n".to_owned(),
+            "the child was ended by signal 15 (SIGTERM), with nothing on stderr".to_owned(),
+        ),
+        (
+            "closed",
+            "exec sleep 40 >&-\n".to_owned(),
+            "the child closed its output and did not end, with nothing on stderr".to_owned(),
+        ),
+        (
+            "stderr",
+            "printf '\\nfirst \\033[2Jline\\nsecond\\n' >&2\nexit 3\n".to_owned(),
+            "the child exited with status 3, with `first \\u{1b}[2Jline` on stderr".to_owned(),
+        ),
+        (
+            "long-stderr",
+            format!("echo {long} >&2\nexit 3\n"),
+            format!(
+                "the child exited with status 3, with `{}...` on stderr",
+                "x".repeat(256)
+            ),
+        ),
+        // An answer with no handshake proves nothing, whatever the exit.
+        (
+            "part-of-a-line",
+            "printf unsat\nexit 0\n".to_owned(),
+            "the child exited with status 0, with nothing on stderr".to_owned(),
+        ),
+    ];
+    for (name, body, end) in cases {
+        let solver = stand_in_solver(&format!("missing-handshake-{name}"), &body);
+        let (output, late) = stand_in::check_with_stand_in(|| check_with(&root, &solver));
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stdout(&output));
+        let document: Value = serde_json::from_str(stdout(&output)).unwrap();
+        let diagnostics = document["diagnostics"].as_array().unwrap();
+        assert!(!diagnostics.is_empty(), "{name}: {document}");
+        for diagnostic in diagnostics {
+            assert_eq!(diagnostic["code"], "U5003", "{name}");
+            assert_eq!(
+                diagnostic["message"].as_str().unwrap(),
+                format!("the solver child is not this `una`: no handshake; {end}"),
+                "{name} (earlier runs: {late:?})"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_verifier_generates_every_obligation_the_checker_found() {
     // `spec/12 §3` over Core IR agrees with the sites the type checker records since M4: the

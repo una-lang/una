@@ -258,6 +258,70 @@ fn no_test_starts_una_by_the_path_cargo_replaces() {
     assert_eq!(found, allowed);
 }
 
+/// No name of a build of `una` that a test may be starting is renamed or removed (#3498). macOS
+/// may look for a process it is starting under any name of its file, and kills it when that name
+/// is gone: a second name of the pinned build, staged and removed by another test, ended solver
+/// children started from the first. So the hard links of the tests are counted here, each with
+/// what it links, and the two helpers that link a build never rename, and remove only the names
+/// of builds that were replaced hours ago. A test that needs a `una` at a place of its own
+/// copies it.
+#[test]
+fn no_test_renames_or_removes_a_name_of_a_running_una() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    // The calls of `call` in `text`, outside `//` comments. O(length).
+    let calls = |text: &str, call: &str| -> usize {
+        text.lines()
+            .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
+            .map(|code| code.matches(call).count())
+            .sum()
+    };
+    // Spelled in two parts, so that this file holds none.
+    let link = concat!("hard_", "link(");
+    let mut found = std::collections::BTreeMap::new();
+    let mut dirs = vec![tests.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let count = calls(&std::fs::read_to_string(&path).unwrap(), link);
+                if count > 0 {
+                    let name = path.strip_prefix(&tests).unwrap().to_string_lossy();
+                    found.insert(name.replace('\\', "/"), count);
+                }
+            }
+        }
+    }
+    let allowed: std::collections::BTreeMap<String, usize> = [
+        // The pinned build, and the same beside its runtime.
+        ("common/pinned_una.rs", 2),
+        // The held test build.
+        ("common/native_build.rs", 1),
+        // A text file that the installer must not write through, and the name of its test.
+        ("install.rs", 2),
+        // A trace file, never started.
+        ("serve_runs.rs", 1),
+        // The name of the call in that guard's own lists.
+        ("safe_writes.rs", 4),
+    ]
+    .into_iter()
+    .map(|(name, count)| (name.to_owned(), count))
+    .collect();
+    assert_eq!(found, allowed);
+    // In the two helpers: no rename, and the one removal each has, of the earlier builds;
+    // `native_build` also clears the directory of a package before it writes it.
+    for (name, files, dirs) in [
+        ("common/pinned_una.rs", 0, 1),
+        ("common/native_build.rs", 1, 1),
+    ] {
+        let text = std::fs::read_to_string(tests.join(name)).unwrap();
+        assert_eq!(calls(&text, "rename("), 0, "{name}");
+        assert_eq!(calls(&text, "remove_file("), files, "{name}");
+        assert_eq!(calls(&text, "remove_dir_all("), dirs, "{name}");
+    }
+}
+
 /// One test per target of the determinism test (#1652), `determinism::<name>`: every example,
 /// and every case of the finished areas with its diagnostics.
 macro_rules! determinism_tests {
