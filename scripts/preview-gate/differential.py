@@ -8,7 +8,8 @@ The corpus (G6 item 2), read from git at the previous release's tag and at the c
   - the conformance cases of these editions at both revisions (`tests/conformance`);
   - the packages of `examples/`;
   - the packages of `docs/std/examples/`;
-  - the hunt's regression corpus (`scripts/security-hunt/fixtures/corpus`).
+  - the hunt's regression corpus (`scripts/security-hunt/fixtures/corpus`);
+  - the hunt's fixed slice, which the generators at each revision make (`hunt_slice.py`).
 A program is identified by its files: a path whose files are byte-identical at both revisions is
 one program; otherwise its version at each revision is a program of its own. Each program runs
 under both binaries, so a new program passes only when both give the same output on it (G6,
@@ -20,8 +21,11 @@ identity and status), `una --json report` and `una --json core` (whole, minus th
 fields), and, where the program calls for them, `una --json run` (status, output, failure,
 trace) and `una --json test`. The exit code of each command is compared too. A package of
 `examples/` whose manifest names a `run` entry runs with `una --json run --virtual-time` under the
-grants it declares; one that grants `serve` is not run (it would listen on the network), and the
-log names it.
+grants it declares, and one with a `drive` section runs so too, for DRIVEN_ITERATIONS iterations of
+its driver. A package of `examples/` or `docs/std/examples/` that grants `serve` is not run (it
+would listen on the network): a run that G6 asks for is missing, so the program is INCOMPLETE
+(#3389), and its other commands are compared. The log names every package that is not run. A program
+of the hunt's slice runs when its manifest names an entry, under the grants it declares.
 
 Every output must be the `una` JSON document of its command (`EXPECTED`), or, with exit code 1 or
 2, a `una.diagnostics/1` document that rejects the program. An empty or non-JSON output, a
@@ -62,6 +66,9 @@ PACKAGE_SOURCES = (
     ("hunt-corpus", "scripts/security-hunt/fixtures/corpus", 1),
 )
 CASE_TOKEN = "$CASE"
+# How many iterations of its driver a package with a `drive` section runs: `examples/metronome`
+# ends its first bar and starts the second.
+DRIVEN_ITERATIONS = 5
 # The `una` JSON document of each command (`spec/13 §5`), by its schema's name before the `/`.
 EXPECTED = {"check": "una.diagnostics", "obligations": "una.obligations", "report": "una.report",
             "core": "una.core", "run": "una.run", "test": "una.test"}
@@ -155,8 +162,10 @@ def project(command, doc):
     return doc
 
 
-Program = collections.namedtuple("Program", "source path edition revision files commands grants options",
-                                 defaults=((),))
+# `floors` is None, or the root-version floors ((pin, version), ...) of a program that runs with an
+# Itaoca of its own, which holds only them (`hunt_slice.py`).
+Program = collections.namedtuple("Program", "source path edition revision files commands grants options floors",
+                                 defaults=((), None))
 
 
 def wallclock(doc, command=None):
@@ -201,13 +210,25 @@ def error_codes(doc):
     return sorted(d.get("code") for d in found or [] if isinstance(d, dict) and d.get("severity") == "error")
 
 
-def run_command(una, command, directory, grants, options=()):
+def itaoca(work, floors):
+    """A new Itaoca under `work` that holds only `floors`, as the hunt's drivers write them
+    (`spec/30 §14`, Floors): `registry/<SHA-256 of the pin>/root-version`."""
+    home = tempfile.mkdtemp(prefix="itaoca-", dir=work)
+    for pin, version in floors:
+        at = os.path.join(home, "registry", hashlib.sha256(pin.encode()).hexdigest())
+        os.makedirs(at)
+        with open(os.path.join(at, "root-version"), "w", encoding="utf-8") as f:
+            f.write(f"{version}\n")
+    return home
+
+
+def run_command(una, command, directory, grants, options=(), home=None):
     args = [una, "--json", command, "."]
     if command == "run":
         args += list(options)
     for grant in grants if command == "run" else ():
         args += ["--grant", grant.replace(CASE_TOKEN, directory)]
-    env = dict(os.environ, LC_ALL="C", NO_COLOR="1")
+    env = dict(os.environ, LC_ALL="C", NO_COLOR="1", **({} if home is None else {"UNA_ITAOCA": home}))
     try:
         proc = subprocess.run(args, cwd=directory, capture_output=True, timeout=TIMEOUTS[command],
                               stdin=subprocess.DEVNULL, env=env)
@@ -234,7 +255,12 @@ def outputs(una, program, work, blobs):
                     f.write(blobs[blob])
             found, unsure = {}, False
             for command in program.commands:
-                result = run_command(una, command, directory, program.grants, program.options)
+                home = None if program.floors is None else itaoca(work, program.floors)
+                try:
+                    result = run_command(una, command, directory, program.grants, program.options, home)
+                finally:
+                    if home is not None:
+                        shutil.rmtree(home, ignore_errors=True)
                 if result is None:
                     unsure = True
                     break
@@ -322,34 +348,40 @@ def commands_for(source, expect):
         if any(line.startswith(("expect: test-pass", "expect: test-fail")) for line in lines):
             commands.append("test")
     elif source == "std":
-        commands.append("run")
-        grants.append("console")
+        if expect != "serve":
+            commands.append("run")
+            grants.append("console")
     elif source == "examples":
-        if expect == "entry":
+        if expect in ("entry", "drive"):
             # G6 item 3: `una run` too, under the grants the manifest declares, on the virtual
             # clock (ADR 0116), so a `clock` grant reads the same time in both binaries.
             commands.append("run")
             options.append("--virtual-time")
+            if expect == "drive":
+                # A driver never ends by itself (`spec/26 §2`).
+                options += ["--stop-after-iterations", str(DRIVEN_ITERATIONS)]
         commands.append("test")
     return tuple(commands), tuple(grants), tuple(options)
 
 
 def run_section(ita):
-    """What the `run` section of an `ita.una` declares: "serve" when it grants `serve` (the
-    program would listen on the network), "entry" when it names an entry, None otherwise."""
+    """What an `ita.una` declares to run: "serve" when its `run` section grants `serve` (the
+    program would listen on the network), "entry" when that section names an entry, "drive" when
+    the manifest has a `drive` section, None otherwise."""
     if ita is None:
         return None
-    inside, entry, serves = False, False, False
+    inside, entry, serves, drives = False, False, False, False
     for line in ita.splitlines():
         if line.strip() and not line[0].isspace():
             inside = line.strip() == "run"
+            drives = drives or line.strip() == "drive"
             continue
         word = line.strip().split(" ", 1)[0]
         if inside and word == "entry":
             entry = True
         if inside and word == "serve":
             serves = True
-    return "serve" if serves else "entry" if entry else None
+    return "serve" if serves else "entry" if entry else "drive" if drives else None
 
 
 def packages(tree, prefix, depth, manifest_edition):
@@ -382,8 +414,8 @@ def packages(tree, prefix, depth, manifest_edition):
 
 
 def corpus(base, cand, scope, cases, manifest_edition, excluded=None):
-    """The programs of G6 item 2, each once per distinct set of files. `excluded` collects the
-    packages of `examples/` that are not run, and why."""
+    """The programs of G6 item 2 read from the two revisions, each once per distinct set of files.
+    `excluded` collects the programs whose `una run` G6 asks for and the gate does not make."""
     programs = []
 
     def add(source, path, versions):
@@ -393,10 +425,10 @@ def corpus(base, cand, scope, cases, manifest_edition, excluded=None):
             present = [("both",) + present[1][1:]]
         for revision, edition, files, expect in present:
             commands, grants, options = commands_for(source, expect)
-            if source == "examples" and expect == "serve" and excluded is not None:
-                excluded.append(f"{path} ({revision}): it grants `serve`, so `una run` would listen on "
-                                "the network; checked, reported and tested, not run")
             programs.append(Program(source, path, edition, revision, files, commands, grants, options))
+            if source in ("examples", "std") and expect == "serve" and excluded is not None:
+                excluded.append((programs[-1], "it grants `serve`, so `una run` would listen on the network: "
+                                               "its run is missing (#3389)"))
 
     old, new = cases(base), cases(cand)
     for path in sorted(set(old) | set(new)):
@@ -418,8 +450,9 @@ def corpus(base, cand, scope, cases, manifest_edition, excluded=None):
 
 
 def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_una, jobs, log,
-                     volatile=VOLATILE):
-    """Runs the differential. Returns (differences, incomplete, counts), where differences and
+                     volatile=VOLATILE, extra=((), {})):
+    """Runs the differential on the corpus of the two revisions and on `extra`, programs made
+    otherwise and the bytes of their files by id (`hunt_slice.py`). Returns (differences, incomplete, counts), where differences and
     incomplete are lists of (program, detail) and counts maps an edition to its number of
     programs."""
     rules, digest = read_volatile(volatile)
@@ -427,17 +460,24 @@ def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_
                f"sha256 {digest}, {len(rules)} fields")
     excluded = []
     programs = corpus(base, cand, scope, cases, manifest_edition, excluded)
-    log += [f"differential: not run with `una run`: {e}" for e in excluded]
+    log += [f"differential: not run with `una run`: {p.path} ({p.revision}): {why}" for p, why in excluded]
+    serving = {p.path for p, _ in excluded}
+    for source, _, _ in PACKAGE_SOURCES:
+        idle = sorted({p.path for p in programs
+                       if p.source == source and "run" not in p.commands and p.path not in serving})
+        if idle:
+            log.append(f"differential: no `una run` called for ({source}): {len(idle)}: " + ", ".join(idle))
+    programs += extra[0]
     counts = collections.Counter(p.edition for p in programs)
     by_source = collections.Counter(p.source for p in programs)
     log.append("differential: programs per edition: "
                + (", ".join(f"{e}: {n}" for e, n in sorted(counts.items())) or "none")
                + "; per source: " + ", ".join(f"{s}: {n}" for s, n in sorted(by_source.items())))
     # The blobs of every program, read once from each revision.
-    blobs = {}
+    blobs = dict(extra[1])
     for tree, rev in ((base, "base"), (cand, "candidate")):
         wanted = {}
-        for p in programs:
+        for p in programs[:len(programs) - len(extra[0])]:
             if p.revision in (rev, "both") and (p.revision != "both" or rev == "candidate"):
                 prefix = p.path
                 for name, blob in p.files:
@@ -445,7 +485,7 @@ def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_
         content = tree.read_many(sorted(set(wanted.values())))
         for blob, path in wanted.items():
             blobs[blob] = content[path]
-    differences, incomplete = [], []
+    differences, incomplete = [], list(excluded)
     with tempfile.TemporaryDirectory(prefix="preview-differential-") as work:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
             futures = {pool.submit(compare_program, p, base_una, cand_una, rules, work, blobs): p

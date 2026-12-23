@@ -95,8 +95,9 @@ Cost: stage 1 is O(c + b) for c cases and b bytes of directive blocks read, one 
 per case; stage 2 is O(p) for p corpus programs, times two binaries.
 
 Fail closed (review of #3385): a command whose output is not the `una` JSON document of its kind
-makes its program INCOMPLETE (differential.py); while a part of the corpus of G6 item 2 is not
-built (`MISSING_CORPUS`: the hunt's fixed slice), stage 2 is INCOMPLETE, never PASS; and with
+makes its program INCOMPLETE (differential.py); when a part of the corpus of G6 item 2 is
+missing (the hunt's fixed slice: `hunt_slice.py`), or a run that G6 item 3 asks for is (a package
+that grants `serve`, #3389), stage 2 is INCOMPLETE, never PASS; and with
 --base-una-override (the previous release's `una` is not its digest-checked archive), the binary
 must report, in `una --json --version`, the base's version and either a commit that is the base
 tag's or a SHA-256 that docs/validation/<version>.md at the tag records; otherwise the run is
@@ -130,6 +131,7 @@ import tomllib
 sys.dont_write_bytecode = True  # the gate's clone stays exact
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "preview-gate"))
 import differential  # noqa: E402
+import hunt_slice  # noqa: E402
 
 CONFORMANCE = "tests/conformance"
 CHANGES = CONFORMANCE + "/preview-changes.toml"
@@ -137,9 +139,6 @@ SPEC = "docs/spec/13-diagnostics-and-abi.md"
 SEAL = "crates/una-cli/tests/common/hermetic.rs"
 LEDGER = "crates/una-project/src/ledger.rs"
 MANIFEST = "crates/una-project/src/manifest.rs"
-# The parts of the corpus of ADR 0144 G6 item 2 that are not built yet. While one is listed, stage
-# 2 is INCOMPLETE, never PASS, and its result line names it (M1 of the review of #3385).
-MISSING_CORPUS = ("the hunt's fixed slice (ADR 0144 G6 item 2), not built yet",)
 SCHEMA = "una.preview-changes/1"
 KINDS = ("u7007", "unsettled", "fix", "stricter", "reformat", "conformance-fix")
 EDITIONS = ("0.3", "0.4", "0.5")  # ADR 0144: the editions of G6, previews or not
@@ -687,11 +686,11 @@ def previous_release(repo, candidate):
     return best[1]
 
 
-def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, missing=MISSING_CORPUS,
+def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt=hunt_slice.programs,
             override=False):
     """Returns (log lines, failures, incomplete). With `binaries`, a pair of paths (the previous
-    release's `una` and the candidate's), stage 2 runs too; `missing` names the parts of the
-    corpus not built, and `override` says that the previous `una` is not the digest-checked
+    release's `una` and the candidate's), stage 2 runs too; `hunt` makes the hunt's fixed
+    slice (`hunt_slice.programs`), and `override` says that the previous `una` is not the digest-checked
     archive of the base tag."""
     base, cand = Tree(repo, base_rev), Tree(repo, cand_rev)
     log = [f"preview gate: base {base_rev} ({base.commit}), candidate {cand.commit}"]
@@ -740,8 +739,10 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, miss
     if binaries is not None:
         started = time.monotonic()
         try:
+            slice_programs, contents, lacks = hunt(base, cand, scope, log, differential.Program)
             found, unsure, sizes = differential.run_differential(
                 base, cand, scope, cases, manifest_edition, binaries[0], binaries[1], jobs, log,
+                extra=(slice_programs, contents),
                 **({"volatile": volatile} if volatile else {}))
         except differential.VolatileError as error:
             raise Unreadable(str(error)) from None
@@ -752,7 +753,7 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, miss
         log.append("stage 2, differential: differences per edition: "
                    + ", ".join(f"{e}: {per_edition.get(e, 0)} of {n}" for e, n in sorted(sizes.items()))
                    + f"; incomplete {len(incomplete)}; {time.monotonic() - started:.1f} s")
-        incomplete += [f"the corpus lacks {part}" for part in missing]
+        incomplete += [f"the corpus lacks {part}" for part in lacks]
         if override:
             why = check_override(repo, base_rev, base.commit, binaries[0])
             if why:
@@ -1521,7 +1522,7 @@ def self_test():
             f.write("#!/bin/sh\nexit 2\n")
         os.chmod(broken, 0o755)
 
-        def scenario2(name, expected, behavior, edits=lambda: None, bins=None, missing=(),
+        def scenario2(name, expected, behavior, edits=lambda: None, bins=None, hunt=None,
                       override=False, env=None, want_log=None):
             with open(behavior_file, "w", encoding="utf-8") as f:
                 json.dump(behavior, f)
@@ -1540,7 +1541,7 @@ def self_test():
             try:
                 log, failures, incomplete = compare(tmp, previous_release(tmp, "HEAD"), "HEAD",
                                                     tuple(bins or binaries), 2, differential.VOLATILE,
-                                                    missing, override)
+                                                    hunt or (lambda *_: ([], {}, ())), override)
                 verdict = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
             except Unreadable as error:
                 failures, verdict = [str(error)], "UNREADABLE"
@@ -1738,10 +1739,11 @@ def self_test():
                                                "proven": {"semantic": 1}}}}}, example)
 
         # M4 of the review of #3385: a package of examples/ with a `run` entry runs too (G6 item
-        # 3); one that grants `serve` is not run, and the log names it.
+        # 3), and one with a `drive` section too; one that grants `serve` is not run, which makes
+        # the gate INCOMPLETE, and the log names it (#3389).
         run_differs = {"run": {"new": {"schema": "una.run/1", "status": "ok", "output": ["x"], "trace": []}}}
-        scenario2("differential: a package of examples/ with no run entry is not run", "PASS",
-                  {"demo": run_differs}, example)
+        scenario2("differential: a package of examples/ with no run entry is not run, and the log says so", "PASS",
+                  {"demo": run_differs}, example, want_log="no `una run` called for (examples): ")
 
         def example_entry():
             write("examples/demo/ita.una", "ita demo\n  version 0.1.0\n  edition 0.5\n\n"
@@ -1754,9 +1756,29 @@ def self_test():
             write("examples/demo/ita.una", "ita demo\n  version 0.1.0\n  edition 0.5\n\n"
                                            "run\n  entry m\n  grants\n    serve \"http://127.0.0.1:1\"\n")
             write("examples/demo/src/main.una", "module m\n-- key: demo\n")
-        scenario2("differential: a package of examples/ that serves is not run, and the log says so",
-                  "PASS", {"demo": run_differs}, example_serve,
+        scenario2("differential: a package of examples/ that serves is not run: INCOMPLETE, and the log says so",
+                  "INCOMPLETE", {"demo": run_differs}, example_serve,
                   want_log="not run with `una run`: examples/demo")
+        scenario2("differential: the other commands of a package that serves are compared: FAIL", "FAIL",
+                  {"demo": {"check": {"old": diag}}}, example_serve)
+
+        def std_serve():
+            write("docs/std/examples/std.host/Demo/ita.una",
+                  "ita demo\n  version 0.1.0\n  edition 0.5\n\nrun\n  grants\n    serve \"http://127.0.0.1:1\"\n")
+            write("docs/std/examples/std.host/Demo/src/main.una", "module m\n-- key: demo\n")
+        scenario2("differential: a package of docs/std/examples/ that serves is not run: INCOMPLETE", "INCOMPLETE",
+                  {"demo": run_differs}, std_serve,
+                  want_log="not run with `una run`: docs/std/examples/std.host/Demo")
+
+        def example_drive():
+            write("examples/demo/ita.una", "ita demo\n  version 0.1.0\n  edition 0.5\n\n"
+                                           "run\n  grants\n    console\n\ndrive\n  module m\n  ticks 500\n")
+            write("examples/demo/src/main.una", "module m\n-- key: demo\n")
+        scenario2("differential: a package of examples/ with a drive section whose output differs: FAIL",
+                  "FAIL", {"demo": run_differs}, example_drive)
+        results.append(("differential: a driven package runs for a fixed number of iterations, on the virtual clock",
+                        differential.commands_for("examples", "drive")[2]
+                        == ("--virtual-time", "--stop-after-iterations", "5"), []))
 
         # H1 of the review of #3385: outputs that are not the una document of their command.
         scenario2("differential: a broken binary (no output, exit 2) as both binaries: INCOMPLETE",
@@ -1784,9 +1806,28 @@ def self_test():
                   {"h": {"run": {"old": {"schema": "una.run/1", "status": "ok", "output": ["wallclock"], "trace": []},
                                  "new": {"schema": "una.run/1", "status": "ok", "output": ["wallclock"], "trace": []}}}})
 
-        # M1 of the review of #3385: a part of the corpus of G6 item 2 not built is never a PASS.
+        # M1 of the review of #3385: a part of the corpus of G6 item 2 that is missing is never a
+        # PASS. This repository has no generators, so the real slice cannot be made here.
         scenario2("differential: the hunt's fixed slice missing from the corpus: INCOMPLETE, named",
-                  "INCOMPLETE", {}, missing=MISSING_CORPUS, want_log="the corpus lacks the hunt's fixed slice")
+                  "INCOMPLETE", {}, hunt=hunt_slice.programs, want_log="the corpus lacks the hunt's fixed slice")
+
+        def sliced(key, floors=()):
+            def make(_base, _cand, _scope, _log, program):
+                files = {"ita.una": b"ita s\n  edition 0.4\n", "src/main.una": f"module m\n-- key: {key}\n".encode()}
+                return ([program("hunt-slice", "hunt/s", "0.4", "both", tuple((n, n) for n in files),
+                                 ("check", "obligations", "report", "core"), (), (), floors)], files, ())
+            return make
+        scenario2("differential: a program of the hunt's slice that both binaries treat alike passes", "PASS", {},
+                  hunt=sliced("s"))
+        scenario2("differential: a program of the hunt's slice that the previous binary rejects and the candidate "
+                  "accepts: FAIL", "FAIL", {"s": {"check": {"old": diag}}}, hunt=sliced("s"))
+        with tempfile.TemporaryDirectory(prefix="itaoca-", dir=tmp) as work:
+            home = differential.itaoca(work, (("p", "7"),))
+            at = os.path.join(home, "registry", hashlib.sha256(b"p").hexdigest(), "root-version")
+            with open(at, encoding="utf-8") as f:
+                results.append(("hunt slice: a program's Itaoca holds its floors and nothing else",
+                                f.read() == "7\n" and len(os.listdir(os.path.join(home, "registry"))) == 1, []))
+        hunt_slice.self_test(results, differential.Program)
 
         # M3 of the review of #3385: a previous una that is not the digest-checked archive.
         tag_commit = git(tmp, "rev-parse", "v0.6.0^{commit}").decode().strip()
