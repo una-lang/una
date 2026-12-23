@@ -16,12 +16,32 @@
 //! row already states it. A record or a tuple made anew costs its number of fields, which the
 //! program's text fixes, so it is not counted, as the native runtime counts its own apart.
 //!
-//! **Against the native count** (`una-rt`'s `values::copies`): the same updates count, with
-//! four differences. The native runtime does not count the rebuilt `union` and `difference`
-//! above (of a `Set`, and `difference` of a `HashSet`), nor the list of a `together for`; it does
-//! count the first append to a text literal, which its heap holds for the whole run and which
-//! the interpreter makes anew; and it copies a shared map before `without` of a key the map
-//! lacks, where the interpreter gives the map back.
+//! **Against the native count** (`una-rt`'s `values::copies`). The two counts are each engine's
+//! own, and a test asserts each by itself. An update of a shared list, map, collection or dense
+//! value counts one in both engines, but for these differences.
+//!
+//! This count is higher where:
+//! - an interpolation starts with a text that a binding of the function still holds, as
+//!   `v = "{v}x"` while `kept` holds `v`, or that a later part repeats, as `v = "{v}{v}"`: one
+//!   here, none there. Native code copies the text too, but makes the result by a plain
+//!   concatenation, which does not count; it counts the copy of a text that only a record, a
+//!   list or another value holds besides;
+//! - a list is the `initial` of `fold`, or of the `update` of a `Map` or a `HashMap` at a key the
+//!   map lacks, and the function given appends to it: the call still holds the list here, so its
+//!   first append counts one, at each `fold` and at each new key, O(1) for an empty list; native
+//!   code gives the list up, and counts none;
+//! - `union` or `difference` of a `Set`, or `difference` of a `HashSet`, is rebuilt as above: one
+//!   here, none there;
+//! - a `together for` visits a list: one here, none there.
+//!
+//! The native count is higher where:
+//! - an interpolation appends to a text literal, as the first append to `var v = ""` or at each
+//!   new key of an `update` whose `initial` is `""`: its heap holds the literal for the whole run
+//!   and copies it, where the interpreter makes the literal anew;
+//! - `without` is given a key that a shared `Map` lacks: it copies the map first, where the
+//!   interpreter gives the map back;
+//! - the copy of a list does not fit the memory budget: it counts before the reservation, this
+//!   counter after it. The run stops there, with U6003.
 //!
 //! **Where it lives.** On the thread: a run evaluates every task on one thread (`tasks.rs`), so
 //! the count holds all of its tasks and none of another run's. It exists only under
