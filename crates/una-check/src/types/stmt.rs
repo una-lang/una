@@ -1624,6 +1624,13 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         let mut before_clause = end;
         let mut current = ty;
+        // ADR 0103, amendment of 2026-12-20, item 1 (#3457): the values that the statement joins,
+        // each at its own span: the expression's, and those of each `use` default.
+        let mut own = current.clone();
+        let mut joins: Vec<(Span, Ty)> = Vec::new();
+        self.branch_values(&handled.expr, &own, &mut joins);
+        let mut defaults = false;
+        let into = expected;
         for handling in &handled.handlings {
             let mark = self.report.diagnostics.len();
             match &handling.kind {
@@ -1662,7 +1669,7 @@ impl<'a> Checker<'_, 'a, '_> {
                     let used = self.within(ctx, |checker| {
                         {
                             // The default's flow is the binder's (ADR 0103).
-                            checker.flow_hints.insert(value.span);
+                            checker.hint_branch(value);
                             checker.expr_as(value, Some(&expected), Role::Plain)
                         }
                     });
@@ -1672,6 +1679,8 @@ impl<'a> Checker<'_, 'a, '_> {
                     }
                     let before = current;
                     current = self.vars.join(&before, &used);
+                    self.branch_values(value, &used, &mut joins);
+                    defaults = true;
                     self.join_flows(
                         &current,
                         vec![(handled.expr.span, before), (value.span, used)],
@@ -1692,6 +1701,11 @@ impl<'a> Checker<'_, 'a, '_> {
                     current = self
                         .unwrap_option(&current, handled.expr.span)
                         .with_label(&option);
+                    let whole = own.clone();
+                    own = self.unwrapped(&own, &current);
+                    self.default_flows(handled.expr.span, None, &joins, &whole);
+                    joins = vec![(handled.expr.span, own.clone())];
+                    defaults = false;
                     self.raise(variant);
                 }
                 HandlingKind::NoneUse(value) => {
@@ -1700,12 +1714,18 @@ impl<'a> Checker<'_, 'a, '_> {
                     let expected = current.clone();
                     let saved = self.raise_pc(&option, handled.expr.span);
                     // The default's flow is the binder's (ADR 0103).
-                    self.flow_hints.insert(value.span);
+                    self.hint_branch(value);
                     let conditional = self.enter_conditional(super::check::Conditional::NoneClause);
                     let used = self.expr_as(value, Some(&expected), Role::Plain);
                     self.conditional = conditional;
                     self.restore_pc(saved);
                     let joined = self.vars.join(&current, &used);
+                    let whole = own.clone();
+                    own = self.unwrapped(&own, &current);
+                    self.default_flows(handled.expr.span, into, &joins, &whole);
+                    joins = vec![(handled.expr.span, own.clone())];
+                    self.branch_values(value, &used, &mut joins);
+                    defaults = true;
                     self.join_flows(
                         &joined,
                         vec![(handled.expr.span, current), (value.span, used)],
@@ -1746,6 +1766,26 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         if framed {
             self.frames.pop();
+        }
+        // ADR 0103, amendment of 2026-12-20, item 1 (#3457): a statement that joins a `use`
+        // default, and whose expected type is given, flows into it value by value, each at its
+        // own span; none of these flows is the whole statement's.
+        if defaults
+            && let Some(expected) = expected
+            && self.given_site(handled.expr.span, expected)
+        {
+            self.flow_hints.insert(handled.expr.span);
+            let target = self.resolve(expected);
+            let nested = Self::nested_target(expected);
+            for (span, ty) in joins {
+                if tail && span != handled.expr.span {
+                    self.returned(span);
+                }
+                self.record_flow(span, &nested, &ty);
+                if super::call::refinement_flow(&target, &self.resolve(&ty)) {
+                    self.obligation(ObligationKind::Refinement, span, None);
+                }
+            }
         }
         if unwraps && let Some(expected) = expected {
             self.unify_at(handled.expr.span, expected, &current, role);
@@ -1828,6 +1868,44 @@ impl<'a> Checker<'_, 'a, '_> {
         self.call_fails.get(&inner.span).cloned()
     }
 
+    /// The flows of the `if error use` defaults among `values` into `option`, the type of the
+    /// handled expression at `span`, which `if none` then unwraps: Core IR binds the option.
+    /// Each is at its own value. A function type's is at the expression unless `expected` gives
+    /// the type of what the statement joins (ADR 0103, amendment of 2026-12-20, item 1; #3457).
+    fn default_flows(
+        &mut self,
+        span: Span,
+        expected: Option<&Ty>,
+        values: &[(Span, Ty)],
+        option: &Ty,
+    ) {
+        if self.pass != super::authority::Pass::Check || self.edition() < una_project::Edition::V0_3
+        {
+            return;
+        }
+        let given = expected.is_some_and(|expected| self.given(span, expected));
+        let target = self.resolve(option);
+        for (at, ty) in values.iter().filter(|(at, _)| *at != span) {
+            if given || !super::call::refinement_flow(&target, &self.resolve(ty)) {
+                self.record_flow(*at, option, ty);
+            } else {
+                self.obligation(ObligationKind::Refinement, span, None);
+            }
+        }
+    }
+
+    /// The type that `ty`, the type of a handled expression, gives its value once `if none`
+    /// unwraps it, `current` when it is no `Option`: a default of `if error use` is another
+    /// value, and does not weaken it.
+    fn unwrapped(&self, ty: &Ty, current: &Ty) -> Ty {
+        match self.resolve(ty).unlabeled() {
+            Ty::Kind(id, args) if Some(*id) == self.env.prelude_kind("Option") => {
+                args.first().unwrap_or(current).clone()
+            }
+            _ => current.clone(),
+        }
+    }
+
     /// `if none`: the value is an `Option[T]`, and the result a `T` (`spec/06 §3`).
     fn unwrap_option(&mut self, ty: &Ty, span: Span) -> Ty {
         let Some(option) = self.env.prelude_kind("Option") else {
@@ -1866,14 +1944,36 @@ impl<'a> Checker<'_, 'a, '_> {
         role: Role<'_>,
         tail: bool,
     ) -> Ty {
+        // ADR 0103, amendment of 2026-12-20, item 1 (#3457): a block `if` or `when` whose
+        // value an annotated binder, a place or a result takes flows into it branch by branch.
+        // One that updates a binding, with a `together for` as the last line of a branch, flows
+        // as a whole: its type is the join of its branches' (item 4's note).
+        let span = block_expr_span(expr);
+        let mut whole = false;
+        if matches!(expr, BlockExpr::When(_) | BlockExpr::If(_))
+            && let Some(expected) = expected
+        {
+            whole = together_tail(expr) && self.updates_enclosing(expr);
+            if !whole {
+                self.given_join(span, expected);
+            } else if !tail {
+                self.hint_span(span);
+            }
+        }
         let ty = match expr {
             BlockExpr::When(when) => self.when(when, expected, role, tail),
             BlockExpr::If(block) => self.if_block(block, expected, role, tail),
             BlockExpr::TogetherFor(together) => self.together_for(together, expected, role, tail),
             BlockExpr::FirstOf(first) => self.first_of(first, expected, role, tail),
         };
+        if whole
+            && !tail
+            && let Some(expected) = expected
+        {
+            self.record_flow(span, expected, &ty);
+        }
         // The value of a join, in the desugar of the memory model (`spec/17 §4`).
-        self.typed(block_expr_span(expr), &ty);
+        self.typed(span, &ty);
         ty
     }
 
@@ -1891,6 +1991,8 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         let saved = self.raise_pc(&label, block.condition.span);
         let mut joined = expected.cloned();
+        let hinted = self.hints.contains(&block.span);
+        self.mark_block(&block.then_block, hinted, tail);
         // A binding taken in either branch is taken after the `if` (`spec/17 §3` rule 3).
         let before = self.taken_state();
         let then_ty = self.block(&block.then_block, joined.as_ref(), role, tail);
@@ -1898,6 +2000,13 @@ impl<'a> Checker<'_, 'a, '_> {
         self.restore_taken(&before);
         if joined.is_none() && self.resolve(&then_ty) != Ty::Never {
             joined = Some(then_ty.clone());
+        }
+        // The else branch's expected type is only a hint where nothing gave this join one.
+        let hinted = expected.is_none() || hinted;
+        match block.otherwise.as_ref() {
+            ElseBranch::Block(otherwise) => self.mark_block(otherwise, hinted, tail),
+            ElseBranch::If(next) if hinted => self.hint_span(next.span),
+            ElseBranch::If(_) => {}
         }
         let else_ty = match block.otherwise.as_ref() {
             ElseBranch::Block(otherwise) => self.block(otherwise, joined.as_ref(), role, tail),
@@ -1931,6 +2040,25 @@ impl<'a> Checker<'_, 'a, '_> {
             (true, true) => joined.unwrap_or(Ty::Never),
         };
         value.with_label(&label)
+    }
+
+    /// Whether the block `if` or `when` `expr` updates a binding of the enclosing scope.
+    fn updates_enclosing(&self, expr: &BlockExpr) -> bool {
+        let mut found = Vec::new();
+        super::updates::in_block_expr(&|ident| self.name(ident), expr, &[], &mut found);
+        found.iter().any(|name| self.local_index(name).is_some())
+    }
+
+    /// Marks, in pass 2, the value of `block`, a branch of a join: with `hinted`, as having
+    /// only a hint for its expected type (ADR 0103, amendment of 2026-12-20, item 2), and
+    /// otherwise as flowing into the join's at its nested positions, unless it is a return.
+    fn mark_block(&mut self, block: &Block, hinted: bool, tail: bool) {
+        match block.stmts.last() {
+            Some(Stmt::Handled(handled)) if hinted => self.hint_branch(&handled.expr),
+            Some(Stmt::Handled(handled)) if !tail => self.site_branch(&handled.expr),
+            Some(Stmt::BlockExpr(expr)) if hinted => self.hint_span(block_expr_span(expr)),
+            _ => {}
+        }
     }
 
     /// The sum kind of a type, with its arguments.
@@ -2157,6 +2285,15 @@ impl<'a> Checker<'_, 'a, '_> {
             } else {
                 self.conditional
             };
+            // An arm's expected type is only a hint where nothing gave this join one.
+            let hinted =
+                self.hints.contains(&when.span) || (expected.is_none() && joined.is_some());
+            match &arm.body {
+                Body::Line(expr) if hinted => self.hint_branch(expr),
+                Body::Line(expr) if !tail => self.site_branch(expr),
+                Body::Line(_) => {}
+                Body::Block(block) => self.mark_block(block, hinted, tail),
+            }
             let ty = self.body(&arm.body, joined.as_ref(), role, tail);
             self.conditional = conditional;
             if self.resolve(&ty) != Ty::Never {
@@ -2372,6 +2509,34 @@ fn value_span(block: &Block) -> Span {
         Some(Stmt::Handled(handled)) => handled.expr.span,
         Some(Stmt::BlockExpr(expr)) => block_expr_span(expr),
         _ => block.span,
+    }
+}
+
+/// Whether a branch of `expr`, a nested block `if` or `when` included, ends in a `together for`.
+fn together_tail(expr: &BlockExpr) -> bool {
+    let block = |block: &Block| match block.stmts.last() {
+        Some(Stmt::BlockExpr(expr)) => together_tail(expr),
+        _ => false,
+    };
+    match expr {
+        BlockExpr::TogetherFor(_) => true,
+        BlockExpr::FirstOf(_) => false,
+        BlockExpr::When(when) => when.arms.iter().any(|arm| match &arm.body {
+            Body::Block(body) => block(body),
+            Body::Line(_) => false,
+        }),
+        BlockExpr::If(own) => {
+            let mut own = own;
+            loop {
+                if block(&own.then_block) {
+                    return true;
+                }
+                match own.otherwise.as_ref() {
+                    ElseBranch::Block(otherwise) => return block(otherwise),
+                    ElseBranch::If(next) => own = next,
+                }
+            }
+        }
     }
 }
 

@@ -32,13 +32,38 @@ impl<'a> Checker<'_, 'a, '_> {
     /// Checks `expr` against `expected`, describing a mismatch by `role`.
     pub(crate) fn expr_as(&mut self, expr: &Expr, expected: Option<&Ty>, role: Role<'_>) -> Ty {
         // A branching expression's paths flow on their own, each at its value (ADR 0103).
-        if matches!(expr.kind, ExprKind::IfLine { .. }) {
-            self.flow_hints.insert(expr.span);
-            if let Some(expected) = expected {
-                self.given_join(expr.span, expected);
+        // One in parentheses, as a nested join is, is the same join: "A nested join puts it at its
+        // innermost branch" (amendment of 2026-12-20, item 1; #3457).
+        let mut spans = vec![expr.span];
+        let mut inner = expr;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+            spans.push(inner.span);
+        }
+        // Where nothing gives its type, it keeps one flow, the whole join's (item 1, last
+        // bullet), unless the construct around it has that flow.
+        let mut whole = false;
+        if matches!(inner.kind, ExprKind::IfLine { .. }) {
+            if let Some(expected) = expected
+                && self.pass == Pass::Check
+                && self.edition() >= Edition::V0_3
+                && !self.returns.contains(&expr.span)
+                && !self.given(expr.span, expected)
+            {
+                whole = !self.flow_hints.contains(&expr.span);
+                self.hint_expr(expr);
+            }
+            for span in spans {
+                self.flow_hints.insert(span);
+                if let Some(expected) = expected {
+                    self.given_join(span, expected);
+                }
             }
         }
         let ty = self.infer(expr, expected);
+        if whole && let Some(expected) = expected {
+            self.record_flow(expr.span, expected, &ty);
+        }
         match expected {
             Some(expected) if !self.unify_at(expr.span, expected, &ty, role) => expected.clone(),
             _ => ty,
@@ -261,7 +286,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 self.outside_rl(span, || "`if ... then ... else`".to_owned());
                 let label = self.condition_label(condition, "the condition of `if`");
                 let saved = self.raise_pc(&label, condition.span);
-                let value = self.branches(&[then, otherwise], expected, Role::Plain, false);
+                let value = self.branches(span, &[then, otherwise], expected, Role::Plain, false);
                 self.restore_pc(saved);
                 value.with_label(&label)
             }
@@ -1113,14 +1138,27 @@ impl<'a> Checker<'_, 'a, '_> {
         if let Some(Ty::List(expected)) = expected.map(|ty| self.resolve(ty)) {
             self.vars.unify(&element, &expected);
         }
+        // What the literal's items give each other is only a hint (ADR 0103, amendment of
+        // 2026-12-20, item 2; #3457).
+        let hinted = self.hints.contains(&span)
+            || !matches!(
+                expected.map(|ty| self.resolve(ty)),
+                Some(ref ty) if matches!(ty.unlabeled(), Ty::List(_))
+            );
         let mut found = Vec::new();
         for item in items {
+            if hinted {
+                self.hint_expr(item);
+            }
             // An item's flow is the literal's: Core IR binds the literal as one value, whose
             // items flow into its element type at the literal (ADR 0103 rule 3).
             self.flow_hints.insert(item.span);
             found.push(self.expr(item, Some(&element)));
         }
-        for ty in &found {
+        // A join whose expected type is given flows branch by branch, each at its own span
+        // (ADR 0103, amendment of 2026-12-20, item 1; #3457): none of these is the literal's.
+        let own: Vec<bool> = items.iter().map(|item| !self.given_item(item)).collect();
+        for (ty, _) in found.iter().zip(&own).filter(|(_, own)| **own) {
             self.record_flow(span, &element, ty);
         }
         // ADR 0046 rule 3: each item flows into the element type, which keeps the labels of
@@ -1133,7 +1171,9 @@ impl<'a> Checker<'_, 'a, '_> {
             let resolved = self.resolve(&element);
             if found
                 .iter()
-                .any(|item| super::call::refinement_flow(&resolved, &self.resolve(item)))
+                .zip(&own)
+                .filter(|(_, own)| **own)
+                .any(|(item, _)| super::call::refinement_flow(&resolved, &self.resolve(item)))
             {
                 self.obligation(ObligationKind::Refinement, span, None);
             }
@@ -1905,11 +1945,89 @@ impl<'a> Checker<'_, 'a, '_> {
         }
     }
 
+    /// Whether `expr`, in parentheses or not, is a join that flows into its given expected type
+    /// branch by branch (ADR 0103, amendment of 2026-12-20, item 1).
+    pub(crate) fn given_item(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Paren(inner) => self.given_item(inner),
+            _ => self.branch_joins.contains(&expr.span),
+        }
+    }
+
+    /// Marks, in pass 2, `expr`, and the expression in its parentheses, as having only a hint
+    /// for its expected type (ADR 0103, amendment of 2026-12-20, item 2).
+    pub(crate) fn hint_expr(&mut self, expr: &Expr) {
+        self.hint_span(expr.span);
+        if let ExprKind::Paren(inner) = &expr.kind {
+            self.hint_expr(inner);
+        }
+    }
+
+    /// [`Checker::hint_expr`] for a branch of a join that nothing gives a type: the join keeps
+    /// only what every branch has (ADR 0103 rule 6), so the branch owes the hint nothing.
+    pub(crate) fn hint_branch(&mut self, expr: &Expr) {
+        self.hint_expr(expr);
+        self.flow_hints.insert(expr.span);
+        if let ExprKind::Paren(inner) = &expr.kind {
+            self.hint_branch(inner);
+        }
+    }
+
+    /// Marks, in pass 2, `expr`, and the expression in its parentheses, as a branch that flows
+    /// into its join's expected type at its nested positions only
+    /// ([`Checker::branch_sites`](super::check::Checker::branch_sites)).
+    pub(crate) fn site_branch(&mut self, expr: &Expr) {
+        if self.pass == Pass::Check {
+            self.branch_sites.insert(expr.span);
+        }
+        if let ExprKind::Paren(inner) = &expr.kind {
+            self.site_branch(inner);
+        }
+    }
+
+    /// Marks, in pass 2, `expr`, and the expression in its parentheses, as a lambda's body or a
+    /// branch of it: each is a normal return path (`spec/12 §3`), whose whole flow is its own.
+    pub(crate) fn return_branch(&mut self, expr: &Expr) {
+        if self.pass == Pass::Check {
+            self.returns.insert(expr.span);
+        }
+        if let ExprKind::Paren(inner) = &expr.kind {
+            self.return_branch(inner);
+        }
+    }
+
+    /// The values of `expr`, which has type `ty`, each at its own span: those of the branches
+    /// of an `if ... then ... else`, nested ones included, that complete, or its own (ADR 0103,
+    /// amendment of 2026-12-20, item 1). Linear in the branches.
+    pub(crate) fn branch_values(&self, expr: &Expr, ty: &Ty, found: &mut Vec<(Span, Ty)>) {
+        match &expr.kind {
+            ExprKind::Paren(inner) => self.branch_values(inner, ty, found),
+            ExprKind::IfLine {
+                then, otherwise, ..
+            } => {
+                for branch in [then, otherwise] {
+                    let own = self.records.types.get(&branch.span).unwrap_or(ty);
+                    self.branch_values(branch, own, found);
+                }
+            }
+            _ if self.resolve(ty) == Ty::Never => {}
+            _ => found.push((expr.span, ty.clone())),
+        }
+    }
+
+    /// Marks, in pass 2, the expression at `span` as having only a hint for its expected type.
+    pub(crate) fn hint_span(&mut self, span: Span) {
+        if self.pass == Pass::Check {
+            self.hints.insert(span);
+        }
+    }
+
     /// The branches of `if ... then ... else`: one type, or that of the expected type; a branch
     /// that fails joins any other. The value joins the labels of every branch. Each runs only
     /// when the condition selects it ([`super::check::Conditional::Branch`], #837).
     pub(crate) fn branches(
         &mut self,
+        at: Span,
         branches: &[&Expr],
         expected: Option<&Ty>,
         role: Role<'_>,
@@ -1919,7 +2037,17 @@ impl<'a> Checker<'_, 'a, '_> {
         let mut value: Option<Ty> = None;
         let mut found = Vec::new();
         let conditional = self.enter_conditional(super::check::Conditional::Branch);
+        let hinted = self.hints.contains(&at);
+        let returns = self.returns.contains(&at);
         for branch in branches {
+            // A branch's expected type is only a hint where nothing gave this join one.
+            if hinted || (expected.is_none() && joined.is_some()) {
+                self.hint_branch(branch);
+            } else if returns {
+                self.return_branch(branch);
+            } else if !tail {
+                self.site_branch(branch);
+            }
             let ty = if tail {
                 self.tail_expr(branch, joined.as_ref(), role)
             } else {
@@ -1956,7 +2084,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let label = self.condition_label(condition, "the condition of `if`");
                 self.implicit_return(condition.span, &label, expected, role);
                 let saved = self.raise_pc(&label, condition.span);
-                let value = self.branches(&[then, otherwise], expected, role, true);
+                let value = self.branches(expr.span, &[then, otherwise], expected, role, true);
                 self.restore_pc(saved);
                 value.with_label(&label)
             }
@@ -2324,6 +2452,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let depth_floor = self.depth_floor.take();
         self.depth_lambdas.push(span);
         let body_ty = self.within(ctx, |checker| {
+            checker.return_branch(body);
             let found = checker.expr(body, result.as_ref());
             if let Some(result) = &result {
                 checker.flow(body.span, &found, result, "the result of this lambda");

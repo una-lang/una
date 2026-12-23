@@ -1,0 +1,3 @@
+- **Edition 0.3 and later: every form of join flows into its given type branch by branch** (#3457, ADR 0103 amendment of 2026-12-20; kind: stricter, looser, U5001). A block `if` or `when`, `if none use`, `if error use`, and a join in parentheses, a list literal, a constructor's field or a construct that updates a binding are now checked as an inline `if` is: a U5001 at a nested position moves from the join to each value that does not fit. A join that updates a binding, or that fills a generic constructor's field, is accepted where its branches carry different refinements that each imply the given one. Editions 0.1 and 0.2 are unchanged.
+editions: 0.3, 0.4, 0.5
+kind: stricter, looser

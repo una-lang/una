@@ -407,6 +407,16 @@ pub(crate) struct Checker<'c, 'a, 's> {
     /// 0103, amendment of 2026-12-20, item 2): each branch flows into it at its own span, so
     /// no `refinement` obligation of a nested position is the whole join's (item 1).
     pub(crate) branch_joins: std::collections::BTreeSet<Span>,
+    /// In pass 2, the expressions whose expected type is only a hint: a branch of a join
+    /// after the one whose type the join took, where nothing gave the join a type. A join
+    /// there is never given (ADR 0103, amendment of 2026-12-20, item 2; #3457).
+    pub(crate) hints: std::collections::BTreeSet<Span>,
+    /// In pass 2, the values of the branches of a join that flows into its expected type
+    /// branch by branch: only the nested positions are theirs, and the top refinements stay
+    /// the whole join's (ADR 0103, amendment of 2026-12-20, item 1; #3457).
+    pub(crate) branch_sites: std::collections::BTreeSet<Span>,
+    /// In pass 2, the bodies of lambdas and the branches in them: return paths of the lambda.
+    pub(crate) returns: std::collections::BTreeSet<Span>,
     /// The outer form of the editable binding being opened, for the example of an annotation.
     pub(crate) edit_outer: String,
     /// The function or predicate whose body is checked.
@@ -701,6 +711,9 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
             edit_open: Vec::new(),
             flow_hints: std::collections::BTreeSet::new(),
             branch_joins: std::collections::BTreeSet::new(),
+            hints: std::collections::BTreeSet::new(),
+            branch_sites: std::collections::BTreeSet::new(),
+            returns: std::collections::BTreeSet::new(),
             edit_outer: String::new(),
             current: None,
             handler: None,
@@ -798,7 +811,11 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         // ADR 0103: the flow, for its pending `refinement` obligation, decided over Core IR
         // once the types are final.
         if !self.flow_hints.contains(&span) {
-            self.record_flow(span, expected, found);
+            if self.branch_sites.contains(&span) {
+                self.record_flow(span, &Self::nested_target(expected), found);
+            } else {
+                self.record_flow(span, expected, found);
+            }
         }
         // A dense kernel's operand: its units are the kernel's rule's (ADR 0120 rule 64).
         if let Some(slot) = self.unit_blind.get_mut(&span) {
@@ -1193,6 +1210,16 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
         }
     }
 
+    /// `ty` without its top refinements: what the value of a join's branch flows into. Its
+    /// variables stay, since a later value can still change what they stand for.
+    pub(crate) fn nested_target(ty: &Ty) -> Ty {
+        match ty {
+            Ty::Refined(_, inner) => (**inner).clone(),
+            Ty::Labeled(label, inner) => Self::nested_target(inner).with_label(label),
+            _ => ty.clone(),
+        }
+    }
+
     /// Records, in pass 2 and edition `0.3` and later, that the join at `span` flows into
     /// `expected` branch by branch, when `expected` is given (ADR 0103 rule 6, amendments of
     /// 2026-12-08 and 2026-12-20, items 1 and 2): the join takes the refinements of `expected`
@@ -1200,15 +1227,38 @@ impl<'c, 'a, 's> Checker<'c, 'a, 's> {
     /// argument of a generic callee, is never given; its positions keep their flow at the
     /// whole value.
     pub(crate) fn given_join(&mut self, span: Span, expected: &Ty) {
-        if self.pass != Pass::Check || self.edition() < Edition::V0_3 {
-            return;
-        }
-        let resolved = self.resolve(expected);
-        if resolved.flags().var || matches!(resolved.unlabeled(), Ty::Var(_) | Ty::Error(_)) {
+        if !self.given(span, expected) {
             return;
         }
         self.branch_joins.insert(span);
-        self.records.join_refits.push((span, expected.clone()));
+        self.records.join_refits.insert(span, expected.clone());
+    }
+
+    /// Records, in pass 2 and edition `0.3` and later, that the join at `span`, the value of
+    /// an annotated binder, a place or a result, or a statement with an `if none use` or `if
+    /// error use` clause, flows into `expected` branch by branch, when `expected` is given (ADR
+    /// 0103, amendment of 2026-12-20, items 1 and 2; `spec/03 §7`; #3457): no `refinement`
+    /// obligation is the whole join's, and the verifier puts each branch's at its own span.
+    /// Its type is not refitted: the binder or place has `expected`. Whether it was recorded.
+    pub(crate) fn given_site(&mut self, span: Span, expected: &Ty) -> bool {
+        if !self.given(span, expected) {
+            return false;
+        }
+        self.branch_joins.insert(span);
+        self.records.join_sites.insert(span);
+        true
+    }
+
+    /// Whether, in pass 2 and edition `0.3` and later, `expected` gives the type of the join
+    /// at `span` (ADR 0103, amendment of 2026-12-20, item 2): it is not only a hint, and it is
+    /// not still a variable, as a type argument of a generic callee.
+    pub(crate) fn given(&self, span: Span, expected: &Ty) -> bool {
+        if self.pass != Pass::Check || self.edition() < Edition::V0_3 || self.hints.contains(&span)
+        {
+            return false;
+        }
+        let resolved = self.resolve(expected);
+        !(resolved.flags().var || matches!(resolved.unlabeled(), Ty::Var(_) | Ty::Error(_)))
     }
 
     /// Records, in pass 2, the type of the expression or binder at `span`.

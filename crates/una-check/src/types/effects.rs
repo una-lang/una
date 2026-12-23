@@ -1041,6 +1041,7 @@ impl<'a> Checker<'_, 'a, '_> {
         let depth_floor = self.depth_floor.take();
         self.depth_lambdas.push(span);
         let body_ty = self.within(ctx, |checker| {
+            checker.return_branch(body);
             let found = checker.expr(body, result.as_ref());
             if let Some(result) = &result {
                 checker.flow(body.span, &found, result, "the result of this lambda");

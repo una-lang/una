@@ -4187,6 +4187,78 @@ fn a_join_s_function_type_obligations_sit_at_its_branch_from_edition_0_3_only() 
     assert_eq!(refuted_sites(&root), ["U5001 13:47", "U5001 17:39"]);
 }
 
+/// The other forms of join that take an annotated type, with one branch of a function type
+/// that does not fit; `KW` is the edition's binding keyword.
+const JOIN_FORMS: &str = "module app
+
+pub kind Pos = Int where it > 0
+
+pub kind Missing = | NoRule
+
+pub zero(x: Int) -> Int = 0
+
+pub one(x: Int) -> Pos = 1
+
+pub find(c: Bool) -> Option[fn(Int) -> Pos] = if c then Some(one) else None
+
+pub load(c: Bool) -> fn(Int) -> Pos
+  fails Missing
+=
+  if c then one else fail NoRule
+
+pub block_if(c: Bool) -> Int
+=
+  KW f: fn(Int) -> Pos = if c
+    zero
+  else
+    one
+  f(1)
+
+pub block_when(o: Option[Int]) -> Int
+=
+  KW f: fn(Int) -> Pos = when o
+    is Some(v) -> one
+    is None -> zero
+  f(1)
+
+pub none_use(c: Bool) -> Int
+=
+  KW f: fn(Int) -> Pos = find(c)
+    if none use zero
+  f(1)
+
+pub error_use(c: Bool) -> Int
+=
+  KW f: fn(Int) -> Pos = load(c)
+    if error use zero
+  f(1)
+";
+
+#[test]
+fn every_form_of_join_reports_at_its_branch_from_edition_0_3_only() {
+    // ADR 0103, amendment of 2026-12-20, item 1 (#3457): a block `if` and `when`, `if none use`
+    // and `if error use` report at the value that does not fit from edition `0.3`; edition `0.2`
+    // is unchanged, at the whole join. The number of refuted sites is the same.
+    let root = package_in_edition("join_forms_0_2", "0.2", &JOIN_FORMS.replace("KW", "let"));
+    assert_eq!(
+        refuted_sites(&root),
+        ["U5001 20:27", "U5001 28:27", "U5001 35:27", "U5001 41:27"]
+    );
+    for edition in ["0.3", "0.4", "0.5", "0.6"] {
+        let keyword = if edition < "0.5" { "let" } else { "const" };
+        let root = package_in_edition(
+            &format!("join_forms_{}", edition.replace('.', "_")),
+            edition,
+            &JOIN_FORMS.replace("KW", keyword),
+        );
+        assert_eq!(
+            refuted_sites(&root),
+            ["U5001 21:5", "U5001 30:16", "U5001 36:17", "U5001 42:18"],
+            "{edition}"
+        );
+    }
+}
+
 #[test]
 fn a_together_for_drops_no_obligation_in_editions_0_3_to_0_5() {
     // ADR 0103, amendment of 2026-12-20, item 4's note: in editions `0.3` to `0.5` the element
