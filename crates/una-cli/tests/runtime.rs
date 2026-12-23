@@ -653,7 +653,7 @@ fn a_text_appended_in_a_loop_grows_in_linear_cpu_time() {
     // other tests running beside it do not change, so the test needs no exclusive slot.
     // ADR 0070 X10, `spec/22 §6` rule 2 (#261): `t = "{t}x"` appends in place when nothing
     // else holds `t`, so ten times the appends take about ten times as long, not a hundred. The
-    // interpreter counts no copies, so the check is timing. The fixed cost of a run (checking,
+    // interpreter's copies are counted in `interp_copy_counter.rs`; this check is timing. The fixed cost of a run (checking,
     // starting) is measured on 10 appends, once the proof cache is warm, the best of three, and
     // taken out of both sizes, so the ratio is the growth of the appends alone: about 11x
     // measured, about 490x when every append copies, with a bound of 30x between them.

@@ -18,6 +18,7 @@ use una_syntax::Span;
 mod dense;
 
 use crate::clock::Clock;
+use crate::copies;
 use crate::host::{self, FileFault, Grant, World};
 use crate::stopping::{HardStop, RunStop};
 use crate::tasks::{Ending, Run, TasksScope};
@@ -2094,7 +2095,7 @@ impl<'p, 'w> Machine<'p, 'w> {
 
     /// `let t2 = concat(t1, part, ...) in rest`, the interpolation `"{t}..."`, where the text of
     /// `t1` is held by no binding that `rest` or what follows reads, as when `t = "{t}x"` in a
-    /// loop: those bindings give the text up, and `Rc::make_mut` appends to it in place when
+    /// loop: those bindings give the text up, and `copies::make_mut` appends to it in place when
     /// that leaves its only reference, or copies it otherwise (ADR 0070 X10, `spec/22 §6` rule
     /// 2, #261). `None` when the rhs is not such a concatenation.
     fn appends_in_place(
@@ -3516,7 +3517,7 @@ impl<'p, 'w> Machine<'p, 'w> {
     ) -> Result<Vec<Value<'p>>, Stop<'p>> {
         match source {
             LoopSource::List(list) => match self.atom(env, list)? {
-                Value::List(items) => Ok(items.as_ref().clone()),
+                Value::List(items) => Ok(copies::duplicate(&items)),
                 _ => Err(fault("a `together for` over a value that is not a list")),
             },
             LoopSource::Until { .. } | LoopSource::Ever { .. } => {
@@ -5084,12 +5085,12 @@ fn map_apply<'p>(op: MapOp, args: Vec<Value<'p>>) -> Flow<'p> {
         },
         (MapOp::With, Some((key, written))) => {
             let value = args.next().ok_or_else(bad)?;
-            Rc::make_mut(&mut entries).insert(key, (written, value));
+            copies::make_mut(&mut entries).insert(key, (written, value));
             Value::Map(entries)
         }
         (MapOp::Without, Some((key, _))) => {
             if entries.contains_key(&key) {
-                Rc::make_mut(&mut entries).remove(&key);
+                copies::make_mut(&mut entries).remove(&key);
             }
             Value::Map(entries)
         }
@@ -5461,22 +5462,6 @@ fn float32_apply<'p>(op: FloatOp, args: &[Value<'p>]) -> Flow<'p> {
     })
 }
 
-thread_local! {
-    /// The lists that `append` and `set` copied on this thread, rather than updated in place,
-    /// because another value held them: the interpreter's counterpart of the native debug
-    /// runtime's count of copies (#30, #3026).
-    static LIST_COPIES: Cell<usize> = const { Cell::new(0) };
-}
-
-/// How many lists `append` and `set` have copied on this thread since it started, rather than
-/// updated in place, because another value held them. Scaling tests read it before and after a
-/// run, on the thread that runs it, to check that an update the program owns is in place
-/// (ADR 0132 rule 17, #3026); a run's output never depends on it.
-#[must_use]
-pub fn list_copies() -> usize {
-    LIST_COPIES.with(Cell::get)
-}
-
 impl<'p> Machine<'p, '_> {
     /// `append` and `set` of the prelude (`spec/14 §1`, `spec/17 §4`). They update the list in
     /// place when they hold its only reference, which a binding at its last use gives up
@@ -5510,9 +5495,6 @@ fn update<'p>(
     let Some(Value::List(items)) = args.next() else {
         return Err(bad());
     };
-    if Rc::strong_count(&items) > 1 {
-        LIST_COPIES.with(|copies| copies.set(copies.get().saturating_add(1)));
-    }
     if name == "append" {
         let item = args.next().ok_or_else(bad)?;
         return make(items, Change::Append(item));
@@ -5536,6 +5518,9 @@ fn update<'p>(
     let list = make(items, Change::Set(slot, item))?;
     Ok(Value::Tuple(Rc::new(vec![list, Value::Unit])))
 }
+
+#[cfg(all(test, debug_assertions))]
+mod copy_tests;
 
 #[cfg(test)]
 mod tests {
@@ -6006,7 +5991,7 @@ mod tests {
     /// Runs `body` on a machine with a memory budget of 1 MiB whose probe always reports
     /// `used` bytes beyond the baseline: the allocations of the body do not move it, so only a
     /// check made before an allocation can stop it (#3084).
-    fn with_fixed_heap(used: usize, body: impl FnOnce(&mut Machine<'_, '_>, Span)) {
+    pub(super) fn with_fixed_heap(used: usize, body: impl FnOnce(&mut Machine<'_, '_>, Span)) {
         let program = Program::default();
         let index = Index::new(&program);
         let mut world = crate::host::NoWorld;

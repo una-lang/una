@@ -18,6 +18,7 @@ use std::rc::Rc;
 use una_core::SetOp;
 
 use super::{Flow, fault, none, some};
+use crate::copies;
 use crate::value::{Items, Key, Value};
 
 /// A set's built-in method over its arguments, receiver first.
@@ -44,14 +45,14 @@ pub(super) fn set_apply<'p>(op: SetOp, args: Vec<Value<'p>>) -> Flow<'p> {
         SetOp::With => {
             let (key, value) = item()?;
             if !items.contains_key(&key) {
-                Rc::make_mut(&mut items).insert(key, value);
+                copies::make_mut(&mut items).insert(key, value);
             }
             Value::Set(items)
         }
         SetOp::Without => {
             let (key, _) = item()?;
             if items.contains_key(&key) {
-                Rc::make_mut(&mut items).remove(&key);
+                copies::make_mut(&mut items).remove(&key);
             }
             Value::Set(items)
         }
@@ -116,8 +117,8 @@ fn union<'p>(mut s: Rc<Items<'p>>, t: &Rc<Items<'p>>) -> Rc<Items<'p>> {
         return Rc::clone(t);
     }
     let (n, m) = (s.len(), t.len());
-    if let Some(owned) = Rc::get_mut(&mut s)
-        && lookup_cost(m, n + m) < n + m
+    if lookup_cost(m, n + m) < n + m
+        && let Some(owned) = copies::held_alone(&mut s)
     {
         for (key, value) in t.iter() {
             owned.entry(key.clone()).or_insert_with(|| value.clone());
@@ -201,8 +202,8 @@ fn difference<'p>(mut s: Rc<Items<'p>>, t: &Rc<Items<'p>>) -> Rc<Items<'p>> {
         return s;
     }
     let (n, m) = (s.len(), t.len());
-    if let Some(owned) = Rc::get_mut(&mut s)
-        && lookup_cost(m, n) < n + m
+    if lookup_cost(m, n) < n + m
+        && let Some(owned) = copies::held_alone(&mut s)
     {
         for key in t.keys() {
             owned.remove(key);

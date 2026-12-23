@@ -9,8 +9,9 @@
 //!   texts (`values::copies`, printed by a debug executable), at 1,000 and 10,000 entries. An
 //!   update of a map held once, or given up at the call, copies nothing; an update of a map
 //!   another binding holds copies it once. A copy per call would show `n` copies, ten times as
-//!   many at the larger size. The interpreter has no copy counter (open point of the pull
-//!   request), so its rows are held by the output and by the timed tests.
+//!   many at the larger size. The interpreter's copies are read from its own debug counter
+//!   (`una_interp::copies`, #3290), in a run inside the test's process, and held to the same
+//!   counts.
 //! - Timed (rule 18), in the nightly release gates only: the processor time of each run
 //!   (`cpu::cpu_output`), the fixed cost measured at a tiny size subtracted, judged by
 //!   `timing::assert_growth` against the thresholds of rule 19.
@@ -22,6 +23,8 @@
 
 #[path = "common/cpu.rs"]
 mod cpu;
+#[path = "common/interp_copies.rs"]
+mod interp_copies;
 #[path = "common/native_build.rs"]
 mod native_build;
 #[path = "common/pinned_una.rs"]
@@ -162,23 +165,25 @@ fn controlled_output(output: String) -> String {
     format!("{output}{CONTROL_OUTPUT}")
 }
 
-/// Checks the output of `source_of(n)` under `una run` at each of `sizes`.
-fn interpreter_output(
+/// Runs `source_of(n)` at each of `sizes` in the interpreter, checks its output against
+/// `expected(n)`, and returns the copies its debug counter saw in each run.
+fn interpreter_copies(
     name: &str,
     sizes: &[usize],
     source_of: impl Fn(usize) -> String,
     expected: impl Fn(usize) -> String,
-) {
-    for &n in sizes {
-        let package = format!("{name}_{n}");
-        let dir = prepared(&package, &source_of(n), Engine::Interpreter);
-        let output = command(&dir, &package, Engine::Interpreter)
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stdout), expected(n));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+) -> Vec<usize> {
+    sizes
+        .iter()
+        .map(|&n| {
+            let package = format!("{name}_interp_{n}");
+            let dir = prepared(&package, &source_of(n), Engine::Interpreter);
+            let (count, printed) = interp_copies::run(&dir);
+            assert_eq!(printed, expected(n), "{name} {n}: the interpreter");
+            let _ = std::fs::remove_dir_all(&dir);
+            count
+        })
+        .collect()
 }
 
 /// Asserts, in both engines, that the processor time of `source_of(n)` grows within `bound`
@@ -304,6 +309,14 @@ fn shared(n: usize) -> String {
     )
 }
 
+/// How many of the keys that [`shared`] takes out with `without` its map of `n` keys holds.
+fn shared_held(n: usize) -> usize {
+    let m = model(&seeded_keys(n));
+    (0..SHARED_CALLS as i64)
+        .filter(|k| m.contains_key(k))
+        .count()
+}
+
 /// What [`shared`] prints.
 fn shared_output(n: usize) -> String {
     let m = model(&seeded_keys(n));
@@ -313,9 +326,7 @@ fn shared_output(n: usize) -> String {
     // the map holds.
     let sets: usize = (0..SHARED_CALLS).map(|i| size + i).sum();
     let removes: usize = (0..SHARED_CALLS).map(|i| size + SHARED_CALLS - i).sum();
-    let held = (0..SHARED_CALLS as i64)
-        .filter(|k| m.contains_key(k))
-        .count();
+    let held = shared_held(n);
     format!("{} {size}\n", sets + removes + SHARED_CALLS + held)
 }
 
@@ -398,7 +409,17 @@ fn held_once_set_remove_and_update_copy_no_map_at_any_size() {
         "copies at {sizes:?}, the control's one included"
     );
     timing::assert_count_growth("held-once copies", &sizes, &counts, 0.1);
-    interpreter_output("held_once", &sizes, held_once, held_once_output);
+    let counts = interpreter_copies(
+        "held_once",
+        &sizes,
+        |n| controlled(held_once(n)),
+        |n| controlled_output(held_once_output(n)),
+    );
+    assert_eq!(
+        counts,
+        [1, 1],
+        "the interpreter's copies at {sizes:?}, the control's one included"
+    );
 }
 
 #[test]
@@ -420,7 +441,17 @@ fn given_up_with_and_without_copy_no_map_at_any_size() {
         "copies at {sizes:?}, the control's one included"
     );
     timing::assert_count_growth("given-up copies", &sizes, &counts, 0.1);
-    interpreter_output("given_up", &sizes, given_up, given_up_output);
+    let counts = interpreter_copies(
+        "given_up",
+        &sizes,
+        |n| controlled(given_up(n)),
+        |n| controlled_output(given_up_output(n)),
+    );
+    assert_eq!(
+        counts,
+        [1, 1],
+        "the interpreter's copies at {sizes:?}, the control's one included"
+    );
 }
 
 #[test]
@@ -434,7 +465,11 @@ fn shared_updates_copy_the_map_once_per_call_whatever_its_size() {
     let expected = 4 * SHARED_CALLS;
     assert_eq!(counts, [expected, expected], "copies at {sizes:?}");
     timing::assert_count_growth("shared copies", &sizes, &counts, 0.1);
-    interpreter_output("shared", &sizes, shared, shared_output);
+    let counts = interpreter_copies("shared", &sizes, shared, shared_output);
+    // The interpreter gives the map back with no copy when `without` takes out a key it lacks,
+    // where native code copies it first.
+    let expected = sizes.map(|n| 3 * SHARED_CALLS + shared_held(n));
+    assert_eq!(counts, expected, "the interpreter's copies at {sizes:?}");
 }
 
 #[test]
@@ -450,19 +485,33 @@ fn listings_and_text_keys_copy_no_map_at_any_size() {
         native_copies("listings", &sizes, listings, listings_output),
         [0, 0]
     );
-    interpreter_output("listings", &sizes, listings, listings_output);
+    assert_eq!(
+        interpreter_copies("listings", &sizes, listings, listings_output),
+        [0, 0]
+    );
     let constant_small = |n| constant(n, 1_000);
     let constant_small_output = |n| constant_output(n, 1_000);
     assert_eq!(
         native_copies("constant", &sizes, constant_small, constant_small_output),
         [0, 0]
     );
-    interpreter_output("constant", &sizes, constant_small, constant_small_output);
+    assert_eq!(
+        interpreter_copies("constant", &sizes, constant_small, constant_small_output),
+        [0, 0]
+    );
     let lengths = [16, 160];
     let counts = native_copies("text_keys", &lengths, text_keys, text_keys_output);
     assert_eq!(counts[0], counts[1], "copies at {lengths:?}");
     assert!(counts[0] <= 2_000, "copies at {lengths:?}: {counts:?}");
-    interpreter_output("text_keys", &lengths, text_keys, text_keys_output);
+    let counts = interpreter_copies("text_keys", &lengths, text_keys, text_keys_output);
+    assert_eq!(
+        counts[0], counts[1],
+        "the interpreter's copies at {lengths:?}"
+    );
+    assert!(
+        counts[0] <= 2_000,
+        "the interpreter's copies at {lengths:?}: {counts:?}"
+    );
 }
 
 /// A map of `n` keys built by `n / 10` rounds of an inner loop of 10 `set`s, each round then
@@ -496,9 +545,17 @@ fn an_update_after_a_loop_that_updated_the_map_does_not_copy_it() {
         [1, 1],
         "copies at {sizes:?}, the control's one included"
     );
-    interpreter_output("after_loops", &sizes, after_loops, |n| {
-        format!("{} {}\n", n + rounds(n), rounds(n) - 1)
-    });
+    let counts = interpreter_copies(
+        "after_loops",
+        &sizes,
+        |n| controlled(after_loops(n)),
+        |n| controlled_output(format!("{} {}\n", n + rounds(n), rounds(n) - 1)),
+    );
+    assert_eq!(
+        counts,
+        [1, 1],
+        "the interpreter's copies at {sizes:?}, the control's one included"
+    );
 }
 
 #[test]

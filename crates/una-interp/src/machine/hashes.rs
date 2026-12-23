@@ -22,6 +22,7 @@ use una_hash::{Encoder, KeyError, ProcessKey, Sink, SipKey};
 use una_syntax::Span;
 
 use super::{Abort, Flow, Index, Stop, fault, none, prelude_ctor, some};
+use crate::copies;
 use crate::value::{Elements, HashTable, Value, equal_within};
 
 /// The functions of `std.collections` that make a table (ADR 0119 rule 9).
@@ -555,7 +556,7 @@ pub(super) fn map_apply<'p>(op: HashMapOp, args: Vec<Value<'p>>, budget: &Budget
             let key = args.next().ok_or_else(bad)?;
             let value = args.next().ok_or_else(bad)?;
             let hash = hash_of(table.key, &key)?;
-            insert(Rc::make_mut(&mut table), hash, key, value, budget)?;
+            insert(copies::make_mut(&mut table), hash, key, value, budget)?;
             Value::HashMap(table)
         }
         // A map without the key is given back unchanged, with no copy.
@@ -563,7 +564,7 @@ pub(super) fn map_apply<'p>(op: HashMapOp, args: Vec<Value<'p>>, budget: &Budget
             let key = args.next().ok_or_else(bad)?;
             let hash = hash_of(table.key, &key)?;
             if lookup(&table, hash, &key, budget)?.is_some() {
-                remove(Rc::make_mut(&mut table), hash, &key, budget)?;
+                remove(copies::make_mut(&mut table), hash, &key, budget)?;
             }
             Value::HashMap(table)
         }
@@ -696,7 +697,13 @@ pub(super) fn set_apply<'p>(op: HashSetOp, args: Vec<Value<'p>>, budget: &Budget
             let item = args.next().ok_or_else(bad)?;
             let hash = hash_of(table.key, &item)?;
             if lookup(&table, hash, &item, budget)?.is_none() {
-                insert(Rc::make_mut(&mut table), hash, item, Value::Unit, budget)?;
+                insert(
+                    copies::make_mut(&mut table),
+                    hash,
+                    item,
+                    Value::Unit,
+                    budget,
+                )?;
             }
             Value::HashSet(table)
         }
@@ -704,7 +711,7 @@ pub(super) fn set_apply<'p>(op: HashSetOp, args: Vec<Value<'p>>, budget: &Budget
             let item = args.next().ok_or_else(bad)?;
             let hash = hash_of(table.key, &item)?;
             if lookup(&table, hash, &item, budget)?.is_some() {
-                remove(Rc::make_mut(&mut table), hash, &item, budget)?;
+                remove(copies::make_mut(&mut table), hash, &item, budget)?;
             }
             Value::HashSet(table)
         }
@@ -746,7 +753,7 @@ fn union<'p>(
         return Ok(s);
     }
     let key = s.key;
-    let owned = Rc::make_mut(&mut s);
+    let owned = copies::make_mut(&mut s);
     for (stored, item, _) in t.entries.iter_hashed() {
         let hash = rehash(key, t.key, stored, item)?;
         if lookup(owned, hash, item, budget)?.is_none() {
@@ -819,7 +826,7 @@ fn difference<'p>(
     let (n, m) = (s.entries.len(), t.entries.len());
     let key = s.key;
     if m < n
-        && let Some(owned) = Rc::get_mut(&mut s)
+        && let Some(owned) = copies::held_alone(&mut s)
     {
         for (stored, item, _) in t.entries.iter_hashed() {
             let hash = rehash(key, t.key, stored, item)?;

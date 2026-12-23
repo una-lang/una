@@ -18,6 +18,7 @@ use una_core::Text;
 use una_syntax::Span;
 
 use super::{Flow, Machine, fault};
+use crate::copies;
 use crate::value::Value;
 
 /// The heap bytes of one text value besides its UTF-8 buffer: the reference-counted block of
@@ -171,7 +172,7 @@ impl<'p> Machine<'p, '_> {
 
     /// Appends `parts` to `text` in place, an interpolation `"{t}..."` whose `t` nothing reads
     /// later (`Machine::appends_in_place`): the growth is reserved first (#3025, #3258). When
-    /// another reference holds the text, `Rc::make_mut` copies it, so the copy's block, buffer
+    /// another reference holds the text, `copies::make_mut` copies it, so the copy's block, buffer
     /// and built index count whole; else only what its buffer and its built index grow by.
     /// Each grows once, to the larger of twice its capacity and what is needed, exactly as
     /// counted ([`Text::reserve`]), so an append stays O(appended part) amortized.
@@ -198,7 +199,7 @@ impl<'p> Machine<'p, '_> {
         if !self.fits(cost) {
             return Err(self.over_budget(span));
         }
-        let out = Rc::make_mut(&mut text);
+        let out = copies::make_mut(&mut text);
         out.reserve(added, scalars);
         for part in parts {
             if let Value::Text(part) = part {

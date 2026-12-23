@@ -21,6 +21,7 @@ use una_core::float;
 use una_syntax::Span;
 
 use super::{Abort, Flow, Machine, Stop, fault, none, precondition, some};
+use crate::copies;
 use crate::value::{Dense, DenseKind, Elements, Value};
 
 /// Whether the prelude function `name` is a constructor or a method of dense values.
@@ -450,6 +451,7 @@ impl<'p> Machine<'p, '_> {
         let mut owned = Rc::try_unwrap(value).unwrap_or_else(|shared| (*shared).clone());
         if Rc::get_mut(&mut owned.buffer).is_none() {
             let elements = self.copy(&owned, span)?;
+            copies::copied();
             owned.strides = row_major(&owned.shape);
             owned.offset = 0;
             owned.buffer = Rc::new(elements);

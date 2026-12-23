@@ -17,6 +17,7 @@ use una_syntax::Span;
 
 use super::dense::clone_heap;
 use super::{Flow, Machine, Stop};
+use crate::copies;
 use crate::value::{Value, compare};
 
 /// The bytes of one element of a list.
@@ -137,6 +138,7 @@ impl<'p> Machine<'p, '_> {
             .checked_add(1)
             .ok_or_else(|| self.over_budget(span))?;
         let mut out = self.copy_reserved(n, Self::clones_heap(items.iter()), span)?;
+        copies::copied();
         out.extend(items.iter().cloned());
         out.push(item);
         Ok(Value::List(Rc::new(out)))
@@ -166,6 +168,7 @@ impl<'p> Machine<'p, '_> {
             .filter(|&(at, _)| at != slot)
             .map(|(_, value)| value);
         let mut out = self.copy_reserved(items.len(), Self::clones_heap(kept), span)?;
+        copies::copied();
         let mut item = Some(item);
         for (at, value) in items.iter().enumerate() {
             out.push(match item.take_if(|_| at == slot) {

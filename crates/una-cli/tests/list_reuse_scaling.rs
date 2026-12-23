@@ -7,8 +7,8 @@
 //!
 //! **Counters, the primary check** (rule 17). Each shape runs at 1,000 and 10,000 turns:
 //! - native code: the debug runtime's note of the lists, maps and texts it copied;
-//! - the interpreter: `una_interp::list_copies`, the lists that `append` and `set` copied on
-//!   the thread that runs the program.
+//! - the interpreter: `una_interp::copies`, its debug counter of the same copies, on the thread
+//!   that runs the program (#3290).
 //!
 //! Every program ends with a control that copies exactly one list, so a runtime that reports
 //! no copies fails rather than passes (a release runtime prints no note, and a missing note is
@@ -32,49 +32,20 @@
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
 
+#[path = "common/interp_copies.rs"]
+mod interp_copies;
 #[path = "common/native_build.rs"]
 mod native_build;
 #[path = "common/pinned_una.rs"]
 mod pinned_una;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use native_build::{root, una};
-use una_cli::Tier;
-use una_interp::{FileFault, Grant, Host, Limits, NotText, World};
 
 /// The sizes of the counter checks: a small size and one ten times as large (ADR 0132 rule 17).
 const SIZES: [usize; 2] = [1_000, 10_000];
-
-/// A world that keeps what the program prints.
-#[derive(Default)]
-struct Printed(Vec<String>);
-
-impl World for Printed {
-    fn print(&mut self, line: &str) {
-        self.0.push(line.to_owned());
-    }
-    fn now(&mut self) -> i64 {
-        0
-    }
-    fn env_var(&mut self, _name: &str) -> Result<Option<String>, NotText> {
-        Ok(None)
-    }
-    fn read_file(&mut self, _path: &Path) -> Result<String, FileFault> {
-        Err(FileFault::NotFound)
-    }
-    fn write_file(&mut self, _path: &Path, _content: &str) -> Result<(), FileFault> {
-        Err(FileFault::NotFound)
-    }
-    fn canonical(&mut self, _path: &Path) -> Option<PathBuf> {
-        None
-    }
-    fn is_link(&mut self, _path: &Path) -> bool {
-        false
-    }
-}
 
 /// The helpers of the shapes, before `main`.
 const HELPERS: &str = "module main
@@ -332,53 +303,15 @@ fn native_run(shape: &str, n: usize) -> usize {
     copies
 }
 
-/// The lists the interpreter copies in a run of `shape` at `n` turns, after its output is
-/// checked: the count of `una_interp::list_copies` on the thread that runs it.
+/// The copies the interpreter makes in a run of `shape` at `n` turns, after its output is
+/// checked.
 fn interpreted_run(shape: &str, n: usize) -> usize {
     let dir = dir_of("interp", shape, n);
     package(&dir, &main_body(shape, n));
-    let checked = una_cli::check(&dir, Tier::Zero).unwrap();
-    assert!(
-        checked.diagnostics.is_empty(),
-        "{shape} {n}: {:?}",
-        checked.diagnostics
-    );
-    let program = checked.program;
-    let host = Host {
-        grants: vec![Grant::Console],
-        keys: BTreeMap::new(),
-        virtual_time: false,
-        cost_clock: false,
-    };
-    let stack = una_interp::stack_bytes(10_000).unwrap();
-    let (copies, printed) = std::thread::scope(|scope| {
-        std::thread::Builder::new()
-            .stack_size(stack)
-            .spawn_scoped(scope, || {
-                let mut world = Printed::default();
-                let before = una_interp::list_copies();
-                let run = una_interp::run_main(
-                    &program,
-                    "main",
-                    &mut world,
-                    &host,
-                    Limits::depth(10_000),
-                )
-                .unwrap();
-                assert!(
-                    matches!(run.completion, una_interp::Completion::Ok(_)),
-                    "{shape} {n}: {:?}",
-                    run.completion
-                );
-                (una_interp::list_copies() - before, world.0)
-            })
-            .unwrap()
-            .join()
-            .unwrap()
-    });
+    let (copies, printed) = interp_copies::run(&dir);
     assert_eq!(
         printed,
-        vec![expected(shape, n), CONTROL_OUTPUT.to_owned()],
+        format!("{}\n{CONTROL_OUTPUT}\n", expected(shape, n)),
         "{shape} {n}"
     );
     let _ = std::fs::remove_dir_all(&dir);
