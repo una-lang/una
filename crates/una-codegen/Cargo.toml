@@ -17,6 +17,13 @@ una-core.workspace = true
 una-syntax.workspace = true
 serde_json.workspace = true
 
+[features]
+# The measurement of ADR 0114 rule 6.1 ("Measured before merge", #3336) only:
+# `measure_f64_canonical` chooses `every` canonicalization of rule 6.1, the default `elided`
+# one, or `none` (a reference that breaks rule 6.1). No shipped `una` enables it; without it the
+# function does not exist and the default holds.
+f64-canonical-modes = []
+
 [dev-dependencies]
 # The x86-64 and aarch64 backends of Cranelift for the tests only, which compile the entries of
 # ADR 0107 rule 6 for both whatever the host (#3377). Pure Rust: `disas` stays off, since it

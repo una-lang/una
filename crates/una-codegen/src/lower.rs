@@ -42,7 +42,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cranelift_codegen::entity::EntitySet;
-use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::immediates::Ieee64;
 use cranelift_codegen::ir::{
     AbiParam, Block, Function, Inst, InstBuilder, MemFlagsData, StackSlot, Value, types,
 };
@@ -650,6 +651,21 @@ struct Lowerer<'e, 'p, 'b> {
     /// is its own key in the [`Lowerer::raw`] map. [`Lowerer::atom`] refuses them, and
     /// [`raw_crossing`] holds them, like every raw value, off calls, branches and returns.
     wordless_values: EntitySet<Value>,
+    /// The raw `F64` values lowered so far (ADR 0107 rules 1 and 4 and its note of 2026-10-16,
+    /// #3336), by the word of their boxing: an operation of [`raw_float_op`], outside `exact`
+    /// code, computes its result in a float register, canonical (ADR 0114 rule 6.1), and the
+    /// word it makes of it, a new boxed `F64` (`una_rt_box_f64`), is a handle that the scope
+    /// owns. Another such operation reads the raw value here instead of unboxing the word. Only
+    /// a word made beside its raw value is a key, so the raw value dominates every read.
+    /// Whether a word is a handle never depends on this map ([`Lowerer::never_a_handle`]).
+    floats: BTreeMap<Value, Value>,
+    /// The binders whose raw `F64` value is never boxed, since every read of theirs is a raw
+    /// operand ([`wordless_floats`], #3336); empty outside trusted code. Their raw value, of
+    /// the Cranelift type `f64`, is in [`Lowerer::wordless_values`].
+    wordless_floats: BTreeSet<String>,
+    /// Whether the right-hand side being lowered is bound to a binder of
+    /// [`Lowerer::wordless_floats`]: [`Lowerer::float_raw`] takes it, and then makes no word.
+    wordless_float_next: bool,
     /// The `Bool` words known to be 0 or 1 by how they were made: a literal, a comparison's
     /// flag ([`Lowerer::flag`]), and a raw `Bool` parameter or call result (P2b of #3319).
     /// Crossing into a raw `Bool` position, any other `Bool` word is tested first (ADR 0107
@@ -832,10 +848,13 @@ pub(crate) fn function<'p>(
     let unboxable = unboxable_at_results(body.body);
     let mut reads = BTreeMap::new();
     una_core::read_counts(body.body, &mut reads);
-    let wordless = if body.exact || body.word_only {
-        BTreeSet::new()
+    let (wordless, wordless_floats) = if body.exact || body.word_only {
+        (BTreeSet::new(), BTreeSet::new())
     } else {
-        wordless_binders(body.body, &reads)
+        (
+            wordless_binders(body.body, &reads),
+            wordless_floats(body.body, &reads),
+        )
     };
     let mut lowerer = Lowerer {
         emitter,
@@ -863,6 +882,9 @@ pub(crate) fn function<'p>(
         wordless,
         wordless_next: false,
         wordless_values: EntitySet::new(),
+        floats: BTreeMap::new(),
+        wordless_floats,
+        wordless_float_next: false,
         bools: EntitySet::new(),
         raw_result: body.raw_result,
         joins: BTreeMap::new(),
@@ -1376,8 +1398,11 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         Bound::Rhs(rhs) => {
                             // #3320: a binder that no word use reads keeps its raw value alone.
                             self.wordless_next = self.wordless.contains(name);
+                            // #3336: so does a binder of a raw `F64` value.
+                            self.wordless_float_next = self.wordless_floats.contains(name);
                             let bound = self.rhs(rhs, ty, env, scope, catch, body);
                             self.wordless_next = false;
+                            self.wordless_float_next = false;
                             bound?
                         }
                         Bound::Expr(inner) => {
@@ -4557,6 +4582,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     let ty = self.atom_type(a, env);
                     return self.unboxed_equal(*prim, a_option, b_option, &ty);
                 }
+                // ADR 0107 rules 1 and 4 and its note of 2026-10-16 (#3336): an operation of
+                // `F64` of [`raw_float_op`], outside `exact` code, computes raw and inline.
+                if let Prim::Float(op) = *prim
+                    && self.trusted()
+                    && let Some(value) = self.float_raw(op, args, env)?
+                {
+                    return Ok(value);
+                }
                 // ADR 0107 rules 1 and 4, P1: a method of `spec/18 §5`, outside `exact` code,
                 // computes raw and inline, with no runtime call (`I64` and `U64` since #3320).
                 if let Prim::Fixed(op, int) = *prim
@@ -5006,13 +5039,19 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 _ => (self.literal("una_rt_int_literal", digits)?, Kind::Int),
             },
             Atom::Text(text) => (self.literal("una_rt_text_literal", text)?, Kind::Text),
-            // A literal is made once by the runtime and borrowed, as an integer literal is.
+            // A literal is made once by the runtime and borrowed, as an integer literal is. In
+            // trusted code its raw value, a constant, stands beside it (#3336).
             Atom::F64(bits) => {
-                let bits = self
+                let word_bits = self
                     .builder
                     .ins()
                     .iconst(types::I64, i64::from_ne_bytes(bits.to_ne_bytes()));
-                (self.call("una_rt_f64_literal", &[bits])?, Kind::F64)
+                let word = self.call("una_rt_f64_literal", &[word_bits])?;
+                if self.trusted() {
+                    let raw = self.float_literal(*bits);
+                    self.floats.insert(word, raw);
+                }
+                (word, Kind::F64)
             }
             // A decimal literal is its coefficient's word (ADR 0120 rule 20).
             Atom::Decimal { coefficient, .. } => match coefficient.parse::<i64>() {
@@ -6719,6 +6758,239 @@ impl<'p> Lowerer<'_, 'p, '_> {
         Ok(self.raw_value(value))
     }
 
+    /// `op` of `F64` on `args` computed raw, inline, in a float register (ADR 0107 rules 1 and 4
+    /// and its note of 2026-10-16, ADR 0114 rules 5, 6.1 and 9.4, #3336), or `None` for the
+    /// runtime's path (`una_rt_f64_op`). The caller lowers it only in trusted code.
+    ///
+    /// - The operations of [`raw_float_op`]: `+`, `-`, `*`, `/`, unary `-`, `abs` and `sqrt`,
+    ///   each one IEEE 754 instruction in roundTiesToEven, the routine's result, then made
+    ///   canonical ([`Lowerer::canonical_f64`]), so every raw `F64` the lowering holds is
+    ///   canonical and every store of it is too (rule 6.1); `==` and `!=` on the bits, `<`,
+    ///   `<=`, `>` and `>=` on the totalOrder key of the bits (rule 9.4), `is_nan`, and
+    ///   `to_bits`, whose `U64` is boxed as any raw `U64` ([`Lowerer::boxed`]).
+    /// - An operand is raw when it is a literal, a raw value of [`Lowerer::floats`] or a
+    ///   binder of [`Lowerer::wordless_floats`]; any other is a word, unboxed by
+    ///   `una_rt_f64_bits` once per operation.
+    /// - An `F64` result is boxed by `una_rt_box_f64`, one allocation, as the runtime's path
+    ///   allocates one, unless its binder is wordless: then it is never boxed.
+    /// - The raw path is taken when it does no more work than the runtime's path, counting each
+    ///   runtime call and each allocation as one: that path is one call, which allocates for an
+    ///   `F64` result. So a comparison of two words, or an `F64` result of two words that is
+    ///   boxed, stays on the runtime's path. A wordless operand or binder is always raw: its
+    ///   value has no word for the runtime's path to read.
+    ///
+    /// O(1): a few instructions, at most two unboxing calls and one boxing call.
+    fn float_raw(
+        &mut self,
+        op: una_core::FloatOp,
+        args: &[Atom],
+        env: &Env,
+    ) -> Result<Option<Value>, CodegenError> {
+        use una_core::FloatOp;
+        if !raw_float_op(op) {
+            return Ok(None);
+        }
+        let float_result = raw_float_result(op);
+        let arity = if matches!(
+            op,
+            FloatOp::Neg | FloatOp::Abs | FloatOp::Sqrt | FloatOp::IsNan | FloatOp::ToBits
+        ) {
+            1
+        } else {
+            2
+        };
+        if args.len() != arity {
+            return Err(internal(format!(
+                "`{}` takes {arity} operands, not {}",
+                op.as_str(),
+                args.len()
+            )));
+        }
+        let wordless = float_result && std::mem::take(&mut self.wordless_float_next);
+        let mut words: Vec<Value> = Vec::new();
+        let mut forced = wordless;
+        for arg in args {
+            match arg {
+                Atom::F64(_) => {}
+                Atom::Var(name) => {
+                    let (value, _) = env
+                        .get(name.as_str())
+                        .ok_or_else(|| internal(format!("`{name}` is not bound")))?;
+                    if self.wordless_values.contains(*value) {
+                        forced = true;
+                    } else if !self.floats.contains_key(value) && !words.contains(value) {
+                        words.push(*value);
+                    }
+                }
+                _ => return Err(internal(format!("`{}` on a non-float", op.as_str()))),
+            }
+        }
+        let boxings = usize::from(float_result && !wordless);
+        let allocations = usize::from(float_result);
+        if !forced && words.len() + boxings > 1 + allocations {
+            return Ok(None);
+        }
+        // Each word operand is unboxed once, even when it is both operands.
+        let mut unboxed: Vec<(Value, Value)> = Vec::new();
+        let mut operands = Vec::with_capacity(args.len());
+        for arg in args {
+            let operand = self.float_operand(arg, env, &mut unboxed)?;
+            // The measurement's `every` mode (ADR 0114 rule 6.1): no operand counts as
+            // canonical by construction, a literal or a value loaded from memory included.
+            let operand = if canonical_mode() == Canonical::Every {
+                self.canonical_f64(operand)
+            } else {
+                operand
+            };
+            operands.push(operand);
+        }
+        let a = *operands
+            .first()
+            .ok_or_else(|| internal(format!("`{}` lacks its operand", op.as_str())))?;
+        let b = operands.get(1).copied().unwrap_or(a);
+        let ins = self.builder.ins();
+        let result = match op {
+            FloatOp::Add => Some(ins.fadd(a, b)),
+            FloatOp::Sub => Some(ins.fsub(a, b)),
+            FloatOp::Mul => Some(ins.fmul(a, b)),
+            FloatOp::Div => Some(ins.fdiv(a, b)),
+            FloatOp::Neg => Some(ins.fneg(a)),
+            FloatOp::Abs => Some(ins.fabs(a)),
+            FloatOp::Sqrt => Some(ins.sqrt(a)),
+            _ => None,
+        };
+        if let Some(result) = result {
+            let raw = self.canonical_f64(result);
+            let raw = self.raw_value(raw);
+            if wordless {
+                self.wordless_values.insert(raw);
+                return Ok(Some(raw));
+            }
+            // The measurement's `every` mode canonicalizes again at the store.
+            let stored = if canonical_mode() == Canonical::Every {
+                self.canonical_f64(raw)
+            } else {
+                raw
+            };
+            let bits = self.float_bits(stored);
+            let word = self.call("una_rt_box_f64", &[bits])?;
+            self.floats.insert(word, raw);
+            return Ok(Some(word));
+        }
+        // Every operand is canonical: a literal made so, a stored `F64` (rule 6.1) or a raw
+        // result made canonical above. So `==` on the bits is identity (rule 5.1).
+        let flag = match op {
+            FloatOp::IsNan => self.builder.ins().fcmp(FloatCC::Unordered, a, a),
+            FloatOp::Eq | FloatOp::Ne => {
+                let (x, y) = (self.float_bits(a), self.float_bits(b));
+                let cc = if op == FloatOp::Eq {
+                    IntCC::Equal
+                } else {
+                    IntCC::NotEqual
+                };
+                self.builder.ins().icmp(cc, x, y)
+            }
+            FloatOp::Lt | FloatOp::Le | FloatOp::Gt | FloatOp::Ge => {
+                let (x, y) = (self.total_order_key(a), self.total_order_key(b));
+                let cc = match op {
+                    FloatOp::Lt => IntCC::SignedLessThan,
+                    FloatOp::Le => IntCC::SignedLessThanOrEqual,
+                    FloatOp::Gt => IntCC::SignedGreaterThan,
+                    _ => IntCC::SignedGreaterThanOrEqual,
+                };
+                self.builder.ins().icmp(cc, x, y)
+            }
+            FloatOp::ToBits => {
+                let bits = self.float_bits(a);
+                return Ok(Some(self.boxed(bits, una_core::IntType::U64)));
+            }
+            _ => return Err(internal(format!("`{}` is not raw", op.as_str()))),
+        };
+        Ok(Some(self.flag(flag)))
+    }
+
+    /// The raw `F64` of the operand `atom` of [`Lowerer::float_raw`]: a literal's constant, a
+    /// wordless binder's value, the raw value beside a word in [`Lowerer::floats`], or the
+    /// unboxing of a word by `una_rt_f64_bits`, which `unboxed` keeps for the operation's
+    /// other operand. O(1).
+    fn float_operand(
+        &mut self,
+        atom: &Atom,
+        env: &Env,
+        unboxed: &mut Vec<(Value, Value)>,
+    ) -> Result<Value, CodegenError> {
+        let name = match atom {
+            Atom::F64(bits) => return Ok(self.float_literal(*bits)),
+            Atom::Var(name) => name,
+            _ => return Err(internal("an `F64` operand that is no float")),
+        };
+        let (word, _) = env
+            .get(name.as_str())
+            .ok_or_else(|| internal(format!("`{name}` is not bound")))?;
+        let word = *word;
+        if self.wordless_values.contains(word) {
+            if self.builder.func.dfg.value_type(word) != types::F64 {
+                return Err(internal(format!(
+                    "the raw value of `{name}` is not an `F64` register"
+                )));
+            }
+            return Ok(word);
+        }
+        if let Some(raw) = self.floats.get(&word) {
+            return Ok(*raw);
+        }
+        if let Some((_, raw)) = unboxed.iter().find(|(w, _)| *w == word) {
+            return Ok(*raw);
+        }
+        let bits = self.call("una_rt_f64_bits", &[word])?;
+        let raw = self
+            .builder
+            .ins()
+            .bitcast(types::F64, MemFlagsData::new(), bits);
+        let raw = self.raw_value(raw);
+        unboxed.push((word, raw));
+        Ok(raw)
+    }
+
+    /// The raw constant of the float literal of `bits`, canonical (ADR 0114 rule 6.1). O(1).
+    fn float_literal(&mut self, bits: u64) -> Value {
+        let bits = una_core::float::from_bits(bits).to_bits();
+        let raw = self.builder.ins().f64const(Ieee64::with_bits(bits));
+        self.raw_value(raw)
+    }
+
+    /// `x`, a raw `F64`, with a NaN replaced by the canonical NaN, `0x7FF8000000000000` (ADR
+    /// 0114 rule 6.1): an unordered compare of `x` with itself and a select. O(1). Only in a
+    /// measurement build ([`Canonical`]) may the mode `none` skip it.
+    fn canonical_f64(&mut self, x: Value) -> Value {
+        if canonical_mode() == Canonical::None {
+            return x;
+        }
+        let nan = self.builder.ins().fcmp(FloatCC::Unordered, x, x);
+        let canonical = self
+            .builder
+            .ins()
+            .f64const(Ieee64::with_bits(una_core::float::CANONICAL_NAN));
+        self.builder.ins().select(nan, canonical, x)
+    }
+
+    /// The 64 bits of the raw `F64` `x`, as an integer. O(1).
+    fn float_bits(&mut self, x: Value) -> Value {
+        self.builder
+            .ins()
+            .bitcast(types::I64, MemFlagsData::new(), x)
+    }
+
+    /// The totalOrder key of the canonical raw `F64` `x` (ADR 0114 rule 9.4): its bits with
+    /// every bit but the sign flipped when the sign is set, which compare as signed integers in
+    /// the order of IEEE 754 totalOrder (Rust's `f64::total_cmp`). O(1): four instructions.
+    fn total_order_key(&mut self, x: Value) -> Value {
+        let bits = self.float_bits(x);
+        let sign = self.builder.ins().sshr_imm_s(bits, 63);
+        let mask = self.builder.ins().ushr_imm_s(sign, 1);
+        self.builder.ins().bxor(bits, mask)
+    }
+
     /// The raw value of type `int` that `atom` names, when the lowering holds one: a
     /// binding of a word in the [`Lowerer::raw`] map, of that type.
     fn raw_of(&self, atom: &Atom, env: &Env, int: una_core::IntType) -> Option<Raw> {
@@ -7580,6 +7852,146 @@ fn raw_reads_of(
             }
         }
     });
+}
+
+/// Which canonicalizations of ADR 0114 rule 6.1 the raw `F64` lowering inserts (#3336).
+/// Shipped builds always use [`Canonical::Elided`]; the other two exist for the measurement
+/// that rule 6.1 asks for before merge ("Measured before merge"), in builds with the feature
+/// `f64-canonical-modes` only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "f64-canonical-modes"), allow(dead_code))]
+enum Canonical {
+    /// Every raw operand and every store is canonicalized, none taken as canonical by
+    /// construction.
+    Every,
+    /// Every result of a raw operation is canonicalized; a literal and a value loaded from
+    /// memory are canonical by construction (rule 6.1, "Elision"). The default.
+    Elided,
+    /// No canonicalization: a reference that breaks rule 6.1, for timing only.
+    None,
+}
+
+/// The mode a measurement build set ([`set_canonical_mode`]), once per process.
+#[cfg(feature = "f64-canonical-modes")]
+static MODE: std::sync::OnceLock<Canonical> = std::sync::OnceLock::new();
+
+/// Sets the mode of [`Canonical`] of this process from its name, `every`, `elided` or `none`,
+/// for a measurement build only (feature `f64-canonical-modes`); `false` for another name, or
+/// when a mode is already set. Never called by a shipped `una`.
+#[cfg(feature = "f64-canonical-modes")]
+pub(crate) fn set_canonical_mode(name: &str) -> bool {
+    let mode = match name {
+        "every" => Canonical::Every,
+        "elided" => Canonical::Elided,
+        "none" => Canonical::None,
+        _ => return false,
+    };
+    MODE.set(mode).is_ok()
+}
+
+/// The mode of [`Canonical`] of this build: [`Canonical::Elided`], unless a measurement build
+/// set another ([`set_canonical_mode`]).
+fn canonical_mode() -> Canonical {
+    #[cfg(feature = "f64-canonical-modes")]
+    {
+        MODE.get().copied().unwrap_or(Canonical::Elided)
+    }
+    #[cfg(not(feature = "f64-canonical-modes"))]
+    {
+        Canonical::Elided
+    }
+}
+
+/// Whether the lowering computes the operation `op` of `F64` raw, in trusted code
+/// ([`Lowerer::float_raw`], #3336): the ones of [`raw_float_result`], the six comparisons,
+/// `is_nan` and `to_bits`. Every other operation stays the runtime's (`una_rt_f64_op`), the
+/// routine of `una-core` that the interpreter calls.
+fn raw_float_op(op: una_core::FloatOp) -> bool {
+    use una_core::FloatOp;
+    raw_float_result(op)
+        || matches!(
+            op,
+            FloatOp::Eq
+                | FloatOp::Ne
+                | FloatOp::Lt
+                | FloatOp::Le
+                | FloatOp::Gt
+                | FloatOp::Ge
+                | FloatOp::IsNan
+                | FloatOp::ToBits
+        )
+}
+
+/// Whether `op` is an operation of [`raw_float_op`] whose result is an `F64`: `+`, `-`, `*`,
+/// `/`, unary `-`, `abs` and `sqrt`, each one IEEE 754 instruction, correctly rounded in
+/// roundTiesToEven on every target (ADR 0114 rules 3 and 6.7).
+fn raw_float_result(op: una_core::FloatOp) -> bool {
+    use una_core::FloatOp;
+    matches!(
+        op,
+        FloatOp::Add
+            | FloatOp::Sub
+            | FloatOp::Mul
+            | FloatOp::Div
+            | FloatOp::Neg
+            | FloatOp::Abs
+            | FloatOp::Sqrt
+    )
+}
+
+/// The binders of `body` whose raw `F64` value needs no word (#3336, ADR 0107 rule 4, lazy
+/// boxing): each is bound by `let`, with the type `F64`, to an operation of
+/// [`raw_float_result`], and every read of its name, by `reads` (`una_core::read_counts`, which
+/// counts the reads in the lambdas, predicates and tasks too), is an operand of an operation of
+/// [`raw_float_op`] in code that runs in place, which [`Lowerer::float_raw`] always lowers raw
+/// when an operand is wordless. Such a value never reaches a uniform position, so it is never
+/// boxed and allocates nothing.
+///
+/// Conservative by construction, as [`wordless_binders`]: a read the walk does not find is a
+/// word read, so the binder keeps its boxing. A name bound twice is counted over both
+/// bindings; a binding that is not an operation of [`raw_float_result`] then makes its word as
+/// before, and its raw reads unbox it. O(|body| log n).
+fn wordless_floats(body: &Expr, reads: &BTreeMap<String, usize>) -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    in_place(body, &mut |name, ty, rhs| {
+        if let (
+            Type::Base {
+                base: Base::F64, ..
+            },
+            Rhs::Prim {
+                prim: Prim::Float(op),
+                ..
+            },
+        ) = (ty, rhs)
+            && raw_float_result(*op)
+        {
+            names.insert(name.to_owned());
+        }
+    });
+    let mut raw_reads: BTreeMap<String, usize> = BTreeMap::new();
+    in_place(body, &mut |_, _, rhs| {
+        if let Rhs::Prim {
+            prim: Prim::Float(op),
+            args,
+            ..
+        } = rhs
+            && raw_float_op(*op)
+        {
+            for arg in args {
+                if let Atom::Var(name) = arg
+                    && names.contains(name)
+                {
+                    *raw_reads.entry(name.clone()).or_default() += 1;
+                }
+            }
+        }
+    });
+    names
+        .into_iter()
+        .filter(|name| {
+            reads.get(name).copied().unwrap_or(0) == raw_reads.get(name).copied().unwrap_or(0)
+        })
+        .collect()
 }
 
 /// Calls `visit` with the name, type and right-hand side of each `let` of `expr` in code that
@@ -12949,6 +13361,84 @@ mod tests {
             assert!(
                 word.calls.iter().any(|call| call == "una_rt_fixed"),
                 "{:?}",
+                word.calls
+            );
+        }
+    }
+
+    /// A function of two `F64` parameters, `a` and `b`, words: `t = a * b`, `u = t + b`,
+    /// `n = -u`, `c = n < a`, and `n` or `c` returned (#3336).
+    fn float_shapes() -> una_core::Program {
+        let f64_ty = || base(Base::F64);
+        let float = |op, args| prim_rhs(Prim::Float(op), args);
+        let body = |last: &str| {
+            bind(
+                "t",
+                f64_ty(),
+                float(una_core::FloatOp::Mul, vec![var("a"), var("b")]),
+                bind(
+                    "u",
+                    f64_ty(),
+                    float(una_core::FloatOp::Add, vec![var("t"), var("b")]),
+                    bind(
+                        "n",
+                        f64_ty(),
+                        float(una_core::FloatOp::Neg, vec![var("u")]),
+                        bind(
+                            "c",
+                            base(Base::Bool),
+                            float(una_core::FloatOp::Lt, vec![var("n"), var("a")]),
+                            returned(var(last)),
+                        ),
+                    ),
+                ),
+            )
+        };
+        let params = [("a", f64_ty()), ("b", f64_ty())];
+        package_of(vec![
+            fun_decl("chain_f64", &params, f64_ty(), body("n")),
+            fun_decl("compare_f64", &params, base(Base::Bool), body("c")),
+        ])
+    }
+
+    /// ADR 0107 rules 1 and 4 and its note of 2026-10-16 (#3336): `*`, `+`, unary `-` and `<`
+    /// of `F64` in trusted code call no `una_rt_f64_op`. The two values that only raw
+    /// operations read (`t`, `u`) are never boxed, so the one boxing is of `n`, which is
+    /// returned, and none when only the comparison's flag is returned; the word operands are
+    /// unboxed by `una_rt_f64_bits`. The word-only entry keeps the runtime's path.
+    #[test]
+    fn raw_f64_operations_call_no_runtime_routine_and_box_only_word_reads_3336() {
+        let program = float_shapes();
+        for (name, boxings) in [("chain_f64", 1), ("compare_f64", 0)] {
+            let plain = lowered(&program, name, false, true);
+            assert!(
+                plain.calls.iter().all(|call| [
+                    "una_rt_f64_bits",
+                    "una_rt_box_f64",
+                    "una_rt_release"
+                ]
+                .contains(&call.as_str())),
+                "{name}: {:?}",
+                plain.calls
+            );
+            assert_eq!(
+                plain
+                    .calls
+                    .iter()
+                    .filter(|call| *call == "una_rt_box_f64")
+                    .count(),
+                boxings,
+                "{name}: {:?}",
+                plain.calls
+            );
+            let word = lowered(&program, name, true, true);
+            assert_eq!(
+                word.calls
+                    .iter()
+                    .filter(|call| *call == "una_rt_f64_op")
+                    .count(),
+                4,
+                "{name}: {:?}",
                 word.calls
             );
         }

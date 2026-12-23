@@ -60,6 +60,15 @@ mod serve;
 pub use range::{machine_width, proven_range};
 pub use serve::compile_serve;
 
+/// Chooses the canonicalizations of ADR 0114 rule 6.1 that the raw `F64` lowering inserts in
+/// this process, `every`, `elided` (the default) or `none`, for the measurement that rule 6.1
+/// asks for before merge (#3336). Only in builds with the feature `f64-canonical-modes`, which
+/// no shipped `una` enables. `false` for an unknown name or a second call.
+#[cfg(feature = "f64-canonical-modes")]
+pub fn measure_f64_canonical(mode: &str) -> bool {
+    lower::set_canonical_mode(mode)
+}
+
 use lower::Body;
 
 use std::collections::BTreeMap;
@@ -497,6 +506,8 @@ const RUNTIME: &[(&str, usize, bool)] = &[
     ("una_rt_box_i64", 1, true),
     ("una_rt_box_u64", 1, true),
     ("una_rt_int_bits", 1, true),
+    ("una_rt_box_f64", 1, true),
+    ("una_rt_f64_bits", 1, true),
     ("una_rt_int_neg", 1, true),
     ("una_rt_int_compare", 2, true),
     ("una_rt_int_text", 2, true),

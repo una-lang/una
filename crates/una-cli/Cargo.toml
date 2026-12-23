@@ -44,6 +44,10 @@ sha2.workspace = true
 # answer a query with anything. No shipped `una` enables it; scripts/check-release.sh refuses a
 # binary that has it.
 test-hooks = ["una-http/test-hooks"]
+# The measurement builds of ADR 0114 rule 6.1 only (#3336): the binary reads UNA_F64_CANONICAL
+# (`every`, `elided` or `none`) and passes it to `una-codegen`'s feature of the same name. No
+# shipped `una` enables it.
+f64-canonical-modes = ["una-codegen/f64-canonical-modes"]
 
 [dev-dependencies]
 # The tests run the binary with the test hooks on (a dev-dependency on the crate itself enables

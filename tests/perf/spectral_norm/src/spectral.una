@@ -1,0 +1,63 @@
+-- The spectral-norm kernel of the benchmarks game (public algorithm): ten rounds of
+-- `v = AᵀA u` and `u = AᵀA v` for the infinite matrix `A(i, j) = 1 / ((i + j)(i + j + 1) / 2 +
+-- i + 1)`, then `sqrt(u·v / v·v)`. The operations and their order are those of the usual Rust
+-- version, with no fused multiply-add: each element of a product is a sum from `0.0`, left to
+-- right in `j`, of `v[j] / a(i, j)`. It prints the norm and its bits. ADR 0114 rule 6.1, the
+-- measurement before merge (#3336).
+module spectral
+
+--- The denominator of element (`row`, `column`) of `A`.
+entry(row: Int, column: Int) -> F64
+  requires row >= 0 and column >= 0
+=
+  ((row + column) * (row + column + 1) / 2 + row + 1).to_f64()
+
+--- `A v`, or `Aᵀ v` when `transposed`.
+multiplied(v: Array[F64], transposed: Bool) -> Array[F64]
+  ensures result.len == v.len
+=
+  const n = v.len
+  var out = array_filled(length: n, value: 0.0)
+  for i in 0..<n
+    var sum = 0.0
+    for j in 0..<n
+      const a = if transposed then entry(j, column: i) else entry(i, column: j)
+      sum = sum + v.get(index: j) / a
+    edit out.set(index: i, item: sum)
+  out
+
+--- `Aᵀ A v`.
+normal(v: Array[F64]) -> Array[F64]
+  ensures result.len == v.len
+=
+  multiplied(multiplied(v, transposed: false), transposed: true)
+
+--- `sqrt(u·v / v·v)`, each product summed from `0.0`, left to right; `u` and `v` have the
+--- same length, which the loop above does not carry, so the read of `u` is guarded.
+ratio(u: Array[F64], v: Array[F64]) -> F64
+=
+  var vbv = 0.0
+  var vv = 0.0
+  for i in 0..<v.len
+    const ui = if i < u.len then u.get(index: i) else 0.0
+    const vi = v.get(index: i)
+    vbv = vbv + ui * vi
+    vv = vv + vi * vi
+  (vbv / vv).sqrt()
+
+--- The spectral norm of `A` cut to `n` rows and columns.
+norm(n: Int) -> F64
+  requires n >= 1
+=
+  var u = array_filled(length: n, value: 1.0)
+  var v = array_filled(length: n, value: 0.0)
+  for k in 0..<10
+    v = normal(u)
+    u = normal(v)
+  ratio(u, v: v)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const found = norm(400)
+  @console.print("{found} {found.to_bits()}")

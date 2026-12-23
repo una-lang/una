@@ -1,0 +1,130 @@
+-- The n-body kernel of the benchmarks game (public algorithm): the Sun and the four giant
+-- planets under Newtonian gravity, advanced by fixed steps of 0.01 years. The operations and
+-- their order are those of the usual Rust version, with no fused multiply-add: in each pair,
+-- `d2 = dx * dx + dy * dy + dz * dz`, `mag = dt / (d2 * sqrt(d2))`, `vi = vi - dx * mj * mag`
+-- and `vj = vj + dx * mi * mag`; then `x = x + dt * vx` for each body. It prints the energy
+-- before and after, and their bits. ADR 0114 rule 6.1, the measurement before merge (#3336).
+module nbody
+
+--- The bodies, seven cells each, in order x, y, z, vx, vy, vz and mass: the Sun, Jupiter,
+--- Saturn, Uranus and Neptune, in AU, AU per year and solar masses, with the Sun's velocity
+--- offset so that the total momentum is zero.
+bodies() -> Array[F64]
+  ensures result.len == 35
+=
+  const pi = 3.141592653589793
+  const solar = 4.0 * pi * pi
+  const days = 365.24
+  var s = array_filled(length: 35, value: 0.0)
+  edit s.set(index: 6, item: solar)
+  edit s.set(index: 7, item: 4.841431442464721)
+  edit s.set(index: 8, item: -1.1603200440274284)
+  edit s.set(index: 9, item: -0.10362204447112311)
+  edit s.set(index: 10, item: 0.001660076642744037 * days)
+  edit s.set(index: 11, item: 0.007699011184197404 * days)
+  edit s.set(index: 12, item: -0.0000690460016972063 * days)
+  edit s.set(index: 13, item: 0.0009547919384243266 * solar)
+  edit s.set(index: 14, item: 8.34336671824458)
+  edit s.set(index: 15, item: 4.124798564124305)
+  edit s.set(index: 16, item: -0.4035234171143214)
+  edit s.set(index: 17, item: -0.002767425107268624 * days)
+  edit s.set(index: 18, item: 0.004998528012349172 * days)
+  edit s.set(index: 19, item: 0.000023041729757376393 * days)
+  edit s.set(index: 20, item: 0.0002858859806661308 * solar)
+  edit s.set(index: 21, item: 12.894369562139131)
+  edit s.set(index: 22, item: -15.111151401698631)
+  edit s.set(index: 23, item: -0.22330757889265573)
+  edit s.set(index: 24, item: 0.002964601375647616 * days)
+  edit s.set(index: 25, item: 0.0023784717395948095 * days)
+  edit s.set(index: 26, item: -0.000029658956854023756 * days)
+  edit s.set(index: 27, item: 0.00004366244043351563 * solar)
+  edit s.set(index: 28, item: 15.379697114850917)
+  edit s.set(index: 29, item: -25.919314609987964)
+  edit s.set(index: 30, item: 0.17925877295037118)
+  edit s.set(index: 31, item: 0.0026806777249038932 * days)
+  edit s.set(index: 32, item: 0.001628241700382423 * days)
+  edit s.set(index: 33, item: -0.00009515922545197159 * days)
+  edit s.set(index: 34, item: 0.000051513890204661145 * solar)
+  var px = 0.0
+  var py = 0.0
+  var pz = 0.0
+  for b in 0..<5
+    const at = b * 7
+    const m = s.get(index: at + 6)
+    px = px + s.get(index: at + 3) * m
+    py = py + s.get(index: at + 4) * m
+    pz = pz + s.get(index: at + 5) * m
+  edit s.set(index: 3, item: -px / solar)
+  edit s.set(index: 4, item: -py / solar)
+  edit s.set(index: 5, item: -pz / solar)
+  s
+
+--- The total energy of the bodies `s`: kinetic less potential.
+energy(s: Array[F64]) -> F64
+  requires s.len == 35
+=
+  var e = 0.0
+  for i in 0..<5
+    const p = i * 7
+    const vx = s.get(index: p + 3)
+    const vy = s.get(index: p + 4)
+    const vz = s.get(index: p + 5)
+    const mi = s.get(index: p + 6)
+    e = e + 0.5 * mi * (vx * vx + vy * vy + vz * vz)
+    for j in i + 1..<5
+      const q = j * 7
+      const dx = s.get(index: p) - s.get(index: q)
+      const dy = s.get(index: p + 1) - s.get(index: q + 1)
+      const dz = s.get(index: p + 2) - s.get(index: q + 2)
+      const mj = s.get(index: q + 6)
+      e = e - mi * mj / (dx * dx + dy * dy + dz * dz).sqrt()
+  e
+
+--- `s` advanced by `n` steps of `dt` years.
+advanced(s: Array[F64], n: Int, dt: F64) -> Array[F64]
+  requires s.len == 35 and n >= 0
+  ensures result.len == 35
+=
+  var t = s
+  for k in 0..<n
+    for i in 0..<5
+      const p = i * 7
+      for j in i + 1..<5
+        const q = j * 7
+        const dx = t.get(index: p) - t.get(index: q)
+        const dy = t.get(index: p + 1) - t.get(index: q + 1)
+        const dz = t.get(index: p + 2) - t.get(index: q + 2)
+        const d2 = dx * dx + dy * dy + dz * dz
+        const mag = dt / (d2 * d2.sqrt())
+        const mi = t.get(index: p + 6)
+        const mj = t.get(index: q + 6)
+        const vxi = t.get(index: p + 3) - dx * mj * mag
+        const vyi = t.get(index: p + 4) - dy * mj * mag
+        const vzi = t.get(index: p + 5) - dz * mj * mag
+        const vxj = t.get(index: q + 3) + dx * mi * mag
+        const vyj = t.get(index: q + 4) + dy * mi * mag
+        const vzj = t.get(index: q + 5) + dz * mi * mag
+        edit t.set(index: p + 3, item: vxi)
+        edit t.set(index: p + 4, item: vyi)
+        edit t.set(index: p + 5, item: vzi)
+        edit t.set(index: q + 3, item: vxj)
+        edit t.set(index: q + 4, item: vyj)
+        edit t.set(index: q + 5, item: vzj)
+    for b in 0..<5
+      const p = b * 7
+      const x = t.get(index: p) + dt * t.get(index: p + 3)
+      const y = t.get(index: p + 1) + dt * t.get(index: p + 4)
+      const z = t.get(index: p + 2) + dt * t.get(index: p + 5)
+      edit t.set(index: p, item: x)
+      edit t.set(index: p + 1, item: y)
+      edit t.set(index: p + 2, item: z)
+  t
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const s = bodies()
+  const before = energy(s)
+  const after = energy(advanced(s, n: 50000, dt: 0.01))
+  @console.print("{before} {before.to_bits()}")
+  @console.print("{after} {after.to_bits()}")

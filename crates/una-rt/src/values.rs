@@ -3178,6 +3178,23 @@ pub fn f64_value(word: i64) -> f64 {
     }
 }
 
+/// `una_rt_box_f64`: a new boxed `F64` of the value whose bits are `bits`, owned by the caller:
+/// the boxing of a raw `F64` at a word position (ADR 0107 rule 4 and its note of 2026-10-16,
+/// ADR 0114 rule 9.4, #3336). The generated code passes canonical bits; any NaN is made
+/// canonical here all the same, through [`f64_word`], the one maker of an `F64` object, so no
+/// stored `F64` is ever another NaN (ADR 0114 rule 6.1). O(1): one allocation.
+pub fn box_f64(bits: i64) -> i64 {
+    f64_word(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
+}
+
+/// `una_rt_f64_bits`: the bits of the `F64` of `word`, borrowed, the unboxing of a word into a
+/// raw `F64` (#3336): canonical, since every stored `F64` is (ADR 0114 rule 6.1). A word that
+/// holds no `F64`, which the type system rules out, counts a fault and gives the canonical NaN,
+/// as every operation of `F64` on it did before ([`f64_value`]). O(1).
+pub fn f64_bits(word: i64) -> i64 {
+    i64::from_ne_bytes(f64_value(word).to_bits().to_ne_bytes())
+}
+
 /// The word of the float literal of `bits`, made once for each literal and kept for the whole
 /// run, as an integer literal is. The word is borrowed.
 pub fn f64_literal(bits: i64) -> i64 {

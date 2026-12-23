@@ -1,0 +1,8 @@
+ita spectral_norm
+  version 0.1.0
+  edition 0.5
+
+run
+  entry spectral
+  grants
+    console

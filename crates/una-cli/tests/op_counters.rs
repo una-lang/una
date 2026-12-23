@@ -24,6 +24,8 @@
 //!   `una_rt_fixed`, their `I64` and `U64` methods being inline, and k2 (FNV-1a over 64 bits)
 //!   allocates half as much, a hash past the tagged range being boxed once per byte as the
 //!   loop's state, not by each of its two methods;
+//! - a damped oscillator on two `F64`s (ADR 0107 rules 1 and 4 and its note of 2026-10-16,
+//!   #3336), whose intermediate values are computed raw and never boxed;
 //! - the minimal shapes of #3161 (`at` then `or_else` over a `List[Int]`), #3162 (`==` on
 //!   `Option[U8]`) and an append to a list in a record field across calls (#3026, #3065);
 //! - kernels 2 to 4 of the ADR 0107 amendment of 2026-12-20, item 12: `at` then `or_else` over a
@@ -225,6 +227,7 @@ const BALANCES: &[(&str, i64)] = &[
     ("at_into_generic", 1),
     ("field_append", 1),
     ("field_append_handled", 2),
+    ("f64_step", 4),
     ("fib", 1),
     ("first_of_int", 1),
     ("hash_u32", 1),
@@ -3249,6 +3252,116 @@ fn raw_division_calls_no_runtime_function_3352() {
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
                 "runtime calls to una_rt_text_literal: 1",
+            ],
+        ],
+    });
+}
+
+/// A damped oscillator stepped `n` times on two `F64`s, the loop's state, with the
+/// intermediate values of each step read only by raw operations, and a comparison per step
+/// (ADR 0107 rules 1 and 4 and its note of 2026-10-16, #3336).
+const F64_STEP: &str = "module main
+
+--- The energy of the oscillator after `n` steps, and how many steps ended below -0.5.
+stepped(n: Int) -> Text
+  requires n >= 0
+=
+  var x = 1.0
+  var v = 0.0
+  var below = 0
+  for i in 0..<n
+    const a = -x * 0.25
+    const dv = a * 0.01
+    v = v + dv
+    const dx = v * 0.01
+    x = x + dx
+    below = if x < -0.5 then below + 1 else below
+  const kinetic = v * v * 0.5
+  const potential = x * x * 0.125
+  const energy = kinetic + potential
+  \"{energy.to_bits()} {below}\"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print(stepped(SIZE))
+";
+
+/// ADR 0107 rules 1 and 4 and its note of 2026-10-16 (#3336), the counted measure of ADR 0132
+/// rule 17: [`F64_STEP`] computes its `F64`s raw. Each step made six `una_rt_f64_op` calls,
+/// each allocating its result, and one more for the comparison; now the four values that only
+/// raw operations read are never boxed, the two loop items are unboxed once each
+/// (`una_rt_f64_bits`) and boxed once each (`una_rt_box_f64`), and the comparison reads the
+/// raw value beside the new `x`, with no call.
+///
+/// Before #3336, with the `F64` operations on the runtime's path, at 1,000 / 10,000 steps:
+/// 7,016 / 70,016 objects allocated, 24,044 / 240,044 runtime calls, 8,006 / 80,006 calls of
+/// `una_rt_f64_op` and 4,004 / 40,004 of `una_rt_f64_literal`; its balance was 8, since the
+/// runtime keeps each distinct float literal for the whole run, and four of them (`0.25`,
+/// `0.01`, `0.5` and `0.125`) are now raw constants that make no object, so the balance is 4.
+#[test]
+fn raw_f64_steps_box_only_the_loop_state_3336() {
+    check(&Kernel {
+        name: "f64_step",
+        source: Source::Shape(F64_STEP),
+        sizes: [1_000, 10_000],
+        output: ["4593677796934060976 419\n", "4593677323968547395 3351\n"],
+        counts: [
+            &[
+                "objects allocated: 2007",
+                "retains: 2002",
+                "releases: 4005",
+                "runtime calls: 12033",
+                "runtime calls to una_rt_box_f64: 2000",
+                "runtime calls to una_rt_budget: 1000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_enter: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_f64_bits: 3002",
+                "runtime calls to una_rt_f64_literal: 2",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 2",
+                "runtime calls to una_rt_leave: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_release: 4005",
+                "runtime calls to una_rt_retain: 2002",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 4",
+                "runtime calls to una_rt_text_append_owned: 2",
+                "runtime calls to una_rt_text_literal: 2",
+            ],
+            &[
+                "objects allocated: 20007",
+                "retains: 20002",
+                "releases: 40005",
+                "runtime calls: 120033",
+                "runtime calls to una_rt_box_f64: 20000",
+                "runtime calls to una_rt_budget: 10000",
+                "runtime calls to una_rt_console_print: 1",
+                "runtime calls to una_rt_enter: 1",
+                "runtime calls to una_rt_event: 1",
+                "runtime calls to una_rt_event_arg: 1",
+                "runtime calls to una_rt_event_end: 1",
+                "runtime calls to una_rt_f64_bits: 30002",
+                "runtime calls to una_rt_f64_literal: 2",
+                "runtime calls to una_rt_host_instance: 1",
+                "runtime calls to una_rt_int_text: 2",
+                "runtime calls to una_rt_leave: 1",
+                "runtime calls to una_rt_op_code: 1",
+                "runtime calls to una_rt_operation_begin: 1",
+                "runtime calls to una_rt_operation_end: 1",
+                "runtime calls to una_rt_poll: 1",
+                "runtime calls to una_rt_release: 40005",
+                "runtime calls to una_rt_retain: 20002",
+                "runtime calls to una_rt_start: 1",
+                "runtime calls to una_rt_stopped: 4",
+                "runtime calls to una_rt_text_append_owned: 2",
+                "runtime calls to una_rt_text_literal: 2",
             ],
         ],
     });
