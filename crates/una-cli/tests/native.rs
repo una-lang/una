@@ -2159,6 +2159,41 @@ fn an_append_past_the_budget_in_a_task_is_u6003_at_the_call_in_both_backends() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn an_append_past_the_budget_in_main_is_u6003_at_the_call_in_both_backends() {
+    // #3505: the twin of the test above with the loop in `main`, outside any task. The list is
+    // grown in place, never copied, until a growth does not fit the budget: the run stops with
+    // U6003 at that `append`, in both engines, and never aborts (#3199). Its last use, after
+    // the loop, keeps the list alive.
+    let name = "grow_main";
+    let program = "module grow_main\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n  @console.print(\"start\")\n  var out: List[Int] = []\n  for i in 0..<10000000\n    out = out.append(item: i)\n  @console.print(\"done {out.len}\")\n";
+    let dir = ita_package(
+        name,
+        "\nrun\n  entry grow_main\n  grants\n    console\n",
+        &[("src/grow_main.una", program)],
+    );
+    let built = una(&dir, &["build"]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let expected = "[U6003] Error: this call exceeds the memory limit of 8 MiB\n";
+    let native = native_run(&dir, name, "8");
+    let run = una(&dir, &["run", "--max-memory", "8"]);
+    for (engine, output) in [("native", &native), ("una run", &run)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{engine}: {stderr}");
+        assert!(stderr.starts_with(expected), "{engine}: {stderr}");
+        assert!(
+            stderr.contains("src/grow_main.una:9:11"),
+            "{engine}: {stderr}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "start\n",
+            "{engine}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Runs the native executable `name` of `dir` with `--max-memory` `mib`: its output.
 fn native_run(dir: &Path, name: &str, mib: &str) -> Output {
     Command::new(dir.join(format!("target/una/{name}")))

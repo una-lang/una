@@ -1,4 +1,4 @@
--- test: a root of edition 0.5 that imports `to_f32` on a `Decimal[2]` from a dependency of edition 0.5 is refused with U1002 at the dependency's declaration, once: `d.to_f32()` of a decimal is built in and resolves ahead of the function, and the import is not reported again; no dependency of an earlier edition can declare one, since `Decimal[s]` is a type from edition 0.5 (ADR 0120 rule 4 and its amendment of 2026-12-20, pending the Owner's signature, #3368; ADR 0122 rule 49)
+-- test: a root of edition 0.5 that imports `to_f32` on a `Decimal[2]` from a dependency of edition 0.5 is refused with U1002 at the dependency's declaration, once: `d.to_f32()` of a decimal is built in and resolves ahead of the function, and the import is not reported again; no dependency of an earlier edition can declare one, since `Decimal[s]` is a type from edition 0.5 (ADR 0120 rule 4 and its amendment of 2026-12-20, accepted on 2026-12-21 (Owner decision 167), #3368; ADR 0122 rule 49)
 -- spec: spec/30 §12
 -- expect: error U1002 at deps/util/src/text.una:3:5
 module main

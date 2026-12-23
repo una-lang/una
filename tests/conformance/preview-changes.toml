@@ -490,8 +490,11 @@ kind = "stricter"
 ref = "-"
 issue = 2658
 
-# #3199: `append` and `set` reserve what they allocate, so a run past its memory budget stops with
-# U6003 at that call, where `v0.5.7` stopped at the next call or loop iteration.
+# #3199: `append` and `set` reserve what they allocate. What broke `spec/11 §7` at `v0.5.7` is the
+# abort of the process (exit code 134) when such an allocation passed twice the budget, which
+# #3199 removed. These cases moved with that fix: they stop with U6003 at the call, where `v0.5.7`
+# stopped at the next call or loop iteration. That later stop alone was allowed, since the section
+# does not fix the exact point.
 
 [[change]]
 case = "runtime/append_copy_memory_budget"
