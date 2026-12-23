@@ -17,6 +17,7 @@ use std::rc::Rc;
 use una_core::{Ctor, Path, PriorityOp};
 
 use super::{Flow, fault, none, some};
+use crate::copies;
 use crate::value::{Heap, Key, Ranked, Value};
 
 /// The capacity below which a buffer is never shrunk.
@@ -52,13 +53,13 @@ pub(super) fn priority_apply<'p>(op: PriorityOp, args: Vec<Value<'p>>) -> Flow<'
             let item = args.next().ok_or_else(bad)?;
             let priority = args.next().ok_or_else(bad)?;
             let key = Key::of(&priority).ok_or_else(bad)?;
-            push(Rc::make_mut(&mut heap), key, priority, item);
+            push(copies::make_mut(&mut heap), key, priority, item);
             Value::Priority(heap)
         }
         // An empty queue is given back unchanged, with no copy.
         PriorityOp::Pop => {
             if !heap.entries.is_empty() {
-                pop(Rc::make_mut(&mut heap));
+                pop(copies::make_mut(&mut heap));
             }
             Value::Priority(heap)
         }

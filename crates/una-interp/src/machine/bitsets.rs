@@ -26,6 +26,7 @@ use una_core::bigint::{BigInt, Sign};
 use una_syntax::Span;
 
 use super::{Abort, Flow, Machine, Stop, fault, none, precondition, some};
+use crate::copies;
 use crate::value::{Bits, Items, Key, Value};
 
 /// The fault of `add`, `with` or a set operation outside its precondition, which a proof
@@ -132,7 +133,7 @@ enum Words {
 /// `op` over the words of `bits` and `other`, in place when `bits` is held only here, on a copy
 /// otherwise. O(size / 64).
 fn combine(mut bits: Rc<Bits>, other: &Bits, op: Words) -> Rc<Bits> {
-    let owned = Rc::make_mut(&mut bits);
+    let owned = copies::make_mut(&mut bits);
     for (word, theirs) in owned.words.iter_mut().zip(&other.words) {
         *word = match op {
             Words::Union => *word | theirs,
@@ -189,7 +190,7 @@ pub(super) fn bit_set_apply<'p>(
             let at = position(argument.as_ref(), bits.size).map_err(|()| bad())?;
             let i = at.ok_or_else(outside)?;
             if !bits.has(i) {
-                Rc::make_mut(&mut bits).insert(i);
+                copies::make_mut(&mut bits).insert(i);
             }
             Value::BitSet(bits)
         }
@@ -199,7 +200,7 @@ pub(super) fn bit_set_apply<'p>(
             if let Some(i) = at
                 && bits.has(i)
             {
-                Rc::make_mut(&mut bits).delete(i);
+                copies::make_mut(&mut bits).delete(i);
             }
             Value::BitSet(bits)
         }

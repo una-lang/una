@@ -13,6 +13,7 @@ use std::rc::Rc;
 use una_core::SeqOp;
 
 use super::{Flow, fault, none, some};
+use crate::copies;
 use crate::value::Value;
 
 /// The capacity below which a buffer is never shrunk.
@@ -33,18 +34,18 @@ pub(super) fn seq_apply<'p>(op: SeqOp, args: Vec<Value<'p>>) -> Flow<'p> {
     Ok(match op {
         SeqOp::PushFront => {
             let item = args.next().ok_or_else(bad)?;
-            Rc::make_mut(&mut items).push_front(item);
+            copies::make_mut(&mut items).push_front(item);
             Value::Seq(items)
         }
         SeqOp::PushBack => {
             let item = args.next().ok_or_else(bad)?;
-            Rc::make_mut(&mut items).push_back(item);
+            copies::make_mut(&mut items).push_back(item);
             Value::Seq(items)
         }
         // An empty sequence is given back unchanged, with no copy.
         SeqOp::PopFront => {
             if !items.is_empty() {
-                let held = Rc::make_mut(&mut items);
+                let held = copies::make_mut(&mut items);
                 held.pop_front();
                 shrink(held);
             }
@@ -52,7 +53,7 @@ pub(super) fn seq_apply<'p>(op: SeqOp, args: Vec<Value<'p>>) -> Flow<'p> {
         }
         SeqOp::PopBack => {
             if !items.is_empty() {
-                let held = Rc::make_mut(&mut items);
+                let held = copies::make_mut(&mut items);
                 held.pop_back();
                 shrink(held);
             }
