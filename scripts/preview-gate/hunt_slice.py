@@ -432,21 +432,24 @@ def self_test(results, differential):
         saved = os.environ.get("UNA_ITAOCA")
         os.environ["UNA_ITAOCA"] = work
         try:
-            for what, p in (("its floors", next(p for p in out if p.floors)), ("its mirrors", next(p for p in locked if p.mirrors))):
+            samples = [("its floors", [p for p in out if p.floors][:1]), ("its mirrors", [p for p in locked if p.mirrors][:1])]
+            add("the slice compared has a program with floors and one with mirrors", all(some for _, some in samples), samples)
+            for what, p in ((what, p) for what, some in samples for p in some):
                 found, why = differential.outputs(una, p, work, contents)
                 homes = {c: d["home"] for c, (_, d) in (found or {}).items()}
                 floors = {os.path.join("registry", hashlib.sha256(pin.encode()).hexdigest(), "root-version"): f"{v}\n"
-                          for pin, v in p.floors}
+                          for pin, v in p.floors or ()}
                 add(f"every command of a program gets an Itaoca that holds {what}, not the machine's",
                     set(homes) == set(p.commands) and all(
                         {n: t for n, t in (h or {}).items() if n != "mirrors.una"} == floors
                         and ("mirrors.una" in (h or {})) == (c == "lock-check" and bool(p.mirrors)) for c, h in homes.items()),
                     (homes, why))
                 if p.mirrors:
+                    args = (found or {}).get("lock-check", (None, {}))[1].get("args")
+                    named = (homes.get("lock-check") or {}).get("mirrors.una", "")
                     add("`lock-check` is `una --json ita lock --check .`, and its mirrors name the program's registries",
-                        found["lock-check"][1]["args"] == ["--json", "ita", "lock", "--check", "."]
-                        and all(f'  {s}\n    "file://$CASE/{rel}"\n' in homes["lock-check"]["mirrors.una"] for s, rel in p.mirrors),
-                        homes["lock-check"])
+                        args == ["--json", "ita", "lock", "--check", "."]
+                        and all(f'  {s}\n    "file://$CASE/{rel}"\n' in named for s, rel in p.mirrors), (args, homes, why))
         finally:
             os.environ.pop("UNA_ITAOCA", None)
             if saved is not None:

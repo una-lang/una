@@ -121,7 +121,9 @@ on a stage 1 PASS and says that stage 2 did not run.
 
 import argparse
 import collections
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -130,6 +132,7 @@ import sys
 import tempfile
 import time
 import tomllib
+import traceback
 
 sys.dont_write_bytecode = True  # the gate's clone stays exact
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "preview-gate"))
@@ -960,6 +963,20 @@ def check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spe
 
 
 def main(argv):
+    """The gate, whose every end has a result line: one that stops by an error of its own, in its
+    self-test too, says FAIL by name, which the release record quotes, never a traceback alone."""
+    try:
+        return run(argv)
+    except Exception as error:  # not SystemExit: a usage error names itself
+        traceback.print_exc()
+        at = traceback.extract_tb(error.__traceback__)[-1]
+        print(f"preview gate: FAIL (the gate itself failed, so it compared nothing to its end: {type(error).__name__}: "
+              f"{' '.join(str(error).split())[:300]}, at {os.path.basename(at.filename)}:{at.lineno})",
+              file=sys.stderr if "--print-base" in argv else sys.stdout)
+        return 1
+
+
+def run(argv):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--repo", default=".")
     parser.add_argument("--base")
@@ -1038,6 +1055,24 @@ def refusal_test():
     """An `error` expectation that does not read still refuses the program; a run-time fault does not."""
     return ("bound: a refused case whose `error` line does not read is still refused",
             refused((("expect: error U2001",), ())) and not refused((("expect: error U6003 at m.una:1:1",), ())), [])
+
+
+def failure_test():
+    """An error of the gate itself, in a comparison or in the self-test, ends in a line that names it."""
+    def broken(*_args, **_kwargs):
+        raise KeyError("a fault")
+    ends = []
+    for name, argv in (("previous_release", ["--expectations-only"]), ("self_test", ["--self-test"])):
+        saved, out = globals()[name], io.StringIO()
+        globals()[name] = broken
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                ends.append((main(argv), out.getvalue()))
+        finally:
+            globals()[name] = saved
+    return ("an error of the gate itself is a FAIL that names it, in its self-test too",
+            all(code == 1 and "preview gate: FAIL (the gate itself failed" in text and "KeyError: 'a fault'" in text
+                for code, text in ends), ends)
 
 
 def self_test():
@@ -1983,6 +2018,7 @@ def self_test():
                         manifest_grants(console.replace("run\n", "run x\n"), None) == {"ita.una: " + console.replace(
                             "run\n", "run x\n")}, []))
         results.append(refusal_test())
+        results.append(failure_test())
 
         # M3 of the review of #3385: a previous una that is not the digest-checked archive.
         tag_commit = git(tmp, "rev-parse", "v0.6.0^{commit}").decode().strip()
@@ -2002,6 +2038,8 @@ def self_test():
         print(f"preview gate self-test: {'ok  ' if ok else 'FAIL'} {name}"
               + ("" if ok and not os.environ.get("PREVIEW_GATE_SELF_TEST_VERBOSE") else f": {failures}"))
     print(f"preview gate self-test: {len(results) - len(bad)} of {len(results)} passed")
+    if bad:
+        print(f"preview gate: FAIL (its self-test: {len(bad)} of {len(results)} failed, the first: {bad[0][0]})")
     return 1 if bad else 0
 
 
