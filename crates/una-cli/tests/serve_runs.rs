@@ -667,8 +667,9 @@ fn a_fresh_request_is_answered_under_pressure_alike_in_both_engines() {
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
-/// The server of the memory test: before it serves, it builds a map of 32 texts of 1 MiB each,
-/// which it keeps for the whole run, and answers each request with the map's size.
+/// The server of the memory test: before it serves, it builds a map of 64 texts of 1 MiB each,
+/// which it keeps for the whole run, and answers each request with the map's size. Each text starts
+/// with its number, so that it is a new text, which both engines allocate at its exact size.
 const HOLDS_ITS_STATE: &str = "module srv
 
 import std.host (Exchange, HttpServer, Reply)
@@ -695,8 +696,8 @@ pub main() -> Unit
 =
   let chunk = filler(20)
   let edit parts: Map[Int, Text] = empty_map()
-  for i in 1..32
-    edit parts.set(key: i, value: \"{chunk}{i}\")
+  for i in 1..64
+    edit parts.set(key: i, value: \"{i}{chunk}\")
   let held = parts.len
   tasks at most 1000 at once
     for ever
@@ -714,9 +715,10 @@ pub main() -> Unit
 fn a_program_that_holds_most_of_its_memory_still_serves_alike_in_both_engines() {
     // ADR 0123 Conformance: a program that holds at least 80% of `--max-memory` in its own
     // state still delivers and answers requests, since the host's buffers are not the program's
-    // memory. The state cannot be built under 61 MiB, 80% of 76 MiB, in either engine, which
-    // shows that it holds more than 80% of a budget of 76 MiB; under 76 MiB it serves, in both
-    // engines alike.
+    // memory. The state takes about 65 MiB in either engine. It cannot be built under 60 MiB, more
+    // than 80% of 74 MiB, which shows that it holds more than that share of a budget of 74 MiB;
+    // under 74 MiB it serves, in both engines alike. Both limits stand some MiB away from what the
+    // state takes, so that a small change of an engine's memory does not decide the test.
     let scratch = std::env::temp_dir().join(format!("una-memory-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     let dir = generated_package(&scratch, "holds_its_state", HOLDS_ITS_STATE, &[]);
@@ -730,19 +732,19 @@ fn a_program_that_holds_most_of_its_memory_still_serves_alike_in_both_engines() 
         ));
     }
     let (built, package, name) = build_native(&dir, "-memory");
-    for (engine, command) in both_engines(&package, &name, &["--max-memory", "61"]) {
+    for (engine, command) in both_engines(&package, &name, &["--max-memory", "60"]) {
         let out = package.join(format!("serve-out-{engine}.jsonl"));
         let (code, _, stderr, _, _) = run_flags(command, &package, &script, &out);
         assert_eq!(code, 1, "{engine}: {stderr}");
         assert!(stderr.contains("U6003"), "{engine}: {stderr}");
     }
     let mut runs = Vec::new();
-    for (engine, command) in both_engines(&package, &name, &["--max-memory", "76"]) {
+    for (engine, command) in both_engines(&package, &name, &["--max-memory", "74"]) {
         let out = package.join(format!("serve-out-{engine}.jsonl"));
         let _ = std::fs::remove_file(&out);
         let (code, printed, stderr, trace, text) = run_flags(command, &package, &script, &out);
         assert_eq!(code, 0, "{engine}: {stderr}");
-        assert_eq!(printed, ["kept 32"], "{engine}");
+        assert_eq!(printed, ["kept 64"], "{engine}");
         let replies = received(&text);
         for k in 1..=8u64 {
             let reply = replies.get(&k).cloned().unwrap_or_default();
@@ -750,7 +752,7 @@ fn a_program_that_holds_most_of_its_memory_still_serves_alike_in_both_engines() 
                 reply.starts_with("HTTP/1.1 200 OK\r\n"),
                 "{engine}: {k}: {reply}"
             );
-            assert!(reply.ends_with("held 32"), "{engine}: {k}: {reply}");
+            assert!(reply.ends_with("held 64"), "{engine}: {k}: {reply}");
         }
         runs.push((printed, trace, text));
     }
