@@ -1960,7 +1960,8 @@ def self_test():
                   lambda: os.symlink("main.una", os.path.join(tmp, "examples/kept/src/other.una")))
         for command, bad_doc in (("check", {"schema": "una.diagnostics/1"}),
                                  ("check", {"schema": "una.diagnostics/1", "diagnostics": [{"id": "U2001"}]}),
-                                 ("obligations", {"schema": "una.obligations/1", "obligations": [{"kind": "x"}]})):
+                                 ("obligations", {"schema": "una.obligations/1", "obligations": [{"kind": "x"}]}),
+                                 ("report", {"schema": "una.report/3", "diagnostics": None})):
             scenario2(f"differential: a document without what is compared ({json.dumps(bad_doc)}) from both: INCOMPLETE",
                       "INCOMPLETE", {"h": {command: {"old": bad_doc, "new": bad_doc}}})
         results.append(("differential: a loose case's directives call for its run and its tests",
@@ -2017,6 +2018,17 @@ def self_test():
         results.append(("bound: a manifest that the gate cannot read counts whole",
                         manifest_grants(console.replace("run\n", "run x\n"), None) == {"ita.una: " + console.replace(
                             "run\n", "run x\n")}, []))
+        spec = GRANT_LINE.fullmatch("src/a b.una: grant: clock")
+        results.append(("bound: a `grant:` directive of a file with a blank in its name is read",
+                        spec is not None and spec.group(1) == "clock", []))
+        for section, line in (("sources", "dep\n    path \"../d\""), ("replace", "dep\n    path \"../d\""), ("escapes", "x")):
+            added = manifest_grants(console.replace("run\n", f"{section}\n  {line}\n\nrun\n"), None) - {"console"}
+            results.append((f"bound: a line of `{section}` counts", [a[:len(section) + 1] for a in added] == [section + ":"],
+                            sorted(added)))
+        bare = collections.namedtuple("T", "text")(lambda path: Tree.text(
+            collections.namedtuple("T", "rev read")("vX", lambda _: None), path))
+        results.append(("a base with no CHANGELOG.md stops the gate: no line of it is new",
+                        raises(lambda: window_changelog(bare, Tree(tmp, "HEAD"))), []))
         results.append(refusal_test())
         results.append(failure_test())
 

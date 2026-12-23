@@ -214,7 +214,8 @@ def document(command, code, text, errors=""):
     schema = doc.get("schema") if isinstance(doc, dict) else None
     kind = schema.split("/", 1)[0] if isinstance(schema, str) else None
     if kind == EXPECTED[command] or (code != 0 and kind == REJECTION and doc.get("diagnostics")):
-        name, needed = ITEMS.get(kind, (None, ()))
+        # Any document's `diagnostics` is read item by item (`positions`).
+        name, needed = ITEMS.get(kind, ("diagnostics", ("code",)) if "diagnostics" in doc else (None, ()))
         if name is not None and not (isinstance(doc.get(name), list) and all(
                 isinstance(item, dict) and all(isinstance(item.get(k), str) for k in needed) for item in doc[name])):
             return None, f"exit {code} and a {schema} document whose `{name}` cannot be read"
