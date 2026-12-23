@@ -5,5 +5,3 @@ ita append_copy_memory_budget
 run
   entry main
   max_memory 1
-  grants
-    console

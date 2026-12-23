@@ -451,10 +451,9 @@ kind = "stricter"
 ref = "-"
 issue = 3368
 
-# #2891, a soundness fix: a dependency is checked under its own profile (ADR 0122 rule 50,
-# `spec/30 §12` rule 4), where `v0.5.7` used the root's. A `systems` dependency under an `app` root
-# gains its `overflow` obligation (U5001); an `app` dependency under a `systems` root no longer has
-# one, since `app` integers are unbounded, and the root keeps its own.
+# #2891: a dependency is checked under its own profile (ADR 0122 rule 50, `spec/30 §12` rule 4),
+# where `v0.5.7` used the root's. A `systems` dependency under an `app` root gains its `overflow`
+# obligation (U5001), a soundness fix.
 
 [[change]]
 case = "verification/profile_systems_dependency_under_app_root"
@@ -463,9 +462,54 @@ kind = "fix"
 ref = "-"
 issue = 2891
 
+# The other direction of #2891, a conformance fix: an `app` dependency under a `systems` root no
+# longer has an `overflow` obligation. `spec/18 §3` rule 5 says, at `v0.5.7` too, that "A package
+# whose profile is `app` generates none of these obligations". The root keeps its own.
+
 [[change]]
 case = "verification/profile_app_dependency_under_systems_root"
 edition = "0.5"
-kind = "fix"
-ref = "-"
+kind = "conformance-fix"
+ref = "spec/18 §3 rule 5"
 issue = 2891
+
+# #2658: a constructor inside a constructor whose fields are out of order, with a comment that
+# exempted it at `v0.5.7`, is now not in the canonical form (U7001, `spec/15 §6`).
+
+[[change]]
+case = "fmt/constructor_order_nested"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+[[change]]
+case = "fmt/constructor_order_nested_0_4"
+edition = "0.4"
+kind = "stricter"
+ref = "-"
+issue = 2658
+
+# #3199: `append` and `set` reserve what they allocate, so a run past its memory budget stops with
+# U6003 at that call, where `v0.5.7` stopped at the next call or loop iteration.
+
+[[change]]
+case = "runtime/append_copy_memory_budget"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/11 §7"
+issue = 3199
+
+[[change]]
+case = "runtime/append_memory_budget"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/11 §7"
+issue = 3199
+
+[[change]]
+case = "runtime/set_memory_budget"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/11 §7"
+issue = 3199

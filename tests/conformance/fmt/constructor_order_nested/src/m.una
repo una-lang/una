@@ -11,4 +11,4 @@ pub kind Shape = Dot(at: Point, size: Int) | Blank
 
 pub s() -> Shape = Dot(size: 1, -- size
   at: Point(y: 2, -- inner
-    x: 1))
+  x: 1))

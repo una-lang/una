@@ -1,13 +1,14 @@
--- test: `append` reserves each growth of the buffer of a list it holds alone against the memory budget before it allocates it, so a list that outgrows its budget of 1 MiB stops with U6003 at the `append`, never an abort of the process at the allocator's hard ceiling of twice the budget. The buffer doubles, so its growths are O(log n) for n elements. In the interpreter, 40 bytes an element, the growth from 32,768 to 65,536 elements, 1,310,720 bytes, does not fit, in the conformance runner, which counts no heap besides the reservations, and in `una run`, which counts the heap the process holds and stops at an earlier growth; native code, 8 bytes an element, stops at a later one. Each stops at the `append`, with nothing printed, so the engines agree. Without the reservation the interpreter's runner never stopped, and a run stopped at the loop instead (#3199)
+-- test: `append` reserves each growth of the buffer of a list it holds alone against the memory budget before it allocates it, so a list that outgrows its budget of 1 MiB stops with U6003 at the `append`, never an abort of the process at the allocator's hard ceiling of twice the budget. The buffer doubles, so its growths are O(log n) for n elements. In the interpreter, 40 bytes an element, the growth from 32,768 to 65,536 elements, 1,310,720 bytes, does not fit, in the conformance runner, which counts no heap besides the reservations; `una run`, which counts the heap the process holds, stops at an earlier growth. Without the reservation the runner never stopped, and a run stopped at the loop instead (#3199). The interpreter's case: no `grant` directive, so the native differential does not run it. `crates/una-cli/tests/native.rs` tests that native code stops at an `append` that does not fit, and `append_within_budget` runs in both engines
 -- spec: spec/11 §7
--- grant: console
--- expect: error U6003 at src/main.una:12:11
+-- expect: error U6003 at src/main.una:13:11
 module main
 
+--- Reads `items`, so that the list is used after the loop.
+hold(items: List[Int]) -> Unit = unit
+
 pub main() -> Unit
-  uses @console: Console[print]
 =
   var out: List[Int] = []
   for i in 0..<10000000
     out = out.append(item: i)
-  @console.print("built {out.len}")
+  hold(out)
