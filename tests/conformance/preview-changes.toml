@@ -367,13 +367,6 @@ ref = "-"
 issue = 3257
 
 [[change]]
-case = "types/dense_f32_kind_earlier_field_uses"
-edition = "0.5"
-kind = "stricter"
-ref = "-"
-issue = 3257
-
-[[change]]
 case = "types/dense_f32_kind_later_values"
 edition = "0.5"
 kind = "stricter"
@@ -426,3 +419,53 @@ edition = "0.5"
 kind = "fix"
 ref = "-"
 issue = 3212
+
+# #3505: new cases that the first full run of the differential found with no entry. (That run also
+# found that both binaries give the same diagnostics on `types/dense_f32_kind_earlier_field_uses`,
+# so its entry, added in this window, named no change and is removed.)
+#
+# #2894: `v0.5.7` accepts a `start` of a `diverges` function inside `on stop`, the candidate
+# reports U3027 at the call (`spec/26 §5` rule 4).
+
+[[change]]
+case = "authority/on_stop_start_diverges"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 2894
+
+# #3368: `v0.5.7` accepts a package function `to_f32` on a `Decimal[s]`, and an import of one; the
+# candidate reports U1002 at the name (`spec/29 §18` rule 6).
+
+[[change]]
+case = "names/decimal_to_f32_function"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3368
+
+[[change]]
+case = "project/ita_path_dep_0_5_decimal_to_f32_import_error"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3368
+
+# #2891, a soundness fix: a dependency is checked under its own profile (ADR 0122 rule 50,
+# `spec/30 §12` rule 4), where `v0.5.7` used the root's. A `systems` dependency under an `app` root
+# gains its `overflow` obligation (U5001); an `app` dependency under a `systems` root no longer has
+# one, since `app` integers are unbounded, and the root keeps its own.
+
+[[change]]
+case = "verification/profile_systems_dependency_under_app_root"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2891
+
+[[change]]
+case = "verification/profile_app_dependency_under_systems_root"
+edition = "0.5"
+kind = "fix"
+ref = "-"
+issue = 2891
