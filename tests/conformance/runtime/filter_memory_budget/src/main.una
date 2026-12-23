@@ -1,6 +1,6 @@
--- test: `filter` reserves each growth of its result against the memory budget before it allocates it, together with the heap of the element it keeps there. Its list holds 32,768 integers, the 16,385th of them 2^(2^22), whose clone allocates 65,537 limbs, 524,296 bytes. `filter` keeps them all, so when it keeps that one its buffer grows from 16,384 to 32,768 elements, 655,360 bytes at 40 bytes an element in the interpreter: with the clone's 524,296 bytes, 1,179,656 bytes, more than 1 MiB, so the run stops with U6003 at the call, never an abort of the process. Either alone fits: without the growth's reservation, or without the clone's heap in it, the run printed "filter 32768". The list is built by `append`, which reserves each growth of its buffer (#3199), at most 655,360 bytes here, and moves the wide integer in without a clone. The conformance runner counts no heap besides these reservations; `una run`, which also counts the heap the process holds, stops earlier, at an `append`, since the list is itself more than 1 MiB. The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list 8 bytes an element and its point of U6003 differs (#2983)
+-- test: `filter` reserves each growth of its result against the memory budget before it allocates it, together with the heap of the element it keeps there. Its list holds 32,768 integers, the 16,385th of them 2^(2^22), whose clone allocates 65,537 limbs, 524,296 bytes. `filter` keeps them all, so when it keeps that one its buffer grows from 16,384 to 32,768 elements, 655,360 bytes at 40 bytes an element in the interpreter: with the clone's 524,296 bytes, 1,179,656 bytes, more than 1 MiB, so the run stops with U6003 at the call, never an abort of the process. Either alone fits: without the growth's reservation, or without the clone's heap in it, the run printed "filter 32768". The list is built by `append`, which reserves each growth of its buffer (#3199), at most 655,360 bytes here, and moves the wide integer in without a clone. The conformance runner counts no heap besides these reservations; `una run`, which also counts the heap the process holds, stops earlier with U6003, in the loop of `wide`. The wide integer is built by products with a small factor, since squaring it in one step passes the hard ceiling of twice the budget, where the process aborts. The interpreter's case: no `grant` directive, so the native differential does not run it, since native code builds the list 8 bytes an element and its point of U6003 differs (#2983)
 -- spec: spec/11 §7
--- expect: error U6003 at src/main.una:32:16
+-- expect: error U6003 at src/main.una:35:16
 module main
 
 --- The integers from 0 below `n`, grown one `append` at a time.
@@ -11,12 +11,15 @@ numbers(n: Int) -> List[Int]
     out = out.append(item: i)
   out
 
---- 2 to the power 2^k, by k squarings.
-wide(k: Int) -> Int
+--- 2 to the power n * 2^16, by n products with the factor 2^(2^16).
+wide(n: Int) -> Int
 =
-  var w = 2
-  for i in 0..<k
-    w = w * w
+  var part = 2
+  for i in 0..<16
+    part = part * part
+  var w = 1
+  for i in 0..<n
+    w = w * part
   w
 
 --- The length of `items`, at a call, where both engines check the memory budget.
@@ -26,7 +29,7 @@ pub main() -> Unit
   uses @console: Console[print]
 =
   var items = numbers(16384)
-  items = items.append(item: wide(22))
+  items = items.append(item: wide(64))
   for i in 0..<16383
     items = items.append(item: i)
   const kept = items.filter(keep: fn(i) -> i >= 0)
