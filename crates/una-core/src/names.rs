@@ -1,5 +1,6 @@
-//! The names an expression of Core IR reads, which the native backend and the interpreter use
-//! to find the last use of a binding (#30, #201).
+//! The names an expression of Core IR reads: the native backend finds the last use of a binding
+//! by them (#30, #201), and the interpreter what a lambda or a task captures. The interpreter
+//! finds last uses by an index of them, [`crate::LastUse`] (#3507).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -237,100 +238,6 @@ fn visit_rhs(rhs: &Rhs, read: &mut dyn FnMut(&str, Option<usize>)) {
 /// reads: every read there, a field read too, is a read of the whole binder (#3065).
 fn captured(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
     visit(expr, &mut |name, _| read(name, None));
-}
-
-/// Every binder that `expr` introduces, in it and in the lambdas and predicates it makes. Core
-/// binders are unique in a declaration, so a name `expr` binds is bound nowhere else: a read of
-/// it in `expr` reads that binding.
-pub fn binders<'e>(expr: &'e Expr, out: &mut BTreeSet<&'e str>) {
-    let rhs_binders = |rhs: &'e Rhs, out: &mut BTreeSet<&'e str>| match rhs {
-        Rhs::Lambda { params, body, .. } => {
-            out.extend(params.iter().map(|(name, _)| name.as_str()));
-            binders(body, out);
-        }
-        Rhs::Checked { it, predicate, .. } => {
-            out.insert(it.as_str());
-            binders(predicate, out);
-        }
-        _ => {}
-    };
-    match expr {
-        Expr::Atom { .. } | Expr::Fail { .. } | Expr::Exit { .. } | Expr::Unreachable { .. } => {}
-        Expr::Let {
-            name, value, body, ..
-        } => {
-            out.insert(name.as_str());
-            match value.as_ref() {
-                Bound::Rhs(rhs) => rhs_binders(rhs, out),
-                Bound::Expr(inner) => binders(inner, out),
-            }
-            binders(body, out);
-        }
-        Expr::LetTuple { names, body, .. } => {
-            out.extend(names.iter().map(|(name, _)| name.as_str()));
-            binders(body, out);
-        }
-        Expr::Loop {
-            source,
-            var,
-            state,
-            body,
-            on_stop,
-            ..
-        } => {
-            out.insert(var.0.as_str());
-            out.extend(state.iter().map(|(name, _)| name.as_str()));
-            if let LoopSource::Until { cond, .. } = source.as_ref() {
-                binders(cond, out);
-            }
-            binders(body, out);
-            if let Some(on_stop) = on_stop {
-                out.extend(on_stop.state.iter().map(|(name, _)| name.as_str()));
-                binders(&on_stop.body, out);
-            }
-        }
-        Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
-            tasks.iter().for_each(|task| binders(task, out));
-        }
-        Expr::TogetherFor { var, task, .. } => {
-            out.insert(var.0.as_str());
-            binders(task, out);
-        }
-        Expr::If {
-            then, otherwise, ..
-        } => {
-            binders(then, out);
-            binders(otherwise, out);
-        }
-        Expr::Case {
-            arms, otherwise, ..
-        } => {
-            for arm in arms {
-                out.extend(arm.binds.iter().flatten().map(String::as_str));
-                binders(&arm.body, out);
-            }
-            if let Some(otherwise) = otherwise {
-                binders(otherwise, out);
-            }
-        }
-        Expr::Handle {
-            body,
-            error,
-            handler,
-        } => {
-            out.insert(error.as_str());
-            binders(body, out);
-            binders(handler, out);
-        }
-        Expr::Attempt { body, .. } | Expr::Within { body, .. } | Expr::Tasks { body, .. } => {
-            binders(body, out);
-        }
-        Expr::Start { task, .. } | Expr::Quiet { body: task, .. } => binders(task, out),
-        Expr::With { cap, body, .. } => {
-            out.insert(cap.as_str());
-            binders(body, out);
-        }
-    }
 }
 
 /// Whether `program` has a `tasks` statement in a function or a handler's operation (`spec/27

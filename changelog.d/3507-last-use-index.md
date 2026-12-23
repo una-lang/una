@@ -1,0 +1,3 @@
+- **`una run` and `una test` no longer need memory quadratic in the length of a function** (#3507, `spec/11 §7`). To update a value in place, the interpreter asks at each binding whether later code still reads it, and since #3065 it kept a set of names for each answer, also at each read of a record's field: a function that makes 2,000 records in a row, which ran within 8 MiB on `v0.5.7`, stopped with U6003 at 256 MiB, or was aborted by the allocator within a smaller budget. It now keeps one index of the reads of each function it runs, linear in the function's size, however deep its lambdas nest. What the index takes is counted against `--max-memory` before it is allocated, so one that does not fit stops the run with U6003. No result changes.
+editions: none
+kind: none

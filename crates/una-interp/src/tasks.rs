@@ -61,13 +61,12 @@ pub(crate) struct Run<'p, 'w> {
     pub(crate) installs: RefCell<BTreeMap<String, usize>>,
     /// The id of the next `within`, unique in the run.
     pub(crate) next_within: Cell<u64>,
-    /// The names each expression reads, computed once (`una_core::vars`).
-    pub(crate) reads: RefCell<HashMap<*const Expr, Rc<BTreeSet<String>>>>,
-    /// How each expression reads its binders, whole or one field at a time, computed once
-    /// (`una_core::field_reads`, #3065).
-    pub(crate) field_reads: RefCell<HashMap<*const Expr, Rc<una_core::FieldReads>>>,
-    /// The names each loop body binds, computed once (`una_core::binders`).
-    pub(crate) binders: RefCell<HashMap<*const Expr, Rc<BTreeSet<&'p str>>>>,
+    /// Where each body that has run reads and binds each name (#3507): every task asks it
+    /// whether a binding is dead.
+    pub(crate) last_use: RefCell<una_core::LastUse<'p>>,
+    /// The names that the body of each lambda and each started task reads, computed once
+    /// (`una_core::vars`): making one captures their bindings.
+    pub(crate) captures: RefCell<HashMap<*const Expr, Rc<BTreeSet<String>>>>,
     /// The process key of keyed hashing, read before the run when its code can make a hash
     /// table (`spec/28 §1` rule 3), else `None`. Each new table, in any task, takes a key from
     /// it.
@@ -144,9 +143,8 @@ impl<'p, 'w> Run<'p, 'w> {
             stop_after: Cell::new(None),
             installs: RefCell::new(BTreeMap::new()),
             next_within: Cell::new(0),
-            reads: RefCell::new(HashMap::new()),
-            field_reads: RefCell::new(HashMap::new()),
-            binders: RefCell::new(HashMap::new()),
+            last_use: RefCell::default(),
+            captures: RefCell::new(HashMap::new()),
             hashing: RefCell::new(None),
             trace: RefCell::new(Vec::new()),
             written: Cell::new(0),
