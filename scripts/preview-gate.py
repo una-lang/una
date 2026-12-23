@@ -77,10 +77,13 @@ amendment of 2026-12-10, the rule 6 kind "looser"; #3478), at both stages:
     "except where the spec says it is valid"; whether the rule makes the program valid is
     review's;
   - a case or program that gains authority or trust fails, with no exception: a spec of its
-    `grant:` directives, of its manifest's grants (each with its limit lines), `may` ceilings
-    or trusted modules (`manifest_grants`) at the candidate that BASE's have not; a program
-    that BASE has not, new or renamed, gains every spec it has, and a conformance fix of a
-    deleted case, or of one moved to another edition, fails. Labels are review's.
+    `grant:` directives, of its manifests' grants (each with its limit lines), `may` ceilings,
+    trusted modules, escapes, sources or replacements (`manifest_grants`; a dependency's
+    manifest inside the case counts too) at the candidate that BASE's have not; a program
+    that BASE has not, new or renamed, gains every spec it has. A program of the hunt's slice is
+    read from its generated files. Where the candidate has no such program, its grants are
+    unknown, so a conformance fix of it fails, as one of a deleted case, or of one moved to
+    another edition, does. Labels are review's.
 Item 3 bounds conformance fixes only, and rule 17 lets a soundness or security fix change any
 edition, so `fix` is not bound so.
 
@@ -132,6 +135,7 @@ sys.dont_write_bytecode = True  # the gate's clone stays exact
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "preview-gate"))
 import differential  # noqa: E402
 import hunt_slice  # noqa: E402
+import manifest as manifest_reader  # noqa: E402
 
 CONFORMANCE = "tests/conformance"
 CHANGES = CONFORMANCE + "/preview-changes.toml"
@@ -162,7 +166,7 @@ SPEC_RULE = re.compile(r"spec/([0-9]{2}) §([0-9]+)(?: rule ([0-9]+))?")
 KIND_CLAUSE = re.compile(r"\bkind:((?:(?!\bkind:)[^)\n])*)", re.IGNORECASE)
 # A `grant:` directive of a case, as `directives` keeps it: `grant: <spec>` in a single file,
 # `<file>: grant: <spec>` in a package.
-GRANT_LINE = re.compile(r"(?:\S+\.una: )?grant: (.*)")
+GRANT_LINE = re.compile(r"(?:.*?\.una: )?grant: (.*)")
 
 
 def says_kind(line, word):
@@ -243,7 +247,10 @@ def rule6(e, edition, changelog):
 def bound(e, edition, loosens, gained, changelog):
     """Why a `conformance-fix` entry does not keep its bound, or None (ADR 0121 amendment of
     2026-12-22, item 3; #3478). `loosens`: a refused program becomes accepted; `gained`: the
-    grant specs the case or program gains."""
+    grant specs the case or program gains, or None when they are unknown."""
+    if gained is None:
+        return ("the candidate has no program of this path, so its grants are unknown and the entry cannot "
+                "be held to its bound (ADR 0121 amendment of 2026-12-22, item 3)")
     if gained:
         return (f"it gains the grant {', '.join(sorted(gained))}, which widens authority: a "
                 "conformance fix never does (ADR 0121 amendment of 2026-12-22, item 3)")
@@ -269,12 +276,15 @@ class Tree:
         self.rev = rev
         self.commit = git(repo, "rev-parse", "--verify", rev + "^{commit}").decode().strip()
         self.blobs = {}  # path -> blob id, for every file of the revision
+        self.odd = []  # the paths that are no regular file: a symbolic link, a submodule
         out = git(repo, "ls-tree", "-r", "-z", "--full-tree", self.commit)
         for record in out.split(b"\0"):
             if not record:
                 continue
             meta, path = record.split(b"\t", 1)
             mode, kind, blob = meta.split(b" ")
+            if mode not in (b"100644", b"100755"):
+                self.odd.append(path.decode("utf-8", "surrogateescape"))
             if kind == b"blob":
                 self.blobs[path.decode("utf-8", "surrogateescape")] = blob.decode()
         self.cache = {}
@@ -387,12 +397,18 @@ def manifest_edition(una_toml, ita_una, where):
         if len(found) != 1 or not EDITION.fullmatch(found[0]):
             raise Unreadable(f"{where}/ita.una: no single edition line")
         return found[0]
-    found = re.findall(r'^\s*edition\s*=\s*"([^"]*)"\s*$', una_toml, re.MULTILINE)
-    if not found:
+    try:
+        package = tomllib.loads(una_toml).get("package", {})
+        found = package.get("edition") if isinstance(package, dict) else None
+    except tomllib.TOMLDecodeError:
+        # A case of a una.toml that does not parse: its edition line is read alone.
+        lines = re.findall(r'^\s*edition\s*=\s*"([^"]*)"\s*$', una_toml, re.MULTILINE)
+        found = lines[0] if len(lines) == 1 else None
+    if found is None and "edition" not in una_toml:
         return "0.1"  # spec/13 §7: a una.toml with no edition is edition 0.1
-    if len(found) != 1 or not EDITION.fullmatch(found[0]):
+    if not isinstance(found, str) or not EDITION.fullmatch(found):
         raise Unreadable(f"{where}/una.toml: no single edition")
-    return found[0]
+    return found
 
 
 def directives(data, where):
@@ -434,16 +450,21 @@ def cases(tree):
             dirs.add("/".join(parts[:-1]))
     members = collections.defaultdict(dict)
     singles = {}
+    lost = []
     for p in paths:
         parts = rel[p].split("/")
-        if len(parts) < 2 or any(part.startswith(".") for part in parts):
-            continue
+        if len(parts) < 2:
+            continue  # the directory's own README.md and preview-changes.toml
         owner = next(("/".join(parts[:i]) for i in range(2, len(parts))
                       if "/".join(parts[:i]) in dirs), None)
         if owner is not None:
             members[owner][rel[p][len(owner) + 1:]] = tree.blobs[p]
         elif len(parts) == 2 and parts[1].endswith(".una"):
             singles[rel[p]] = p
+        else:
+            lost.append(p)
+    if lost:
+        raise Unreadable(f"{tree.rev}: {len(lost)} files under {CONFORMANCE} are in no case, the first {lost[0]}")
     loose = loose_edition(tree)
     reads = [prefix + d + "/" + f for d, files in members.items() for f in files
              if f.endswith(".una") or f in ("una.toml",)]
@@ -501,28 +522,10 @@ def source_edited(base, cand, was, now):
                for n in differing)
 
 
-def ita_tree(text):
-    """The lines of an `ita.una` as a tree by indentation: [(line, children)], blank lines and
-    comment lines (`--`) left out."""
-    root = []
-    stack = [(-1, root)]
-    for line in text.splitlines():
-        word = line.strip()
-        if not word or word.startswith("--"):
-            continue
-        indent = len(line) - len(line.lstrip(" \t"))
-        while stack[-1][0] >= indent:
-            stack.pop()
-        node = (word, [])
-        stack[-1][1].append(node)
-        stack.append((indent, node[1]))
-    return root
-
-
 def whole(node):
     """A line and every line below it, as one spec (H2 of the review of #3488: a grant and its
     limit lines are one grant; dropping or moving a limit widens it)."""
-    word, children = node
+    word, children = node  # a `manifest.Line`
     return word + ("" if not children else " { " + "; ".join(sorted(whole(c) for c in children)) + " }")
 
 
@@ -549,12 +552,18 @@ def manifest_grants(ita, toml):
       - each capability of a `may` line of `needs`, `trust` or `boundaries`, after the section
         and the first word of the line above it (the package or the module), a ceiling the
         package grants (spec/30 §3 rule 1, ADR 0093);
-      - each module of a `trust` line and of `trusted`.
+      - each module of a `trust` line and of `trusted`;
+      - each line of `escapes`, `sources` and `replace`: the unchecked escapes allowed, and where
+        dependencies come from.
     In `una.toml`, `[run] grants`, and the rest of the file as one spec, so that any other change
-    counts (fail closed); a file that does not read gives its whole text."""
+    counts (fail closed); a file that does not read (`manifest.py`) gives its whole text."""
     if ita is not None:
         found = set()
-        for section, lines in ita_tree(ita):
+        try:
+            sections = manifest_reader.sections(ita)
+        except manifest_reader.Unread:
+            return {"ita.una: " + ita}
+        for section, lines in sections.items():
             for word, children in lines:
                 if section == "run" and (word == "grants" or word.startswith("grants ")):
                     if word != "grants":
@@ -570,6 +579,8 @@ def manifest_grants(ita, toml):
                             found |= {f"{section} {owner}: may {c}" for c in capabilities(line[4:])}
                 elif section == "trusted":
                     found.add(f"trusted: {word}")
+                elif section in ("escapes", "sources", "replace"):
+                    found.add(f"{section}: {whole((word, children))}")
         return found
     if toml is not None:
         try:
@@ -584,29 +595,42 @@ def manifest_grants(ita, toml):
     return set()
 
 
-def case_grants(tree, case):
-    """The grant specs of a conformance case: those of its `grant:` directives and of its
-    manifest's grants."""
-    found = {m.group(1) for line in case.expect[0] for m in [GRANT_LINE.fullmatch(line)] if m}
-    names = dict(case.files)
-    if "ita.una" in names or "una.toml" in names:
-        found |= manifest_grants(tree.text(file_path(case, "ita.una")) if "ita.una" in names else None,
-                                 tree.text(file_path(case, "una.toml")) if "una.toml" in names else None)
+def files_grants(files):
+    """The specs of every manifest of a program, given its files by path: its own, and, after
+    their directory, those of the packages inside it (a path dependency)."""
+    found = set()
+    for path, data in files.items():
+        where, _, name = path.rpartition("/")
+        if name in ("ita.una", "una.toml"):
+            text = data.decode("utf-8", "backslashreplace")
+            specs = manifest_grants(text if name == "ita.una" else None, text if name == "una.toml" else None)
+            found |= {f"{where}: {s}" for s in specs} if where else specs
     return found
 
 
-def program_grants(tree, table, path, conformance):
+def case_grants(tree, case):
+    """The grant specs of a conformance case: those of its `grant:` directives and of its
+    manifests."""
+    found = {m.group(1) for line in case.expect[0] for m in [GRANT_LINE.fullmatch(line)] if m}
+    return found | files_grants({name: tree.read(file_path(case, name)) for name, _ in case.files
+                                 if name.rpartition("/")[2] in ("ita.una", "una.toml")})
+
+
+def program_grants(tree, table, path, conformance, generated):
     """The grant specs of a program of stage 2 at one revision, by its entry path, or None when
-    the revision does not have it: a conformance case's, or its package manifest's."""
+    the revision does not have it: a conformance case's, those of a program of the hunt's slice,
+    whose files at this revision `generated` holds, or a package's of the repository."""
     if path in table:
         return case_grants(tree, table[path])
     if conformance:
         return None
-    ita = tree.text(f"{path}/ita.una", required=False)
-    toml = tree.text(f"{path}/una.toml", required=False)
-    if ita is None and toml is None:
+    if path in generated:
+        return files_grants(generated[path])
+    files = {p[len(path) + 1:]: p for p in tree.blobs if p.startswith(path + "/")}
+    if "ita.una" not in files and "una.toml" not in files:
         return None
-    return manifest_grants(ita, toml)
+    return files_grants({name: tree.read(p) for name, p in files.items()
+                         if name.rpartition("/")[2] in ("ita.una", "una.toml")})
 
 
 def ledger(tree):
@@ -619,7 +643,7 @@ def ledger(tree):
 def window_changelog(base, cand):
     """The rule 6 entries of the window: the candidate's CHANGELOG.md lines that BASE does not
     have, and the candidate's changelog fragments."""
-    old = set((base.text("CHANGELOG.md", required=False) or "").splitlines())
+    old = set(base.text("CHANGELOG.md").splitlines())
     lines = [line for line in cand.text("CHANGELOG.md").splitlines() if line not in old]
     for path in sorted(p for p in cand.blobs if p.startswith("changelog.d/") and p.endswith(".md")):
         lines += cand.text(path).splitlines()
@@ -658,10 +682,12 @@ def error_codes(expect):
 
 
 def refused(expect):
-    """Whether a case's expectations refuse the program: an error that `una check` reports. A
+    """Whether a case's expectations refuse the program: an error that `una check` reports, an
+    `error` line that does not read as one included. A
     run-time fault (U6xxx, a run of a program the check accepts) is no refusal, as at stage 2,
     which reads `una check` alone (M2 of the review of #3488: a crash fix is a conformance fix)."""
-    return any(not code.startswith("U6") for code in error_codes(expect))
+    return any("expect: error" in line and not (ERROR.search(line) and ERROR.search(line).group(1).startswith("U6"))
+               for line in expect[0])
 
 
 def non_outcome(expect):
@@ -699,6 +725,11 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
     scope = preview_editions(base) | preview_editions(cand) | set(EDITIONS)
     log.append("editions compared: " + ", ".join(sorted(scope)))
     started = time.monotonic()
+    for tree in (base, cand):
+        for path in tree.odd:
+            if path.startswith((CONFORMANCE + "/", hunt_slice.GENERATORS + "/")
+                               + tuple(prefix + "/" for _, prefix, _ in differential.PACKAGE_SOURCES)):
+                raise Unreadable(f"{tree.rev}: {path} is not a regular file, which the gate does not compare")
     old, new = cases(base), cases(cand)
     names, unsettled = ledger(cand)
     _, base_unsettled = ledger(base)
@@ -735,7 +766,7 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
                + f"; unchanged {unchanged}, renamed with identical files {len(renamed)}, "
                f"changed {len(changes)}; {time.monotonic() - started:.1f} s")
     log += [f"  renamed: {r}" for r in renamed]
-    differences = {}
+    differences, slice_programs, contents = {}, [], {}
     if binaries is not None:
         started = time.monotonic()
         try:
@@ -744,7 +775,7 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
                 base, cand, scope, cases, manifest_edition, binaries[0], binaries[1], jobs, log,
                 extra=(slice_programs, contents),
                 **({"volatile": volatile} if volatile else {}))
-        except differential.VolatileError as error:
+        except (differential.VolatileError, manifest_reader.Unread) as error:
             raise Unreadable(str(error)) from None
         for program, detail in found:
             differences.setdefault((entry_path(program), program.edition), []).append((program, detail))
@@ -780,11 +811,14 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
         if used.get(key, {}).get("kind") != "conformance-fix":
             return set()
         conformance = key[0] in old or key[0] in new
-        before = program_grants(base, old, key[0], conformance)
-        after = program_grants(cand, new, key[0], conformance)
+        before, after = (program_grants(tree, table, key[0], conformance, {
+            p.path: {name: contents[blob] for name, blob in p.files}
+            for p in slice_programs if p.path == key[0] and p.revision in (revision, "both")})
+            for tree, table, revision in ((base, old, "base"), (cand, new, "candidate")))
         # A program the base has not (a new or renamed one) gains every grant it has (H1 of the
-        # review of #3488).
-        return set() if after is None else after - (before or set())
+        # review of #3488). One the candidate has not gains what nobody can read: unknown (H2 of
+        # the review of #2888).
+        return None if after is None else after - (before or set())
     for key, (what, was, now) in sorted(changes.items()):
         path, edition = key
         e = used.get(key)
@@ -793,7 +827,7 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
             failures.append(f"{head}: no justification in {CHANGES} added since {base_rev}")
             continue
         problem = check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spec_problems,
-                        gained(key) if now is not None else set())
+                        gained(key))
         if problem:
             failures.append(f"{head}: {e['kind']} {e['ref']!r} (#{e['issue']}): {problem}")
         else:
@@ -1000,6 +1034,12 @@ def main(argv):
 
 # --- self-test: the conformance of ADR 0121 rule 12, on a repository made for it -----------------
 
+def refusal_test():
+    """An `error` expectation that does not read still refuses the program; a run-time fault does not."""
+    return ("bound: a refused case whose `error` line does not read is still refused",
+            refused((("expect: error U2001",), ())) and not refused((("expect: error U6003 at m.una:1:1",), ())), [])
+
+
 def self_test():
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
@@ -1073,6 +1113,10 @@ def self_test():
         kept = "ita kept\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry m\n  grants\n    console\n"
         write("examples/kept/ita.una", kept)
         write("examples/kept/src/main.una", "module m\n-- key: kept\n")
+        # One package of each other part of the corpus: a part with none makes the gate INCOMPLETE.
+        for part in ("docs/std/examples/std.x/Kept", "scripts/security-hunt/fixtures/corpus/kept"):
+            write(f"{part}/ita.una", kept)
+            write(f"{part}/src/main.una", "module m\n")
         sh("add", "-A")
         sh("commit", "-q", "-m", "base")
         sh("tag", "v0.6.0")
@@ -1522,6 +1566,13 @@ def self_test():
             f.write("#!/bin/sh\nexit 2\n")
         os.chmod(broken, 0o755)
 
+        def raises(call):
+            try:
+                call()
+            except Unreadable:
+                return True
+            return False
+
         def scenario2(name, expected, behavior, edits=lambda: None, bins=None, hunt=None,
                       override=False, env=None, want_log=None):
             with open(behavior_file, "w", encoding="utf-8") as f:
@@ -1825,9 +1876,113 @@ def self_test():
             home = differential.itaoca(work, (("p", "7"),))
             at = os.path.join(home, "registry", hashlib.sha256(b"p").hexdigest(), "root-version")
             with open(at, encoding="utf-8") as f:
-                results.append(("hunt slice: a program's Itaoca holds its floors and nothing else",
+                results.append(("hunt slice: an Itaoca holds the floors and nothing else",
                                 f.read() == "7\n" and len(os.listdir(os.path.join(home, "registry"))) == 1, []))
-        hunt_slice.self_test(results, differential.Program)
+        hunt_slice.self_test(results, differential)
+        manifest_reader.self_test(results)
+
+        # H1 of the review of #2888: a manifest that the gate read otherwise than `una` hid a
+        # server, or an entry's run.
+        def packaged(text, where="examples/demo", name="ita.una"):
+            def edits():
+                write(f"{where}/{name}", text)
+                write(f"{where}/src/main.una", "module m\n-- key: demo\n")
+            return edits
+        top = "ita demo\n  version 0.1.0\n  edition 0.5\n\n"
+        served = 'run  -- the server\n  entry m\n  grants\n    serve "http://127.0.0.1:1"\n'
+        for name, text in (("a comment on the `run` line of a server", top + served),
+                           ("a comment line at column 1 in the `run` of a server",
+                            top + served.replace("run  -- the server\n", "run\n-- the server\n")),
+                           ("a `serve` section and no `serve` grant", top + "serve\n  module m\n"),
+                           ("a `run` section that names nothing to run", top + "run\n  grants\n    console\n"),
+                           ("a manifest that the gate cannot read", top + "run\n   entry m\n")):
+            scenario2(f"differential: examples/: {name}: INCOMPLETE", "INCOMPLETE", {}, packaged(text),
+                      want_log="not run with `una run`: examples/demo")
+        for name, text in (("entry", "run  -- it\n  entry m\n"), ("driver", "drive  -- it\n  module m\n  ticks 5\n")):
+            scenario2(f"differential: examples/: a comment on the line of the {name}'s section does not hide its run: FAIL",
+                      "FAIL", {"demo": run_differs}, packaged(top + text))
+        scenario2("differential: examples/: the entry of a una.toml runs: FAIL", "FAIL", {"demo": run_differs},
+                  packaged('[package]\nname = "d"\nedition = "0.3"  # it\n\n[run]\nentry = "m"\n', name="una.toml"))
+        scenario2("differential: a package below the depth of examples/ stops the gate", "UNREADABLE", {},
+                  packaged(top, "examples/group/demo"))
+        corpus_dir = "scripts/security-hunt/fixtures/corpus/demo"
+        scenario2("differential: the hunt's corpus: an entry runs: FAIL", "FAIL", {"demo": run_differs},
+                  packaged(top + "run\n  entry m\n", corpus_dir))
+        scenario2("differential: the hunt's corpus: a server that a binary accepts: INCOMPLETE", "INCOMPLETE", {},
+                  packaged(top + served, corpus_dir))
+        scenario2("differential: the hunt's corpus: a server that both binaries reject has no run to miss: passes", "PASS",
+                  {"demo": {"check": {"old": diag, "new": diag}}}, packaged(top + served, corpus_dir),
+                  want_log="not run with `una run`: " + corpus_dir)
+        for part in ("examples/kept", "docs/std/examples/std.x/Kept", "scripts/security-hunt/fixtures/corpus/kept"):
+            scenario2(f"differential: no package under the part of {part}: INCOMPLETE", "INCOMPLETE", {},
+                      lambda p=part: sh("rm", "-r", "-q", p))
+        scenario2("differential: a loose case of a compared edition: INCOMPLETE", "INCOMPLETE", {},
+                  lambda: (write(SEAL, 'pub const SEAL: &str = "edition 0.4";\n'),
+                           write(f"{CONFORMANCE}/types/loose2.una", case(["ok"]))))
+        scenario2("differential: a file of tests/conformance in no case stops the gate", "UNREADABLE", {},
+                  lambda: write(f"{CONFORMANCE}/types/lost/src/main.una", case(["ok"])))
+        scenario2("differential: a symbolic link in the corpus stops the gate", "UNREADABLE", {},
+                  lambda: os.symlink("main.una", os.path.join(tmp, "examples/kept/src/other.una")))
+        for command, bad_doc in (("check", {"schema": "una.diagnostics/1"}),
+                                 ("check", {"schema": "una.diagnostics/1", "diagnostics": [{"id": "U2001"}]}),
+                                 ("obligations", {"schema": "una.obligations/1", "obligations": [{"kind": "x"}]})):
+            scenario2(f"differential: a document without what is compared ({json.dumps(bad_doc)}) from both: INCOMPLETE",
+                      "INCOMPLETE", {"h": {command: {"old": bad_doc, "new": bad_doc}}})
+        results.append(("differential: a loose case's directives call for its run and its tests",
+                        differential.commands_for("conformance", (("expect: test-pass a", "grant: console"), ()))[:2]
+                        == (("check", "obligations", "report", "core", "run", "test"), ("console",)), []))
+        results.append(("a una.toml edition with a comment is read, and one that is no text stops the gate",
+                        manifest_edition('[package]\nedition = "0.3"  # it\n', None, "x") == "0.3"
+                        and raises(lambda: manifest_edition("[package]\nedition = 0.3\n", None, "x")), []))
+
+        # H2 of the review of #2888: the grants of a program of the slice are in no tree of git.
+        def granting(grants, revisions=("candidate",), changed=""):
+            def make(_base, _cand, _scope, _log, program):
+                programs, contents = [], {}
+                for revision in revisions:
+                    text = "ita s\n  edition 0.4\n\nrun\n  entry m\n  grants\n    console\n" \
+                        + (grants if revision != "base" else "")
+                    files = {"ita.una": text.encode(), "src/main.una": b"module m\n-- key: s\n" + (
+                        changed.encode() if revision != "base" else b"")}
+                    contents.update({f"{revision}:{n}": data for n, data in files.items()})
+                    programs.append(program("hunt-slice", "hunt/s", "0.4", revision,
+                                            tuple((n, f"{revision}:{n}") for n in files),
+                                            ("check", "obligations", "report", "core"), (), (), ()))
+                return programs, contents, ()
+            return make
+
+        def slice_fix():
+            write(CHANGES, changes(("hunt/s", "0.4", "conformance-fix", "spec/13 §7", 11)))
+            write("changelog.d/11-h.md", "- **x** (#11, `spec/13 §7`, a change of the edition `0.4` preview; "
+                                         "kind: conformance fix)\n")
+        s_differs = {"s": {"report": {"new": {"schema": "una.report/3", "native": {"linker": "x"},
+                                              "proven": {"semantic": 1}}}}}
+        for name, verdict, hunt in (
+                ("a new program with grants gains them: fails", "FAIL", granting("    clock\n")),
+                ("a program that gains a grant fails", "FAIL", granting("    clock\n", ("base", "candidate"))),
+                ("a program with the same grants passes", "PASS", granting("", ("base", "candidate"), "-- x\n")),
+                ("a program of both releases passes", "PASS", granting("    clock\n", ("both",))),
+                ("a program that the candidate has not has unknown grants: fails", "FAIL", granting("", ("base",)))):
+            scenario2(f"differential: bound: the hunt's slice: {name}", verdict, s_differs, slice_fix, hunt=hunt)
+
+        def nested(grants):
+            def edits():
+                write("examples/kept/dep/ita.una", "ita dep\n  version 0.1.0\n  edition 0.5\n" + grants)
+                write(CHANGES, changes(("examples/kept", "0.5", "conformance-fix", "spec/13 §7", 13)))
+                write("changelog.d/13-k.md", "- **k** (#13, `spec/13 §7`, a change of the edition `0.5` preview; "
+                                             "kind: conformance fix)\n")
+            return edits
+        scenario2("differential: bound: trust gained in the manifest of a dependency inside the package fails", "FAIL",
+                  kept_differs, nested("\ntrusted\n  dep\n"))
+        scenario2("differential: bound: such a dependency with no grant passes", "PASS", kept_differs, nested(""))
+        console = "ita x\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry m\n  grants\n    console\n"
+        results.append(("bound: a comment hides no grant, and changes none",
+                        manifest_grants(console.replace("run\n", "run -- c\n").replace("console", "console  -- c"), None)
+                        == manifest_grants(console, None) == {"console"}, []))
+        results.append(("bound: a manifest that the gate cannot read counts whole",
+                        manifest_grants(console.replace("run\n", "run x\n"), None) == {"ita.una: " + console.replace(
+                            "run\n", "run x\n")}, []))
+        results.append(refusal_test())
 
         # M3 of the review of #3385: a previous una that is not the digest-checked archive.
         tag_commit = git(tmp, "rev-parse", "v0.6.0^{commit}").decode().strip()
