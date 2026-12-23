@@ -19,6 +19,7 @@ pub mod http;
 mod ir;
 pub mod json;
 mod label;
+mod last_use;
 mod names;
 mod print;
 mod text;
@@ -92,6 +93,7 @@ impl TestKeyword {
 }
 
 pub use label::{Accepts, Label, Level, Names, counters as label_counters};
-pub use names::{FieldReads, binders, field_reads, has_tasks, read_counts, rhs_vars, vars};
+pub use last_use::{LastUse, NameUses, NoRoom, Stretch};
+pub use names::{FieldReads, field_reads, has_tasks, read_counts, rhs_vars, vars};
 pub use print::{atomic, print_atom, print_module, print_term, print_term_with, print_type, quote};
 pub use text::Text;

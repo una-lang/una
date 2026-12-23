@@ -128,6 +128,29 @@ pub(crate) fn children<'e>(expr: &'e Expr, push: &mut dyn FnMut(&'e Expr)) {
     }
 }
 
+/// The position of `expr` in the source or, when it has none of its own, as a `with`, that of the
+/// first expression in it that has one. `None` only for a `case` without a branch.
+#[must_use]
+pub fn position(mut expr: &Expr) -> Option<Span> {
+    loop {
+        let own = span_of(expr);
+        if own.is_some() {
+            return own;
+        }
+        expr = match expr {
+            Expr::If { then, .. } => then,
+            Expr::Handle { body, .. } | Expr::With { body, .. } => body,
+            Expr::Case {
+                arms, otherwise, ..
+            } => match arms.first() {
+                Some(arm) => &arm.body,
+                None => otherwise.as_deref()?,
+            },
+            _ => return None,
+        };
+    }
+}
+
 /// The position of `expr` in the source, when it has one of its own.
 fn span_of(expr: &Expr) -> Option<Span> {
     match expr {

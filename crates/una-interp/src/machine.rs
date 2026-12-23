@@ -1124,13 +1124,35 @@ pub(crate) struct Machine<'p, 'w> {
     /// The operations of this task in progress.
     ops_open: usize,
     /// What the function in progress evaluates after the expression in progress, innermost
-    /// last, with the names that each rebinds before reading them: a binding none of them
-    /// reads is dead once the expression no longer reads it (#201).
-    later: Vec<(&'p Expr, Vec<&'p str>)>,
+    /// last: a binding none of it reads is dead once the expression no longer reads it (#201).
+    later: Vec<Later<'p>>,
     /// `later` of the functions that called the one in progress.
-    callers: Vec<Vec<(&'p Expr, Vec<&'p str>)>>,
+    callers: Vec<Vec<Later<'p>>>,
     /// The table of dense kernels (ADR 0120 rule 56), from the limits.
     kernels: &'static una_core::dense::variants::Kernels,
+}
+
+/// An expression that the function in progress evaluates later.
+struct Later<'p> {
+    expr: &'p Expr,
+    /// Where the code that runs `expr` again binds names anew, before `expr` reads them: what
+    /// they are bound to now is not what it reads.
+    rebound: Option<una_core::Stretch>,
+}
+
+impl<'p> Later<'p> {
+    /// `expr`, evaluated once, with the bindings of now.
+    fn once(expr: &'p Expr) -> Later<'p> {
+        Later {
+            expr,
+            rebound: None,
+        }
+    }
+
+    /// Whether the name of `uses` is bound anew before `expr` reads it.
+    fn binds(&self, uses: una_core::NameUses<'_>) -> bool {
+        self.rebound.is_some_and(|rebound| uses.bound_in(rebound))
+    }
 }
 
 impl<'p, 'w> Machine<'p, 'w> {
@@ -1324,7 +1346,9 @@ impl<'p, 'w> Machine<'p, 'w> {
         self.frames.push(main.span);
         let run = Rc::clone(&self.run);
         let _root = serve::RootRights(&run);
-        let result = self.eval(&mut Env::new(), &Rc::new(caps), &main.body);
+        let result = self
+            .index_uses(&main.body, main.span)
+            .and_then(|()| self.eval(&mut Env::new(), &Rc::new(caps), &main.body));
         let result = self.locate(result);
         self.frames.pop();
         // The root task's end answers the reply rights it still holds (ADR 0123 rule 4.5).
@@ -1350,7 +1374,9 @@ impl<'p, 'w> Machine<'p, 'w> {
             .map(|(name, _)| name.as_str())
             .zip(args)
             .collect();
-        let result = self.eval(&mut env, &Rc::new(caps), &fun.body);
+        let result = self
+            .index_uses(&fun.body, fun.span)
+            .and_then(|()| self.eval(&mut env, &Rc::new(caps), &fun.body));
         let result = self.locate(result);
         self.frames.pop();
         result
@@ -1480,6 +1506,10 @@ impl<'p, 'w> Machine<'p, 'w> {
     /// Evaluates `expr` in `env` without capabilities: an example's body, whose `given` lines
     /// install its instances, or an expectation.
     pub(crate) fn eval_closed(&mut self, env: &mut Env<'p>, expr: &'p Expr) -> Flow<'p> {
+        let Some(span) = una_core::depth::position(expr) else {
+            return Err(fault("an expression without a position in the source"));
+        };
+        self.index_uses(expr, span)?;
         self.eval(env, &Rc::new(BTreeMap::new()), expr)
     }
 
@@ -1928,80 +1958,72 @@ impl<'p, 'w> Machine<'p, 'w> {
         result
     }
 
-    /// The names `expr` reads.
-    fn reads(&mut self, expr: &'p Expr) -> Rc<BTreeSet<String>> {
+    /// Adds `body`, the body of a function, a predicate, an operation or an example that starts
+    /// at `span`, to the index of the run's last uses, the first time it runs: `dead_after` asks
+    /// it. The bodies of its lambdas, predicates and tasks come with it. What the index
+    /// allocates counts against the memory budget first, so a body whose index does not fit
+    /// aborts the run with U6003 (`spec/11 §7`, ADR 0061, #3507). O(1) expected from the second
+    /// time on.
+    fn index_uses(&self, body: &'p Expr, span: Span) -> Result<(), Stop<'p>> {
+        if self.run.last_use.borrow().has(body) {
+            return Ok(());
+        }
+        self.run
+            .last_use
+            .borrow_mut()
+            .add(body, &|bytes| self.fits(bytes))
+            .map_err(|una_core::NoRoom| self.over_budget(span))
+    }
+
+    /// The names `body` reads, that of a lambda or a task, which captures their bindings.
+    fn captures(&mut self, body: &'p Expr) -> Rc<BTreeSet<String>> {
         Rc::clone(
             self.run
-                .reads
+                .captures
                 .borrow_mut()
-                .entry(std::ptr::from_ref(expr))
+                .entry(std::ptr::from_ref(body))
                 .or_insert_with(|| {
                     let mut names = BTreeSet::new();
-                    una_core::vars(expr, &mut names);
+                    una_core::vars(body, &mut names);
                     Rc::new(names)
                 }),
         )
     }
 
-    /// How `expr` reads its binders: whole, or one field at a time (#3065).
-    fn field_reads(&mut self, expr: &'p Expr) -> Rc<una_core::FieldReads> {
-        Rc::clone(
-            self.run
-                .field_reads
-                .borrow_mut()
-                .entry(std::ptr::from_ref(expr))
-                .or_insert_with(|| {
-                    let mut reads = una_core::FieldReads::default();
-                    una_core::field_reads(expr, &mut reads);
-                    Rc::new(reads)
-                }),
-        )
-    }
-
-    /// The names `expr` binds.
-    fn binders(&mut self, expr: &'p Expr) -> Rc<BTreeSet<&'p str>> {
-        Rc::clone(
-            self.run
-                .binders
-                .borrow_mut()
-                .entry(std::ptr::from_ref(expr))
-                .or_insert_with(|| {
-                    let mut names = BTreeSet::new();
-                    una_core::binders(expr, &mut names);
-                    Rc::new(names)
-                }),
-        )
+    /// The names that `expr`, a task construct, binds anew each time it runs one of its tasks,
+    /// or that a loop binds anew at each iteration of `body`, from its start to the end of it.
+    fn rebound(&self, expr: &'p Expr, body: &'p Expr) -> Option<una_core::Stretch> {
+        self.run.last_use.borrow().stretch(expr, body)
     }
 
     /// Whether the binding `name` is dead once `rest` has started: neither `rest` nor what the
     /// function evaluates after it reads it (#201).
-    fn dead_after(&mut self, name: &str, rest: &'p Expr) -> bool {
-        if self.reads(rest).contains(name) {
-            return false;
-        }
-        // Taken out and put back rather than cloned: each update asks this.
-        let later = std::mem::take(&mut self.later);
-        let dead = later
-            .iter()
-            .all(|(expr, rebound)| rebound.contains(&name) || !self.reads(expr).contains(name));
-        self.later = later;
-        dead
+    ///
+    /// O(1) expected and O(log r) for the r reads of the name, for `rest` and for each
+    /// expression of `later`, with nothing kept (#3507).
+    fn dead_after(&self, name: &str, rest: &'p Expr) -> bool {
+        let index = self.run.last_use.borrow();
+        debug_assert!(index.has(rest), "a body that runs outside the index");
+        let uses = index.of(name);
+        !uses.read_in(rest)
+            && self
+                .later
+                .iter()
+                .all(|later| later.binds(uses) || !uses.read_in(later.expr))
     }
 
-    /// Whether the field at `index` of the record bound to `name` is dead once `rest` has
+    /// Whether the field at `field` of the record bound to `name` is dead once `rest` has
     /// started: neither `rest` nor what the function evaluates after it reads that field, or
     /// the record whole; other fields of it may still be read (#3065).
-    fn field_dead_after(&mut self, name: &str, index: usize, rest: &'p Expr) -> bool {
-        if self.field_reads(rest).reads_field(name, index) {
-            return false;
-        }
-        // Taken out and put back rather than cloned, as in `dead_after`.
-        let later = std::mem::take(&mut self.later);
-        let dead = later.iter().all(|(expr, rebound)| {
-            rebound.contains(&name) || !self.field_reads(expr).reads_field(name, index)
-        });
-        self.later = later;
-        dead
+    fn field_dead_after(&self, name: &str, field: usize, rest: &'p Expr) -> bool {
+        let index = self.run.last_use.borrow();
+        debug_assert!(index.has(rest), "a body that runs outside the index");
+        let uses = index.of(name);
+        !uses.field_read_in(field, rest)
+            && self
+                .later
+                .iter()
+                .all(|later| later.binds(uses) || !uses.field_read_in(field, later.expr))
     }
 
     /// `let x = r.f in rest`, where the record of `r` is held by `r` alone and nothing reads
@@ -2068,7 +2090,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                 var(high);
                 None
             }
-            LoopSource::Until { cond, .. } => Some(self.reads(cond)),
+            LoopSource::Until { cond, .. } => Some(cond.as_ref()),
             LoopSource::Ever { within } => {
                 if let Some((deadline, _)) = within {
                     var(deadline);
@@ -2076,14 +2098,17 @@ impl<'p, 'w> Machine<'p, 'w> {
                 None
             }
         };
-        let block = on_stop.map(|on_stop| self.reads(&on_stop.body));
+        let block = on_stop.map(|on_stop| &on_stop.body);
         for atom in init {
             let Atom::Var(name) = atom else {
                 continue;
             };
-            let kept = read.contains(&name.as_str())
-                || cond.as_ref().is_some_and(|names| names.contains(name))
-                || block.as_ref().is_some_and(|names| names.contains(name));
+            let kept = read.contains(&name.as_str()) || {
+                let index = self.run.last_use.borrow();
+                let uses = index.of(name);
+                cond.is_some_and(|cond| uses.read_in(cond))
+                    || block.is_some_and(|block| uses.read_in(block))
+            };
             if !kept
                 && self.dead_after(name, body)
                 && let Some(value) = env.lookup_mut(name)
@@ -2351,7 +2376,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                             },
                         },
                         Bound::Expr(inner) => {
-                            self.later.push((body, Vec::new()));
+                            self.later.push(Later::once(body));
                             let mark = env.len();
                             let value = self.eval(env, &caps, inner);
                             self.later.pop();
@@ -2390,20 +2415,20 @@ impl<'p, 'w> Machine<'p, 'w> {
                         LoopSource::Until { cond, .. } => Some(cond.as_ref()),
                         _ => None,
                     };
-                    let in_cond = until.map(|cond| self.binders(cond));
-                    let rebound = std::iter::once(var.as_ref())
-                        .chain(state.iter())
-                        .map(|(name, _)| name.as_str())
-                        .chain(self.binders(body).iter().copied())
-                        .chain(in_cond.iter().flat_map(|names| names.iter().copied()))
-                        .collect::<Vec<_>>();
+                    let rebound = self.rebound(expr, body);
                     // The condition of `for until` is evaluated again before each iteration,
                     // so it is later too, for the body and for the condition itself (#1202).
                     let mark = self.later.len();
                     if let Some(cond) = until {
-                        self.later.push((cond, rebound.clone()));
+                        self.later.push(Later {
+                            expr: cond,
+                            rebound,
+                        });
                     }
-                    self.later.push((body, rebound));
+                    self.later.push(Later {
+                        expr: body,
+                        rebound,
+                    });
                     let result = self.iterations(
                         env,
                         &caps,
@@ -2454,8 +2479,8 @@ impl<'p, 'w> Machine<'p, 'w> {
                     // A task's captures are never given up: the tasks after it read them. The
                     // bindings of the tasks are their own, bound anew in each before it reads
                     // them: Core binders are unique (#263).
-                    let rebound = self.binders(expr).iter().copied().collect();
-                    self.later.push((expr, rebound));
+                    let rebound = self.rebound(expr, expr);
+                    self.later.push(Later { expr, rebound });
                     let mut results = Vec::with_capacity(tasks.len());
                     // The tasks' events wait for the join, which adopts them in task order.
                     let start = self.events.len();
@@ -2492,8 +2517,8 @@ impl<'p, 'w> Machine<'p, 'w> {
                 // `first of` (`spec/27 §6`): the branches in index order, up to the first that
                 // returns. As for `together`, a branch's captures are never given up.
                 Expr::FirstOf { tasks, .. } => {
-                    let rebound = self.binders(expr).iter().copied().collect();
-                    self.later.push((expr, rebound));
+                    let rebound = self.rebound(expr, expr);
+                    self.later.push(Later { expr, rebound });
                     let result = self.first_of(env, &caps, tasks);
                     self.later.pop();
                     if matches!(result, Ok(_) | Err(Stop::Fail(_))) {
@@ -2511,8 +2536,8 @@ impl<'p, 'w> Machine<'p, 'w> {
                     let items = self.elements(env, source, *span)?;
                     let mut results = Vec::with_capacity(items.len());
                     // As for `together`, and the element too, which each task binds anew (#263).
-                    let rebound = self.binders(expr).iter().copied().collect();
-                    self.later.push((expr, rebound));
+                    let rebound = self.rebound(expr, expr);
+                    self.later.push(Later { expr, rebound });
                     let start = self.events.len();
                     let mut parts = Vec::with_capacity(items.len());
                     let count = items.len();
@@ -2656,7 +2681,7 @@ impl<'p, 'w> Machine<'p, 'w> {
                     handler,
                 } => {
                     // After a failure of the body, the handler runs.
-                    self.later.push((handler, Vec::new()));
+                    self.later.push(Later::once(handler));
                     let result = self.eval(env, &caps, body);
                     self.later.pop();
                     match result {
@@ -3303,7 +3328,7 @@ impl<'p, 'w> Machine<'p, 'w> {
         (task, rights): (&'p Expr, &'p [Name]),
         span: Span,
     ) -> Result<(), Stop<'p>> {
-        let reads = self.reads(task);
+        let reads = self.captures(task);
         let mut captured: Env<'p> = reads.iter().filter_map(|name| env.binding(name)).collect();
         // What the walk of ADR 0123 rule 4.2 reads: the captures that can hold a reply right.
         let moved: Env<'p> = if rights.is_empty() || self.run.serve.is_none() {
@@ -3684,7 +3709,7 @@ impl<'p, 'w> Machine<'p, 'w> {
             // environment would give it, at the cost of what it reads rather than of what is in
             // scope, at its making and at each call (#329).
             Rhs::Lambda { params, body, .. } => {
-                let reads = self.reads(body);
+                let reads = self.captures(body);
                 let captured: Env<'p> = reads.iter().filter_map(|name| env.binding(name)).collect();
                 Ok(Value::Closure(Rc::new(Closure {
                     params: params.iter().map(|(name, _)| name).collect(),
@@ -3786,6 +3811,9 @@ impl<'p, 'w> Machine<'p, 'w> {
                 return Err(fault(format!("no function `{}`", function.qualified())));
             };
         self.enter(span)?;
+        if let Err(stop) = self.index_uses(body, span) {
+            return self.leave(Err(stop));
+        }
         if let Some(frame) = frame {
             self.frames.push(frame);
         }
@@ -4080,6 +4108,9 @@ impl<'p, 'w> Machine<'p, 'w> {
                     )));
                 };
                 self.enter(span)?;
+                if let Err(stop) = self.index_uses(&implementation.body, span) {
+                    return self.leave(Err(stop));
+                }
                 let mut env: Env<'p> = handler
                     .params
                     .iter()
