@@ -2654,12 +2654,29 @@ fn a_pre_release_has_a_summary_and_is_published_as_a_pre_release() {
     }
     // The printed command: a pre-release is published as one, a release is not.
     let built = dir.join("built");
+    let out = dir.join("out");
     std::fs::create_dir_all(&built).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let validation = format!(
+        "# Una: release validation\n\n- Commit: `{commit}`\n\nVerdict: PASS (every gate)\n"
+    );
+    for (path, text) in [
+        (
+            built.join("user-notes.md"),
+            "# Una\n\nSee [limits](../guide/known-limits.md) and [all](../../CHANGELOG.md).\n",
+        ),
+        (built.join("notes.md"), "- A change.\n"),
+        (out.join("summary.md"), validation.as_str()),
+    ] {
+        std::fs::write(path, text).unwrap();
+    }
+    let page = out.join("release-notes.md");
     let publish = |version: &str| {
         let output = Command::new("sh")
             .arg(root().join("scripts/release-publish.sh"))
             .arg(version)
-            .arg("/out")
+            .arg(&out)
             .arg(&built)
             .output()
             .unwrap();
@@ -2674,12 +2691,15 @@ fn a_pre_release_has_a_summary_and_is_published_as_a_pre_release() {
     let command = publish("0.4.0-alpha.1");
     assert!(
         command.contains(
-            "gh release create v0.4.0-alpha.1 --verify-tag --title \"Una v0.4.0-alpha.1\" --notes-file /out/release-notes.md --prerelease --latest=false \\\n"
+            &format!("gh release create v0.4.0-alpha.1 --verify-tag --title \"Una v0.4.0-alpha.1\" --notes-file {} --prerelease --latest=false \\\n", page.display())
         ),
         "{command}"
     );
     assert!(
-        command.ends_with("    /out/una-0.4.0-alpha.1-validation.md\n"),
+        command.ends_with(&format!(
+            "    {}/una-0.4.0-alpha.1-validation.md\n",
+            out.display()
+        )),
         "{command}"
     );
     std::fs::remove_file(built.join("una-0.4.0-alpha.1-aarch64-apple-darwin.tar.gz")).unwrap();
@@ -2687,9 +2707,87 @@ fn a_pre_release_has_a_summary_and_is_published_as_a_pre_release() {
     let command = publish("0.4.0");
     assert!(!command.contains("--prerelease"), "{command}");
     assert!(
-        command.contains("--notes-file /out/release-notes.md \\\n"),
+        command.contains(&format!("--notes-file {} \\\n", page.display())),
         "{command}"
     );
+    // The page (#3531): the user's notes, the changelog, the validation, and the commit.
+    let files = "https://github.com/una-lang/una/blob/v0.4.0";
+    let notes = format!(
+        "# Una\n\nSee [limits]({files}/docs/guide/known-limits.md) and [all]({files}/CHANGELOG.md).\n\n## Changelog\n\n"
+    );
+    let end = format!(
+        "\n{validation}\nThe archives were built locally from commit {commit} with `scripts/local-release.sh`.\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&page).unwrap(),
+        format!("{notes}- A change.\n{end}")
+    );
+    // Over GitHub's limit, a link stands in the place of the changelog and all else stays.
+    std::fs::write(built.join("notes.md"), "- A change.\n".repeat(11_000)).unwrap();
+    publish("0.4.0");
+    assert_eq!(
+        std::fs::read_to_string(&page).unwrap(),
+        format!(
+            "{notes}Every change of this version, with its issue: [CHANGELOG.md]({files}/CHANGELOG.md).\n{end}"
+        )
+    );
+    // At the limit, the changelog still stands on the page; one byte more, and the link does.
+    std::fs::write(built.join("notes.md"), "").unwrap();
+    let around = notes.len() + end.len();
+    for (size, kept) in [(125_000, true), (125_001, false)] {
+        let section = format!("{}\n", "x".repeat(size - around - 1));
+        std::fs::write(built.join("notes.md"), &section).unwrap();
+        publish("0.4.0");
+        let text = std::fs::read_to_string(&page).unwrap();
+        assert_eq!(text.contains(&section), kept, "{size}");
+        assert_eq!(text.contains("Every change of this version"), !kept);
+    }
+    // Whatever stops the script leaves no page, no part of one and no command: a missing or an
+    // empty part, two commits, notes over the limit alone, a relative link it does not rewrite.
+    std::fs::write(built.join("notes.md"), "- A change.\n").unwrap();
+    let two = format!("{validation}- Commit: `{commit}`\n");
+    let long = "x".repeat(130_000);
+    for (part, text) in [
+        (built.join("user-notes.md"), None),
+        (built.join("notes.md"), None),
+        (out.join("summary.md"), None),
+        (built.join("user-notes.md"), Some("")),
+        (built.join("notes.md"), Some("")),
+        (out.join("summary.md"), Some("")),
+        (out.join("summary.md"), Some(two.as_str())),
+        (built.join("user-notes.md"), Some(long.as_str())),
+        (built.join("user-notes.md"), Some("See [this](0.3.9.md).\n")),
+        (built.join("user-notes.md"), Some("[this]: ../guide/x.md\n")),
+    ] {
+        let kept = std::fs::read(&part).unwrap();
+        std::fs::write(&page, "the page of an earlier run").unwrap();
+        match text {
+            None => std::fs::remove_file(&part).unwrap(),
+            Some(text) => std::fs::write(&part, text).unwrap(),
+        }
+        let output = Command::new("sh")
+            .arg(root().join("scripts/release-publish.sh"))
+            .arg("0.4.0")
+            .arg(&out)
+            .arg(&built)
+            .output()
+            .unwrap();
+        let case = format!("{} {text:.40?}", part.display());
+        assert_eq!(output.status.code(), Some(1), "{case}");
+        assert!(output.stdout.is_empty(), "{case}");
+        let left: Vec<_> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().starts_with("release-notes"))
+            .collect();
+        assert!(left.is_empty(), "{case}: {left:?}");
+        std::fs::write(&part, kept).unwrap();
+    }
+    // Code is no link: a generic function of the notes keeps its brackets.
+    let code = "`f[T](x)`\n\n```una\npub caught[E](run: Int) -> Int = run\n```\n";
+    std::fs::write(built.join("user-notes.md"), code).unwrap();
+    publish("0.4.0");
+    assert!(std::fs::read_to_string(&page).unwrap().starts_with(code));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -3774,6 +3872,10 @@ fn local_release_builds_exactly_the_archives_of_the_shipped_targets() {
         ),
         ("CHANGELOG.md", "# Changelog\n\n## v9.9.9\n\n- A change.\n"),
         (
+            "docs/release-notes/9.9.9.md",
+            "# Una 9.9.9\n\nWhat is new.\n",
+        ),
+        (
             "bin/docker",
             "#!/bin/sh\nlog=\"$(dirname \"$0\")/../docker.log\"\ncase \"$1 $2\" in\n'image inspect') echo \"${STUB_IMAGE_ID-sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}\"; exit 0 ;;\n'volume ls') printf 'una-local-release-target\\nuna-local-release-target-arm64\\nuna-local-release-target-aaaaaaaaaaaa-arm64\\nuna-local-release-target-0123456789ab-arm64\\nuna-local-release-target-bbbbbbbbbbbb\\nuna-local-release-again-arm64\\nuna-local-ci-target-arm64\\n'; exit 0 ;;\n'volume rm') echo \"rm $3\" >> \"$log\"; exit 0 ;;\nesac\n[ \"$1\" = run ] || exit 0\nfor a; do case $a in *:/out) out=${a%:/out} ;; *:/work/target) echo \"target $a\" >> \"$log\" ;; esac; done\ntarget=$(printf '%s\\n' \"$@\" | sed -n 's/.*scripts\\/release.sh \\([a-z0-9_-]*\\).*/\\1/p' | head -n 1)\ncd \"$out\" || exit 1\nfor t in $target ${EXTRA:+x86_64-unknown-linux-gnu}; do echo \"$t\" > una-9.9.9-$t.tar.gz && shasum -a 256 una-9.9.9-$t.tar.gz > una-9.9.9-$t.tar.gz.sha256; done\n",
         ),
@@ -3837,6 +3939,13 @@ fn local_release_builds_exactly_the_archives_of_the_shipped_targets() {
             "{target}"
         );
     }
+    // The parts of the release page (#3531): the user's notes and the CHANGELOG section.
+    for (part, text) in [
+        ("user-notes.md", "# Una 9.9.9\n\nWhat is new.\n"),
+        ("notes.md", "- A change.\n"),
+    ] {
+        assert_eq!(std::fs::read_to_string(built.join(part)).unwrap(), text);
+    }
     // The kept target volume is named after the release image's ID (#2272), and once the build
     // of linux/arm64 passed, the arm64 volumes of earlier images, the name of before #2272
     // included, are removed; the volume of the current image, those of linux/amd64, the
@@ -3885,6 +3994,27 @@ fn local_release_builds_exactly_the_archives_of_the_shipped_targets() {
         );
         assert!(!docker_log.exists(), "{id:?}");
     }
+    // A version without the user's notes stops before any build (#3531).
+    std::fs::remove_file(&docker_log).unwrap_or_default();
+    git(&[
+        "mv",
+        "docs/release-notes/9.9.9.md",
+        "docs/release-notes/9.9.8.md",
+    ]);
+    git(&["commit", "--quiet", "-m", "no notes"]);
+    git(&["tag", "--force", "v9.9.9"]);
+    let output = run(false);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(
+            "local release: FAIL (no user notes for v9.9.9: docs/release-notes/9.9.9.md of"
+        ),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!docker_log.exists());
+    git(&["reset", "--quiet", "--hard", "HEAD~1"]);
+    git(&["tag", "--force", "v9.9.9"]);
     // An archive of a target that is not listed fails the release, its digest correct or not.
     let output = run(true);
     assert_eq!(output.status.code(), Some(1));

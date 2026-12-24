@@ -1,13 +1,14 @@
 #!/bin/sh
-# Builds the release archives of TAG on this machine while GitHub Actions is unavailable (#156,
+# Builds the release archives of TAG on this machine (#156,
 # ADR 0035 amendment of 2026-10-02): on a clean checkout of the tag's commit, the archive of each
 # target that scripts/release-targets.txt lists and of no other (#1903), in its order: the
 # aarch64-apple-darwin archive natively, a Linux one in the container of scripts/local-ci/Dockerfile.release
 # of its architecture (linux/arm64, native here, #241; linux/amd64, emulated), each with
 # scripts/release.sh and checked with scripts/check-release.sh, but for the emulated linux/amd64
-# one, which must equal the archive the hosted x86-64 runner checked natively (#2106). It writes the archives, their .sha256 files and the release
-# notes to target/local-release/TAG/, and prints the `gh release create` command that publishes
-# them. It publishes nothing.
+# one, which must equal the archive the hosted x86-64 runner checked natively (#2106). It writes to
+# target/local-release/TAG/ the archives, their .sha256 files, the user's notes of the version
+# (user-notes.md, from docs/release-notes/) and its CHANGELOG section (notes.md), from which
+# scripts/release-publish.sh puts the release page together (#3531). It publishes nothing.
 #
 # The tag must exist locally and be `v` followed by the workspace version of its commit;
 # --allow-version-mismatch lifts that check for a dry run under another name.
@@ -67,6 +68,11 @@ fi
 out="$root/target/local-release/$tag"
 rm -rf "${out:?}"
 mkdir -p "$out"
+# The user's notes open the release page (scripts/release-publish.sh, #3531), so a version without
+# them stops here, before the builds.
+user_notes="$checkout/docs/release-notes/$version.md"
+[ -s "$user_notes" ] || fail "no user notes for v$version: docs/release-notes/$version.md of $commit"
+cp "$user_notes" "$out/user-notes.md" || fail "copying the user notes"
 # The archives' entries take the commit's time (#679), which the containers cannot read: the
 # checkout's .git is a worktree link to this repository, outside their mount.
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$commit") || fail "reading the time of $commit"
@@ -228,7 +234,7 @@ expected=$(for target in $targets; do echo "una-$version-$target.tar.gz"; done |
 built=$(cd "$out" && ls ./*.tar.gz 2>/dev/null | sed 's|^\./||' | LC_ALL=C sort)
 [ "$built" = "$expected" ] || fail "the archives are not exactly those of scripts/release-targets.txt"
 
-# The notes: the version's CHANGELOG section, and where the archives come from.
+# The version's CHANGELOG section; the user's notes were copied before the build.
 notes="$out/notes.md"
 awk -v heading="## v$version" '
     $0 == heading { inside = 1; next }
@@ -236,19 +242,7 @@ awk -v heading="## v$version" '
     inside { print }
 ' "$checkout/CHANGELOG.md" | sed '1{/^$/d;}' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > "$notes"
 [ -s "$notes" ] || fail "CHANGELOG.md of $commit has no section ## v$version"
-printf '\nThe archives were built locally from commit %s with `scripts/local-release.sh`, while GitHub Actions is unavailable.\n' "$commit" >> "$notes"
 
-prerelease=""
-case "$tag" in
-    *-*) prerelease=" --prerelease --latest=false" ;;
-esac
 echo "local release: PASS ($tag, commit $commit)"
-echo "archives, digests and notes: $out"
-echo "publish with:"
-echo "  gh release create $tag --verify-tag --title \"Una $tag\" --notes-file $notes$prerelease \\"
-last=$(printf '%s\n' "$targets" | tail -n 1)
-for target in $targets; do
-    continued=" \\"
-    [ "$target" = "$last" ] && continued=""
-    echo "    $out/una-$version-$target.tar.gz $out/una-$version-$target.tar.gz.sha256$continued"
-done
+echo "archives, digests, user's notes and changelog section: $out"
+echo "scripts/release-publish.sh writes the release page from them and prints the publish command"
