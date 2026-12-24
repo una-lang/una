@@ -805,6 +805,97 @@ fn a_ceiling_message_names_the_manifest_of_the_package() {
     assert!(!stderr.contains("una.toml"), "{stderr}");
 }
 
+/// A package that needs `util` twice by path, as `first` from `deps/a` at `a` and as `second`
+/// from `deps/b` at `b`, each dependency's own version.
+fn with_two_path_needs(name: &str, a: &str, b: &str) -> PathBuf {
+    let dir = package(
+        name,
+        "ita demo\n  version 0.1.0\n  edition 0.4\n\nneeds\n  util as first from path \"deps/a\"\n    accept name\n  util as second from path \"deps/b\"\n    accept name\n",
+    );
+    for (sub, version) in [("a", a), ("b", b)] {
+        std::fs::create_dir_all(dir.join(format!("deps/{sub}/src"))).unwrap();
+        std::fs::write(
+            dir.join(format!("deps/{sub}/ita.una")),
+            format!("ita util\n  version {version}\n  edition 0.4\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("deps/{sub}/src/text.una")),
+            format!("module text\n\npub tag() -> Text = \"{sub}\"\n"),
+        )
+        .unwrap();
+    }
+    dir
+}
+
+#[test]
+fn lock_refuses_two_path_needs_of_one_package_on_one_major_line() {
+    // spec/30 §3 rule 1 and §4 rules 2 and 3 (#2903): the lock holds a package once
+    // on its major line, so the second need is U7008 and nothing is written, never a lock
+    // that every later command refuses.
+    let dir = with_two_path_needs("two-path-one-line", "0.1.0", "0.1.3");
+    let (code, out, err) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(err.contains("U7008"), "{err}");
+    assert!(
+        err.contains(
+            "`util` is needed twice on the major line 0.1, from path \"deps/b\" and from path \"deps/a\""
+        ),
+        "{err}"
+    );
+    assert!(!dir.join("ita.lock").exists());
+    // Every load names the need too, not only the missing lock.
+    let checked = una_cli::check(&dir, una_cli::Tier::Zero).unwrap();
+    assert!(
+        checked
+            .diagnostics
+            .iter()
+            .any(|d| d.code == una_diag::Code::U7008),
+        "{:?}",
+        checked.diagnostics
+    );
+}
+
+#[test]
+fn lock_refuses_one_directory_needed_twice_under_two_local_names() {
+    // spec/30 §3 rule 1 (#2903): the plainest case of one package twice from one source. The
+    // loader refuses the second need of a directory before its version is read, whatever local
+    // name each need has.
+    let dir = with_two_path_needs("two-path-one-directory", "0.1.0", "0.1.0");
+    let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
+    std::fs::write(dir.join("ita.una"), manifest.replace("deps/b", "deps/a")).unwrap();
+    let twice =
+        "the path dependency `deps/a` cannot be loaded: another need names the same directory";
+    let (code, out, err) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(err.contains("U7008") && err.contains(twice), "{err}");
+    assert!(!dir.join("ita.lock").exists());
+    let (code, _, err) = una(&["una", "check", path(&dir)]);
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("U7008") && err.contains(twice), "{err}");
+}
+
+#[test]
+fn lock_takes_two_path_needs_of_one_package_on_two_major_lines() {
+    // The accepted twin: `util 0.1` and `util 0.2` are two identities, each locked once.
+    let dir = with_two_path_needs("two-path-two-lines", "0.1.0", "0.2.0");
+    let (code, out, err) = una(&["una", "ita", "lock", path(&dir)]);
+    assert_eq!(code, 0, "{out}{err}");
+    let lock = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    assert!(
+        lock.contains("\npackage util 0.1.0\n  from path \"deps/a\"\n"),
+        "{lock}"
+    );
+    assert!(
+        lock.contains("\npackage util 0.2.0\n  from path \"deps/b\"\n"),
+        "{lock}"
+    );
+    let checked = una_cli::check(&dir, una_cli::Tier::Zero).unwrap();
+    assert_eq!(checked.diagnostics, []);
+    let (code, _, err) = una(&["una", "ita", "lock", "--check", path(&dir)]);
+    assert_eq!(code, 0, "{err}");
+}
+
 #[test]
 fn tree_prints_each_dependency_with_its_ceiling_and_authority() {
     let dir = with_dependency("tree", "    may Console[print]\n");

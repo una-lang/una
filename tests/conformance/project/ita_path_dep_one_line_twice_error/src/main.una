@@ -1,0 +1,9 @@
+-- test: two path needs of one package on one major line: the second is U7008 at its need, since ita.lock holds a package once on its major line, and the lock, which cannot hold it, has none from its directory (U7009)
+-- spec: spec/30 §3
+-- expect: error U7008 at ita.una:8:3
+-- expect: error U7009 at ita.una:8:3
+module main
+
+import first.text (tag)
+
+pub name() -> Text = tag()
