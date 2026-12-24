@@ -12645,7 +12645,7 @@ mod tests {
         let mut index = 0;
         paths.owned.retain(|_| {
             index += 1;
-            index > SHORT_PATH && (index - SHORT_PATH) % 3 == 0
+            index > SHORT_PATH && (index - SHORT_PATH).is_multiple_of(3)
         });
         paths.exit();
         assert_eq!((paths.owned.len(), paths.cleanup.restarts), (n, 0));
