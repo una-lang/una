@@ -11,7 +11,8 @@
 use std::io::{self, BufRead, Read, Write};
 
 use serde_json::Value;
-use una_diag::Limit;
+pub use una_diag::json_bounds::MAX_DEPTH;
+use una_diag::{Limit, json_bounds};
 
 /// The longest header line, in bytes, its line ending (`\r\n` or `\n`) not counted. LSP
 /// defines two headers, `Content-Length` and `Content-Type`, whose lines are under 100
@@ -28,26 +29,11 @@ pub const MAX_HEADER_LINES: usize = 16;
 /// longer make the server allocate an unbounded amount.
 pub const MAX_CONTENT_LENGTH: usize = 64 * 1024 * 1024;
 
-/// The deepest nesting of arrays and objects in a body. It is the bound of the parser itself:
-/// `serde_json` refuses a text nested deeper than 127 containers (its recursion limit of 128
-/// counts the value inside the innermost one). The transport checks the same bound first, so
-/// the refusal names it.
-pub const MAX_DEPTH: usize = 127;
-
-/// The bytes of heap that one parsed value is counted as, an upper bound on 64-bit targets.
-/// A `serde_json::Value` is 32 bytes, and the costliest shape is an object with one member,
-/// as in `[{"":0},{"":0},...]`: its map allocates a whole B-tree leaf, with room for 11 keys
-/// of 24 bytes and 11 values of 32 bytes, 632 bytes, for that one member. With the object's
-/// own slot in the array around it, 32 bytes that the growth of the array holds up to three
-/// times over while it moves (96 bytes), that is 728 bytes for 2 values, 364 a value. An
-/// object whose members are such objects costs slightly more: 373 bytes a value was the
-/// largest measured, and 512 leaves room for the rounding of the allocator.
-const VALUE_COST: usize = 512;
-
 /// The most values in a body: the body's own value, every element of every array and every
-/// member of every object (a member is one value, its key included). At `VALUE_COST` bytes
-/// each, 131,072 values hold at most 64 MiB, the size of the largest body. A client's
-/// `initialize`, the most structured message an editor sends, has a few thousand values.
+/// member of every object (a member is one value, its key included). At
+/// [`json_bounds::VALUE_COST`] bytes each, 131,072 values hold at most 64 MiB, the size of the
+/// largest body. A client's `initialize`, the most structured message an editor sends, has a
+/// few thousand values.
 ///
 /// So one frame holds at most five times [`MAX_CONTENT_LENGTH`] while it is parsed: the body
 /// (64 MiB), the text of its strings (at most the body's size once parsed, and up to three
@@ -55,7 +41,7 @@ const VALUE_COST: usize = 512;
 /// copied) and its values (64 MiB). Once parsed, the body and the buffer are freed, and the
 /// frame holds at most twice the limit. Without this bound, a 64 MiB body of one-member
 /// objects made about 100 bytes of values for each byte read.
-pub const MAX_VALUES: usize = MAX_CONTENT_LENGTH / VALUE_COST;
+pub const MAX_VALUES: usize = json_bounds::max_values(MAX_CONTENT_LENGTH);
 
 /// Why the transport refused a frame: what it says, and the bound passed when there is one
 /// (#2156).
@@ -228,77 +214,14 @@ fn content_length(value: &str) -> Result<usize, Refusal> {
 }
 
 /// Checks the JSON text of a body against `max_depth` and `max_values` in one pass over its
-/// bytes, O(n) time and O(1) space, without making any value. Returns the number of values:
-/// 1 for the body's own value, 1 for each element and 1 for each member.
-///
-/// The count is exact for a text that is JSON. For one that is not, it is an upper bound on
-/// the values the parser makes before it stops: the parser makes an element or a member only
-/// after the `[` or `{` that opens its container or after a `,`, and both readers agree on
-/// where a string starts and ends up to the parser's first error.
+/// bytes, before the parser makes any value ([`json_bounds::check_shape`], ADR 0150 rule 3.3).
+/// Returns the number of values. O(n) time and O(1) space.
 fn check_shape(body: &[u8], max_depth: usize, max_values: usize) -> Result<usize, Refusal> {
-    // The count stops at the first value past the bound, and the depth at the first level.
-    let too_many = || {
-        Refusal::over(
-            "MAX_VALUES",
-            max_values,
-            past(max_values),
-            format!("a message with more than {max_values} values (MAX_VALUES)"),
-        )
-    };
-    let mut depth: usize = 0;
-    let mut values: usize = 1;
-    // Whether the last token opened a container: its first element is not counted yet.
-    let mut opened = false;
-    let mut in_string = false;
-    let mut escaped = false;
-    for &byte in body {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if byte == b'\\' {
-                escaped = true;
-            } else if byte == b'"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match byte {
-            b' ' | b'\t' | b'\n' | b'\r' => continue,
-            b']' | b'}' => {
-                opened = false;
-                depth = depth.saturating_sub(1);
-                continue;
-            }
-            _ => {}
-        }
-        if opened {
-            opened = false;
-            values += 1;
-        }
-        match byte {
-            b'"' => in_string = true,
-            b'[' | b'{' => {
-                depth += 1;
-                if depth > max_depth {
-                    return Err(Refusal::over(
-                        "MAX_DEPTH",
-                        max_depth,
-                        past(max_depth),
-                        format!(
-                            "a message nested deeper than {max_depth} arrays and objects (MAX_DEPTH)"
-                        ),
-                    ));
-                }
-                opened = true;
-            }
-            b',' => values += 1,
-            _ => {}
-        }
-        if values > max_values {
-            return Err(too_many());
-        }
-    }
-    Ok(values)
+    json_bounds::check_shape(body, max_depth, max_values).map_err(|past| Refusal {
+        reason: past.reason,
+        limit: Some(past.limit),
+        kind: io::ErrorKind::InvalidData,
+    })
 }
 
 /// Reads one message: `None` at the end of the input. A frame that is not valid JSON, or that
@@ -393,6 +316,7 @@ pub fn write_message(output: &mut dyn Write, message: &Value) -> io::Result<()> 
 mod tests {
     use super::*;
     use std::io::{BufReader, Cursor};
+    use una_diag::json_bounds::VALUE_COST;
 
     fn frame(headers: &str, body: &str) -> Vec<u8> {
         format!("{headers}\r\n{body}").into_bytes()
