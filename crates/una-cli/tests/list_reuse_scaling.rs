@@ -493,8 +493,9 @@ fn a_default_that_grows_copies_no_list_in_either_engine_3302() {
 
 /// Asserts that `shape`, a control whose list another value still holds at each append, makes
 /// `native(n)` native copies at each size, the control's one included, and at least one per
-/// turn after the first in the interpreter. The counts were the same before #3302: `or_else`
-/// takes nothing out of an option or a slot that is read again.
+/// turn after the first in the interpreter: `or_else` takes nothing out of an option or a slot
+/// that is read again. Before #3302 `swap_slot_kept` made one native copy more, of the default
+/// in its first turn; the count of `swap_option_kept` is unchanged.
 fn keeps_its_copies(shape: &str, native: impl Fn(usize) -> usize) {
     for n in SIZES {
         assert_eq!(
