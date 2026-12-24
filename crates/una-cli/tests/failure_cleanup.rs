@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use native_build::{root, una};
-use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget, SectionKind};
+use object::{Architecture, Object, ObjectSection, ObjectSymbol, RelocationTarget, SectionKind};
 use una_cli::Tier;
 
 /// The prefix of the debug runtime's notes on standard error.
@@ -173,9 +173,10 @@ pub main() -> Unit
     source
 }
 
-/// `n` rounds that each thread three lists through a call that may fail, each list made from
-/// the one the call takes: three lists are owned at a time, however long the function.
-fn threaded(n: usize) -> String {
+/// `n` rounds that each thread the `lists` through a call that may fail, each list made from
+/// the one the call takes: as many lists are owned at a time, however long the function, and one
+/// less at each failure exit.
+fn threaded(n: usize, lists: &[&str]) -> String {
     let mut source = String::from(
         "module main
 
@@ -190,24 +191,25 @@ grown(items: List[Int], limit: Int) -> List[Int]
     fail Over
   more
 
---- Three lists, grown in turn.
+--- Lists, grown in turn.
 turned(limit: Int) -> Int
   fails Limit
 =
-  const a0 = [0]
-  const b0 = [1]
-  const c0 = [2]
 ",
     );
+    for (i, list) in lists.iter().enumerate() {
+        source.push_str(&format!("  const {list}0 = [{i}]\n"));
+    }
     for i in 0..n {
-        for list in ["a", "b", "c"] {
+        for list in lists {
             source.push_str(&format!(
                 "  const {list}{} = grown({list}{i}, limit: limit)\n    if error pass\n",
                 i + 1
             ));
         }
     }
-    source.push_str(&format!("  a{n}.len + b{n}.len + c{n}.len\n"));
+    let lens: Vec<String> = lists.iter().map(|list| format!("{list}{n}.len")).collect();
+    source.push_str(&format!("  {}\n", lens.join(" + ")));
     source.push_str(
         "
 pub main() -> Unit
@@ -221,16 +223,57 @@ pub main() -> Unit
     source
 }
 
-/// The code size of the program `source`, compiled as `una build` compiles it, in the directory
+/// The object of the program `source`, compiled as `una build` compiles it, in the directory
 /// `name`.
-fn program_size(name: &str, source: &str) -> (usize, u64) {
+fn program(name: &str, source: &str) -> Vec<u8> {
     let dir = scratch(name);
     package(&dir, source);
     let checked = una_cli::check(&dir, Tier::Zero).unwrap();
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
     let object = una_codegen::compile(&checked.program, "main", &|_| "{}".to_owned()).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
-    code_size(&object)
+    object
+}
+
+/// The code size of [`program`].
+fn program_size(name: &str, source: &str) -> (usize, u64) {
+    code_size(&program(name, source))
+}
+
+/// The most bytes that a function of `object` takes for its stack slots: the constant that its
+/// prologue, in the first 64 bytes, subtracts from the stack pointer. 0 when none does.
+fn largest_frame(object: &[u8]) -> u64 {
+    let file = object::File::parse(object).unwrap();
+    let mut largest = 0;
+    for symbol in file.symbols() {
+        let Some(index) = symbol.section_index() else {
+            continue;
+        };
+        let section = file.section_by_index(index).unwrap();
+        if section.kind() != SectionKind::Text {
+            continue;
+        }
+        let start = usize::try_from(symbol.address() - section.address()).unwrap();
+        let code = &section.data().unwrap()[start..];
+        let code = &code[..code.len().min(64)];
+        let taken = match file.architecture() {
+            // `sub sp, sp, #imm12`, with or without `lsl #12`.
+            Architecture::Aarch64 => code
+                .chunks_exact(4)
+                .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+                .find(|word| word & 0xFF80_03FF == 0xD100_03FF)
+                .map(|word| ((word >> 10) & 0xFFF) << (((word >> 22) & 1) * 12)),
+            // `sub rsp, imm32` and `sub rsp, imm8`.
+            Architecture::X86_64 => code.windows(7).find_map(|bytes| match bytes {
+                [0x48, 0x81, 0xEC, a, b, c, d] => Some(u32::from_le_bytes([*a, *b, *c, *d])),
+                [0x48, 0x83, 0xEC, a, ..] => Some(u32::from(*a)),
+                _ => None,
+            }),
+            other => panic!("the prologue of {other:?} is not known to this test"),
+        };
+        largest = largest.max(u64::from(taken.unwrap_or(0)));
+    }
+    largest
 }
 
 /// Each doubling of `n` must add about what the one before added: twice as much, plus or minus
@@ -281,9 +324,46 @@ fn the_failure_cleanup_grows_linearly_when_values_are_threaded_3376() {
     let sizes = [10, 20, 40, 80];
     let measured: Vec<(usize, u64)> = sizes
         .iter()
-        .map(|&n| program_size(&format!("threaded-{n}"), &threaded(n)))
+        .map(|&n| program_size(&format!("threaded-{n}"), &threaded(n, &THREE)))
         .collect();
     assert_linear_code(&sizes, &measured);
+}
+
+/// The lists of [`threaded`] whose frame is bounded.
+const THREE: [&str; 3] = ["a", "b", "c"];
+
+/// #3376: the same with eight lists owned at each failure exit, the most for which the cleanup
+/// keeps no given-up list on its path past the next new one.
+#[test]
+fn the_failure_cleanup_grows_linearly_when_exits_own_eight_values_3376() {
+    let lists = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    let sizes = [5, 10, 20, 40];
+    let measured: Vec<(usize, u64)> = sizes
+        .iter()
+        .map(|&n| program_size(&format!("eight-{n}"), &threaded(n, &lists)))
+        .collect();
+    assert_linear_code(&sizes, &measured);
+}
+
+/// #3376: a function that threads two or three lists takes no more stack when it is longer, so
+/// a recursive one reaches the same depth: a list given up holds no stack slot of its own.
+#[test]
+fn the_frame_of_a_function_that_threads_values_does_not_grow_with_its_length_3376() {
+    // The prologue is read right: twenty lists alive at a call are more than the registers that
+    // a call keeps, so some of them have stack slots.
+    let many = largest_frame(&program("frame-oldest", &oldest_first(20)));
+    assert!(many >= 64, "twenty live lists take {many} bytes of stack");
+    for lists in [&THREE[..2], &THREE[..]] {
+        let [short, long] = [10, 100].map(|n| {
+            let name = format!("frame-{}-{n}", lists.len());
+            largest_frame(&program(&name, &threaded(n, lists)))
+        });
+        assert!(
+            long <= short + 64,
+            "{} threaded lists: {short} bytes of stack for 10 rounds, {long} for 100",
+            lists.len()
+        );
+    }
 }
 
 /// [`assert_linear`] of the relocations of `una_rt_release` and of the bytes of code.

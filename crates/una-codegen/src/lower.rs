@@ -733,6 +733,16 @@ struct Lowerer<'e, 'p, 'b> {
 /// made since it began ([`Cleanup::own`]), and of the branches that end it only the first to
 /// start again counts those made before them. So all the paths started again hold at most as
 /// many rungs as the body makes references, and the cleanup's code stays linear in the body.
+///
+/// **Where few words are owned, a new word drops the given-up ones.** A word stays live up to
+/// the exits that share its rung, so a body that threads a few values would keep more of them
+/// live than it owns. Where at most [`FEW_OWNED`] references are owned, one of them new to the
+/// path, and the path holds a given-up rung, it starts again without counting: at most that many
+/// rungs per exit, so the code stays linear. The exits of such a body then keep no more words
+/// live than it has owned at once.
+///
+/// The choice reads only the words of the body, in the order the lowering makes them, and
+/// constants of this file, so the same source always gives the same bytes.
 #[derive(Default)]
 struct Cleanup {
     /// The rungs, a parent always before its children.
@@ -758,6 +768,12 @@ struct Cleanup {
 /// The given-up rungs that a path of the cleanup may hold beside twice its owned references
 /// before it starts again ([`Cleanup`]): short paths are cheaper to pass than to repeat.
 const SHORT_PATH: usize = 4;
+
+/// The most owned references for which a path starts again at the first new word after one is
+/// given up ([`Cleanup`]). It makes at most 8 rungs of code per exit, and saves the frame a slot
+/// for each given-up word that is spilled, which Cranelift's register allocator does not share
+/// between words whose rungs all stand at the function's end.
+const FEW_OWNED: usize = 8;
 
 /// What [`Cleanup::enter`] puts aside for [`Cleanup::leave`].
 struct Outside {
@@ -821,13 +837,19 @@ impl Cleanup {
             .iter()
             .filter(|&&(index, live)| !live && index >= self.own)
             .count();
-        if given_up > 2 * owned.len() + SHORT_PATH {
+        let few = owned.len() <= FEW_OWNED
+            && path.iter().any(|&(_, live)| !live)
+            && wanted.values().any(|&count| count > 0);
+        if few || given_up > 2 * owned.len() + SHORT_PATH {
             path.clear();
             wanted.clear();
             for &word in owned {
                 *wanted.entry(word).or_default() += 1;
             }
-            self.restarts += 1;
+            // A path of few words is not paid for by given-up rungs: they still count.
+            if !few {
+                self.restarts += 1;
+            }
         }
         for &(word, kind) in owned {
             match wanted.get_mut(&(word, kind)) {
@@ -3905,8 +3927,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// each time a word is given up changes the ownership of one rung, so the rungs and their
     /// tests are linear in the body, in whatever order the words are given up (#3345, #3376).
     /// The exits add no Cranelift instruction to a success path; the words they release stay live
-    /// up to the exits that can reach their rungs. Finding the exit's rungs walks the path to
-    /// the catch, at compile time.
+    /// up to the exits that can reach their rungs, which for at most [`FEW_OWNED`] owned words
+    /// ends at the next new word. Finding the exit's rungs walks the path to the catch, at
+    /// compile time.
     ///
     /// **Cost of a failure.** An exit passes each rung of its path once: a release for each word
     /// it owns, and a test of its number at each rung that only some exits release at. The path
@@ -3948,8 +3971,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// It continues the path the code is on, less the rungs at its end whose words were given
     /// up, and adds a rung for each owned reference that has none on it. A word that the scope
     /// owns more than once, as an alias that did not move does, has one rung per reference. When
-    /// the given-up rungs that may be counted outnumber the owned references more than twice,
-    /// the path starts again at the catch with the owned references alone ([`Cleanup`]).
+    /// the given-up rungs that may be counted outnumber the owned references more than twice, or
+    /// a new word joins at most [`FEW_OWNED`] owned ones, the path starts again at the catch with
+    /// the owned references alone ([`Cleanup`]).
     ///
     /// Every word of the path is defined on every way here: it was in scope at an earlier point
     /// of this path, which dominates this one, or it is in scope now. O(p log r) for a path of
@@ -12587,10 +12611,11 @@ mod tests {
 
     /// #3376: a body that threads values, each made from one it gives up, keeps every path of
     /// its cleanup in proportion to the values it owns, however long the body, so a failure
-    /// passes a bounded number of rungs; and the rungs stay linear in the body.
+    /// passes a bounded number of rungs; and the rungs stay linear in the body. The exits own
+    /// one value less than the body, here more than [`FEW_OWNED`].
     #[test]
     fn a_path_of_the_cleanup_stays_in_proportion_to_the_owned_words_3376() {
-        for owned in [2, 3, 8] {
+        for owned in [FEW_OWNED + 2, 12, 30] {
             for rounds in [100, 1_000] {
                 let mut paths = Paths::new(owned);
                 paths.exit();
@@ -12605,6 +12630,39 @@ mod tests {
         }
     }
 
+    /// #3376: a body that threads few values never has more rungs on a path than it owns
+    /// values, so no more words are live than before the exits shared their rungs; and each exit
+    /// makes at most [`FEW_OWNED`] rungs.
+    #[test]
+    fn a_path_of_few_threaded_words_holds_no_more_than_the_body_owns_3376() {
+        for owned in [2, 3, FEW_OWNED, FEW_OWNED + 1] {
+            for rounds in [100, 1_000] {
+                let mut paths = Paths::new(owned);
+                paths.exit();
+                paths.thread(rounds);
+                assert!(
+                    paths.longest <= owned,
+                    "{owned} owned, {rounds} rounds: a path of {}",
+                    paths.longest
+                );
+                assert!(paths.cleanup.rungs.len() <= owned + FEW_OWNED * rounds);
+            }
+        }
+    }
+
+    /// #3376: few values given up with none made between, as when the last ones are consumed
+    /// oldest first, share their rungs: one for each value.
+    #[test]
+    fn few_words_given_up_oldest_first_share_their_rungs_3376() {
+        let mut paths = Paths::new(FEW_OWNED);
+        paths.exit();
+        while !paths.owned.is_empty() {
+            paths.owned.remove(0);
+            paths.exit();
+        }
+        assert!(paths.cleanup.rungs.len() <= FEW_OWNED + 1);
+    }
+
     /// #3376: the same when each round ends in a branch that fails and one that holds the rest
     /// of the body, as a guard does.
     #[test]
@@ -12613,7 +12671,7 @@ mod tests {
             if rounds == 0 {
                 return;
             }
-            paths.thread(3);
+            paths.thread(paths.owned.len());
             paths.branches(2, |paths, index| {
                 if index == 0 {
                     paths.exit();
@@ -12622,14 +12680,16 @@ mod tests {
                 }
             });
         }
-        let mut paths = Paths::new(3);
-        guarded(&mut paths, 300);
-        assert!(
-            paths.longest <= 3 * 3 + SHORT_PATH,
-            "a path of {}",
-            paths.longest
-        );
-        assert!(paths.cleanup.rungs.len() <= 2 * paths.made as usize);
+        for (owned, longest) in [(3, 3), (12, 3 * 12 + SHORT_PATH)] {
+            let mut paths = Paths::new(owned);
+            guarded(&mut paths, 300);
+            assert!(
+                paths.longest <= longest,
+                "{owned} owned: a path of {}",
+                paths.longest
+            );
+            assert!(paths.cleanup.rungs.len() <= 2 * paths.made as usize);
+        }
     }
 
     /// #3376: branches that share a path at the point where it is about to start again don't
@@ -12662,11 +12722,11 @@ mod tests {
         );
     }
 
-    /// #3376: the code of a body that threads two or three lists through calls that may fail is
-    /// linear in its steps.
+    /// #3376: the code of a body that threads lists through calls that may fail is linear in its
+    /// steps, on both sides of [`FEW_OWNED`]: an exit owns one list less than the body.
     #[test]
     fn the_cleanup_is_linear_when_values_are_threaded_3376() {
-        for threaded in [2, 3] {
+        for threaded in [2, 3, FEW_OWNED + 1, FEW_OWNED + 2] {
             assert_cleanup_is_linear("threaded", |steps| {
                 let rest = (0..steps)
                     .rev()
