@@ -15,6 +15,13 @@ pub const PROTOCOL: &str = "2026-07-28";
 /// The last revision with the `initialize` handshake, served for hosts that still use it.
 pub const LEGACY_PROTOCOL: &str = "2025-11-25";
 
+/// The revisions that this release serves, the current one first.
+const SUPPORTED: [&str; 2] = [PROTOCOL, LEGACY_PROTOCOL];
+
+/// The members that the current revision requires of a result that a client may keep, each after a
+/// comma: the server claims nothing, 0 ms, for this client alone.
+const CACHE: &str = r#","ttlMs":0,"cacheScope":"private""#;
+
 /// The key of a request's `_meta` that names the revision the request speaks.
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 
@@ -99,7 +106,7 @@ impl RpcError {
             code: -32022,
             message: "Unsupported protocol version".to_owned(),
             data: Some(json!({
-                "supported": [PROTOCOL, LEGACY_PROTOCOL],
+                "supported": SUPPORTED,
                 "requested": quoted(requested, MAX_QUOTED),
             })),
         }
@@ -262,11 +269,16 @@ fn server_info(version: &str) -> Value {
     json!({ "name": "una", "version": version })
 }
 
+/// What the server can do, which no session changes: the tools of a fixed table.
+fn capabilities() -> Value {
+    json!({ "tools": { "listChanged": false } })
+}
+
 /// The result of `initialize`.
 pub(crate) fn initialized(version: &str) -> Value {
     json!({
         "protocolVersion": LEGACY_PROTOCOL,
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": capabilities(),
         "serverInfo": server_info(version),
         "instructions": INSTRUCTIONS,
     })
@@ -307,11 +319,26 @@ pub(crate) fn initialize_response(id: &Id, version: &str) -> String {
     )
 }
 
-/// The response to `tools/list`. The current revision requires how long a client may keep the
-/// table: the server claims nothing, 0 ms, for this client alone.
+/// The response to `server/discover`, a method of [`PROTOCOL`] only: the revisions served, the
+/// capabilities and the instructions, with the server's name and version in `_meta`. It is the
+/// same in every session of a release and holds no text of the project (rule 1.2).
+pub(crate) fn discover_response(id: &Id, version: &str) -> String {
+    let suffix = result_suffix(Revision::Current, version);
+    result_line(
+        id,
+        &format!(
+            r#""supportedVersions":{},"capabilities":{},"instructions":{}{CACHE}{suffix}"#,
+            json!(SUPPORTED),
+            capabilities(),
+            Value::from(INSTRUCTIONS),
+        ),
+    )
+}
+
+/// The response to `tools/list`, with [`CACHE`] in the current revision.
 pub(crate) fn tools_response(id: &Id, revision: Revision, version: &str) -> String {
     let cache = match revision {
-        Revision::Current => r#","ttlMs":0,"cacheScope":"private""#,
+        Revision::Current => CACHE,
         Revision::Legacy => "",
     };
     let suffix = result_suffix(revision, version);

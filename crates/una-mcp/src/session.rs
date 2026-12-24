@@ -295,6 +295,11 @@ impl Session<'_, '_, '_> {
                 self.legacy = true;
                 Ok(Answer::Now(protocol::initialize_response(id, version)))
             }
+            "server/discover" => match self.revision(named?)? {
+                Revision::Current => Ok(Answer::Now(protocol::discover_response(id, version))),
+                // The legacy revision does not have it.
+                Revision::Legacy => Err(RpcError::unknown_method(method)),
+            },
             "ping" => {
                 // The legacy revision allows `ping` before `initialize`.
                 let revision = named?.unwrap_or(Revision::Legacy);

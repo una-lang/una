@@ -392,10 +392,9 @@ fn an_unsupported_revision_is_told_the_supported_ones() {
             initialize("2025-06-18"),
             // The current revision has no `initialize`.
             initialize("2026-07-28"),
-            named(json!("2026-07-28"), "server/discover"),
             named(json!(1), "tools/list"),
         ],
-        6,
+        5,
     );
     for (at, requested) in [(0, "2099-01-01"), (1, "2099-01-01"), (2, "2025-06-18")] {
         assert_eq!(code(&ran.responses[at]), -32022);
@@ -405,8 +404,50 @@ fn an_unsupported_revision_is_told_the_supported_ones() {
         );
     }
     assert_eq!(code(&ran.responses[3]), -32601);
-    assert_eq!(code(&ran.responses[4]), -32601);
-    assert_eq!(code(&ran.responses[5]), -32602);
+    assert_eq!(code(&ran.responses[4]), -32602);
+}
+
+/// Rule 1.2: the answer of `server/discover` is fixed for a release, whatever the session, and
+/// only the current revision has the method.
+#[test]
+fn a_server_tells_what_it_serves() {
+    let discover = |id: u64, params: Value| json!({ "jsonrpc": "2.0", "id": id, "method": "server/discover", "params": params });
+    let ran = answered(
+        &[
+            discover(1, json!({ "_meta": meta() })),
+            // Without a revision, before `initialize` and after it, which agrees on the legacy one.
+            discover(2, json!({})),
+            initialize("2025-11-25"),
+            discover(3, json!({})),
+            discover(1, json!({ "_meta": meta() })),
+        ],
+        5,
+    );
+    let mut result = ran.responses[0]["result"].clone();
+    let instructions = result["instructions"].take();
+    assert_eq!(
+        instructions, ran.responses[2]["result"]["instructions"],
+        "the instructions of `initialize`"
+    );
+    assert!(instructions.as_str().unwrap().contains("write: true"));
+    assert_eq!(
+        result,
+        json!({
+            "resultType": "complete",
+            "supportedVersions": ["2026-07-28", "2025-11-25"],
+            "capabilities": { "tools": { "listChanged": false } },
+            "instructions": null,
+            "ttlMs": 0,
+            "cacheScope": "private",
+            "_meta": {
+                "io.modelcontextprotocol/serverInfo": { "name": "una", "version": "1.2.3" },
+            },
+        })
+    );
+    assert_eq!(code(&ran.responses[1]), -32602);
+    assert_eq!(code(&ran.responses[3]), -32601);
+    assert_eq!(ran.lines[4], ran.lines[0]);
+    assert!(ran.calls.is_empty());
 }
 
 #[test]
