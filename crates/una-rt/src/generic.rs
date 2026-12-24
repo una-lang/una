@@ -95,10 +95,10 @@ fn order(desc: i64, a: i64, b: i64) -> Option<Ordering> {
     let found = match Descriptor::from_word(desc) {
         // The values of one decimal type share their scale: their coefficients order them.
         Some(Descriptor::Int | Descriptor::Decimal(_)) if is_int(a) && is_int(b) => {
-            Some(int_value(a).cmp(&int_value(b)))
+            Some(integer_order(a, b))
         }
         Some(Descriptor::Fixed(int)) if in_range(a, int) && in_range(b, int) => {
-            Some(int_value(a).cmp(&int_value(b)))
+            Some(integer_order(a, b))
         }
         Some(Descriptor::Text) if values::is_text(a) && values::is_text(b) => {
             Some(values::with_texts(a, b, |x, y| x.cmp(y)))
@@ -120,6 +120,30 @@ fn order(desc: i64, a: i64, b: i64) -> Option<Ordering> {
     found
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The integers that this thread converted to compare or to test a range, which shows the
+    /// tests the path taken.
+    static CONVERTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The integer of a word, for the comparisons that a tagged word does not decide.
+fn converted(word: i64) -> BigInt {
+    #[cfg(test)]
+    CONVERTED.with(|count| count.set(count.get() + 1));
+    int_value(word)
+}
+
+/// The order of two integers. A tagged word is `2x + 1`, so two of them are ordered as their
+/// integers are, with no conversion (#3526).
+fn integer_order(a: i64, b: i64) -> Ordering {
+    if a & b & 1 == 1 {
+        a.cmp(&b)
+    } else {
+        converted(a).cmp(&converted(b))
+    }
+}
+
 /// Whether `word` is an integer: a tagged one, or a handle to a big one.
 fn is_int(word: i64) -> bool {
     word & 1 == 1 || values::is_big_int(word)
@@ -127,8 +151,11 @@ fn is_int(word: i64) -> bool {
 
 /// Whether `word` is an integer in the range of `int`.
 pub(crate) fn in_range(word: i64, int: una_core::IntType) -> bool {
+    if word & 1 == 1 {
+        return (int.least()..=int.greatest()).contains(&i128::from(word >> 1));
+    }
     is_int(word) && {
-        let value = int_value(word);
+        let value = converted(word);
         BigInt::from(int.least()) <= value && value <= BigInt::from(int.greatest())
     }
 }
@@ -303,6 +330,77 @@ mod tests {
             );
             values::release(sorted);
             values::release(xs);
+        }
+    }
+
+    /// #3526: tagged words are ordered as their integers are, for every pair of the ends of the
+    /// tagged range, of the values beside them and of small values, and only they skip the
+    /// conversion.
+    #[test]
+    fn integers_are_ordered_as_words_when_both_are_tagged_3526() {
+        let (least, greatest) = (-(1_i64 << 62), (1_i64 << 62) - 1);
+        let values = [
+            i64::MIN,
+            least - 1,
+            least,
+            least + 1,
+            -300,
+            -1,
+            0,
+            1,
+            300,
+            greatest - 1,
+            greatest,
+            greatest + 1,
+            i64::MAX,
+        ];
+        let int = Descriptor::Int.word();
+        let before = values::faults();
+        for (a, x) in values.iter().zip(ints(&values)) {
+            for (b, y) in values.iter().zip(ints(&values)) {
+                let count = CONVERTED.with(std::cell::Cell::get);
+                assert_eq!(compare(int, x, y), ordering(a.cmp(b)), "{a} and {b}");
+                let tagged = (least..=greatest).contains(a) && (least..=greatest).contains(b);
+                assert_eq!(
+                    CONVERTED.with(std::cell::Cell::get) - count,
+                    if tagged { 0 } else { 2 },
+                    "{a} and {b}"
+                );
+                assert_eq!(int_value(min(int, x, y)), BigInt::from(*a.min(b)));
+                assert_eq!(int_value(max(int, x, y)), BigInt::from(*a.max(b)));
+            }
+        }
+        assert_eq!(values::faults(), before);
+    }
+
+    /// #3526: the range test of a fixed-width type gives the same answer on a tagged word as on
+    /// the integer, at both ends of every type and one step outside them.
+    #[test]
+    fn a_word_is_in_range_exactly_when_its_integer_is_3526() {
+        for int in IntType::ALL {
+            let (least, greatest) = (int.least(), int.greatest());
+            for value in [
+                least - 1,
+                least,
+                least + 1,
+                0,
+                greatest - 1,
+                greatest,
+                greatest + 1,
+            ] {
+                let word = int_word(&BigInt::from(value));
+                let count = CONVERTED.with(std::cell::Cell::get);
+                assert_eq!(
+                    in_range(word, int),
+                    least <= value && value <= greatest,
+                    "{value} in {int:?}"
+                );
+                assert_eq!(
+                    CONVERTED.with(std::cell::Cell::get) - count,
+                    usize::from(word & 1 == 0),
+                    "{value} in {int:?}"
+                );
+            }
         }
     }
 
