@@ -4,10 +4,9 @@
 //! function of `n` operations that may fail, each leaving an owned word alive to the end, so
 //! makes O(n) code, not the O(n^2) that one release per owned word at each exit made.
 //!
-//! The ladders keep the order of the releases, the last owned word first, so two exits share
-//! the rungs of their common oldest words only. Words that move out oldest first, each with an
-//! exit after its move, still give each exit rungs of its own: the code shrinks, but stays
-//! quadratic in that shape.
+//! The exits share the rungs in whatever order the words are given up (#3376): a word that moved
+//! away before an exit keeps its rung, which the exit passes without a release. So values
+//! consumed oldest first, each with an exit after its move, make O(n) code too.
 //!
 //! Two kinds of evidence, counted, never timed (ADR 0132 rule 17):
 //! - the code size of such a function at growing `n`: the relocations that name `una_rt_release`,
@@ -125,10 +124,58 @@ fn code_size(object: &[u8]) -> (usize, u64) {
     (releases, bytes)
 }
 
-/// The code size of [`chain`] at `n`, compiled as `una build` compiles it.
-fn chain_size(n: usize) -> (usize, u64) {
-    let dir = scratch(&format!("chain-{n}"));
-    package(&dir, &chain(n));
+/// `n` lists made first, then each given up to a call that may fail, the oldest first: the k-th
+/// call's failure exit owns the `n - k` lists made last, so no two exits own the same words
+/// from the oldest one on.
+fn oldest_first(n: usize) -> String {
+    let mut source = String::from(
+        "module main
+
+pub kind Limit = | Over
+
+--- The length of `items` with one item more, failing when it is over `limit`.
+grown(items: List[Int], limit: Int) -> Int
+  fails Limit
+=
+  const more = items.append(item: 1)
+  if more.len > limit
+    fail Over
+  more.len
+
+--- Lists made first, then given up oldest first.
+drained(limit: Int) -> Int
+  fails Limit
+=
+",
+    );
+    for i in 0..n {
+        source.push_str(&format!("  const x{i} = [{i}]\n"));
+    }
+    for i in 0..n {
+        source.push_str(&format!(
+            "  const s{i} = grown(x{i}, limit: limit)\n    if error pass\n"
+        ));
+    }
+    let sums: Vec<String> = (0..n).map(|i| format!("s{i}")).collect();
+    source.push_str(&format!("  {}\n", sums.join(" + ")));
+    source.push_str(
+        "
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const n = drained(1000000)
+    if error use 0
+  @console.print(\"{n}\")
+",
+    );
+    source
+}
+
+/// The code size of the program `source`, compiled as `una build` compiles it, in the directory
+/// `name`.
+fn program_size(name: &str, source: &str) -> (usize, u64) {
+    let dir = scratch(name);
+    package(&dir, source);
     let checked = una_cli::check(&dir, Tier::Zero).unwrap();
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
     let object = una_codegen::compile(&checked.program, "main", &|_| "{}".to_owned()).unwrap();
@@ -159,16 +206,36 @@ fn assert_linear(what: &str, sizes: &[usize], counts: &[u64], measured: &[(usize
 #[test]
 fn the_failure_cleanup_of_a_function_grows_linearly_with_its_length_3345() {
     let sizes = [10, 20, 40, 80];
-    let measured: Vec<(usize, u64)> = sizes.iter().map(|&n| chain_size(n)).collect();
+    let measured: Vec<(usize, u64)> = sizes
+        .iter()
+        .map(|&n| program_size(&format!("chain-{n}"), &chain(n)))
+        .collect();
+    assert_linear_code(&sizes, &measured);
+}
+
+/// #3376: each exit owns another set of words, the newest ones, and the code is linear all the
+/// same.
+#[test]
+fn the_failure_cleanup_grows_linearly_when_values_are_given_up_oldest_first_3376() {
+    let sizes = [10, 20, 40, 80];
+    let measured: Vec<(usize, u64)> = sizes
+        .iter()
+        .map(|&n| program_size(&format!("oldest-{n}"), &oldest_first(n)))
+        .collect();
+    assert_linear_code(&sizes, &measured);
+}
+
+/// [`assert_linear`] of the relocations of `una_rt_release` and of the bytes of code.
+fn assert_linear_code(sizes: &[usize], measured: &[(usize, u64)]) {
     let releases: Vec<u64> = measured.iter().map(|&(r, _)| r as u64).collect();
     let bytes: Vec<u64> = measured.iter().map(|&(_, b)| b).collect();
     assert_linear(
         "the relocations of una_rt_release",
-        &sizes,
+        sizes,
         &releases,
-        &measured,
+        measured,
     );
-    assert_linear("the bytes of code", &sizes, &bytes, &measured);
+    assert_linear("the bytes of code", sizes, &bytes, measured);
 }
 
 /// The notes of `stderr` that the debug runtime wrote, without their prefix.
@@ -470,4 +537,150 @@ fn a_failure_out_of_main_releases_each_owned_value_once_3345() {
             "runtime calls to una_rt_write: 2",
         ],
     );
+}
+
+/// Values given up in orders that leave each failure exit another set of owned words, some
+/// before the exit and some after it: oldest first, from the middle, one that two names hold,
+/// a different one in each arm of a `when` and each branch of an `if`, under `if error use`
+/// and `attempt`, and in a loop's body. `k` is the number of the call that fails, over all of
+/// them; a `k` past the last fails none.
+const ORDERS: &str = r#"module main
+
+pub kind Limit = | Over(at: Int)
+
+--- The sum of `items` with `i` added, failing when `i` is `k`.
+used(items: List[Int], i: Int, k: Int) -> Int
+  fails Limit
+=
+  const more = items.append(item: i)
+  if i == k
+    fail Over(at: more.len)
+  more.sum()
+
+--- Four lists given up oldest first.
+oldest(k: Int) -> Int
+  fails Limit
+=
+  const a = [1]
+  const b = [2]
+  const c = [3]
+  const d = [4]
+  const w = used(a, i: 0, k: k)
+    if error pass
+  const x = used(b, i: 1, k: k)
+    if error pass
+  const y = used(c, i: 2, k: k)
+    if error pass
+  const z = used(d, i: 3, k: k)
+    if error pass
+  w + x + y + z
+
+--- Lists given up from the middle, one of them held by two names, between lists made later.
+mixed(k: Int) -> Int
+  fails Limit
+=
+  const a = [1]
+  const b = [2]
+  const c = [3]
+  const alias = b
+  const w = used(b, i: 0, k: k)
+    if error pass
+  const d = [4]
+  const x = used(a, i: 1, k: k)
+    if error pass
+  const e = [5]
+  const y = used(alias, i: 2, k: k)
+    if error pass
+  const z = used(d, i: 3, k: k)
+    if error pass
+  w + x + y + z + c.len + e.len
+
+--- Another list given up in each branch, then the rest in each.
+branches(way: Int, k: Int) -> Int
+  fails Limit
+=
+  const a = [1]
+  const b = [2]
+  const c = [3]
+  if way == 0
+    const x = used(a, i: 0, k: k)
+      if error pass
+    const y = used(b, i: 1, k: k)
+      if error pass
+    x + y + c.len
+  else
+    const x = used(c, i: 0, k: k)
+      if error use 100
+    const y = attempt used(a, i: 1, k: k)
+    const z = used(b, i: 2, k: k)
+      if error pass
+    const kept = when y
+      is Ok(v) -> v
+      is Err(e) -> 200
+    x + kept + z
+
+--- Lists given up oldest first in each turn of a loop, whose state is a list.
+turns(k: Int) -> Int
+  fails Limit
+=
+  var total: List[Int] = []
+  for i in 0..<4
+    const a = [i]
+    const b = [i, i]
+    const x = used(a, i: i, k: k)
+      if error pass
+    const y = used(b, i: i + 1, k: k)
+      if error pass
+    total = total.append(item: x + y)
+  total.sum()
+
+--- What `r` shows.
+shown(r: Result[Int, Limit]) -> Text
+=
+  when r
+    is Ok(v) -> "ok {v}"
+    is Err(e) ->
+      when e
+        is Over(at) -> "over {at}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  for k in 0..5
+    const a = attempt oldest(k)
+    const b = attempt mixed(k)
+    const c = attempt branches(0, k: k)
+    const d = attempt branches(1, k: k)
+    const e = attempt turns(k)
+    @console.print("{k}: {shown(a)}, {shown(b)}, {shown(c)}, {shown(d)}, {shown(e)}")
+"#;
+
+/// Each failure exit releases what it owns, once, whichever words were given up before it
+/// (#3376): the debug runtime finds no leak and no use of a released value, and the program
+/// prints what the interpreter prints.
+#[test]
+fn failure_paths_release_the_values_given_up_in_any_order_once_3376() {
+    let dir = scratch("orders-interpreted");
+    package(&dir, ORDERS);
+    let interpreted = una(&dir, &["run", "."]);
+    assert_eq!(interpreted.status.code(), Some(0), "{interpreted:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let (status, stdout, stderr) = build_and_run("orders", ORDERS);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(stdout, String::from_utf8_lossy(&interpreted.stdout));
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 6, "{stdout}");
+    assert_eq!(
+        lines[0], "0: over 2, over 2, over 2, ok 106, over 2",
+        "{stdout}"
+    );
+    assert_eq!(lines[5], "5: ok 16, ok 17, ok 5, ok 9, ok 34", "{stdout}");
+    assert!(
+        !stderr.contains("internal error"),
+        "the debug runtime found a counting fault:\n{stderr}"
+    );
+    if cfg!(debug_assertions) {
+        assert!(!notes(&stderr).is_empty(), "no counts: {stderr}");
+    }
 }

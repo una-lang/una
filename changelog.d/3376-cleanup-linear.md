@@ -1,0 +1,3 @@
+- **The failure cleanup of native code is linear in a function's length, in whatever order its values are given up** (#3376, `spec/16 §4` rule 3; kind: performance fix, every edition, no change of result): the failure exits of a function share the blocks that release its values also when each exit owns another set of them, as when values are made first and then consumed oldest first. A function of n such steps now makes O(n) code where it made O(n^2). Each value still owned at a failure is released once, and the success paths hold no instruction for it. A scaling check counts the releases and the bytes of generated code.
+editions: none
+kind: none
