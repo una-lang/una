@@ -21,8 +21,8 @@ pub use types::{
     Between, DriveUnits, HandlerHeader, Header, HeaderUse, INTERRUPTIBLE, Index, Interruptible,
     InterruptibleHome, PendingObligation, Rejected, StandardSource, TimingEdge, TimingGraph,
     TimingNode, TimingPlace, TimingSite, TimingTarget, TypeCheck, between_summaries,
-    builtin_methods, check_types, check_types_with_rejected, importable_sources, numeric_methods,
-    standard_source,
+    builtin_methods, check_types, check_types_while, check_types_with_rejected, importable_sources,
+    numeric_methods, standard_source,
 };
 
 /// What an import of the standard module `path` reaches in `edition`, as the resolver reads it

@@ -6,6 +6,8 @@
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use pretty_assertions::assert_eq;
 use una_project::{Confinement, LoadError, discover, discover_within};
@@ -95,5 +97,37 @@ fn a_directory_whose_name_starts_with_the_roots_is_outside() {
     )
     .unwrap();
     assert!(matches!(confined(&base, "pkg"), Err(LoadError::Outside(_))));
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+/// A load that is told to stop loads nothing, whatever it had read, and one that is not goes on.
+#[test]
+fn a_stopped_load_ends_without_a_package() {
+    let base = scratch("stopped");
+    let package = base.join("root/pkg");
+    let confinement = Confinement::new(&base.join("root")).unwrap();
+    for stop in [false, true] {
+        let stopped = confinement.stopped_by(Arc::new(AtomicBool::new(stop)));
+        let loaded = discover_within(&package, Some(&stopped));
+        if stop {
+            assert_eq!(loaded, Err(LoadError::Stopped));
+        } else {
+            assert_eq!(loaded, discover(&package));
+        }
+        let dependency = package.join("dep");
+        std::fs::create_dir_all(dependency.join("src")).unwrap();
+        std::fs::write(dependency.join("ita.una"), "ita dep\n").unwrap();
+        std::fs::write(dependency.join("src/d.una"), "module d\n").unwrap();
+        let mut left = 1_000;
+        let loaded = una_project::discover_dependency_confined(
+            &dependency,
+            "dep",
+            &mut left,
+            Some(&stopped),
+        );
+        assert_eq!(loaded.is_err(), stop, "{loaded:?}");
+        // A refused dependency takes nothing of the bound.
+        assert_eq!(left == 1_000, stop);
+    }
     std::fs::remove_dir_all(&base).unwrap();
 }

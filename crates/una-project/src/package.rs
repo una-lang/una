@@ -31,6 +31,8 @@ pub enum LoadError {
     /// The manifest that a file belongs to lies above the directory that the load is confined
     /// to ([`Confinement`]).
     ManifestAbove(PathBuf),
+    /// The command was told to stop ([`Confinement::stopped_by`]).
+    Stopped,
 }
 
 /// The message for people, a usage error printed as text: the path and the reason may hold text
@@ -66,6 +68,7 @@ impl fmt::Display for LoadError {
                 "the file belongs to the package of `{}`, above the server's root, and nothing outside it is read",
                 shown(path)
             ),
+            LoadError::Stopped => f.write_str("the call was cancelled"),
         }
     }
 }
@@ -186,7 +189,8 @@ pub fn discover(path: &Path) -> Result<Loaded, LoadError> {
 /// [`discover`], confined to a directory when `confinement` names one (ADR 0150 rule 2.3): the
 /// path, a manifest, the lock, `src/` or a link below it that leads outside the directory refuses
 /// the package before any of it is read. It adds one canonicalization for each of those files
-/// and for each link in `src/`.
+/// and for each link in `src/`. The flag of [`Confinement::stopped_by`] is read before each entry
+/// of a directory and before each module.
 pub fn discover_within(
     path: &Path,
     confinement: Option<&Confinement>,
@@ -306,6 +310,7 @@ pub fn discover_within(
         .sum::<u64>();
     let mut left = content::MAX_BYTES.saturating_sub(held);
     for (name, file) in modules {
+        confinement.map_or(Ok(()), Confinement::going)?;
         let bytes = read_counted(&file, &mut left, false)?;
         files.push(loaded(name, file, bytes, Role::Module));
     }
@@ -337,6 +342,19 @@ pub fn discover_dependency_within(
     dir: &Path,
     written: &str,
     left: &mut u64,
+) -> Result<Loaded, LoadError> {
+    discover_dependency_confined(dir, written, left, None)
+}
+
+/// [`discover_dependency_within`], which ends with [`LoadError::Stopped`] once the flag of
+/// `confinement` is set: it is read before each entry of a directory and before each module. The
+/// caller has checked that `dir` lies inside the directory of `confinement`, and no link below it
+/// is followed.
+pub fn discover_dependency_confined(
+    dir: &Path,
+    written: &str,
+    left: &mut u64,
+    confinement: Option<&Confinement>,
 ) -> Result<Loaded, LoadError> {
     let not_followed = |path: &Path| -> Result<(), LoadError> {
         match std::fs::symlink_metadata(path) {
@@ -372,7 +390,7 @@ pub fn discover_dependency_within(
         path: manifest,
         role: Role::Manifest,
     }];
-    let mut walk = Walk::new(&src, false, 1 + top_files(dir, Format::Ita), None)?;
+    let mut walk = Walk::new(&src, false, 1 + top_files(dir, Format::Ita), confinement)?;
     walk.directory(&src, &format!("{written}/src"), 1)?;
     let mut modules = walk.files;
     modules.sort();
@@ -389,6 +407,7 @@ pub fn discover_dependency_within(
     }
     budget -= held;
     for (name, file) in modules {
+        confinement.map_or(Ok(()), Confinement::going)?;
         let bytes = read_counted(&file, &mut budget, true)?;
         files.push(loaded(name, file, bytes, Role::Module));
     }
@@ -446,6 +465,7 @@ impl<'a> Walk<'a> {
     fn directory(&mut self, dir: &Path, prefix: &str, depth: usize) -> Result<(), LoadError> {
         let entries = std::fs::read_dir(dir).map_err(|error| unreadable(dir, &error))?;
         for entry in entries {
+            self.confinement.map_or(Ok(()), Confinement::going)?;
             let entry = entry.map_err(|error| unreadable(dir, &error))?;
             let name = entry.file_name().to_string_lossy().into_owned();
             if is_hidden(&name) {

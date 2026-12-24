@@ -48,9 +48,9 @@ pub use manifest::{
     is_module_path, parse_manifest, parse_manifest_file,
 };
 pub use package::{
-    LoadError, Loaded, LoadedFile, Role, discover, discover_dependency, discover_dependency_within,
-    discover_within, lists_as_module, project_file_bound, read_project_file,
-    read_project_file_identified,
+    LoadError, Loaded, LoadedFile, Role, discover, discover_dependency,
+    discover_dependency_confined, discover_dependency_within, discover_within, lists_as_module,
+    project_file_bound, read_project_file, read_project_file_identified,
 };
 
 /// A problem in a project file, located by byte offsets into its text.
