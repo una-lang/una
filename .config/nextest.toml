@@ -21,7 +21,8 @@
 #
 # The longest tests outside the exclusive group start as soon as the exclusive tests have run (`priority = 90`),
 # so that none of them ends the run alone: una-rt's FFI scenario and the serve section's scaling test (#1662), the
-# preview gate's self-test and the examples of the release notes (#3536; about 11 and 7 minutes beside the others).
+# preview gate's self-test and the examples of the release notes (#3536; about 11 and 7 minutes beside the others),
+# and the formatter's comment property test (#3538; about 5 minutes).
 
 experimental = ["setup-scripts"]
 
@@ -81,5 +82,5 @@ threads-required = "num-cpus"
 priority = 100
 
 [[profile.default.overrides]]
-filter = '(package(una-rt) & test(=ffi::tests::every_entry_point_takes_any_word_in_a_run)) | (binary_id(una-cli::serve_runs) & test(=a_serve_section_takes_constant_cpu_time_per_request)) | (binary_id(una-cli::release_gates) & test(=the_preview_gate_passes_its_self_test)) | (binary_id(una-cli::guide) & test(=every_example_of_the_release_notes_is_checked))'
+filter = '(package(una-rt) & test(=ffi::tests::every_entry_point_takes_any_word_in_a_run)) | (binary_id(una-cli::serve_runs) & test(=a_serve_section_takes_constant_cpu_time_per_request)) | (binary_id(una-cli::release_gates) & test(=the_preview_gate_passes_its_self_test)) | (binary_id(una-cli::guide) & test(=every_example_of_the_release_notes_is_checked)) | (binary_id(una-fmt::properties) & test(=a_comment_anywhere_keeps_the_output_parsed_canonical_and_equal))'
 priority = 90
