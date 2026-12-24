@@ -38,6 +38,13 @@ pub whole(a: Amount) -> Int = a.to_int(rounding: TowardZero)
 
 pub third(a: Amount) -> Decimal[2] = a.divide(by: 3.00, scale: 2, rounding: HalfEven)
 
+-- The coefficient reaches 3 * 10^18, which fits, and twice the remainder would not: only a
+-- `Half` mode compares it with the divisor.
+pub whole_part(a: Decimal[19]) -> Decimal[0]
+  requires a >= 0.0 and a <= 0.3
+=
+  a.rescale(scale: 0, rounding: TowardZero)
+
 pub left(a: Amount) -> Decimal[2] = a.remainder(by: 3.00, scale: 0)
 
 pub counted(n: U64) -> Decimal[0]

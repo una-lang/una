@@ -1717,24 +1717,13 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// parentheses or not, as the checker reads one (`decimal::plain_literal` in `una-check`):
     /// a constant's name and a constant expression are not one. Linear in the operand's text.
     fn written_decimal(&self, span: Option<&Span>) -> bool {
-        let Some(span) = span else {
-            return false;
-        };
-        let text = self.text(*span);
-        let mut written = text.trim();
-        while written.starts_with('(') && written.ends_with(')') {
-            written = written[1..written.len() - 1].trim();
-        }
-        let mut before = ' ';
-        written.starts_with(|c: char| c.is_ascii_digit())
-            && written.chars().all(|c| {
-                // A sign belongs to the literal only right after the exponent's letter.
-                let part = c.is_ascii_digit()
-                    || matches!(c, '_' | '.' | 'e' | 'E')
-                    || (matches!(c, '-' | '+') && matches!(before, 'e' | 'E'));
-                before = c;
-                part
-            })
+        span.is_some_and(|span| float_text(&self.text(*span), false))
+    }
+
+    /// Whether the operand at `span` is written as a float literal, negated or not, as the
+    /// checker reads one (`decimal::float_text` in `una-check`). Linear in the operand's text.
+    fn written_signed_decimal(&self, span: Option<&Span>) -> bool {
+        span.is_some_and(|span| float_text(&self.text(*span), true))
     }
 
     // ----- declarations -----
@@ -5854,10 +5843,11 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// coefficient that [`Walker::coefficient_steps`] lists, then the result. `to_int()`
     /// computes an `Int`, and `to_decimal()` takes an `I64` or a `U64`, which can lie outside
     /// that range, as `to_int()` of one does. A comparison computes only its aligned operands,
-    /// and `coefficient()` nothing. A value that enters from a text, a `Json` or a float is an
-    /// entry point, which carries none, as `parse_int`'s. The operands are bounded by nothing
-    /// here but what the hypotheses say, and no step is a hypothesis of a later one. At most
-    /// eight obligations per operation.
+    /// and `coefficient()` nothing. A value that enters from a text or a `Json` is an
+    /// entry point, which carries none, as `parse_int`'s; one converted from a float has its
+    /// own ([`Walker::float_coefficient_site`]). The operands are bounded by nothing here but
+    /// what the hypotheses say, and no step is a hypothesis of a later one. At most six
+    /// obligations per operation.
     #[allow(clippy::too_many_arguments)]
     fn coefficient_sites(
         &mut self,
@@ -5873,6 +5863,10 @@ impl<'p, 'i> Walker<'p, 'i> {
             return;
         };
         if self.profile != Profile::Systems {
+            return;
+        }
+        if let DecimalOp::FromF64(scale) | DecimalOp::FromF32(scale) = op {
+            self.float_coefficient_site(scale, span, ctx);
             return;
         }
         // Every operation is named, so that a new one says whether its result is a coefficient
@@ -5948,12 +5942,45 @@ impl<'p, 'i> Walker<'p, 'i> {
         self.overflow_site(exact, (INT_LEAST, INT_GREATEST), guard, of, span, ctx);
     }
 
+    /// The `overflow` obligation of `to_decimal(scale:, rounding:)` on a float in a `systems`
+    /// package (ADR 0120 rule 19), over the coefficient at `scale` that it rounds to: unknown
+    /// by construction, since the encoding has no term for the value inside its `Option`, so no
+    /// query is sent.
+    fn float_coefficient_site(&mut self, scale: u8, span: Span, ctx: &Ctx) {
+        if self.exact {
+            return;
+        }
+        let text = format!(
+            "{} in {}..{}",
+            self.text(span),
+            coefficient_text(INT_LEAST, scale),
+            coefficient_text(INT_GREATEST, scale)
+        );
+        let mut place = self.place(ObligationKind::Overflow, None);
+        place.decimal = true;
+        place.unknown = Some("the verifier states no bound on the decimal of a float".to_owned());
+        place.flow = Some(FROM_FLOAT.to_owned());
+        self.push(
+            ObligationKind::Overflow,
+            text,
+            span,
+            None,
+            Vec::new(),
+            Vec::new(),
+            vec![F::Bool(false)],
+            ctx,
+            place,
+            vec![ctx.divisions.to_vec()],
+        );
+    }
+
     /// The coefficients that `op` computes before its result (ADR 0120 rule 19), in the order it
     /// computes them: an operand aligned to a larger scale, which is a product by a power of ten
     /// (rule 20), in `+`, `-`, the comparisons and `remainder`; the magnitudes that a rounded
-    /// division works on, aligned in `divide` and `remainder`, and twice its remainder (rules 14
-    /// and 15, V2); the quotient of `remainder` and its products. A literal that fits, once
-    /// aligned, is left out, and so is twice a remainder that the literal divisor bounds. The
+    /// division works on, aligned in `divide` and `remainder`, and twice its remainder when a
+    /// `Half` mode compares it with the divisor (rules 14 and 15, V2); the quotient of
+    /// `remainder` and its products. A literal that fits, once aligned, is left out, and so is
+    /// twice a remainder that the literal divisor bounds. The
     /// other values of a rounded division are at most the dividend's magnitude, or are the
     /// result. Constant work.
     fn coefficient_steps(
@@ -5984,8 +6011,15 @@ impl<'p, 'i> Walker<'p, 'i> {
                     let Some(value) = value.filter(|_| scale < m) else {
                         continue;
                     };
+                    let exact = decimal_aligned(operand(value), m - scale);
+                    // A folded constant is a site, proven at once, as the checker records it.
+                    if matches!(&exact, F::Int(digits) if fits_word(digits))
+                        && self.written_signed_decimal(arg_spans.get(i))
+                    {
+                        continue;
+                    }
                     steps.push(CoefficientStep {
-                        exact: decimal_aligned(operand(value), m - scale),
+                        exact,
                         scale: m,
                         what: format!("{} aligned to scale {m}", written(i)),
                     });
@@ -6003,7 +6037,8 @@ impl<'p, 'i> Walker<'p, 'i> {
                     scale: a,
                     what: format!("the magnitude of {}", written(0)),
                 });
-                steps.extend(doubled_remainder(magnitude, divisor, &whole));
+                let mode = second.and_then(|mode| self.rounding_tag(mode));
+                steps.extend(doubled_remainder(magnitude, divisor, mode, &whole));
             }
             DecimalOp::Divide(a, b, s) | DecimalOp::Remainder(a, b, s) => {
                 let Some(second) = second else {
@@ -6018,13 +6053,18 @@ impl<'p, 'i> Walker<'p, 'i> {
                     scale: 0,
                     what: format!("the aligned dividend of {whole}"),
                 });
-                steps.push(CoefficientStep {
-                    exact: divisor.clone(),
-                    scale: 0,
-                    what: format!("the aligned divisor of {whole}"),
-                });
-                steps.extend(doubled_remainder(dividend, divisor, &whole));
-                if matches!(op, DecimalOp::Remainder(..)) {
+                if !matches!(&divisor, F::Int(digits) if fits_word(digits)) {
+                    steps.push(CoefficientStep {
+                        exact: divisor.clone(),
+                        scale: 0,
+                        what: format!("the aligned divisor of {whole}"),
+                    });
+                }
+                if matches!(op, DecimalOp::Divide(..)) {
+                    let mode = values.get(2).and_then(|mode| self.rounding_tag(mode));
+                    steps.extend(doubled_remainder(dividend, divisor, mode, &whole));
+                } else {
+                    // The quotient of `remainder` is truncated, which compares no remainder.
                     let q = rounded_quotient(n, d, &F::Int(TOWARD_ZERO.to_string()));
                     let product = arithmetic(BinOp::Mul, y, q.clone());
                     let (own, t) = (
@@ -6075,7 +6115,6 @@ impl<'p, 'i> Walker<'p, 'i> {
             | DecimalOp::FromJson(_)
             | DecimalOp::ToJson(_) => {}
         }
-        steps.retain(|step| !matches!(&step.exact, F::Int(digits) if fits_word(digits)));
         steps
     }
 
@@ -6108,10 +6147,19 @@ impl<'p, 'i> Walker<'p, 'i> {
                 .map_or(0, |power| bound / power)
         };
         let half = (1i128 << 61) - 1;
+        // Whether operand `i` is written as a mode that compares no remainder with one half.
+        let directed = |i: usize| {
+            written(i).is_some_and(|mode| {
+                una_core::decimal::Rounding::ALL
+                    .iter()
+                    .any(|rounding| !rounding.compares_half() && rounding.name() == mode.trim())
+            })
+        };
         // The greatest magnitude that a division by `divisor`, a literal, rounds within the
-        // range: twice its remainder, which is less than the divisor and at most the dividend.
-        let dividend = |divisor: &F| match divisor {
-            F::Int(digits) if fits(digits, 0, half + 1) => INT_GREATEST,
+        // range. A `Half` mode doubles its remainder, which is less than the divisor and at most
+        // the dividend.
+        let dividend = |divisor: &F, directed: bool| match divisor {
+            F::Int(digits) if directed || fits(digits, 0, half + 1) => INT_GREATEST,
             _ => half,
         };
         let bounds = match op {
@@ -6143,9 +6191,12 @@ impl<'p, 'i> Walker<'p, 'i> {
                 vec![(0, INT_GREATEST)]
             }
             DecimalOp::Rescale(a, s) => {
-                vec![(0, dividend(&F::Int(pow10(a.saturating_sub(s)))))]
+                vec![(
+                    0,
+                    dividend(&F::Int(pow10(a.saturating_sub(s))), directed(1)),
+                )]
             }
-            DecimalOp::ToInt(a) => vec![(0, dividend(&F::Int(pow10(a))))],
+            DecimalOp::ToInt(a) => vec![(0, dividend(&F::Int(pow10(a)), directed(1)))],
             // With a literal divisor that fits once aligned, every later step is at most the
             // aligned dividend in magnitude.
             DecimalOp::Divide(a, b, s) | DecimalOp::Remainder(a, b, s) => {
@@ -6154,7 +6205,9 @@ impl<'p, 'i> Walker<'p, 'i> {
                 if !matches!(&divisor, F::Int(digits) if fits_word(digits)) {
                     return None;
                 }
-                vec![(0, aligned(dividend(&divisor), b.saturating_add(s)))]
+                let directed = matches!(op, DecimalOp::Remainder(..)) || directed(2);
+                let bound = dividend(&divisor, directed);
+                vec![(0, aligned(bound, b.saturating_add(s)))]
             }
             DecimalOp::FromInt => {
                 return Some(format!("{} in {INT_LEAST}..{INT_GREATEST}", written(0)?));
@@ -6554,6 +6607,9 @@ impl<'p, 'i> Walker<'p, 'i> {
         place.guard = guard;
         place.int = matches!(of, OverflowOf::Int | OverflowOf::Unbounded(_));
         place.decimal = matches!(of, OverflowOf::Decimal { .. });
+        if place.decimal && uninterpreted(&goal) {
+            place.flow = Some(TWO_VALUES.to_owned());
+        }
         if let OverflowOf::Unbounded(callee) = of {
             place.unbounded = Some(callee.to_owned());
         }
@@ -9761,6 +9817,54 @@ enum OverflowOf<'a> {
     Unbounded(&'a str),
 }
 
+/// Whether `text` is a float literal, inside parentheses or not, and, when `signed`, negated or
+/// not. Linear in `text`.
+fn float_text(text: &str, signed: bool) -> bool {
+    let mut written = text.trim();
+    loop {
+        if let Some(inner) = written
+            .strip_prefix('(')
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            written = inner.trim();
+        } else if let Some(positive) = written.strip_prefix('-').filter(|_| signed) {
+            written = positive.trim_start();
+        } else {
+            break;
+        }
+    }
+    let mut before = ' ';
+    written.starts_with(|c: char| c.is_ascii_digit())
+        && written.chars().all(|c| {
+            // A sign belongs to the literal only right after the exponent's letter.
+            let part = c.is_ascii_digit()
+                || matches!(c, '_' | '.' | 'e' | 'E')
+                || (matches!(c, '-' | '+') && matches!(before, 'e' | 'E'));
+            before = c;
+            part
+        })
+}
+
+/// Whether `f` holds a product, a quotient or a remainder of two terms that are not literals,
+/// which the encoding leaves uninterpreted (`spec/12 §2`). Linear in `f`.
+fn uninterpreted(f: &F) -> bool {
+    match f {
+        F::App { fun, args } => {
+            matches!(fun.name.as_str(), "i!mul!Int" | "i!div!Int" | "i!mod!Int")
+                || args.iter().any(uninterpreted)
+        }
+        F::Op { args, .. } => args.iter().any(uninterpreted),
+        _ => false,
+    }
+}
+
+/// What to do about an `overflow` obligation on a product, a quotient or a remainder of two
+/// decimals, which no bound on them proves (`spec/29 §16` rule 18).
+const TWO_VALUES: &str = "no guard and no refined kind proves the range of a product, a quotient or a remainder of two values: write one factor, or the divisor, as a literal, or compute it in a package whose profile is `app`, used as a dependency";
+
+/// What to do about the `overflow` obligation of `to_decimal` on a float.
+const FROM_FLOAT: &str = "no guard and no refined kind proves the range of the decimal of a float: read the decimal from its text with `parse_decimal`, or convert the float in a package whose profile is `app`, used as a dependency";
+
 /// A coefficient that an operation of decimals computes before its result.
 struct CoefficientStep {
     /// The coefficient, over those of the operands.
@@ -9772,15 +9876,35 @@ struct CoefficientStep {
 }
 
 /// The step that doubles the remainder of `dividend` by `divisor`, two magnitudes, to compare it
-/// with the divisor (ADR 0120 V2), in the operation `whole`. `None` when the divisor is a
-/// literal of at most 2^61: the remainder is less than it, so its double fits.
-fn doubled_remainder(dividend: F, divisor: F, whole: &str) -> Option<CoefficientStep> {
+/// with the divisor (ADR 0120 V2), in the operation `whole`. Only the `Half` modes compare it
+/// (rule 14), so it is 0 under any other `mode`, the tag of a `Rounding`, and doubled when the
+/// tag is not known. `None` when the divisor is a literal of at most 2^61: the remainder is less
+/// than it, so its double fits.
+fn doubled_remainder(
+    dividend: F,
+    divisor: F,
+    mode: Option<F>,
+    whole: &str,
+) -> Option<CoefficientStep> {
     if matches!(&divisor, F::Int(digits) if fits(digits, 0, 1 << 61)) {
         return None;
     }
     let r = arithmetic(BinOp::Mod, dividend, divisor);
+    let twice = F::op("*", vec![F::Int("2".to_owned()), r]);
+    let exact = match mode {
+        Some(mode) => {
+            let half = una_core::decimal::Rounding::ALL
+                .iter()
+                .enumerate()
+                .filter(|(_, rounding)| rounding.compares_half())
+                .map(|(tag, _)| F::eq(mode.clone(), F::Int(tag.to_string())))
+                .collect();
+            F::op("ite", vec![F::or(half), twice, F::Int("0".to_owned())])
+        }
+        None => twice,
+    };
     Some(CoefficientStep {
-        exact: F::op("*", vec![F::Int("2".to_owned()), r]),
+        exact,
         scale: 0,
         what: format!("twice the remainder of the division in {whole}"),
     })

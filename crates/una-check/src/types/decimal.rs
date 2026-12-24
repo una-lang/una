@@ -46,6 +46,18 @@ pub(crate) fn plain_literal(expr: &Expr) -> bool {
     }
 }
 
+/// Whether `expr`, a float literal under unary `-` and parentheses, is negated.
+pub(crate) fn negated(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => !negated(operand),
+        ExprKind::Paren(inner) => negated(inner),
+        _ => false,
+    }
+}
+
 /// The text of the float literal of `expr`, under unary `-` and parentheses.
 pub(crate) fn float_text(expr: &Expr) -> Option<&str> {
     match &expr.kind {
@@ -475,6 +487,10 @@ impl Checker<'_, '_, '_> {
                 } else {
                     DecimalOp::FromF64(s)
                 };
+                // ADR 0120 rule 19: the coefficient it rounds to, in a `systems` package.
+                if self.int_word() {
+                    self.obligation(ObligationKind::Overflow, span, None);
+                }
                 self.resolved(span, Res::IntMethod(Prim::Decimal(op)));
                 let decimal = Ty::Decimal(s).in_unit(unit.as_ref()).with_label(&label);
                 Some(match self.env.prelude_kind("Option") {

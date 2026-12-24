@@ -67,7 +67,7 @@ pub counted(n: U64) -> Decimal[0] = n.to_decimal()
 pub to_meters(d: Decimal[2] of Kilometer) -> Decimal[2] of Meter = d.convert()
 
 -- The body of a lambda and the condition of `for until` are code that runs.
-pub doubled(xs: List[Decimal[2]]) -> List[Decimal[3]] = xs.map(each: fn(x) -> x * 2.0)
+pub doubled(xs: List[Decimal[2]]) -> List[Decimal[4]] = xs.map(each: fn(x) -> x * 2.0)
 
 pub grow(start: Decimal[2]) -> Decimal[2]
 =

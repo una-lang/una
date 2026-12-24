@@ -217,7 +217,8 @@ impl Checker<'_, '_, '_> {
     /// Records the `overflow` obligation of the comparison of two decimals at `span` in a
     /// `systems` package, whose operand of smaller scale is aligned to the other's by a product
     /// (ADR 0120 rules 19 and 20). A literal that fits once aligned carries none, nor does a
-    /// comparison of one scale. Constant work beyond reading the literal.
+    /// comparison of one scale; a module constant does, which the verifier proves at once.
+    /// Constant work beyond reading the literal.
     pub(crate) fn alignment_site(&mut self, sides: [(&Expr, &Ty); 2], span: Span) {
         let [(left, a), (right, b)] = sides;
         let (Some(a), Some(b)) = (self.decimal_scale(a), self.decimal_scale(b)) else {
@@ -231,7 +232,10 @@ impl Checker<'_, '_, '_> {
             matches!(
                 una_core::decimal::literal(text, a.max(b)),
                 una_core::decimal::Literal::Value(c)
-                    if i64::try_from(&c).is_ok_and(|c| c < 1 << 62)
+                    if i64::try_from(&c).is_ok_and(|c| {
+                        // -2^62 is in the range, and 2^62 is not.
+                        c < 1 << 62 || (c == 1 << 62 && super::decimal::negated(aligned))
+                    })
             )
         });
         if !fits {

@@ -786,3 +786,10 @@ edition = "0.5"
 kind = "stricter"
 ref = "-"
 issue = 3369
+
+[[change]]
+case = "verification/systems_decimal_values"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3369

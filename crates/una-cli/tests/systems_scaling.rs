@@ -17,14 +17,14 @@ use std::path::Path;
 
 use una_cli::Tier;
 
-/// A `systems` package of edition 0.4 in `dir` with `source` as its one module, `main`,
+/// A `systems` package of edition `edition` in `dir` with `source` as its one module, `main`,
 /// described by `ita.una` and locked by `ita.lock`, the lock of a conformance case of edition
 /// 0.4. It has no `run` section, so it declares no budget.
-fn package(dir: &Path, source: &str) {
+fn package(dir: &Path, edition: &str, source: &str) {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("ita.una"),
-        "ita scaling\n  version 0.1.0\n  edition 0.4\n  profile systems\n",
+        format!("ita scaling\n  version 0.1.0\n  edition {edition}\n  profile systems\n"),
     )
     .unwrap();
     std::fs::copy(
@@ -47,6 +47,53 @@ fn additions(n: usize) -> String {
     out
 }
 
+/// The `overflow` obligations of one pair of [`decimals`]: the sum's result, and the
+/// remainder's aligned dividend, quotient, product by the divisor and result.
+const PER_PAIR: usize = 5;
+
+/// A module of `n` pairs of functions over bounded decimals, a sum and a remainder by a
+/// literal, whose [`PER_PAIR`] `overflow` obligations are proven from the refinement of the
+/// operands.
+fn decimals(n: usize) -> String {
+    let mut out = String::from("module main\n\npub kind Amount = Decimal[2] in 0.00..999.99\n");
+    for i in 0..n {
+        out.push_str(&format!(
+            "\npub f{i}(a: Amount, b: Amount) -> Decimal[2] = a + b\n\npub g{i}(a: Amount) -> Decimal[2] = a.remainder(by: 3.00, scale: 0)\n"
+        ));
+    }
+    out
+}
+
+/// ADR 0120 rule 19: the same for decimals in edition 0.5, whose operations carry one
+/// obligation per coefficient they compute, a number that depends on the operation only.
+#[test]
+fn decimal_overflow_obligations_verify_in_linear_cpu_time() {
+    if let Some(argument) = cpu::child() {
+        let (n, dir) = argument.split_once(' ').unwrap();
+        verify_here(Path::new(dir), PER_PAIR * n.parse::<usize>().unwrap());
+        cpu::ran();
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("una-decimal-scaling-{}", std::process::id()));
+    let verify = |n: usize| {
+        package(&dir, "0.5", &decimals(n));
+        cpu::in_child(
+            "decimal_overflow_obligations_verify_in_linear_cpu_time",
+            &format!("{n} {}", dir.display()),
+        )
+    };
+    let fixed = timing::best_of_three(|| verify(1));
+    timing::assert_growth(
+        "decimal overflow obligations",
+        &[4, 40, 400],
+        fixed,
+        1e-3,
+        30.0,
+        verify,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn int_overflow_obligations_verify_in_linear_cpu_time() {
     if let Some(argument) = cpu::child() {
@@ -57,7 +104,7 @@ fn int_overflow_obligations_verify_in_linear_cpu_time() {
     }
     let dir = std::env::temp_dir().join(format!("una-systems-scaling-{}", std::process::id()));
     let verify = |n: usize| {
-        package(&dir, &additions(n));
+        package(&dir, "0.4", &additions(n));
         cpu::in_child(
             "int_overflow_obligations_verify_in_linear_cpu_time",
             &format!("{n} {}", dir.display()),
@@ -78,11 +125,11 @@ fn int_overflow_obligations_verify_in_linear_cpu_time() {
 }
 
 /// The measured step, in the child: the tier-1 check of the package in `dir`, whose `n`
-/// operations each carry an `overflow` obligation, every one proven.
+/// `overflow` obligations are all proven.
 fn verify_here(dir: &Path, n: usize) {
     let checked = una_cli::check(dir, Tier::One).unwrap();
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
-    // Every operation carries its obligation, and every one is proven.
+    // Every coefficient or result carries its obligation, and every one is proven.
     let overflow: Vec<_> = checked
         .verification
         .iter()
