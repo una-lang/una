@@ -1324,10 +1324,11 @@ pub count(xs: List[Int]) -> Int
 - The executable runs `main` of the entry module with the output, failures, exit codes and grants of `una run`: the grants of the `run` section of `ita.una` (or of `[run]` in an older package's `una.toml`) are built in, and `--grant`, `--max-depth` and `--max-memory` work as for `una run`. Its `--trace <file>` writes the trace as a JSON array, the trace that `una --json run` reports in `una.run/1`. That its output and trace match the interpreter's is tested, not proven: the toolchain's tests run the runnable programs in both engines and compare them. With tasks on the real clock the order of the effects of different tasks may differ; `--virtual-time` makes the executable follow the interpreter's schedule (`spec/27 §8` rules 3 and 4).
 - Tasks of `together` run on `--workers` threads, one per core by default, in a native executable, and one at a time in `una run`.
 - `una lsp` is a language server (LSP 3.17 over stdin and stdout) for editors: it checks as you type, proves a file when it is opened or saved, formats on request, and never runs programs.
+- `una mcp [root]` serves the Model Context Protocol over stdin and stdout, for agents. Its tools `check`, `fix`, `fmt`, `explain` and `version` work inside `root` only (default: the current directory) and never run programs. `fix` and `fmt` write files only when the call has `write: true`, and never write a manifest or a lock.
 
 ## 20. The Agent ABI
 
-Every command but `una lsp` takes `--json` and prints one document whose `schema` names its shape:
+Every command but `una lsp` and `una mcp` prints, with `--json`, one document whose `schema` names its shape. The tools of `una mcp` return the same documents, and `una.mcp-refusal/1` for a usage error:
 
 | Command | Document |
 | --- | --- |
