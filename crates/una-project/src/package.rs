@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use una_syntax::ita::{MAX_LOCK_BYTES, MAX_MANIFEST_BYTES};
 use una_syntax::{SourceFile, Unread};
 
+use crate::confine::Confinement;
 use crate::content;
 use crate::manifest::Format;
 
@@ -25,6 +26,11 @@ pub enum LoadError {
         /// The reason given by the operating system.
         reason: String,
     },
+    /// The path leads outside the directory that the load is confined to ([`Confinement`]).
+    Outside(PathBuf),
+    /// The manifest that a file belongs to lies above the directory that the load is confined
+    /// to ([`Confinement`]).
+    ManifestAbove(PathBuf),
 }
 
 /// The message for people, a usage error printed as text: the path and the reason may hold text
@@ -49,6 +55,16 @@ impl fmt::Display for LoadError {
                 "cannot read `{}`: {}",
                 shown(path),
                 una_diag::text::escaped(reason)
+            ),
+            LoadError::Outside(path) => write!(
+                f,
+                "`{}` leads outside the server's root, and nothing outside it is read",
+                shown(path)
+            ),
+            LoadError::ManifestAbove(path) => write!(
+                f,
+                "the file belongs to the package of `{}`, above the server's root, and nothing outside it is read",
+                shown(path)
             ),
         }
     }
@@ -164,6 +180,31 @@ pub struct Loaded {
 /// Loads the package at `path`: a directory with `una.toml` and `src/`, whose modules are
 /// `src/**/*.una`, or a single file, which is its own package (ADR 0021 rule 1).
 pub fn discover(path: &Path) -> Result<Loaded, LoadError> {
+    discover_within(path, None)
+}
+
+/// [`discover`], confined to a directory when `confinement` names one (ADR 0150 rule 2.3): the
+/// path, a manifest, the lock, `src/` or a link below it that leads outside the directory refuses
+/// the package before any of it is read. It adds one canonicalization for each of those files
+/// and for each link in `src/`.
+pub fn discover_within(
+    path: &Path,
+    confinement: Option<&Confinement>,
+) -> Result<Loaded, LoadError> {
+    if let Some(confinement) = confinement {
+        confinement.admits(path)?;
+        if path.is_dir() {
+            for name in [
+                "ita.una",
+                "una.toml",
+                "ita.lock",
+                "verification.lock",
+                "src",
+            ] {
+                confinement.admits(&path.join(name))?;
+            }
+        }
+    }
     if path.is_file() {
         let name = path
             .file_name()
@@ -253,7 +294,7 @@ pub fn discover(path: &Path) -> Result<Loaded, LoadError> {
         });
     }
     // The manifest and the top files a package publishes count against its 10,000 files.
-    let mut walk = Walk::new(&src, true, 1 + top_files(path, format))?;
+    let mut walk = Walk::new(&src, true, 1 + top_files(path, format), confinement)?;
     walk.directory(&src, "src", 1)?;
     let mut modules = walk.files;
     modules.sort();
@@ -331,7 +372,7 @@ pub fn discover_dependency_within(
         path: manifest,
         role: Role::Manifest,
     }];
-    let mut walk = Walk::new(&src, false, 1 + top_files(dir, Format::Ita))?;
+    let mut walk = Walk::new(&src, false, 1 + top_files(dir, Format::Ita), None)?;
     walk.directory(&src, &format!("{written}/src"), 1)?;
     let mut modules = walk.files;
     modules.sort();
@@ -370,18 +411,25 @@ pub fn discover_dependency_within(
 /// every link refuses it. O(entries listed).
 ///
 /// [`tree::MAX_ENTRIES`]: crate::tree::MAX_ENTRIES
-struct Walk {
+struct Walk<'a> {
     files: Vec<(String, PathBuf)>,
     /// The files of the package outside `src/`: its manifest and its top files.
     held: usize,
     follow: bool,
     entries: usize,
     seen: std::collections::HashSet<DirKey>,
+    /// The directory outside which no link may lead (ADR 0150 rule 2.3).
+    confinement: Option<&'a Confinement>,
 }
 
-impl Walk {
+impl<'a> Walk<'a> {
     /// The walk of `src`, whose package already holds `held` files outside it.
-    fn new(src: &Path, follow: bool, held: usize) -> Result<Walk, LoadError> {
+    fn new(
+        src: &Path,
+        follow: bool,
+        held: usize,
+        confinement: Option<&'a Confinement>,
+    ) -> Result<Walk<'a>, LoadError> {
         let mut seen = std::collections::HashSet::new();
         seen.insert(dir_key(src)?);
         Ok(Walk {
@@ -390,6 +438,7 @@ impl Walk {
             follow,
             entries: 0,
             seen,
+            confinement,
         })
     }
 
@@ -421,6 +470,11 @@ impl Walk {
                     &path,
                     "it is a symbolic link, which a dependency may not hold".to_owned(),
                 ));
+            }
+            if kind.is_symlink()
+                && let Some(confinement) = self.confinement
+            {
+                confinement.admits(&path)?;
             }
             let (is_dir, is_file) = if kind.is_symlink() {
                 // A link of the root's own package is followed; what it names decides.

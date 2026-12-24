@@ -14,6 +14,7 @@ extern crate self as una_project;
 
 pub mod authority;
 pub mod client;
+mod confine;
 pub mod content;
 mod document;
 pub mod ita;
@@ -39,6 +40,7 @@ use std::ops::Range;
 
 use una_diag::Code;
 
+pub use confine::Confinement;
 pub use lock::{DEFAULT_SOLVER_VERSION, Lock, parse_lock, parse_lock_file};
 pub use manifest::{
     Boundary, Ceiling, Contract, Drive, Edition, Extents, Format, MAX_DRIVE_MILLISECONDS,
@@ -47,7 +49,8 @@ pub use manifest::{
 };
 pub use package::{
     LoadError, Loaded, LoadedFile, Role, discover, discover_dependency, discover_dependency_within,
-    lists_as_module, project_file_bound, read_project_file, read_project_file_identified,
+    discover_within, lists_as_module, project_file_bound, read_project_file,
+    read_project_file_identified,
 };
 
 /// A problem in a project file, located by byte offsets into its text.
