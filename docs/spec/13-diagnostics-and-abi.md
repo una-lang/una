@@ -312,7 +312,7 @@ Output streams (ADR 0015): human-mode diagnostics go to stderr; command results 
 (ADR 0150.) `una mcp [root]` serves the Model Context Protocol: JSON-RPC 2.0 messages in UTF-8, one a line, on stdin and stdout. stdout carries the protocol only.
 
 1. **Revisions.** The server MUST serve the revisions `2026-07-28`, which a request names in its `_meta`, and `2025-11-25`, which `initialize` agrees on. A request that names another revision MUST get the error -32022 with the list of both.
-2. **Methods.** They are `ping`, `tools/list`, `tools/call` and the notification `notifications/cancelled`, and for `2025-11-25` only `initialize` and `notifications/initialized`. Every other method is the error -32601. The server sends no request to its client. A request in which an object has one key twice MUST get the error -32600, and nothing runs.
+2. **Methods.** They are `ping`, `tools/list`, `tools/call` and the notification `notifications/cancelled`, for `2026-07-28` only `server/discover`, and for `2025-11-25` only `initialize` and `notifications/initialized`. The answer of `server/discover` MUST be the same in every session of a release: the two revisions, the `tools` capability, the name and version of the server, and its instructions. It holds no text of the project. Every other method is the error -32601. The server sends no request to its client. A request in which an object has one key twice MUST get the error -32600, and nothing runs.
 3. **The tool table `una-mcp/1`.** Each tool runs its command in the root of the session, and its input admits no other key:
 
    | Tool | Input | The command | Document |
