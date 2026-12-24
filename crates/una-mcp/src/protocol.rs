@@ -90,7 +90,8 @@ impl RpcError {
         )
     }
 
-    /// The call was cancelled, by the client or by the call's time limit.
+    /// The call was cancelled by its time limit or by the end of the session. One that the client
+    /// cancelled gets no response at all (rule 5.2).
     pub(crate) fn cancelled(message: String) -> RpcError {
         RpcError::new(-32800, message)
     }

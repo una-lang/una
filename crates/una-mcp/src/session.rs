@@ -56,22 +56,43 @@ struct Running {
     cancel: Arc<AtomicBool>,
     /// When its time limit passes; `None` once it is cancelled.
     deadline: Option<Instant>,
-    /// Why it was cancelled, `None` while it was not.
-    cancelled: Option<String>,
+    /// What cancelled it, `None` while nothing did.
+    cancelled: Option<Cancelled>,
+}
+
+/// What cancelled a call.
+enum Cancelled {
+    /// The client, which gets no message about the call any more (rule 5.2).
+    Client,
+    /// The server, for this reason, which the call's error gives.
+    Server(String),
 }
 
 impl Running {
-    /// Cancels the call for `reason`; the first reason stays.
+    /// Cancels the call for `reason`, on the server's side; what cancelled it first stays.
     fn cancel(&mut self, reason: impl Into<String>) {
+        self.stop();
+        self.cancelled
+            .get_or_insert_with(|| Cancelled::Server(reason.into()));
+    }
+
+    /// Cancels the call for the client. This holds over a time limit that passed before, since
+    /// the call's error was not written yet.
+    fn cancel_for_client(&mut self) {
+        self.stop();
+        self.cancelled = Some(Cancelled::Client);
+    }
+
+    fn stop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
         self.deadline = None;
-        self.cancelled.get_or_insert_with(|| reason.into());
     }
 }
 
 /// Serves MCP on `input` and `output` until the end of the input, and runs the tools through
 /// `commands`. `ping` and `tools/list` are answered while a call runs, calls in the order they
-/// came. Every request gets one response, on one line of `output`, which nothing else writes.
+/// came. Every request gets one response, on one line of `output`, which nothing else writes,
+/// but a call that the client cancelled before its response gets none.
 ///
 /// A message past a bound is never silent: each refusal is a U7018 diagnostic, which names the
 /// bound, written as one line of the log's form to `log`. A message past [`MAX_DEPTH`] or
@@ -260,7 +281,10 @@ impl Session<'_, '_, '_> {
         match message {
             Incoming::Nothing => Ok(()),
             Incoming::Invalid(id, error) => self.refuse(id.as_ref(), &error),
-            Incoming::Cancel(id) => self.cancel(&id),
+            Incoming::Cancel(id) => {
+                self.cancel(&id);
+                Ok(())
+            }
             Incoming::Request { id, method, params } => {
                 let known = self.running.as_ref().is_some_and(|call| call.id == id)
                     || self.waiting.iter().any(|call| call.id == id);
@@ -428,14 +452,25 @@ impl Session<'_, '_, '_> {
         }
         let document = protocol::document(outcome);
         let internal = outcome.status == Status::Internal || document.is_none();
-        if let Some(reason) = running.cancelled {
-            let reason = if outcome.wrote {
-                format!("{reason}; it had written files, which stay as written")
-            } else {
-                reason
-            };
-            self.refuse(Some(&running.id), &RpcError::cancelled(reason))?;
-            return Ok(internal);
+        match running.cancelled {
+            None => {}
+            Some(Cancelled::Client) => {
+                if outcome.wrote {
+                    self.log_line(
+                        "una mcp: a call that the client cancelled had written files, which stay as written",
+                    );
+                }
+                return Ok(internal);
+            }
+            Some(Cancelled::Server(reason)) => {
+                let reason = if outcome.wrote {
+                    format!("{reason}; it had written files, which stay as written")
+                } else {
+                    reason
+                };
+                self.refuse(Some(&running.id), &RpcError::cancelled(reason))?;
+                return Ok(internal);
+            }
         }
         let document = document.unwrap_or_else(no_document);
         let response = protocol::call_response(
@@ -449,21 +484,17 @@ impl Session<'_, '_, '_> {
         Ok(internal)
     }
 
-    /// Cancels the call `id`: one that waits is answered now, one that runs when it has stopped.
-    /// Another id is ignored, since the call may have ended while the notification came.
-    fn cancel(&mut self, id: &Id) -> io::Result<()> {
-        const REASON: &str = "the client cancelled the call";
+    /// Cancels the call `id` for the client: one that waits never runs, one that runs stops, and
+    /// neither gets a response. Another id is ignored, since the call may have ended while the
+    /// notification came.
+    fn cancel(&mut self, id: &Id) {
         if let Some(running) = &mut self.running
             && running.id == *id
         {
-            running.cancel(REASON);
-            return Ok(());
+            running.cancel_for_client();
+        } else {
+            self.waiting.retain(|call| call.id != *id);
         }
-        let Some(at) = self.waiting.iter().position(|call| call.id == *id) else {
-            return Ok(());
-        };
-        self.waiting.remove(at);
-        self.refuse(Some(id), &RpcError::cancelled(REASON.to_owned()))
     }
 
     /// Writes the error response to `id`.

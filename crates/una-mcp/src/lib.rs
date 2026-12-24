@@ -62,7 +62,7 @@ pub struct Outcome {
 pub trait Commands: Sync {
     /// Runs the command of `call` in the root of the session, whose path the server has checked,
     /// and captures what it prints. When `cancel` is set, its solver children are killed, no
-    /// further file is written, it returns at its next check of the flag, and what it returns is
+    /// further file is written, it returns at its next check of the flag, and its document is
     /// dropped: the next call starts only then. It never writes to the process's own stdout.
     fn run(&self, call: &Call, cancel: &Arc<AtomicBool>) -> Outcome;
 

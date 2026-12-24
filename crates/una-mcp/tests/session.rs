@@ -30,6 +30,8 @@ struct Fake {
     calls: Mutex<Vec<Call>>,
     /// Told when a blocking call starts.
     started: Option<Mutex<mpsc::Sender<()>>>,
+    /// Holds a `LATE_WROTE` call, once it is cancelled, until the other end is dropped.
+    release: Option<Mutex<mpsc::Receiver<()>>>,
     running: AtomicUsize,
 }
 
@@ -61,6 +63,20 @@ impl Commands for Fake {
                     let mut partial = outcome(Status::Errors, "{\"schema\":\"partial\"}\n", "");
                     partial.wrote = code == "BLOCK_WROTE";
                     partial
+                }
+                "LATE_WROTE" => {
+                    while !cancel.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    if let Some(started) = &self.started {
+                        started.lock().unwrap().send(()).unwrap();
+                    }
+                    if let Some(release) = &self.release {
+                        let _ = release.lock().unwrap().recv();
+                    }
+                    let mut late = outcome(Status::Usage, "", "error: cancelled\n");
+                    late.wrote = true;
+                    late
                 }
                 "ERRORS" => outcome(Status::Errors, &format!("{DOCUMENT}\n"), ""),
                 "USAGE" => outcome(Status::Usage, "", "error: no such code\n"),
@@ -597,18 +613,17 @@ fn a_running_call_leaves_the_server_answering_and_is_cancelled() {
         .iter()
         .map(|response| response["id"].clone())
         .collect();
-    assert_eq!(json!(ids), json!([1, "run", "wait", "run", "second"]));
+    // The two calls that the client cancelled, one running and one waiting, get no response.
+    assert_eq!(json!(ids), json!([1, "run", "second"]));
     assert_eq!(code(&ran.responses[1]), -32600);
-    for at in [2, 3, 4] {
-        // An error, and never the partial document.
-        assert_eq!(code(&ran.responses[at]), -32800);
-        assert!(!ran.lines[at].contains("partial"));
-    }
-    let message = |at: usize| ran.responses[at]["error"]["message"].as_str().unwrap();
-    assert!(message(3).contains("client cancelled"), "{}", message(3));
-    // The end of the input cancelled the last one, which had written.
-    assert!(message(4).contains("session ended"), "{}", message(4));
-    assert!(message(4).contains("written files"), "{}", message(4));
+    // The end of the input cancelled the last one, which had written: an error, and never the
+    // partial document.
+    assert_eq!(code(&ran.responses[2]), -32800);
+    assert!(!ran.lines[2].contains("partial"));
+    let message = ran.responses[2]["error"]["message"].as_str().unwrap();
+    assert!(message.contains("session ended"), "{message}");
+    assert!(message.contains("written files"), "{message}");
+    assert_eq!(ran.log, "");
     assert_eq!(ran.ended, Ended::Normally { dropped: 0 });
     assert_eq!(ran.calls.len(), 2);
 }
@@ -672,6 +687,50 @@ fn a_call_past_its_time_limit_is_cancelled_and_the_next_one_runs() {
     // The next one is served. Its own limit is as short, so it may pass it too.
     assert_eq!(ran.responses[1]["id"], 2);
     assert_eq!(ran.calls.len(), 2);
+}
+
+/// Rule 5.2: the client's cancellation comes after the time limit and before the call has ended.
+/// No response is sent, and the log says that the call had written.
+#[test]
+fn a_cancellation_after_the_time_limit_still_leaves_no_response() {
+    let limited = Settings {
+        call_limit: Duration::from_millis(1),
+        ..settings()
+    };
+    let (sender, started) = mpsc::channel();
+    // The call ends once the response to `ping` is written, which comes after the cancellation.
+    let (done, release) = mpsc::channel();
+    let fake = Fake {
+        started: Some(Mutex::new(sender)),
+        release: Some(Mutex::new(release)),
+        ..Fake::default()
+    };
+    let steps = vec![
+        line(&explain(1, "LATE_WROTE")),
+        Step::Wait,
+        line(
+            &json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } }),
+        ),
+        line(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" })),
+    ];
+    let input = Box::new(BufReader::new(Script::new(steps, started)));
+    let mut output = Counted {
+        bytes: Vec::new(),
+        lines: 0,
+        until: 1,
+        done: Some(done),
+    };
+    let mut log = Vec::new();
+    let ended = serve(input, &mut output, &mut log, &fake, &limited).unwrap();
+    assert_eq!(ended, Ended::Normally { dropped: 0 });
+    assert_eq!(
+        String::from_utf8(output.bytes).unwrap(),
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n"
+    );
+    assert_eq!(
+        String::from_utf8(log).unwrap(),
+        "una mcp: a call that the client cancelled had written files, which stay as written\n"
+    );
 }
 
 #[test]
