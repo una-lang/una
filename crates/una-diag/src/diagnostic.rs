@@ -422,7 +422,8 @@ pub struct Diagnostic {
     pub obligation: Option<ObligationRef>,
     /// The counterexample, present only for U5001 and U5002.
     pub counterexample: Option<Counterexample>,
-    /// The bound the input passed, present only for a refusal of a bound (U7016, #2156).
+    /// The bound the input passed, present only for a refusal of a bound (U7016, #2156; U7017,
+    /// ADR 0150).
     pub limit: Option<Limit>,
     /// Repair candidates, in any order; output sorts them by escape cost, then whether they
     /// widen, then rank, and renumbers the ranks in that order.
