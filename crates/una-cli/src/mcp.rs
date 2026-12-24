@@ -7,11 +7,12 @@
 //! against the root and the package as they were before the load, and a cancelled call writes no
 //! further file and ends at its next check of the flag (rule 5.2).
 //!
-//! The flag is read before each file is read, lexed, parsed, formatted or compared, before each
-//! pass of the type checker over a module, before each declaration whose obligations are
-//! generated, before each query, before each round of `una fix` and before each write. Between two
-//! checks lies at most the work on one module, or one pass over the whole package, such as the
-//! resolution of its names.
+//! The flag is read before each module and each package of the lock is read, before each file is
+//! lexed, parsed, formatted or compared, before each pass of the type checker over a module, before
+//! each declaration whose obligations are generated, before each query, before each round of
+//! `una fix` and before each write. Between two checks lies at most the work on one module or on
+//! one package of the lock, or one pass over the whole package, such as the resolution of its
+//! names.
 
 use std::io::{self, BufReader, Write};
 use std::path::{Path, PathBuf};

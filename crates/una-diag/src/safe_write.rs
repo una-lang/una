@@ -79,7 +79,9 @@ pub fn write_atomically(
 /// ([`opened_at`]). Until then it is empty. The file is then renamed by its path, inside one
 /// directory. Were that directory replaced after the check, its name, unique to this write, is
 /// not in the new one, and the rename fails. What is left is a replacement while the rename
-/// itself resolves its two paths, the window that [`write_atomically`] has too.
+/// itself resolves its two paths, the window that [`write_atomically`] has too. Where the open
+/// follows links, as on Linux, a directory replaced by a link before the open and put back before
+/// the clean-up can leave the empty temporary file where the link led.
 ///
 /// # Errors
 ///
