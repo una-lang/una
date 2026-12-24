@@ -244,6 +244,11 @@ fn program_size(name: &str, source: &str) -> (usize, u64) {
 /// The object holds a function that takes some, so none found is a prologue that went unread.
 fn largest_frame(object: &[u8]) -> u64 {
     let file = object::File::parse(object).unwrap();
+    let architecture = file.architecture();
+    assert!(
+        matches!(architecture, Architecture::Aarch64 | Architecture::X86_64),
+        "the prologue of {architecture:?} is not known to this test"
+    );
     let mut largest = 0;
     for symbol in file.symbols() {
         let Some(index) = symbol.section_index() else {
@@ -255,10 +260,10 @@ fn largest_frame(object: &[u8]) -> u64 {
         }
         let start = usize::try_from(symbol.address() - section.address()).unwrap();
         let code = &section.data().unwrap()[start..];
-        largest = largest.max(match file.architecture() {
-            Architecture::Aarch64 => aarch64_frame(code),
-            Architecture::X86_64 => x86_64_frame(code),
-            other => panic!("the prologue of {other:?} is not known to this test"),
+        largest = largest.max(if architecture == Architecture::Aarch64 {
+            aarch64_frame(code)
+        } else {
+            x86_64_frame(code)
         });
     }
     assert!(largest > 0, "no function of the object takes any stack");
@@ -275,8 +280,8 @@ fn aarch64_frame(code: &[u8]) -> u64 {
     };
     let mut constants = [None::<u64>; 32];
     let mut frame = 0;
-    for word in code.chunks_exact(4).take(24) {
-        let word = u32::from_le_bytes(word.try_into().unwrap());
+    for word in code.as_chunks::<4>().0.iter().take(24) {
+        let word = u32::from_le_bytes(*word);
         let register = (word & 31) as usize;
         let part = u64::from((word >> 5) & 0xFFFF) << (16 * ((word >> 21) & 3));
         if word & 0xFC00_0000 == 0x9400_0000
