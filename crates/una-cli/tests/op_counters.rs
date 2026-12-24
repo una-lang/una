@@ -1289,8 +1289,8 @@ pub main() -> Unit
   @console.print(\"{sum_options(xs)}\")
 ";
 
-/// #3313: `min` and `max` at `Int`, and `<`, `==` and `min` on a type parameter at `Int` and at
-/// `U8`, all on small integers, with one `<` of two texts per iteration, which the runtime
+/// #3313: `min` and `max` at `Int`, and `<`, `==`, `min` and `max` on a type parameter at `Int`,
+/// `U8` and `I16`, all on small integers, with one `<` of two texts per iteration, which the runtime
 /// compares.
 const INTEGER_ORDER: &str = "module main
 
@@ -1300,6 +1300,9 @@ larger[T: Ord](a: T, b: T) -> T = if a < b then b else a
 --- The lesser of `a` and `b`, by the prelude.
 lesser[T: Ord](a: T, b: T) -> T = min(a, b: b)
 
+--- The greater of `a` and `b`, by the prelude.
+greater[T: Ord](a: T, b: T) -> T = max(a, b: b)
+
 --- 1 when `a` equals `b`, else 0.
 same[T: Eq](a: T, b: T) -> Int = if a == b then 1 else 0
 
@@ -1308,11 +1311,15 @@ pub main() -> Unit
 =
   const byte: U8 = 200
   const other: U8 = 100
+  const below: I16 = -300
+  const above: I16 = 40
   var total = 0
   for i in 0..<SIZE
     const x = i mod 7
     total = total + min(x, b: 3) + max(x, b: 4) + larger(x, b: 2) + lesser(x, b: 5)
     total = total + same(x, b: 6) + larger(byte, b: other).to_int()
+    total = total + greater(x, b: 1) + greater(below, b: above).to_int()
+    total = total + lesser(below, b: above).to_int() + larger(above, b: below).to_int()
     total = total + same(larger(\"fig\", b: \"pear\"), b: \"pear\")
   @console.print(\"{total}\")
 ";
@@ -3310,9 +3317,10 @@ fn small_integers_compare_with_no_runtime_call_3313() {
     };
     for size in [100_usize, 1_000, 10_000] {
         let (output, report) = run(&kernel, size);
-        let expected: usize = (0..size)
+        // Besides the terms in `x`, an iteration adds 200 (`U8`), 40 - 300 + 40 (`I16`) and 1.
+        let expected: i64 = (0..i64::try_from(size).unwrap())
             .map(|i| i % 7)
-            .map(|x| x.min(3) + x.max(4) + x.max(2) + x.min(5) + usize::from(x == 6) + 201)
+            .map(|x| x.min(3) + x.max(4) + x.max(2) + x.min(5) + x.max(1) + i64::from(x == 6) - 19)
             .sum();
         assert_eq!(output, format!("{expected}\n"), "integer_order at {size}");
         if !cfg!(debug_assertions) {
