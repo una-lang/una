@@ -64,7 +64,7 @@ use crate::{Abi, CodegenError, Emitter, describe, range};
 const SMALL: std::ops::RangeInclusive<i64> = -(1 << 62)..=(1 << 62) - 1;
 
 /// What a word holds, as far as the code needs to know. Ordered only to key the cleanup
-/// ladders of the failure paths ([`Lowerer::ladders`]).
+/// of the failure paths ([`Cleanup`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     /// A tagged integer or a handle to a big one.
@@ -684,15 +684,8 @@ struct Lowerer<'e, 'p, 'b> {
     /// For the raw entry of a function whose result is raw, its raw type
     /// ([`Body::raw_result`]): the entry returns `[tag, result, payload]`.
     raw_result: Option<RawTy>,
-    /// The cleanup ladders of the failure paths (#3345), shared by every exit of the body: the
-    /// rung keyed `(parent, word, kind)` takes the failure as its one parameter, releases `word`
-    /// under `kind`, and jumps to `parent` with the failure. A catch's block is the root of its
-    /// ladder; the rung of a sequence of owned words is reached from the root through one rung
-    /// per counted word, in the scope's order. [`Lowerer::fail`] jumps once to the rung of the
-    /// words it releases, so the exits that own the same words share their releases: the body
-    /// holds one rung per distinct sequence prefix, not one release per owned word at each
-    /// exit. Only looked up, never iterated, so the rungs are numbered in the lowering's order.
-    ladders: BTreeMap<(Block, Value, Kind), Block>,
+    /// The cleanup of the failure paths (#3345, #3376), shared by every exit of the body.
+    cleanup: Cleanup,
     /// Whether the next [`Lowerer::expr`] lowers a tail (ADR 0107 rule 6, #1497): of a loop's
     /// body, which only the loops arm, just before their body, or of a marked function's body,
     /// which [`function`] arms. `expr` takes it at its entry and keeps it only through the
@@ -719,6 +712,227 @@ struct Lowerer<'e, 'p, 'b> {
     /// parameters (ADR 0107 rule 6, amendment of 2026-12-20 on joins, #3359), by block: the
     /// kinds of their items, and whether a branch reached the block. O(log n) per lookup.
     joins: BTreeMap<Block, JoinItems>,
+}
+
+/// The failure exits of a body and the words they release (#3345, #3376), from which
+/// [`Lowerer::lower_cleanup`] makes the code of the failure paths once the body is lowered.
+///
+/// Under each catch's block, its root, the owned words stand on a tree of rungs: a rung is one
+/// reference to one word, and its parent is a word that every exit through the rung has already
+/// seen owned. A failure exit enters at one rung and goes down to the root, releasing the words
+/// that this exit owns. A word that moved away before the exit keeps its rung, which the exit
+/// passes without a release: the exits are numbered, and a rung whose word is owned at some of
+/// its exits only tests the number. So the exits of a body share their rungs in whatever order
+/// its words are given up.
+///
+/// **A path stays in proportion to what is owned.** A body that threads values, each made from
+/// one it gives up, would leave a given-up rung behind at each step. So when the given-up rungs
+/// of a path outnumber the owned references, the path starts again at the root, with rungs for
+/// the owned references alone ([`Lowerer::rungs`]). The given-up rungs pay for the new ones, one
+/// for one, and each pays at most once: an expression counts only the rungs made since it began
+/// ([`Cleanup::own`]), and of the branches that end it only the first to start again counts
+/// those made before them. So all the paths started again hold at most as many rungs as the body
+/// makes references, and the cleanup's code outside loops stays linear in the body.
+///
+/// **A rung stands beside the last exit that reaches it.** A word is live up to its rungs, and
+/// Cranelift's register allocator gives a spilled word one stack slot for all the code from its
+/// definition to its last use. It orders the blocks by the reverse postorder of the flow graph,
+/// so the branch to an exit names the way on first ([`Lowerer::leave_if`]): the rungs that no
+/// later exit reaches then stand between the two, and the slot is free again after them. The
+/// blocks are cold, so their code is still written at the function's end.
+///
+/// **In a loop a path holds the owned words alone.** Its code runs most, so no word waits there
+/// for a later exit: a path with a given-up rung starts again at once, and the exits keep their
+/// place after the loop. The price is up to one rung per owned word at each exit of the loop, so
+/// the cleanup of a loop's body is linear in its exits times the words they own.
+///
+/// The paths and the order read only the words of the body, in the order the lowering makes
+/// them, so the same source always gives the same bytes.
+#[derive(Default)]
+struct Cleanup {
+    /// The rungs, a parent always before its children.
+    rungs: Vec<Rung>,
+    /// The rung of `(root, parent, word, kind)`: only looked up, never iterated.
+    children: BTreeMap<(Block, Option<usize>, Value, Kind), usize>,
+    /// For each root, the last rung on the path that the code now being lowered is on: every
+    /// word from it down to the root is defined on every way to this code
+    /// ([`Lowerer::expr`] restores it at the end of each nested expression).
+    tops: BTreeMap<Block, usize>,
+    /// The first rung that the expression now being lowered may count to start its path again:
+    /// the rungs from it on were made since the expression began.
+    own: usize,
+    /// The paths started again by the expression now being lowered and by the branches that end
+    /// it: a branch counts the rungs made before it only when no branch before it started again.
+    restarts: usize,
+    /// [`Cleanup::own`] for the next expression, a branch that ends the one now being lowered.
+    heir: Option<usize>,
+    /// The exits, by number, in the lowering's order.
+    exits: Vec<FailureExit>,
+    /// Whether the code now being lowered runs again in a loop of the body: its paths hold the
+    /// owned words alone, and its exits keep their place ([`Lowerer::leave_if`]).
+    looped: bool,
+}
+
+/// What [`Cleanup::enter`] puts aside for [`Cleanup::leave`].
+struct Outside {
+    /// [`Cleanup::tops`].
+    tops: BTreeMap<Block, usize>,
+    /// [`Cleanup::own`].
+    own: usize,
+    /// [`Cleanup::restarts`], when the expression inside counts its own.
+    restarts: Option<usize>,
+}
+
+impl Cleanup {
+    /// Begins a nested expression. It may count the rungs from `heir` on, when it is a branch
+    /// that ends the expression around it, and only those it makes otherwise.
+    fn enter(&mut self, heir: Option<usize>) -> Outside {
+        let outside = Outside {
+            tops: self.tops.clone(),
+            own: self.own,
+            restarts: heir.is_none().then_some(self.restarts),
+        };
+        self.own = heir.unwrap_or(self.rungs.len());
+        outside
+    }
+
+    /// Ends the nested expression that [`Cleanup::enter`] began: its rungs leave the path.
+    fn leave(&mut self, outside: Outside) {
+        self.tops = outside.tops;
+        self.own = outside.own;
+        if let Some(restarts) = outside.restarts {
+            self.restarts = restarts;
+        }
+    }
+
+    /// The path for the references `owned` under the catch `root`, as [`Lowerer::rungs`] gives
+    /// it, which it makes the path of the code now being lowered.
+    fn path(&mut self, root: Block, owned: &[(Value, Kind)]) -> Vec<(usize, bool)> {
+        let mut wanted: BTreeMap<(Value, Kind), usize> = BTreeMap::new();
+        for &word in owned {
+            *wanted.entry(word).or_default() += 1;
+        }
+        let mut path = Vec::new();
+        let mut next = self.tops.get(&root).copied();
+        while let Some(index) = next {
+            path.push((index, false));
+            next = self.rungs.get(index).and_then(|rung| rung.parent);
+        }
+        path.reverse();
+        for (index, live) in &mut path {
+            if let Some(rung) = self.rungs.get(*index)
+                && let Some(count) = wanted.get_mut(&(rung.word, rung.kind))
+                && *count > 0
+            {
+                *count -= 1;
+                *live = true;
+            }
+        }
+        while path.last().is_some_and(|&(_, live)| !live) {
+            path.pop();
+        }
+        let given_up = path
+            .iter()
+            .filter(|&&(index, live)| !live && index >= self.own)
+            .count();
+        // In a loop nothing pays for a new path, so it does not count as a restart.
+        let looped = self.looped && path.iter().any(|&(_, live)| !live);
+        if looped || given_up > owned.len() {
+            path.clear();
+            wanted.clear();
+            for &word in owned {
+                *wanted.entry(word).or_default() += 1;
+            }
+            if !looped {
+                self.restarts += 1;
+            }
+        }
+        for &(word, kind) in owned {
+            match wanted.get_mut(&(word, kind)) {
+                Some(count) if *count > 0 => *count -= 1,
+                _ => continue,
+            }
+            let parent = path.last().map(|&(index, _)| index);
+            let key = (root, parent, word, kind);
+            let index = match self.children.get(&key) {
+                Some(&index) => index,
+                None => {
+                    let index = self.rungs.len();
+                    self.rungs.push(Rung {
+                        root,
+                        parent,
+                        word,
+                        kind,
+                        marks: Vec::new(),
+                    });
+                    self.children.insert(key, index);
+                    index
+                }
+            };
+            path.push((index, true));
+        }
+        match path.last() {
+            Some(&(top, _)) => self.tops.insert(root, top),
+            None => self.tops.remove(&root),
+        };
+        path
+    }
+
+    /// Lets the next expression, a branch, count the rungs that the expression it ends may
+    /// count, unless a branch before it started a path again since `restarts`.
+    fn bequeath(&mut self, restarts: usize) {
+        self.heir = (self.restarts == restarts).then_some(self.own);
+    }
+}
+
+/// One reference that failure exits release ([`Cleanup`]).
+struct Rung {
+    /// The catch's block.
+    root: Block,
+    /// The rung that follows on the way to the root, `None` for the root itself.
+    parent: Option<usize>,
+    /// The word.
+    word: Value,
+    /// Its kind.
+    kind: Kind,
+    /// The numbers of the exits at which the word starts or ceases to be owned, among the exits
+    /// that pass the rung, with which of the two: the first exit that passes it, then each
+    /// change.
+    marks: Vec<(usize, bool)>,
+}
+
+impl Rung {
+    /// Whether an exit releases the word here.
+    fn live(&self) -> bool {
+        self.marks.iter().any(|&(_, owned)| owned)
+    }
+
+    /// Whether only some of the exits that pass the rung release the word here.
+    fn sifts(&self) -> bool {
+        self.marks.len() > 1 && self.live()
+    }
+}
+
+/// A failure exit ([`Cleanup`]).
+struct FailureExit {
+    /// The block of the exit, which [`Lowerer::lower_cleanup`] fills.
+    block: Block,
+    /// The failure.
+    failure: Value,
+    /// The catch's block.
+    root: Block,
+    /// The rung the exit enters at, `None` when no word is left to release.
+    top: Option<usize>,
+}
+
+/// Where the code of a rung goes on: a block that takes the failure and, when `numbered`, the
+/// number of the exit.
+#[derive(Clone, Copy)]
+struct Landing {
+    /// The block.
+    block: Block,
+    /// Whether it takes the exit's number too.
+    numbered: bool,
 }
 
 /// A join block whose parameters are the values of an `if` or a `when` ([`Lowerer::joins`]).
@@ -879,7 +1093,7 @@ pub(crate) fn function<'p>(
         unboxed: BTreeMap::new(),
         raw: BTreeMap::new(),
         tail: Tail::None,
-        ladders: BTreeMap::new(),
+        cleanup: Cleanup::default(),
         returns: None,
         raw_failed: None,
         sret: None,
@@ -1045,6 +1259,7 @@ pub(crate) fn function<'p>(
     let word = lowerer.builder.ins().iconst(types::I64, STOPPED);
     let two = lowerer.builder.ins().iconst(types::I64, 2);
     lowerer.give_back(two, None, word)?;
+    lowerer.lower_cleanup()?;
     lowerer.builder.seal_all_blocks();
     // ADR 0107 rule 4 (P2a of #3319, #3351): a raw value never crosses into a word position,
     // and a word never into a raw block parameter (#3353).
@@ -1123,7 +1338,27 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// The owned word of `expr`, or `None` when its block ends without a value (an unreachable
     /// branch). `scope` holds the words to release at the end of each path, and a failure goes
     /// to `catch`.
+    ///
+    /// The words owned here get their rungs of the cleanup before `expr` is lowered, so its
+    /// branches share them, and the rungs that `expr` adds leave the path with it, since the
+    /// words of one branch are not defined in the next ([`Cleanup::tops`]).
     fn expr(
+        &mut self,
+        expr: &'p Expr,
+        env: &mut Env,
+        scope: &mut Scope,
+        catch: &Catch,
+    ) -> Result<Option<Value>, CodegenError> {
+        let heir = self.cleanup.heir.take();
+        self.rungs(scope, catch);
+        let outside = self.cleanup.enter(heir);
+        let value = self.expr_in(expr, env, scope, catch);
+        self.cleanup.leave(outside);
+        value
+    }
+
+    /// [`Lowerer::expr`], with the cleanup's path already set.
+    fn expr_in(
         &mut self,
         expr: &'p Expr,
         env: &mut Env,
@@ -1451,11 +1686,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     self.builder
                         .ins()
                         .brif(condition, then_block, &[], else_block, &[]);
+                    // The branches share the rungs of the words owned before them.
+                    self.rungs(scope, catch);
+                    let restarts = self.cleanup.restarts;
                     let mut reached = false;
                     for (block, branch) in [(then_block, then), (else_block, otherwise)] {
                         self.builder.switch_to_block(block);
                         self.tail = tail;
                         self.join_raw = join_raw;
+                        self.cleanup.bequeath(restarts);
                         reached |= self.branch(branch, env, scope, join, catch)?;
                     }
                     return self.joined(join, reached);
@@ -1480,6 +1719,9 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         }
                     };
                     let join = self.join_of(join_raw);
+                    // The arms share the rungs of the words owned before them.
+                    self.rungs(scope, catch);
+                    let restarts = self.cleanup.restarts;
                     let mut reached = false;
                     for arm in arms {
                         let arm_block = self.builder.create_block();
@@ -1512,6 +1754,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         }
                         self.tail = tail;
                         self.join_raw = join_raw;
+                        self.cleanup.bequeath(restarts);
                         reached |= self.branch_in(&arm.body, &mut inner, scope, join, catch)?;
                         self.builder.switch_to_block(next);
                     }
@@ -1519,6 +1762,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         Some(otherwise) => {
                             self.tail = tail;
                             self.join_raw = join_raw;
+                            self.cleanup.bequeath(restarts);
                             reached |= self.branch(otherwise, env, scope, join, catch)?;
                         }
                         // The checker proves the arms exhaustive.
@@ -2369,12 +2613,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
         };
         let mut owned = Self::owned_items(&current, &kinds, &raws);
         // The iteration's budget: a stop there leaves as a failure of the body would.
+        let around = std::mem::replace(&mut self.cleanup.looped, true);
         let budget = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(budget, &owned, &nested);
         self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, &raws, following)?;
         }
+        self.cleanup.looped = around;
 
         // The next iteration, from the end of the body or a `skip`.
         self.builder.switch_to_block(following);
@@ -2643,6 +2889,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         guarded.outer.extend(owned_state.iter().copied());
         guarded.exit = None;
         let mut cond_env = inner.clone();
+        let around = std::mem::replace(&mut self.cleanup.looped, true);
         let holds = self.expr(cond, &mut cond_env, &mut Scope::new(), &guarded)?;
         let state_arguments: Vec<cranelift_codegen::ir::BlockArg> =
             current.iter().map(|&v| v.into()).collect();
@@ -2673,6 +2920,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, &raws, following)?;
         }
+        self.cleanup.looped = around;
 
         // The next iteration, from the end of the body or a `skip`.
         self.builder.switch_to_block(following);
@@ -2745,13 +2993,19 @@ impl<'p> Lowerer<'_, 'p, '_> {
         if on_stop.is_some() {
             return Err(internal("the items of a loop with `on stop`"));
         }
-        match source.as_ref() {
+        // The loop's own words, such as its cursor, leave the cleanup's path with it, as the
+        // words of a nested expression do ([`Lowerer::expr`]).
+        self.rungs(scope, catch);
+        let outside = self.cleanup.enter(None);
+        let finals = match source.as_ref() {
             LoopSource::Until { .. } => self.lower_until_items(expr, env, scope, catch),
             LoopSource::Ever { .. } => self.lower_ever_items(expr, env, scope, catch),
             LoopSource::List(_) | LoopSource::Range { .. } => {
                 self.lower_for_items(expr, env, scope, catch)
             }
-        }
+        };
+        self.cleanup.leave(outside);
+        finals
     }
 
     /// A `for` loop over a list or a range up to its exit block, where its final state is,
@@ -2895,12 +3149,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let mut owned = Self::owned_items(&current, &kinds, &raws);
         // The iteration's budget: a stop there leaves as a failure of the body would, the state
         // and a range's cursor released.
+        let around = std::mem::replace(&mut self.cleanup.looped, true);
         let budget = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(budget, &owned, &nested);
         self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, &raws, following)?;
         }
+        self.cleanup.looped = around;
 
         // `stop`: a range's cursor is released, and the state goes to the exit.
         self.builder.switch_to_block(stopping);
@@ -3663,54 +3919,214 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// Fails with `failure`, which the code owns: releases what the code owns since `catch` was
     /// installed, and goes to it.
     ///
-    /// The releases are those of `catch.outer` and then of `scope` since `catch.base`, each
-    /// once, the last owned first, as `spec/16 §4` rule 3 returns a failure through every frame
-    /// with nothing unwound. They run in the rungs of the catch's ladder ([`Lowerer::ladders`]):
-    /// the exit jumps once to the rung of its owned words, made here when no earlier exit made
-    /// it, and each rung releases one word and goes on to the rung of the words before it, down
-    /// to the catch's block. A word that is never counted (`Kind::counted`) has no rung, as its
-    /// release emits nothing. So each exit costs O(1) instructions, and the body holds one rung
-    /// per distinct prefix of the exits' owned sequences, where one release per owned word at
-    /// each exit made the sum of their lengths (#3345). A scope that only grows or shrinks at
-    /// its end between exits, as a body of `n` sequential operations does, gives O(n) rungs
-    /// where the inline releases were O(n^2); a word that moves out from under `j` later words
-    /// makes at most `j` new rungs once, for the next exit. Finding the rung walks the `k` owned
-    /// words, in O(k log r) for `r` rungs, at compile time only; the run executes the same
-    /// releases as before, in the same order.
+    /// The releases are those of `catch.outer` and of `scope` since `catch.base`, each once, as
+    /// `spec/16 §4` rule 3 returns a failure through every frame with nothing unwound. The exit
+    /// only jumps to a block of its own; [`Lowerer::lower_cleanup`] fills it, with the shared
+    /// rungs of the words, once every exit of the body is known. A word that is never counted
+    /// (`Kind::counted`) has no rung, as its release emits nothing.
     ///
-    /// Every exit that reaches a rung owns its word in scope, so the word's definition
-    /// dominates each of those exits, and so the rung, which only they and the rungs of longer
-    /// sequences through it reach.
+    /// **Size of the code.** Each word a scope comes to own gets one rung under its catch, and
+    /// each time a word is given up changes the ownership of one rung, so the rungs and their
+    /// tests are linear in the body, in whatever order the words are given up (#3345, #3376). In
+    /// a loop each exit may hold a rung for each word it owns instead ([`Cleanup`]).
+    /// The exits add at most the inverted test of a branch to a success path
+    /// ([`Lowerer::leave_if`]), which the machine's own branch takes in; the words they release
+    /// stay live up to the last exit that can reach their rungs. Finding the exit's rungs walks
+    /// the path to the catch, at compile time.
+    ///
+    /// **Cost of a failure.** An exit passes each rung of its path once: a release for each word
+    /// it owns, and a test of its number at each rung that only some exits release at. The path
+    /// of k owned references has at most 2k rungs, beside two kinds that the
+    /// expression may not count ([`Cleanup::own`]): those the path began on, which are a
+    /// function's parameters or the path around a nested expression, and those that a restart
+    /// got back from the path of a branch before, at most the words owned at that restart, which
+    /// the next one drops. A test is one comparison for each range of exits that own the word:
+    /// more than one when several branches each fail before and after they give the same word
+    /// up. The tests of all rungs together are linear in the body.
     fn fail(&mut self, failure: Value, scope: &Scope, catch: &Catch) {
-        let mut rung = catch.block;
-        let mut made = Vec::new();
-        let owned = catch.outer.iter().chain(scope.iter().skip(catch.base));
-        for &(word, kind) in owned.filter(|(_, kind)| kind.counted()) {
-            let parent = rung;
-            rung = match self.ladders.get(&(parent, word, kind)) {
-                Some(&rung) => rung,
+        let path = self.rungs(scope, catch);
+        let Some(&(top, _)) = path.last() else {
+            self.builder.ins().jump(catch.block, &[failure.into()]);
+            return;
+        };
+        let number = self.cleanup.exits.len();
+        for (index, owned) in path {
+            if let Some(rung) = self.cleanup.rungs.get_mut(index)
+                && rung.marks.last().map(|&(_, before)| before) != Some(owned)
+            {
+                rung.marks.push((number, owned));
+            }
+        }
+        let block = self.builder.create_block();
+        self.builder.set_cold_block(block);
+        self.builder.ins().jump(block, &[]);
+        self.cleanup.exits.push(FailureExit {
+            block,
+            failure,
+            root: catch.block,
+            top: Some(top),
+        });
+    }
+
+    /// The path of the cleanup ([`Cleanup`]) for the words that the code owns since `catch` was
+    /// installed, those of `catch.outer` and of `scope` since `catch.base`: its rungs from the
+    /// catch up, each with whether the code still owns its reference. The last one is owned.
+    ///
+    /// It continues the path the code is on, less the rungs at its end whose words were given
+    /// up, and adds a rung for each owned reference that has none on it. A word that the scope
+    /// owns more than once, as an alias that did not move does, has one rung per reference. When
+    /// the given-up rungs that may be counted outnumber the owned references, the path starts
+    /// again at the catch with the owned references alone ([`Cleanup`]). In a loop it does so at
+    /// the first given-up rung.
+    ///
+    /// Every word of the path is defined on every way here: it was in scope at an earlier point
+    /// of this path, which dominates this one, or it is in scope now. O(p log r) for a path of
+    /// p rungs of the body's r.
+    fn rungs(&mut self, scope: &Scope, catch: &Catch) -> Vec<(usize, bool)> {
+        let owned: Vec<(Value, Kind)> = catch
+            .outer
+            .iter()
+            .chain(scope.iter().skip(catch.base))
+            .filter(|(_, kind)| kind.counted())
+            .copied()
+            .collect();
+        self.cleanup.path(catch.block, &owned)
+    }
+
+    /// The code of the failure paths ([`Cleanup`]), once every exit of the body is known: one
+    /// block per rung that some exit releases a word at, and the jump of each exit to its own.
+    ///
+    /// A rung whose word every exit through it owns releases it and goes on, with no test. One
+    /// that some exits pass after its word was given up first compares the exit's number with
+    /// the ranges at which the word is owned. The number travels only to the rungs that lead to
+    /// such a test, so a body whose exits all share their rungs whole holds none. O(r + m + e)
+    /// for r rungs, their m marks and e exits.
+    fn lower_cleanup(&mut self) -> Result<(), CodegenError> {
+        let Cleanup { rungs, exits, .. } = std::mem::take(&mut self.cleanup);
+        let first = self.builder.func.dfg.num_blocks();
+        let mut landings: Vec<Landing> = Vec::with_capacity(rungs.len());
+        for rung in &rungs {
+            let onward = landing(&landings, rung.parent, rung.root)?;
+            if !rung.live() {
+                landings.push(onward);
+                continue;
+            }
+            let block = self.builder.create_block();
+            let numbered = onward.numbered || rung.sifts();
+            let failure = self.builder.append_block_param(block, types::I64);
+            let mut arguments: Vec<cranelift_codegen::ir::BlockArg> = vec![failure.into()];
+            let number = if numbered {
+                let number = self.builder.append_block_param(block, types::I64);
+                if onward.numbered {
+                    arguments.push(number.into());
+                }
+                Some(number)
+            } else {
+                None
+            };
+            self.builder.switch_to_block(block);
+            if rung.sifts()
+                && let Some(number) = number
+            {
+                let owned = self.owned_at(number, &rung.marks)?;
+                let releasing = self.builder.create_block();
+                self.builder
+                    .ins()
+                    .brif(owned, releasing, &[], onward.block, &arguments);
+                self.builder.switch_to_block(releasing);
+            }
+            self.release(rung.word, rung.kind);
+            self.builder.ins().jump(onward.block, &arguments);
+            landings.push(Landing { block, numbered });
+        }
+        for (number, exit) in exits.iter().enumerate() {
+            let onward = landing(&landings, exit.top, exit.root)?;
+            self.builder.switch_to_block(exit.block);
+            let mut arguments: Vec<cranelift_codegen::ir::BlockArg> = vec![exit.failure.into()];
+            if onward.numbered {
+                let number = i64::try_from(number).map_err(crate::internal)?;
+                let number = self.builder.ins().iconst(types::I64, number);
+                arguments.push(number.into());
+            }
+            self.builder.ins().jump(onward.block, &arguments);
+        }
+        self.cold_since(first)
+    }
+
+    /// Marks the blocks made since the function had `first` as cold.
+    fn cold_since(&mut self, first: usize) -> Result<(), CodegenError> {
+        for number in first..self.builder.func.dfg.num_blocks() {
+            let number = u32::try_from(number).map_err(crate::internal)?;
+            self.builder.set_cold_block(Block::from_u32(number));
+        }
+        Ok(())
+    }
+
+    /// Goes to `failing`, an exit that releases what the code owns since `catch`, when `failed`
+    /// is not 0, and to `next` otherwise. Returns whether `failing` is cold, with its rungs
+    /// beside it ([`Cleanup`]).
+    ///
+    /// An exit in a loop is not: its rungs would stand among the loop's blocks, where the
+    /// register allocator would weigh the releases as work of each iteration. Nor is one that
+    /// has nothing to release. A raw condition keeps its branch, which [`raw_crossing`] refuses.
+    fn leave_if(
+        &mut self,
+        failed: Value,
+        failing: Block,
+        next: Block,
+        scope: &Scope,
+        catch: &Catch,
+    ) -> bool {
+        let beside = !self.cleanup.looped
+            && !self.raw_values.contains(failed)
+            && !self.rungs(scope, catch).is_empty();
+        if beside {
+            let passes = self.builder.ins().icmp_imm_s(IntCC::Equal, failed, 0);
+            self.builder.set_cold_block(failing);
+            self.builder.ins().brif(passes, next, &[], failing, &[]);
+        } else {
+            self.builder.ins().brif(failed, failing, &[], next, &[]);
+        }
+        beside
+    }
+
+    /// Whether the exit `number` is one at which a rung's word is owned, by the rung's `marks`:
+    /// one comparison per range of them.
+    fn owned_at(&mut self, number: Value, marks: &[(usize, bool)]) -> Result<Value, CodegenError> {
+        let mut held: Option<Value> = None;
+        for (position, &(from, owned)) in marks.iter().enumerate() {
+            if !owned {
+                continue;
+            }
+            let from = i64::try_from(from).map_err(crate::internal)?;
+            let inside = match marks.get(position + 1) {
+                // `from <= number < to`, as one unsigned comparison.
+                Some(&(to, _)) => {
+                    let to = i64::try_from(to).map_err(crate::internal)?;
+                    let offset = self.builder.ins().iadd_imm_s(number, -from);
+                    self.builder
+                        .ins()
+                        .icmp_imm_u(IntCC::UnsignedLessThan, offset, to - from)
+                }
                 None => {
-                    let rung = self.builder.create_block();
-                    let passed = self.builder.append_block_param(rung, types::I64);
-                    self.ladders.insert((parent, word, kind), rung);
-                    made.push((rung, passed, parent, word, kind));
-                    rung
+                    self.builder
+                        .ins()
+                        .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, number, from)
                 }
             };
+            held = Some(match held {
+                Some(before) => self.builder.ins().bor(before, inside),
+                None => inside,
+            });
         }
-        self.builder.ins().jump(rung, &[failure.into()]);
-        for (rung, passed, parent, word, kind) in made {
-            self.builder.switch_to_block(rung);
-            self.release(word, kind);
-            self.builder.ins().jump(parent, &[passed.into()]);
-        }
+        held.ok_or_else(|| internal("a rung of the cleanup that releases nothing"))
     }
 
     /// Continues when `failed` is 0, and fails with `value` otherwise.
     fn check(&mut self, value: Value, failed: Value, scope: &Scope, catch: &Catch) {
         let failing = self.builder.create_block();
         let next = self.builder.create_block();
-        self.builder.ins().brif(failed, failing, &[], next, &[]);
+        self.leave_if(failed, failing, next, scope, catch);
         self.builder.switch_to_block(failing);
         self.fail(value, scope, catch);
         self.builder.switch_to_block(next);
@@ -5626,7 +6042,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
     fn stop_or_fail(&mut self, stopping: Value, scope: &Scope, catch: &Catch) {
         let failing = self.builder.create_block();
         let next = self.builder.create_block();
-        self.builder.ins().brif(stopping, failing, &[], next, &[]);
+        self.leave_if(stopping, failing, next, scope, catch);
         self.builder.switch_to_block(failing);
         let word = self.builder.ins().iconst(types::I64, STOPPED);
         self.fail(word, scope, catch);
@@ -5635,15 +6051,26 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
     /// A JSON call stopped at one of its check points (`stopping` not 0), by the memory budget
     /// or a cancellation: its value is released, and the frame left by the failure path.
-    fn json_stop(&mut self, stopping: Value, value: Value, scope: &Scope, catch: &Catch) {
+    fn json_stop(
+        &mut self,
+        stopping: Value,
+        value: Value,
+        scope: &Scope,
+        catch: &Catch,
+    ) -> Result<(), CodegenError> {
         let failing = self.builder.create_block();
         let next = self.builder.create_block();
-        self.builder.ins().brif(stopping, failing, &[], next, &[]);
+        let first = self.builder.func.dfg.num_blocks();
+        let beside = self.leave_if(stopping, failing, next, scope, catch);
         self.builder.switch_to_block(failing);
         self.release(value, Kind::Any);
         let word = self.builder.ins().iconst(types::I64, STOPPED);
         self.fail(word, scope, catch);
+        if beside {
+            self.cold_since(first)?;
+        }
         self.builder.switch_to_block(next);
+        Ok(())
     }
 
     /// `value`, once the task has been checked for a stop that a runtime call raised at its
@@ -5897,7 +6324,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let site = self.site(span);
                 let value = self.call("una_rt_parse_json", &[arg(0)?, site])?;
                 let stopping = self.call("una_rt_json_stopped", &[])?;
-                self.json_stop(stopping, value, scope, catch);
+                self.json_stop(stopping, value, scope, catch)?;
                 let failed = self.call("una_rt_host_failed", &[])?;
                 self.check(value, failed, scope, catch);
                 return Ok(value);
@@ -5906,7 +6333,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 let site = self.site(span);
                 let value = self.call("una_rt_to_json", &[arg(0)?, site])?;
                 let stopping = self.call("una_rt_json_stopped", &[])?;
-                self.json_stop(stopping, value, scope, catch);
+                self.json_stop(stopping, value, scope, catch)?;
                 return Ok(value);
             }
             "quote_json" => "una_rt_quote_json",
@@ -7685,6 +8112,25 @@ fn unsigned_remainder(dividend: &Atom, divisor: &Atom, env: &Env) -> Option<Divi
         },
         Atom::Var(name) => tagged(name).map(|_| Divisor::Word),
         _ => None,
+    }
+}
+
+/// Where the cleanup goes on after the rung `parent` of `root`: the landing of that rung, or the
+/// catch's block, which takes the failure alone. A parent is always lowered before its children.
+fn landing(
+    landings: &[Landing],
+    parent: Option<usize>,
+    root: Block,
+) -> Result<Landing, CodegenError> {
+    match parent {
+        None => Ok(Landing {
+            block: root,
+            numbered: false,
+        }),
+        Some(index) => landings
+            .get(index)
+            .copied()
+            .ok_or_else(|| internal("a rung of the cleanup before its parent")),
     }
 }
 
@@ -11981,7 +12427,7 @@ mod tests {
     /// call grows linearly: ten times the rounds, at most twelve times the instructions. The
     /// same rounds over `Int` words, which the scope owns, are released on the failure paths,
     /// so the control sees releases where the raw rounds have none. (Before the shared cleanup
-    /// ladders of #3345 that control also grew quadratically; it now grows linearly too, so it
+    /// of #3345 that control also grew quadratically; it now grows linearly too, so it
     /// checks the releases, not the growth.)
     #[test]
     fn raw_words_are_never_counted_and_the_code_grows_linearly_p2a() {
@@ -12010,6 +12456,402 @@ mod tests {
             "the control releases no word: {:?}",
             words.calls
         );
+    }
+
+    /// `List[Int]` of the prelude.
+    fn ints() -> Type {
+        base(Base::Named {
+            module: PRELUDE_MODULE.to_owned(),
+            name: "List".to_owned(),
+            args: vec![base(Base::Int)],
+        })
+    }
+
+    /// The package of the cleanup tests (#3376): `eat` and `next`, which own their list, since
+    /// they append to it, and return a `Bool` and the longer list, and `drain`, of the scrutinee `way`, whose body is `n` new lists `x0` to
+    /// `x<n - 1>`, then `rest`.
+    fn drain_package(n: usize, rest: Expr) -> una_core::Program {
+        let mut body = rest;
+        for i in (0..n).rev() {
+            body = bind(
+                &format!("x{i}"),
+                ints(),
+                Rhs::List(vec![Atom::Int(i.to_string())]),
+                body,
+            );
+        }
+        let eat = bind(
+            "more",
+            ints(),
+            prelude_call("append", vec![var("xs"), Atom::Int("1".to_owned())]),
+            returned(Atom::Bool(true)),
+        );
+        let next = bind(
+            "more",
+            ints(),
+            prelude_call("append", vec![var("xs"), Atom::Int("1".to_owned())]),
+            returned(var("more")),
+        );
+        package_of(vec![
+            fun_decl("eat", &[("xs", ints())], base(Base::Bool), eat),
+            fun_decl("next", &[("xs", ints())], ints(), next),
+            fun_decl(
+                "drain",
+                &[("way", named("m", "Way"))],
+                base(Base::Bool),
+                body,
+            ),
+        ])
+    }
+
+    /// `let t<i> = eat(x<i>) in rest`, a call that takes the list and may fail.
+    fn eaten(i: usize, rest: Expr) -> Expr {
+        bind(
+            &format!("t{i}"),
+            base(Base::Bool),
+            call_in_m("eat", vec![var(&format!("x{i}"))]),
+            rest,
+        )
+    }
+
+    /// The code of `drain` over [`drain_package`], checked by Cranelift's verifier: every word
+    /// a rung releases is defined on every way to the rung.
+    fn drained(n: usize, rest: Expr) -> Lowered {
+        let lowered = lowered(&drain_package(n, rest), "drain", false, false);
+        let isa = crate::isa().unwrap();
+        cranelift_codegen::verify_function(&lowered.func, isa.as_ref()).unwrap();
+        lowered
+    }
+
+    /// Asserts that ten times the lists make at most twelve times the instructions and the
+    /// releases of `code`.
+    fn assert_cleanup_is_linear(what: &str, code: impl Fn(usize) -> Lowered) {
+        let (small, large) = (code(20), code(200));
+        let releases = |lowered: &Lowered| {
+            lowered
+                .calls
+                .iter()
+                .filter(|name| *name == "una_rt_release")
+                .count()
+        };
+        let counted = [
+            ("instructions", size(&small.func), size(&large.func)),
+            ("releases", releases(&small), releases(&large)),
+        ];
+        for (unit, few, many) in counted {
+            assert!(few > 0, "{what}: no {unit}");
+            assert!(
+                many <= 12 * few,
+                "{what}: 20 lists make {few} {unit}, 200 make {many}"
+            );
+        }
+    }
+
+    /// #3376: the failure exits share their cleanup when the lists are given up oldest first,
+    /// newest first, and from both ends in turn: each exit owns another set of lists, and the
+    /// code is linear in their number.
+    #[test]
+    fn the_cleanup_is_linear_in_whatever_order_values_are_given_up_3376() {
+        let given_up = |order: Vec<usize>| {
+            let rest = order
+                .iter()
+                .rev()
+                .fold(returned(Atom::Bool(true)), |rest, &i| eaten(i, rest));
+            drained(order.len(), rest)
+        };
+        assert_cleanup_is_linear("oldest first", |n| given_up((0..n).collect()));
+        assert_cleanup_is_linear("newest first", |n| given_up((0..n).rev().collect()));
+        assert_cleanup_is_linear("from both ends", |n| {
+            given_up(
+                (0..n)
+                    .map(|i| if i % 2 == 0 { i / 2 } else { n - 1 - i / 2 })
+                    .collect(),
+            )
+        });
+    }
+
+    /// #3376: the cleanup alone is linear when each arm of a `when` gives up another list
+    /// before it fails, so that each exit owns all the lists but one. The arms' ends, which
+    /// release every list on the success path, are left out: each arm ends in the failure.
+    #[test]
+    fn the_cleanup_is_linear_when_each_arm_gives_up_another_value_3376() {
+        assert_cleanup_is_linear("one list per arm", |n| {
+            let arms = (0..n)
+                .map(|i| una_core::Arm {
+                    ctor: ctor("W", i),
+                    binds: Vec::new(),
+                    body: eaten(i, failing()),
+                })
+                .collect();
+            drained(
+                n,
+                Expr::Case {
+                    scrutinee: var("way"),
+                    arms,
+                    otherwise: None,
+                },
+            )
+        });
+    }
+
+    /// The lengths of the paths that [`Cleanup`] gives a body, and the rungs it makes: the
+    /// bookkeeping of the lowering, without its code.
+    struct Paths {
+        cleanup: Cleanup,
+        owned: Vec<(Value, Kind)>,
+        made: u32,
+        longest: usize,
+    }
+
+    impl Paths {
+        /// A body that owns `n` new references.
+        fn new(n: usize) -> Self {
+            let mut paths = Paths {
+                cleanup: Cleanup::default(),
+                owned: Vec::new(),
+                made: 0,
+                longest: 0,
+            };
+            (0..n).for_each(|_| paths.make());
+            paths
+        }
+
+        /// Makes a reference.
+        fn make(&mut self) {
+            self.owned.push((Value::from_u32(self.made), Kind::List));
+            self.made += 1;
+        }
+
+        /// A failure exit: its path has each owned reference once.
+        fn exit(&mut self) {
+            let path = self.cleanup.path(Block::from_u32(0), &self.owned);
+            let mut owned: Vec<Value> = path
+                .iter()
+                .filter(|(_, live)| *live)
+                .map(|&(index, _)| self.cleanup.rungs[index].word)
+                .collect();
+            owned.sort();
+            let mut expected: Vec<Value> = self.owned.iter().map(|&(word, _)| word).collect();
+            expected.sort();
+            assert_eq!(owned, expected);
+            self.longest = self.longest.max(path.len());
+        }
+
+        /// `rounds` steps that each give the oldest reference up, may fail, and make another.
+        fn thread(&mut self, rounds: usize) {
+            for _ in 0..rounds {
+                self.owned.remove(0);
+                self.exit();
+                self.make();
+            }
+        }
+
+        /// The branches that end the expression, each lowered from the state before them.
+        fn branches(&mut self, count: usize, mut branch: impl FnMut(&mut Self, usize)) {
+            self.cleanup.path(Block::from_u32(0), &self.owned);
+            let restarts = self.cleanup.restarts;
+            let owned = self.owned.clone();
+            for index in 0..count {
+                self.cleanup.bequeath(restarts);
+                let heir = self.cleanup.heir.take();
+                let outside = self.cleanup.enter(heir);
+                branch(self, index);
+                self.cleanup.leave(outside);
+                self.owned.clone_from(&owned);
+            }
+        }
+    }
+
+    /// #3376: a body that threads values, each made from one it gives up, keeps every path of
+    /// its cleanup in proportion to the values it owns, however long the body, so a failure
+    /// passes a bounded number of rungs; and the rungs stay linear in the body.
+    #[test]
+    fn a_path_of_the_cleanup_stays_in_proportion_to_the_owned_words_3376() {
+        for owned in [2, 3, 8, 12, 30] {
+            for rounds in [100, 1_000] {
+                let mut paths = Paths::new(owned);
+                paths.exit();
+                paths.thread(rounds);
+                assert!(
+                    paths.longest <= 2 * owned,
+                    "{owned} owned, {rounds} rounds: a path of {}",
+                    paths.longest
+                );
+                assert!(paths.cleanup.rungs.len() <= 2 * (owned + rounds));
+            }
+        }
+    }
+
+    /// #3376: in a loop a path holds the owned words alone, so no word is live longer there than
+    /// the body owns it.
+    #[test]
+    fn a_path_in_a_loop_holds_the_owned_words_alone_3376() {
+        for owned in [2, 3, 9] {
+            let mut paths = Paths::new(owned);
+            paths.exit();
+            paths.cleanup.looped = true;
+            paths.longest = 0;
+            paths.thread(100);
+            // Each exit of `thread` owns one word less than the body.
+            assert_eq!(paths.longest, owned - 1);
+            assert!(paths.cleanup.rungs.len() <= owned * 101);
+        }
+    }
+
+    /// #3376: the same when each round ends in a branch that fails and one that holds the rest
+    /// of the body, as a guard does.
+    #[test]
+    fn a_path_of_the_cleanup_stays_short_through_nested_guards_3376() {
+        fn guarded(paths: &mut Paths, rounds: usize) {
+            if rounds == 0 {
+                return;
+            }
+            paths.thread(paths.owned.len());
+            paths.branches(2, |paths, index| {
+                if index == 0 {
+                    paths.exit();
+                } else {
+                    guarded(paths, rounds - 1);
+                }
+            });
+        }
+        for owned in [3, 12] {
+            let mut paths = Paths::new(owned);
+            guarded(&mut paths, 300);
+            assert!(
+                paths.longest <= 2 * owned,
+                "{owned} owned: a path of {}",
+                paths.longest
+            );
+            assert!(paths.cleanup.rungs.len() <= 2 * paths.made as usize);
+        }
+    }
+
+    /// #3376: branches that share a path at the point where it is about to start again don't
+    /// each start it again: the rungs stay linear in the body, not one per owned word per
+    /// branch.
+    #[test]
+    fn branches_do_not_each_start_the_path_again_3376() {
+        let n = 200;
+        // A word to give up below each word to keep: the path is at the limit, and the next word
+        // given up passes it.
+        let mut paths = Paths::new(2 * n);
+        paths.exit();
+        let mut index = 0_usize;
+        paths.owned.retain(|_| {
+            index += 1;
+            index.is_multiple_of(2)
+        });
+        paths.exit();
+        assert_eq!((paths.owned.len(), paths.cleanup.restarts), (n, 0));
+        // Each branch gives another word up, so each would start another path of `n - 1`.
+        paths.branches(n, |paths, branch| {
+            paths.owned.remove(branch);
+            paths.exit();
+        });
+        assert!(
+            paths.cleanup.rungs.len() <= 2 * paths.made as usize,
+            "{} rungs for {} references",
+            paths.cleanup.rungs.len(),
+            paths.made
+        );
+    }
+
+    /// The code of a body that threads `threaded` lists through `steps` calls that may fail.
+    fn threading(threaded: usize, steps: usize) -> Lowered {
+        let rest = (0..steps)
+            .rev()
+            .fold(returned(Atom::Bool(true)), |rest, i| {
+                bind(
+                    &format!("x{}", i + threaded),
+                    ints(),
+                    call_in_m("next", vec![var(&format!("x{i}"))]),
+                    rest,
+                )
+            });
+        drained(threaded, rest)
+    }
+
+    /// The most instructions between the definition of a value and its last use in a cold block,
+    /// in the order in which the register allocator sees the blocks: the reverse postorder.
+    fn longest_wait(func: &cranelift_codegen::ir::Function) -> usize {
+        use cranelift_codegen::dominator_tree::DominatorTree;
+        use cranelift_codegen::flowgraph::ControlFlowGraph;
+
+        let cfg = ControlFlowGraph::with_function(func);
+        let domtree = DominatorTree::with_function(func, &cfg);
+        let mut made = BTreeMap::new();
+        let mut longest = 0;
+        let mut place = 0;
+        for &block in domtree.cfg_rpo() {
+            for inst in func.layout.block_insts(block) {
+                place += 1;
+                for &result in func.dfg.inst_results(inst) {
+                    made.insert(result, place);
+                }
+                if func.layout.is_cold(block) {
+                    for &used in func.dfg.inst_args(inst) {
+                        if let Some(&from) = made.get(&func.dfg.resolve_aliases(used)) {
+                            longest = longest.max(place - from);
+                        }
+                    }
+                }
+            }
+        }
+        longest
+    }
+
+    /// #3376: a word that a body threads waits for its last rung only as long as the next words
+    /// take to replace it, however long the body, so its stack slot is free again for them.
+    #[test]
+    fn a_threaded_word_does_not_wait_for_the_end_of_the_body_3376() {
+        for threaded in [3, 9] {
+            let [short, long] =
+                [50, 500].map(|steps| longest_wait(&threading(threaded, steps).func));
+            assert!(short > 0, "no rung releases a word");
+            assert!(
+                long <= 2 * short,
+                "{threaded} lists: {short} instructions for 50 steps, {long} for 500"
+            );
+        }
+    }
+
+    /// #3376: the code of a body that threads lists through calls that may fail is linear in its
+    /// steps.
+    #[test]
+    fn the_cleanup_is_linear_when_values_are_threaded_3376() {
+        for threaded in [2, 3, 9, 10] {
+            assert_cleanup_is_linear("threaded", |steps| threading(threaded, steps));
+        }
+    }
+
+    /// #3376: exits that all own the words of their path hold no number and no test: the
+    /// cleanup of a body that gives nothing up is one release and one jump per word.
+    #[test]
+    fn a_cleanup_whose_words_stay_owned_tests_nothing_3376() {
+        // Reads of the lists after the calls keep them all owned at each exit.
+        let kept = |n: usize| {
+            let lists = (0..n).map(|i| var(&format!("x{i}"))).collect();
+            let mut rest = bind(
+                "all",
+                unknown(),
+                Rhs::Tuple(lists),
+                returned(Atom::Bool(true)),
+            );
+            for i in (0..n).rev() {
+                rest = eaten(i, rest);
+            }
+            drained(n, rest)
+        };
+        let lowered = kept(8);
+        for block in lowered.func.layout.blocks() {
+            assert!(
+                lowered.func.dfg.block_params(block).len() <= 1
+                    || Some(block) == lowered.func.layout.entry_block(),
+                "a rung takes the exit's number: {}",
+                lowered.func.display()
+            );
+        }
     }
 
     /// Ruling Q2 of #3319: the word-only entry's calls take word-only entries, and so do the
