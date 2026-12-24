@@ -7,7 +7,7 @@
 # entry in its changelog fragment: one line that cites the issue, names the edition's preview
 # (such as "a change of the edition `0.4` preview") and says `kind:` with the kind's word
 # (`soundness` or `security` for fix, `stricter`, `U7007`, `unsettled`, `reformat`, or
-# `conformance fix` for conformance-fix, whose line also names its spec rule). A conformance
+# `conformance fix` for conformance-fix, whose line also names its spec rule, `addition`, `moved error` for moved-error). A conformance
 # fix that makes a refused case accepted also says `looser` in that `kind:` clause, and it may
 # not make a case gain a grant, a ceiling or a trusted module (#3478):
 #
@@ -15,11 +15,19 @@
 #   case = "security/example_case"   # its path under tests/conformance at the base
 #   edition = "0.5"                  # its edition at the base
 #   kind = "stricter"                # u7007, unsettled, fix, stricter, reformat or
-#                                    # conformance-fix (ADR 0121 amendment of 2026-12-22)
+#                                    # conformance-fix (ADR 0121 amendment of 2026-12-22),
+#                                    # addition (amendment of 2026-12-23),
+#                                    # moved-error (amendment of 2026-12-23)
 #                                    # (edition 0.3: stricter, fix or reformat)
 #   ref = "-"                        # u7007: a ledger construct; unsettled: an unsettled point;
 #                                    # conformance-fix: the spec rule it restores, `spec/11 §7`
+#                                    # addition: the candidate's rule that defines the construct
+#                                    # moved-error: the candidate's rule that gives the place
 #   issue = 1234                     # the issue that the changelog entry cites
+#   quotes = ["..."]                 # addition: the tag's sentences that say "not yet"
+#   permits = "..."                  # addition in edition 0.3: the sentence of spec/13 §7
+#   moves = ["U5001 src/m.una 3:5 -> 3:9"]  # moved-error: each pair whose place differs
+#   added = ["U5001 src/m.una 9:1"]  # moved-error: each error of the candidate in no pair
 #
 # The gate reads only the entries added since the previous release's tag, so entries are never
 # edited or removed; a release leaves them in place as history. The same entry justifies a
@@ -322,7 +330,8 @@ issue = 3443
 # `spec/02 §1`). `main` before #3257 accepted the new cases written before the kinds they name,
 # and, in the cases written after them, an alias's base and a capability operation's types, which
 # are lowered before any kind's fields; `dense_f32_elements` now refuses `Late[F32]` at the field
-# of `Early`.
+# of `Early`. In three of the cases errors move, a `moved-error` (ADR 0120, amendment of
+# 2026-12-23).
 
 [[change]]
 case = "types/dense_f32_kind_declared_later"
@@ -341,9 +350,15 @@ issue = 3257
 [[change]]
 case = "types/dense_f32_elements"
 edition = "0.5"
-kind = "stricter"
-ref = "-"
+kind = "moved-error"
+ref = "spec/29 §17 rule 1"
 issue = 3257
+moves = [
+  "U2002 src/dense.una 306:28 -> 306:37",
+]
+added = [
+  "U2002 src/dense.una 299:6",
+]
 
 [[change]]
 case = "types/dense_f32_kind_declared_earlier"
@@ -369,16 +384,28 @@ issue = 3257
 [[change]]
 case = "types/dense_f32_kind_later_values"
 edition = "0.5"
-kind = "stricter"
-ref = "-"
+kind = "moved-error"
+ref = "spec/29 §17 rule 1"
 issue = 3257
+moves = [
+  "U2002 src/order.una 13:30 -> 8:18",
+  "U2002 src/order.una 15:30 -> 8:18",
+  "U2002 src/order.una 21:15 -> 18:13",
+  "U2002 src/order.una 29:9 -> 24:21",
+]
 
 [[change]]
 case = "types/dense_f32_kind_earlier_values"
 edition = "0.5"
-kind = "stricter"
-ref = "-"
+kind = "moved-error"
+ref = "spec/29 §17 rule 1"
 issue = 3257
+moves = [
+  "U2002 src/order.una 16:30 -> 11:18",
+  "U2002 src/order.una 18:30 -> 11:18",
+  "U2002 src/order.una 24:15 -> 21:13",
+  "U2002 src/order.una 32:9 -> 27:21",
+]
 
 # New cases of #3212 (Owner decision 178 of 2026-12-22; a security fix by Owner decision 180,
 # so its entries are of kind `fix`): a dependency's module is held to the
@@ -516,3 +543,235 @@ edition = "0.5"
 kind = "conformance-fix"
 ref = "spec/11 §7"
 issue = 3199
+
+# ADR 0121, amendment of 2026-12-23, item 1: additions. New cases that `v0.5.7` refuses because it
+# does not implement the construct. `quotes` are the sentences of its specification that say so, and
+# `permits`, in edition 0.3, the one of `spec/13 §7` that lets a later release accept it.
+#
+# #3366: ranges with float and decimal bounds (ADR 0114, ADR 0120 rule 2).
+
+[[change]]
+case = "runtime/float_range_test_run"
+edition = "0.3"
+kind = "addition"
+ref = "spec/29 §5 rule 7"
+issue = 3366
+quotes = [
+  "Ranges with float bounds (`x in 0.5..1.0`) are syntax errors until a later step",
+]
+permits = """A later `0.3.x` release MAY also accept the type `F64` and the constructs of `spec/29`, in a package of edition `0.3`"""
+
+[[change]]
+case = "types/float_range_sugar"
+edition = "0.3"
+kind = "addition"
+ref = "spec/29 §5 rule 7"
+issue = 3366
+quotes = [
+  "Ranges with float bounds (`x in 0.5..1.0`) are syntax errors until a later step",
+]
+permits = """A later `0.3.x` release MAY also accept the type `F64` and the constructs of `spec/29`, in a package of edition `0.3`"""
+
+[[change]]
+case = "types/float_range_sugar_errors"
+edition = "0.3"
+kind = "addition"
+ref = "spec/29 §5 rule 7"
+issue = 3366
+quotes = [
+  "Ranges with float bounds (`x in 0.5..1.0`) are syntax errors until a later step",
+]
+permits = """A later `0.3.x` release MAY also accept the type `F64` and the constructs of `spec/29`, in a package of edition `0.3`"""
+
+[[change]]
+case = "types/float_range_test_errors"
+edition = "0.3"
+kind = "addition"
+ref = "spec/29 §5 rule 7"
+issue = 3366
+quotes = [
+  "Ranges with float bounds (`x in 0.5..1.0`) are syntax errors until a later step",
+]
+permits = """A later `0.3.x` release MAY also accept the type `F64` and the constructs of `spec/29`, in a package of edition `0.3`"""
+
+[[change]]
+case = "verification/float_range_sugar_nan"
+edition = "0.3"
+kind = "addition"
+ref = "spec/29 §5 rule 7"
+issue = 3366
+quotes = [
+  "Ranges with float bounds (`x in 0.5..1.0`) are syntax errors until a later step",
+]
+permits = """A later `0.3.x` release MAY also accept the type `F64` and the constructs of `spec/29`, in a package of edition `0.3`"""
+
+[[change]]
+case = "verification/float_range_sugar_proven"
+edition = "0.3"
+kind = "addition"
+ref = "spec/29 §5 rule 7"
+issue = 3366
+quotes = [
+  "Ranges with float bounds (`x in 0.5..1.0`) are syntax errors until a later step",
+]
+permits = """A later `0.3.x` release MAY also accept the type `F64` and the constructs of `spec/29`, in a package of edition `0.3`"""
+
+[[change]]
+case = "verification/float_range_sugar_refuted"
+edition = "0.3"
+kind = "addition"
+ref = "spec/29 §5 rule 7"
+issue = 3366
+quotes = [
+  "Ranges with float bounds (`x in 0.5..1.0`) are syntax errors until a later step",
+]
+permits = """A later `0.3.x` release MAY also accept the type `F64` and the constructs of `spec/29`, in a package of edition `0.3`"""
+
+[[change]]
+case = "types/float_range_sugar_edition_0_4"
+edition = "0.4"
+kind = "addition"
+ref = "spec/29 §5 rule 7"
+issue = 3366
+quotes = [
+  "Ranges with float bounds (`x in 0.5..1.0`) are syntax errors until a later step",
+]
+
+[[change]]
+case = "runtime/f32_range_test_run"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §18 rule 17"
+issue = 3366
+quotes = [
+  "Ranges with float bounds (`x in 0.5..1.0`) are syntax errors until a later step",
+  "Range sugar with float bounds is a syntax error, as in §1.",
+]
+
+[[change]]
+case = "types/decimal_range_sugar"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §16 rule 17"
+issue = 3366
+quotes = [
+  "range sugar with decimal bounds (`Decimal[2] in 0.00..100.00`) is a syntax error until float bounds parse (§1)",
+  "Range sugar with float bounds is a syntax error, as in §1.",
+  "Ranges with float bounds (`x in 0.5..1.0`) are syntax errors until a later step",
+]
+
+[[change]]
+case = "types/decimal_range_sugar_errors"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §16 rule 17"
+issue = 3366
+quotes = [
+  "range sugar with decimal bounds (`Decimal[2] in 0.00..100.00`) is a syntax error until float bounds parse (§1)",
+  "Range sugar with float bounds is a syntax error, as in §1.",
+]
+
+[[change]]
+case = "verification/decimal_range_sugar"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §16 rule 17"
+issue = 3366
+quotes = [
+  "range sugar with decimal bounds (`Decimal[2] in 0.00..100.00`) is a syntax error until float bounds parse (§1)",
+]
+
+# #3368: conversions between `Decimal` and `F32` (ADR 0120 rule 15).
+
+[[change]]
+case = "runtime/decimal_f32_run"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §16 rule 5"
+issue = 3368
+quotes = [
+  "`to_f32()` of a decimal and `to_decimal` of an `F32` wait for a later step",
+]
+
+[[change]]
+case = "types/decimal_f32_conversions"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §16 rule 5"
+issue = 3368
+quotes = [
+  "`to_f32()` of a decimal and `to_decimal` of an `F32` wait for a later step",
+]
+
+# ADR 0121, amendment of 2026-12-23, item 2: moved errors. #2766: at a join, each branch is checked
+# at its own place (`spec/03 §7`; ADR 0103, amendment of 2026-12-20), where `v0.5.7` gave the
+# join's.
+
+[[change]]
+case = "verification/join_branch_sites_0_3"
+edition = "0.3"
+kind = "moved-error"
+ref = "spec/03 §7"
+issue = 2766
+moves = [
+  "U5001 src/join_sites.una 20:37 -> 20:47",
+  "U5001 src/join_sites.una 24:69 -> 24:79",
+  "U5001 src/join_sites.una 30:27 -> 30:37",
+]
+
+[[change]]
+case = "verification/join_branch_sites_0_4"
+edition = "0.4"
+kind = "moved-error"
+ref = "spec/03 §7"
+issue = 2766
+moves = [
+  "U5001 src/join_sites.una 20:37 -> 20:47",
+  "U5001 src/join_sites.una 24:69 -> 24:79",
+  "U5001 src/join_sites.una 30:27 -> 30:37",
+]
+
+[[change]]
+case = "verification/join_branch_sites_0_5"
+edition = "0.5"
+kind = "moved-error"
+ref = "spec/03 §7"
+issue = 2766
+moves = [
+  "U5001 src/join_sites.una 20:37 -> 20:47",
+  "U5001 src/join_sites.una 24:69 -> 24:79",
+  "U5001 src/join_sites.una 30:29 -> 30:39",
+]
+
+[[change]]
+case = "verification/sweep_flow_join_call"
+edition = "0.3"
+kind = "moved-error"
+ref = "spec/03 §7"
+issue = 2766
+moves = [
+  "U5001 src/sweep_flow_join_call.una 59:218 -> 59:228",
+  "U5001 src/sweep_flow_join_call.una 77:218 -> 77:228",
+]
+
+[[change]]
+case = "verification/sweep_flow_join_field"
+edition = "0.3"
+kind = "moved-error"
+ref = "spec/03 §7"
+issue = 2766
+moves = [
+  "U5001 src/sweep_flow_join_field.una 51:218 -> 51:228",
+  "U5001 src/sweep_flow_join_field.una 69:218 -> 69:228",
+]
+
+[[change]]
+case = "verification/sweep_flow_join_fnvalue"
+edition = "0.3"
+kind = "moved-error"
+ref = "spec/03 §7"
+issue = 2766
+moves = [
+  "U5001 src/sweep_flow_join_fnvalue.una 51:218 -> 51:228",
+  "U5001 src/sweep_flow_join_fnvalue.una 69:218 -> 69:228",
+]
