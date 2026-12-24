@@ -3909,12 +3909,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// the catch, at compile time.
     ///
     /// **Cost of a failure.** An exit passes each rung of its path once: a release for each word
-    /// it owns, and a test of its number at each rung that only some exits release at. The path of
-    /// k owned references has at most 3k + [`SHORT_PATH`] rungs, beside those that it began on:
-    /// a function's parameters, or the path around a nested expression. A test is one comparison for each
-    /// range of exits that own the word: more than one when several branches each fail before
-    /// and after they give the same word up. The tests of all rungs together are linear in the
-    /// body.
+    /// it owns, and a test of its number at each rung that only some exits release at. The path
+    /// of k owned references has at most 3k + [`SHORT_PATH`] rungs, beside two kinds that the
+    /// expression may not count ([`Cleanup::own`]): those the path began on, which are a
+    /// function's parameters or the path around a nested expression, and those that a restart
+    /// got back from the path of a branch before, at most the words owned at that restart, which
+    /// the next one drops. A test is one comparison for each range of exits that own the word:
+    /// more than one when several branches each fail before and after they give the same word
+    /// up. The tests of all rungs together are linear in the body.
     fn fail(&mut self, failure: Value, scope: &Scope, catch: &Catch) {
         let path = self.rungs(scope, catch);
         let Some(&(top, _)) = path.last() else {

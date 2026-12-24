@@ -761,15 +761,19 @@ spin(n: Int) -> Int
     total = total + 1
   total
 
---- The sum of `items` with `i` added, which takes minutes when `i` is `k`.
+--- The sum of `items` with `i` added, which says so and takes minutes when `i` is `k`.
 used(items: List[Int], i: Int, k: Int) -> Int
+  uses @console: Console[print]
 =
   const more = items.append(item: i)
+  if i == k
+    @console.print("call {i} waits")
   const spun = if i == k then spin(4000000000) else 0
   more.sum() + spun
 
 --- Four lists given up oldest first.
 oldest(k: Int) -> Int
+  uses @console: Console[print]
 =
   const a = [1]
   const b = [2]
@@ -783,6 +787,7 @@ oldest(k: Int) -> Int
 
 --- Lists given up oldest first in each turn of a loop, whose state is a list.
 turns(k: Int) -> Int
+  uses @console: Console[print]
 =
   var total: List[Int] = []
   for i in 0..<4
@@ -797,25 +802,29 @@ pub main() -> Unit
   uses @console: Console[print]
 =
   for k in 0..3
-    const a = oldest(k) within 100 * millisecond
+    const a = oldest(k) within 250 * millisecond
       if error use -1
-    const b = turns(k) within 100 * millisecond
+    const b = turns(k) within 250 * millisecond
       if error use -1
     @console.print("{k}: {a} {b}")
-  @console.print("whole: {oldest(9)} {turns(9)}")
+  const a = oldest(9)
+  const b = turns(9)
+  @console.print("whole: {a} {b}")
 "#;
 
 /// A cancellation leaves a function by the path a failure takes, so it releases what is owned
 /// at its exit, once, whichever words were given up before it (#3376): the debug runtime finds
-/// no leak and no use of a released value.
+/// no leak and no use of a released value. Each wait prints its call first, so the output shows
+/// that the deadline passed in that call and not before it.
 #[test]
 fn cuts_release_the_values_given_up_oldest_first_once_3376() {
     let (status, stdout, stderr) = build_and_run("cuts", CUTS);
     assert_eq!(status, Some(0), "{stderr}");
-    assert_eq!(
-        stdout,
-        "0: -1 -1\n1: -1 -1\n2: -1 -1\n3: -1 -1\nwhole: 16 34\n"
-    );
+    let mut expected: String = (0..4)
+        .map(|k| format!("call {k} waits\ncall {k} waits\n{k}: -1 -1\n"))
+        .collect();
+    expected.push_str("whole: 16 34\n");
+    assert_eq!(stdout, expected);
     assert!(
         !stderr.contains("internal error"),
         "the debug runtime found a counting fault:\n{stderr}"
@@ -864,6 +873,8 @@ handled(n: Int) -> Int
 pub main() -> Unit
   uses @console: Console[print]
 =
+  const first = handled(3)
+  @console.print("first {first}")
   together
     const few = handled(3)
     const many = handled(100000000)
@@ -884,7 +895,9 @@ fn an_abort_in_a_task_after_values_were_given_up_ends_the_run_cleanly_3376() {
         .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let stderr = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(1), "{run:?}");
     assert!(stderr.contains("[U6003]"), "{run:?}");
     assert!(!stderr.contains("internal error"), "{run:?}");
-    assert!(run.stdout.is_empty(), "{run:?}");
+    // The same function had run to its end before, outside a task.
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "first 8\n", "{run:?}");
 }
