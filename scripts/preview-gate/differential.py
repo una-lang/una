@@ -22,8 +22,9 @@ fields), and, where the program calls for them, `una --json run` (status, output
 trace) and `una --json test`. The exit code of each command is compared too. A package of
 `examples/` whose manifest names a `run` entry runs with `una --json run --virtual-time` under the
 grants it declares, and one with a `drive` section runs so too, for DRIVEN_ITERATIONS iterations of
-its driver; a package of the hunt's regression corpus runs the same way. A package that grants
-`serve` or has a `serve` section is not run (it would listen on the network), and neither is one
+its driver; a package of the hunt's regression corpus runs the same way. The three servers of
+`servers.py` run from scripts, in test builds. Any other package that grants `serve` or has a
+`serve` section is not run (it would listen on the network), and neither is one
 whose manifest the gate cannot read (`manifest.py`): a run that G6 asks for is missing, so the
 program is INCOMPLETE (#3389), unless both binaries reject it, when there is no run to make. Its
 other commands are compared. The log names every package that is not run. A program of the hunt's
@@ -61,6 +62,7 @@ import time
 
 import internal_error
 import manifest
+import servers
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VOLATILE = os.path.join(HERE, "volatile.txt")
@@ -481,7 +483,7 @@ def corpus(base, cand, scope, cases, manifest_edition, excluded):
         for revision, edition, files, expect, why in present:
             commands, grants, options = commands_for(source, expect)
             programs.append(Program(source, path, edition, revision, files, commands, grants, options,
-                                    unrun=unrun(expect, why), internal=internal_error.expected(source, expect)))
+                                    unrun=None if path in servers.SERVERS else unrun(expect, why), internal=internal_error.expected(source, expect)))
 
     old, new = cases(base), cases(cand)
     for path in sorted(set(old) | set(new)):

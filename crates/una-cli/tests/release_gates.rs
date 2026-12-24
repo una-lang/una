@@ -1524,21 +1524,22 @@ fn the_preview_gate_passes_its_self_test() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        stdout.contains("preview gate self-test: 338 of 338 passed"),
+        stdout.contains("preview gate self-test: 353 of 353 passed"),
         "{stdout}"
     );
 }
 
-/// The preview gate (docs/release-gates.md §2 "The preview gate"): it runs no cargo, so it is
-/// not a solver gate; it runs the product and the previous release's published `una`, checked
-/// against the digest of that release's validation summary; it waits for no quiet machine, since
+/// The preview gate (docs/release-gates.md §2 "The preview gate"): it runs cargo only for
+/// the test builds of the example servers, so it is a solver gate; it runs the product and the
+/// previous release's published `una`, checked against the digest of that release's validation
+/// summary; it waits for no quiet machine, since
 /// a wall-clock `unknown` makes it INCOMPLETE, never a verdict (ADR 0144 G6 item 5); and its
 /// exit code 3 is recorded as could not run, never as a PASS.
 #[test]
 fn the_preview_gate_runs_the_product_against_the_previous_release() {
     let script = std::fs::read_to_string(root().join("scripts/release-gates.sh")).unwrap();
     assert!(!gate_list(&script, "QUIET_GATES").contains(&"preview".to_owned()));
-    assert!(gate_list(&script, "NO_SOLVER_GATES").contains(&"preview".to_owned()));
+    assert!(gate_list(&script, "SOLVER_GATES").contains(&"preview".to_owned()));
     let body = gate_body(&script, "preview").join("\n");
     for needle in [
         "with_product",
@@ -1551,7 +1552,16 @@ fn the_preview_gate_runs_the_product_against_the_previous_release() {
     ] {
         assert!(body.contains(needle), "{needle}: {body}");
     }
-    assert!(!body.contains("cargo"), "{body}");
+    // Its only cargo builds are the test builds of the three example servers (#3389), in a target
+    // directory of their own, so they never overwrite the product (#2254).
+    assert_eq!(body.matches("cargo build").count(), 1, "{body}");
+    assert!(
+        body.contains(
+            "CARGO_TARGET_DIR=\"$tests/target\" cargo build --locked --release -p una-cli --features test-hooks"
+        ),
+        "{body}"
+    );
+    assert!(body.contains("servers.py --kept"), "{body}");
     assert!(
         script.contains("elif [ $status = 3 ] && [ \"$gate\" = preview ]; then"),
         "the INCOMPLETE of G6 item 5"

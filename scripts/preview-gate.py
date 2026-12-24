@@ -119,6 +119,7 @@ unchecked, which is INCOMPLETE, never PASS.
 Usage:
   scripts/preview-gate.py [--repo DIR] [--base TAG] [--candidate REV]
                           (--base-una PATH [--base-una-override] --candidate-una PATH [--jobs N]
+                           [--base-test-una PATH --candidate-test-una PATH]
                            | --expectations-only)
   scripts/preview-gate.py --print-base [--repo DIR] [--candidate REV]
   scripts/preview-gate.py --self-test
@@ -151,6 +152,7 @@ import differential  # noqa: E402
 import fixture  # noqa: E402
 import internal_error  # noqa: E402
 import moved_error  # noqa: E402
+import servers  # noqa: E402
 import hunt_slice  # noqa: E402
 import manifest as manifest_reader  # noqa: E402
 
@@ -770,7 +772,7 @@ def previous_release(repo, candidate):
 
 
 def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt=hunt_slice.programs,
-            override=False):
+            override=False, tests=None):
     """Returns (log lines, failures, incomplete). With `binaries`, a pair of paths (the previous
     release's `una` and the candidate's), stage 2 runs too; `hunt` makes the hunt's fixed
     slice (`hunt_slice.programs`), and `override` says that the previous `una` is not the digest-checked
@@ -837,6 +839,10 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
                 **({"volatile": volatile} if volatile else {}))
         except (differential.VolatileError, manifest_reader.Unread) as error:
             raise Unreadable(str(error)) from None
+        if any(p.startswith(s + "/") for p in cand.blobs for s in servers.SERVERS):
+            more, missing_runs, _ = servers.compare(differential, base, cand, manifest_edition, tests,
+                                                    volatile or differential.VOLATILE, log)
+            found, unsure = found + more, unsure + missing_runs
         for program, detail in found:
             differences.setdefault((entry_path(program), program.edition), []).append((program, detail))
         incomplete = [f"{p.path} ({p.revision}, edition {p.edition}): {d}" for p, d in unsure]
@@ -1057,6 +1063,8 @@ def run(argv):
     parser.add_argument("--base-una-override", action="store_true",
                         help="--base-una is not the base's digest-checked archive: check that it is "
                              "tied to the tag, or the run is unchecked (never PASS)")
+    parser.add_argument("--base-test-una", help="a test build of the base tag, for the example servers (servers.py)")
+    parser.add_argument("--candidate-test-una", help="a test build of the candidate, for the example servers")
     parser.add_argument("--jobs", type=int, default=2, help="programs run at once in stage 2")
     parser.add_argument("--volatile", help="the volatile list (default: scripts/preview-gate/volatile.txt)")
     parser.add_argument("--expectations-only", action="store_true",
@@ -1080,9 +1088,12 @@ def run(argv):
     binaries = None
     if not args.expectations_only:
         binaries = (os.path.abspath(args.base_una), os.path.abspath(args.candidate_una))
+    if bool(args.base_test_una) != bool(args.candidate_test_una):
+        parser.error("give both --base-test-una and --candidate-test-una, or neither")
+    tests = (os.path.abspath(args.base_test_una), os.path.abspath(args.candidate_test_una)) if args.base_test_una else None
     started = time.monotonic()
     try:
-        for una in binaries or ():
+        for una in (binaries or ()) + (tests or ()):
             if not (os.path.isfile(una) and os.access(una, os.X_OK)):
                 raise Unreadable(f"{una} is not an executable file")
         base = args.base or previous_release(args.repo, args.candidate)
@@ -1094,7 +1105,7 @@ def run(argv):
                            base_commit, cand_commit]).returncode != 0:
             raise Unreadable(f"{base} is not an ancestor of {cand_commit}")
         log, failures, incomplete = compare(args.repo, base, cand_commit, binaries, args.jobs,
-                                            args.volatile, override=args.base_una_override)
+                                            args.volatile, override=args.base_una_override, tests=tests)
     except Unreadable as error:
         print(f"preview gate: COULD NOT COMPARE: {error}")
         return 2
@@ -1116,7 +1127,7 @@ def run(argv):
     if binaries is None:
         print(f"preview gate: stage 1 PASS; stage 2 did not run, so this is not a PASS of the gate ({elapsed})")
         return 0
-    print(f"preview gate: PASS ({elapsed})")
+    print(f"preview gate: PASS ({servers.SUMMARY}; {elapsed})")
     return 0
 
 
@@ -2136,6 +2147,7 @@ def self_test():
         extra.scenario("scope: a case moved to edition 0.6 is a change of stage 1", "FAIL", {},
                        lambda: extra.case("types/h", edition="0.6"))
         results += extra.results
+    servers.self_test(results, differential, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
     bad = [r for r in results if not r[1]]
     for name, ok, failures in results:
