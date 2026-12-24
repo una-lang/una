@@ -1,4 +1,4 @@
--- test: in a `systems` package, a refinement, a guard or a `requires` that bounds the operands proves the `overflow` obligation of each operation on a decimal; comparisons across scales, `coefficient()`, a negated literal, `to_decimal()` of a type of at most 32 bits, values read from JSON, clauses and `reflect` bodies carry none (ADR 0120 rule 19, ADR 0109 rule 3)
+-- test: in a `systems` package, a refinement, a guard or a `requires` that bounds the operands proves the `overflow` obligation of each operation on a decimal; so does it for each step, such as an aligned operand of a sum, a comparison or a quotient; comparisons of one scale, literals that fit once aligned, `coefficient()`, a negated literal, `to_decimal()` of a type of at most 32 bits, values read from JSON, clauses and `reflect` bodies carry none (ADR 0120 rule 19, ADR 0109 rule 3)
 -- spec: spec/29 §16
 -- expect: ok
 module decimals
@@ -38,8 +38,7 @@ pub whole(a: Amount) -> Int = a.to_int(rounding: TowardZero)
 
 pub third(a: Amount) -> Decimal[2] = a.divide(by: 3.00, scale: 2, rounding: HalfEven)
 
--- The remainder of a division by 3.00 is less than 3.00 for every `a`.
-pub left(a: Decimal[2]) -> Decimal[2] = a.remainder(by: 3.00, scale: 0)
+pub left(a: Amount) -> Decimal[2] = a.remainder(by: 3.00, scale: 0)
 
 pub counted(n: U64) -> Decimal[0]
   requires n <= 1000
@@ -51,8 +50,11 @@ pub to_meters(d: Decimal[2] of Kilometer) -> Decimal[2] of Meter
 =
   d.convert()
 
--- No obligation: a comparison computes no coefficient that the program keeps.
-pub cheaper(a: Decimal[2], b: Decimal[4]) -> Bool = a < b
+-- The coefficient of `a` is aligned to scale 4 before the test.
+pub cheaper(a: Amount, b: Decimal[4]) -> Bool = a < b
+
+-- No obligation: two decimals of one scale, and a literal that fits once aligned.
+pub same(a: Decimal[2], b: Decimal[2]) -> Bool = a == b and a > 0.5
 
 -- No obligation: the coefficient is already there.
 pub raw(a: Decimal[2]) -> Int = a.coefficient()

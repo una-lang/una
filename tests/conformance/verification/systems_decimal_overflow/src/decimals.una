@@ -1,21 +1,26 @@
--- test: in a `systems` package, each operation that computes the coefficient of a decimal carries an `overflow` obligation, refused when nothing bounds its operands: `+` and `-`, aligned to one scale or not, `*`, unary `-`, `abs`, `widen`, `rescale`, `rescale_exact`, `to_int`, `divide`, `remainder`, `to_decimal()` of a `U64` and `convert()`, in a lambda and in the condition of `for until` too (ADR 0120 rule 19, ADR 0109 rule 3)
+-- test: in a `systems` package, each operation that computes the coefficient of a decimal carries an `overflow` obligation, refused when nothing bounds its operands: `+` and `-`, aligned to one scale or not, `*`, unary `-`, `abs`, `widen`, `rescale`, `rescale_exact`, `to_int`, `divide`, `remainder`, `to_decimal()` of a `U64` and `convert()`, in a lambda and in the condition of `for until` too; a step before the result carries one as well, an operand aligned to a larger scale in `-`, `<`, `==`, `divide` and `remainder`, also when the result fits (ADR 0120 rule 19, ADR 0109 rule 3)
 -- spec: spec/29 §16
--- expect: error U5001 at src/decimals.una:26:55
--- expect: error U5001 at src/decimals.una:28:60
--- expect: error U5001 at src/decimals.una:31:59
--- expect: error U5001 at src/decimals.una:34:44
--- expect: error U5001 at src/decimals.una:36:43
--- expect: error U5001 at src/decimals.una:38:45
--- expect: error U5001 at src/decimals.una:40:44
--- expect: error U5001 at src/decimals.una:43:44
--- expect: error U5001 at src/decimals.una:48:3
--- expect: error U5001 at src/decimals.una:50:35
--- expect: error U5001 at src/decimals.una:54:3
--- expect: error U5001 at src/decimals.una:56:41
--- expect: error U5001 at src/decimals.una:59:37
--- expect: error U5001 at src/decimals.una:62:68
--- expect: error U5001 at src/decimals.una:65:79
--- expect: error U5001 at src/decimals.una:71:13
+-- expect: error U5001 at src/decimals.una:31:55
+-- expect: error U5001 at src/decimals.una:33:60
+-- expect: error U5001 at src/decimals.una:36:59
+-- expect: error U5001 at src/decimals.una:39:44
+-- expect: error U5001 at src/decimals.una:41:43
+-- expect: error U5001 at src/decimals.una:43:45
+-- expect: error U5001 at src/decimals.una:45:44
+-- expect: error U5001 at src/decimals.una:48:44
+-- expect: error U5001 at src/decimals.una:53:3
+-- expect: error U5001 at src/decimals.una:55:35
+-- expect: error U5001 at src/decimals.una:59:3
+-- expect: error U5001 at src/decimals.una:61:41
+-- expect: error U5001 at src/decimals.una:64:37
+-- expect: error U5001 at src/decimals.una:67:68
+-- expect: error U5001 at src/decimals.una:70:79
+-- expect: error U5001 at src/decimals.una:76:13
+-- expect: error U5001 at src/decimals.una:86:3
+-- expect: error U5001 at src/decimals.una:89:53
+-- expect: error U5001 at src/decimals.una:91:51
+-- expect: error U5001 at src/decimals.una:97:3
+-- expect: error U5001 at src/decimals.una:100:41
 module decimals
 
 pub measure Meter
@@ -73,3 +78,23 @@ pub grow(start: Decimal[2]) -> Decimal[2]
     left = left - 1
     x = 0.00
   x
+
+-- The result is always 0.0000, and the coefficient of `a` aligned to scale 4 can leave the range.
+pub difference(a: Decimal[2], b: Decimal[4]) -> Decimal[4]
+  requires a == b
+=
+  a - b
+
+-- A comparison across scales aligns the operand of smaller scale.
+pub cheaper(a: Decimal[2], b: Decimal[4]) -> Bool = a < b
+
+pub alike(a: Decimal[4], b: Decimal[2]) -> Bool = a == b
+
+-- The quotient is `a` itself, and the dividend aligned by 10^4 can leave the range.
+pub unchanged(a: Decimal[2]) -> Decimal[2]
+  requires a >= -1000000000000000.00 and a <= 1000000000000000.00
+=
+  a.divide(by: 1.00, scale: 2, rounding: HalfEven)
+
+-- The remainder is less than 3.00, and the dividend aligned by 10^2 can leave the range.
+pub rest(a: Decimal[2]) -> Decimal[2] = a.remainder(by: 3.00, scale: 0)

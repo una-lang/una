@@ -1222,6 +1222,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let decimals = self.is_decimal(&left_number) && self.is_decimal(&right_number);
                 if decimals {
                     self.same_unit(span, &left_ty, &right_ty);
+                    self.alignment_site([(left, &left_number), (right, &right_number)], span);
                 }
                 let same = !decimals && self.same(span, &left_ty, &right_ty, symbol);
                 self.mixed_floats(mark, span, right, &left_ty, &right_ty);
@@ -1270,6 +1271,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let decimals = self.is_decimal(&left_number) && self.is_decimal(&right_number);
                 if decimals {
                     self.same_unit(span, &left_ty, &right_ty);
+                    self.alignment_site([(left, &left_number), (right, &right_number)], span);
                 }
                 let mark = self.report.count();
                 let same = !decimals && self.same(span, &left_ty, &right_ty, symbol);

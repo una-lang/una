@@ -2,11 +2,13 @@
 //! one, with the obligation, the counterexample and ranked repairs (`spec/12 §6`,
 //! `spec/13 §1, §3`).
 
+use std::collections::BTreeMap;
+
 use una_diag::{
     Code, Counterexample, Diagnostic, Edit, Escape, ManifestKind, ObligationKind, ObligationRef,
     ObligationStatus, Related, Repair,
 };
-use una_syntax::SourceDb;
+use una_syntax::{SourceDb, Span};
 
 use crate::generate::{Effect, EffectAt, Obligation, Within};
 use crate::run::Outcome;
@@ -14,6 +16,22 @@ use crate::run::Outcome;
 /// What the first repair at a call or a `with` says when condition (h) withholds its edit (ADR
 /// 0092, amendment of 2026-10-14).
 const WITHHELD: &str = "; not applied while an obligation of this package is unknown (U5002)";
+
+/// The obligation that each operation of decimals reports, by the operation's span (ADR 0120 rule
+/// 19): an operation carries one obligation per coefficient it computes, and one diagnostic, for
+/// the first that is refuted, or else the first that is unknown. Each obligation keeps its own
+/// status in the report. O(n log n) in the obligations.
+fn first_steps(obligations: &[Obligation], outcomes: &[Outcome]) -> BTreeMap<Span, usize> {
+    let mut first = BTreeMap::new();
+    for status in [ObligationStatus::Refuted, ObligationStatus::Unknown] {
+        for (index, (obligation, outcome)) in obligations.iter().zip(outcomes).enumerate() {
+            if obligation.site.decimal && outcome.status == status {
+                first.entry(obligation.source).or_insert(index);
+            }
+        }
+    }
+    first
+}
 
 /// The diagnostics of the obligations that are not proven. `manifest` is the kind of the
 /// package's manifest, whose name and sections the messages and repairs use (#2626).
@@ -28,8 +46,15 @@ pub fn diagnostics(
     let unknown = outcomes
         .iter()
         .any(|outcome| outcome.status == ObligationStatus::Unknown);
+    let first = first_steps(obligations, outcomes);
     let mut out = Vec::new();
-    for (obligation, outcome) in obligations.iter().zip(outcomes) {
+    for (index, (obligation, outcome)) in obligations.iter().zip(outcomes).enumerate() {
+        if first
+            .get(&obligation.source)
+            .is_some_and(|kept| obligation.site.decimal && *kept != index)
+        {
+            continue;
+        }
         let code = match outcome.status {
             ObligationStatus::Proven => continue,
             // ADR 0092 rule 8: a header weaker than its lock.

@@ -58,3 +58,23 @@ pub grow(start: Decimal[2]) -> Decimal[2]
     left = left - 1
     x = 0.00
   x
+
+-- The result is always 0.0000, and the coefficient of `a` aligned to scale 4 can leave the range.
+pub difference(a: Decimal[2], b: Decimal[4]) -> Decimal[4]
+  requires a == b
+=
+  a - b
+
+-- A comparison across scales aligns the operand of smaller scale.
+pub cheaper(a: Decimal[2], b: Decimal[4]) -> Bool = a < b
+
+pub alike(a: Decimal[4], b: Decimal[2]) -> Bool = a == b
+
+-- The quotient is `a` itself, and the dividend aligned by 10^4 can leave the range.
+pub unchanged(a: Decimal[2]) -> Decimal[2]
+  requires a >= -1000000000000000.00 and a <= 1000000000000000.00
+=
+  a.divide(by: 1.00, scale: 2, rounding: HalfEven)
+
+-- The remainder is less than 3.00, and the dividend aligned by 10^2 can leave the range.
+pub rest(a: Decimal[2]) -> Decimal[2] = a.remainder(by: 3.00, scale: 0)

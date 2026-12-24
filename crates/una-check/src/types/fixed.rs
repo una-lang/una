@@ -214,6 +214,31 @@ impl Checker<'_, '_, '_> {
         self.env.profile_of(self.module) == Profile::Systems && !self.exact_integers()
     }
 
+    /// Records the `overflow` obligation of the comparison of two decimals at `span` in a
+    /// `systems` package, whose operand of smaller scale is aligned to the other's by a product
+    /// (ADR 0120 rules 19 and 20). A literal that fits once aligned carries none, nor does a
+    /// comparison of one scale. Constant work beyond reading the literal.
+    pub(crate) fn alignment_site(&mut self, sides: [(&Expr, &Ty); 2], span: Span) {
+        let [(left, a), (right, b)] = sides;
+        let (Some(a), Some(b)) = (self.decimal_scale(a), self.decimal_scale(b)) else {
+            return;
+        };
+        if a == b || !self.int_word() {
+            return;
+        }
+        let aligned = if a < b { left } else { right };
+        let fits = super::decimal::float_text(aligned).is_some_and(|text| {
+            matches!(
+                una_core::decimal::literal(text, a.max(b)),
+                una_core::decimal::Literal::Value(c)
+                    if i64::try_from(&c).is_ok_and(|c| c < 1 << 62)
+            )
+        });
+        if !fits {
+            self.obligation(ObligationKind::Overflow, span, None);
+        }
+    }
+
     /// Records the `overflow` obligation of an operator or a conversion of type `ty` at `span`:
     /// on a fixed-width type as [`Self::overflow_site`] does, and on `Int` or a decimal, whose
     /// coefficient is an `Int`, measured or not, in a `systems` package (ADR 0109 rule 3, ADR

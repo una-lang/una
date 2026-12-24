@@ -5847,15 +5847,17 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
     }
 
-    /// The `overflow` obligation of an operation of `Decimal` in a `systems` package (ADR 0120
-    /// rule 19): the coefficient it computes, over the operands' coefficients as
+    /// The `overflow` obligations of an operation of `Decimal` in a `systems` package (ADR 0120
+    /// rule 19): each coefficient it computes, over the operands' coefficients as
     /// [`Walker::decimal`] encodes it, lies in the tagged range, [`INT_LEAST`] to
-    /// [`INT_GREATEST`], as the result of an `Int` operation does (ADR 0109 rule 3). `to_int()`
+    /// [`INT_GREATEST`], as the result of an `Int` operation does (ADR 0109 rule 3): first each
+    /// coefficient that [`Walker::coefficient_steps`] lists, then the result. `to_int()`
     /// computes an `Int`, and `to_decimal()` takes an `I64` or a `U64`, which can lie outside
-    /// that range, as `to_int()` of one does. Comparisons and `coefficient()` compute no
-    /// coefficient. A value that enters from a text, a `Json` or a float is an entry point,
-    /// which carries none, as `parse_int`'s. The operands are bounded by nothing here but what
-    /// the hypotheses say. Constant work per operation beyond the obligation itself.
+    /// that range, as `to_int()` of one does. A comparison computes only its aligned operands,
+    /// and `coefficient()` nothing. A value that enters from a text, a `Json` or a float is an
+    /// entry point, which carries none, as `parse_int`'s. The operands are bounded by nothing
+    /// here but what the hypotheses say, and no step is a hypothesis of a later one. At most
+    /// eight obligations per operation.
     #[allow(clippy::too_many_arguments)]
     fn coefficient_sites(
         &mut self,
@@ -5873,7 +5875,8 @@ impl<'p, 'i> Walker<'p, 'i> {
         if self.profile != Profile::Systems {
             return;
         }
-        // Every operation is named, so that a new one says whether it computes a coefficient.
+        // Every operation is named, so that a new one says whether its result is a coefficient
+        // it computes.
         let computes = match op {
             DecimalOp::Add(..)
             | DecimalOp::Sub(..)
@@ -5913,6 +5916,25 @@ impl<'p, 'i> Walker<'p, 'i> {
             | DecimalOp::FromJson(_)
             | DecimalOp::ToJson(_) => false,
         };
+        let steps = self.coefficient_steps(op, values, arg_spans, span);
+        if steps.is_empty() && !computes {
+            return;
+        }
+        let guard = self.coefficient_guard(op, values, arg_spans);
+        for step in &steps {
+            let of = OverflowOf::Decimal {
+                scale: step.scale,
+                step: Some(&step.what),
+            };
+            self.overflow_site(
+                step.exact.clone(),
+                (INT_LEAST, INT_GREATEST),
+                guard.clone(),
+                of,
+                span,
+                ctx,
+            );
+        }
         if !computes {
             return;
         }
@@ -5920,18 +5942,149 @@ impl<'p, 'i> Walker<'p, 'i> {
         // An operation with no term is still not proven: its obligation is over the result,
         // which nothing bounds.
         let (exact, of) = match self.decimal(op, values) {
-            Some(exact) => (exact, OverflowOf::Decimal(scale)),
+            Some(exact) => (exact, OverflowOf::Decimal { scale, step: None }),
             None => (x.f.clone(), OverflowOf::Unbounded(op.as_str())),
         };
-        let guard = self.coefficient_guard(op, values, arg_spans);
         self.overflow_site(exact, (INT_LEAST, INT_GREATEST), guard, of, span, ctx);
+    }
+
+    /// The coefficients that `op` computes before its result (ADR 0120 rule 19), in the order it
+    /// computes them: an operand aligned to a larger scale, which is a product by a power of ten
+    /// (rule 20), in `+`, `-`, the comparisons and `remainder`; the magnitudes that a rounded
+    /// division works on, aligned in `divide` and `remainder`, and twice its remainder (rules 14
+    /// and 15, V2); the quotient of `remainder` and its products. A literal that fits, once
+    /// aligned, is left out, and so is twice a remainder that the literal divisor bounds. The
+    /// other values of a rounded division are at most the dividend's magnitude, or are the
+    /// result. Constant work.
+    fn coefficient_steps(
+        &self,
+        op: DecimalOp,
+        values: &[Tv],
+        arg_spans: &[Span],
+        span: Span,
+    ) -> Vec<CoefficientStep> {
+        let (Some(first), second) = (values.first(), values.get(1)) else {
+            return Vec::new();
+        };
+        let operand = |value: &Tv| literal_int(self.literal(value.f.clone()));
+        let written = |i: usize| arg_spans.get(i).map_or_else(String::new, |s| self.text(*s));
+        let whole = self.text(span);
+        let mut steps = Vec::new();
+        match op {
+            DecimalOp::Add(a, b)
+            | DecimalOp::Sub(a, b)
+            | DecimalOp::Eq(a, b)
+            | DecimalOp::Ne(a, b)
+            | DecimalOp::Lt(a, b)
+            | DecimalOp::Le(a, b)
+            | DecimalOp::Gt(a, b)
+            | DecimalOp::Ge(a, b) => {
+                let m = a.max(b);
+                for (i, value, scale) in [(0, Some(first), a), (1, second, b)] {
+                    let Some(value) = value.filter(|_| scale < m) else {
+                        continue;
+                    };
+                    steps.push(CoefficientStep {
+                        exact: decimal_aligned(operand(value), m - scale),
+                        scale: m,
+                        what: format!("{} aligned to scale {m}", written(i)),
+                    });
+                }
+            }
+            DecimalOp::Rescale(a, _) | DecimalOp::ToInt(a) => {
+                let s = match op {
+                    DecimalOp::Rescale(_, s) => s,
+                    _ => 0,
+                };
+                let magnitude = magnitude(operand(first));
+                let divisor = F::Int(pow10(a.saturating_sub(s)));
+                steps.push(CoefficientStep {
+                    exact: magnitude.clone(),
+                    scale: a,
+                    what: format!("the magnitude of {}", written(0)),
+                });
+                steps.extend(doubled_remainder(magnitude, divisor, &whole));
+            }
+            DecimalOp::Divide(a, b, s) | DecimalOp::Remainder(a, b, s) => {
+                let Some(second) = second else {
+                    return steps;
+                };
+                let (x, y) = (operand(first), operand(second));
+                let n = decimal_aligned(x.clone(), b.saturating_add(s));
+                let d = decimal_aligned(y.clone(), a);
+                let (dividend, divisor) = (magnitude(n.clone()), magnitude(d.clone()));
+                steps.push(CoefficientStep {
+                    exact: dividend.clone(),
+                    scale: 0,
+                    what: format!("the aligned dividend of {whole}"),
+                });
+                steps.push(CoefficientStep {
+                    exact: divisor.clone(),
+                    scale: 0,
+                    what: format!("the aligned divisor of {whole}"),
+                });
+                steps.extend(doubled_remainder(dividend, divisor, &whole));
+                if matches!(op, DecimalOp::Remainder(..)) {
+                    let q = rounded_quotient(n, d, &F::Int(TOWARD_ZERO.to_string()));
+                    let product = arithmetic(BinOp::Mul, y, q.clone());
+                    let (own, t) = (
+                        b.saturating_add(s),
+                        una_core::decimal::remainder_scale(a, b, s),
+                    );
+                    steps.push(CoefficientStep {
+                        exact: q,
+                        scale: s,
+                        what: format!("the quotient of {whole}"),
+                    });
+                    steps.push(CoefficientStep {
+                        exact: product.clone(),
+                        scale: own,
+                        what: format!("the divisor times the quotient of {whole}"),
+                    });
+                    if own < t {
+                        steps.push(CoefficientStep {
+                            exact: decimal_aligned(product, t - own),
+                            scale: t,
+                            what: format!(
+                                "the divisor times the quotient of {whole} aligned to scale {t}"
+                            ),
+                        });
+                    }
+                    if a < t {
+                        steps.push(CoefficientStep {
+                            exact: decimal_aligned(x, t - a),
+                            scale: t,
+                            what: format!("{} aligned to scale {t}", written(0)),
+                        });
+                    }
+                }
+            }
+            DecimalOp::Mul
+            | DecimalOp::Neg
+            | DecimalOp::Abs
+            | DecimalOp::Widen(..)
+            | DecimalOp::RescaleExact(..)
+            | DecimalOp::Coefficient
+            | DecimalOp::FromInt
+            | DecimalOp::FromF64(_)
+            | DecimalOp::ToF64(_)
+            | DecimalOp::FromF32(_)
+            | DecimalOp::ToF32(_)
+            | DecimalOp::ToText(_)
+            | DecimalOp::Parse(_)
+            | DecimalOp::FromJson(_)
+            | DecimalOp::ToJson(_) => {}
+        }
+        steps.retain(|step| !matches!(&step.exact, F::Int(digits) if fits_word(digits)));
+        steps
     }
 
     /// The guard of the `overflow` obligation of `op` (ADR 0120 rule 19): it bounds the
     /// operands by value, as in `a >= -1.00 and a <= 1.00`, never the result, whose test would
     /// be an operation of its own. For `+` and `-`, each aligned coefficient in -(2^61 - 1) to
-    /// 2^61 - 1; for a product by a literal, the other factor; for the other operations, the
-    /// receiver, when a divisor is a literal. `None` when no such test proves the goal: a
+    /// 2^61 - 1; for a comparison, the operand it aligns; for a product by a literal, the other
+    /// factor; for the other operations, the receiver, when a divisor is a literal. One guard
+    /// proves every step of the operation. `None` when no such test proves the goal: a
     /// product or a quotient of two values, which the encoding leaves uninterpreted
     /// (`spec/12 §2`), or a scale so much larger that no nonzero operand fits.
     fn coefficient_guard(
@@ -5954,11 +6107,27 @@ impl<'p, 'i> Walker<'p, 'i> {
                 .checked_pow(u32::from(k))
                 .map_or(0, |power| bound / power)
         };
+        let half = (1i128 << 61) - 1;
+        // The greatest magnitude that a division by `divisor`, a literal, rounds within the
+        // range: twice its remainder, which is less than the divisor and at most the dividend.
+        let dividend = |divisor: &F| match divisor {
+            F::Int(digits) if fits(digits, 0, half + 1) => INT_GREATEST,
+            _ => half,
+        };
         let bounds = match op {
             DecimalOp::Add(a, b) | DecimalOp::Sub(a, b) => {
-                let half = (1i128 << 61) - 1;
                 let m = a.max(b);
                 vec![(0, aligned(half, m - a)), (1, aligned(half, m - b))]
+            }
+            // The operand of smaller scale is the one a comparison aligns.
+            DecimalOp::Eq(a, b)
+            | DecimalOp::Ne(a, b)
+            | DecimalOp::Lt(a, b)
+            | DecimalOp::Le(a, b)
+            | DecimalOp::Gt(a, b)
+            | DecimalOp::Ge(a, b) => {
+                let i = usize::from(b < a);
+                vec![(i, aligned(INT_GREATEST, a.abs_diff(b)))]
             }
             DecimalOp::Mul => {
                 let (value, factor) = match (literal(0), literal(1)) {
@@ -5970,21 +6139,22 @@ impl<'p, 'i> Walker<'p, 'i> {
             }
             DecimalOp::Widen(a, s) => vec![(0, aligned(INT_GREATEST, s.saturating_sub(a)))],
             // The magnitude of the result is at most the operand's.
-            DecimalOp::Neg
-            | DecimalOp::Abs
-            | DecimalOp::Rescale(..)
-            | DecimalOp::RescaleExact(..)
-            | DecimalOp::ToInt(_) => vec![(0, INT_GREATEST)],
-            DecimalOp::Divide(a, b, s) => {
-                literal(1)?;
-                let k = b.saturating_add(s).saturating_sub(a);
-                vec![(0, aligned(INT_GREATEST, k))]
+            DecimalOp::Neg | DecimalOp::Abs | DecimalOp::RescaleExact(..) => {
+                vec![(0, INT_GREATEST)]
             }
-            // The remainder is at most the receiver in magnitude, at its own scale.
-            DecimalOp::Remainder(a, b, s) => {
-                literal(1)?;
-                let t = una_core::decimal::remainder_scale(a, b, s);
-                vec![(0, aligned(INT_GREATEST, t.saturating_sub(a)))]
+            DecimalOp::Rescale(a, s) => {
+                vec![(0, dividend(&F::Int(pow10(a.saturating_sub(s)))))]
+            }
+            DecimalOp::ToInt(a) => vec![(0, dividend(&F::Int(pow10(a))))],
+            // With a literal divisor that fits once aligned, every later step is at most the
+            // aligned dividend in magnitude.
+            DecimalOp::Divide(a, b, s) | DecimalOp::Remainder(a, b, s) => {
+                let divisor = literal_int(self.literal(values.get(1)?.f.clone()));
+                let divisor = magnitude(decimal_aligned(divisor, a));
+                if !matches!(&divisor, F::Int(digits) if fits_word(digits)) {
+                    return None;
+                }
+                vec![(0, aligned(dividend(&divisor), b.saturating_add(s)))]
             }
             DecimalOp::FromInt => {
                 return Some(format!("{} in {INT_LEAST}..{INT_GREATEST}", written(0)?));
@@ -6004,12 +6174,22 @@ impl<'p, 'i> Walker<'p, 'i> {
                 continue;
             }
             let scale = decimal_scale(&values.get(i)?.ty)?;
-            // A decimal literal has a point, at scale 0 too (ADR 0120 rule 12).
-            let mut limit = coefficient_text(bound, scale);
-            if scale == 0 {
-                limit.push_str(".0");
-            }
             let operand = written(i)?;
+            // A literal with a point has a scale of at least 1, to which a comparison would
+            // align an operand of scale 0, so the guard tests its coefficient.
+            if scale == 0 {
+                let named = operand
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'));
+                let receiver = if named {
+                    operand
+                } else {
+                    format!("({operand})")
+                };
+                tests.push(format!("{receiver}.coefficient() in -{bound}..{bound}"));
+                continue;
+            }
+            let limit = coefficient_text(bound, scale);
             tests.push(format!("{operand} >= -{limit} and {operand} <= {limit}"));
         }
         (!tests.is_empty()).then(|| tests.join(" and "))
@@ -6341,8 +6521,8 @@ impl<'p, 'i> Walker<'p, 'i> {
     }
 
     /// An `overflow` obligation at `span`: `exact` lies in `least..greatest` (`spec/18 §3`).
-    /// Its goal text is the operation's source text in that range, and `guard`, when given, is
-    /// the repair's guard.
+    /// Its goal text is the operation's source text in that range, or the step of a decimal
+    /// operation that `of` names, and `guard`, when given, is the repair's guard.
     fn overflow_site(
         &mut self,
         exact: F,
@@ -6357,22 +6537,23 @@ impl<'p, 'i> Walker<'p, 'i> {
             return;
         }
         let goal = within(exact, least, greatest);
-        // A decimal's range is shown by value, at the scale of the result.
+        // A decimal's range is shown by value, at the scale of the coefficient.
         let shown = |bound: i128| match of {
-            OverflowOf::Decimal(scale) => coefficient_text(bound, scale),
+            OverflowOf::Decimal { scale, .. } => coefficient_text(bound, scale),
             _ => bound.to_string(),
         };
-        let text = format!(
-            "{} in {}..{}",
-            self.text(span),
-            shown(least),
-            shown(greatest)
-        );
+        let subject = match of {
+            OverflowOf::Decimal {
+                step: Some(what), ..
+            } => what.to_owned(),
+            _ => self.text(span),
+        };
+        let text = format!("{subject} in {}..{}", shown(least), shown(greatest));
         let mut assertions: Vec<F> = ctx.hyps.iter().map(|h| h.f.clone()).collect();
         let mut place = self.place(ObligationKind::Overflow, Some(&goal));
         place.guard = guard;
         place.int = matches!(of, OverflowOf::Int | OverflowOf::Unbounded(_));
-        place.decimal = matches!(of, OverflowOf::Decimal(_));
+        place.decimal = matches!(of, OverflowOf::Decimal { .. });
         if let OverflowOf::Unbounded(callee) = of {
             place.unbounded = Some(callee.to_owned());
         }
@@ -9567,12 +9748,42 @@ enum OverflowOf<'a> {
     Fixed,
     /// `Int` in a `systems` package (ADR 0109 rule 3).
     Int,
-    /// The coefficient of a decimal of this scale in a `systems` package (ADR 0120 rule 19);
-    /// scale 0 for the `Int` of `to_int()`.
-    Decimal(u8),
+    /// A coefficient that an operation of decimals computes in a `systems` package (ADR 0120
+    /// rule 19).
+    Decimal {
+        /// The scale of the coefficient; 0 for the `Int` of `to_int()`.
+        scale: u8,
+        /// What the coefficient is when it is not the operation's result.
+        step: Option<&'a str>,
+    },
     /// The result of the named prelude function in a `systems` package, which states no bound
     /// on it.
     Unbounded(&'a str),
+}
+
+/// A coefficient that an operation of decimals computes before its result.
+struct CoefficientStep {
+    /// The coefficient, over those of the operands.
+    exact: F,
+    /// Its scale; 0 for one that is no value of a decimal, shown as an integer.
+    scale: u8,
+    /// What it is, for the goal's text, as `a aligned to scale 4`.
+    what: String,
+}
+
+/// The step that doubles the remainder of `dividend` by `divisor`, two magnitudes, to compare it
+/// with the divisor (ADR 0120 V2), in the operation `whole`. `None` when the divisor is a
+/// literal of at most 2^61: the remainder is less than it, so its double fits.
+fn doubled_remainder(dividend: F, divisor: F, whole: &str) -> Option<CoefficientStep> {
+    if matches!(&divisor, F::Int(digits) if fits(digits, 0, 1 << 61)) {
+        return None;
+    }
+    let r = arithmetic(BinOp::Mod, dividend, divisor);
+    Some(CoefficientStep {
+        exact: F::op("*", vec![F::Int("2".to_owned()), r]),
+        scale: 0,
+        what: format!("twice the remainder of the division in {whole}"),
+    })
 }
 
 /// The scale of `ty` when it is a `Decimal[s]`.
@@ -10240,6 +10451,22 @@ fn decimal_aligned(f: F, k: u8) -> F {
 /// 10^k in decimal digits, a literal of a decimal alignment (ADR 0120 V2).
 fn pow10(k: u8) -> String {
     una_core::decimal::pow10(u32::from(k)).to_string()
+}
+
+/// The magnitude of `x` (ADR 0120 V2); that of a literal is a literal, so a quotient by it stays
+/// linear.
+fn magnitude(x: F) -> F {
+    if let F::Int(text) = &x {
+        return F::Int(text.trim_start_matches('-').to_owned());
+    }
+    F::op(
+        "ite",
+        vec![
+            F::op(">=", vec![x.clone(), F::Int("0".to_owned())]),
+            x.clone(),
+            F::op("-", vec![x]),
+        ],
+    )
 }
 
 /// The magnitude form of ADR 0120 V2: the exact quotient `n / d` rounded to an integer by the
@@ -11221,12 +11448,13 @@ mod tests {
 
     #[test]
     fn decimal_operations_of_a_systems_package_have_overflow_obligations() {
-        // ADR 0120 rule 19: in `systems`, each operation that computes a coefficient carries an
-        // `overflow` obligation whose goal is the coefficient's tagged range, written by value
-        // at the scale of the result, with a guard that bounds the operands by value. A
-        // comparison, `coefficient()`, a negated literal and `to_decimal()` of an `Int` carry
+        // ADR 0120 rule 19: in `systems`, each coefficient that an operation computes, an
+        // aligned operand before the result, carries an `overflow` obligation whose goal is the
+        // tagged range, written by value at the coefficient's scale, with a guard that bounds
+        // the operands by value. A comparison of one scale, or with a literal that fits once
+        // aligned, `coefficient()`, a negated literal and `to_decimal()` of an `Int` carry
         // none. In `app`, no operation does.
-        let text = "x + z\nx * y\nx * 100.0\n-x\n-2.5\nx.abs()\nx.widen(scale: 4)\nz.rescale_exact(scale: 2)\nx == y\nx.coefficient()\nu.to_decimal()\ni.to_decimal()\nx.widen(scale: 38)\n";
+        let text = "x + z\nx * y\nx * 100.0\n-x\n-2.5\nx.abs()\nx.widen(scale: 4)\nz.rescale_exact(scale: 2)\nx == y\nx < z\nx > 0.5\nx.coefficient()\nu.to_decimal()\ni.to_decimal()\nx.widen(scale: 38)\n";
         let mut sources = SourceDb::new();
         let file = sources.add("m.una", text.as_bytes());
         let decimal = |scale: u8| base(Base::Decimal(scale));
@@ -11280,6 +11508,18 @@ mod tests {
                 DecimalOp::Eq(2, 2),
                 base(Base::Bool),
                 vec![("x", var("x")), ("y", var("y"))],
+            ),
+            (
+                "x < z",
+                DecimalOp::Lt(2, 4),
+                base(Base::Bool),
+                vec![("x", var("x")), ("z", var("z"))],
+            ),
+            (
+                "x > 0.5",
+                DecimalOp::Gt(2, 1),
+                base(Base::Bool),
+                vec![("x", var("x")), ("0.5", literal("5", 1))],
             ),
             (
                 "x.coefficient()",
@@ -11384,6 +11624,12 @@ mod tests {
             overflow,
             [
                 (
+                    "x aligned to scale 4 in -461168601842738.7904..461168601842738.7903",
+                    Some(
+                        "x >= -230584300921369.39 and x <= 230584300921369.39 and z >= -230584300921369.3951 and z <= 230584300921369.3951"
+                    ),
+                ),
+                (
                     "x + z in -461168601842738.7904..461168601842738.7903",
                     Some(
                         "x >= -230584300921369.39 and x <= 230584300921369.39 and z >= -230584300921369.3951 and z <= 230584300921369.3951"
@@ -11409,6 +11655,10 @@ mod tests {
                 (
                     "z.rescale_exact(scale: 2) in -46116860184273879.04..46116860184273879.03",
                     Some("z >= -461168601842738.7903 and z <= 461168601842738.7903"),
+                ),
+                (
+                    "x aligned to scale 4 in -461168601842738.7904..461168601842738.7903",
+                    Some("x >= -461168601842738.79 and x <= 461168601842738.79"),
                 ),
                 (
                     "u.to_decimal() in -4611686018427387904..4611686018427387903",
