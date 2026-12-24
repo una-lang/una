@@ -2,11 +2,14 @@
 (addition.py, moved_error.py, internal_error.py), servers.py and scope. scripts/preview-gate.py --self-test
 runs them; nothing here is read by a run of the gate."""
 
+import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 
 STAND_IN = r'''#!{python}
 import json, os, re, sys
@@ -44,6 +47,134 @@ print(json.dumps(doc))
 sys.exit(out["exit"] if "doc" in out else 0)
 '''
 
+# A front for a stand-in, in sh: starting Python for each call is most of the work of the self-test. It prints the
+# answer that the stand-in has when nothing names the program, and hands every other call to the stand-in, as it came.
+# It reads no key exactly: it answers only when no key of the program's sources is quoted in the behavior file, and
+# hands over whatever it does not read plainly (a hidden entry, a symbolic link, a source that does not end in a
+# line end, a byte outside ASCII but one `§` in a line without a key) and every call when the behavior file has a
+# name that starts with `--`, which holds for every program. Text of a case is only compared, never run.
+FRONT = r'''#!/bin/sh
+stand_in={full} behavior={behavior} known= more=
+{commands}
+[ "$#" -ge 2 ] && [ "$1" = --json ] && [ "${{LC_ALL-}}" = C ] && [ -f "$behavior" ] && [ -r "$behavior" ] || exec "$stand_in" "$@"
+for word in "$@"; do
+  [ "$word" != --serve-out ] || exec "$stand_in" "$@"
+done
+{{ IFS= read -r known; IFS= read -r more; }} < "$behavior"
+[ -z "$more" ] || exec "$stand_in" "$@"
+
+# Whether no key of the source `$1` is known.
+unknown() {{
+  while IFS= read -r line; do
+    case $line in *"-- key"*)
+      case $line in *[!\ -~]*) return 1 ;; esac
+      line=${{line#*"-- key"}}
+      case $line in
+        *"-- key"*) return 1 ;;
+        ": "*) line=${{line#": "}} ;;
+        "2: "*) line=${{line#"2: "}} ;;
+        *) continue ;;
+      esac
+      line=${{line%%[!A-Za-z0-9_]*}}
+      [ -n "$line" ] || return 1
+      case $known in *"\"$line\""*) return 1 ;; esac ;;
+    *[!\ -~]*)
+      line=${{line%%§*}}${{line#*§}}
+      case $line in *[!\ -~]*) return 1 ;; esac ;;
+    esac
+  done < "$1"
+  [ -z "$line" ]
+}}
+
+# Whether that holds for every source below the directory `$1`.
+plain() {{
+  for entry in "$1"/* "$1"/.*; do
+    case $entry in */. | */..) continue ;; esac
+    [ ! -L "$entry" ] || return 1
+    [ -e "$entry" ] || continue
+    case $entry in */.*) return 1 ;; esac
+    if [ -d "$entry" ]; then
+      plain "$entry" || return 1
+    else
+      case $entry in *.una) [ -r "$entry" ] && unknown "$entry" || return 1 ;; esac
+    fi
+  done
+}}
+case $known in
+  *'""'* | *'"--'*) exec "$stand_in" "$@" ;;
+  "{{"*"}}") ;;
+  *) exec "$stand_in" "$@" ;;
+esac
+plain . || exec "$stand_in" "$@"
+printf '%s\n' "$answer"
+'''
+
+
+def front(path, full, role, behavior):
+    """Writes the front of the stand-in `full` at `path`. `behavior` is the word of its behavior file in sh. The
+    answers are those of the stand-in's own text."""
+    with open(full, encoding="utf-8") as f:
+        text = f.read()
+    default = eval(text[text.index("default = ") + len("default = "):text.index("\nout = ")], {"ROLE": role})
+    commands = "".join(f"  {command}) answer={shlex.quote(json.dumps(answer))} ;;\n" for command, answer in default.items())
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(FRONT.format(commands=f"case ${{2-}} in\n{commands}  *) exec \"$stand_in\" \"$@\" ;;\nesac",
+                             behavior=behavior, full=shlex.quote(full)))
+    os.chmod(path, 0o755)
+    return path
+
+
+# The stand-ins that FRONT was written for: preview-gate.py's and STAND_IN. When one learns something new (a file, a
+# variable, an argument, a name of the behavior file), the front may answer past it. So first look whether FRONT hands
+# over every call that the change concerns, add such a call to `front_test`, and only then change the digest here.
+WRITTEN_FOR = ("92e6ac6d99513f8f", "3d9df7e8ea6404f0")
+
+
+def front_test(gate_stand_in):
+    """The front against the stand-in it is for: the same answer for calls of each kind, and for the kinds that it must
+    hand over, that it does. One row of the self-test."""
+    found = tuple(hashlib.sha256(text.encode()).hexdigest()[:16] for text in (gate_stand_in, STAND_IN))
+    wrong = [] if found == WRITTEN_FOR else [f"a stand-in changed, see WRITTEN_FOR: {found}"]
+    plain, known = "-- spec: spec/29 §5\n-- key: other\nmodule m\n", "-- key: k\nmodule m\n"
+    behavior = {"k": {"check": {role: {"raw": f"{role}\n", "exit": 3} for role in ("old", "new")}}}
+    calls = [(f"`{command}`", plain, [command, "."], behavior, True) for command in ("check", "obligations", "report", "core", "run", "test")]
+    calls += [("a grant", plain, ["run", ".", "--grant", "console"], behavior, True), ("no key", "module m\n", ["check", "."], behavior, True),
+              ("no behavior", known, ["check", "."], {}, True), ("a known key", known, ["check", "."], behavior, False),
+              ("a name for every program", plain, ["check", "."], dict(behavior, **{"--any": "x"}), False),
+              ("no final line end", plain + "-- key: k", ["check", "."], behavior, False),
+              ("another command", plain, ["--version"], behavior, False)]
+    serve = ("--serve-out", plain, ["run", ".", "--serve-script", "../script", "--serve-out", "../out"], behavior, False)
+    with tempfile.TemporaryDirectory(prefix="preview-gate-front-") as tmp:
+        program, documents = os.path.join(tmp, "p"), os.path.join(tmp, "documents.json")
+        os.makedirs(os.path.join(program, "src"))
+        for name, text in (("p/ita.una", "ita p\n  version 0.1.0\n"), ("p/ita.lock", "lock\n"), ("script", '{"connection": 1}\n')):
+            with open(os.path.join(tmp, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        env = dict(os.environ, LC_ALL="C", FAKE_BEHAVIOR=documents, FAKE_STATE=tmp)
+        for role in ("old", "new"):
+            for kind, text, where, more in (("preview-gate.py", gate_stand_in % role, '"${FAKE_BEHAVIOR-}"', []),
+                                            ("fixture.py", STAND_IN.format(python=sys.executable, role=role, here=tmp), shlex.quote(documents), [serve])):
+                full = os.path.join(tmp, role)
+                with open(full, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.chmod(full, 0o755)
+                binaries = (full, front(os.path.join(tmp, f"front-{role}"), full, role, where))
+
+                def ask(una, call):
+                    _, source, args, behaviors, _ = call
+                    for path, held in (("p/src/main.una", source), ("documents.json", json.dumps(behaviors))):
+                        with open(os.path.join(tmp, path), "w", encoding="utf-8") as f:
+                            f.write(held)
+                    out = subprocess.run([una, "--json", *args], cwd=program, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+                    return out.returncode, out.stdout, out.stderr
+                expected = [ask(full, call) for call in calls + more]
+                wrong += [f"{kind}, {role}, {call[0]}: another answer" for call, want in zip(calls + more, expected) if ask(binaries[1], call) != want]
+                with open(full, "w", encoding="utf-8") as f:  # what now says `handed` came past the front
+                    f.write("#!/bin/sh\necho handed\n")
+                wrong += [f"{kind}, {role}, {call[0]}: {'handed over' if call[4] else 'not handed over'}" for call, want in zip(calls + more, expected)
+                          if ask(binaries[1], call) != (want if call[4] else (0, b"handed\n", b""))]
+    return "the front of a stand-in answers as the stand-in does, and hands over what it must", not wrong, wrong
+
 
 class Fixture:
     """The repository, whose tag v0.5.7 has the cases `types/h` and `types/k`, and with `served` the
@@ -74,7 +205,8 @@ class Fixture:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(STAND_IN.format(python=sys.executable, role=role, here=self.tools))
             os.chmod(path, 0o755)
-            self.binaries.append(path)
+            self.binaries.append(front(os.path.join(self.tools, f"front-{role}"), path, role,
+                                       shlex.quote(os.path.join(self.tools, "documents.json"))))
         self.git("init", "-q", "-b", "main")
         self.write(gate.SPEC, "## 7. Editions\n\n" + "".join(f"**Edition `{e}` is a preview** ...\n"
                                                              for e in ("0.3", "0.4", "0.5", "0.6"))

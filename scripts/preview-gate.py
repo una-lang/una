@@ -1637,7 +1637,8 @@ def self_test():
         # Two stand-in binaries, `old` and `new`, read what each command prints from the file that
         # FAKE_BEHAVIOR names, by the key of the program (a `-- key:` comment in its source) and
         # the binary's role; what is not named there is the same for both, but for the report's
-        # linker line, a volatile field that names each binary's version.
+        # linker line, a volatile field that names each binary's version. A front in sh gives that
+        # answer without starting Python (fixture.py).
         fake = os.path.join(tmp, ".fake")
         os.makedirs(fake, exist_ok=True)
         stand_in = (
@@ -1687,7 +1688,7 @@ def self_test():
             with open(path, "w", encoding="utf-8") as f:
                 f.write(stand_in % role)
             os.chmod(path, 0o755)
-            binaries.append(path)
+            binaries.append(fixture.front(os.path.join(fake, f"front-{role}"), path, role, '"${FAKE_BEHAVIOR-}"'))
         os.environ["FAKE_STATE"] = fake
         behavior_file = os.path.join(fake, "behavior.json")
         # H1 of the review of #3385: a broken binary, which prints nothing and exits 2.
@@ -2139,6 +2140,7 @@ def self_test():
                   override=True, env={"FAKE_COMMIT": "0123456789ab"})
         scenario2("override: a una that gives no version document is unchecked", "INCOMPLETE", {},
                   bins=(broken, binaries[1]), override=True, want_log="no una.version/1")
+        results.append(fixture.front_test(stand_in))
 
     with tempfile.TemporaryDirectory(prefix="preview-gate-kinds-") as tmp:
         extra = fixture.Fixture(sys.modules[__name__], tmp)
