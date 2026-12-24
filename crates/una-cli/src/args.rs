@@ -365,6 +365,25 @@ pub(crate) enum Command {
     },
     /// Serve the language server on stdin and stdout, for editors (ADR 0063)
     Lsp,
+    /// Serve the Model Context Protocol on stdin and stdout, for agents, confined to one
+    /// directory (ADR 0150)
+    Mcp {
+        /// The directory the server is confined to
+        #[arg(default_value = ".")]
+        root: PathBuf,
+
+        /// Stop a solver query after this many seconds; the obligation is then unknown
+        #[arg(long, value_name = "SECONDS", default_value_t = 60)]
+        solver_wallclock: u64,
+
+        /// The memory limit of each solver query in MiB, from 256 to 1048576 (ADR 0124)
+        #[arg(long, value_name = "MIB", default_value_t = 4096, value_parser = clap::value_parser!(u64).range(256..=1_048_576))]
+        solver_memory: u64,
+
+        /// Cancel a call that has run for this many seconds, from 1 to 86400 (ADR 0150)
+        #[arg(long, value_name = "SECONDS", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=86_400))]
+        call_timeout: u64,
+    },
 }
 
 /// The commands of `una ita` implemented so far (ADR 0122 rule 57).

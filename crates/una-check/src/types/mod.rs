@@ -75,6 +75,9 @@ pub use hover::{Hover, HoverStats, HoverType};
 pub use index::Index;
 pub use interruptible::{Home as InterruptibleHome, INTERRUPTIBLE, Interruptible};
 pub use timing::{TimingEdge, TimingGraph, TimingNode, TimingPlace, TimingTarget};
+
+use std::convert::Infallible;
+
 use una_diag::{
     Code, Diagnostic, Edit, Escape, Location, ObligationKind, Related, Repair, Severity,
 };
@@ -602,7 +605,22 @@ pub struct Rejected {
 
 /// Type-checks the modules of `package` that have no syntax errors.
 pub fn check_types(package: &PackageInput<'_>) -> TypeCheck {
-    check_types_and(package, false).0
+    // A hook that cannot stop: `Infallible` proves that the check ends with its result.
+    match check_types_and(package, false, &mut || Ok::<(), Infallible>(())) {
+        Ok((check, _)) => check,
+        Err(never) => match never {},
+    }
+}
+
+/// [`check_types`], which calls `going` before each pass over a module, before each check of a
+/// function that the fixpoint of the summaries repeats, and between the passes over the whole
+/// package, and ends with its error: a check that is stopped gives no result at all, so a part
+/// of one is never taken for the whole.
+pub fn check_types_while<E>(
+    package: &PackageInput<'_>,
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<TypeCheck, E> {
+    check_types_and(package, false, going).map(|(check, _)| check)
 }
 
 /// [`check_types`], and the Core IR of each rejected declaration whose elaboration is complete
@@ -610,10 +628,18 @@ pub fn check_types(package: &PackageInput<'_>) -> TypeCheck {
 /// returns: the rejected declarations are elaborated apart, after it, from what the checks
 /// recorded, and change nothing in it.
 pub fn check_types_with_rejected(package: &PackageInput<'_>) -> (TypeCheck, Vec<Rejected>) {
-    check_types_and(package, true)
+    match check_types_and(package, true, &mut || Ok::<(), Infallible>(())) {
+        Ok(checked) => checked,
+        Err(never) => match never {},
+    }
 }
 
-fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeCheck, Vec<Rejected>) {
+fn check_types_and<E>(
+    package: &PackageInput<'_>,
+    with_rejected: bool,
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<(TypeCheck, Vec<Rejected>), E> {
+    going()?;
     let mut report = Report::new(package.sources);
     let sources = package
         .modules
@@ -769,6 +795,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         let mut findings = Findings::default();
         for module in 0..package.modules.len() {
             if env.reports(module) {
+                going()?;
                 check::module(
                     &mut env,
                     &facts,
@@ -796,7 +823,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         env.opaque_plain = opaque_plain(&env, &findings.edges);
     }
     if package.settings.edition >= Edition::V0_2 {
-        summary_fixpoint(&mut env, &facts, package.sources, &edges);
+        summary_fixpoint(&mut env, &facts, package.sources, &edges, going)?;
         // ADR 0075 rule 5: once the summaries are final, pass 1 runs once more over the
         // declarations, so the label variables of editable bindings count every callee's final
         // summary. Its diagnostics and what it collects are dropped. Should that change a
@@ -841,6 +868,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             let mut collected = authority::Collected::default();
             for module in 0..package.modules.len() {
                 if env.reports(module) {
+                    going()?;
                     check::module(
                         &mut env,
                         &facts,
@@ -855,9 +883,10 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             if !env.edit_labels_changed {
                 break;
             }
-            summary_fixpoint(&mut env, &facts, package.sources, &edges);
+            summary_fixpoint(&mut env, &facts, package.sources, &edges, going)?;
         }
     }
+    going()?;
     authority::infer(&mut env, &collected, &mut report);
     // Edition 0.3 (ADR 0100 rule 3): the functions whose inferred failure rests on code in
     // error, once the capabilities of their operations are inferred.
@@ -890,6 +919,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             let mut unused = authority::Collected::default();
             for module in 0..package.modules.len() {
                 if env.reports(module) {
+                    going()?;
                     check::module(
                         &mut env,
                         &facts,
@@ -978,6 +1008,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         let mut unused = authority::Collected::default();
         for module in 0..package.modules.len() {
             if env.reports(module) {
+                going()?;
                 check::module(
                     &mut env,
                     &facts,
@@ -1002,6 +1033,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     let mut unused = authority::Collected::default();
     for module in 0..package.modules.len() {
         if env.reports(module) {
+            going()?;
             check::module(
                 &mut env,
                 &facts,
@@ -1034,6 +1066,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         let mut scratch = Report::new(&standard.sources);
         let mut standard_findings = Findings::default();
         for module in env.prelude..env.modules.len() {
+            going()?;
             check::module(
                 &mut env,
                 &facts,
@@ -1063,6 +1096,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         );
         findings.standard_records = standard_findings.records;
     }
+    going()?;
     // ADR 0126 rules 4 and 5: the package's constants, evaluated once, in dependency order.
     {
         let ids: Vec<usize> = (0..env.constants.len())
@@ -1092,6 +1126,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             &mut report,
         );
     }
+    going()?;
     authority::testing_installs(&findings, &mut report, |span| env.edition_at(span));
     // Edition 0.3: no release is reachable from a call into a boundary (ADR 0093 rule 8).
     crossing::releases(&env, &findings, &mut report);
@@ -1114,6 +1149,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     authority::drive_state_units(&env, package.settings, &mut report);
     let drive_units = authority::drive_units(&env, package.settings);
     authority::serve_functions(&env, package.settings, &mut report);
+    going()?;
     // `L_res` of the checked package, computed once for every site that joins it (ADR 0116 P9).
     let residue = timing::residue_of(&env, &findings);
     authority::drive_timing(&env, &findings, package.settings, &residue, &mut report);
@@ -1183,12 +1219,15 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     findings
         .obligations
         .dedup_by(|a, b| a.0 == ObligationKind::EffectCondition && a == b);
+    going()?;
     let headers = headers(&env);
     let handler_headers = handler_headers(&env);
     // S-39: the calls and operations under a raised program counter whose running can append
     // events of its own are `quiet` too.
     flow::close_quiet(&env, &mut findings);
+    going()?;
     let (program, gaps) = elab::program(&env, &findings, package.sources, &standard.sources);
+    going()?;
     // ADR 0103: the pending `refinement` obligations of the flows into refined positions,
     // decided by the rule tier 1 uses (#615).
     let kinds = una_core::flow::Kinds::new(&program);
@@ -1292,6 +1331,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             ));
         }
     }
+    going()?;
     let index = index::build(&env, &findings);
     // ADR 0091 decision 5: elaborated only on request, after the program, and read by nothing
     // but `una core --with-rejected`.
@@ -1338,7 +1378,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         file_state: env.file_state.clone(),
         diagnostics: report.diagnostics,
     };
-    (check, rejected)
+    Ok((check, rejected))
 }
 
 /// The headers of the functions of the modules that report, after inference.
@@ -1894,12 +1934,13 @@ fn parse_standard(
 /// are checked again until none of their summaries grows. Summaries only grow, over finitely
 /// many positions and type parameters, so each loop ends, and a function is checked again
 /// only with its own component.
-fn summary_fixpoint(
+fn summary_fixpoint<E>(
     env: &mut Env<'_>,
     facts: &facts::KindFacts,
     sources: &SourceDb,
     edges: &[(usize, usize)],
-) {
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<(), E> {
     let generic: std::collections::BTreeSet<usize> = env
         .functions
         .iter()
@@ -1938,6 +1979,7 @@ fn summary_fixpoint(
         let mut queue: std::collections::VecDeque<usize> = component.iter().copied().collect();
         let mut queued = members.clone();
         while let Some(function) = queue.pop_front() {
+            going()?;
             queued.remove(&function);
             let before = summary::size(env, function);
             // A check that changes the solution of a label variable is followed by one more,
@@ -1970,6 +2012,7 @@ fn summary_fixpoint(
             }
         }
     }
+    Ok(())
 }
 
 /// Collects diagnostics, with the sources their spans point into.

@@ -759,14 +759,30 @@ fn verify_once(obligations: &[Obligation], settings: &Settings) -> Result<Vec<Ou
     // they are built in parallel, as the solver runs, and collected in the obligations' order
     // (#3346). The solver's digest is read once for every key of the run.
     let digest = settings.solver.library_digest();
-    let scripts: Vec<(String, Vec<F>, String)> = obligations
+    // A run that is cancelled writes no further script, and nothing it has is an answer.
+    let cancelled = || {
+        settings
+            .cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Relaxed))
+    };
+    let scripts: Option<Vec<(String, Vec<F>, String)>> = obligations
         .par_iter()
         .map(|obligation| {
+            if cancelled() {
+                return None;
+            }
             let (text, requested) = script(obligation, &settings.lock);
             let key = cache::key(&settings.lock.text, &digest, &text);
-            (text, requested, key)
+            Some((text, requested, key))
         })
         .collect();
+    let Some(scripts) = scripts else {
+        return Ok(obligations
+            .iter()
+            .map(|_| unknown_outcome("cancelled"))
+            .collect());
+    };
     let cached: Vec<Option<Answer>> = scripts
         .par_iter()
         .map(|(_, _, key)| {

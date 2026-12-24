@@ -10,6 +10,9 @@
 //!   ([`write_atomically`]).
 //! - A link at the destination is written through only when it resolves inside the package
 //!   root; the directory written in must resolve inside it too.
+//! - A write for a client that is not trusted has two roots, the package and the directory the
+//!   client is confined to, both resolved before the file was read, and is checked against them
+//!   on the file it opened ([`write_inside`]).
 //! - A directory chain is created one level at a time, and a link in it that leads outside the
 //!   root is refused ([`create_dir_inside`]).
 //! - The output of an external program, such as the linker, is checked before it starts
@@ -56,13 +59,111 @@ pub fn write_atomically(
     let permissions = std::fs::metadata(&destination)
         .ok()
         .map(|metadata| metadata.permissions());
-    let (temporary, file) = fresh_temporary(&directory, &name, permissions.is_some())?;
+    let (temporary, file) =
+        fresh_temporary(&directory, &name, permissions.is_some(), Links::Followed)?;
     let written = fill_and_rename(file, &temporary, &destination, permissions, bytes, sync);
     if written.is_err() {
         // The name was created by this write alone, so removing it removes no one else's file.
         let _ = std::fs::remove_file(&temporary);
     }
     written
+}
+
+/// Replaces the file `target`, which exists, as [`write_atomically`] does, inside two directories:
+/// `outer`, which a client is confined to, and `root`, the package below it (ADR 0150 rule 2.7).
+/// The caller resolved both to their canonical paths before it read the file. They are not
+/// resolved again, so a directory of either replaced by a link since then refuses the write.
+///
+/// What is checked is the temporary file as it was opened, not only the path it was opened by: no
+/// component of its directory was a link when it was opened, and it is the file at its name there
+/// (`opened_at`). Until then it is empty. The file is then renamed by its path, inside one
+/// directory. Were that directory replaced after the check, its name, unique to this write, is
+/// not in the new one, and the rename fails. What is left is a replacement while the rename
+/// itself resolves its two paths, the window that [`write_atomically`] has too. Where the open
+/// follows links, as on Linux, a directory replaced by a link before the open and put back before
+/// the clean-up can leave the empty temporary file where the link led.
+///
+/// # Errors
+///
+/// Any error of the file system, or the refusal of a destination outside either directory with
+/// [`io::ErrorKind::PermissionDenied`].
+pub fn write_inside(
+    outer: &Path,
+    root: &Path,
+    target: &Path,
+    bytes: &[u8],
+    sync: bool,
+) -> io::Result<()> {
+    let (directory, name) = checked_destination(root, target, false)?;
+    // A link at the target was resolved, so its directory decides for the outer one too.
+    if !directory.starts_with(outer) {
+        return Err(outside(target, &directory));
+    }
+    let destination = directory.join(&name);
+    let permissions = std::fs::metadata(&destination)?.permissions();
+    #[cfg(test)]
+    swap_hook::fire();
+    let (temporary, file) =
+        fresh_temporary(&directory, &name, true, Links::Refused).map_err(|error| {
+            // The directory was resolved, so a link in it came after.
+            if error.raw_os_error() == Some(TOO_MANY_LINKS) {
+                replaced(target)
+            } else {
+                error
+            }
+        })?;
+    let written = opened_at(&file, &directory, &temporary)
+        .and_then(|there| if there { Ok(()) } else { Err(replaced(target)) })
+        .and_then(|()| {
+            fill_and_rename(
+                file,
+                &temporary,
+                &destination,
+                Some(permissions),
+                bytes,
+                sync,
+            )
+        });
+    if written.is_err() {
+        // The name was created by this write alone, so removing it removes no one else's file.
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
+/// Whether the open `file` is the one at `path`, in the canonical `directory`, with no link on
+/// the way. On macOS the open itself refused a link at any component. On Linux the system says
+/// where the open file is (`/proc/self/fd`). Everywhere the directory must still be its own
+/// canonical path and the file at `path` the open one, by device and inode on Unix.
+fn opened_at(file: &File, directory: &Path, path: &Path) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let named = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()));
+        // Without `/proc`, the check below is what there is.
+        if named.is_ok_and(|named| named != path) {
+            return Ok(false);
+        }
+    }
+    let still = std::fs::canonicalize(directory)? == directory;
+    let named = std::fs::symlink_metadata(path)?;
+    Ok(still && named.file_type().is_file() && same_file(&named, &file.metadata()?))
+}
+
+/// `path` as a message shows it, its control and format characters escaped (#2603).
+fn shown(path: &Path) -> String {
+    crate::text::escaped(&path.display().to_string()).into_owned()
+}
+
+/// The error for a write whose directory was replaced while the command ran.
+fn replaced(target: &Path) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!(
+            "a directory of `{}` was replaced since the file was read; it is not written",
+            shown(target)
+        ),
+    )
 }
 
 /// Replaces whatever is at the name `target` with a new file holding `bytes`, through a fresh
@@ -82,7 +183,7 @@ pub fn write_new_name(root: &Path, target: &Path, bytes: &[u8], sync: bool) -> i
     }
     let name = file_name(target, target)?;
     let destination = directory.join(&name);
-    let (temporary, file) = fresh_temporary(&directory, &name, false)?;
+    let (temporary, file) = fresh_temporary(&directory, &name, false, Links::Followed)?;
     let written = fill_and_rename(file, &temporary, &destination, None, bytes, sync);
     if written.is_err() {
         // The name was created by this write alone, so removing it removes no one else's file.
@@ -469,16 +570,39 @@ fn outside(target: &Path, resolved: &Path) -> io::Error {
         io::ErrorKind::PermissionDenied,
         format!(
             "`{}` leads to `{}`, outside the package; it is not written through",
-            target.display(),
-            resolved.display()
+            shown(target),
+            shown(resolved)
         ),
     )
 }
 
+/// Whether the open of a temporary file refuses a link in its directory's path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Links {
+    /// They are followed: the path was resolved, and the check of it is enough.
+    Followed,
+    /// Any is refused, on macOS, which has a flag for it.
+    Refused,
+}
+
+/// `O_NOFOLLOW_ANY` of macOS (`<sys/fcntl.h>`): the open fails when any component is a link.
+#[cfg(target_os = "macos")]
+const NO_LINK_ANYWHERE: i32 = 0x2000_0000;
+
+/// `ELOOP` of macOS (`<sys/errno.h>`), the error of an open that `O_NOFOLLOW_ANY` refused, and
+/// of Linux, which has no such flag.
+const TOO_MANY_LINKS: i32 = if cfg!(target_os = "macos") { 62 } else { 40 };
+
 /// Creates a new temporary file in `directory` for a write of `name`: exclusively, so nothing
 /// already at the chosen name is opened, retrying a few unique names before giving up. A
-/// `private` one, for a replacement, is created with mode 0600 on Unix.
-fn fresh_temporary(directory: &Path, name: &OsStr, private: bool) -> io::Result<(PathBuf, File)> {
+/// `private` one, for a replacement, is created with mode 0600 on Unix. `links` says what a link
+/// in `directory` does.
+fn fresh_temporary(
+    directory: &Path,
+    name: &OsStr,
+    private: bool,
+    links: Links,
+) -> io::Result<(PathBuf, File)> {
     let mut last = None;
     for _ in 0..16 {
         let temporary = directory.join(unique_name(name));
@@ -490,7 +614,13 @@ fn fresh_temporary(directory: &Path, name: &OsStr, private: bool) -> io::Result<
             // A replacement starts private and then takes the destination's permissions; a new
             // file is created as `std::fs::write` would create it, under the umask.
             options.mode(if private { 0o600 } else { 0o666 });
+            #[cfg(target_os = "macos")]
+            if links == Links::Refused {
+                options.custom_flags(NO_LINK_ANYWHERE);
+            }
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = links;
         #[cfg(not(unix))]
         let _ = private;
         match options.open(&temporary) {
@@ -512,6 +642,28 @@ fn unique_name(name: &OsStr) -> OsString {
     unique.push(name);
     unique.push(format!(".{}.{serial}.una-tmp", std::process::id()));
     unique
+}
+
+/// What a test does to the file system between the check of a write's directory and its open.
+#[cfg(test)]
+mod swap_hook {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `hook` once, at the next write of this thread.
+    pub(super) fn set(hook: impl FnOnce() + 'static) {
+        HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn fire() {
+        let hook = HOOK.with(|slot| slot.borrow_mut().take());
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -547,6 +699,75 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"two");
         // No temporary file is left behind.
         assert_eq!(std::fs::read_dir(&package).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_inside_two_roots_replaces_a_file_that_exists() {
+        let (dir, package, outside) = scratch("two-roots");
+        let target = package.join("a.txt");
+        // Nothing is created.
+        assert!(write_inside(&dir, &package, &target, b"one", true).is_err());
+        assert_eq!(std::fs::read_dir(&package).unwrap().count(), 0);
+        std::fs::write(&target, b"one").unwrap();
+        write_inside(&dir, &package, &target, b"two", true).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"two");
+        assert_eq!(std::fs::read_dir(&package).unwrap().count(), 1);
+        // Each root refuses alone: the file is in one of the two.
+        for (outer, root) in [(&outside, &package), (&package, &outside)] {
+            let error = write_inside(outer, root, &target, b"three", true).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        }
+        assert_eq!(std::fs::read(&target).unwrap(), b"two");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A package directory replaced by a link after the caller resolved it: before the write
+    /// starts, and between the check of its directory and the open of the temporary file.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_replaced_since_it_was_resolved_is_not_written_in() {
+        for at_the_open in [false, true] {
+            let (dir, package, outside) = scratch(&format!("replaced-{at_the_open}"));
+            std::fs::write(package.join("a.txt"), b"mine").unwrap();
+            std::fs::write(outside.join("a.txt"), b"kept").unwrap();
+            let swap = {
+                let (dir, package, outside) = (dir.clone(), package.clone(), outside.clone());
+                move || {
+                    std::fs::rename(&package, dir.join("moved")).unwrap();
+                    std::os::unix::fs::symlink(&outside, &package).unwrap();
+                }
+            };
+            if at_the_open {
+                swap_hook::set(swap);
+            } else {
+                swap();
+            }
+            let target = package.join("a.txt");
+            // The whole scratch directory is the outer root here: the package's alone refuses.
+            let error = write_inside(&dir, &package, &target, b"new", false).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+            assert_eq!(std::fs::read(outside.join("a.txt")).unwrap(), b"kept");
+            assert_eq!(std::fs::read(dir.join("moved/a.txt")).unwrap(), b"mine");
+            // No temporary file is left in either directory.
+            for left in [&outside, &dir.join("moved")] {
+                assert_eq!(std::fs::read_dir(left).unwrap().count(), 1, "{left:?}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refusal_shows_no_control_character_of_a_name() {
+        let (dir, package, outside) = scratch("escaped");
+        let target = package.join("a\u{1b}[2J.txt");
+        std::os::unix::fs::symlink(outside.join("b\u{202e}"), &target).unwrap();
+        std::fs::write(outside.join("b\u{202e}"), b"kept").unwrap();
+        let error = write_atomically(&package, &target, b"x", false, true).unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains("a\\u{1b}[2J.txt"), "{text}");
+        assert!(text.contains("b\\u{202e}"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
