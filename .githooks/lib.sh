@@ -1,4 +1,4 @@
-# Shared by the hooks of .githooks/ (CONTRIBUTING.md, "Git hooks"). Source it; do not run it.
+# Shared by the installed hooks (CONTRIBUTING.md, "Git hooks"). Source it; do not run it.
 #
 # A hit prints its rule and one line of repair. In warn mode, the default, the hook then lets git
 # go on. `git config una.hooks block` turns every hit into a refusal; any value but `warn` blocks.
@@ -43,13 +43,20 @@ finish() {
     exit 0
 }
 
-# Runs the hook of the same name that the git directory already holds, if any, with this hook's
-# arguments and standard input. core.hooksPath would otherwise switch it off.
-run_prior() {
-    local common prior
-    common=$(git rev-parse --git-common-dir) || return 1
-    prior=$common/hooks/$HOOK
-    if [ -x "$prior" ] && ! [ "$prior" -ef "$0" ]; then
-        "$prior" "$@" || return $?
+# Pins the Rust toolchain to the one origin/main names, so that no file of the checkout chooses
+# the programs that run, and keeps rustup from downloading one. Fails when origin/main names none
+# and the checkout has a toolchain file.
+pin_toolchain() {
+    export RUSTUP_AUTO_INSTALL=0
+    local channel
+    channel=$(git show refs/remotes/origin/main:rust-toolchain.toml 2>/dev/null |
+        sed -n 's/^channel *= *"\([^"]*\)".*/\1/p')
+    if [ -n "$channel" ]; then
+        export RUSTUP_TOOLCHAIN="$channel"
+        return 0
     fi
+    [ ! -e rust-toolchain ] && [ ! -e rust-toolchain.toml ]
 }
+
+# The last line: a hook that does not read it did not read all of this file.
+LIB_OK=1

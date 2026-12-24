@@ -59,15 +59,18 @@ Two scripts enforce them:
 
 ## Git hooks
 
-[`.githooks/`](.githooks/) holds hooks that run, before a commit or a push, the repository rules that need no build. They are opt-in:
+[`.githooks/`](.githooks/) holds hooks that run, before a commit or a push, the repository rules that need no build. They are opt-in. Install them from `origin/main`:
 
 ```bash
-git config core.hooksPath .githooks
+git fetch origin
+git show refs/remotes/origin/main:scripts/install-git-hooks.sh | bash
 ```
+
+The script copies the hooks into the git directory (`una-hooks/`) and points `core.hooksPath` there, so every worktree runs the same hooks. They run no file of the checkout: the check scripts are those of `origin/main`, and they read the checkout's files. Run the two commands again to update, and after moving the clone.
 
 - `pre-commit`: the staged Rust sources under `crates/` are formatted. A clone that has the neutrality pattern of [`docs/release-gates.md`](docs/release-gates.md) also checks the lines added to staged documents.
 - `commit-msg`: the message references an issue (`#N`).
-- `pre-push`: no direct push to `main`. When a pushed ref is the checked out commit, it also runs the format check, the changelog fragments, the document links, the ADR classification, the released sections of `CHANGELOG.md` (this one needs the release tags), the time policy of the tests and the wall-clock bounds of new tests (`origin/main` needed). These run at once, without a build, and read the working tree.
+- `pre-push`: no direct push to `main`. When a pushed ref is the checked out commit, it also runs, at once and on the working tree, the format check, the changelog fragments, the document links, the ADR classification, the released sections of `CHANGELOG.md` (this one needs the release tags), the time policy of the tests and the wall-clock bounds of new tests.
 
 A failed rule prints its name and one line that says how to repair it. By default the hooks only warn and let git go on, except for a direct push to `main`, which they always refuse. To make every rule refuse:
 
@@ -77,9 +80,7 @@ git config una.hooks block
 
 `git config una.hooksLog <file>` also appends one JSON line per failed rule to that file, if it exists.
 
-Each hook first runs the hook of the same name in the git directory's `hooks/`, if there is one, and passes on its refusal. git reads a relative `core.hooksPath` from each worktree, so a worktree whose checkout has no `.githooks/` runs no hook at all, those of `hooks/` included. With several worktrees, copy [`.githooks/dispatch`](.githooks/dispatch) under the names `pre-commit`, `commit-msg` and `pre-push` to a directory outside them, and set `core.hooksPath` to its absolute path.
-
-`scripts/git-hooks-test.sh` tests the hooks in temporary repositories.
+Each hook first runs the hook of the same name in the git directory's `hooks/`, if there is one, and passes on its refusal; `pre-push` also refuses when that hook is not executable. `scripts/git-hooks-test.sh` tests the hooks in temporary repositories. To stop using them: `git config --unset core.hooksPath`.
 
 ## Rules for the code
 
