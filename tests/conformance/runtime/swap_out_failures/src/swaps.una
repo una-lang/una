@@ -1,4 +1,4 @@
--- test: a list swapped out of a map value or a list element by hand, by `or_else` at the last use of its option, is the program's alone: a failure after the swap leaves the caller's map as it was, a closure or another option that holds the list keeps its old value, and an absent key gives the default, in both engines (#3302, spec/17 §7, spec/14 §1)
+-- test: a list swapped out of a map value or a list element by hand, by `or_else` at the last use of its option, is the program's alone: a failure after the swap leaves the caller's map as it was, a closure, a default or another option that holds the list keeps its old value, and an absent key gives the default, in both engines (#3302, spec/17 §7, spec/14 §1)
 -- spec: spec/17 §7
 -- grant: console
 -- expect: run-output "kept: {1: [1, 2, 3]}"
@@ -8,6 +8,11 @@
 -- expect: run-output "option: [1, 2, 3, 4] [1, 2, 3, 4, 5]"
 -- expect: run-output "text: ab a"
 -- expect: run-output "row: [[1, 2]] []"
+-- expect: run-output "default: [0] [1, 2, 3, 4, 6] [0, 1]"
+-- expect: run-output "names: [1, 2, 3, 4] [1, 2, 3, 4, 7]"
+-- expect: run-output "captured: [1, 2, 3, 4] [1, 2, 3, 4, 8]"
+-- expect: run-output "generic: [1, 2, 3, 4, 9] [0, 2] [0]"
+-- expect: run-output "last: {1: [1, 2, 3, 4], 2: [9]}"
 module swaps
 
 pub kind Limit = | Full
@@ -23,6 +28,9 @@ add(edit groups: Map[Int, List[Int]], key: Int, item: Int) -> Unit
   if item > 9
     fail Full
   edit groups.set(key: key, value: group)
+
+--- `or_else` over a type parameter.
+value_or[T](o: Option[T], d: T) -> T = o.or_else(default: d)
 
 pub main() -> Unit
   uses @console: Console[print]
@@ -64,3 +72,29 @@ pub main() -> Unit
     edit rows.set(index: 0, item: row)
   const beyond = rows.at(index: 7).or_else(default: [])
   @console.print("row: {rows} {beyond}")
+  -- `base`, a default that another name still holds, under `Some` and under `None`.
+  const base = [0]
+  var grown = groups.get(key: 1).or_else(default: base)
+  grown = grown.append(item: 6)
+  var fresh = groups.get(key: 8).or_else(default: base)
+  fresh = fresh.append(item: 1)
+  @console.print("default: {base} {grown} {fresh}")
+  -- One option under two names.
+  const one = groups.get(key: 1)
+  const two = one
+  var taken = two.or_else(default: [])
+  taken = taken.append(item: 7)
+  const left = one.or_else(default: [])
+  @console.print("names: {left} {taken}")
+  -- An option that a closure holds too, at its last use here.
+  const shared = groups.get(key: 1)
+  const peek = fn() -> shared.or_else(default: [])
+  var mine = shared.or_else(default: [])
+  mine = mine.append(item: 8)
+  @console.print("captured: {peek()} {mine}")
+  var chosen = value_or(groups.get(key: 1), d: [])
+  chosen = chosen.append(item: 9)
+  var other = value_or(groups.get(key: 8), d: base)
+  other = other.append(item: 2)
+  @console.print("generic: {chosen} {other} {base}")
+  @console.print("last: {groups}")

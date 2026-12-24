@@ -487,22 +487,37 @@ fn a_list_swapped_out_of_a_list_element_copies_no_list_in_either_engine_3302() {
 }
 
 #[test]
-fn a_default_that_grows_is_copied_by_no_turn_in_native_code_3302() {
+fn a_default_that_grows_copies_no_list_in_either_engine_3302() {
+    copies_no_list("swap_default");
+}
+
+/// Asserts that `shape`, a control whose list another value still holds at each append, makes
+/// `native(n)` native copies at each size, the control's one included, and at least one per
+/// turn after the first in the interpreter. The counts were the same before #3302: `or_else`
+/// takes nothing out of an option or a slot that is read again.
+fn keeps_its_copies(shape: &str, native: impl Fn(usize) -> usize) {
     for n in SIZES {
         assert_eq!(
-            native_run("swap_default", n),
-            1,
-            "swap_default {n}: native copies, the control's one included"
+            native_run(shape, n),
+            native(n),
+            "{shape} {n}: native copies"
+        );
+        let interpreted = interpreted_run(shape, n);
+        assert!(
+            interpreted >= n,
+            "{shape} {n}: the interpreter copied {interpreted} lists, the control's one included"
         );
     }
 }
 
+/// A copy per turn, the first included: `found` keeps the call from taking the default over.
 #[test]
 fn a_list_whose_option_is_read_again_is_copied_and_keeps_its_value_3302() {
-    copies_once_per_turn("swap_option_kept", |n| n - 1);
+    keeps_its_copies("swap_option_kept", |n| n + 1);
 }
 
+/// A copy per turn after the first, which has no list in the slot and takes the default over.
 #[test]
 fn a_list_that_its_map_slot_still_holds_is_copied_and_keeps_its_value_3302() {
-    copies_once_per_turn("swap_slot_kept", |n| n - 1);
+    keeps_its_copies("swap_slot_kept", |n| n);
 }
