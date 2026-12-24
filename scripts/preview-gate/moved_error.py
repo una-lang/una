@@ -362,7 +362,7 @@ def self_test(fixture):
     check("stage 1: a rule that the candidate lacks fails", "FAIL", {}, kept(note, ref="spec/29 §5 rule 99"), "no rule 99")
     edited = "beyond ordinary comments"
     check("stage 1: an edited source fails", "FAIL", {}, kept(body=note + f.BODY + "const extra = 1\n"), edited)
-    check("stage 2: an edited source with the expectations of the tag fails", "FAIL",
+    check("an edited source with the expectations of the tag fails", "FAIL",
           {"k": {"check": {"old": f.errors("U5001 9:3"), "new": f.errors("U5001 9:7")}}},
           kept(body=f.BODY + "const extra = 1\n", at="9:3", moves=("U5001 src/main.una 9:3 -> 9:7",)), edited)
     check("stage 1: another changed expectation fails", "FAIL", {}, kept(note, grant="clock"), "not an error")
@@ -371,6 +371,11 @@ def self_test(fixture):
     check("stage 1: a deleted case has no moved error", "FAIL", {}, lambda: (
         kept(note)(), f.git("rm", "-rqf", "--ignore-unmatch", f"{f.gate.CONFORMANCE}/types/k"),
         f.remove(f"{f.gate.CONFORMANCE}/types/k")), "deleted or moved")
+    check("a program of examples/ has none", "FAIL", one, lambda: (
+        f.write("examples/new/ita.una", "ita new\n  version 0.1.0\n  edition 0.5\n"),
+        f.write("examples/new/src/main.una", "-- key: n\n" + f.BODY),
+        f.entry("examples/new", "0.5", line="moved error", kind="moved-error", ref="spec/29 §5 rule 1",
+                moves=["U5001 src/main.una 9:3 -> 9:7"])), "does not have this conformance case")
     # ADR 0120, amendment of 2026-12-23, item 3: the closed list of eight pairs.
     order = "module m\n" + "".join(f"pub d{i}() -> Int = {i}\n" for i in range(2, 40))
     for path, listed in WAIVED.items():

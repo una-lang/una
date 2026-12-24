@@ -62,7 +62,6 @@ class Fixture:
 
     def __init__(self, gate, tmp, served=False):
         self.gate, self.tmp, self.results = gate, tmp, []
-        self.served = gate.servers.SERVERS if served else ()
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
                         GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
                         GIT_COMMITTER_EMAIL="t@example.invalid")
@@ -94,7 +93,7 @@ class Fixture:
             self.write(f"{part}/ita.una", "ita kept\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry m\n  grants\n    console\n")
             self.write(f"{part}/src/main.una", "module m\n")
         self.case("types/k", body=self.BODY, expect=["error U5001 at src/main.una:9:3"])
-        for path in self.served:
+        for path in gate.servers.SERVERS if served else ():
             name = path.split("/")[1]
             self.write(f"{path}/ita.una", f"ita {name}\n  version 0.1.0\n  edition 0.5\n\nrun\n  entry m\n  grants\n"
                                           "    serve \"http://127.0.0.1:1\"\n")
@@ -106,7 +105,7 @@ class Fixture:
         self.git("tag", "v0.5.6")
 
     def git(self, *args):
-        subprocess.run(["git", "-C", self.repo, *args], check=True, env=self.env, capture_output=True)
+        return subprocess.run(["git", "-C", self.repo, *args], check=True, env=self.env, capture_output=True, text=True).stdout
 
     def write(self, path, text):
         full = os.path.join(self.repo, path)
@@ -163,10 +162,11 @@ class Fixture:
                 "doc": {"schema": "una.diagnostics/1", "diagnostics": found}}
 
     def scenario(self, name, verdict, documents, edits=lambda: None, want=None, unwanted=None, base="v0.5.7",
-                 builds=True, served=None):
+                 builds=True, served=()):
         """Runs both stages on the tag and the edited repository, with the stand-ins' documents by
         key, command and role, and records whether the verdict and the line wanted came, and no line
-        unwanted. With `builds`, the stand-ins are the test builds of the servers too."""
+        unwanted. With `builds`, the stand-ins are the test builds of the servers too. The gate
+        looks for the servers when a revision has a file of one, or else for `served`."""
         with open(os.path.join(self.tools, "documents.json"), "w", encoding="utf-8") as f:
             json.dump(documents, f)
         self.git("checkout", "-q", "-f", "-B", "s", "v0.5.7")
@@ -174,12 +174,15 @@ class Fixture:
         edits()
         self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", "s")
+        files = "\n".join(self.git("ls-tree", "-r", "--name-only", rev) for rev in (base, "HEAD"))
+        if any(s + "/" in files for s in self.gate.servers.SERVERS):
+            served = self.gate.servers.SERVERS
         log, failures, incomplete = [], [], []
         try:
             log, failures, incomplete = self.gate.compare(self.repo, base, "HEAD", tuple(self.binaries), 2,
                                                           hunt=lambda *_: ([], {}, ()),
                                                           tests=tuple(self.binaries) if builds else None,
-                                                          served=self.served if served is None else served)
+                                                          served=served)
             got = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
         except self.gate.Unreadable as error:
             failures, got = [str(error)], "UNREADABLE"

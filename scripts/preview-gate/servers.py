@@ -30,6 +30,7 @@ Cost: one run per server, binary and version of its files.
 """
 
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -300,6 +301,8 @@ def self_test(results, gate, root, preview, fixture):
         add("a kept build of another tag or target is not",
             not kept(record, same, "v0.5.6", "t") and not kept(record, same, "v0.5.7", "u"))
         # The gate's own comparison, on a repository with the servers.
+        add("the gate looks for the three unless a self-test says otherwise",
+            inspect.signature(preview.compare).parameters["served"].default == SERVERS)
         whole = fixture.Fixture(preview, os.path.join(work, "gate"), served=True)
         names = [s.split("/")[1] for s in SERVERS]
 
