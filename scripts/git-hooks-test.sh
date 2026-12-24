@@ -2,18 +2,33 @@
 # Tests of .githooks/ and scripts/install-git-hooks.sh (CONTRIBUTING.md, "Git hooks"). Each case
 # runs git in a fresh repository under a new temporary directory, which is left there, with a local
 # bare remote: no network, no build, and no configuration of the user or of this clone. The four
-# groups of cases run at the same time. rustfmt and python3 must be on PATH.
+# groups of cases run at the same time, in one process group that ends with the script: on an
+# interrupt, on a failure and after GIT_HOOKS_TEST_LIMIT seconds (600). rustfmt and python3 must
+# be on PATH. The temporary directory must be outside every clone.
 #
-# Usage: scripts/git-hooks-test.sh
+# Usage: scripts/git-hooks-test.sh [--containment]
+# --containment only sets up, makes one repository and stops: a case of the tests runs it.
 set -u
 
-src=$(cd "$(dirname "$0")/.." && pwd)/.githooks
+self=$(cd "$(dirname "$0")" && pwd)/${0##*/}
+src=${self%/scripts/*}/.githooks
 installer=${src%/.githooks}/scripts/install-git-hooks.sh
 [ -d "$src" ] && [ -f "$installer" ] || { echo "git-hooks-test: no $src or $installer" >&2; exit 1; }
 for tool in git rustfmt python3; do
     command -v "$tool" >/dev/null || { echo "git-hooks-test: no $tool on PATH" >&2; exit 1; }
 done
-unset $(git rev-parse --local-env-vars)
+# A variable such as GIT_DIR, inherited from a hook, would send every command of a case to the
+# repository it names.
+if ! variables=$(git rev-parse --local-env-vars) || [ -z "$variables" ]; then
+    echo "git-hooks-test: cannot list the git variables; nothing was run" >&2
+    exit 1
+fi
+unset $variables
+[ -z "${GIT_DIR+x}${GIT_WORK_TREE+x}${GIT_INDEX_FILE+x}" ] || {
+    echo "git-hooks-test: GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE is still set; nothing was run" >&2
+    exit 1
+}
+unset UNA_IN_PRE_COMMIT UNA_IN_COMMIT_MSG UNA_IN_PRE_PUSH
 channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$src/../rust-toolchain.toml" 2>/dev/null)
 # rustup finds its toolchains under the real HOME, which the tests replace.
 export RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
@@ -21,6 +36,10 @@ toolchain=$(cd "$src/.." && command -v rustup >/dev/null && rustup show active-t
 [ -z "$toolchain" ] || export RUSTUP_TOOLCHAIN=$toolchain
 work=$(mktemp -d "${TMPDIR:-/tmp}/git-hooks-test.XXXXXX") || exit 1
 work=$(cd "$work" && pwd -P) || exit 1
+if git -C "$work" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "git-hooks-test: the temporary directory $work is inside a clone; nothing was run" >&2
+    exit 1
+fi
 # From here on the current directory is never this clone, and git looks for no repository above
 # the temporary one.
 export GIT_CEILING_DIRECTORIES=$work
@@ -29,6 +48,12 @@ export HOME=$work GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 export UNA_NEUTRALITY_PATTERN=
+
+if [ "${1:-}" = --containment ]; then
+    git init -q "$work/probe" || exit 1
+    git -C "$work/probe" rev-parse --absolute-git-dir
+    exit 0
+fi
 
 # No Keychain.
 mkdir "$work/bin"
@@ -64,8 +89,8 @@ install_hooks() { bash "$installer" "$@"; }
 # when fail-<rule> exists; the hooks installed from there.
 new_repo() {
     repo=$work/$1 origin=$work/$1.git
-    git init -q --bare -b main "$origin"
-    git init -q -b main "$repo"
+    git init -q --bare -b main "$origin" || exit 1
+    git init -q -b main "$repo" || exit 1
     cd "$repo" || exit 1
     mkdir -p scripts crates/a/src docs
     cp -R "$src" .githooks
@@ -310,6 +335,25 @@ expect pass "a worktree without .githooks, allowed" git -C "$work/old" push orig
 expect refuse "a worktree without .githooks, a push to main" git -C "$work/old" push origin HEAD:main
 says "a worktree without .githooks" 'main-push'
 
+# --- an earlier hook that leads back to the installed one
+cp .git/hooks/pre-push "$work/pre-push.prior"
+cp .git/hooks/pre-commit "$work/pre-commit.prior"
+for name in pre-push pre-commit; do
+    # The count ends the chain after a few turns if the installed hook ever stops doing so.
+    printf '#!/bin/sh\necho x >>"%s/turns-%s"\n[ "$(wc -l <"%s/turns-%s")" -lt 4 ] || { echo "the chain went on"; exit 9; }\nexec "%s/.git/una-hooks/%s" "$@"\n' \
+        "$work" "$name" "$work" "$name" "$repo" "$name" >".git/hooks/$name"
+done
+expect refuse "an earlier pre-push that calls the installed one" git push origin HEAD:dev/again
+says "an earlier pre-push that calls the installed one" 'entered again'
+silent "an earlier pre-push that calls the installed one" 'the chain went on'
+echo again >docs/a.txt
+expect refuse "an earlier pre-commit that calls the installed one" commit -m 'x (#1)'
+says "an earlier pre-commit that calls the installed one" 'entered again'
+silent "an earlier pre-commit that calls the installed one" 'the chain went on'
+git reset -q --hard
+cp "$work/pre-push.prior" .git/hooks/pre-push
+cp "$work/pre-commit.prior" .git/hooks/pre-commit
+
 chmod -x .git/hooks/pre-push
 expect refuse "an earlier pre-push that is not executable" git push origin HEAD:dev/noexec
 says "an earlier pre-push that is not executable" 'not executable'
@@ -337,6 +381,43 @@ expect refuse "another hook would stop running" install_hooks refs/remotes/origi
 rm .git/hooks/post-commit
 git config core.hooksPath elsewhere
 expect refuse "core.hooksPath is set elsewhere" install_hooks refs/remotes/origin/main
+git config core.hooksPath "$repo/.git/una-hooks"
+git checkout -q dev/1-x
+mv "$repo" "$work/moved"
+cd "$work/moved" || exit 1
+expect pass "an installation after the clone has moved" install_hooks refs/remotes/origin/main
+holds "core.hooksPath follows the clone" test "$(git config core.hooksPath)" -ef "$work/moved/.git/una-hooks"
+
+# --- the installer's words and leftovers
+git init -q "$work/bare-of-hooks" || exit 1
+cd "$work/bare-of-hooks" || exit 1
+git commit -q --allow-empty -m 'x (#1)'
+expect refuse "a commit without hooks" install_hooks HEAD
+says "a commit without hooks" 'nothing was changed'
+holds "no una-hooks directory is left" test ! -e .git/una-hooks
+
+# --- installers at the same time
+git remote add origin "$work/moved/.git"
+git fetch -q origin
+for n in 1 2 3 4 5 6; do
+    install_hooks refs/remotes/origin/main >"$work/parallel-$n" 2>&1 &
+done
+wait
+expect pass "an install after parallel ones" install_hooks refs/remotes/origin/main
+for name in lib.sh pre-commit commit-msg pre-push; do
+    holds "parallel installs: $name is whole" test "$(git hash-object ".git/una-hooks/$name")" = "$(git rev-parse "origin/main:.githooks/$name")"
+done
+holds "parallel installs leave no temporary file" test "$(find .git/una-hooks -type f | wc -l | tr -d ' ')" = 4
+
+# --- the tests' own containment: an inherited GIT_DIR, a temporary directory inside a clone
+git init -q "$work/decoy" || exit 1
+cp "$work/decoy/.git/config" "$work/decoy.config"
+expect pass "git init with an inherited GIT_DIR" env GIT_DIR="$work/decoy/.git" GIT_WORK_TREE="$work/decoy" \
+    GIT_INDEX_FILE="$work/decoy/.git/index" bash "$self" --containment
+says "git init with an inherited GIT_DIR" '/probe/.git'
+holds "the inherited repository is untouched" cmp -s "$work/decoy.config" "$work/decoy/.git/config"
+expect refuse "a temporary directory inside a clone" env TMPDIR="$work/decoy" bash "$self" --containment
+says "a temporary directory inside a clone" 'inside a clone'
 
 # --- warn mode refuses nothing when the checks cannot run
 new_repo setup
@@ -388,21 +469,42 @@ run_group() {
     "group_$1"
     echo "$passed $failed" >"$work/counts"
 }
-groups="commit push pushed install"
-for group in $groups; do
-    (run_group "$group") &
-done
-wait
-passed=0 failed=0
-for group in $groups; do
-    if [ -s "$work/$group/counts" ]; then
-        read -r p f <"$work/$group/counts"
-        passed=$((passed + p)) failed=$((failed + f))
-    else
-        echo "FAIL: the group $group did not finish" >&2
-        failed=$((failed + 1))
-    fi
-done
+run_all() {
+    groups="commit push pushed install"
+    for group in $groups; do
+        (run_group "$group") &
+    done
+    wait
+    passed=0 failed=0
+    for group in $groups; do
+        if [ -s "$work/$group/counts" ]; then
+            read -r p f <"$work/$group/counts"
+            passed=$((passed + p)) failed=$((failed + f))
+        else
+            echo "FAIL: the group $group did not finish" >&2
+            failed=$((failed + 1))
+        fi
+    done
+    echo "git-hooks-test: $passed passed, $failed failed (in $work)"
+    [ "$failed" = 0 ]
+}
 
-echo "git-hooks-test: $passed passed, $failed failed (in $work)"
-[ "$failed" = 0 ]
+# Every case in one process group (job control, for this one job), so that all of them end here.
+limit=${GIT_HOOKS_TEST_LIMIT:-600}
+set -m
+(
+    set +m
+    run_all
+) </dev/null &
+job=$!
+set +m
+trap 'kill -KILL -- "-$job" 2>/dev/null' EXIT
+trap 'exit 130' INT TERM HUP
+while kill -0 "$job" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$limit" ]; then
+        echo "git-hooks-test: not finished after $limit s; stopped" >&2
+        exit 1
+    fi
+    sleep 1
+done
+wait "$job"

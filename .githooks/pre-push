@@ -4,6 +4,13 @@
 # origin/main on the files of the checkout; nothing of the checkout is run.
 set -u
 
+# One entry only: a hook that leads back here would never end. This refuses, whatever the mode.
+if [ -n "${UNA_IN_PRE_PUSH:-}" ]; then
+    echo "pre-push: entered again from inside itself; refused" >&2
+    exit 1
+fi
+export UNA_IN_PRE_PUSH=1
+
 # The exact bytes of standard input, which both the earlier hook and this one read.
 input=$(cat && echo .) || exit 1
 input=${input%.}

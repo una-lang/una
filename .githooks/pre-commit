@@ -3,6 +3,13 @@
 # neutrality pattern on documents for a clone that has one. It reads the checkout's files and
 # runs none of them.
 set -u
+
+# One entry only: a hook that leads back here would never end. This refuses, whatever the mode.
+if [ -n "${UNA_IN_PRE_COMMIT:-}" ]; then
+    echo "pre-commit: entered again from inside itself; refused" >&2
+    exit 1
+fi
+export UNA_IN_PRE_COMMIT=1
 common=$(git rev-parse --git-common-dir) || exit 1
 prior=$common/hooks/pre-commit
 if [ -x "$prior" ] && ! [ "$prior" -ef "$0" ]; then
