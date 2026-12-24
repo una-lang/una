@@ -14,16 +14,24 @@
 //!   monotone, so every value of the bracket, the true one included, rounds to it.
 //! - **Otherwise** the precision doubles, from 128 bits. The loop ends for every input: for a
 //!   nonzero rational `x`, which every finite `F64` is, `exp(x)` is transcendental
-//!   (Lindemann-Weierstrass), so it is never a rounding boundary (a midpoint, or the overflow
-//!   threshold), and the bracket around it eventually excludes every boundary. How many rounds
-//!   an input needs is a cost, not a correctness, question: the tests check, on a sample of
-//!   every binade, that every sampled input is decided by the second round (256 bits). That is
-//!   tested, not proven for every input.
+//!   (Lindemann-Weierstrass), and so is `log(x)` for a positive rational `x` other than 1, so
+//!   the value is never a rounding boundary (a midpoint, or the overflow threshold), and the
+//!   bracket around it eventually excludes every boundary: `E` grows linearly in `p`, so its
+//!   width tends to zero. How many rounds an input needs is a cost, not a correctness, question:
+//!   the tests check, on a sample of every binade, that every sampled input is decided by the
+//!   second round (256 bits). That is tested, not proven for every input.
 //!
-//! Cost: O(1) per call. A round at precision `p` sums O(p / log p) terms of the Taylor series,
-//! each one product of `p`-bit integers, and `ln 2` by its `atanh(1/3)` series costs O(p)
-//! divisions by small integers. The time of a call depends on its argument (how many rounds it
-//! takes), which is out of the model, as the timing of subnormals is (ADR 0114 rule 11.2).
+//! Cost: O(1) per call. A round at precision `p` of `exp` sums O(p / log p) terms of the Taylor
+//! series, each one product of `p`-bit integers; a round of `log` sums O(p) terms of the
+//! `atanh` series, each one product and one division by a small integer; `ln 2` by its
+//! `atanh(1/3)` series costs O(p) divisions by small integers. A round holds at
+//! most ten integers of at most `2p + 64` bits, released before it returns: 40 bytes each in
+//! the first round, 72 in the second. The time of a call depends on its argument (how many rounds it takes), which is out
+//! of the model, as the timing of subnormals is (ADR 0114 rule 11.2).
+
+mod log;
+
+pub use log::log;
 
 use crate::bigint::{BigInt, BigUint, Sign};
 use crate::float::{CANONICAL_NAN, decode, round_half_even, round_to_f64};
@@ -75,30 +83,46 @@ fn exp_round(negative: bool, m: u64, e: i64, mut k: i64, p: u64) -> Option<f64> 
     if negative {
         x = -x;
     }
-    let (ln2, err_ln2) = ln2(p + LN2_GUARD);
-    // r = x - k ln 2, reduced to |r| < 1/2 (2^(p-1) units). `>>` rounds down, an error < 1
-    // unit; k ln 2 at p + 32 bits has an error of |k| err_ln2 units of 2^-(p+32).
-    let r = loop {
-        let r = &x - ((&ln2 * k) >> LN2_GUARD);
+    // r = x - k ln 2, reduced to |r| < 1/2 (2^(p-1) units).
+    let (r, err_kl) = loop {
+        let (multiple, err_kl) = k_ln2(k, p);
+        let r = &x - multiple;
         if r.bits() < p {
-            break r;
+            break (r, err_kl);
         }
         k += if r.sign() == Sign::Minus { -1 } else { 1 };
     };
-    let err_kl = (k.unsigned_abs().saturating_mul(err_ln2) >> LN2_GUARD).saturating_add(1);
     let err_r = err_x.saturating_add(err_kl);
     let (sum, err_sum) = exp_series(&r, p);
     // |exp(r_true) - exp(r)| <= e^(1/2 + δ) |r_true - r| < 2 err_r units, by the mean value
     // theorem, with δ = err_r 2^-p tiny.
-    let err = BigInt::from(err_sum.saturating_add(err_r.saturating_mul(2)));
-    let (lo, hi) = (&sum - &err, &sum + &err);
-    if lo.sign() != Sign::Plus {
+    let err = err_sum.saturating_add(err_r.saturating_mul(2));
+    // exp(x) = 2^k exp(r_true), within [sum - err, sum + err] × 2^(k - p).
+    decide(&sum, err, k - scale)
+}
+
+/// The end of a round: the true value is within `err` units of `value`, in units of `2^unit`.
+/// The rounding of both ends of that bracket when they agree, which is then the rounding of
+/// the true value, since rounding is monotone; otherwise `None`, as when the bracket holds zero.
+fn decide(value: &BigInt, err: u64, unit: i64) -> Option<f64> {
+    let err = BigInt::from(err);
+    let (lo, hi) = (value - &err, value + &err);
+    if lo.is_zero() || lo.sign() != hi.sign() {
         return None;
     }
-    // exp(x) = 2^k exp(r_true), within [lo, hi] × 2^(k - p).
-    let below = round_to_f64(false, lo.magnitude(), k - scale);
-    let above = round_to_f64(false, hi.magnitude(), k - scale);
+    let negative = lo.sign() == Sign::Minus;
+    let below = round_to_f64(negative, lo.magnitude(), unit);
+    let above = round_to_f64(negative, hi.magnitude(), unit);
     (below.to_bits() == above.to_bits()).then_some(below)
+}
+
+/// `k ln 2 × 2^p`, rounded down from `ln 2` at `p + 32` bits, and a bound on its error in units:
+/// `|k| err / 2^32` from `ln 2`, whose integer part is taken and 1 added, and 1 for the shift.
+fn k_ln2(k: i64, p: u64) -> (BigInt, u64) {
+    let (ln2, err) = ln2(p + LN2_GUARD);
+    let multiple = (ln2 * k) >> LN2_GUARD;
+    let err = k.unsigned_abs().saturating_mul(err) >> LN2_GUARD;
+    (multiple, err.saturating_add(2))
 }
 
 /// `exp(r × 2^-p) × 2^p` for `|r| < 2^(p-1)`, by its Taylor series, and a bound on the error in

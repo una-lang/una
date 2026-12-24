@@ -1,136 +1,19 @@
 //! `una_core::elementary::exp` is correctly rounded (ADR 0114 rule 18, #1061): checked against
-//! an oracle written here, independent of the routine. The oracle bounds `e^|x|` by interval
-//! arithmetic with directed rounding (every lower bound rounded down, every upper bound up) and
-//! a different reduction, `e^n × e^f` with `n` the integer part and `e` from its own series, and
-//! decides `a < exp(x) < b` for the midpoints `a`, `b` around the returned value, exactly, in
-//! rationals: the returned value is then the correct rounding, and nothing weaker is accepted.
-//! An input the oracle cannot decide at 4096 bits fails the test.
+//! an oracle independent of the routine (`common/elementary_oracle.rs`). The oracle bounds
+//! `e^|x|` by interval arithmetic with directed rounding (every lower bound rounded down, every
+//! upper bound up) and a different reduction, `e^n × e^f` with `n` the integer part and `e` from
+//! its own series, and decides `a < exp(x) < b` for the midpoints `a`, `b` around the returned
+//! value, exactly, in rationals: the returned value is then the correct rounding, and nothing
+//! weaker is accepted. An input the oracle cannot decide at 8192 bits fails the test.
 #![allow(clippy::unwrap_used)]
+
+#[path = "common/elementary_oracle.rs"]
+mod oracle;
 
 use std::cmp::Ordering;
 
-use una_core::bigint::BigUint;
+use oracle::{Dyadic, PRECISIONS, Xorshift, corpus, exp_bounds, rounding_interval};
 use una_core::elementary::exp;
-
-/// A nonnegative rational `m × 2^e`.
-#[derive(Clone, Debug)]
-struct Dyadic {
-    m: BigUint,
-    e: i64,
-}
-
-impl Dyadic {
-    fn new(m: impl Into<BigUint>, e: i64) -> Dyadic {
-        Dyadic { m: m.into(), e }
-    }
-
-    /// The exact value of a finite `x`, sign dropped.
-    fn of(x: f64) -> Dyadic {
-        let bits = x.to_bits() & !(1 << 63);
-        let biased = (bits >> 52) as i64;
-        let fraction = bits & ((1 << 52) - 1);
-        if biased == 0 {
-            Dyadic::new(fraction, -1074)
-        } else {
-            Dyadic::new(fraction | 1 << 52, biased - 1075)
-        }
-    }
-
-    fn mul(&self, other: &Dyadic) -> Dyadic {
-        Dyadic::new(&self.m * &other.m, self.e + other.e)
-    }
-
-    fn cmp(&self, other: &Dyadic) -> Ordering {
-        let e = self.e.min(other.e);
-        (&self.m << (self.e - e)).cmp(&(&other.m << (other.e - e)))
-    }
-
-    fn midpoint(&self, other: &Dyadic) -> Dyadic {
-        let e = self.e.min(other.e);
-        Dyadic::new(
-            (&self.m << (self.e - e)) + (&other.m << (other.e - e)),
-            e - 1,
-        )
-    }
-}
-
-/// `n / d` rounded up.
-fn ceil_div(n: BigUint, d: &BigUint) -> BigUint {
-    (n + d - 1u8) / d
-}
-
-/// Bounds `[lo, hi] × 2^-q` of `Σ a^k / k!` for `a` within `[a_lo, a_hi] × 2^-q`, `a_hi <= 2^q`.
-/// The sum stops at a term whose upper bound is at most 1 unit, past k = 2; the tail beyond
-/// term k is at most `T_k / k`, below 1 unit.
-fn series(a_lo: &BigUint, a_hi: &BigUint, q: u64) -> (BigUint, BigUint) {
-    let one = BigUint::from(1u8) << q;
-    let (mut lo, mut hi) = (one.clone(), one.clone());
-    let (mut t_lo, mut t_hi) = (one.clone(), one.clone());
-    let mut k: u64 = 1;
-    loop {
-        t_lo = ((&t_lo * a_lo) >> q) / k;
-        t_hi = ceil_div(&t_hi * a_hi, &(&one * k));
-        lo += &t_lo;
-        hi += &t_hi;
-        if k >= 2 && t_hi <= BigUint::from(1u8) {
-            return (lo, hi + 1u8);
-        }
-        k += 1;
-    }
-}
-
-/// Bounds `[lo, hi] × 2^-q` of `e^t`, `t >= 0`.
-fn exp_bounds(t: &Dyadic, q: u64) -> (BigUint, BigUint) {
-    let one = BigUint::from(1u8) << q;
-    let (n, f_lo, f_hi) = if t.e >= 0 {
-        (&t.m << t.e, BigUint::default(), BigUint::default())
-    } else {
-        let shift = u64::try_from(-t.e).unwrap();
-        let n = &t.m >> shift;
-        let frac = &t.m - (&n << shift);
-        if shift <= q {
-            let f = frac << (q - shift);
-            (n, f.clone(), f)
-        } else {
-            let f = frac >> (shift - q);
-            (n, f.clone(), f + 1u8)
-        }
-    };
-    let (e_lo, e_hi) = series(&one, &one, q);
-    let (mut lo, mut hi) = series(&f_lo, &f_hi, q);
-    // × e^n, by squaring, rounding each product outward.
-    let mut n = u64::try_from(&n).unwrap();
-    let (mut b_lo, mut b_hi) = (e_lo, e_hi);
-    while n > 0 {
-        if n & 1 == 1 {
-            lo = (&lo * &b_lo) >> q;
-            hi = ceil_div(&hi * &b_hi, &one);
-        }
-        b_lo = (&b_lo * &b_lo) >> q;
-        b_hi = ceil_div(&b_hi * &b_hi, &one);
-        n >>= 1;
-    }
-    (lo, hi)
-}
-
-/// The open interval of reals that round to `y >= 0`: `(a, b)`, with `a` absent for `+0` and
-/// `b` absent for `+∞`.
-fn rounding_interval(y: f64) -> (Option<Dyadic>, Option<Dyadic>) {
-    let bits = y.to_bits();
-    let max = Dyadic::of(f64::MAX);
-    if y == f64::INFINITY {
-        return (Some(max.midpoint(&Dyadic::new(1u8, 1024))), None);
-    }
-    let here = Dyadic::of(y);
-    let below = (bits > 0).then(|| Dyadic::of(f64::from_bits(bits - 1)).midpoint(&here));
-    let next = f64::from_bits(bits + 1);
-    let next = if next.is_infinite() {
-        Dyadic::new(1u8, 1024)
-    } else {
-        Dyadic::of(next)
-    };
-    (below, Some(here.midpoint(&next)))
-}
 
 /// Whether `y` is `exp(x)` correctly rounded, for a finite `x`, decided by the oracle.
 fn correctly_rounded(x: f64, y: f64) -> bool {
@@ -140,7 +23,7 @@ fn correctly_rounded(x: f64, y: f64) -> bool {
     let (a, b) = rounding_interval(y);
     let t = Dyadic::of(x);
     let unit = Dyadic::new(1u8, 0);
-    for q in [256u64, 512, 1024, 2048, 4096] {
+    for q in PRECISIONS {
         let (lo, hi) = exp_bounds(&t, q);
         let scale = -i64::try_from(q).unwrap();
         let (lo, hi) = (Dyadic::new(lo, scale), Dyadic::new(hi, scale));
@@ -181,18 +64,6 @@ fn check(x: f64) {
         x.to_bits(),
         y.to_bits()
     );
-}
-
-/// A fixed xorshift sequence: the grid is the same on every run.
-struct Xorshift(u64);
-
-impl Xorshift {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
 }
 
 #[test]
@@ -327,4 +198,18 @@ fn the_oracle_refuses_each_neighbor_of_the_result() {
         f64::from_bits(0x4005_BF0A_8B14_5768)
     ));
     assert!(!correctly_rounded(una_core::float::ldexp(1.0, -53), 1.0));
+}
+
+#[test]
+fn the_corpus() {
+    // ADR 0141 rule 7.3: every line against the routine, and against the oracle here.
+    let cases = corpus(include_str!("elementary/exp.txt"));
+    assert_eq!(cases.len(), 5159);
+    for case in cases {
+        let x = *case.arguments.first().unwrap();
+        assert_eq!(exp(x).to_bits(), case.result, "exp({x:e}), {}", case.class);
+        if x.is_finite() && x != 0.0 && x.abs() < 1000.0 {
+            check(x);
+        }
+    }
 }
