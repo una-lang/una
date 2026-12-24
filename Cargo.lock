@@ -1507,6 +1507,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "una-mcp"
+version = "0.5.7"
+dependencies = [
+ "pretty_assertions",
+ "serde_json",
+ "una-diag",
+]
+
+[[package]]
 name = "una-project"
 version = "0.5.7"
 dependencies = [

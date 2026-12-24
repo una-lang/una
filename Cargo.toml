@@ -23,6 +23,7 @@ una-http = { path = "crates/una-http" }
 una-interp = { path = "crates/una-interp" }
 una-link = { path = "crates/una-link" }
 una-lsp = { path = "crates/una-lsp" }
+una-mcp = { path = "crates/una-mcp" }
 una-project = { path = "crates/una-project" }
 una-report = { path = "crates/una-report" }
 una-rt = { path = "crates/una-rt" }
