@@ -260,7 +260,7 @@ A few principles of the design:
 
 ## Built for agents
 
-Every command but `una lsp` takes `--json` and prints exactly one JSON document, with a `schema` field naming its shape. Output is the same from run to run. Each diagnostic has a registered code, precise spans and, where the compiler has them, ranked repairs. A repair with an `edit` is mechanical, so an agent can apply it without interpretation:
+Every command but `una lsp` and `una mcp` takes `--json` and prints exactly one JSON document, with a `schema` field naming its shape. Output is the same from run to run. Each diagnostic has a registered code, precise spans and, where the compiler has them, ranked repairs. A repair with an `edit` is mechanical, so an agent can apply it without interpretation:
 
 ```json
 {
@@ -300,6 +300,7 @@ Every command but `una lsp` takes `--json` and prints exactly one JSON document,
 | `una migrate` | Moves a package from `una.toml` to `ita.una` and `ita.lock`, edition 0.4 |
 | `una ita <command>` | The package manager of edition 0.4 (local and mirror sources only in this release) |
 | `una lsp` | The language server, for editors |
+| `una mcp [root]` | The Model Context Protocol server, for agents: check, fix, fmt and explain, confined to one directory |
 | `una obligations` | Lists every proof obligation and its status |
 | `una contract <module.function>` | Prints a function's header, declared or inferred |
 | `una trace <REQUIREMENT_ID>` | Follows a requirement to its functions and proofs |
