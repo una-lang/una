@@ -1710,7 +1710,7 @@ struct Walker<'p, 'i> {
     /// definition: its parameters, and the tag of each scrutinee over them, each once, in the
     /// order of the body (ADR 0147 rule 4).
     scrutinees: BTreeMap<String, (Vec<String>, Vec<F>)>,
-    /// The tags of the scrutinees of the definition being made.
+    /// The tag of the scrutinee of each `when` met in the definition being made.
     scrutinee_tags: Vec<F>,
     /// How each temporary shows in listed hypotheses.
     temps: BTreeMap<String, String>,
@@ -6557,7 +6557,10 @@ impl<'p, 'i> Walker<'p, 'i> {
             // The definitions that this one calls collect their own scrutinees.
             let outer = std::mem::take(&mut self.scrutinee_tags);
             let body = self.term(formula, &env);
-            let tags = std::mem::replace(&mut self.scrutinee_tags, outer);
+            let mut tags = std::mem::replace(&mut self.scrutinee_tags, outer);
+            // Each tag once, at its first place, with one set lookup per scrutinee.
+            let mut met = BTreeSet::new();
+            tags.retain(|tag| met.insert(tag.clone()));
             let body = body?;
             if !tags.is_empty() {
                 let names = params.iter().map(|(param, _)| param.clone()).collect();
@@ -6829,9 +6832,7 @@ impl<'p, 'i> Walker<'p, 'i> {
     ) -> Option<Tv> {
         let value = self.term(value, env)?;
         let tag = self.tag(&value)?;
-        if !self.scrutinee_tags.contains(&tag) {
-            self.scrutinee_tags.push(tag.clone());
-        }
+        self.scrutinee_tags.push(tag.clone());
         let mut branches: Vec<(F, F)> = Vec::with_capacity(arms.len());
         for arm in arms {
             let mut fields: BTreeMap<&str, Tv> = BTreeMap::new();
@@ -13167,6 +13168,61 @@ mod tests {
         assert!(!query.text().contains("u!p!"), "{query:?}");
     }
 
+    /// The steps to write the definition of a predicate whose body has a nested `when` in each
+    /// of `arms` arms, after checking that each of its `arms + 1` scrutinees has one range.
+    fn nested_scrutinees(arms: usize) -> usize {
+        let mut sources = SourceDb::new();
+        let span = Span::new(sources.add("m.una", b"module m\n"), 0, 6);
+        let variants = (0..arms)
+            .map(|i| {
+                let field = ("leaf".to_owned(), kind_of_m("Leaf"));
+                (format!("V{i}"), vec![field])
+            })
+            .collect();
+        let nested = || Term::Case {
+            value: Box::new(Term::Var("leaf".to_owned())),
+            arms: vec![term_arm("Leaf", "Bare", 0, &[], Term::Bool(false))],
+            otherwise: Some(Box::new(Term::Bool(true))),
+        };
+        let body = Term::Case {
+            value: Box::new(Term::Var("v".to_owned())),
+            arms: (0..arms)
+                .map(|i| term_arm("Wide", &format!("V{i}"), i, &["leaf"], nested()))
+                .collect(),
+            otherwise: None,
+        };
+        let leaves = vec![
+            ("Bare".to_owned(), Vec::new()),
+            ("Green".to_owned(), Vec::new()),
+        ];
+        let decls = vec![
+            sum_of_m("Leaf", leaves),
+            sum_of_m("Wide", variants),
+            reflect(
+                "green",
+                vec![("v".to_owned(), kind_of_m("Wide"))],
+                body,
+                span,
+            ),
+        ];
+        let x = Term::Var("x".to_owned());
+        let query = query_of(decls, "Wide", vec![call_of_m("green", vec![x])]);
+        let text = query.text();
+        let (wide, leaf) = (kind_sort("m", "Wide", &[]), kind_sort("m", "Leaf", &[]));
+        let outer = format!("(i!tag!{wide} |u!v!x|)");
+        let range = format!("(assert (and (<= 0 {outer}) (< {outer} {arms})))");
+        assert_eq!(text.matches(&range).count(), 1, "{text}");
+        for i in 0..arms {
+            let tag = format!("(i!tag!{leaf} (u!f!leaf!V{i}!{wide} |u!v!x|))");
+            let range = format!("(assert (and (<= 0 {tag}) (< {tag} 2)))");
+            assert_eq!(text.matches(&range).count(), 1, "{text}");
+        }
+        let definition = query.definitions.get("u!p!m.green").unwrap();
+        crate::smt::reset_steps();
+        assert!(!definition.body.text().is_empty());
+        crate::smt::steps()
+    }
+
     #[test]
     fn the_definition_and_its_tag_ranges_grow_linearly() {
         // The terms of a definition of v arms are linear in v, and the k distinct applications
@@ -13210,6 +13266,8 @@ mod tests {
             crate::smt::steps()
         };
         let (small, large) = (terms(50), terms(100));
+        assert!(large <= 2 * small + 10, "{small} then {large}");
+        let (small, large) = (nested_scrutinees(50), nested_scrutinees(100));
         assert!(large <= 2 * small + 10, "{small} then {large}");
 
         let sort = kind_sort("m", "Wide", &[]);

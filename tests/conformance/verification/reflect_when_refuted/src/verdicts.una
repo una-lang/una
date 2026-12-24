@@ -1,17 +1,20 @@
 -- test: the twins of `reflect_when_proven`: for each form of a `when` in a `reflect` predicate, a contract that some value breaks is U5001 with a counterexample, never proven (ADR 0147)
 -- spec: spec/03 §4, spec/12 §4
--- expect: error U5001 at src/verdicts.una:115:5
--- expect: error U5001 at src/verdicts.una:121:3
--- expect: error U5001 at src/verdicts.una:127:3
--- expect: error U5001 at src/verdicts.una:132:3
--- expect: error U5001 at src/verdicts.una:138:3
--- expect: error U5001 at src/verdicts.una:144:3
--- expect: error U5001 at src/verdicts.una:150:3
--- expect: error U5001 at src/verdicts.una:156:3
+-- expect: error U5001 at src/verdicts.una:156:5
 -- expect: error U5001 at src/verdicts.una:162:3
--- expect: error U5001 at src/verdicts.una:170:33
--- expect: error U5001 at src/verdicts.una:176:3
--- expect: error U5001 at src/verdicts.una:182:3
+-- expect: error U5001 at src/verdicts.una:168:3
+-- expect: error U5001 at src/verdicts.una:174:3
+-- expect: error U5001 at src/verdicts.una:180:3
+-- expect: error U5001 at src/verdicts.una:185:3
+-- expect: error U5001 at src/verdicts.una:191:3
+-- expect: error U5001 at src/verdicts.una:197:3
+-- expect: error U5001 at src/verdicts.una:203:3
+-- expect: error U5001 at src/verdicts.una:209:3
+-- expect: error U5001 at src/verdicts.una:215:3
+-- expect: error U5001 at src/verdicts.una:223:33
+-- expect: error U5001 at src/verdicts.una:229:3
+-- expect: error U5001 at src/verdicts.una:235:3
+-- expect: error U5001 at src/verdicts.una:241:3
 module verdicts
 
 pub kind Cents = Int in 0..900000000000000
@@ -25,6 +28,8 @@ pub kind Report
 pub kind Filing = Absent | Filed(report: Report)
 
 pub kind Outcome = Skipped | Examined(verdict: Verdict)
+
+pub kind Refusal = Unlisted | TooLow(missing: Int)
 
 pub kind Slot[T] = Empty | Held(item: T)
 
@@ -47,6 +52,24 @@ pub predicate reflect settled_from(settled: Result[Cents, Text], least: Int) -> 
   when settled
     is Ok(value) -> value >= least
     is Err -> false
+
+--- Whether both options are given, and the number is at least `least`.
+pub predicate reflect given_from(o: Option[Option[Int]], least: Int) -> Bool =
+  when o
+    is Some(inner) ->
+      when inner
+        is Some(number) -> number >= least
+        is None -> false
+    is None -> false
+
+--- Whether a request was refused for a price that is too low.
+pub predicate reflect refused_low(r: Result[Int, Refusal]) -> Bool =
+  when r
+    is Err(failure) ->
+      when failure
+        is TooLow(missing) -> missing > 0
+        is Unlisted -> false
+    is Ok -> false
 
 --- Whether `v` has no shortfall.
 pub predicate reflect not_short(v: Verdict) -> Bool =
@@ -105,6 +128,24 @@ pub predicate reflect short_last(v: Verdict) -> Bool =
     is Meets -> false
     is BelowFloor -> true
 
+--- Whether an examined verdict meets the floor, with the arm of `Meets` last.
+pub predicate reflect meets_in(o: Outcome) -> Bool =
+  when o
+    is Examined(verdict) ->
+      when verdict
+        is BelowFloor -> false
+        is Meets -> true
+    is Skipped -> false
+
+--- Whether an examined verdict falls below the floor, with the arm of `BelowFloor` last.
+pub predicate reflect short_in(o: Outcome) -> Bool =
+  when o
+    is Examined(verdict) ->
+      when verdict
+        is Meets -> false
+        is BelowFloor -> true
+    is Skipped -> false
+
 --- The verdict on `held` against `net`.
 pub assess(net: Cents, held: Cents) -> Verdict
   ensures result is BelowFloor implies short_by(result, at_least: 2)
@@ -125,6 +166,18 @@ pub settle(amount: Cents) -> Result[Cents, Text]
   ensures settled_from(result, least: 6)
 =
   Ok(amount)
+
+pub give(number: Int) -> Option[Option[Int]]
+  requires number >= 5
+  ensures given_from(result, least: 6)
+=
+  Some(Some(number))
+
+pub refuse(missing: Int) -> Result[Int, Refusal]
+  requires missing >= 0
+  ensures refused_low(result)
+=
+  Err(TooLow(missing: missing))
 
 pub clear(amount: Cents) -> Verdict
   ensures not_short(result)
@@ -180,3 +233,9 @@ pub apart(v: Verdict) -> Verdict
   ensures meets_last(result)
 =
   v
+
+--- The same of a verdict inside an outcome, whose tag no other part of the contract reads.
+pub apart_inside(o: Outcome) -> Outcome
+  ensures meets_in(result)
+=
+  o

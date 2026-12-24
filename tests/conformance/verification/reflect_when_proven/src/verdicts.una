@@ -15,6 +15,8 @@ pub kind Filing = Absent | Filed(report: Report)
 
 pub kind Outcome = Skipped | Examined(verdict: Verdict)
 
+pub kind Refusal = Unlisted | TooLow(missing: Int)
+
 pub kind Slot[T] = Empty | Held(item: T)
 
 pub kind Expr = Lit(value: Int) | Add(left: Expr, right: Expr)
@@ -36,6 +38,24 @@ pub predicate reflect settled_from(settled: Result[Cents, Text], least: Int) -> 
   when settled
     is Ok(value) -> value >= least
     is Err -> false
+
+--- Whether both options are given, and the number is at least `least`.
+pub predicate reflect given_from(o: Option[Option[Int]], least: Int) -> Bool =
+  when o
+    is Some(inner) ->
+      when inner
+        is Some(number) -> number >= least
+        is None -> false
+    is None -> false
+
+--- Whether a request was refused for a price that is too low.
+pub predicate reflect refused_low(r: Result[Int, Refusal]) -> Bool =
+  when r
+    is Err(failure) ->
+      when failure
+        is TooLow(missing) -> missing > 0
+        is Unlisted -> false
+    is Ok -> false
 
 --- Whether `v` has no shortfall.
 pub predicate reflect not_short(v: Verdict) -> Bool =
@@ -94,6 +114,24 @@ pub predicate reflect short_last(v: Verdict) -> Bool =
     is Meets -> false
     is BelowFloor -> true
 
+--- Whether an examined verdict meets the floor, with the arm of `Meets` last.
+pub predicate reflect meets_in(o: Outcome) -> Bool =
+  when o
+    is Examined(verdict) ->
+      when verdict
+        is BelowFloor -> false
+        is Meets -> true
+    is Skipped -> false
+
+--- Whether an examined verdict falls below the floor, with the arm of `BelowFloor` last.
+pub predicate reflect short_in(o: Outcome) -> Bool =
+  when o
+    is Examined(verdict) ->
+      when verdict
+        is Meets -> false
+        is BelowFloor -> true
+    is Skipped -> false
+
 --- The verdict on `held` against `net`.
 pub assess(net: Cents, held: Cents) -> Verdict
   ensures result is BelowFloor implies short_by(result, at_least: 1)
@@ -114,6 +152,18 @@ pub settle(amount: Cents) -> Result[Cents, Text]
   ensures settled_from(result, least: 5)
 =
   Ok(amount)
+
+pub give(number: Int) -> Option[Option[Int]]
+  requires number >= 5
+  ensures given_from(result, least: 5)
+=
+  Some(Some(number))
+
+pub refuse(missing: Int) -> Result[Int, Refusal]
+  requires missing >= 1
+  ensures refused_low(result)
+=
+  Err(TooLow(missing: missing))
 
 pub clear(amount: Cents) -> Verdict
   ensures not_short(result)
@@ -169,3 +219,9 @@ pub apart(v: Verdict) -> Verdict
   ensures not (meets_last(result) and short_last(result))
 =
   v
+
+--- The same of a verdict inside an outcome, whose tag no other part of the contract reads.
+pub apart_inside(o: Outcome) -> Outcome
+  ensures not (meets_in(result) and short_in(result))
+=
+  o

@@ -222,7 +222,7 @@ pub predicate reflect short(v: Verdict) -> Bool =
     is Meets -> false
 ```
 
-The solver reads a predicate as a definition, for any value of its parameters' types, and does not know there what the type of a field declares, such as a range. A proof that needs that range reads the field in code, with a `when` in the function's body, or states the range in the predicate.
+The solver reads a predicate as a definition, for any value of its parameters' types, and does not know there what the type of a field declares, such as a range. A proof that needs that range reads the field in code, with a `when` in the function's body, or states the range in the predicate or the contract. Without that, the contract is U5001 with a counterexample outside the range, and so can be one that reaches a nested `when` through another predicate: call the predicate that holds the `when` in the contract itself.
 
 ## Edge cases
 
