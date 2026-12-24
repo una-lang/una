@@ -3915,7 +3915,14 @@ pub fn first(xs: i64) -> i64 {
     }
 }
 
-/// The position in a list that the `Int` word `index` names, for `at`: `None` when it is
+#[cfg(test)]
+thread_local! {
+    /// The indexes that [`list_index`] read as big integers on this thread, which shows the
+    /// tests the path taken.
+    static BIG_INDEXES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The position in a list that the `Int` word `index` names, for `at` and `set`: `None` when it is
 /// negative or past `usize`. A tagged word is untagged with no `BigInt`, so a negative index
 /// fails the conversion; any other word is read as [`int_value`] reads it, so a promoted index
 /// is never truncated, and a word that is no `Int` reads as 0, as before (ADR 0107 amendment of
@@ -3924,6 +3931,8 @@ fn list_index(index: i64) -> Option<usize> {
     if index & 1 == 1 {
         usize::try_from(index >> 1).ok()
     } else {
+        #[cfg(test)]
+        BIG_INDEXES.with(|count| count.set(count.get() + 1));
         usize::try_from(&int_value(index)).ok()
     }
 }
@@ -4102,12 +4111,11 @@ fn precondition_outside(site: i64, message: &str) -> i64 {
     )
 }
 
-/// The position `index` names in `xs`, or `None` outside it: O(1), from the list's length.
+/// The position `index` names in `xs`, or `None` outside it: O(1), from the list's length, with
+/// no `BigInt` for a tagged index ([`list_index`]).
 fn set_position(xs: i64, index: i64) -> Option<usize> {
     let len = with(xs, |object| object.cells().len()).unwrap_or(0);
-    usize::try_from(&int_value(index))
-        .ok()
-        .filter(|&at| at < len)
+    list_index(index).filter(|&at| at < len)
 }
 
 /// Aborts the run, or the task, at the `set` call `site` with U8001, as the interpreter's fault
@@ -6303,6 +6311,40 @@ mod tests {
         push(reused, n(2));
         release(reused);
         assert_eq!(live(), before.0);
+        assert_eq!(faults(), 0);
+    }
+
+    #[test]
+    fn a_set_reads_a_tagged_index_with_no_big_integer() {
+        let before = live();
+        let big = |value: &str| int_word(&value.parse::<BigInt>().unwrap());
+        let xs = list();
+        for i in 0..3 {
+            push(xs, n(i));
+        }
+        // The index, the position it names, and whether it is read as a big integer.
+        let cases = [
+            (n(0), Some(0), 0),
+            (n(2), Some(2), 0),
+            (n(3), None, 0),
+            (n(-1), None, 0),
+            (n(i64::MAX >> 1), None, 0),
+            (n(i64::MIN >> 1), None, 0),
+            (n((i64::MAX >> 1) + 1), None, 1),
+            (n(i64::MAX), None, 1),
+            (n(i64::MIN), None, 1),
+            // 2^64 and 2^64 + 1, which a truncation would read as 0 and 1.
+            (big("18446744073709551616"), None, 1),
+            (big("18446744073709551617"), None, 1),
+        ];
+        for (index, position, reads) in cases {
+            let count = BIG_INDEXES.with(std::cell::Cell::get);
+            assert_eq!(set_position(xs, index), position, "{index}");
+            assert_eq!(BIG_INDEXES.with(std::cell::Cell::get) - count, reads);
+            release(index);
+        }
+        release(xs);
+        assert_eq!(live(), before);
         assert_eq!(faults(), 0);
     }
 
