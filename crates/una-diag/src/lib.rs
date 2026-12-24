@@ -10,6 +10,7 @@ mod codes;
 mod diagnostic;
 mod human;
 mod json;
+pub mod json_bounds;
 pub mod safe_write;
 pub mod text;
 
