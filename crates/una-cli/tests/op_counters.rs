@@ -16,6 +16,8 @@
 //!   ADR's Evidence (k1 is ADR 0107's);
 //! - FNV-1a over 32 bits of a `List[U8]` (ADR 0107 rules 1 and 4, P1), whose `U32` methods
 //!   are inline and call no `una_rt_fixed`;
+//! - `min`, `max` and generic comparisons of small integers (#3313), which call no runtime
+//!   comparison;
 //! - unary `-` on `I32`, of a raw value and of a parameter, with raw `+`, `-`, `*` and
 //!   conversions beside it (ADR 0107 rules 1 and 4, P2a, #3351), which call no `una_rt_int_neg`;
 //! - Euclidean `/` and `mod` on `I32` by literals of each sign (ADR 0107 rule 1, #3352), which
@@ -1285,6 +1287,34 @@ pub main() -> Unit
   for i in 0..<SIZE
     xs = xs.append(item: if i mod 2 == 0 then Some(i mod 1000) else None)
   @console.print(\"{sum_options(xs)}\")
+";
+
+/// #3313: `min` and `max` at `Int`, and `<`, `==` and `min` on a type parameter at `Int` and at
+/// `U8`, all on small integers, with one `<` of two texts per iteration, which the runtime
+/// compares.
+const INTEGER_ORDER: &str = "module main
+
+--- The larger of `a` and `b`.
+larger[T: Ord](a: T, b: T) -> T = if a < b then b else a
+
+--- The lesser of `a` and `b`, by the prelude.
+lesser[T: Ord](a: T, b: T) -> T = min(a, b: b)
+
+--- 1 when `a` equals `b`, else 0.
+same[T: Eq](a: T, b: T) -> Int = if a == b then 1 else 0
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const byte: U8 = 200
+  const other: U8 = 100
+  var total = 0
+  for i in 0..<SIZE
+    const x = i mod 7
+    total = total + min(x, b: 3) + max(x, b: 4) + larger(x, b: 2) + lesser(x, b: 5)
+    total = total + same(x, b: 6) + larger(byte, b: other).to_int()
+    total = total + same(larger(\"fig\", b: \"pear\"), b: \"pear\")
+  @console.print(\"{total}\")
 ";
 
 /// ADR 0107 rules 1 and 4, P1: FNV-1a over 32 bits of a `List[U8]`, whose `bit_xor` and
@@ -3264,6 +3294,46 @@ fn a_u32_hash_calls_no_fixed_width_method_of_the_runtime_rule_1_4() {
             ],
         ],
     });
+}
+
+/// #3313: comparisons of small integers call no runtime function at any size, in generic code
+/// and at a concrete type. The text comparisons of the same functions, one `<` and one `==` per
+/// iteration, do call it, so the counters see the calls that are left.
+#[test]
+fn small_integers_compare_with_no_runtime_call_3313() {
+    let kernel = Kernel {
+        name: "integer_order",
+        source: Source::Shape(INTEGER_ORDER),
+        sizes: [0, 0],
+        output: ["", ""],
+        counts: [&[], &[]],
+    };
+    for size in [100_usize, 1_000, 10_000] {
+        let (output, report) = run(&kernel, size);
+        let expected: usize = (0..size)
+            .map(|i| i % 7)
+            .map(|x| x.min(3) + x.max(4) + x.max(2) + x.min(5) + usize::from(x == 6) + 201)
+            .sum();
+        assert_eq!(output, format!("{expected}\n"), "integer_order at {size}");
+        if !cfg!(debug_assertions) {
+            continue;
+        }
+        for entry in [
+            "una_rt_generic_min",
+            "una_rt_generic_max",
+            "una_rt_int_compare",
+        ] {
+            assert_eq!(called(&report, entry), 0, "{entry} at {size}: {report:#?}");
+        }
+        let texts = i64::try_from(size).unwrap();
+        for entry in ["una_rt_generic_compare", "una_rt_generic_equal_at"] {
+            assert_eq!(
+                called(&report, entry),
+                texts,
+                "{entry} at {size}: {report:#?}"
+            );
+        }
+    }
 }
 
 /// ADR 0107 rules 1 and 4, P2a (#3351), the counted measure of ADR 0132 rule 17: unary `-` of

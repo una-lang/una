@@ -1,0 +1,3 @@
+- **Native code compares integers inline in `min`, `max` and generic functions** (#3313): `min` and `max` of two `Int`s or of two values of a fixed-width type compile to a comparison and a selection, and `<`, `<=`, `>`, `>=`, `==`, `!=`, `min` and `max` on a type parameter compare the words directly when the parameter's type descriptor is of an integer type and both integers are held in the word itself. Other values, larger integers included, go to the runtime as before. A generic function is still compiled once. Results are unchanged, and equal values still give the first. New conformance package `inline_integer_order`.
+editions: none
+kind: none
