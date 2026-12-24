@@ -642,7 +642,7 @@ fn an_internal_error_is_answered_before_the_server_exits_with_3() {
 }
 
 /// Conformance test 3: `notifications/cancelled` during tier 1 ends the solver child, and the
-/// call gets an error. A run whose stand-in missed its handshake is run again
+/// call gets no response, while the next one is served. A run whose stand-in missed its handshake is run again
 /// (`common/stand_in.rs`).
 #[test]
 fn a_cancelled_call_leaves_no_solver_behind() {
@@ -705,13 +705,15 @@ fn cancel_attempt(attempt: usize) -> Result<(), String> {
         "method": "notifications/cancelled",
         "params": { "requestId": id },
     }));
+    // The next line answers the next call, which starts once the cancelled one has ended.
+    let next = session.ask("tools/call", json!({ "name": "version" }));
     let response = session.receive();
-    assert_eq!(response["id"], id);
-    if response.get("error").is_none() {
+    if response["id"] == id {
         let _ = session.child.kill();
         return Err(response.to_string());
     }
-    assert_eq!(response.get("result"), None);
+    assert_eq!(response["id"], next);
+    assert_eq!(response["result"]["isError"], false, "{response}");
     let alive = |pid: &str| {
         Command::new("kill")
             .args(["-0", pid])
@@ -720,7 +722,7 @@ fn cancel_attempt(attempt: usize) -> Result<(), String> {
             .unwrap()
             .success()
     };
-    // The solver was killed and waited for before the response.
+    // The solver was killed and waited for before the next call.
     for pid in std::fs::read_to_string(&pids).unwrap().lines() {
         assert!(!alive(pid), "solver {pid} is still running");
     }
