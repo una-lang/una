@@ -474,7 +474,7 @@ fn the_frame_of_a_function_that_threads_values_does_not_grow_with_its_length_337
             lists.len()
         );
     }
-    // In a loop, whose code runs most, no list given up keeps a slot for a later exit.
+    // Three lists in a loop, whose code runs most: none given up keeps a slot for a later exit.
     let [short, long] = [2, 10].map(|n| {
         let source = threaded_in_a_loop(n, &THREE);
         largest_frame(&program(&format!("frame-loop-{n}"), &source))
@@ -894,6 +894,28 @@ turns(k: Int) -> Int
     total = total.append(item: x + y)
   total.sum()
 
+--- A list given up before a loop, one in each turn of it, and two held across it given up after.
+enclosing(k: Int) -> Int
+  fails Limit
+=
+  const a = [1]
+  const b = [2]
+  const c = [3]
+  const d = [4]
+  const w = used(a, i: 0, k: k)
+    if error pass
+  var total: List[Int] = []
+  for i in 1..2
+    const e = [i, b.len]
+    const x = used(e, i: i, k: k)
+      if error pass
+    total = total.append(item: x + c.len)
+  const y = used(b, i: 3, k: k)
+    if error pass
+  const z = used(c, i: 4, k: k)
+    if error pass
+  w + total.sum() + y + z + d.len
+
 --- What `r` shows.
 shown(r: Result[Int, Limit]) -> Text
 =
@@ -912,7 +934,8 @@ pub main() -> Unit
     const c = attempt branches(0, k: k)
     const d = attempt branches(1, k: k)
     const e = attempt turns(k)
-    @console.print("{k}: {shown(a)}, {shown(b)}, {shown(c)}, {shown(d)}, {shown(e)}")
+    const f = attempt enclosing(k)
+    @console.print("{k}: {shown(a)}, {shown(b)}, {shown(c)}, {shown(d)}, {shown(e)}, {shown(f)}")
 "#;
 
 /// Each failure exit releases what it owns, once, whichever words were given up before it
@@ -932,10 +955,13 @@ fn failure_paths_release_the_values_given_up_in_any_order_once_3376() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 6, "{stdout}");
     assert_eq!(
-        lines[0], "0: over 2, over 2, over 2, ok 106, over 2",
+        lines[0], "0: over 2, over 2, over 2, ok 106, over 2, over 2",
         "{stdout}"
     );
-    assert_eq!(lines[5], "5: ok 16, ok 17, ok 5, ok 9, ok 34", "{stdout}");
+    assert_eq!(
+        lines[5], "5: ok 16, ok 17, ok 5, ok 9, ok 34, ok 24",
+        "{stdout}"
+    );
     assert!(
         !stderr.contains("internal error"),
         "the debug runtime found a counting fault:\n{stderr}"
