@@ -416,7 +416,7 @@ const CASES: &[Case] = &[
         construct: "when in reflect",
         edition: "0.6",
         sections: "",
-        module: "module m\n\npub predicate reflect given(o: Option[Int]) -> Bool =\n  when o\n    is Some(value) -> value > 0\n    is None -> false\n",
+        module: "module m\n\npub predicate reflect positive(o: Option[Int]) -> Bool =\n  when o\n    is Some(value) -> value > 0\n    is None -> false\n",
     },
 ];
 
