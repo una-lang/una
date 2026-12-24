@@ -1159,3 +1159,24 @@ ADR 0141, accepted by the Owner on 2026-12-01: with its `hypot` and `atan2`, `ab
 **Cards.**
 - #3371 and #3372 leave the changes that merge by the freeze (ADR 0144:158). They build in edition `0.6`, after the card that opens it.
 - #991 continues as the implementation of #3372.
+
+## Amendment (2026-12-23, Accepted): where edition `0.5` refuses an instantiation that makes an `Array` of `F32` or complex elements (item 2 of the amendment of 2026-12-20, Owner decision 170, #3257)
+
+- Status: Accepted by the Owner on 2026-12-23 (decision 197). The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs.
+- Issues: #3257, #3505.
+
+**Why.** Item 2 of the amendment of 2026-12-20 pins the place of each refusal as `main` gave it at `a6830bbe7`. That place depended on the order of declarations: a kind's field that named a later generic kind was not refused where it was written, and an alias's base and a capability operation's types never were. `spec/02 §1` lets declarations appear in any order. #3257 removed the dependence. It merged on 2026-12-22 (`fa264a13b`) without the dated amendment that item 2 requires, so `main` has held the new places since then with no record. This amendment gives that record. Going back would restore a result that depends on declaration order.
+
+**The change.**
+
+1. **The rule.** In item 2, "Dense elements, edition `0.5`", the second point gains: "When such an instantiation is written in a kind's field, a variant's field, an alias's base, or a capability operation's parameter or result, it is U2002 where it is written, whatever the order of the declarations. A value whose type comes from that declaration, directly or through a field, a parameter or a result, is not refused again for it." `spec/29 §17` rule 1 gains the same text.
+2. **The pinned positions that move.** Both are in `tests/conformance/types/dense_f32_elements`, `src/dense.una`, by the line numbers of the case at `fa264a13b`, which are one higher than at `a6830bbe7`:
+   - 299:6, the field `b: Late[F32]` of `Early`, declared before `Late`: not refused before, now U2002;
+   - 306:28, the value `Early(b: late(x))`: U2002 before, now at 306:37, its argument `late(x)`, the first value that holds such an `Array` and is not a use of the refused field.
+
+   The case now pins 22 positions. Its other 20, and the 19 of `tests/conformance/types/dense_complex_elements`, do not move.
+3. **The `preview` gate** (ADR 0121 rule 12), against `v0.5.7` only. Two new cases of #3257 report the refusal once where the type is written, in place of each use. Their entries are moved errors that cite `spec/29 §17` rule 1. For these pairs of U2002 in `src/order.una`, and for no other, the same declaration and the one-to-one pairing of item 2 (a) of ADR 0121's amendment of 2026-12-23 are not required:
+   - `types/dense_f32_kind_earlier_values`: 16:30 and 18:30 become 11:18; 24:15 becomes 21:13; 32:9 becomes 27:21.
+   - `types/dense_f32_kind_later_values`: 13:30 and 15:30 become 8:18; 21:15 becomes 18:13; 29:9 becomes 24:21.
+
+**What does not change.** Nothing else of item 2: every other form, code and position it pins, for editions `0.3`, `0.4` and `0.5`, and the freeze it states. The element types stay edition `0.6`. No program that the previous release refuses becomes accepted by this amendment. Some programs that `v0.5.7` accepts are refused: those that write such a type in one of the places of item 1 and never make a value of it.

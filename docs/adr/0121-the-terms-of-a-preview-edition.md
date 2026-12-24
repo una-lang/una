@@ -575,3 +575,34 @@ What does not change: the terms of a preview edition; the second opt-in of rule 
 **What does not change.** The four justifications of rule 12 and their checks; item 4 of the amendment of 2026-12-10 for stable editions, with its lane S card and its review; the differential of item 3 and its corpus.
 
 **Cost.** Stage 1 stays O(c + b) and stage 2 O(p): a conformance fix adds one lookup per entry, a read of the one specification file its spec rule names.
+
+## Amendment (2026-12-23, Accepted): an addition and a moved error justify a preview change (rule 12)
+
+- Status: Accepted by the Owner on 2026-12-23 (decision 197). The accepted text of this record above this amendment, and its earlier amendments and notes, are unchanged; where they differ, this amendment governs.
+- Issue: #3505.
+
+**Why.** Rule 3 lets a later release accept a construct that earlier releases reject, and item 3 of the amendment of 2026-12-10 makes each such program a change. Rule 12 names no justification for it, nor for an error that moves while the program stays refused.
+
+**The change.**
+
+1. **Rule 12, "Justify": an addition.** For a preview edition, the list gains (f) an addition: a construct that the previous release does not implement. It covers a program that the candidate accepts, and one that the candidate refuses with other errors. All of these hold:
+   - (a) The previous release refuses the program.
+   - (b) The program is a conformance case, and the previous release's tag has no file under its path.
+   - (c) The entry names the rule of the candidate's specification that defines the construct, and that rule names the accepted record that adds it. The specification at the previous release's tag either has no rule for the construct, under that number or any other, or says of this construct, by name, that it is not implemented yet or waits for a later step. In the second case the entry quotes that sentence, which the candidate's specification no longer has. A sentence that states a refusal, a limit or a stricter check as the rule is not such a sentence, and removing one is not an addition.
+   - (d) Its changelog line under rule 6 cites the issue, names the edition's preview and says `kind:` addition.
+   - (e) An addition never widens authority, labels or trust. The case holds no grant other than `console`, no `may` ceiling and no trusted module. An addition that needs one is not justified by this item.
+   - (f) The form aside, the program keeps every refusal that the rules in force before the feature give it.
+   - (g) In edition `0.3`, the construct is one that `spec/13 §7`, at the previous release's tag, lets a later release accept in that edition. The entry quotes that sentence. Rule 13 is otherwise unchanged.
+   - (h) No addition is justified in a stable edition.
+2. **Rule 12, "Justify": a moved error.** For a preview edition, `0.3` included, the list gains (g) a moved error: the previous release and the candidate both refuse the program, and errors change place. All of these hold:
+   - (a) Each error that the previous release reports is paired with one error of the candidate: the same mistake, with the same code, in the same declaration, at the place that the cited rule gives. An error that did not move is paired with itself. No two errors share a pair, so a program that loses an error or a code is never covered. An error of the candidate that is in no pair is an added error, and the entry lists it.
+   - (b) The entry lists each pair whose place differs, with both places, as both releases give them on the candidate's files. A line number that changes only because a comment line was added or removed is not a move.
+   - (c) The entry names the rule of the candidate's specification that gives the new place.
+   - (d) Its changelog line under rule 6 cites the issue, names the edition's preview and says `kind:` moved error.
+   - (e) Both releases are compared on the same files. A case that the previous release's tag has may differ from it only in lines that are ordinary comments.
+   - (f) The obligations keep their number, their kinds and their statuses, and every run and test gives the same result. The gate prints each other difference, of the report and of the Core export, and review checks that it follows from the move.
+3. **Rule 6, the changelog.** The `kind:` clause of its line gains "addition" and "moved error". The `kind:` field of a fragment keeps the list of ADR 0144 G9: it says `looser` for an addition and `stricter` for a moved error. So each of them counts as a change under G9.
+
+**What does not change.** The justifications that rule 12 already has, and their checks; rule 13, except that edition `0.3` admits the additions of item 1 (g) and the moved errors of item 2; a moved error makes no refused program accepted; rule 16 and item 4 of the amendment of 2026-12-10 for stable editions; the zero differences that ADR 0144 requires in the quiet period.
+
+**Cost.** Stage 1 stays O(c + b) and stage 2 O(p). An addition reads two specification files at two revisions. A moved error compares the two lists of errors of one program through a hash map, linear in their length.
