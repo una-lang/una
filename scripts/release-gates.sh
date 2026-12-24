@@ -75,12 +75,18 @@
 #                tests/conformance/preview-changes.toml added since that tag justifies FAILs; a
 #                wall-clock `unknown` that persists after one re-run, an output that is not the
 #                command's `una` document, a missing part of G6's corpus (the hunt's fixed
-#                slice), the missing run of a package that grants `serve` (#3389) or an unchecked previous `una` makes the gate could not run (INCOMPLETE,
+#                slice), the missing run of a package that grants `serve` (#3389) or an unchecked
+#                previous `una` makes the gate could not run (INCOMPLETE,
 #                never PASS), and the record's "Preview gate" section names why; an edition of G6
 #                that `Edition::is_preview` no longer marks FAILs it (the stable mode of ADR 0144
 #                rule 19 is not built yet). UNA_GATES_PREVIEW_BASE names the tag in
 #                place of the newest vX.Y.Z ancestor; UNA_GATES_PREVIEW_JOBS the programs run at
-#                once (default 4). Required (Owner decision 83, A3)
+#                once (default 4). It builds with cargo, twice: a test build of the tag and one of
+#                SHA, which run the three example servers from scripts (#3389), in a target
+#                directory of their own under OUT/preview. UNA_GATES_PREVIEW_TEST_UNA names a kept
+#                test build of the tag in place of the first, used only when
+#                scripts/preview-gate/servers/kept-builds.txt records its SHA-256. Required (Owner
+#                decision 83, A3)
 #   docs         scripts/doc-links.py: its self-test, then every link of the repository's
 #                documents names a tracked file and every fragment a heading (#708). Then
 #                scripts/adr-classification.py (ADR 0144 G1, #3356): its self-test, then every
@@ -245,8 +251,8 @@ done
 # UNA_Z3_LIB), run the release archives' una (toolchain-free) or the build gate's (docs), or run
 # no cargo at all (clone, formal). Every gate is in exactly one of the two lists, or the run
 # stops before any gate: a new gate cannot run cargo without the library by omission.
-SOLVER_GATES=" build deps mac determinism native timing-channels owner-replay sanitize hunt solver-identity limits "
-NO_SOLVER_GATES=" clone preview linux linux-arm64 release reproducible docs formal hunt-linux-arm64 limits-linux-arm64 limits-linux toolchain-free "
+SOLVER_GATES=" build deps mac determinism native timing-channels owner-replay sanitize preview hunt solver-identity limits "
+NO_SOLVER_GATES=" clone linux linux-arm64 release reproducible docs formal hunt-linux-arm64 limits-linux-arm64 limits-linux toolchain-free "
 for gate in "${ALL[@]}"; do
     in_solver=0 in_other=0
     case "$SOLVER_GATES" in *" $gate "*) in_solver=1 ;; esac
@@ -1376,7 +1382,8 @@ gate_preview() {
     # release's `una` is its published archive for this machine's target, downloaded into
     # OUT/preview and checked against the digest that the release's own validation summary,
     # docs/validation/<version>.md at its tag, records; UNA_GATES_PREVIEW_UNA names a `una`
-    # in its place (its log says so). Python runs with -B, so the clone stays exact.
+    # in its place (its log says so). Python runs with -B, so the clone stays exact. The three
+    # example servers run from scripts in two test builds, which it makes (#3389).
     local dir=$OUT/preview
     rm -rf "${dir:?}"
     run preview with_product sh -c '
@@ -1423,8 +1430,32 @@ gate_preview() {
         fi
         "$previous" --version || exit 1
         "$UNA_PRODUCT" --version || exit 1
+        # The test builds of the three example servers (scripts/preview-gate/servers.py, #3389):
+        # the feature `test-hooks` of una-cli alone, with the solver, in a target directory of
+        # their own, never the one of the product (#2254). UNA_GATES_PREVIEW_TEST_UNA names a kept
+        # build of the base, used only when servers/kept-builds.txt records its SHA-256.
+        tests=$dir/test-builds
+        mkdir -p "$tests/base" || exit 1
+        test_build() {
+            (cd "$1" && UNA_Z3_LIB=$(scripts/z3-library.sh) && export UNA_Z3_LIB \
+                && CARGO_TARGET_DIR="$tests/target" cargo build --locked --release -p una-cli --features test-hooks) || return 1
+            cp "$tests/target/release/una" "$2"
+        }
+        kept=${UNA_GATES_PREVIEW_TEST_UNA:-}
+        if [ -n "$kept" ] && python3 -B scripts/preview-gate/servers.py --kept "$kept" "$base" "$target"; then
+            cp "$kept" "$tests/una-base" || exit 1
+            echo "release gates: the test build of $base is the kept $kept, as servers/kept-builds.txt records"
+        else
+            [ -z "$kept" ] || echo "release gates: $kept is not a kept build that servers/kept-builds.txt records for $base $target: building the tag"
+            git archive --format=tar "$base" | tar -xf - -C "$tests/base" || exit 1
+            test_build "$tests/base" "$tests/una-base" || exit 1
+            rm -rf "${tests:?}/base" "${tests:?}/target"
+        fi
+        test_build . "$tests/una-candidate" || exit 1
+        rm -rf "${tests:?}/target"
         python3 -B scripts/preview-gate.py --base "$base" --candidate HEAD $override \
-            --base-una "$previous" --candidate-una "$UNA_PRODUCT" --jobs "${UNA_GATES_PREVIEW_JOBS:-4}"' \
+            --base-una "$previous" --candidate-una "$UNA_PRODUCT" --jobs "${UNA_GATES_PREVIEW_JOBS:-4}" \
+            --base-test-una "$tests/una-base" --candidate-test-una "$tests/una-candidate"' \
         sh "$dir"
 }
 

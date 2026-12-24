@@ -22,8 +22,9 @@ fields), and, where the program calls for them, `una --json run` (status, output
 trace) and `una --json test`. The exit code of each command is compared too. A package of
 `examples/` whose manifest names a `run` entry runs with `una --json run --virtual-time` under the
 grants it declares, and one with a `drive` section runs so too, for DRIVEN_ITERATIONS iterations of
-its driver; a package of the hunt's regression corpus runs the same way. A package that grants
-`serve` or has a `serve` section is not run (it would listen on the network), and neither is one
+its driver; a package of the hunt's regression corpus runs the same way. The three servers of
+`servers.py` run from scripts, in test builds. Any other package that grants `serve` or has a
+`serve` section is not run (it would listen on the network), and neither is one
 whose manifest the gate cannot read (`manifest.py`): a run that G6 asks for is missing, so the
 program is INCOMPLETE (#3389), unless both binaries reject it, when there is no run to make. Its
 other commands are compared. The log names every package that is not run. A program of the hunt's
@@ -32,7 +33,8 @@ slice runs when its manifest names an entry, under the grants it declares, and `
 
 Every output must be the `una` JSON document of its command (`EXPECTED`), or, with exit code 1 or
 2, a `una.diagnostics/1` document that rejects the program. An empty or non-JSON output, a
-document of another kind, exit code 3 (an internal error), or an exit code that `una` never gives
+document of another kind, exit code 3 (an internal error, but for a case that expects it:
+`internal_error.py`), or an exit code that `una` never gives
 (a signal included) makes the program INCOMPLETE, never compared: two binaries that both fail the
 same way would otherwise read as "no change" (ADR 0144 G6; a gate that cannot be confirmed is not
 a PASS).
@@ -58,7 +60,9 @@ import sys
 import tempfile
 import time
 
+import internal_error
 import manifest
+import servers
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VOLATILE = os.path.join(HERE, "volatile.txt")
@@ -178,9 +182,10 @@ def project(command, doc):
 # `floors` is None, or the root-version floors ((pin, version), ...) of a program that runs with an
 # Itaoca of its own, which holds only them (`hunt_slice.py`), and `mirrors` the registries
 # ((source, its directory in the program), ...) that this Itaoca lists for `lock-check`. `unrun` is
-# None, or why the gate does not make the `una run` that G6 asks for.
+# None, or why the gate does not make the `una run` that G6 asks for. `internal` is the place of the
+# U8001 that a conformance case expects (`internal_error.py`), or None.
 Program = collections.namedtuple("Program", "source path edition revision files commands grants options floors "
-                                 "mirrors unrun", defaults=((), None, (), None))
+                                 "mirrors unrun internal", defaults=((), None, (), None, None))
 
 
 def wallclock(doc, command=None):
@@ -248,6 +253,17 @@ def itaoca(work, floors, mirrors=(), directory=None):
     return home
 
 
+def error_places(doc):
+    """The code and the place, "FILE L:C", of each error of a document's diagnostics."""
+    out = []
+    for d in (doc.get("diagnostics") if isinstance(doc, dict) else None) or []:
+        if isinstance(d, dict) and d.get("severity") == "error":
+            at = d.get("primary") if isinstance(d.get("primary"), dict) else {}
+            start = at.get("start") if isinstance(at.get("start"), dict) else {}
+            out.append((str(d.get("code")), f"{at.get('file')} {start.get('line')}:{start.get('col')}"))
+    return out
+
+
 def run_command(una, command, directory, grants, options=(), home=None):
     args = [una, "--json", *(("ita", "lock", "--check") if command == "lock-check" else (command,)), "."]
     if command == "run":
@@ -292,7 +308,9 @@ def outputs(una, program, work, blobs):
                 if result is None:
                     unsure = True
                     break
-                doc, problem = document(command, *result)
+                doc, problem = internal_error.document(program.internal, command, *result[:2]), None
+                if doc is None:
+                    doc, problem = document(command, *result)
                 if problem:
                     return None, f"`una {command}` gave no una document: {problem}"
                 if wallclock(doc, command):
@@ -342,16 +360,22 @@ def compare_program(program, base_una, cand_una, rules, work, blobs):
     if base_why or cand_why:
         return "incomplete", "; ".join(f"{n}: {w}" for n, w in (("previous", base_why), ("candidate", cand_why))
                                        if w)
+    if internal_error.one_sided(program.internal, base, cand):
+        return "incomplete", "the internal error (U8001) that the case expects is not given by every command of both"
+    # Whether the exception of internal_error.py was used: some command ended with exit code 3.
+    internal = internal_error.used(program.internal, base, cand)
     a = {c: normalize(c, base[c], rules) for c in program.commands}
     b = {c: normalize(c, cand[c], rules) for c in program.commands}
     errors = {"base": error_codes(base["check"][1]), "candidate": error_codes(cand["check"][1])}
+    places = {"base": error_places(base["check"][1]), "candidate": error_places(cand["check"][1])}
     for command in program.commands:
         if json.dumps(a[command]) != json.dumps(b[command]):
             where = first_difference(a[command], b[command]) or "/"
-            return "differ", {"command": command, "at": where, "base": a, "candidate": b, "errors": errors}
+            return "differ", {"command": command, "at": where, "base": a, "candidate": b, "errors": errors,
+                              "places": places, "internal": internal}
     if program.unrun and (base["check"][0] == 0 or cand["check"][0] == 0):
         return "incomplete", program.unrun
-    return "same", None
+    return "same", {"internal": internal}
 
 
 def commands_for(source, expect):
@@ -461,7 +485,7 @@ def corpus(base, cand, scope, cases, manifest_edition, excluded):
         for revision, edition, files, expect, why in present:
             commands, grants, options = commands_for(source, expect)
             programs.append(Program(source, path, edition, revision, files, commands, grants, options,
-                                    unrun=unrun(expect, why)))
+                                    unrun=None if path in servers.SERVERS else unrun(expect, why), internal=internal_error.expected(source, expect)))
 
     old, new = cases(base), cases(cand)
     for path in sorted(set(old) | set(new)):
@@ -524,7 +548,7 @@ def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_
         content = tree.read_many(sorted(set(wanted.values())))
         for blob, path in wanted.items():
             blobs[blob] = content[path]
-    differences, incomplete = [], list(excluded)
+    differences, incomplete, internal = [], list(excluded), []
     with tempfile.TemporaryDirectory(prefix="preview-differential-") as work:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
             futures = {pool.submit(compare_program, p, base_una, cand_una, rules, work, blobs): p
@@ -537,10 +561,13 @@ def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_
                           f"{time.monotonic() - started:.0f} s", file=sys.stderr, flush=True)
                 program = futures[future]
                 verdict, detail = future.result()
+                if verdict != "incomplete" and detail["internal"]:
+                    internal.append(f"{program.path} ({program.revision})")
                 if verdict == "differ":
                     differences.append((program, detail))
                 elif verdict == "incomplete":
                     incomplete.append((program, detail))
+    log += [f"differential: compared by its expected internal error U8001: {name}" for name in sorted(internal)]
     differences.sort(key=lambda x: (x[0].path, x[0].revision))
     incomplete.sort(key=lambda x: (x[0].path, x[0].revision))
     return differences, incomplete, counts

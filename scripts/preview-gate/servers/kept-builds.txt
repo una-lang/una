@@ -1,0 +1,5 @@
+# The kept test builds of `una` that the preview gate may use in place of building the previous
+# release's tag again: a release build of the tag with the solver and the feature `test-hooks` of
+# `una-cli` (docs/release-gates.md §2, "The preview gate"). One per line: the tag, the target and
+# the SHA-256 of the file. Read by scripts/preview-gate/servers.py.
+v0.5.7 aarch64-apple-darwin c3a1f65da43e370aa30ba0e0252cff6d3345083e18c371dc03bf600d5d4dcc8d

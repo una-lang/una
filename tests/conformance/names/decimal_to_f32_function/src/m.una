@@ -1,4 +1,4 @@
--- test: in edition 0.5 a package function `to_f32` whose first parameter is a `Decimal[s]` is U1002: `d.to_f32()` of a decimal is built in and resolves ahead of it, so the function would never be called by method syntax (ADR 0120 rule 4 and its amendment of 2026-12-20, pending the Owner's signature, #3368)
+-- test: in edition 0.5 a package function `to_f32` whose first parameter is a `Decimal[s]` is U1002: `d.to_f32()` of a decimal is built in and resolves ahead of it, so the function would never be called by method syntax (ADR 0120 rule 4 and its amendment of 2026-12-20, accepted on 2026-12-21 (Owner decision 167), #3368)
 -- spec: spec/29 §18
 -- expect: error U1002 at src/m.una:6:5
 module m

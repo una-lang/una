@@ -1,0 +1,4 @@
+{"at": 10, "connection": 1, "grant": "127.0.0.1:8082", "peer": "192.0.2.1", "reads": "eager"}
+{"at": 11, "connection": 1, "bytes": "UE9TVCAvYSBIVFRQLzEuMQ0KSG9zdDogbG9jYWxob3N0DQpDb250ZW50LUxlbmd0aDogMA0KQ29ubmVjdGlvbjogY2xvc2UNCg0K"}
+{"at": 20, "connection": 2, "grant": "127.0.0.1:8082", "peer": "192.0.2.2", "reads": "eager"}
+{"at": 21, "connection": 2, "bytes": "REVMRVRFIC9hIEhUVFAvMS4xDQpIb3N0OiBsb2NhbGhvc3QNCkNvbnRlbnQtTGVuZ3RoOiAwDQpDb25uZWN0aW9uOiBjbG9zZQ0KDQo="}
