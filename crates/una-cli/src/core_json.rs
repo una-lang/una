@@ -24,7 +24,7 @@ use una_check::Header;
 use una_core::{
     Arm, Atom, Base, BinOp, Bound, CapOp, Clause, Constraint, Ctor, DataVariant, DecimalOp, Decl,
     Example, Expectation, Expr, FixedOp, Fun, HandlerOp, IntType, Label, LoopSource, MapOp, Module,
-    Path, Prim, Program, Refinement, Rhs, Signature, Source, Term, Type, Use,
+    Path, Prim, Program, Refinement, Rhs, Signature, Source, Term, TermArm, Type, Use,
 };
 use una_project::Edition;
 use una_syntax::{SourceDb, Span};
@@ -510,7 +510,28 @@ impl Writer<'_> {
                 "re" => self.term(re),
                 "im" => self.term(im),
             ),
+            // ADR 0147: the `when` of a `reflect` predicate's body, as the `case` of `Expr`.
+            Term::Case {
+                value,
+                arms,
+                otherwise,
+            } => node!(Case,
+                "value" => self.term(value),
+                "arms" => list(arms, |a| self.term_arm(a)),
+                "otherwise" => opt(otherwise.as_deref(), |t| self.term(t)),
+            ),
         }
+    }
+
+    fn term_arm(&self, arm: &TermArm) -> J {
+        J::Obj(vec![
+            ("ctor", self.ctor(&arm.ctor)),
+            (
+                "binds",
+                list(&arm.binds, |b| opt(b.as_ref(), |name| s(name))),
+            ),
+            ("body", self.term(&arm.body)),
+        ])
     }
 
     fn bin_op(&self, op: BinOp) -> J {

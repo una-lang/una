@@ -2889,6 +2889,7 @@ impl<'a> Checker<'_, 'a, '_> {
                     span,
                     symbol,
                     rl: self.ctx.rl,
+                    arm: self.ctx.arm.clone(),
                 });
         }
     }

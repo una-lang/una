@@ -8,7 +8,7 @@ use una_core::{
     Arm as CoreArm, Atom, Base, BinOp, Bound, CapOp as CoreCapOp, Clause as CoreClause, Ctor,
     DataVariant, Decl, Example, ExitTag, Expectation, Expr as CoreExpr, FloatOp, Fun,
     HandlerOp as CoreHandlerOp, Label, LoopSource, MapOp, Module as CoreModule, Name, Path, Prim,
-    Program, Refinement as CoreRefinement, Rhs, Signature, Source, Term, Type, Use,
+    Program, Refinement as CoreRefinement, Rhs, Signature, Source, Term, TermArm, Type, Use,
 };
 use una_syntax::ast::{
     Arg, BinaryOp, Block, BlockExpr, Body, CapBindingValue, Clause, ClauseKind, Convention,
@@ -2280,6 +2280,80 @@ impl<'e, 'a> Fx<'e, 'a> {
         }
     }
 
+    /// The `when` of a `reflect` predicate's body as a term (`spec/03 §4`, ADR 0147): the
+    /// variants, the fields and the binders are those that [`Self::when`] gives the code that
+    /// runs, from the same resolutions. The checker has already rejected every other pattern
+    /// and arm body (U2015); an arm that is not of this shape leaves the declaration not
+    /// elaborated, so no arm is ever left out of a definition. Linear in the body.
+    fn when_term(&mut self, when: &WhenExpr) -> Term {
+        let value = Box::new(self.term(&when.scrutinee));
+        let mut arms = Vec::new();
+        let mut otherwise = None;
+        for arm in &when.arms {
+            match &arm.pattern.kind {
+                PatternKind::Variant { binds, .. } => {
+                    let Some(Res::Ctor {
+                        kind,
+                        variant: Some(index),
+                    }) = self.res(arm.pattern.span)
+                    else {
+                        return self.outside();
+                    };
+                    let ctor = self.ctor(kind, Some(index));
+                    let fields = self
+                        .env
+                        .kinds
+                        .get(kind)
+                        .and_then(|k| k.variants.get(index))
+                        .map_or(0, |v| v.fields.len());
+                    let mark = self.scope.len();
+                    let mut slots: Vec<Option<Name>> = vec![None; fields];
+                    let order = self.order(arm.pattern.span);
+                    for (bind, field) in binds.iter().zip(order) {
+                        let local = bind.local.as_ref().unwrap_or(&bind.field);
+                        let binder = self.bind(self.name(local));
+                        if let Some(slot) = field.and_then(|f| slots.get_mut(f)) {
+                            *slot = Some(binder);
+                        }
+                    }
+                    let body = self.arm_term(&arm.body);
+                    self.scope.truncate(mark);
+                    arms.push(TermArm {
+                        ctor,
+                        binds: slots,
+                        body,
+                    });
+                }
+                PatternKind::Else => otherwise = Some(Box::new(self.arm_term(&arm.body))),
+                PatternKind::Literal(_) | PatternKind::Range(_) => return self.outside(),
+            }
+        }
+        Term::Case {
+            value,
+            arms,
+            otherwise,
+        }
+    }
+
+    /// The body of an arm of [`Self::when_term`]: one expression, or a nested `when`. An
+    /// expression alone in a block is the same body, which `una fmt` writes on one line.
+    fn arm_term(&mut self, body: &Body) -> Term {
+        match body {
+            Body::Line(expr) => self.term(expr),
+            Body::Block(block) => match block.stmts.as_slice() {
+                [Stmt::BlockExpr(BlockExpr::When(when))] => self.when_term(when),
+                [Stmt::Handled(handled)]
+                    if handled.with.is_empty()
+                        && handled.within.is_none()
+                        && handled.handlings.is_empty() =>
+                {
+                    self.term(&handled.expr)
+                }
+                _ => self.outside(),
+            },
+        }
+    }
+
     /// A form outside the refinement language, which the checker reports (U2014): the
     /// declaration is not elaborated.
     fn outside(&mut self) -> Term {
@@ -2474,12 +2548,20 @@ impl<'e, 'a> Fx<'e, 'a> {
                 let def = self.env.functions.get(id)?;
                 let params = self.params(&def.params);
                 let reflect = matches!(def.kind, FnKind::Predicate { reflect: true });
-                let formula = match (&predicate.body, reflect) {
+                let line = match (&predicate.body, reflect) {
                     (Body::Line(expr), true) => Some(self.term(expr)),
-                    (Body::Block(_), true) => Some(self.outside()),
-                    (_, false) => None,
+                    _ => None,
                 };
                 let body = self.body(&predicate.body);
+                // A block body is a `when` over a sum kind (ADR 0147). Its term is made after
+                // the body that runs, whose binders keep the names of the source.
+                let formula = match (&predicate.body, reflect) {
+                    (Body::Block(block), true) => Some(match block.stmts.as_slice() {
+                        [Stmt::BlockExpr(BlockExpr::When(when))] => self.when_term(when),
+                        _ => self.outside(),
+                    }),
+                    _ => line,
+                };
                 Decl::Pred {
                     name: def.name.to_owned(),
                     reflect,

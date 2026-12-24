@@ -2263,10 +2263,25 @@ impl<'a> Checker<'_, 'a, '_> {
 
     /// `when`: variant arms over a sum kind are exhaustive or end with `else` (U2007); arms
     /// that no value reaches are U2008; range and literal arms without `else`
-    /// leave an `exhaustive` obligation (`spec/10 §4`, `spec/12 §3`).
+    /// leave an `exhaustive` obligation (`spec/10 §4`, `spec/12 §3`). In the body of a
+    /// `reflect` predicate, from edition `0.6`, a `when` over a sum kind is in the refinement
+    /// language, and each arm that is not is U2015 on its own (`spec/03 §4`, ADR 0147).
     fn when(&mut self, when: &WhenExpr, expected: Option<&Ty>, role: Role<'_>, tail: bool) -> Ty {
-        self.outside_rl(when.span, || "`when`".to_owned());
+        let reflect = self.ctx.rl == Rl::Reflect && self.edition() >= Edition::V0_6;
+        if self.ctx.rl == Rl::Reflect && !reflect {
+            self.outside_rl_hint(
+                when.span,
+                || "`when`".to_owned(),
+                "; edition 0.6 admits a `when` over a sum kind here",
+            );
+        } else if !reflect {
+            self.outside_rl(when.span, || "`when`".to_owned());
+        }
+        let outer_arm = self.ctx.arm.clone();
         let scrutinee = self.expr(&when.scrutinee, None);
+        if reflect {
+            self.reflect_scrutinee(when, &scrutinee);
+        }
         // `when` branches on its scrutinee's top label (`spec/07 §3` rule 2).
         let label = self.top_of(&scrutinee);
         if tail {
@@ -2288,6 +2303,19 @@ impl<'a> Checker<'_, 'a, '_> {
         for arm in &when.arms {
             self.restore_taken(&before);
             let pattern = arm.pattern.span;
+            if reflect {
+                self.ctx.rl = Rl::Reflect;
+                self.ctx.arm = Some(self.report.text(pattern).to_owned());
+                match arm.pattern.kind {
+                    PatternKind::Literal(_) => {
+                        self.outside_rl(pattern, || "a literal pattern".to_owned());
+                    }
+                    PatternKind::Range(_) => {
+                        self.outside_rl(pattern, || "a range pattern".to_owned());
+                    }
+                    PatternKind::Variant { .. } | PatternKind::Else => {}
+                }
+            }
             if let Some(otherwise) = else_arm {
                 let mut diagnostic = self.report.make(
                     Code::U2008,
@@ -2492,6 +2520,16 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         self.restore_taken(&merged);
         self.restore_pc(saved);
+        if reflect {
+            self.ctx.rl = Rl::Reflect;
+            self.ctx.arm = outer_arm;
+            if !variant_arms && !value_arms {
+                self.outside_rl(when.span, || {
+                    "a `when` with no arm for a variant".to_owned()
+                });
+                self.ctx.rl = Rl::Reflect;
+            }
+        }
         if let Some(value) = &value {
             self.join_flows(value, arms);
         }
@@ -2523,6 +2561,49 @@ impl<'a> Checker<'_, 'a, '_> {
             value.with_label(&label)
         } else {
             value.with_label(&label.join(&super::ty::starred(&label)))
+        }
+    }
+
+    /// U2015 for a scrutinee that a `when` of a `reflect` predicate's body does not admit
+    /// (ADR 0147 rule 1), after its type `found` is known: it names a parameter, a binding of
+    /// an enclosing arm, or a path of record fields on one, so that the definition reads it as
+    /// a term, and its type is a sum kind that a package declares, `Option` or `Result`. A
+    /// scrutinee that has its own diagnostic gets no other, and neither does one of no sum
+    /// kind: each literal and range pattern is U2015, and a variant pattern is U2001. O(d) for
+    /// a path of d fields.
+    fn reflect_scrutinee(&mut self, when: &WhenExpr, found: &Ty) {
+        if self.ctx.rl != Rl::Reflect {
+            return;
+        }
+        let Some((kind, _)) = self.sum_of(found) else {
+            return;
+        };
+        let span = when.scrutinee.span;
+        let mut root = &when.scrutinee;
+        while let ExprKind::Paren(inner) | ExprKind::Field { target: inner, .. } = &root.kind {
+            root = inner;
+        }
+        let bound =
+            matches!(&root.kind, ExprKind::Name(ident) if self.local(self.name(ident)).is_some());
+        if !bound {
+            self.outside_rl_hint(
+                span,
+                || "this scrutinee".to_owned(),
+                "; examine a parameter, a binding of an arm, or a path of record fields on one",
+            );
+            return;
+        }
+        let admitted = self.env.kinds.get(kind).is_some_and(|def| {
+            self.env.in_package(def.module)
+                || (def.module == self.env.prelude && matches!(def.name, "Option" | "Result"))
+        });
+        if !admitted {
+            let name = self.env.kind_display(kind);
+            self.outside_rl_hint(
+                span,
+                || format!("a `when` over `{name}`"),
+                "; examine a value of a sum kind that a package declares, of `Option` or of `Result`",
+            );
         }
     }
 

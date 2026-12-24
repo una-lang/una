@@ -68,8 +68,8 @@ pub use ir::{
     Expectation, Expr, FixedOp, FloatOp, FloatResult, Fun, HOST_MODULE, HandlerOp, HashMapOp,
     HashSetOp, IntType, LIMIT_MODULE, LIMITER, Lock, LoopSource, MapOp, Module, Name, OnStop,
     PRELUDE_ENGINE_KINDS, PRELUDE_MODULE, Path, PreludeField, PreludeVariant, Prim, PriorityOp,
-    Profile, Program, Refinement, Rhs, SeqOp, SetOp, ShapeFun, Signature, Source, Term, Type, Use,
-    prelude_variants,
+    Profile, Program, Refinement, Rhs, SeqOp, SetOp, ShapeFun, Signature, Source, Term, TermArm,
+    Type, Use, prelude_variants,
 };
 /// The keyword of the test declaration in a module's edition (ADR 0105 rule 1 and its
 /// amendment of 2026-11-05): `example` in editions `0.1` and `0.2`, `test` from `0.3`. Not a
