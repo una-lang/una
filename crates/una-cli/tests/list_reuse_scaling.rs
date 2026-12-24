@@ -65,6 +65,9 @@ add(edit items: List[Int], value: Int) -> Unit
   if items.len > 0
     edit items.set(index: 0, item: value)
 
+--- Two empty lists, which only the result holds.
+two_rows() -> List[List[Int]] = [[], []]
+
 --- An `if` that appends, then an append.
 add_twice(edit items: List[Int], value: Int) -> Unit
 =
@@ -188,10 +191,18 @@ fn main_body(shape: &str, n: usize) -> String {
         "swap_out_of_map" => format!(
             "  var groups: Map[Int, List[Int]] = empty_map()\n  for value in 1..{n}\n    var group = groups.get(key: 0).or_else(default: [])\n    edit groups.set(key: 0, value: [])\n    group = group.append(item: value)\n    edit groups.set(key: 0, value: group)\n  const kept = groups.get(key: 0).or_else(default: [])\n  const last = kept.at(index: {n} - 1).or_else(default: 0)\n  @console.print(\"{{kept.len}} {{last}}\")\n"
         ),
-        // The same out of an element of a list of lists.
-        "swap_out_of_list" => format!(
-            "  var rows: List[List[Int]] = [[], []]\n  for value in 1..{n}\n    var row = rows.at(index: 1).or_else(default: [])\n    if 1 < rows.len\n      edit rows.set(index: 1, item: [])\n    row = row.append(item: value)\n    if 1 < rows.len\n      edit rows.set(index: 1, item: row)\n  const kept = rows.at(index: 1).or_else(default: [])\n  const last = kept.at(index: {n} - 1).or_else(default: 0)\n  @console.print(\"{{kept.len}} {{last}}\")\n"
-        ),
+        // The same out of an element of a list of lists, made by a helper or by a literal here:
+        // the names that Core gives the literal's items live as long as `main`'s scope.
+        "swap_out_of_list" | "swap_out_of_literal" => {
+            let rows = if shape == "swap_out_of_list" {
+                "two_rows()"
+            } else {
+                "[[], []]"
+            };
+            format!(
+                "  var rows: List[List[Int]] = {rows}\n  for value in 1..{n}\n    var row = rows.at(index: 1).or_else(default: [])\n    if 1 < rows.len\n      edit rows.set(index: 1, item: [])\n    row = row.append(item: value)\n    if 1 < rows.len\n      edit rows.set(index: 1, item: row)\n  const kept = rows.at(index: 1).or_else(default: [])\n  const last = kept.at(index: {n} - 1).or_else(default: 0)\n  @console.print(\"{{kept.len}} {{last}}\")\n"
+            )
+        }
         // The same at a new key in each turn, where the default is the list that grows.
         "swap_default" => format!(
             "  var groups: Map[Int, List[Int]] = empty_map()\n  for value in 1..{n}\n    var group = groups.get(key: value).or_else(default: [])\n    group = group.append(item: value)\n    edit groups.set(key: value, value: group)\n  const kept = groups.get(key: {n}).or_else(default: [])\n  const last = kept.at(index: 0).or_else(default: 0)\n  @console.print(\"{{groups.len}} {{last}}\")\n"
@@ -249,7 +260,9 @@ fn expected(shape: &str, n: usize) -> String {
         "kept_in_record" | "kept_in_map" => {
             format!("{} {} {} {}", not_thirds(n), not_thirds(n - 1), n - 1, n)
         }
-        "swap_out_of_map" | "swap_out_of_list" | "swap_default" => format!("{n} {n}"),
+        "swap_out_of_map" | "swap_out_of_list" | "swap_out_of_literal" | "swap_default" => {
+            format!("{n} {n}")
+        }
         // `before` is the list before the turn's append: `value - 1` items.
         "swap_option_kept" | "swap_slot_kept" => format!("{n} {}", (n - 1) * n / 2),
         // The sum of `value - 1` over the turns 2 to n.
@@ -484,6 +497,29 @@ fn a_list_swapped_out_of_a_map_value_copies_no_list_in_either_engine_3302() {
 #[test]
 fn a_list_swapped_out_of_a_list_element_copies_no_list_in_either_engine_3302() {
     copies_no_list("swap_out_of_list");
+}
+
+/// One copy, of the empty list in the first turn, at every size, and none in a later turn. Core
+/// names each item of a list literal before the list takes it (`let t = [] in [.., t]`), and
+/// that name holds the item to the end of its scope, here `main`'s: so the first list swapped
+/// out has a second holder. The turn puts a list back that no name holds.
+/// `swap_out_of_list` is the same program with its literal in a helper, whose names end before
+/// the loop: it makes no copy, so the literal's name is what makes this one.
+#[test]
+fn a_list_swapped_out_of_a_list_literal_is_copied_in_the_first_turn_alone_3302() {
+    for n in SIZES {
+        let with_control = 2;
+        assert_eq!(
+            native_run("swap_out_of_literal", n),
+            with_control,
+            "{n}: native copies, the first turn's and the control's"
+        );
+        assert_eq!(
+            interpreted_run("swap_out_of_literal", n),
+            with_control,
+            "{n}: interpreter copies, the first turn's and the control's"
+        );
+    }
 }
 
 #[test]
