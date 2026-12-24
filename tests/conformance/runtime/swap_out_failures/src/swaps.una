@@ -1,0 +1,106 @@
+-- test: a list swapped out of a map value or a list element by hand, by `or_else` at the last use of its option, is the program's alone: a failure after the swap leaves the caller's map as it was, a closure, a default or another option that holds the list keeps its old value, and an absent key gives the default, in both engines (#3302, spec/17 §7, spec/14 §1)
+-- spec: spec/17 §7
+-- grant: console
+-- expect: run-output "kept: {1: [1, 2, 3]}"
+-- expect: run-output "failed: {1: [1, 2, 3]}"
+-- expect: run-output "absent: {1: [1, 2, 3], 2: [9]}"
+-- expect: run-output "closure: 3 [1, 2, 3, 4]"
+-- expect: run-output "option: [1, 2, 3, 4] [1, 2, 3, 4, 5]"
+-- expect: run-output "text: ab a"
+-- expect: run-output "row: [[1, 2]] []"
+-- expect: run-output "default: [0] [1, 2, 3, 4, 6] [0, 1]"
+-- expect: run-output "names: [1, 2, 3, 4] [1, 2, 3, 4, 7]"
+-- expect: run-output "captured: [1, 2, 3, 4] [1, 2, 3, 4, 8]"
+-- expect: run-output "generic: [1, 2, 3, 4, 9] [[1, 2, 3, 4], [0]] [0, 2] [0]"
+-- expect: run-output "last: {1: [1, 2, 3, 4], 2: [9]}"
+module swaps
+
+pub kind Limit = | Full
+
+--- Swaps the list of `key` out of `groups`, adds `item` and puts it back; fails between the
+--- two when `item` is over 9.
+add(edit groups: Map[Int, List[Int]], key: Int, item: Int) -> Unit
+  fails Limit
+=
+  var group = groups.get(key: key).or_else(default: [])
+  edit groups.set(key: key, value: [])
+  group = group.append(item: item)
+  if item > 9
+    fail Full
+  edit groups.set(key: key, value: group)
+
+--- The first item of `xs`, or `d`: `or_else` over a type parameter, at the last use of an
+--- option made here.
+first_or[T](xs: List[T], d: T) -> T
+=
+  const o = xs.first()
+  o.or_else(default: d)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var groups: Map[Int, List[Int]] = empty_map()
+  for item in 1..3
+    add(edit groups, key: 1, item: item)
+      if error use unit
+  @console.print("kept: {groups}")
+  add(edit groups, key: 1, item: 10)
+    if error use unit
+  add(edit groups, key: 2, item: 11)
+    if error use unit
+  @console.print("failed: {groups}")
+  add(edit groups, key: 2, item: 9)
+    if error use unit
+  @console.print("absent: {groups}")
+  var first = groups.get(key: 1).or_else(default: [])
+  const held = first
+  const size = fn() -> held.len
+  first = first.append(item: 4)
+  @console.print("closure: {size()} {first}")
+  edit groups.set(key: 1, value: first)
+  const found = groups.get(key: 1)
+  var second = found.or_else(default: [])
+  second = second.append(item: 5)
+  const before = found.or_else(default: [])
+  @console.print("option: {before} {second}")
+  var names: Map[Int, Text] = empty_map()
+  edit names.set(key: 1, value: "a")
+  var name = names.get(key: 1).or_else(default: "none")
+  name = "{name}b"
+  const kept = names.get(key: 1).or_else(default: "none")
+  @console.print("text: {name} {kept}")
+  var rows: List[List[Int]] = [[1]]
+  var row = rows.at(index: 0).or_else(default: [])
+  row = row.append(item: 2)
+  if 0 < rows.len
+    edit rows.set(index: 0, item: row)
+  const beyond = rows.at(index: 7).or_else(default: [])
+  @console.print("row: {rows} {beyond}")
+  -- `base`, a default that another name still holds, under `Some` and under `None`.
+  const base = [0]
+  var grown = groups.get(key: 1).or_else(default: base)
+  grown = grown.append(item: 6)
+  var fresh = groups.get(key: 8).or_else(default: base)
+  fresh = fresh.append(item: 1)
+  @console.print("default: {base} {grown} {fresh}")
+  -- One option under two names.
+  const one = groups.get(key: 1)
+  const two = one
+  var taken = two.or_else(default: [])
+  taken = taken.append(item: 7)
+  const left = one.or_else(default: [])
+  @console.print("names: {left} {taken}")
+  -- An option that a closure holds too, at its last use here.
+  const both = groups.get(key: 1)
+  const peek = fn() -> both.or_else(default: [])
+  var mine = both.or_else(default: [])
+  mine = mine.append(item: 8)
+  @console.print("captured: {peek()} {mine}")
+  const rest = [left, base]
+  var chosen = first_or(rest, d: [])
+  chosen = chosen.append(item: 9)
+  const nothing: List[List[Int]] = []
+  var other = first_or(nothing, d: base)
+  other = other.append(item: 2)
+  @console.print("generic: {chosen} {rest} {other} {base}")
+  @console.print("last: {groups}")

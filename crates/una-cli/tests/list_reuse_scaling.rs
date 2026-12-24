@@ -15,7 +15,9 @@
 //! never read as no copy). Each count must be exactly that one copy, at both sizes: before the
 //! fix each grew by one per turn. A loop whose turns were already linear, followed by one
 //! update of its list, copies nothing either: the loop's tuple is unpacked, so the update after
-//! it no longer copies (#2982's native cause).
+//! it no longer copies (#2982's native cause). A list swapped out of a map value or a list
+//! element by hand grows in place too (#3302): `or_else` at the last use of its option takes the
+//! list out of the option.
 //! Each check reads only its own counter: other notes of the debug runtime are ignored, and a
 //! leak or a use of a released value still fails the run's exit status (ADR 0107 §9).
 //!
@@ -62,6 +64,9 @@ add(edit items: List[Int], value: Int) -> Unit
     items = items.append(item: value)
   if items.len > 0
     edit items.set(index: 0, item: value)
+
+--- Two empty lists, which only the result holds.
+two_rows() -> List[List[Int]] = [[], []]
 
 --- An `if` that appends, then an append.
 add_twice(edit items: List[Int], value: Int) -> Unit
@@ -181,6 +186,36 @@ fn main_body(shape: &str, n: usize) -> String {
         "kept_in_closure" => format!(
             "  var items: List[Int] = []\n  var seen = 0\n  for value in 1..{n}\n    const snapshot = items\n    const peek = fn() -> snapshot.at(index: 0).or_else(default: 0)\n    add(edit items, value)\n    seen = seen + peek()\n  @console.print(\"{{items.len}} {{seen}}\")\n"
         ),
+        // #3302: a list swapped out of a map value by hand: read it, empty the slot, append, and
+        // put it back.
+        "swap_out_of_map" => format!(
+            "  var groups: Map[Int, List[Int]] = empty_map()\n  for value in 1..{n}\n    var group = groups.get(key: 0).or_else(default: [])\n    edit groups.set(key: 0, value: [])\n    group = group.append(item: value)\n    edit groups.set(key: 0, value: group)\n  const kept = groups.get(key: 0).or_else(default: [])\n  const last = kept.at(index: {n} - 1).or_else(default: 0)\n  @console.print(\"{{kept.len}} {{last}}\")\n"
+        ),
+        // The same out of an element of a list of lists, made by a helper or by a literal here:
+        // the names that Core gives the literal's items live as long as `main`'s scope.
+        "swap_out_of_list" | "swap_out_of_literal" => {
+            let rows = if shape == "swap_out_of_list" {
+                "two_rows()"
+            } else {
+                "[[], []]"
+            };
+            format!(
+                "  var rows: List[List[Int]] = {rows}\n  for value in 1..{n}\n    var row = rows.at(index: 1).or_else(default: [])\n    if 1 < rows.len\n      edit rows.set(index: 1, item: [])\n    row = row.append(item: value)\n    if 1 < rows.len\n      edit rows.set(index: 1, item: row)\n  const kept = rows.at(index: 1).or_else(default: [])\n  const last = kept.at(index: {n} - 1).or_else(default: 0)\n  @console.print(\"{{kept.len}} {{last}}\")\n"
+            )
+        }
+        // The same at a new key in each turn, where the default is the list that grows.
+        "swap_default" => format!(
+            "  var groups: Map[Int, List[Int]] = empty_map()\n  for value in 1..{n}\n    var group = groups.get(key: value).or_else(default: [])\n    group = group.append(item: value)\n    edit groups.set(key: value, value: group)\n  const kept = groups.get(key: {n}).or_else(default: [])\n  const last = kept.at(index: 0).or_else(default: 0)\n  @console.print(\"{{groups.len}} {{last}}\")\n"
+        ),
+        // The twin of `swap_out_of_map`: `found`, the option, is read again after the append, so
+        // it still holds the list, which every turn after the first copies.
+        "swap_option_kept" => format!(
+            "  var groups: Map[Int, List[Int]] = empty_map()\n  var seen = 0\n  for value in 1..{n}\n    const found = groups.get(key: 0)\n    var group = found.or_else(default: [])\n    edit groups.set(key: 0, value: [])\n    group = group.append(item: value)\n    edit groups.set(key: 0, value: group)\n    const before = found.or_else(default: [])\n    seen = seen + before.len\n  const kept = groups.get(key: 0).or_else(default: [])\n  @console.print(\"{{kept.len}} {{seen}}\")\n"
+        ),
+        // The twin whose slot keeps the list: the map holds it at the append.
+        "swap_slot_kept" => format!(
+            "  var groups: Map[Int, List[Int]] = empty_map()\n  var seen = 0\n  for value in 1..{n}\n    var group = groups.get(key: 0).or_else(default: [])\n    group = group.append(item: value)\n    const before = groups.get(key: 0).or_else(default: [])\n    seen = seen + before.len\n    edit groups.set(key: 0, value: group)\n  const kept = groups.get(key: 0).or_else(default: [])\n  @console.print(\"{{kept.len}} {{seen}}\")\n"
+        ),
         other => panic!("no shape {other}"),
     };
     format!("{HELPERS}\npub main() -> Unit\n  uses @console: Console[print]\n=\n{body}{CONTROL}")
@@ -225,6 +260,11 @@ fn expected(shape: &str, n: usize) -> String {
         "kept_in_record" | "kept_in_map" => {
             format!("{} {} {} {}", not_thirds(n), not_thirds(n - 1), n - 1, n)
         }
+        "swap_out_of_map" | "swap_out_of_list" | "swap_out_of_literal" | "swap_default" => {
+            format!("{n} {n}")
+        }
+        // `before` is the list before the turn's append: `value - 1` items.
+        "swap_option_kept" | "swap_slot_kept" => format!("{n} {}", (n - 1) * n / 2),
         // The sum of `value - 1` over the turns 2 to n.
         "kept_in_closure" => format!("{} {}", not_thirds(n), (n - 1) * n / 2),
         other => panic!("no shape {other}"),
@@ -447,4 +487,74 @@ fn a_list_kept_by_another_binding_at_each_turn_is_copied_and_keeps_its_value() {
 fn a_list_held_between_two_updates_of_a_turn_is_copied_and_keeps_its_value() {
     // Every turn's `set` updates a list that `before` holds.
     copies_once_per_turn("held_between", |n| n - 1);
+}
+
+#[test]
+fn a_list_swapped_out_of_a_map_value_copies_no_list_in_either_engine_3302() {
+    copies_no_list("swap_out_of_map");
+}
+
+#[test]
+fn a_list_swapped_out_of_a_list_element_copies_no_list_in_either_engine_3302() {
+    copies_no_list("swap_out_of_list");
+}
+
+/// One copy, of the empty list in the first turn, at every size, and none in a later turn. Core
+/// names each item of a list literal before the list takes it (`let t = [] in [.., t]`), and
+/// that name holds the item to the end of its scope, here `main`'s: so the first list swapped
+/// out has a second holder. The turn puts a list back that no name holds.
+/// `swap_out_of_list` is the same program with its literal in a helper, whose names end before
+/// the loop: it makes no copy, so the literal's name is what makes this one.
+#[test]
+fn a_list_swapped_out_of_a_list_literal_is_copied_in_the_first_turn_alone_3302() {
+    for n in SIZES {
+        let with_control = 2;
+        assert_eq!(
+            native_run("swap_out_of_literal", n),
+            with_control,
+            "{n}: native copies, the first turn's and the control's"
+        );
+        assert_eq!(
+            interpreted_run("swap_out_of_literal", n),
+            with_control,
+            "{n}: interpreter copies, the first turn's and the control's"
+        );
+    }
+}
+
+#[test]
+fn a_default_that_grows_copies_no_list_in_either_engine_3302() {
+    copies_no_list("swap_default");
+}
+
+/// Asserts that `shape`, a control whose list another value still holds at each append, makes
+/// `native(n)` native copies at each size, the control's one included, and at least one per
+/// turn after the first in the interpreter: `or_else` takes nothing out of an option or a slot
+/// that is read again. Before #3302 `swap_slot_kept` made one native copy more, of the default
+/// in its first turn; the count of `swap_option_kept` is unchanged.
+fn keeps_its_copies(shape: &str, native: impl Fn(usize) -> usize) {
+    for n in SIZES {
+        assert_eq!(
+            native_run(shape, n),
+            native(n),
+            "{shape} {n}: native copies"
+        );
+        let interpreted = interpreted_run(shape, n);
+        assert!(
+            interpreted >= n,
+            "{shape} {n}: the interpreter copied {interpreted} lists, the control's one included"
+        );
+    }
+}
+
+/// A copy per turn, the first included: `found` keeps the call from taking the default over.
+#[test]
+fn a_list_whose_option_is_read_again_is_copied_and_keeps_its_value_3302() {
+    keeps_its_copies("swap_option_kept", |n| n + 1);
+}
+
+/// A copy per turn after the first, which has no list in the slot and takes the default over.
+#[test]
+fn a_list_that_its_map_slot_still_holds_is_copied_and_keeps_its_value_3302() {
+    keeps_its_copies("swap_slot_kept", |n| n);
 }
