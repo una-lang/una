@@ -100,18 +100,21 @@ impl Commands for Fake {
     }
 }
 
-/// A root of this test binary, with a package directory and a link out of it.
+/// The root of this file's tests, with a package directory and a link out of it. Tests may run
+/// at the same time, each in a process of its own, so another one may have made either first.
 fn root() -> Root {
-    static MADE: std::sync::Once = std::sync::Once::new();
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("una-mcp-session");
     let dir = base.join("root");
-    MADE.call_once(|| {
-        std::fs::create_dir_all(dir.join("pkg")).unwrap();
-        #[cfg(unix)]
-        if std::fs::symlink_metadata(dir.join("out")).is_err() {
-            std::os::unix::fs::symlink("..", dir.join("out")).unwrap();
+    std::fs::create_dir_all(dir.join("pkg")).unwrap();
+    #[cfg(unix)]
+    {
+        let link = dir.join("out");
+        match std::os::unix::fs::symlink("..", &link) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            made => made.unwrap(),
         }
-    });
+        assert_eq!(std::fs::read_link(&link).unwrap(), PathBuf::from(".."));
+    }
     Root::open(&dir, None).unwrap()
 }
 
