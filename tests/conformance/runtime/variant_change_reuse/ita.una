@@ -1,0 +1,8 @@
+ita variant_change_reuse
+  version 0.1.0
+  edition 0.5
+
+run
+  entry variant_change_reuse
+  grants
+    console
