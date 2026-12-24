@@ -27,6 +27,8 @@ const SESSION_ENDED: &str = "the session ended before the call";
 enum Event {
     /// A message of the client.
     Message(Value),
+    /// A message of the client with a repeated key.
+    Repeated(Value),
     /// A message that was refused and dropped; the input goes on.
     Dropped(Refusal),
     /// A line that was refused, after which the input is read no further.
@@ -100,6 +102,7 @@ pub fn serve(
             let (event, last) = match read_message(&mut *input) {
                 Ok(Some(message)) => (Event::Message(message), false),
                 Ok(None) => (Event::End, true),
+                Err(Refused::Repeated(message)) => (Event::Repeated(message), false),
                 Err(Refused::Message(refusal)) => (Event::Dropped(refusal), false),
                 Err(Refused::Stream(refusal)) => (Event::Refused(refusal), true),
                 Err(Refused::Input(error)) => (Event::Failed(error), true),
@@ -154,7 +157,8 @@ impl Session<'_, '_, '_> {
     fn run(&mut self, receiver: &mpsc::Receiver<Event>) -> io::Result<Ended> {
         loop {
             match self.next(receiver) {
-                Event::Message(message) => self.message(message)?,
+                Event::Message(message) => self.message(Incoming::read(message))?,
+                Event::Repeated(message) => self.message(Incoming::repeated(&message))?,
                 Event::Dropped(refusal) => {
                     self.dropped += 1;
                     self.report(&refusal_diagnostic(refusal, true));
@@ -198,8 +202,9 @@ impl Session<'_, '_, '_> {
         }
     }
 
-    /// The next event. When the running call's time limit passes first, the call is cancelled,
-    /// and the wait goes on for what comes next, its end included.
+    /// The next event. Once the running call's time limit has passed, the call is cancelled before
+    /// anything more is received, so a client that keeps sending cannot hold the limit off, and
+    /// the wait goes on for what comes next, the call's end included.
     fn next(&mut self, receiver: &mpsc::Receiver<Event>) -> Event {
         // The session holds a sender, so the channel never disconnects; were it to, the session
         // would end.
@@ -207,14 +212,17 @@ impl Session<'_, '_, '_> {
             && let Some(deadline) = running.deadline
         {
             let left = deadline.saturating_duration_since(Instant::now());
-            match receiver.recv_timeout(left) {
-                Ok(event) => return event,
-                Err(RecvTimeoutError::Disconnected) => return Event::End,
-                Err(RecvTimeoutError::Timeout) => running.cancel(format!(
-                    "the call passed its time limit of {} s",
-                    self.settings.call_limit.as_secs()
-                )),
+            if !left.is_zero() {
+                match receiver.recv_timeout(left) {
+                    Ok(event) => return event,
+                    Err(RecvTimeoutError::Disconnected) => return Event::End,
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
             }
+            running.cancel(format!(
+                "the call passed its time limit of {} s",
+                self.settings.call_limit.as_secs()
+            ));
         }
         receiver.recv().unwrap_or(Event::End)
     }
@@ -248,8 +256,8 @@ impl Session<'_, '_, '_> {
     }
 
     /// Handles one message of the client.
-    fn message(&mut self, message: Value) -> io::Result<()> {
-        match Incoming::read(message) {
+    fn message(&mut self, message: Incoming) -> io::Result<()> {
+        match message {
             Incoming::Nothing => Ok(()),
             Incoming::Invalid(id, error) => self.refuse(id.as_ref(), &error),
             Incoming::Cancel(id) => self.cancel(&id),

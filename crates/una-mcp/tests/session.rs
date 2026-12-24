@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, Cursor, Read};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -114,12 +114,27 @@ struct Script {
     steps: std::vec::IntoIter<Step>,
     started: mpsc::Receiver<()>,
     current: Cursor<Vec<u8>>,
+    /// Until when the step that runs sends `ping`s.
+    flood: Option<Instant>,
+}
+
+impl Script {
+    fn new(steps: Vec<Step>, started: mpsc::Receiver<()>) -> Script {
+        Script {
+            steps: steps.into_iter(),
+            started,
+            current: Cursor::new(Vec::new()),
+            flood: None,
+        }
+    }
 }
 
 enum Step {
     Line(String),
     /// Waits for a blocking call to start.
     Wait,
+    /// Sends one `ping` after another for this long.
+    Flood(Duration),
     /// Keeps the input open until this end is dropped or told.
     Hold(mpsc::Receiver<()>),
 }
@@ -131,8 +146,14 @@ impl Read for Script {
             if read > 0 {
                 return Ok(read);
             }
+            if self.flood.is_some_and(|until| Instant::now() < until) {
+                let ping = json!({ "jsonrpc": "2.0", "id": "flood", "method": "ping" });
+                self.current = Cursor::new(format!("{ping}\n").into_bytes());
+                continue;
+            }
             match self.steps.next() {
                 None => return Ok(0),
+                Some(Step::Flood(long)) => self.flood = Instant::now().checked_add(long),
                 Some(Step::Line(line)) => self.current = Cursor::new(line.into_bytes()),
                 Some(Step::Wait) => self.started.recv().unwrap(),
                 Some(Step::Hold(until)) => {
@@ -157,11 +178,7 @@ fn run_with(steps: Vec<Step>, settings: &Settings) -> Ran {
         started: Some(Mutex::new(sender)),
         ..Fake::default()
     };
-    let input: Box<dyn BufRead + Send> = Box::new(BufReader::new(Script {
-        steps: steps.into_iter(),
-        started,
-        current: Cursor::new(Vec::new()),
-    }));
+    let input: Box<dyn BufRead + Send> = Box::new(BufReader::new(Script::new(steps, started)));
     let (mut output, mut log) = (Vec::new(), Vec::new());
     let ended = serve(input, &mut output, &mut log, &fake, settings).unwrap();
     let output = String::from_utf8(output).unwrap();
@@ -217,11 +234,7 @@ fn answered(messages: &[Value], expected: usize) -> Ran {
     };
     let mut steps: Vec<Step> = messages.iter().map(line).collect();
     steps.push(Step::Hold(hold));
-    let input = Box::new(BufReader::new(Script {
-        steps: steps.into_iter(),
-        started,
-        current: Cursor::new(Vec::new()),
-    }));
+    let input = Box::new(BufReader::new(Script::new(steps, started)));
     let mut output = Counted {
         bytes: Vec::new(),
         lines: 0,
@@ -601,14 +614,75 @@ fn a_call_past_its_time_limit_is_cancelled_and_the_next_one_runs() {
         drop(release);
     });
     let ran = run_with(
-        vec![line(&explain(1, "BLOCK")), Step::Wait, Step::Hold(hold)],
+        vec![
+            line(&explain(1, "BLOCK")),
+            line(&explain(2, "OK")),
+            Step::Wait,
+            Step::Hold(hold),
+        ],
         &limited,
     );
     closer.join().unwrap();
-    assert_eq!(ran.responses.len(), 1);
+    assert_eq!(ran.responses.len(), 2);
+    assert_eq!(ran.responses[0]["id"], 1);
     assert_eq!(code(&ran.responses[0]), -32800);
     let message = ran.responses[0]["error"]["message"].as_str().unwrap();
     assert!(message.contains("time limit"), "{message}");
+    // The next one is served. Its own limit is as short, so it may pass it too.
+    assert_eq!(ran.responses[1]["id"], 2);
+    assert_eq!(ran.calls.len(), 2);
+}
+
+#[test]
+fn a_client_that_keeps_sending_does_not_hold_the_time_limit_off() {
+    let limited = Settings {
+        call_limit: Duration::from_millis(1),
+        ..settings()
+    };
+    let ran = run_with(
+        vec![
+            line(&explain(1, "BLOCK")),
+            Step::Wait,
+            Step::Flood(Duration::from_millis(300)),
+        ],
+        &limited,
+    );
+    let ended = ran.responses.iter().find(|r| r["id"] == 1).unwrap();
+    let message = ended["error"]["message"].as_str().unwrap();
+    assert!(message.contains("time limit"), "{message}");
+}
+
+/// `{"write":false,"write":true}` is neither: the message is refused, and nothing runs.
+#[test]
+fn a_message_with_a_repeated_key_is_refused() {
+    let request = |arguments: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"_meta":{},"name":"fmt","arguments":{arguments}}}}}"#,
+            meta()
+        ) + "\n"
+    };
+    let ran = run_with(
+        vec![
+            Step::Line(request(r#"{"write":false,"write":true}"#)),
+            Step::Line(request(r#"{"path":"pkg","path":"pkg"}"#)),
+            // A notification gets no response, whatever it holds.
+            Step::Line("{\"jsonrpc\":\"2.0\",\"method\":\"x\",\"method\":\"y\"}\n".to_owned()),
+            Step::Line("[{\"a\":1,\"a\":2}]\n".to_owned()),
+        ],
+        &settings(),
+    );
+    let refused: Vec<(Option<&Value>, i64)> = ran
+        .responses
+        .iter()
+        .map(|response| (response.get("id"), code(response)))
+        .collect();
+    let id = json!(1);
+    assert_eq!(
+        refused,
+        [(Some(&id), -32600), (Some(&id), -32600), (None, -32600)]
+    );
+    assert!(ran.calls.is_empty());
+    assert_eq!(ran.ended, Ended::Normally { dropped: 0 });
 }
 
 #[test]
@@ -692,11 +766,7 @@ fn an_output_that_fails_ends_the_session_and_its_call() {
         Step::Wait,
         line(&json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" })),
     ];
-    let input = Box::new(BufReader::new(Script {
-        steps: steps.into_iter(),
-        started,
-        current: Cursor::new(Vec::new()),
-    }));
+    let input = Box::new(BufReader::new(Script::new(steps, started)));
     let error = serve(
         input,
         &mut Closed,

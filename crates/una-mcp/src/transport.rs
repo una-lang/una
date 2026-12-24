@@ -51,6 +51,9 @@ pub(crate) enum Refused {
     /// The message is past [`MAX_DEPTH`] or [`MAX_VALUES`]. Its line was read whole, so the
     /// next message starts where it should and the input can still be read.
     Message(Refusal),
+    /// An object of the message has two members of one key. The parser keeps the last of them, so
+    /// this is not what the client may have shown to its user: the message is refused whole.
+    Repeated(Value),
     /// The line is past [`MAX_MESSAGE`], is not JSON or is cut short: the peer does not speak
     /// the protocol, and the input is read no further.
     Stream(Refusal),
@@ -64,17 +67,34 @@ pub(crate) fn read_message(input: &mut dyn BufRead) -> Result<Option<Value>, Ref
     let Some(line) = read_line(input)? else {
         return Ok(None);
     };
-    json_bounds::check_shape(&line, MAX_DEPTH, MAX_VALUES).map_err(|past| {
+    let written = json_bounds::check_shape(&line, MAX_DEPTH, MAX_VALUES).map_err(|past| {
         Refused::Message(Refusal {
             reason: past.reason,
             limit: Some(past.limit),
         })
     })?;
-    serde_json::from_slice(&line).map(Some).map_err(|error| {
+    let message: Value = serde_json::from_slice(&line).map_err(|error| {
         // The parser's message quotes no byte of the line today; it is escaped all the same.
         let error = una_diag::text::quoted(&error.to_string(), MAX_QUOTED);
         Refused::Stream(Refusal::form(format!("a line that is not JSON: {error}")))
-    })
+    })?;
+    // The count of a JSON text is exact, and the parser drops a value only when a later member
+    // has its key.
+    if values(&message) == written {
+        Ok(Some(message))
+    } else {
+        Err(Refused::Repeated(message))
+    }
+}
+
+/// The values of `value`, as [`json_bounds::check_shape`] counts them in a text: its own, and
+/// those of each element and each member. O(n), nested at most [`MAX_DEPTH`] deep.
+fn values(value: &Value) -> usize {
+    1 + match value {
+        Value::Array(elements) => elements.iter().map(values).sum(),
+        Value::Object(members) => members.values().map(values).sum(),
+        _ => 0,
+    }
 }
 
 /// Reads one line, without the line feed that ends it: `None` at the end of the input before
@@ -149,6 +169,7 @@ mod tests {
             Err(Refused::Message(refusal)) => (refusal, true),
             Err(Refused::Stream(refusal)) => (refusal, false),
             Err(Refused::Input(error)) => panic!("an error of the input: {error}"),
+            Err(Refused::Repeated(message)) => panic!("a repeated key: {message}"),
             Ok(message) => panic!("accepted: {message:?}"),
         }
     }
@@ -224,6 +245,35 @@ mod tests {
                 read_message(&mut input).unwrap(),
                 Some(serde_json::json!({}))
             );
+        }
+    }
+
+    #[test]
+    fn a_repeated_key_refuses_the_message_and_the_next_one_is_read() {
+        for text in [
+            r#"{"a":1,"a":1}"#,
+            r#"{"a":{"write":false,"write":true}}"#,
+            // The same key, written in two ways.
+            r#"[{"a":1,"\u0061":[2,3]}]"#,
+        ] {
+            let mut input = Cursor::new(format!("{text}\n{{}}\n"));
+            assert!(
+                matches!(read_message(&mut input), Err(Refused::Repeated(_))),
+                "{text}"
+            );
+            assert_eq!(
+                read_message(&mut input).unwrap(),
+                Some(serde_json::json!({}))
+            );
+        }
+        for text in [
+            r#"{"a":{"a":1},"b":[{"a":1},{"a":1}]}"#,
+            r#"{"a":[],"b":{},"c":[[],{}],"d":"\",\"a\":1"}"#,
+            "[ ]",
+            "null",
+        ] {
+            let read = read_message(&mut Cursor::new(format!("{text}\n")));
+            assert!(matches!(read, Ok(Some(_))), "{text}");
         }
     }
 

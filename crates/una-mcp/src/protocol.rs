@@ -128,6 +128,19 @@ pub(crate) enum Incoming {
 }
 
 impl Incoming {
+    /// What `message` is, of which an object has a key twice: an invalid request, or nothing when
+    /// it is a notification, which gets no response.
+    pub(crate) fn repeated(message: &Value) -> Incoming {
+        let id = message.get("id");
+        if id.is_none() && message.get("method").is_some_and(Value::is_string) {
+            return Incoming::Nothing;
+        }
+        Incoming::Invalid(
+            id.and_then(Id::new),
+            RpcError::invalid_request("an object of the message has two members of one key"),
+        )
+    }
+
     /// Reads `message`.
     pub(crate) fn read(message: Value) -> Incoming {
         let Value::Object(mut message) = message else {
