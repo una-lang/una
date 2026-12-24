@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# Before a push (CONTRIBUTING.md, "Git hooks"): the hook already in the git directory, then no
+# direct push to main, then the repository rules that need no build. The rules run the scripts of
+# origin/main on the files of the checkout; nothing of the checkout is run.
+set -u
+
+# One entry only: a hook that leads back here would never end. This refuses, whatever the mode.
+if [ -n "${UNA_IN_PRE_PUSH:-}" ]; then
+    echo "pre-push: entered again from inside itself; refused" >&2
+    exit 1
+fi
+export UNA_IN_PRE_PUSH=1
+
+# The exact bytes of standard input, which both the earlier hook and this one read.
+input=$(cat && echo .) || exit 1
+input=${input%.}
+
+# First, and before anything that could fail: the hook already in the git directory. Its refusal
+# is this hook's refusal, and one that git would not run refuses the push.
+common=$(git rev-parse --git-common-dir) || {
+    echo "pre-push: cannot find the git directory; push refused" >&2
+    exit 1
+}
+prior=$common/hooks/pre-push
+if { [ -e "$prior" ] || [ -L "$prior" ]; } && [ ! -x "$prior" ]; then
+    echo "pre-push: $prior is not executable; push refused" >&2
+    echo "  repair: chmod +x it, or remove it" >&2
+    exit 1
+fi
+if [ -x "$prior" ] && ! [ "$prior" -ef "$0" ]; then
+    printf '%s' "$input" | "$prior" "$@" || exit $?
+fi
+
+LIB_OK=""
+. "${0%/*}/lib.sh" 2>/dev/null
+
+# No direct push to main, a deletion included. This refuses in warn mode too.
+while read -r _ _ remote_ref _; do
+    if [ "${remote_ref:-}" = refs/heads/main ]; then
+        echo "pre-push: main-push: a direct push to main; push refused" >&2
+        echo "  repair: push a branch and open a pull request" >&2
+        [ "$LIB_OK" != 1 ] || log_hit main-push block
+        exit 1
+    fi
+done <<<"$input"
+
+if [ "$LIB_OK" != 1 ]; then
+    echo "pre-push: lib.sh is missing or broken; the quick checks did not run" >&2
+    exit 0
+fi
+top=$(git rev-parse --show-toplevel) && cd "$top" || exit 0
+
+# The checks read the working tree, so they speak for a push only when it sends the checked out
+# commit. A deletion sends nothing.
+head=$(git rev-parse -q --verify HEAD)
+sends=0 checked_out=0
+while read -r _ local_sha _ _; do
+    case ${local_sha:-} in
+        *[!0]*) ;;
+        *) continue ;;
+    esac
+    sends=1
+    [ "$(git rev-parse -q --verify "$local_sha^{commit}")" != "$head" ] || checked_out=1
+done <<<"$input"
+[ "$sends" = 1 ] || exit 0
+if [ "$checked_out" = 0 ]; then
+    echo "pre-push: no pushed ref is the checked out commit; the quick checks did not run" >&2
+    exit 0
+fi
+[ -z "$(git status --porcelain --untracked-files=no)" ] ||
+    echo "pre-push: note: the quick checks read the working tree, which has uncommitted changes" >&2
+
+main=refs/remotes/origin/main
+if ! git rev-parse -q --verify "$main^{commit}" >/dev/null; then
+    hit quick-checks "no origin/main to take the check scripts from; they did not run" "git fetch origin"
+    finish
+fi
+if ! out=$(mktemp -d "${TMPDIR:-/tmp}/una-pre-push.XXXXXX"); then
+    hit quick-checks "no temporary directory; they did not run" "make TMPDIR writable"
+    finish
+fi
+rules=() repairs=() pids=()
+
+# Ends a process and its children, the children first found.
+stop() {
+    local child
+    for child in $(pgrep -P "$1" 2>/dev/null); do stop "$child"; done
+    kill "$1" 2>/dev/null
+}
+trap 'rm -rf "${out:?}"' EXIT
+trap 'for pid in ${pids[@]+"${pids[@]}"}; do stop "$pid"; done; exit 130' INT TERM
+
+# start RULE REPAIR COMMAND...: runs COMMAND in the background.
+start() {
+    rules+=("$1")
+    repairs+=("$2")
+    local rule=$1
+    shift 2
+    (
+        # A check that runs git elsewhere must not inherit this repository's variables.
+        unset $(git rev-parse --local-env-vars) UNA_GATE_ROOT
+        "$@" >"$out/$rule" 2>&1
+        echo $? >"$out/$rule.status"
+    ) &
+    pids+=($!)
+}
+
+# Whether this checkout has scripts/FILE and origin/main holds one; the latter is then in $out.
+reviewed() {
+    [ -f "scripts/$1" ] && git show "$main:scripts/$1" >"$out/$1" 2>/dev/null
+}
+
+# Runs the reviewed copy of a Python script as if it were the checkout's scripts/FILE, so that it
+# reads the checkout; -I keeps the checkout off the module path.
+python_check() {
+    local file=$1
+    shift
+    python3 -I -c '
+import sys
+code, path = sys.argv[1], sys.argv[2]
+sys.path[:] = [p for p in sys.path if p]
+sys.argv = [path] + sys.argv[3:]
+with open(code, "rb") as source:
+    program = compile(source.read(), path, "exec")
+exec(program, {"__name__": "__main__", "__file__": path})
+' "$out/$file" "$top/scripts/$file" "$@"
+}
+
+# The crate roots, from which rustfmt follows every `mod`, as `cargo fmt --all` does. cargo is
+# not run: it reads configuration from the checkout.
+format_check() {
+    git ls-files -z -- ':(glob)crates/*/src/lib.rs' ':(glob)crates/*/src/main.rs' \
+        ':(glob)crates/*/src/bin/*.rs' ':(glob)crates/*/src/bin/*/main.rs' ':(glob)crates/*/tests/*.rs' \
+        ':(glob)crates/*/tests/*/main.rs' ':(glob)crates/*/benches/*.rs' ':(glob)crates/*/examples/*.rs' \
+        ':(glob)crates/*/build.rs' |
+        xargs -0 -n 40 -P 4 rustfmt --edition 2024 --check --color never
+}
+
+if pin_toolchain; then
+    start fmt "cargo fmt --all, then commit" format_check
+else
+    hit fmt "origin/main names no Rust toolchain; the check did not run" "git fetch origin"
+fi
+! reviewed changelog-assemble.sh || start changelog "fix the fragment in changelog.d/ that the line above names" \
+    sh "$out/changelog-assemble.sh" --check "$top"
+! reviewed doc-links.py || start doc-links "fix each link named above" python_check doc-links.py
+! reviewed adr-classification.py || start adr-classification \
+    "update the record's row in docs/plan/editions-0.3-0.5-adr-classification.md" \
+    python_check adr-classification.py
+! reviewed check-released-sections.sh || start released-sections \
+    "leave released sections of CHANGELOG.md as they are; fetch missing tags with git fetch --tags" \
+    sh "$out/check-released-sections.sh"
+! reviewed time-policy.py || start time-policy "give the timed test named above its class" \
+    python_check time-policy.py audit
+! { reviewed deflake.py && reviewed deflake.txt; } || start deflake-bounds \
+    "count steps instead of bounding wall time (docs/compiler/testing.md §9)" \
+    python_check deflake.py --list "$out/deflake.txt" --base "$main" bounds
+wait
+
+i=0
+while [ "$i" -lt "${#rules[@]}" ]; do
+    rule=${rules[$i]}
+    if [ "$(cat "$out/$rule.status" 2>/dev/null)" != 0 ]; then
+        tail -n 8 "$out/$rule" | sed 's/^/  | /' >&2
+        hit "$rule" "the check failed" "${repairs[$i]}"
+    fi
+    i=$((i + 1))
+done
+finish

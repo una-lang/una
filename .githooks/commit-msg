@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Every commit references its issue (CONTRIBUTING.md, "How work flows").
+set -u
+
+# One entry only: a hook that leads back here would never end. This refuses, whatever the mode.
+if [ -n "${UNA_IN_COMMIT_MSG:-}" ]; then
+    echo "commit-msg: entered again from inside itself; refused" >&2
+    exit 1
+fi
+export UNA_IN_COMMIT_MSG=1
+common=$(git rev-parse --git-common-dir) || exit 1
+prior=$common/hooks/commit-msg
+if [ -x "$prior" ] && ! [ "$prior" -ef "$0" ]; then
+    "$prior" "$@" || exit $?
+fi
+
+LIB_OK=""
+. "${0%/*}/lib.sh" 2>/dev/null
+if [ "$LIB_OK" != 1 ]; then
+    echo "commit-msg: lib.sh is missing or broken; nothing was checked" >&2
+    exit 0
+fi
+
+# The message as git will keep it: nothing below the scissors line, no comment line. A line that
+# starts with `#` and a digit is a reference, not a comment.
+message=$(sed -e '/^# -* >8 -*$/,$d' -e '/^#$/d' -e '/^#[^0-9]/d' "$1")
+case $message in
+    # Git writes these; a fixup is squashed into a commit that has its reference.
+    'Merge '* | 'fixup! '* | 'squash! '* | 'amend! '*) ;;
+    *) grep -Eq '#[0-9]+' <<<"$message" ||
+        hit issue-reference "the commit message names no issue" "add a line such as: Refs #123" ;;
+esac
+finish

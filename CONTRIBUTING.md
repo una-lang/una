@@ -57,6 +57,31 @@ Two scripts enforce them:
 
 `una` uses no `z3` on `PATH`. Without `UNA_Z3_LIB` the build makes a `una` with no solver, and a check at tier 1 fails with U5003. A pull request is merged after the maintainers' own validation on its final commit; a release is tagged when every gate passes on one commit, or when the maintainer accepts it in the record, whose verdict line says so. Each release's record is in [`docs/validation/`](docs/validation/) and states which gates ran and on which commit, as [`docs/release-gates.md`](docs/release-gates.md) describes.
 
+## Git hooks
+
+[`.githooks/`](.githooks/) holds hooks that run, before a commit or a push, the repository rules that need no build. They are opt-in. Install them from `origin/main`:
+
+```bash
+git fetch origin
+git show refs/remotes/origin/main:scripts/install-git-hooks.sh | bash
+```
+
+The script copies the hooks into the git directory (`una-hooks/`) and points `core.hooksPath` there, so every worktree runs the same hooks. They run no file of the checkout: the check scripts are those of `origin/main`, and they read the checkout's files. Run the two commands again to update, and after moving the clone.
+
+- `pre-commit`: the staged Rust sources under `crates/` are formatted. A clone that has the neutrality pattern of [`docs/release-gates.md`](docs/release-gates.md) also checks the lines added to staged documents.
+- `commit-msg`: the message references an issue (`#N`).
+- `pre-push`: no direct push to `main`. When a pushed ref is the checked out commit, it also runs, at once and on the working tree, the format check, the changelog fragments, the document links, the ADR classification, the released sections of `CHANGELOG.md` (this one needs the release tags), the time policy of the tests and the wall-clock bounds of new tests.
+
+A failed rule prints its name and one line that says how to repair it. By default the hooks only warn and let git go on, except for a direct push to `main`, which they always refuse. To make every rule refuse:
+
+```bash
+git config una.hooks block
+```
+
+`git config una.hooksLog <file>` also appends one JSON line per failed rule to that file, if it exists.
+
+Each hook first runs the hook of the same name in the git directory's `hooks/`, if there is one, and passes on its refusal; `pre-push` also refuses when that hook is not executable. `scripts/git-hooks-test.sh` tests the hooks in temporary repositories. To stop using them: `git config --unset core.hooksPath`.
+
 ## Rules for the code
 
 The full list is in [`docs/compiler/conventions.md`](docs/compiler/conventions.md). The most important:

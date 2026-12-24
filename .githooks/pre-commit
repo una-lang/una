@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Checks what is staged (CONTRIBUTING.md, "Git hooks"): the format of Rust sources, and the
+# neutrality pattern on documents for a clone that has one. It reads the checkout's files and
+# runs none of them.
+set -u
+
+# One entry only: a hook that leads back here would never end. This refuses, whatever the mode.
+if [ -n "${UNA_IN_PRE_COMMIT:-}" ]; then
+    echo "pre-commit: entered again from inside itself; refused" >&2
+    exit 1
+fi
+export UNA_IN_PRE_COMMIT=1
+common=$(git rev-parse --git-common-dir) || exit 1
+prior=$common/hooks/pre-commit
+if [ -x "$prior" ] && ! [ "$prior" -ef "$0" ]; then
+    "$prior" "$@" || exit $?
+fi
+
+LIB_OK=""
+. "${0%/*}/lib.sh" 2>/dev/null
+if [ "$LIB_OK" != 1 ]; then
+    echo "pre-commit: lib.sh is missing or broken; nothing was checked" >&2
+    exit 0
+fi
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# The staged files that match the pathspec, NUL separated.
+staged() { git -c core.quotePath=false diff --cached --name-only -z --no-renames --diff-filter=AM -- "$@"; }
+
+# fmt: the staged content of each Rust source of the workspace, as `cargo fmt --all --check`
+# reads it. rustfmt reads it on standard input, so it follows no `mod` into other files, and
+# exits 0 there when it only prints a difference: any output is a hit.
+unformatted=""
+pinned=1
+pin_toolchain || pinned=0
+while IFS= read -r -d '' file; do
+    if [ "$pinned" = 0 ] || ! out=$(git show ":$file" | rustfmt --edition 2024 --check --color never 2>&1) || [ -n "$out" ]; then
+        unformatted="$unformatted $file"
+    fi
+done < <(staged 'crates/*.rs')
+[ -z "$unformatted" ] || hit fmt "not formatted, or rustfmt could not run:$unformatted" \
+    "cargo fmt --all, then stage the files again"
+
+# neutrality: the added lines of staged documents against the pattern of the release gates
+# (docs/release-gates.md §3), when this clone has one. Neither the pattern nor the text that
+# matched is printed.
+pattern=${UNA_NEUTRALITY_PATTERN:-}
+unset UNA_NEUTRALITY_PATTERN
+if [ -z "$pattern" ] && command -v security >/dev/null 2>&1; then
+    pattern=$(security find-generic-password -s una-neutrality-pattern -w 2>/dev/null) || pattern=""
+fi
+if [ -n "$pattern" ]; then
+    while IFS= read -r -d '' file; do
+        added=$(git diff --cached -U0 --no-color --no-ext-diff --no-textconv -- "$file" |
+            awk '/^@@/ { inside = 1; next } inside && /^\+/ { print substr($0, 2) }')
+        [ -n "$added" ] || continue
+        status=0
+        grep -Eiq -f <(printf '%s\n' "$pattern") <<<"$added" 2>/dev/null || status=$?
+        case $status in
+            0) hit neutrality "$file adds a line that the neutrality pattern matches" \
+                "reword the added lines in neutral terms" ;;
+            1) ;;
+            *) hit neutrality "the neutrality pattern cannot be applied to $file" \
+                "set a valid extended regular expression (grep -E)" ;;
+        esac
+    done < <(staged '*.md')
+fi
+finish
