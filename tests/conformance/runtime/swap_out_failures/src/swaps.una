@@ -63,8 +63,8 @@ pub main() -> Unit
   edit names.set(key: 1, value: "a")
   var name = names.get(key: 1).or_else(default: "none")
   name = "{name}b"
-  const old = names.get(key: 1).or_else(default: "none")
-  @console.print("text: {name} {old}")
+  const kept = names.get(key: 1).or_else(default: "none")
+  @console.print("text: {name} {kept}")
   var rows: List[List[Int]] = [[1]]
   var row = rows.at(index: 0).or_else(default: [])
   row = row.append(item: 2)
@@ -87,9 +87,9 @@ pub main() -> Unit
   const left = one.or_else(default: [])
   @console.print("names: {left} {taken}")
   -- An option that a closure holds too, at its last use here.
-  const shared = groups.get(key: 1)
-  const peek = fn() -> shared.or_else(default: [])
-  var mine = shared.or_else(default: [])
+  const both = groups.get(key: 1)
+  const peek = fn() -> both.or_else(default: [])
+  var mine = both.or_else(default: [])
   mine = mine.append(item: 8)
   @console.print("captured: {peek()} {mine}")
   var chosen = value_or(groups.get(key: 1), d: [])
