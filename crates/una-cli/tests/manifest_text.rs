@@ -291,7 +291,7 @@ fn ita_lock_texts_are_escaped_for_people_and_exact_in_json() {
         &root,
         false,
         ESCAPED_ITA,
-        &["`encoding` must be \"una-smt-1\", not \"una-smt-1{}\""],
+        &["`encoding` must be \"una-smt-1\" or \"una-smt-2\", not \"una-smt-1{}\""],
     );
     human(&root, &["ita", "verify"], root.to_str().unwrap());
     let messages = json_messages(&root, root.to_str().unwrap());

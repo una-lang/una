@@ -3517,7 +3517,10 @@ fn write_manifest(dir: &std::path::Path, edition: Edition) {
         .unwrap();
         fs::write(
             dir.join("ita.lock"),
-            "lock 1\n\nsolver\n  encoding \"una-smt-1\"\n  name \"z3\"\n  version \"5.1.0\"\n  logic \"QF_UFLIA\"\n  steps 5000000\n  seed 0\n",
+            format!(
+                "lock 1\n\nsolver\n  encoding \"{}\"\n  name \"z3\"\n  version \"5.1.0\"\n  logic \"QF_UFLIA\"\n  steps 5000000\n  seed 0\n",
+                edition.encoding()
+            ),
         )
         .unwrap();
     } else {

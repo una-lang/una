@@ -86,11 +86,14 @@ pub enum Construct {
     // Edition 0.5, ADR 0137 (`spec/02 §6`, `spec/17 §2`).
     /// The binding words `const` and `var`, in place of `let` and `let edit`.
     ConstVar,
+    // Edition 0.6, ADR 0147 (`spec/03 §4`, `spec/12 §4`).
+    /// A `when` over a sum kind as the body of a `predicate reflect`.
+    ReflectWhen,
 }
 
 impl Construct {
     /// The number of constructs, the length of [`LEDGER`].
-    pub const COUNT: usize = Construct::ConstVar as usize + 1;
+    pub const COUNT: usize = Construct::ReflectWhen as usize + 1;
 
     /// The construct's ledger entry: O(1).
     #[allow(clippy::indexing_slicing)]
@@ -1074,6 +1077,27 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
         trust: NO_TRUST,
         unsettled: &[],
         landed: una_syntax::keywords::LET_CHANGED_IN,
+        changed: &[],
+    },
+    Entry {
+        id: Construct::ReflectWhen,
+        name: "when in reflect",
+        edition: Edition::V0_6,
+        record: "ADR 0147",
+        spec: "spec/03 §4",
+        guide: "language/types/predicate.md",
+        reserved: &[],
+        contextual: &[],
+        prelude: &[],
+        methods: &[],
+        modules: &[],
+        variants: &[],
+        manifest: &[],
+        codes: &[],
+        clashes: &[],
+        trust: NO_TRUST,
+        unsettled: &[],
+        landed: "v0.6.0",
         changed: &[],
     },
 ];

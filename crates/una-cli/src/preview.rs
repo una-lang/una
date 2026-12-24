@@ -80,7 +80,8 @@ pub(crate) fn counted_in(construct: Construct) -> &'static str {
         | Construct::Dense
         | Construct::Decimal
         | Construct::F32
-        | Construct::Complex => "Core IR",
+        | Construct::Complex
+        | Construct::ReflectWhen => "Core IR",
         Construct::Limiter
         | Construct::Collections
         | Construct::StdTime
@@ -309,9 +310,17 @@ fn core_module(module: &una_core::Module, sites: &mut Sites) {
                 walk.expr(&fun.body, &at);
             }
             Decl::Pred {
-                params, body, span, ..
+                params,
+                body,
+                formula,
+                span,
+                ..
             } => {
                 let at = Site::from(*span);
+                // ADR 0147: the definition is a `when`, counted once for the predicate.
+                if matches!(formula, Some(una_core::Term::Case { .. })) {
+                    walk.sites.add(Construct::ReflectWhen, *span);
+                }
                 for (_, ty) in params {
                     walk.ty(ty, &at);
                 }

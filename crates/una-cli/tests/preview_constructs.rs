@@ -412,6 +412,12 @@ const CASES: &[Case] = &[
         sections: "",
         module: "module m\n\npub double(x: Int) -> Int\n=\n  var y = x\n  y = y + x\n  y\n",
     },
+    Case {
+        construct: "when in reflect",
+        edition: "0.6",
+        sections: "",
+        module: "module m\n\npub predicate reflect given(o: Option[Int]) -> Bool =\n  when o\n    is Some(value) -> value > 0\n    is None -> false\n",
+    },
 ];
 
 fn package(root: &Path, index: usize, case: &Case) -> PathBuf {
@@ -432,7 +438,12 @@ fn package(root: &Path, index: usize, case: &Case) -> PathBuf {
         ),
     )
     .unwrap();
-    std::fs::write(dir.join("ita.lock"), LOCK).unwrap();
+    // The encoding of the edition (`spec/12 §9`).
+    let lock = match case.edition {
+        "0.6" => LOCK.replace("una-smt-1", "una-smt-2"),
+        _ => LOCK.to_owned(),
+    };
+    std::fs::write(dir.join("ita.lock"), lock).unwrap();
     // The modules are written for reading; `una fmt` gives them their canonical form.
     una_in(&dir, &["fmt", "."]);
     if case.sections.contains("needs") {
@@ -627,10 +638,10 @@ fn a_dependency_s_constructs_are_not_the_root_s() {
 
 #[test]
 fn a_package_that_writes_no_construct_lists_only_its_project_files() {
-    // No site is invented: a module of edition 0.4 or 0.5 that writes nothing of the ledger
+    // No site is invented: a module of edition 0.4, 0.5 or 0.6 that writes nothing of the ledger
     // lists only the files every such package has.
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("preview-constructs-plain");
-    for (index, edition) in ["0.4", "0.5"].into_iter().enumerate() {
+    for (index, edition) in ["0.4", "0.5", "0.6"].into_iter().enumerate() {
         let dir = package(
             &root,
             index,

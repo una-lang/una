@@ -982,7 +982,8 @@ pub struct ItaLock {
 }
 
 /// Reads `ita.lock` (ADR 0122 rules 16 and 18): every problem is U7009, a solver of another
-/// version excepted, which is U5003 where the solver runs. O(n), and O(p log p) for the order
+/// version and the encoding of another edition excepted, which are U5003 where the solver
+/// runs. O(n), and O(p log p) for the order
 /// of its p packages.
 pub fn parse_ita_lock<'a>(text: impl Into<ita::Text<'a>>) -> (ItaLock, Vec<ProjectError>) {
     let code = Code::U7009;
@@ -993,8 +994,25 @@ pub fn parse_ita_lock<'a>(text: impl Into<ita::Text<'a>>) -> (ItaLock, Vec<Proje
         .collect();
     let mut solver = Lock::default();
     if let Some(section) = &read.solver {
+        // A known encoding is read whatever the package's edition, which this file does not
+        // say (ADR 0033, amendment of 2026-12-10, decision 6).
+        let encoding = &section.encoding;
+        if crate::Edition::ALL
+            .iter()
+            .any(|edition| edition.encoding() == encoding.value)
+        {
+            solver.encoding_version = encoding.value.clone();
+        } else {
+            errors.push(error(
+                code,
+                encoding.range.clone(),
+                format!(
+                    "`encoding` must be \"una-smt-1\" or \"una-smt-2\", not \"{}\"",
+                    encoding.value
+                ),
+            ));
+        }
         for (key, value, expected) in [
-            ("encoding", &section.encoding, "una-smt-1"),
             ("name", &section.name, "z3"),
             ("logic", &section.logic, "QF_UFLIA"),
         ] {

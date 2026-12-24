@@ -427,7 +427,14 @@ fn only_the_edition_error_itself_is_not_a_refusal() {
     for edition in ["0.5", "0.6"] {
         let toml =
             format!("[package]\nname = \"a\"\nversion = \"1.0.0\"\nedition = \"{edition}\"\n");
-        assert!(migrate(&toml, Some(LOCK), None).is_ok(), "{edition}");
+        let migration = migrate(&toml, Some(LOCK), None).unwrap();
+        // The pin moves under the encoding of the edition (`spec/12 §9`).
+        let encoding = if edition == "0.6" {
+            "  encoding \"una-smt-2\"\n"
+        } else {
+            "  encoding \"una-smt-1\"\n"
+        };
+        assert!(migration.lock.contains(encoding), "{}", migration.lock);
     }
 }
 

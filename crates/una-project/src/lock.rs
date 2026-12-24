@@ -2,8 +2,8 @@
 
 use una_diag::Code;
 
-use crate::ProjectError;
 use crate::document::{encoding_errors, integer, parse, string};
+use crate::{Edition, ProjectError};
 
 /// The solver version of the default lock: the version pinned by the repository's
 /// `verification.lock`, which a test keeps in step.
@@ -12,7 +12,8 @@ pub const DEFAULT_SOLVER_VERSION: &str = "5.1.0";
 /// The settings of `verification.lock`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lock {
-    /// `encoding_version`: always `una-smt-1` in v0.1.
+    /// `encoding_version`: `una-smt-1`, and `una-smt-2` in the lock of an edition `0.6`
+    /// package ([`Edition::encoding`]).
     pub encoding_version: String,
     /// `solver`: always `z3` in v0.1.
     pub solver: String,
@@ -36,6 +37,23 @@ impl Default for Lock {
             logic: "QF_UFLIA".to_owned(),
             step_budget: 5_000_000,
             random_seed: 0,
+        }
+    }
+}
+
+impl Lock {
+    /// The default lock of a package of `edition`: [`Lock::default`] with the edition's
+    /// encoding.
+    pub fn of(edition: Edition) -> Lock {
+        Lock::default().with_encoding(edition)
+    }
+
+    /// This pin with the encoding of `edition`, whatever encoding it had: what `una ita lock`
+    /// and `una migrate` write.
+    pub fn with_encoding(self, edition: Edition) -> Lock {
+        Lock {
+            encoding_version: edition.encoding().to_owned(),
+            ..self
         }
     }
 }

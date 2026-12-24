@@ -17,7 +17,8 @@
 //!
 //! Every edition `0.5` package, checked as edition `0.6`, gives a byte-identical result, but for
 //! the packages of `EXPECTED_DIFFERENCES_0_6`: the rules that target edition `0.6` (#2919, #3462,
-//! #3434, #3438).
+//! #3434, #3438, #3051). The package's `ita.lock` moves too, to the encoding of its edition
+//! (`spec/12 §9`), as `una ita lock` writes it.
 
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(
@@ -1107,11 +1108,27 @@ const EXPECTED_DIFFERENCES_0_6: &[Difference06] = &[
         ],
         removed: &[],
     },
+    // ADR 0147 rule 6: `una-smt-2` is the encoding of edition 0.6, so a lock that pins it is
+    // U5003 in edition 0.5 (`spec/12 §9`). No ledger construct carries the encoding.
+    Difference06 {
+        case: "project/ita_lock_encoding_0_5",
+        change: Change06::Looser,
+        added: &[],
+        removed: &[("U5003", "ita.lock:5:12")],
+    },
+    // ADR 0147 (#3051): from edition 0.6 the body of a `reflect` predicate may be a `when` over
+    // a sum kind (`spec/03 §4`); editions 0.3 to 0.5 keep U2015.
+    Difference06 {
+        case: "types/reflect_when_0_5",
+        change: Change06::Looser,
+        added: &[],
+        removed: &[("U2015", "src/verdicts.una:10:3")],
+    },
 ];
 
 /// The exit status and the whole stdout and stderr of `una --json check .` on a fresh copy of
 /// `package` at `work`, its `ita.una` edition line `from` replaced by `to`. Only the package's
-/// own `ita.una` changes: a dependency keeps its edition.
+/// own `ita.una` changes, and the encoding of its `ita.lock`: a dependency keeps its edition.
 fn ita_output_as(
     package: &Path,
     work: &Path,
@@ -1130,6 +1147,16 @@ fn ita_output_as(
         .map(|line| format!("{line}\n"))
         .collect();
     std::fs::write(&manifest, replaced).unwrap();
+    let lock = work.join("ita.lock");
+    if to == ITA_EDITION_0_6 && lock.exists() {
+        // In bytes, as a case may hold a lock that is not text; the two names have one length.
+        let mut bytes = std::fs::read(&lock).unwrap();
+        let (old, new) = (b"  encoding \"una-smt-1\"\n", b"  encoding \"una-smt-2\"\n");
+        if let Some(at) = bytes.windows(old.len()).position(|window| window == old) {
+            bytes[at..at + new.len()].copy_from_slice(new);
+            std::fs::write(&lock, bytes).unwrap();
+        }
+    }
     let output = una_in(work, &["--json", "check", "."]);
     std::fs::remove_dir_all(work).unwrap();
     // Each run exits 0 or 1 with a diagnostics document, or 3 with one for a package that the
