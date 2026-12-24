@@ -1,0 +1,3 @@
+- **Dependencies: `serde`, `serde_core` and `serde_derive` 1.0.229, withdrawn from crates.io, are replaced by 1.0.230** (#3523): `deny.toml` refuses a withdrawn version, so the release gate `deps` failed. It was withdrawn because it declared Rust 1.56 while its `serde_derive` needs 1.71 (serde-rs/serde#3088); no RustSec advisory names the three. The source difference of the three crates was read whole: it drops support for Rust versions before 1.71, with the build-script switches that served it, and shortens format strings; `serde_derive` no longer marks two `impl` blocks of remote derives with `#[automatically_derived]`. No program's result changes.
+editions: none
+kind: none
