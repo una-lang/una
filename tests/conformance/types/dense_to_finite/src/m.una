@@ -7,7 +7,7 @@ pub measure Meter
 
 pub kind Ratio = F64 where it >= 0.5 and it <= 1.0
 
-pub checked(a: Array[F64]) -> Option[Array[Finite64]] = a.to_finite()
+pub finite(a: Array[F64]) -> Option[Array[Finite64]] = a.to_finite()
 
 pub widened(m: Matrix[F64]) -> Option[Matrix[F64]] = m.to_finite()
 
