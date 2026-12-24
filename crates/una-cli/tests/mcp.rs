@@ -268,7 +268,7 @@ fn every_tool_gives_the_document_of_its_command() {
         refuted["result"]["structuredContent"]["diagnostics"][0]["code"],
         "U5001"
     );
-    for code in ["U0001", "U7017"] {
+    for code in ["U0001", "U7018"] {
         let response = session.call("explain", json!({ "code": code }));
         assert_same(&response, &cli(&root, &["explain", code]), code);
     }
@@ -588,7 +588,7 @@ fn a_slow_package_ends_at_the_time_limit_and_the_next_call_is_served() {
     assert_eq!(session.finish(), (Some(0), String::new()));
 }
 
-/// Rule 3.4 and U7017, on the process's own streams.
+/// Rule 3.4 and U7018, on the process's own streams.
 #[test]
 fn a_message_past_a_bound_is_reported_on_stderr_only() {
     let root = fresh("bounds");
@@ -599,7 +599,7 @@ fn a_message_past_a_bound_is_reported_on_stderr_only() {
     let (code, stderr) = session.finish();
     assert_eq!(code, Some(1));
     let diagnostic: Value = serde_json::from_str(stderr.trim_end()).unwrap();
-    assert_eq!(diagnostic["code"], "U7017");
+    assert_eq!(diagnostic["code"], "U7018");
     assert_eq!(
         diagnostic["limit"],
         json!({ "name": "MAX_VALUES", "bound": 2_048, "seen": 2_049 })
@@ -610,7 +610,7 @@ fn a_message_past_a_bound_is_reported_on_stderr_only() {
     let (code, stderr) = session.finish();
     assert_eq!(code, Some(1));
     assert!(
-        stderr.starts_with("error[U7017]: una mcp stopped"),
+        stderr.starts_with("error[U7018]: una mcp stopped"),
         "{stderr}"
     );
 }
