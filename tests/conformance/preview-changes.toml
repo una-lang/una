@@ -6,10 +6,10 @@
 # changed files, or edits its source beyond ordinary comments, adds one entry here, and a rule 6
 # entry in its changelog fragment: one line that cites the issue, names the edition's preview
 # (such as "a change of the edition `0.4` preview") and says `kind:` with the kind's word
-# (`soundness` or `security` for fix, `stricter`, `U7007`, `unsettled`, `reformat`, or
-# `conformance fix` for conformance-fix, whose line also names its spec rule, `addition`, `moved error` for moved-error). A conformance
-# fix that makes a refused case accepted also says `looser` in that `kind:` clause, and it may
-# not make a case gain a grant, a ceiling or a trusted module (#3478):
+# (`soundness` or `security` for fix, `stricter`, `U7007`, `unsettled`, `reformat`,
+# `conformance fix` for conformance-fix, whose line also names its spec rule, `addition`, or
+# `moved error` for moved-error). A conformance fix that makes a refused case accepted also says
+# `looser` in that `kind:` clause, and it may not make a case gain a grant, a ceiling or a trusted module (#3478):
 #
 #   [[change]]
 #   case = "security/example_case"   # its path under tests/conformance at the base
@@ -18,13 +18,14 @@
 #                                    # conformance-fix (ADR 0121 amendment of 2026-12-22),
 #                                    # addition (amendment of 2026-12-23),
 #                                    # moved-error (amendment of 2026-12-23)
-#                                    # (edition 0.3: stricter, fix or reformat)
+#                                    # (edition 0.3: stricter, fix, reformat, moved-error, or
+#                                    # addition with `permits`)
 #   ref = "-"                        # u7007: a ledger construct; unsettled: an unsettled point;
 #                                    # conformance-fix: the spec rule it restores, `spec/11 §7`
 #                                    # addition: the candidate's rule that defines the construct
 #                                    # moved-error: the candidate's rule that gives the place
 #   issue = 1234                     # the issue that the changelog entry cites
-#   quotes = ["..."]                 # addition: the tag's sentences that say "not yet"
+#   quotes = ["..."]                 # addition: the tag's sentences that say "not yet", whole
 #   permits = "..."                  # addition in edition 0.3: the sentence of spec/13 §7
 #   moves = ["U5001 src/m.una 3:5 -> 3:9"]  # moved-error: each pair whose place differs
 #   added = ["U5001 src/m.una 9:1"]  # moved-error: each error of the candidate in no pair

@@ -54,6 +54,11 @@ def one_sided(place, *results):
     return len(codes) == 2
 
 
+def used(place, *results):
+    """Whether the exception was used: some command of these binaries ended with exit code 3."""
+    return place is not None and any(found[command][0] == 3 for found in results for command in COMMANDS)
+
+
 def self_test(fixture):
     """The exception and its limits, on the repository of fixture.py."""
     f = fixture
@@ -70,10 +75,22 @@ def self_test(fixture):
     def case(expect=("error U8001 at src/main.una:6:1",)):
         return lambda: f.case("types/n", expect=list(expect))
 
-    def check(name, verdict, documents, edits, want=None):
-        f.scenario("internal error: " + name, verdict, documents, edits, want)
+    def check(name, verdict, documents, edits, want=None, unwanted=None):
+        f.scenario("internal error: " + name, verdict, documents, edits, want, unwanted)
     check("the expected U8001 with both binaries is compared, and the log names the case", "PASS", both(), case(),
-          "expects the internal error U8001: tests/conformance/types/n")
+          "compared by its expected internal error U8001: tests/conformance/types/n")
+    check("a case that expects U8001 and gets none from either binary is not named", "PASS", {}, case(),
+          unwanted="compared by its expected internal error")
+    check("U8001 at another column is INCOMPLETE", "INCOMPLETE", both(f.errors("U8001 6:2", exit=3)), case())
+    check("U8001 in another file is INCOMPLETE", "INCOMPLETE", both(f.errors("U8001 6:1", exit=3, file="src/o.una")), case())
+    check("another code with exit code 3 is INCOMPLETE", "INCOMPLETE", both(f.errors("U2001 6:1", exit=3)), case())
+    check("`core` with a document of another schema is INCOMPLETE", "INCOMPLETE",
+          both(core={"old": internal, "new": internal}), case())
+    check("`run` with exit code 3 too is INCOMPLETE", "INCOMPLETE",
+          both(run={"old": internal, "new": internal}), lambda: f.case(
+              "types/n", expect=["error U8001 at src/main.una:6:1"], grant="console"))
+    check("another Core document of the candidate is still a difference", "FAIL",
+          both(core={"old": core, "new": {"exit": 3, "doc": {"schema": "una.core/1", "complete": True}}}), case())
     check("U8001 at another position is INCOMPLETE", "INCOMPLETE", both(f.errors("U8001 7:1", exit=3)), case())
     check("U8001 with one binary only is INCOMPLETE", "INCOMPLETE",
           {"n": {k: {"new": v["new"]} for k, v in both()["n"].items()}}, case())

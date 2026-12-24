@@ -255,8 +255,11 @@ def extra_fields(entry):
             and (shape is not list or all(isinstance(x, str) for x in entry[k]))}
 
 
-def terms(e, edition, changelog):
-    """Why an entry of a kind of CHECKS does not keep what every kind keeps, or None."""
+def terms(e, edition, changelog, previews):
+    """Why an entry of a kind of CHECKS does not keep what every kind keeps, or None. Both kinds are
+    for a preview edition alone (ADR 0121, amendment of 2026-12-23, items 1, 1 (h) and 2)."""
+    if edition not in previews:
+        return f"edition {edition} is not a preview at both revisions: a stable edition has no {KIND_WORDS[e['kind']]}"
     allowed = NARROW_EDITIONS.get(edition, KINDS)
     if e["kind"] not in allowed:
         return f"edition {edition} allows only {', '.join(allowed)} (ADR 0121 rule 13)"
@@ -365,17 +368,22 @@ IS_PREVIEW = re.compile(r"fn is_preview\(self\) -> bool \{(.*?)\n    \}", re.DOT
 TRUE_ARM = re.compile(r"((?:Edition::V\d+_\d+\s*\|?\s*)+)=>\s*true")
 
 
+def marked_previews(tree):
+    """The editions that `Edition::is_preview` returns true for at this revision, or None when the
+    function cannot be read."""
+    body = IS_PREVIEW.search(tree.text(MANIFEST, required=False) or "")
+    arms = TRUE_ARM.findall(body.group(1)) if body else []
+    return {".".join(v) for v in re.findall(r"V(\d+)_(\d+)", arms[0])} if len(arms) == 1 else None
+
+
 def preview_mode(tree):
     """Stops the gate unless `Edition::is_preview` returns true for every edition of G6 at this
     revision: the gate has only the preview mode, and the stable mode of ADR 0144 rule 19 (only
     its evidence-checked kinds) is not built yet. A function it cannot read stops it too."""
-    text = tree.text(MANIFEST, required=False)
-    body = IS_PREVIEW.search(text or "")
-    arms = TRUE_ARM.findall(body.group(1)) if body else []
+    previews = marked_previews(tree)
     stable = "cannot be read"
-    if len(arms) == 1:
-        previews = set(re.findall(r"V(\d+)_(\d+)", arms[0]))
-        missing = [e for e in EDITIONS if tuple(e.split(".")) not in previews]
+    if previews is not None:
+        missing = [e for e in EDITIONS if e not in previews]
         if not missing:
             return
         stable = "returns false for " + ", ".join(missing)
@@ -772,17 +780,20 @@ def previous_release(repo, candidate):
 
 
 def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt=hunt_slice.programs,
-            override=False, tests=None):
+            override=False, tests=None, served=servers.SERVERS):
     """Returns (log lines, failures, incomplete). With `binaries`, a pair of paths (the previous
     release's `una` and the candidate's), stage 2 runs too; `hunt` makes the hunt's fixed
     slice (`hunt_slice.programs`), and `override` says that the previous `una` is not the digest-checked
-    archive of the base tag."""
+    archive of the base tag. `tests` are the two test builds that run the example servers, and
+    `served` the servers: `servers.SERVERS`, but for a self-test whose repository has none."""
     base, cand = Tree(repo, base_rev), Tree(repo, cand_rev)
     log = [f"preview gate: base {base_rev} ({base.commit}), candidate {cand.commit}"]
     preview_mode(base)
     preview_mode(cand)
     scope = preview_editions(base) | preview_editions(cand) | set(EDITIONS)
     log.append("editions compared: " + ", ".join(sorted(scope)))
+    # A preview edition is one that both the specification and the code mark, at both revisions.
+    previews = set.intersection(*(preview_editions(t) & marked_previews(t) for t in (base, cand)))
     started = time.monotonic()
     for tree in (base, cand):
         for path in tree.odd:
@@ -839,10 +850,9 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
                 **({"volatile": volatile} if volatile else {}))
         except (differential.VolatileError, manifest_reader.Unread) as error:
             raise Unreadable(str(error)) from None
-        if any(p.startswith(s + "/") for p in cand.blobs for s in servers.SERVERS):
-            more, missing_runs, _ = servers.compare(differential, base, cand, manifest_edition, tests,
-                                                    volatile or differential.VOLATILE, log)
-            found, unsure = found + more, unsure + missing_runs
+        more, missing_runs, _ = servers.compare(differential, base, cand, manifest_edition, tests,
+                                                volatile or differential.VOLATILE, log, served)
+        found, unsure = found + more, unsure + missing_runs
         for program, detail in found:
             differences.setdefault((entry_path(program), program.edition), []).append((program, detail))
         incomplete = [f"{p.path} ({p.revision}, edition {p.edition}): {d}" for p, d in unsure]
@@ -893,7 +903,7 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
             failures.append(f"{head}: no justification in {CHANGES} added since {base_rev}")
             continue
         if e["kind"] in CHECKS:
-            problem, notes = terms(e, edition, changelog), []
+            problem, notes = terms(e, edition, changelog, previews), []
             if problem is None:
                 problem, notes = CHECKS[e["kind"]].change(
                     sys.modules[__name__], Context(e, edition, path, base, cand, base_rev, old, new), was, now)
@@ -916,7 +926,7 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
                 failures.append("  " + excerpt(detail))
                 continue
             if e["kind"] in CHECKS:
-                problem, notes = terms(e, edition, changelog), []
+                problem, notes = terms(e, edition, changelog, previews), []
                 if problem is None:
                     problem, notes = CHECKS[e["kind"]].difference(
                         sys.modules[__name__], Context(e, edition, path, base, cand, base_rev, old, new), program, detail)
@@ -1712,7 +1722,7 @@ def self_test():
             try:
                 log, failures, incomplete = compare(tmp, previous_release(tmp, "HEAD"), "HEAD",
                                                     tuple(bins or binaries), 2, differential.VOLATILE,
-                                                    hunt or (lambda *_: ([], {}, ())), override)
+                                                    hunt or (lambda *_: ([], {}, ())), override, served=())
                 verdict = "FAIL" if failures else "INCOMPLETE" if incomplete else "PASS"
             except Unreadable as error:
                 failures, verdict = [str(error)], "UNREADABLE"
@@ -2147,7 +2157,8 @@ def self_test():
         extra.scenario("scope: a case moved to edition 0.6 is a change of stage 1", "FAIL", {},
                        lambda: extra.case("types/h", edition="0.6"))
         results += extra.results
-    servers.self_test(results, differential, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    servers.self_test(results, differential, os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                      sys.modules[__name__], fixture)
 
     bad = [r for r in results if not r[1]]
     for name, ok, failures in results:

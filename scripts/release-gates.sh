@@ -75,12 +75,18 @@
 #                tests/conformance/preview-changes.toml added since that tag justifies FAILs; a
 #                wall-clock `unknown` that persists after one re-run, an output that is not the
 #                command's `una` document, a missing part of G6's corpus (the hunt's fixed
-#                slice), the missing run of a package that grants `serve` (#3389) or an unchecked previous `una` makes the gate could not run (INCOMPLETE,
+#                slice), the missing run of a package that grants `serve` (#3389) or an unchecked
+#                previous `una` makes the gate could not run (INCOMPLETE,
 #                never PASS), and the record's "Preview gate" section names why; an edition of G6
 #                that `Edition::is_preview` no longer marks FAILs it (the stable mode of ADR 0144
 #                rule 19 is not built yet). UNA_GATES_PREVIEW_BASE names the tag in
 #                place of the newest vX.Y.Z ancestor; UNA_GATES_PREVIEW_JOBS the programs run at
-#                once (default 4). Required (Owner decision 83, A3)
+#                once (default 4). It builds with cargo, twice: a test build of the tag and one of
+#                SHA, which run the three example servers from scripts (#3389), in a target
+#                directory of their own under OUT/preview. UNA_GATES_PREVIEW_TEST_UNA names a kept
+#                test build of the tag in place of the first, used only when
+#                scripts/preview-gate/servers/kept-builds.txt records its SHA-256. Required (Owner
+#                decision 83, A3)
 #   docs         scripts/doc-links.py: its self-test, then every link of the repository's
 #                documents names a tracked file and every fragment a heading (#708). Then
 #                scripts/adr-classification.py (ADR 0144 G1, #3356): its self-test, then every

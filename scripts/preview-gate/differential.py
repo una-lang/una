@@ -362,6 +362,8 @@ def compare_program(program, base_una, cand_una, rules, work, blobs):
                                        if w)
     if internal_error.one_sided(program.internal, base, cand):
         return "incomplete", "the internal error (U8001) that the case expects is not given by every command of both"
+    # Whether the exception of internal_error.py was used: some command ended with exit code 3.
+    internal = internal_error.used(program.internal, base, cand)
     a = {c: normalize(c, base[c], rules) for c in program.commands}
     b = {c: normalize(c, cand[c], rules) for c in program.commands}
     errors = {"base": error_codes(base["check"][1]), "candidate": error_codes(cand["check"][1])}
@@ -370,10 +372,10 @@ def compare_program(program, base_una, cand_una, rules, work, blobs):
         if json.dumps(a[command]) != json.dumps(b[command]):
             where = first_difference(a[command], b[command]) or "/"
             return "differ", {"command": command, "at": where, "base": a, "candidate": b, "errors": errors,
-                              "places": places}
+                              "places": places, "internal": internal}
     if program.unrun and (base["check"][0] == 0 or cand["check"][0] == 0):
         return "incomplete", program.unrun
-    return "same", None
+    return "same", {"internal": internal}
 
 
 def commands_for(source, expect):
@@ -529,7 +531,6 @@ def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_
         if idle:
             log.append(f"differential: no `una run` called for ({source}): {len(idle)}: " + ", ".join(idle))
     programs += extra[0]
-    log += [f"differential: expects the internal error U8001: {p.path} ({p.revision})" for p in programs if p.internal]
     counts = collections.Counter(p.edition for p in programs)
     by_source = collections.Counter(p.source for p in programs)
     log.append("differential: programs per edition: "
@@ -547,7 +548,7 @@ def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_
         content = tree.read_many(sorted(set(wanted.values())))
         for blob, path in wanted.items():
             blobs[blob] = content[path]
-    differences, incomplete = [], list(excluded)
+    differences, incomplete, internal = [], list(excluded), []
     with tempfile.TemporaryDirectory(prefix="preview-differential-") as work:
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
             futures = {pool.submit(compare_program, p, base_una, cand_una, rules, work, blobs): p
@@ -560,10 +561,13 @@ def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_
                           f"{time.monotonic() - started:.0f} s", file=sys.stderr, flush=True)
                 program = futures[future]
                 verdict, detail = future.result()
+                if verdict != "incomplete" and detail["internal"]:
+                    internal.append(f"{program.path} ({program.revision})")
                 if verdict == "differ":
                     differences.append((program, detail))
                 elif verdict == "incomplete":
                     incomplete.append((program, detail))
+    log += [f"differential: compared by its expected internal error U8001: {name}" for name in sorted(internal)]
     differences.sort(key=lambda x: (x[0].path, x[0].revision))
     incomplete.sort(key=lambda x: (x[0].path, x[0].revision))
     return differences, incomplete, counts

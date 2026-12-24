@@ -7,12 +7,15 @@ tests/conformance/preview-changes.toml of this kind has two more fields:
          "U5001 src/m.una 20:37 -> 20:47"
   added  each error of the candidate that is in no pair: "U2002 src/m.una 299:6"
 
-The gate pairs every error of the previous release with one of the candidate, one to one: a pair
-of `moves` with the same code in the same declaration (the unindented one that holds the place),
-or else the same error at the same place. It fails when an error is left over on either side that
-`added` does not list. The obligations keep their number, kinds and statuses, and every run and
-test its result; each other difference is printed for review, which judges that the rule of `ref`
-gives the new place and that each pair is the same mistake.
+The gate pairs every error of the previous release with one of the candidate, one to one. An
+error that both report at one place did not move: it is paired with itself, and no move may name
+it. Every other one needs a pair of `moves`, with the same code in the same declaration (the
+unindented one that holds the place), and there is at least one: a program in which no error
+moved is no moved error, whatever else changed in it. It fails when an error is left over on
+either side that `added` does not list. Each obligation keeps its kind and its status, in the
+order of the list and by its id, and every run and test its result; each other difference is
+printed for review, which judges that the rule of `ref` gives the new place and that each pair is
+the same mistake.
 
 A case that the tag has may differ from it only in lines that are ordinary comments. A place in
 the tag's file is then read as the place of the same line in the candidate's, so a line number
@@ -29,9 +32,10 @@ MOVE = re.compile(r"(U[0-9]{4}) (\S+) ([0-9]+:[0-9]+) -> ([0-9]+:[0-9]+)")
 ADDED = re.compile(r"(U[0-9]{4}) (\S+ [0-9]+:[0-9]+)")
 EXPECTED = re.compile(r"(?:\S+\.una: )?expect: error (U[0-9]{4}) at (\S+):([0-9]+:[0-9]+)")
 # ADR 0120, amendment of 2026-12-23, item 3: against v0.5.7 only, these pairs of U2002 in
-# src/order.una need not be in one declaration nor be one to one. A closed list: a new pair needs
-# a new amendment.
+# src/order.una, of entries that cite spec/29 §17 rule 1, need not be in one declaration nor be one
+# to one. A closed list: a new pair needs a new amendment.
 WAIVED_BASE = "v0.5.7"
+WAIVED_RULE = "spec/29 §17 rule 1"
 WAIVED = {
     "types/dense_f32_kind_earlier_values": {("16:30", "11:18"), ("18:30", "11:18"), ("24:15", "21:13"),
                                             ("32:9", "27:21")},
@@ -42,8 +46,8 @@ WAIVED = {
 
 def waived(ctx, code, file, old, new):
     """Whether the amendment of ADR 0120 names this pair."""
-    return (ctx.base_rev == WAIVED_BASE and code == "U2002" and file == "src/order.una"
-            and (old, new) in WAIVED.get(ctx.path, ()))
+    return (ctx.base_rev == WAIVED_BASE and ctx.entry["ref"] == WAIVED_RULE and code == "U2002"
+            and file == "src/order.una" and (old, new) in WAIVED.get(ctx.path, ()))
 
 
 def declaration(text, line):
@@ -81,6 +85,11 @@ def pairs(gate, ctx, before, after):
     left, right = collections.Counter(before), collections.Counter(after)
     if not left or not right:
         return "both releases must refuse the program"
+    # An error that did not move is paired with itself, before any move is read.
+    same = left & right
+    left, right = left - same, right - same
+    if not left:
+        return "no error of the previous release changes place, so nothing moved"
     added = []
     for item in ctx.entry.get("added", ()):
         m = ADDED.fullmatch(item)
@@ -95,7 +104,8 @@ def pairs(gate, ctx, before, after):
         code, file, old, new = m.groups()
         source, target = (code, f"{file} {old}"), (code, f"{file} {new}")
         if left[source] < 1:
-            return f"the previous release reports no {code} at {file} {old} that is not paired already"
+            return (f"the previous release reports no {code} at {file} {old} that is not paired already"
+                    + (": the candidate reports it there too, so it did not move" if same[source] else ""))
         left[source] -= 1
         if waived(ctx, code, file, old, new) and item not in seen:
             seen.add(item)
@@ -167,10 +177,18 @@ def every_difference(a, b, path=""):
         yield path or "/"
 
 
-def obligations(result):
-    """The kinds and statuses of a program's obligations, counted, and the document's schema."""
-    doc = result["output"]
-    return doc.get("schema"), collections.Counter((o.get("kind"), o.get("status")) for o in doc.get("obligations") or ())
+def obligations_kept(a, b):
+    """Item (f): whether each obligation keeps its kind and its status. They are compared one by
+    one in the order of the list, and those with an id that both documents have by that id too: an
+    id survives a move (`spec/12`), so two obligations cannot exchange their results."""
+    def read(result):
+        found = [(o.get("id"), (o.get("kind"), o.get("status"))) for o in result["output"].get("obligations") or ()]
+        by_id = collections.defaultdict(list)
+        for name, what in found:
+            by_id[name].append(what)
+        return result["output"].get("schema"), [what for _, what in found], by_id
+    (schema, before, was), (other, after, now) = read(a), read(b)
+    return schema == other and before == after and all(was[i] == now[i] for i in was.keys() & now.keys())
 
 
 def outcome(result):
@@ -198,7 +216,7 @@ def difference(gate, ctx, program, detail):
         return codes - collections.Counter(code for code, _ in places)
     if warnings("base", before) != warnings("candidate", after):
         return "its warnings changed too", []
-    if obligations(a["obligations"]) != obligations(b["obligations"]):
+    if not obligations_kept(a["obligations"], b["obligations"]):
         return "its obligations changed in number, kind or status (item (f))", []
     for command in ("run", "test"):
         if command in a and outcome(a[command]) != outcome(b[command]):
@@ -228,8 +246,10 @@ def self_test(fixture):
         return {"n": {"check": {"old": f.errors(*old), "new": f.errors(*new)}, **more}}
     one = two(["U5001 9:3"], ["U5001 9:7"])
 
-    def check(name, verdict, documents, edits, want=None):
-        f.scenario("moved error: " + name, verdict, documents, edits, want)
+    def check(name, verdict, documents, edits, want=None, base="v0.5.7", served=None):
+        if served:
+            documents = dict(documents, **{"--version": f"editions: 0.3, 0.4, 0.5, {served}"})
+        f.scenario("moved error: " + name, verdict, documents, edits, want, base=base)
     check("a move in one declaration passes", "PASS", one, moved())
     check("edition 0.3 admits it", "PASS", one, moved(edition="0.3"))
     check("an unmoved error is paired with itself", "PASS",
@@ -248,11 +268,68 @@ def self_test(fixture):
           two(["U5001 9:3"], ["U5001 9:7", "U2001 12:3"]), moved())
     check("a program that one release accepts fails", "FAIL", two(["U5001 9:3"], []), moved())
     check("a rule that the candidate lacks fails", "FAIL", one, moved(ref="spec/29 §5 rule 99"))
+    same, other_report = two(["U5001 9:3"], ["U5001 9:3"])["n"], {"schema": "una.report/3", "native": {"linker": "x"}, "proven": 1}
+    still = "nothing moved"
+    check("a program in which no error moves and only the report differs fails", "FAIL",
+          {"n": dict(same, report={"new": other_report})}, moved([]), still)
+    check("one in which only the Core export differs fails", "FAIL",
+          {"n": dict(same, core={"new": {"schema": "una.core/1", "modules": ["x"]}})}, moved([]), still)
+    check("one in which only an error is added fails", "FAIL", two(["U5001 9:3"], ["U5001 9:3", "U2001 9:5"]),
+          moved([], added=["U2001 src/main.una 9:5"]), still)
+    both = ["U5001 9:3", "U5001 9:7"]
+    check("two errors listed as if they changed places, with none moved, fail", "FAIL",
+          {"n": dict(two(both, both)["n"], report={"new": other_report})},
+          moved(["U5001 src/main.una 9:3 -> 9:7", "U5001 src/main.una 9:7 -> 9:3"]), still)
+    check("an error that did not move, listed as moved through a chain, fails", "FAIL",
+          two(["U5001 9:3", "U5001 9:5"], ["U5001 9:3", "U5001 9:7"]),
+          moved(["U5001 src/main.una 9:3 -> 9:7", "U5001 src/main.una 9:5 -> 9:3"]), "so it did not move")
+    check("two errors of one code that move together pass", "PASS",
+          two(["U5001 9:3", "U5001 9:5"], ["U5001 9:7", "U5001 9:9"]),
+          moved(["U5001 src/main.una 9:3 -> 9:7", "U5001 src/main.una 9:5 -> 9:9"]))
+    check("a move of an error that the previous release does not report fails", "FAIL", one,
+          moved(["U5001 src/main.una 9:3 -> 9:7", "U5001 src/main.una 9:4 -> 9:8"]))
+    check("a stable edition has none", "FAIL", one, moved(edition="0.6", then=lambda: f.stable("0.6")),
+          "is not a preview", served="0.6")
+    check("a changelog line that names another edition fails", "FAIL", one, moved(then=lambda: f.write(
+        "changelog.d/7-x.md", "- **x** (#7, a change of the edition `0.4` preview; kind: moved error)\n")))
+    check("a changelog line of another issue fails", "FAIL", one, moved(then=lambda: f.write(
+        "changelog.d/7-x.md", "- **x** (#8, a change of the edition `0.5` preview; kind: moved error)\n")))
+
+    def warned(place, *codes):
+        found = f.errors(place)
+        found["doc"]["diagnostics"] += [dict(f.errors(f"{c} 9:1")["doc"]["diagnostics"][0], severity="warning") for c in codes]
+        return found
+    check("another warning beside the move fails", "FAIL",
+          {"n": {"check": {"old": warned("U5001 9:3", "U7017"), "new": warned("U5001 9:7", "U7018")}}}, moved(), "warnings")
     check("a line that says another kind fails", "FAIL", one, moved(line="stricter"))
 
-    def proofs(*statuses):
+    def proofs(*statuses, kinds=("refinement",) * 9, ids="0123456789"):
         return {"schema": "una.obligations/1", "obligations": [
-            {"id": str(i), "kind": "refinement", "status": s} for i, s in enumerate(statuses)]}
+            {"id": i, "kind": k, "status": s} for i, k, s in zip(ids, kinds, statuses)]}
+
+    def obliged(old, new):
+        return two(["U5001 9:3"], ["U5001 9:7"], obligations={"old": old, "new": new})
+    item_f = "number, kind or status"
+    check("the same obligations pass", "PASS", obliged(proofs("proven", "refuted"), proofs("proven", "refuted")), moved())
+    check("two obligations of one kind that exchange their statuses fail", "FAIL",
+          obliged(proofs("refuted", "proven"), proofs("proven", "refuted")), moved(), item_f)
+    check("two that exchange them and their order in the list fail", "FAIL",
+          obliged(proofs("refuted", "proven", ids="ab"), proofs("refuted", "proven", ids="ba")), moved(), item_f)
+    check("an obligation of another kind fails", "FAIL",
+          obliged(proofs("refuted"), proofs("refuted", kinds=("postcondition",))), moved(), item_f)
+    check("an added obligation fails", "FAIL", obliged(proofs("refuted"), proofs("refuted", "proven")), moved(), item_f)
+    check("an obligation whose id changes with its place passes, and the id is printed", "PASS",
+          obliged(proofs("refuted", ids="a"), proofs("refuted", ids="b")), moved(), "`una obligations` differs at")
+
+    def running(command, other, **case):
+        return (two(["U5001 9:3"], ["U5001 9:7"], **{command: {"new": other}}),
+                moved(then=lambda: f.case("types/n", body=f.BODY, **case)))
+    for name, command, other, case in (
+            ("run", "run", {"schema": "una.run/1", "status": "ok", "output": ["x"], "trace": []}, {"grant": "console"}),
+            ("run's exit code", "run", {"exit": 1, "doc": {"schema": "una.run/1", "status": "ok", "output": [], "trace": []}},
+             {"grant": "console"}),
+            ("test", "test", {"schema": "una.test/2", "tests": ["x"]}, {"expect": ["test-pass t"]})):
+        check(f"another result of the {name} fails", "FAIL", *running(command, other, **case), f"`una {command}` changed")
     check("a lost obligation fails", "FAIL", two(["U5001 9:3"], ["U5001 9:7"], obligations={
         "old": proofs("proven", "refuted"), "new": proofs("refuted")}), moved())
     check("a changed status fails", "FAIL", two(["U5001 9:3"], ["U5001 9:7"], obligations={
@@ -262,10 +339,12 @@ def self_test(fixture):
         "`una report` differs at /output/proven")
 
     # Stage 1 and the tag's own files: `types/k`, which the tag has with an error at 9:3.
-    def kept(comment="", body=None, at="10:7", moves=("U5001 src/main.una 10:3 -> 10:7",)):
+    def kept(comment="", body=None, at="10:7", moves=("U5001 src/main.una 10:3 -> 10:7",), ref="spec/29 §5 rule 1",
+             grant=""):
         def edits():
-            f.case("types/k", body=(comment + f.BODY) if body is None else body, expect=[f"error U5001 at src/main.una:{at}"])
-            f.entry("types/k", "0.5", line="moved error", kind="moved-error", ref="spec/29 §5 rule 1", moves=list(moves))
+            f.case("types/k", body=(comment + f.BODY) if body is None else body, grant=grant,
+                   expect=[f"error U5001 at src/main.una:{at}"])
+            f.entry("types/k", "0.5", line="moved error", kind="moved-error", ref=ref, moves=list(moves))
         return edits
 
     def by_file(old, new):
@@ -278,6 +357,20 @@ def self_test(fixture):
           by_file("U5001 9:3", "U5001 9:7"), kept(note))
     check("a case of the tag with an edited source fails", "FAIL", by_file("U5001 9:3", "U5001 9:7"),
           kept(body=note + f.BODY + "const extra = 1\n"))
+    # Stage 1 alone: the expectations change, and both binaries say the same.
+    check("stage 1: a changed place that the entry lists passes", "PASS", {}, kept(note))
+    check("stage 1: a rule that the candidate lacks fails", "FAIL", {}, kept(note, ref="spec/29 §5 rule 99"), "no rule 99")
+    edited = "beyond ordinary comments"
+    check("stage 1: an edited source fails", "FAIL", {}, kept(body=note + f.BODY + "const extra = 1\n"), edited)
+    check("stage 2: an edited source with the expectations of the tag fails", "FAIL",
+          {"k": {"check": {"old": f.errors("U5001 9:3"), "new": f.errors("U5001 9:7")}}},
+          kept(body=f.BODY + "const extra = 1\n", at="9:3", moves=("U5001 src/main.una 9:3 -> 9:7",)), edited)
+    check("stage 1: another changed expectation fails", "FAIL", {}, kept(note, grant="clock"), "not an error")
+    check("stage 1: a place that changes only by a comment line is no move", "FAIL", {},
+          kept(note, at="10:3", moves=()), still)
+    check("stage 1: a deleted case has no moved error", "FAIL", {}, lambda: (
+        kept(note)(), f.git("rm", "-rqf", "--ignore-unmatch", f"{f.gate.CONFORMANCE}/types/k"),
+        f.remove(f"{f.gate.CONFORMANCE}/types/k")), "deleted or moved")
     # ADR 0120, amendment of 2026-12-23, item 3: the closed list of eight pairs.
     order = "module m\n" + "".join(f"pub d{i}() -> Int = {i}\n" for i in range(2, 40))
     for path, listed in WAIVED.items():
@@ -285,9 +378,9 @@ def self_test(fixture):
         new = sorted({f"U2002 {b}" for _, b in listed})
         moves = [f"U2002 src/order.una {a} -> {b}" for a, b in sorted(listed)]
 
-        def edits(path=path, moves=tuple(moves)):
-            f.case(path, body=order, file="src/order.una")
-            f.entry(path, "0.5", line="moved error", kind="moved-error", ref="spec/29 §5 rule 1", moves=list(moves))
+        def edits(path=path, moves=tuple(moves), ref=WAIVED_RULE, file="src/order.una"):
+            f.case(path, body=order, file=file)
+            f.entry(path, "0.5", line="moved error", kind="moved-error", ref=ref, moves=list(moves))
         key = path.split("/")[1]
         documents = {key: {"check": {"old": f.errors(*old, file="src/order.una"), "new": f.errors(*new, file="src/order.una")}}}
         check(f"the four pairs that ADR 0120 names for {key} pass", "PASS", documents, edits)
@@ -298,3 +391,18 @@ def self_test(fixture):
         other = {"n": documents[key]}
         check(f"the same pairs as {key}'s in another case fail", "FAIL", other,
               lambda e=edits, m=moves: e("types/n", tuple(m)))
+        check(f"the four pairs for {key} under another rule fail", "FAIL", documents,
+              lambda e=edits: e(ref="spec/29 §5 rule 1"))
+        check(f"the four pairs for {key} against another release fail", "FAIL", documents, edits, base="v0.5.6")
+
+        fewer = {key: {"check": dict(documents[key]["check"], new=f.errors(*new[1:], file="src/order.una"))}}
+        check(f"the four pairs for {key} fail when the candidate lacks one of their places", "FAIL", fewer, edits,
+              "the candidate reports no U2002")
+
+        def under(code, file):
+            return {key: {"check": {"old": f.errors(*(p.replace("U2002", code) for p in old), file=file),
+                                    "new": f.errors(*(p.replace("U2002", code) for p in new), file=file)}}}
+        check(f"the places for {key} under another code fail", "FAIL", under("U2001", "src/order.una"),
+              lambda e=edits, m=moves: e(moves=tuple(x.replace("U2002", "U2001") for x in m)))
+        check(f"the places for {key} in another file fail", "FAIL", under("U2002", "src/other.una"),
+              lambda e=edits, m=moves: e(moves=tuple(x.replace("order.una", "other.una") for x in m), file="src/other.una"))
