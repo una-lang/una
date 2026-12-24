@@ -506,14 +506,86 @@ fn a_root_that_confines_nothing_is_refused_at_the_start() {
         assert!(stderr.starts_with("error: the root "), "{root}: {stderr}");
     }
     assert_eq!(start("home/project").status.code(), Some(0));
-    for memory in ["255", "1048577"] {
-        let output = una(&dir)
-            .args(["mcp", "--solver-memory", memory])
+    // Without a home directory to compare it with, no root is taken.
+    for home in [None, Some("")] {
+        let mut command = una(&dir);
+        match home {
+            None => command.env_remove("HOME"),
+            Some(home) => command.env("HOME", home),
+        };
+        let output = command
+            .args(["mcp", "home/project"])
             .stdin(Stdio::null())
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{memory}");
+        assert_eq!(output.status.code(), Some(2), "{home:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("error: `HOME` is not set"), "{stderr}");
     }
+}
+
+/// The limits that the person who starts the server sets, on both sides of their ranges.
+#[test]
+fn a_limit_outside_its_range_is_refused_at_the_start() {
+    let dir = fresh("limits");
+    for (option, value, code) in [
+        ("--solver-memory", "255", 2),
+        ("--solver-memory", "256", 0),
+        ("--solver-memory", "1048576", 0),
+        ("--solver-memory", "1048577", 2),
+        ("--call-timeout", "0", 2),
+        ("--call-timeout", "1", 0),
+        ("--call-timeout", "86400", 0),
+        ("--call-timeout", "86401", 2),
+    ] {
+        let output = una(&dir)
+            .args(["mcp", option, value])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(code), "{option} {value}");
+    }
+}
+
+/// Rule 5.2: a call whose package takes longer than the limit to check ends with the limit's
+/// error and never before the limit, with no solver to stop, and the next call is served. The
+/// package grows until its check takes that long on the machine of the test. That the work
+/// stops at the next question, and asks one for each module, is counted in `src/mcp.rs`
+/// (`the_work_on_each_module_asks_first`).
+#[test]
+fn a_slow_package_ends_at_the_time_limit_and_the_next_call_is_served() {
+    let root = fresh("slow");
+    package(&root, CLEAN);
+    let mut session = Session::start(&root, &["--call-timeout", "1"]);
+    let mut modules = 0;
+    let (mut size, mut stopped) = (200, None);
+    while stopped.is_none() {
+        assert!(size < 10_000, "a check of {modules} modules took no second");
+        for at in modules..size {
+            let mut text = format!("module m{at}\n");
+            for f in 0..100 {
+                text.push_str(&format!(
+                    "\npub f{f}(a: Int, b: Int) -> Int = a + b + {f}\n"
+                ));
+            }
+            std::fs::write(root.join(format!("src/m{at}.una")), text).unwrap();
+        }
+        modules = size;
+        size *= 2;
+        let start = Instant::now();
+        let response = session.call("check", json!({ "tier": 0 }));
+        if response.get("error").is_some() {
+            stopped = Some((response, start.elapsed()));
+        }
+    }
+    let (response, took) = stopped.unwrap();
+    assert_eq!(response["error"]["code"], -32800, "{response}");
+    let message = response["error"]["message"].as_str().unwrap();
+    assert!(message.contains("time limit of 1 s"), "{message}");
+    assert!(took >= Duration::from_secs(1), "{took:?}");
+    let next = session.call("version", json!({}));
+    assert_eq!(next["result"]["isError"], false, "{next}");
+    assert_eq!(session.finish(), (Some(0), String::new()));
 }
 
 /// Rule 3.4 and U7017, on the process's own streams.

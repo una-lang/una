@@ -33,6 +33,7 @@ mod timings;
 mod trace;
 mod verification;
 
+use std::convert::Infallible;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -41,7 +42,7 @@ use std::time::Duration;
 use clap::Parser;
 use una_check::{
     HandlerHeader, Header, ModuleInput, PackageInput, PendingObligation, Rejected, RunInput,
-    check_types, check_types_with_rejected,
+    check_types_while, check_types_with_rejected,
 };
 use una_diag::{Code, Diagnostic, render_human, render_json};
 use una_syntax::ast::File;
@@ -137,18 +138,20 @@ fn check_timed(
             solving.served.as_deref(),
         )
     })?;
+    let served = solving.served.as_deref();
     let (mut diagnostics, program, pending, timing_graph) = on_large_stack(|| {
-        let analysis = analyze_timed(&package, timings);
-        (
-            analysis.diagnostics,
-            analysis.program,
-            analysis.pending,
-            analysis.timing_graph,
-        )
-    });
+        analyze_while(&package, timings, &mut || mcp::going(served)).map(|analysis| {
+            (
+                analysis.diagnostics,
+                analysis.program,
+                analysis.pending,
+                analysis.timing_graph,
+            )
+        })
+    })?;
     let mut verification = None;
     if tier == Tier::One && diagnostics.is_empty() {
-        let found = verification::tier_one_timed(&package, &program, solving, timings);
+        let found = verification::tier_one_served(&package, &program, solving, timings)?;
         diagnostics.extend(found.diagnostics);
         verification = found.verification;
     }
@@ -209,7 +212,26 @@ fn analyze(package: &Package, run_grants: Option<&[String]>) -> Analysis {
 /// [`analyze`] for `una check` and `una build`, timing its phases into `timings` when given
 /// (`--timings`, #3144).
 fn analyze_timed(package: &Package, timings: Option<&timings::Timings>) -> Analysis {
-    analyze_phases(package, None, false, timings).0
+    always(analyze_while(package, timings, &mut || Ok(())))
+}
+
+/// [`analyze_timed`], which calls `going` before the work on each module and between the phases,
+/// and ends with its error: an analysis that is stopped gives no diagnostic and no program, so a
+/// part of one is never reported as the whole.
+fn analyze_while<E>(
+    package: &Package,
+    timings: Option<&timings::Timings>,
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<Analysis, E> {
+    analyze_phases(package, None, false, timings, going).map(|(analysis, _)| analysis)
+}
+
+/// The result of work whose hook cannot stop it, as `Infallible` proves.
+fn always<T>(ended: Result<T, Infallible>) -> T {
+    match ended {
+        Ok(result) => result,
+        Err(never) => match never {},
+    }
 }
 
 /// [`analyze`], and with `with_rejected` the Core IR of the rejected declarations whose
@@ -220,17 +242,26 @@ fn analyze_and(
     run_grants: Option<&[String]>,
     with_rejected: bool,
 ) -> (Analysis, Vec<Rejected>) {
-    analyze_phases(package, run_grants, with_rejected, None)
+    always(analyze_phases(
+        package,
+        run_grants,
+        with_rejected,
+        None,
+        &mut || Ok(()),
+    ))
 }
 
 /// [`analyze_and`], timing its phases into `timings` when given: `parse`, `names`, `types`
 /// and `lock`, back to back (`docs/compiler/timings.md`). Without `timings` no clock is read.
-fn analyze_phases(
+/// `going` is as for [`analyze_while`]; it is not called while the types are checked
+/// `with_rejected`, which no server asks for.
+fn analyze_phases<E>(
     package: &Package,
     run_grants: Option<&[String]>,
     with_rejected: bool,
     timings: Option<&timings::Timings>,
-) -> (Analysis, Vec<Rejected>) {
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<(Analysis, Vec<Rejected>), E> {
     let since = timings::lap(timings);
     let (manifest, mut diagnostics) = package::project(package);
     // ADR 0114 rule 6.4: a package of edition 0.3 may hold floats, whose literals the checker
@@ -238,13 +269,13 @@ fn analyze_phases(
     if manifest.edition >= una_project::Edition::V0_3
         && let Err(probe) = una_core::float::probe_environment()
     {
-        return (environment_failure(probe), Vec::new());
+        return Ok((environment_failure(probe), Vec::new()));
     }
     // ADR 0120 rule 5: edition 0.5 adds the binary32 probes, for its `F32` literals.
     if manifest.edition.has_collections_and_numerics()
         && let Err(probe) = una_core::float32::probe_environment()
     {
-        return (environment_failure(probe), Vec::new());
+        return Ok((environment_failure(probe), Vec::new()));
     }
     let mut interner = Interner::new();
     let mut trees = Vec::new();
@@ -275,7 +306,8 @@ fn analyze_phases(
         .map(|&(id, edition)| (id, keyword_set(edition)))
         .collect();
     let mounted = constructors::mounted_modules(package);
-    for checked in check_files(&package.sources, &keyed, &mut interner, &mounted) {
+    for checked in check_files_while(&package.sources, &keyed, &mut interner, &mounted, going)? {
+        going()?;
         // A module is broken as a whole only when its header is (ADR 0096 rule 7).
         let whole = checked.broken.as_ref().is_some_and(|broken| broken.whole);
         diagnostics.extend(checked.syntax);
@@ -328,6 +360,7 @@ fn analyze_phases(
         (Some(grants), Some(entry)) => Some(RunInput { entry, grants }),
         _ => None,
     };
+    going()?;
     let locks = locks(package, &manifest, &mut interner);
     let input = PackageInput {
         sources: &package.sources,
@@ -364,7 +397,7 @@ fn analyze_phases(
     let (types, rejected) = if with_rejected {
         check_types_with_rejected(&input)
     } else {
-        (check_types(&input), Vec::new())
+        (check_types_while(&input, going)?, Vec::new())
     };
     diagnostics.extend(types.diagnostics);
     if !broken_files.is_empty() {
@@ -413,11 +446,12 @@ fn analyze_phases(
         timing_graph: types.timing_graph,
     };
     let since = timings::split(timings, timings::Phase::Types, since);
+    going()?;
     // #2952: each path package is the content the lock records, with the use it records.
     let problems = ita::load_problems(package, &manifest, &analysis);
     analysis.diagnostics.extend(problems);
     timings::split(timings, timings::Phase::Lock, since);
-    (analysis, rejected)
+    Ok((analysis, rejected))
 }
 
 /// The analysis of a package of edition 0.3 whose floating-point environment failed the probe
@@ -657,16 +691,36 @@ fn check_files(
     interner: &mut Interner,
     mounted: &[constructors::Mounted],
 ) -> Vec<FileCheck> {
-    let mut lexed: Vec<Lexed> = modules
-        .iter()
-        .map(|&(id, keywords)| lex_in(sources.file(id), id, interner, keywords))
-        .collect();
+    always(check_files_while(
+        sources,
+        modules,
+        interner,
+        mounted,
+        &mut || Ok(()),
+    ))
+}
+
+/// [`check_files`], which calls `going` before it lexes, parses and formats each file, and ends
+/// with its error, so that a part of the files is never taken for all of them.
+fn check_files_while<E>(
+    sources: &SourceDb,
+    modules: &[(FileId, KeywordSet)],
+    interner: &mut Interner,
+    mounted: &[constructors::Mounted],
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<Vec<FileCheck>, E> {
+    let mut lexed: Vec<Lexed> = Vec::with_capacity(modules.len());
+    for &(id, keywords) in modules {
+        going()?;
+        lexed.push(lex_in(sources.file(id), id, interner, keywords));
+    }
     // A word renamed in one module is renamed alike in every module that names it (#125).
     una_syntax::rename_across(&mut lexed, interner);
     let parsed: Vec<Parsed> = modules
         .iter()
         .zip(lexed)
         .map(|(&(id, _), lexed)| {
+            going()?;
             let parsed = parse(&lexed, id, interner);
             // An error the parser reads past keeps its declaration (ADR 0105 rule 3).
             let errors = lexed
@@ -682,13 +736,14 @@ fn check_files(
                 .chain(&parsed.errors)
                 .map(|error| error.to_diagnostic(sources))
                 .collect();
-            (id, lexed, parsed.file, syntax, errors)
+            Ok((id, lexed, parsed.file, syntax, errors))
         })
-        .collect();
+        .collect::<Result<_, E>>()?;
     // ADR 0096 C: the broken declarations of each file with a syntax error, its tree without
     // them, and its text without them, parsed again once.
     let mut files = Vec::new();
     for (id, lexed, mut tree, syntax, errors) in parsed {
+        going()?;
         let (broken, partial) = if syntax.is_empty() {
             (None, None)
         } else {
@@ -735,6 +790,7 @@ fn check_files(
     files
         .into_iter()
         .map(|(id, lexed, tree, syntax, broken, partial)| {
+            going()?;
             // A file with syntax errors has no canonical form as a whole.
             let mut reordered = Vec::new();
             let mut canonical = syntax.is_empty().then(|| {
@@ -779,7 +835,7 @@ fn check_files(
                 partial_canonical.clear();
                 unparsed_canonical(sources, id)
             });
-            FileCheck {
+            Ok(FileCheck {
                 id,
                 syntax,
                 tree,
@@ -788,7 +844,7 @@ fn check_files(
                 broken,
                 partial_canonical,
                 refused,
-            }
+            })
         })
         .collect()
 }
@@ -1738,9 +1794,14 @@ fn run_command(
                 root,
                 solver_wallclock,
                 solver_memory,
+                call_timeout,
             } => mcp::serve(
                 &root,
-                (solver_wallclock, solver_memory),
+                mcp::Limits {
+                    solver_wallclock,
+                    solver_memory,
+                    call: Duration::from_secs(call_timeout),
+                },
                 json,
                 stdout,
                 stderr,
@@ -2162,8 +2223,17 @@ fn fmt_command(
     let mounted = constructors::mounted_modules(&package);
     let checks = on_large_stack(|| {
         let mut interner = Interner::new();
-        check_files(sources, &modules, &mut interner, &mounted)
+        check_files_while(sources, &modules, &mut interner, &mounted, &mut || {
+            mcp::going(served)
+        })
     });
+    let checks = match checks {
+        Ok(checks) => checks,
+        Err(stopped) => {
+            writeln!(stderr, "error: {stopped}")?;
+            return Ok(ExitStatus::Usage);
+        }
+    };
     let mut diagnostics = Vec::new();
     let mut writes = Vec::new();
     for checked in checks {
@@ -2204,17 +2274,12 @@ fn fmt_command(
         return Ok(ExitStatus::Usage);
     }
     for (target, canonical) in writes {
-        let root = write_root(path);
         let written = match served {
-            Some(served) => served.write(&root, target, &canonical),
-            None => write_through_rename(&root, target, &canonical),
+            Some(served) => served.write(target, &canonical),
+            None => write_through_rename(&write_root(path), target, &canonical),
         };
         if let Err(error) = written {
-            writeln!(
-                stderr,
-                "error: cannot write `{}`: {error}",
-                target.display()
-            )?;
+            writeln!(stderr, "error: {}", cannot_write(target, &error))?;
             return Ok(ExitStatus::Usage);
         }
     }
@@ -2254,6 +2319,16 @@ pub(crate) fn write_through_rename_or_create(
 /// target link as easily as a temporary one.
 pub(crate) fn write_through_rename(root: &Path, target: &Path, text: &str) -> io::Result<()> {
     una_diag::safe_write::write_atomically(root, target, text.as_bytes(), false, true)
+}
+
+/// What a command says of the file `target` that `error` kept it from writing. The name of a file
+/// is a package's own text, so its control and format characters are escaped (#2603).
+pub(crate) fn cannot_write(target: &Path, error: &io::Error) -> String {
+    format!(
+        "cannot write `{}`: {}",
+        una_diag::text::escaped(&target.display().to_string()),
+        una_diag::text::escaped(&error.to_string())
+    )
 }
 
 /// The package directory a command given `path` writes in: `path` itself, or the directory of a

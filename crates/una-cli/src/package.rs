@@ -152,6 +152,9 @@ pub(crate) fn load_served(
     itaoca: Option<&Itaoca>,
     served: Option<&crate::mcp::Served>,
 ) -> Result<Package, LoadError> {
+    if let Some(served) = served {
+        served.pin(path);
+    }
     let confinement = served.map(crate::mcp::Served::confinement);
     let bound = una_project::content::MAX_BYTES;
     let loaded = load_within(path, overlay, itaoca, bound, confinement);
@@ -205,6 +208,7 @@ fn load_within(
         registry: Vec::new(),
     };
     for file in loaded.files {
+        confinement.map_or(Ok(()), Confinement::going)?;
         // A project file over its bound was left unread and keeps only its length, which its
         // reader refuses (spec/30 §1 rule 4).
         let id = package.sources.insert(file.decode());
@@ -226,12 +230,21 @@ fn load_within(
         if let Some(confinement) = confinement {
             dependencies_inside(path, &manifest, confinement)?;
         }
-        load_dependencies(path, &manifest, overlay, &mut package, &mut left);
+        load_dependencies(
+            path,
+            &manifest,
+            overlay,
+            &mut package,
+            &mut left,
+            confinement,
+        );
         if let Some(lock) = package.lock {
             let lock = package.sources.file(lock).clone();
-            load_registry(path, &manifest, &lock, itaoca, &mut package);
+            load_registry(path, &manifest, &lock, itaoca, &mut package, confinement);
         }
     }
+    // A stopped load of the dependencies left some of them out, so it is no package.
+    confinement.map_or(Ok(()), Confinement::going)?;
     Ok(package)
 }
 
@@ -246,6 +259,7 @@ fn load_registry(
     lock: &SourceFile,
     itaoca: Option<&Itaoca>,
     package: &mut Package,
+    confinement: Option<&Confinement>,
 ) {
     let (read, errors) = parse_ita_lock(lock);
     if !errors.is_empty() {
@@ -254,6 +268,9 @@ fn load_registry(
     let (manifest, _) = una_syntax::ita::parse_manifest(manifest);
     let mut registry = Vec::new();
     for (index, locked) in read.read.packages.iter().enumerate() {
+        if confinement.is_some_and(|confinement| confinement.going().is_err()) {
+            return;
+        }
         let Some(ita::At {
             value: ita::LockOrigin::Source(source),
             ..
@@ -1096,6 +1113,7 @@ fn load_dependencies(
     overlay: &BTreeMap<PathBuf, String>,
     package: &mut Package,
     left: &mut u64,
+    confinement: Option<&Confinement>,
 ) {
     let (read, _) = una_syntax::ita::parse_manifest(manifest);
     let canonical_root = std::fs::canonicalize(root).ok();
@@ -1120,6 +1138,9 @@ fn load_dependencies(
             registry: None,
         };
         paths += 1;
+        if confinement.is_some_and(|confinement| confinement.going().is_err()) {
+            return;
+        }
         let refusal = (|| {
             if paths > MAX_PATH_DEPENDENCIES {
                 return Some(format!(
@@ -1150,7 +1171,8 @@ fn load_dependencies(
             package.dependencies.push(dependency);
             continue;
         }
-        match una_project::discover_dependency_within(&root.join(&written), &written, left) {
+        let place = root.join(&written);
+        match una_project::discover_dependency_confined(&place, &written, left, confinement) {
             Ok(loaded) => {
                 for mut file in loaded.files {
                     if let Some(text) = overlay.get(&file.path) {

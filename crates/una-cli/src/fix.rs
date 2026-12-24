@@ -18,13 +18,13 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use una_diag::{Code, Diagnostic, Domain, Edit, ObligationKind, Position, Repair, in_output_order};
-use una_project::{Edition, Format};
+use una_project::{Edition, Format, LoadError};
 use una_syntax::{Interner, SourceDb};
 
 use crate::fix_edits::{self, Composed};
 use crate::package::{self, Package};
 use crate::verification::{self, Solving};
-use crate::{ExitStatus, Tier, analyze, check_files, keyword_set, on_large_stack};
+use crate::{ExitStatus, Tier, analyze_while, check_files_while, keyword_set, on_large_stack};
 
 /// The most rounds one run applies (ADR 0084 rule 3).
 const MAX_ROUNDS: usize = 16;
@@ -187,7 +187,7 @@ pub(crate) fn fix_command(
     let root = crate::write_root(path);
     let served = options.solving.served.clone();
     let mut write = |disk: &Path, text: &str| match &served {
-        Some(served) => served.write(&root, disk, text),
+        Some(served) => served.write(disk, text),
         None => crate::write_through_rename(&root, disk, text),
     };
     fix_with(path, options, &mut || {}, &mut write, stdout, stderr)
@@ -253,10 +253,13 @@ fn fix_with(
             Ok(package) => package,
             Err(stop) => return end(stop, Written::NOTHING, &options, stdout, stderr),
         };
-        let (diagnostics, program) = on_large_stack(|| {
-            let analysis = analyze(&package, None);
-            (analysis.diagnostics, analysis.program)
-        });
+        let (diagnostics, program) = match analyzed(&package, served.as_deref()) {
+            Ok(analyzed) => analyzed,
+            Err(stopped) => {
+                writeln!(stderr, "error: {stopped}")?;
+                return Ok(ExitStatus::Usage);
+            }
+        };
         let mut taken = take_round(&diagnostics, &package.sources, &modules);
         // ADR 0084, amendment of 2026-10-14: a clean tier 0 checks tier 1, whose only
         // candidates are the edits of refuted `effect_condition` obligations. The report gives
@@ -267,7 +270,14 @@ fn fix_with(
             && options.tier == Tier::One
             && (!program.condition_edits.is_empty() || restores_locks(&program))
         {
-            let found = verification::tier_one(&package, &program, &options.solving).diagnostics;
+            let found =
+                match verification::tier_one_served(&package, &program, &options.solving, None) {
+                    Ok(found) => found.diagnostics,
+                    Err(stopped) => {
+                        writeln!(stderr, "error: {stopped}")?;
+                        return Ok(ExitStatus::Usage);
+                    }
+                };
             let candidates: Vec<Diagnostic> = found
                 .iter()
                 .filter(|diagnostic| tier_one_candidate(diagnostic))
@@ -336,9 +346,13 @@ fn fix_with(
         .collect();
     // A canonical form that does not parse is a bug of the formatter: nothing is written, and
     // the internal error is reported (#2661).
-    let formatted = match format_modules(&package, &mut modules) {
-        Ok(formatted) => formatted,
-        Err(refused) => {
+    let formatted = match format_modules(&package, &mut modules, served.as_deref()) {
+        Ok(Ok(formatted)) => formatted,
+        Err(stopped) => {
+            writeln!(stderr, "error: {stopped}")?;
+            return Ok(ExitStatus::Usage);
+        }
+        Ok(Err(refused)) => {
             return refuse(
                 &package,
                 &refused,
@@ -389,8 +403,8 @@ fn fix_with(
             if let Err(error) = write(&module.disk, &module.text) {
                 writeln!(
                     stderr,
-                    "error: cannot write `{}`: {error}; no further file is written",
-                    module.disk.display()
+                    "error: {}; no further file is written",
+                    crate::cannot_write(&module.disk, &error)
                 )?;
                 return partly_written(written, &done, &options, stdout, stderr);
             }
@@ -408,14 +422,26 @@ fn fix_with(
         Ok(package) => package,
         Err(stop) => return end(stop, written, &options, stdout, stderr),
     };
-    let (mut diagnostics, program) = on_large_stack(|| {
-        let analysis = analyze(&package, None);
-        (analysis.diagnostics, analysis.program)
-    });
+    // Stopped here, the run says what it wrote, as after a changed manifest.
+    let (mut diagnostics, program) = match analyzed(&package, served.as_deref()) {
+        Ok(analyzed) => analyzed,
+        Err(stopped) => {
+            writeln!(stderr, "error: {stopped}")?;
+            return end(Stop::Usage, written, &options, stdout, stderr);
+        }
+    };
     if options.tier == Tier::One && diagnostics.is_empty() {
         diagnostics = match snapshot(&package.sources).and_then(|now| reused(checked, &now)) {
             Some(found) => found,
-            None => verification::tier_one(&package, &program, &options.solving).diagnostics,
+            None => {
+                match verification::tier_one_served(&package, &program, &options.solving, None) {
+                    Ok(found) => found.diagnostics,
+                    Err(stopped) => {
+                        writeln!(stderr, "error: {stopped}")?;
+                        return end(Stop::Usage, written, &options, stdout, stderr);
+                    }
+                }
+            }
         };
     }
     let mut skipped = skipped_repairs(&diagnostics, &modules, stopped);
@@ -481,6 +507,18 @@ fn fix_with(
         stdout,
         stderr,
     )
+}
+
+/// The diagnostics of `package` at tier 0 and its Core IR, or the error of a call of `una mcp`
+/// that was cancelled meanwhile.
+fn analyzed(
+    package: &Package,
+    served: Option<&crate::mcp::Served>,
+) -> Result<(Vec<Diagnostic>, una_core::Program), LoadError> {
+    on_large_stack(|| {
+        analyze_while(package, None, &mut || crate::mcp::going(served))
+            .map(|analysis| (analysis.diagnostics, analysis.program))
+    })
 }
 
 /// The output of a run that `stop` ended, after it wrote `written`. A usage error after the
@@ -1104,28 +1142,31 @@ fn offset(text: &str, line_starts: &[usize], position: Position) -> Option<usize
 
 /// Formats every module of `package`, loaded with the texts of `modules`, that parses (ADR 0084
 /// rule 4), and returns the paths of those it changed, or the internal errors (U8001) of the
-/// modules whose canonical form does not parse, with no module changed (#2661).
+/// modules whose canonical form does not parse, with no module changed (#2661). The outer error is
+/// a call of `una mcp` that was cancelled, with no module changed either.
 fn format_modules(
     package: &Package,
     modules: &mut BTreeMap<String, Module>,
-) -> Result<Vec<String>, Vec<Diagnostic>> {
+    served: Option<&crate::mcp::Served>,
+) -> Result<Result<Vec<String>, Vec<Diagnostic>>, LoadError> {
     let (manifest, _) = package::project(package);
     let keywords = keyword_set(manifest.edition);
     let checks = on_large_stack(|| {
         let mut interner = Interner::new();
-        check_files(
+        check_files_while(
             &package.sources,
             &crate::with_keywords(&package.modules, keywords),
             &mut interner,
             &crate::constructors::mounted_modules(package),
+            &mut || crate::mcp::going(served),
         )
-    });
+    })?;
     let refused: Vec<Diagnostic> = checks
         .iter()
         .filter_map(|checked| checked.refused.clone())
         .collect();
     if !refused.is_empty() {
-        return Err(refused);
+        return Ok(Err(refused));
     }
     let mut formatted = Vec::new();
     for checked in checks {
@@ -1144,7 +1185,7 @@ fn format_modules(
             formatted.push(name.to_owned());
         }
     }
-    Ok(formatted)
+    Ok(Ok(formatted))
 }
 
 /// The first repairs with an edit that the final check still reports and that `una fix` did
@@ -1194,11 +1235,15 @@ fn status(diagnostics: &[Diagnostic]) -> ExitStatus {
 #[cfg(test)]
 mod tests {
     use super::{Files, FixOptions, fix_with, keeps_ceiling, reused};
+    use crate::mcp::Served;
     use crate::verification::Solving;
     use crate::{ExitStatus, Tier};
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
     use una_diag::{Code, Diagnostic, Location, Position};
+    use una_project::Confinement;
 
     /// The manifest of the package of [`package`], of `edition`.
     fn manifest(edition: &str) -> String {
@@ -1300,6 +1345,115 @@ mod tests {
             String::from_utf8_lossy(&out).into_owned(),
             String::from_utf8_lossy(&err).into_owned(),
         )
+    }
+
+    /// `una fix --json` of `path` at tier 0 for the call `served`, with `change` called as for
+    /// [`fix`] and `before_write` before each write: its exit status, its stdout and its stderr.
+    fn fix_served(
+        path: &Path,
+        served: &Arc<Served>,
+        change: &mut dyn FnMut(usize),
+        before_write: &mut dyn FnMut(),
+    ) -> (ExitStatus, String, String) {
+        let mut solving = Solving::new(Duration::from_secs(60));
+        solving.served = Some(Arc::clone(served));
+        let options = FixOptions {
+            tier: Tier::Zero,
+            dry_run: false,
+            json: true,
+            color: false,
+            solving,
+        };
+        let mut loads = 0;
+        let mut before_load = || {
+            loads += 1;
+            change(loads);
+        };
+        let mut write = |disk: &Path, text: &str| {
+            before_write();
+            served.write(disk, text)
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = fix_with(
+            path,
+            options,
+            &mut before_load,
+            &mut write,
+            &mut out,
+            &mut err,
+        )
+        .unwrap();
+        (
+            status,
+            String::from_utf8_lossy(&out).into_owned(),
+            String::from_utf8_lossy(&err).into_owned(),
+        )
+    }
+
+    /// ADR 0150 rule 5.2: a call cancelled before any load after the first ends there, before
+    /// the tier 0 of the round, and writes nothing; at the final check it says what it wrote.
+    #[test]
+    fn a_cancelled_call_ends_at_its_next_round() {
+        for at in 1..=5 {
+            let root = package(&format!("cancelled-{at}"));
+            let cancel = Arc::new(AtomicBool::new(false));
+            let served = Arc::new(Served::new(&Confinement::new(&root).unwrap(), &cancel));
+            let mut last = 0;
+            let (status, out, err) = fix_served(
+                &root,
+                &served,
+                &mut |count| {
+                    last = count;
+                    if count == at {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                },
+                &mut || {},
+            );
+            assert_eq!(status, ExitStatus::Usage, "load {at}: {err}");
+            assert_eq!(err, "error: the call was cancelled\n", "load {at}");
+            assert_eq!(last, at, "a load after the cancellation");
+            if at < 5 {
+                assert_eq!(module(&root), MODULE, "load {at}");
+                assert_eq!(out, "", "load {at}");
+            } else {
+                assert_eq!(module(&root), FIXED);
+                let document: serde_json::Value = serde_json::from_str(&out).unwrap();
+                assert_eq!(applied_edits(MODULE, &document), FIXED);
+            }
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
+    /// ADR 0150 rule 2.7: the package directory replaced between the load and the write by a
+    /// link, out of the server's root or to another package in it. No file is written.
+    #[cfg(unix)]
+    #[test]
+    fn a_package_replaced_before_the_write_is_not_written() {
+        for target in ["../outside", "other"] {
+            let base = std::env::temp_dir().join(format!("una-3422-swap-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            let root = base.join("root");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::rename(package("swapped"), root.join("pkg")).unwrap();
+            let other = root.join(target);
+            std::fs::create_dir_all(other.join("src")).unwrap();
+            std::fs::write(other.join("src/m.una"), MODULE).unwrap();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let served = Arc::new(Served::new(&Confinement::new(&root).unwrap(), &cancel));
+            let (status, out, err) =
+                fix_served(&root.join("pkg"), &served, &mut |_| {}, &mut || {
+                    std::fs::rename(root.join("pkg"), root.join("moved")).unwrap();
+                    std::os::unix::fs::symlink(target, root.join("pkg")).unwrap();
+                });
+            assert_eq!(status, ExitStatus::Usage, "{target}: {err}");
+            assert!(err.contains("cannot write `"), "{target}: {err}");
+            assert_eq!(out, "", "{target}");
+            assert_eq!(served.refusal(), Some("outside-root"), "{target}");
+            assert_eq!(module(&other), MODULE, "{target}");
+            assert_eq!(module(&root.join("moved")), MODULE, "{target}");
+            std::fs::remove_dir_all(&base).unwrap();
+        }
     }
 
     /// `text` with the `edits` of `document` (`src/m.una` only, ASCII text) applied in one

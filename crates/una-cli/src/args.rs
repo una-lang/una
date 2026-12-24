@@ -379,6 +379,10 @@ pub(crate) enum Command {
         /// The memory limit of each solver query in MiB, from 256 to 1048576 (ADR 0124)
         #[arg(long, value_name = "MIB", default_value_t = 4096, value_parser = clap::value_parser!(u64).range(256..=1_048_576))]
         solver_memory: u64,
+
+        /// Cancel a call that has run for this many seconds, from 1 to 86400 (ADR 0150)
+        #[arg(long, value_name = "SECONDS", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=86_400))]
+        call_timeout: u64,
     },
 }
 

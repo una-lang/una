@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use una_diag::{Code, Diagnostic, Location, ObligationKind, ObligationStatus, Position};
-use una_project::parse_lock_file;
+use una_project::{LoadError, parse_lock_file};
 use una_syntax::{SourceDb, Span};
 use una_verify::{Obligation, Outcome, Problem, Settings, SourceLayout};
 
@@ -79,7 +79,14 @@ pub(crate) fn tier_one_cancellable(
     solving: &Solving,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> TierOne {
-    tier_one_phases(package, program, solving, cancel, None)
+    crate::always(tier_one_phases(
+        package,
+        program,
+        solving,
+        cancel,
+        None,
+        &|| Ok(()),
+    ))
 }
 
 /// [`tier_one`], timing its phases into `timings` when given, with the number of obligations
@@ -90,30 +97,58 @@ pub(crate) fn tier_one_timed(
     solving: &Solving,
     timings: Option<&crate::timings::Timings>,
 ) -> TierOne {
-    tier_one_phases(package, program, solving, None, timings)
+    crate::always(tier_one_phases(
+        package,
+        program,
+        solving,
+        None,
+        timings,
+        &|| Ok(()),
+    ))
+}
+
+/// [`tier_one_timed`], for a command that may serve a call of `una mcp`: it ends with
+/// [`LoadError::Stopped`] once the call is cancelled, with no diagnostic, so an answer cut short is
+/// never read as a package without errors.
+pub(crate) fn tier_one_served(
+    package: &Package,
+    program: &una_core::Program,
+    solving: &Solving,
+    timings: Option<&crate::timings::Timings>,
+) -> Result<TierOne, LoadError> {
+    let served = solving.served.as_deref();
+    let cancel = served.map(crate::mcp::Served::cancel);
+    tier_one_phases(package, program, solving, cancel, timings, &|| {
+        crate::mcp::going(served)
+    })
 }
 
 /// Tier 1: `obligations`, then `smt`, back to back (`docs/compiler/timings.md`). Without
-/// `timings` no clock is read.
-fn tier_one_phases(
+/// `timings` no clock is read. `going` is called before each declaration whose obligations are
+/// generated and around the solving, which `cancel` stops, and its error ends the tier.
+fn tier_one_phases<E: Send>(
     package: &Package,
     program: &una_core::Program,
     solving: &Solving,
     cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     timings: Option<&crate::timings::Timings>,
-) -> TierOne {
+    going: &(dyn Fn() -> Result<(), E> + Sync),
+) -> Result<TierOne, E> {
     use crate::timings::{Phase, lap, split};
     let since = lap(timings);
     let layout = source_layout(package);
-    let generated = on_large_stack(|| una_verify::obligations(program, &package.sources, layout));
+    let generated = on_large_stack(|| {
+        let mut hook = going;
+        una_verify::obligations_while(program, &package.sources, layout, &mut hook)
+    })?;
     let since = split(timings, Phase::Obligations, since);
     let obligations = match generated {
         Ok(obligations) => obligations,
         Err(problem) => {
-            return TierOne {
+            return Ok(TierOne {
                 diagnostics: vec![problem_diagnostic(package, problem)],
                 verification: None,
-            };
+            });
         }
     };
     if let Some(timings) = timings {
@@ -123,15 +158,17 @@ fn tier_one_phases(
         if let Some(timings) = timings {
             timings.proof_cache(settings(package, solving).cache.is_some(), 0, 0);
         }
-        return TierOne {
+        return Ok(TierOne {
             diagnostics: Vec::new(),
             verification: Some(Verification::default()),
-        };
+        });
     }
     let mut settings = settings(package, solving);
-    settings.cancel = cancel.or_else(|| solving.served.as_ref().map(|served| served.cancel()));
+    settings.cancel = cancel;
     let cache_enabled = settings.cache.is_some();
-    let found = match una_verify::verify(&obligations, &settings) {
+    let solved = una_verify::verify(&obligations, &settings);
+    going()?;
+    let found = match solved {
         Ok(outcomes) => {
             if let Some(timings) = timings {
                 let hits = outcomes.iter().filter(|outcome| outcome.cached).count();
@@ -156,7 +193,7 @@ fn tier_one_phases(
         },
     };
     split(timings, Phase::Smt, since);
-    found
+    Ok(found)
 }
 
 /// The diagnostic of a solver that cannot run (U5003) or of a query it rejects (U8001).
