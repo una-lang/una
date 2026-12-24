@@ -599,6 +599,37 @@ fn the_report_lists_the_servers_grants_and_warnings() {
 }
 
 #[test]
+fn the_text_report_of_a_server_states_every_host_premise_as_not_used() {
+    // `spec/13 §6`, `premises` (#3050): `HttpServer` is covered by none of the premises, so each
+    // of the six is listed with its statement and "not used by this package".
+    let grants = "    serve \"http://127.0.0.1:8080\"";
+    let dir = package("report-premises", grants, HEALTH);
+    let document = report(&dir);
+    assert_eq!(
+        document["tcb"]["host_capabilities"],
+        serde_json::json!(["HttpServer"])
+    );
+    let output = una(&dir, &["report", "."]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.contains(
+            "
+assumed of the host (premises of the model; assumed, never proven):
+  H1: not used by this package. Whether a read fails depends on the path and on which files exist, not on their content.
+  H2: not used by this package. Whether a write fails, and which files it leaves, does not depend on what it writes.
+  H3: not used by this package. A response does not depend on the program's type annotations (the host is given text).
+  H4: not used by this package. Every successful HTTP response is a `Response` of `spec/24`.
+  Env: not used by this package. The environment variables that exist are the same in both runs; their values may differ.
+  H5: not used by this package. What an operation answers through a binding where it is labeled l′, and whether it fails, is a function only of the arguments and of the part of the host state at or below l′.
+tcb:
+"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_package_that_serves_nothing_has_no_server_entries() {
     let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("serve-section");
     hermetic::seal(&base);
