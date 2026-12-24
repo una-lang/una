@@ -633,7 +633,7 @@ fn collect_conversions(terms: &[F], query: &crate::smt::Query, depth: usize, out
 }
 
 /// `f` with each parameter `Local` replaced by its argument in `bound`.
-fn substitute(f: &F, bound: &BTreeMap<&str, &F>) -> F {
+pub(crate) fn substitute(f: &F, bound: &BTreeMap<&str, &F>) -> F {
     match f {
         F::Local { name, .. } => bound
             .get(name.as_str())
