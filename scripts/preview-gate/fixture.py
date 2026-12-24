@@ -4,6 +4,7 @@ runs them; nothing here is read by a run of the gate."""
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,82 @@ print(json.dumps(doc))
 sys.exit(out["exit"] if "doc" in out else 0)
 '''
 
+# A front for a stand-in, in sh: starting Python for each call is most of the work of the self-test. It prints the
+# answer that the stand-in has when nothing names the program, and hands every other call to the stand-in, as it came.
+# It reads no key exactly: it answers only when no key of the program's sources is quoted in the behavior file, and
+# hands over whatever it does not read plainly (a hidden entry, a symbolic link, a source that does not end in a
+# line end, a byte outside ASCII but one `§` in a line without a key) and every call when the behavior file has a
+# name that starts with `--`, which holds for every program. Text of a case is only compared, never run.
+FRONT = r'''#!/bin/sh
+stand_in={full} behavior={behavior} known= more=
+{commands}
+[ "$#" -ge 2 ] && [ "$1" = --json ] && [ "${{LC_ALL-}}" = C ] && [ -f "$behavior" ] && [ -r "$behavior" ] || exec "$stand_in" "$@"
+for word in "$@"; do
+  [ "$word" != --serve-out ] || exec "$stand_in" "$@"
+done
+{{ IFS= read -r known; IFS= read -r more; }} < "$behavior"
+[ -z "$more" ] || exec "$stand_in" "$@"
+
+# Whether no key of the source `$1` is known.
+unknown() {{
+  while IFS= read -r line; do
+    case $line in *"-- key"*)
+      case $line in *[!\ -~]*) return 1 ;; esac
+      line=${{line#*"-- key"}}
+      case $line in
+        *"-- key"*) return 1 ;;
+        ": "*) line=${{line#": "}} ;;
+        "2: "*) line=${{line#"2: "}} ;;
+        *) continue ;;
+      esac
+      line=${{line%%[!A-Za-z0-9_]*}}
+      [ -n "$line" ] || return 1
+      case $known in *"\"$line\""*) return 1 ;; esac ;;
+    *[!\ -~]*)
+      line=${{line%%§*}}${{line#*§}}
+      case $line in *[!\ -~]*) return 1 ;; esac ;;
+    esac
+  done < "$1"
+  [ -z "$line" ]
+}}
+
+# Whether that holds for every source below the directory `$1`.
+plain() {{
+  for entry in "$1"/* "$1"/.*; do
+    case $entry in */. | */..) continue ;; esac
+    [ ! -L "$entry" ] || return 1
+    [ -e "$entry" ] || continue
+    case $entry in */.*) return 1 ;; esac
+    if [ -d "$entry" ]; then
+      plain "$entry" || return 1
+    else
+      case $entry in *.una) [ -r "$entry" ] && unknown "$entry" || return 1 ;; esac
+    fi
+  done
+}}
+case $known in
+  *'""'* | *'"--'*) exec "$stand_in" "$@" ;;
+  "{{"*"}}") ;;
+  *) exec "$stand_in" "$@" ;;
+esac
+plain . || exec "$stand_in" "$@"
+printf '%s\n' "$answer"
+'''
+
+
+def front(path, full, role, behavior):
+    """Writes the front of the stand-in `full` at `path`. `behavior` is the word of its behavior file in sh. The
+    answers are those of the stand-in's own text."""
+    with open(full, encoding="utf-8") as f:
+        text = f.read()
+    default = eval(text[text.index("default = ") + len("default = "):text.index("\nout = ")], {"ROLE": role})
+    commands = "".join(f"  {command}) answer={shlex.quote(json.dumps(answer))} ;;\n" for command, answer in default.items())
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(FRONT.format(commands=f"case ${{2-}} in\n{commands}  *) exec \"$stand_in\" \"$@\" ;;\nesac",
+                             behavior=behavior, full=shlex.quote(full)))
+    os.chmod(path, 0o755)
+    return path
+
 
 class Fixture:
     """The repository, whose tag v0.5.7 has the cases `types/h` and `types/k`, and with `served` the
@@ -74,7 +151,8 @@ class Fixture:
             with open(path, "w", encoding="utf-8") as f:
                 f.write(STAND_IN.format(python=sys.executable, role=role, here=self.tools))
             os.chmod(path, 0o755)
-            self.binaries.append(path)
+            self.binaries.append(front(os.path.join(self.tools, f"front-{role}"), path, role,
+                                       shlex.quote(os.path.join(self.tools, "documents.json"))))
         self.git("init", "-q", "-b", "main")
         self.write(gate.SPEC, "## 7. Editions\n\n" + "".join(f"**Edition `{e}` is a preview** ...\n"
                                                              for e in ("0.3", "0.4", "0.5", "0.6"))
