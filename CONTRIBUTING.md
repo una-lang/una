@@ -57,6 +57,30 @@ Two scripts enforce them:
 
 `una` uses no `z3` on `PATH`. Without `UNA_Z3_LIB` the build makes a `una` with no solver, and a check at tier 1 fails with U5003. A pull request is merged after the maintainers' own validation on its final commit; a release is tagged when every gate passes on one commit, or when the maintainer accepts it in the record, whose verdict line says so. Each release's record is in [`docs/validation/`](docs/validation/) and states which gates ran and on which commit, as [`docs/release-gates.md`](docs/release-gates.md) describes.
 
+## Git hooks
+
+[`.githooks/`](.githooks/) holds hooks that run, before a commit or a push, the repository rules that need no build. They are opt-in:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+- `pre-commit`: the staged Rust sources under `crates/` are formatted. A clone that has the neutrality pattern of [`docs/release-gates.md`](docs/release-gates.md) also checks the lines added to staged documents.
+- `commit-msg`: the message references an issue (`#N`).
+- `pre-push`: no direct push to `main`. When a pushed ref is the checked out commit, it also runs the format check, the changelog fragments, the document links, the ADR classification, the released sections of `CHANGELOG.md` (this one needs the release tags), the time policy of the tests and the wall-clock bounds of new tests (`origin/main` needed). These run at once, without a build, and read the working tree.
+
+A failed rule prints its name and one line that says how to repair it. By default the hooks only warn and let git go on, except for a direct push to `main`, which they always refuse. To make every rule refuse:
+
+```bash
+git config una.hooks block
+```
+
+`git config una.hooksLog <file>` also appends one JSON line per failed rule to that file, if it exists.
+
+Each hook first runs the hook of the same name in the git directory's `hooks/`, if there is one, and passes on its refusal. git reads a relative `core.hooksPath` from each worktree, so a worktree whose checkout has no `.githooks/` runs no hook at all, those of `hooks/` included. With several worktrees, copy [`.githooks/dispatch`](.githooks/dispatch) under the names `pre-commit`, `commit-msg` and `pre-push` to a directory outside them, and set `core.hooksPath` to its absolute path.
+
+`scripts/git-hooks-test.sh` tests the hooks in temporary repositories.
+
 ## Rules for the code
 
 The full list is in [`docs/compiler/conventions.md`](docs/compiler/conventions.md). The most important:

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Every commit references its issue (CONTRIBUTING.md, "How work flows").
+set -u
+. "${0%/*}/lib.sh" || exit 1
+run_prior "$@" || exit $?
+
+# The message as git will keep it: nothing below the scissors line, no comment line. A line that
+# starts with `#` and a digit is a reference, not a comment.
+message=$(sed -e '/^# -* >8 -*$/,$d' -e '/^#$/d' -e '/^#[^0-9]/d' "$1")
+case $message in
+    # Git writes these; a fixup is squashed into a commit that has its reference.
+    'Merge '* | 'fixup! '* | 'squash! '* | 'amend! '*) ;;
+    *) grep -Eq '#[0-9]+' <<<"$message" ||
+        hit issue-reference "the commit message names no issue" "add a line such as: Refs #123" ;;
+esac
+finish
