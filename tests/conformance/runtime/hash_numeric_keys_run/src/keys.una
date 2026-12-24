@@ -1,0 +1,73 @@
+-- test: in edition 0.5, equal numeric keys are one entry of a hash set whatever their representation: a `Decimal[2]` written, read from a record, computed by `rescale` and added through a type parameter; a `Complex[F64]` built, computed and added through a type parameter; an array and a matrix as a view, as its compact copy and as written; a tensor of one shape made in two ways; and the factorization of a matrix and of an equal view of it; distinct values are distinct entries, by `==` after the hash, so this half shows the keys and not their encodings, whose bytes the unit tests of both engines pin: `[1.0]` and `[1.0, 0.0]`, a 2 by 3 and a 3 by 2 matrix of the same elements, and three shapes of one tensor; both engines agree (ADR 0119 rule 9, ADR 0120 Appendix A)
+-- spec: spec/28 §1
+-- grant: console
+-- expect: run-output "decimals: 2 2"
+-- expect: run-output "complex: 2 1"
+-- expect: run-output "arrays: 1 2"
+-- expect: run-output "matrices: 1 2"
+-- expect: run-output "tensors: 1 3"
+-- expect: run-output "factorizations: 1 2"
+module keys
+
+import std.collections (HashSet, empty_hash_set)
+
+pub kind Price
+  amount: Decimal[2]
+
+--- `s` with `x`, added through a type parameter.
+pub adding[T: Eq](s: HashSet[T], x: T) -> HashSet[T] = s.with(item: x)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const price = Price(amount: 12.50)
+  const long: Decimal[3] = 12.504
+  var prices: HashSet[Decimal[2]] = empty_hash_set()
+  edit prices.add(item: 12.50)
+  edit prices.add(item: price.amount)
+  edit prices.add(item: long.rescale(scale: 2, rounding: HalfEven))
+  edit prices.add(item: -12.50)
+  @console.print("decimals: {prices.len} {adding(s: prices, x: price.amount).len}")
+  const p = complex(re: 1.0, im: -2.0)
+  var points: HashSet[Complex[F64]] = empty_hash_set()
+  edit points.add(item: p)
+  edit points.add(item: p.conj().conj())
+  const same_point = adding(s: points, x: complex(re: 1.0, im: -2.0))
+  edit points.add(item: p.conj())
+  @console.print("complex: {points.len} {same_point.len}")
+  const whole: Array[F64] = array([9.0, 1.0, 9.0])
+  const slice = whole.slice(from: 1, until: 2)
+  var arrays: HashSet[Array[F64]] = empty_hash_set()
+  edit arrays.add(item: slice)
+  edit arrays.add(item: slice.compact())
+  edit arrays.add(item: array([1.0]))
+  const same_arrays = arrays.len
+  edit arrays.add(item: array([1.0, 0.0]))
+  @console.print("arrays: {same_arrays} {arrays.len}")
+  const six: List[F64] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+  const turned: List[F64] = [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]
+  const view = matrix(rows: 3, columns: 2, elements: turned).transpose()
+  var matrices: HashSet[Matrix[F64]] = empty_hash_set()
+  edit matrices.add(item: view)
+  edit matrices.add(item: view.compact())
+  edit matrices.add(item: matrix(rows: 2, columns: 3, elements: six))
+  const same_matrices = matrices.len
+  edit matrices.add(item: matrix(rows: 3, columns: 2, elements: six))
+  @console.print("matrices: {same_matrices} {matrices.len}")
+  const t = tensor(shape: [2, 3], elements: six)
+  var tensors: HashSet[Tensor[F64]] = empty_hash_set()
+  edit tensors.add(item: t)
+  edit tensors.add(item: view.to_tensor())
+  const same_tensors = tensors.len
+  edit tensors.add(item: t.reshape(shape: [3, 2]))
+  edit tensors.add(item: t.reshape(shape: [6]))
+  @console.print("tensors: {same_tensors} {tensors.len}")
+  const four: List[F64] = [2.0, 1.0, 4.0, 4.0]
+  const m = matrix(rows: 2, columns: 2, elements: four)
+  const n = m.transpose()
+  var factors: HashSet[Option[Lu[F64]]] = empty_hash_set()
+  edit factors.add(item: m.lu())
+  edit factors.add(item: n.transpose().lu())
+  const same_factors = factors.len
+  edit factors.add(item: n.lu())
+  @console.print("factorizations: {same_factors} {factors.len}")

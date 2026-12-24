@@ -13,10 +13,13 @@ Status: Normative, edition `0.5` preview. Introduced in edition `0.5` (ADR 0119,
    - an integer of any type, a `Bool` as 0 or 1, `unit` as 0, a variant without payload as its declaration index, and an `Id` as its value, by its mathematical value: when it lies in -2^63 to 2^63 - 1, the byte 0 and 8 bytes of two's complement, little-endian; otherwise the byte 1, a sign byte (0 for positive, 1 for negative), the length of its magnitude in bytes as 8 bytes little-endian, and the magnitude, little-endian, with no zero byte at its end;
    - an `F64`: the byte 2 and the 8 bytes of its canonical bits, little-endian;
    - an `F32`: the integer whose value is its 32 canonical bits;
+   - a `Decimal[s]`: its coefficient, as an integer; the scale is part of the type, which the keys of one table share, and is not encoded;
    - a `Text` or a `Hashed`: its length in bytes as an integer, then its UTF-8 or digest bytes;
-   - an object with a layout (a record, a variant with a payload, a tuple, an `Option` or `Result` with a payload): its variant's declaration index as an integer, then each cell in order;
+   - an object with a layout (a record, a variant with a payload, a tuple, an `Option` or `Result` with a payload): its variant's declaration index as an integer, then each cell in order. So a `Complex[F64]` or a `Complex[F32]` is the integer 0, then `re` and `im`, each by its float case;
    - a `List`, a `Stack`, a `Queue`, a `Set` or a `Map`: its length as an integer, then its elements, or each entry's key and value, in its listing order;
-   - a `BitSet`: its size as an integer, then its 64-bit words, little-endian, with the bits past the size at zero.
+   - a `BitSet`: its size as an integer, then its 64-bit words, little-endian, with the bits past the size at zero;
+   - an `Array`, a `Matrix` or a `Tensor`: its shape as integers (the length of an array; the rows, then the columns, of a matrix; the rank, then the length of each axis, of a tensor), then each element by its own case, in row-major order, whatever the offset and the strides of a view and however the elements are stored;
+   - an `Lu`: its size as an integer, then its factors, encoded as the matrix that `factors()` gives, and its pivots, encoded as the list that `pivots()` gives.
 
    Two values equal by `==` MUST have the same encoding, and two distinct values of one type MUST have distinct encodings.
 3. **The process key.** A run whose reachable code can make a hash table reads 128 bits from the operating system's cryptographic random source, before `main` and before any effect. When the host gives no random bytes, the run MUST abort with U6009, exit code 1, before any effect; no fixed or guessable key MAY replace it. A run whose code cannot make a hash table MUST NOT read it.
@@ -205,7 +208,7 @@ The operations are functions of `std.collections`, `empty_hash_map` and `empty_h
    - `update` runs `change` under the map's top label joined with its key position's labels and `ℓ*` of the key, since whether `change` sees `initial` depends on the presence of the key; its result flows into the value position;
    - a table lists in the order of its updates, each made under a program counter at most its top label, so its order is covered by its top label too.
 8. **The refinement language** (`spec/03 §3`, ADR 0119 V5). `.len`, `m.has(key: k)` and `s.has(item: x)` are in it. The other methods of a table are outside it: a contract, a `where` clause or a predicate that uses one is U2014.
-9. **Runs.** The interpreter runs both types. Native code reports them as not supported until their layout (ADR 0119 rule 19).
+9. **Runs.** The interpreter and native code run both types, over one implementation of the table and of the keyed hash (§1), so both list alike.
 
 ```una
 -- edition 0.5

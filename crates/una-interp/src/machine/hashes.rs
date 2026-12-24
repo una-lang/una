@@ -23,7 +23,7 @@ use una_syntax::Span;
 
 use super::{Abort, Flow, Index, Stop, fault, none, prelude_ctor, some};
 use crate::copies;
-use crate::value::{Elements, HashTable, Value, equal_within};
+use crate::value::{Dense, DenseKind, Elements, HashTable, Value, equal_within};
 
 /// The functions of `std.collections` that make a table (ADR 0119 rule 9).
 const CONSTRUCTORS: [&str; 4] = [
@@ -334,6 +334,40 @@ fn integer<S: Sink>(encoder: &mut Encoder<'_, S>, n: &BigInt) {
     encoder.big(sign == Sign::Minus, &magnitude);
 }
 
+/// Writes the hash encoding of an `Lu[T]` (`spec/28 §1` rule 2): its size, then its factors, a
+/// matrix, and its pivots, a list of integers, as `factors()` and `pivots()` give them. The
+/// layout that holds the pivots as a last row of floats ([`DenseKind::Lu`]) never shows.
+/// `false` for a value of another layout. O(size²).
+fn lu<S: Sink>(encoder: &mut Encoder<'_, S>, dense: &Dense<'_>) -> bool {
+    let (&[_, n], Elements::F64(items)) = (dense.shape.as_slice(), dense.buffer.as_ref()) else {
+        return false;
+    };
+    let at = |k: usize| {
+        dense
+            .position_at(k)
+            .and_then(|position| items.get(position).copied())
+    };
+    let factors = n.saturating_mul(n);
+    encoder.len(n);
+    encoder.len(n);
+    encoder.len(n);
+    for k in 0..factors {
+        let Some(x) = at(k) else {
+            return false;
+        };
+        encoder.f64_bits(una_core::float::to_bits(x));
+    }
+    encoder.len(n);
+    for k in 0..n {
+        let Some(pivot) = at(factors.saturating_add(k)) else {
+            return false;
+        };
+        // A row index, an exact small integer.
+        encoder.len(pivot as usize);
+    }
+    true
+}
+
 /// Writes the hash encoding of `value` (`spec/28 §1` rule 2), with a worklist, so a deep key
 /// never recurses on the native stack (ADR 0119 rule 1). `false` for a value that has no
 /// encoding, a function or a table, which no `Eq` key holds. O(|encoding|).
@@ -393,9 +427,18 @@ fn encode<S: Sink>(encoder: &mut Encoder<'_, S>, value: &Value<'_>) -> bool {
                     pending.push(Part::Value(key));
                 }
             }
-            // The shape, then each element in row-major order, whatever the view's offset and
-            // strides (ADR 0120, the amendment of ADR 0119 rule 9).
+            Value::Dense(dense) if dense.kind == DenseKind::Lu => {
+                if !lu(encoder, dense) {
+                    return false;
+                }
+            }
+            // The shape, a tensor's rank before its lengths, then each element in row-major
+            // order, whatever the view's offset and strides (ADR 0120, the amendment of ADR
+            // 0119 rule 9).
             Value::Dense(dense) => {
+                if dense.kind == DenseKind::Tensor {
+                    encoder.len(dense.shape.len());
+                }
                 for length in &dense.shape {
                     encoder.len(*length);
                 }
@@ -915,6 +958,233 @@ mod tests {
         let ab = Value::List(Rc::new(vec![text("a"), text("b")]));
         let joined = Value::List(Rc::new(vec![text("ab")]));
         assert_ne!(encoded(&ab), encoded(&joined));
+    }
+
+    // The bytes below are written by hand from `spec/28 §1` rule 2 (ADR 0120, Appendix A), and
+    // `una-rt`'s `hashes` pins the same ones for native code.
+
+    /// The integer `n`, below 256: the byte 0, then 8 bytes, little-endian.
+    fn small(n: u8) -> Vec<u8> {
+        vec![0, n, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    /// An `F64` whose canonical bits end in six zero bytes: the byte 2, then the 8 bytes,
+    /// little-endian. 1.0 is `0x3FF0...`, 2.0 `0x4000...`, 3.0 `0x4008...`, 4.0 `0x4010...`,
+    /// 5.0 `0x4014...` and 6.0 `0x4018...`.
+    fn float(high: u8, low: u8) -> Vec<u8> {
+        vec![2, 0, 0, 0, 0, 0, 0, low, high]
+    }
+
+    fn dense<'p>(
+        kind: DenseKind,
+        buffer: Elements<'p>,
+        offset: usize,
+        shape: &[usize],
+        strides: &[usize],
+    ) -> Value<'p> {
+        Value::Dense(Rc::new(Dense {
+            kind,
+            buffer: Rc::new(buffer),
+            offset,
+            shape: shape.to_vec(),
+            strides: strides.to_vec(),
+        }))
+    }
+
+    #[test]
+    fn a_decimal_encodes_as_its_coefficient() {
+        // 12.50 at scale 2 is 1250, 0x04E2; the scale is not encoded.
+        let price = |n: i64| Value::Decimal(BigInt::from(n), 2);
+        assert_eq!(encoded(&price(1250)), [0, 0xE2, 0x04, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            encoded(&price(-1250)),
+            [0, 0x1E, 0xFB, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+        );
+        // 2^70, past 64 bits: the byte 1, the sign, 9 bytes of magnitude.
+        let wide = Value::Decimal(BigInt::from(1u128 << 70), 2);
+        assert_eq!(
+            encoded(&wide),
+            [1, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40]
+        );
+    }
+
+    #[test]
+    fn a_complex_value_encodes_as_index_0_then_its_components() {
+        let ctor = crate::machine::prelude_ctor("Complex", "Complex", 0);
+        let x = Value::data(ctor.clone(), vec![Value::F64(1.0), Value::F64(-2.0)]);
+        assert_eq!(
+            encoded(&x),
+            [small(0), float(0x3F, 0xF0), float(0xC0, 0x00)].concat()
+        );
+        // 1.0 is 0x3F800000 in binary32 and -2.0 is 0xC0000000, each an integer.
+        let y = Value::data(ctor, vec![Value::F32(1.0), Value::F32(-2.0)]);
+        assert_eq!(
+            encoded(&y),
+            [
+                0, 0, 0, 0, 0, 0, 0, 0, 0, // the declaration index
+                0, 0, 0, 0x80, 0x3F, 0, 0, 0, 0, // `re`
+                0, 0, 0, 0, 0xC0, 0, 0, 0, 0, // `im`
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dense_value_encodes_as_its_shape_then_its_elements() {
+        let one = float(0x3F, 0xF0);
+        let zero = vec![2, 0, 0, 0, 0, 0, 0, 0, 0];
+        let array = |xs: &[f64]| {
+            let n = xs.len();
+            dense(DenseKind::Array, Elements::F64(xs.to_vec()), 0, &[n], &[1])
+        };
+        assert_eq!(encoded(&array(&[1.0])), [small(1), one.clone()].concat());
+        assert_eq!(
+            encoded(&array(&[1.0, 0.0])),
+            [small(2), one.clone(), zero].concat()
+        );
+        // Integer elements, each by its own case.
+        let ints = dense(
+            DenseKind::Array,
+            Elements::Values(vec![Value::int(7), Value::int(8)]),
+            0,
+            &[2],
+            &[1],
+        );
+        assert_eq!(encoded(&ints), [small(2), small(7), small(8)].concat());
+        // The same six elements as 2 rows of 3 and as 3 rows of 2.
+        let six = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let elements = [
+            one,
+            float(0x40, 0x00),
+            float(0x40, 0x08),
+            float(0x40, 0x10),
+            float(0x40, 0x14),
+            float(0x40, 0x18),
+        ]
+        .concat();
+        let wide = dense(
+            DenseKind::Matrix,
+            Elements::F64(six.to_vec()),
+            0,
+            &[2, 3],
+            &[3, 1],
+        );
+        let tall = dense(
+            DenseKind::Matrix,
+            Elements::F64(six.to_vec()),
+            0,
+            &[3, 2],
+            &[2, 1],
+        );
+        assert_eq!(
+            encoded(&wide),
+            [small(2), small(3), elements.clone()].concat()
+        );
+        assert_eq!(
+            encoded(&tall),
+            [small(3), small(2), elements.clone()].concat()
+        );
+        // A tensor writes its rank first.
+        let tensor = dense(
+            DenseKind::Tensor,
+            Elements::F64(six.to_vec()),
+            0,
+            &[2, 3],
+            &[3, 1],
+        );
+        assert_eq!(
+            encoded(&tensor),
+            [small(2), small(2), small(3), elements.clone()].concat()
+        );
+        // Without its rank, an integer tensor of shape [2] that holds 2 and 0 would encode as an
+        // empty one of shape [2, 2, 0].
+        let integers = |xs: &[i64], shape: &[usize], strides: &[usize]| {
+            let items = xs.iter().map(|x| Value::int(*x)).collect();
+            dense(
+                DenseKind::Tensor,
+                Elements::Values(items),
+                0,
+                shape,
+                strides,
+            )
+        };
+        assert_eq!(
+            encoded(&integers(&[2, 0], &[2], &[1])),
+            [small(1), small(2), small(2), small(0)].concat()
+        );
+        assert_eq!(
+            encoded(&integers(&[], &[2, 2, 0], &[0, 0, 1])),
+            [small(3), small(2), small(2), small(0)].concat()
+        );
+        // A NaN is the canonical one, 0x7FF8 and six zero bytes, whatever its payload, and `-0.0`,
+        // 0x8000 and six zero bytes, is not `0.0`.
+        let odd = f64::from_bits(0xFFF0_0000_0000_0001);
+        assert_eq!(
+            encoded(&array(&[odd, -0.0, 0.0])),
+            [
+                small(3),
+                float(0x7F, 0xF8),
+                float(0x80, 0x00),
+                float(0x00, 0x00)
+            ]
+            .concat()
+        );
+        // A transpose that starts past the first element of its buffer encodes as its copy.
+        let view = dense(
+            DenseKind::Matrix,
+            Elements::F64(vec![9.0, 1.0, 4.0, 2.0, 5.0, 3.0, 6.0]),
+            1,
+            &[2, 3],
+            &[1, 2],
+        );
+        assert_eq!(encoded(&view), encoded(&wide));
+        // Raw floats and floats held as values encode alike.
+        let values = dense(
+            DenseKind::Matrix,
+            Elements::Values(six.iter().map(|x| Value::F64(*x)).collect()),
+            0,
+            &[2, 3],
+            &[3, 1],
+        );
+        assert_eq!(encoded(&values), encoded(&wide));
+    }
+
+    #[test]
+    fn an_lu_encodes_as_its_size_its_factors_and_its_pivots() {
+        // Size 2, the factors [6.0, 3.0, 2.0, 1.0] and the pivots [1, 1].
+        let f = dense(
+            DenseKind::Lu,
+            Elements::F64(vec![6.0, 3.0, 2.0, 1.0, 1.0, 1.0]),
+            0,
+            &[3, 2],
+            &[2, 1],
+        );
+        assert_eq!(
+            encoded(&f),
+            [
+                small(2), // the size
+                small(2), // the factors: rows, columns, elements
+                small(2),
+                float(0x40, 0x18),
+                float(0x40, 0x08),
+                float(0x40, 0x00),
+                float(0x3F, 0xF0),
+                small(2), // the pivots: length, items
+                small(1),
+                small(1),
+            ]
+            .concat()
+        );
+        let empty = dense(
+            DenseKind::Lu,
+            Elements::F64(Vec::new()),
+            0,
+            &[1, 0],
+            &[0, 1],
+        );
+        assert_eq!(
+            encoded(&empty),
+            [small(0), small(0), small(0), small(0)].concat()
+        );
     }
 
     #[test]

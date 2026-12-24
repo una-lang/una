@@ -1,0 +1,3 @@
+- **The hash encodings of the numeric types are stated in the specification** (#3370, ADR 0120 Appendix A, `spec/28 §1` rule 2). `Decimal`, `Complex`, `Array`, `Matrix`, `Tensor` and `Lu` are keys of `HashMap` and `HashSet`, and each has one encoding by value that both engines share: a decimal is its coefficient, a complex value its two components, a dense value its shape and then its elements in row-major order, whatever view it is, and an `Lu` its size, its factors and its pivots. A tensor now writes its rank before its lengths, and an `Lu` its pivots as integers. No program can observe an encoding, so no result changes. The specification also states that native code runs the hash tables, and the conversions between `F64` and `Decimal`.
+editions: none
+kind: none
