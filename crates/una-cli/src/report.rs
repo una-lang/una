@@ -115,6 +115,19 @@ fn covers(id: &str, capability: &str, op: &str) -> bool {
     }
 }
 
+/// `text` as a sentence of the text report: its first letter in upper case and a period after it.
+fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut sentence: String = chars
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .collect();
+    sentence.push_str(chars.as_str());
+    sentence.push('.');
+    sentence
+}
+
 /// `una.report/3`, with keys in the order of `spec/13 §6`.
 #[derive(Serialize)]
 struct Report {
@@ -1673,15 +1686,20 @@ fn human(report: &Report) -> String {
             assumption.operations.join(", ")
         ));
     }
-    // ADR 0094 rule 5: what the package assumes of the host, never proven.
-    line("assumed of the host:".to_owned());
+    // ADR 0094 rule 5: what the package assumes of the host, never proven. One line per premise
+    // of the model, a fixed number of them, each with its statement.
+    line("assumed of the host (premises of the model; assumed, never proven):".to_owned());
     for premise in &report.premises {
-        let used_for = if premise.used_for.is_empty() {
-            "nothing".to_owned()
+        let used = if premise.used_for.is_empty() {
+            "not used by this package".to_owned()
         } else {
-            premise.used_for.join(", ")
+            format!("used for {}", premise.used_for.join(", "))
         };
-        line(format!("  {}: used for {used_for}", premise.id));
+        line(format!(
+            "  {}: {used}. {}",
+            premise.id,
+            sentence(premise.statement)
+        ));
     }
     line("tcb:".to_owned());
     let trusted: Vec<String> = report

@@ -975,6 +975,18 @@ configured() -> Bool
         "{printed}"
     );
     assert!(at < printed.find("],\"tcb\":{").unwrap(), "{printed}");
+    // The bytes of the JSON form, which the text form's wording never changes (#3050).
+    assert!(
+        printed.contains(concat!(
+            r#","premises":[{"id":"H1","statement":"whether a read fails depends on the path and on which files exist, not on their content","used_for":["Files.read"]},"#,
+            r#"{"id":"H2","statement":"whether a write fails, and which files it leaves, does not depend on what it writes","used_for":[]},"#,
+            r#"{"id":"H3","statement":"a response does not depend on the program's type annotations (the host is given text)","used_for":["Http.get"]},"#,
+            r#"{"id":"H4","statement":"every successful HTTP response is a `Response` of `spec/24`","used_for":["Http.get"]},"#,
+            r#"{"id":"Env","statement":"the environment variables that exist are the same in both runs; their values may differ","used_for":["Env.get"]},"#,
+            r#"{"id":"H5","statement":"what an operation answers through a binding where it is labeled l′, and whether it fails, is a function only of the arguments and of the part of the host state at or below l′","used_for":["m.refusal: @service_store.owner gives internal[Service]","m.role_of: @service_store.role gives internal[Service]","m.front_store: @inner.owner gives internal[Service]"]}],"tcb":{"#,
+        )),
+        "{printed}"
+    );
     assert_eq!(
         premises_used_for(&report),
         [
@@ -996,21 +1008,29 @@ configured() -> Bool
     let output = una(&["report", root.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let text = stdout(&output);
-    let section = text.find("\nassumed of the host:\n").expect(text);
+    // The text form: each premise with its use and its statement (#3050), after `assumptions`
+    // and right before `tcb`.
+    let section = text
+        .find("\nassumed of the host (premises of the model; assumed, never proven):\n")
+        .expect(text);
     assert!(section > text.find("\nassumptions:\n").unwrap(), "{text}");
-    assert!(section < text.find("\ntcb:\n").unwrap(), "{text}");
-    assert!(text.contains("\n  H1: used for Files.read\n"), "{text}");
-    assert!(text.contains("\n  H2: used for nothing\n"), "{text}");
-    assert!(
-        text.contains("\n  H5: used for m.refusal: @service_store.owner gives internal[Service], m.role_of: @service_store.role gives internal[Service], m.front_store: @inner.owner gives internal[Service]\n"),
-        "{text}"
+    assert_eq!(
+        &text[section + 1..=text.find("\ntcb:\n").unwrap()],
+        "assumed of the host (premises of the model; assumed, never proven):
+  H1: used for Files.read. Whether a read fails depends on the path and on which files exist, not on their content.
+  H2: not used by this package. Whether a write fails, and which files it leaves, does not depend on what it writes.
+  H3: used for Http.get. A response does not depend on the program's type annotations (the host is given text).
+  H4: used for Http.get. Every successful HTTP response is a `Response` of `spec/24`.
+  Env: used for Env.get. The environment variables that exist are the same in both runs; their values may differ.
+  H5: used for m.refusal: @service_store.owner gives internal[Service], m.role_of: @service_store.role gives internal[Service], m.front_store: @inner.owner gives internal[Service]. What an operation answers through a binding where it is labeled l′, and whether it fails, is a function only of the arguments and of the part of the host state at or below l′.
+"
     );
 }
 
 #[test]
 fn every_premise_is_listed_when_the_package_uses_none() {
     // The premise set is the model's, not the package's: a package with no host operation and
-    // no labeled operation lists every premise, each used for nothing.
+    // no labeled operation lists every premise, each with no use.
     let output = una(&["--json", "report", "examples/events"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let report = json(&output);
