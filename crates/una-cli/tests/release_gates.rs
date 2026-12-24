@@ -1524,7 +1524,7 @@ fn the_preview_gate_passes_its_self_test() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        stdout.contains("preview gate self-test: 453 of 453 passed"),
+        stdout.contains("preview gate self-test: 462 of 462 passed"),
         "{stdout}"
     );
 }

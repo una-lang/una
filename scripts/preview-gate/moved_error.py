@@ -12,8 +12,8 @@ error that both report at one place did not move: it is paired with itself, and 
 it. Every other one needs a pair of `moves`, with the same code in the same declaration (the
 unindented one that holds the place), and there is at least one: a program in which no error
 moved is no moved error, whatever else changed in it. It fails when an error is left over on
-either side that `added` does not list. Each obligation keeps its kind and its status, in the
-order of the list and by its id, and every run and test its result; each other difference is
+either side that `added` does not list. The obligations keep their number, their kinds and their
+statuses (`obligations_kept`), and every run and test its result; each other difference is
 printed for review, which judges that the rule of `ref` gives the new place and that each pair is
 the same mistake.
 
@@ -178,17 +178,27 @@ def every_difference(a, b, path=""):
 
 
 def obligations_kept(a, b):
-    """Item (f): whether each obligation keeps its kind and its status. They are compared one by
-    one in the order of the list, and those with an id that both documents have by that id too: an
-    id survives a move (`spec/12`), so two obligations cannot exchange their results."""
+    """Item (f): whether the obligations keep their number, their kinds and their statuses. The
+    list is in the order of the places, so a move can change the order, which is no change by
+    itself. An obligation whose id both documents have is compared by that id, which survives a
+    move (`spec/12`): two obligations cannot exchange their results. The ids that only one
+    document has are compared in order within each kind: nothing else says which of two of one
+    kind is which, so an exchange of their statuses is refused."""
     def read(result):
-        found = [(o.get("id"), (o.get("kind"), o.get("status"))) for o in result["output"].get("obligations") or ()]
         by_id = collections.defaultdict(list)
-        for name, what in found:
-            by_id[name].append(what)
-        return result["output"].get("schema"), [what for _, what in found], by_id
-    (schema, before, was), (other, after, now) = read(a), read(b)
-    return schema == other and before == after and all(was[i] == now[i] for i in was.keys() & now.keys())
+        for o in result["output"].get("obligations") or ():
+            by_id[o.get("id")].append((o.get("kind"), o.get("status")))
+        return result["output"].get("schema"), by_id
+
+    def of_kinds(found, both):
+        by_kind = collections.defaultdict(list)
+        for name, whats in found.items():
+            for kind, status in whats if name not in both else ():
+                by_kind[kind].append(status)
+        return by_kind
+    (schema, was), (other, now) = read(a), read(b)
+    both = was.keys() & now.keys()
+    return schema == other and all(was[i] == now[i] for i in both) and of_kinds(was, both) == of_kinds(now, both)
 
 
 def outcome(result):
@@ -315,6 +325,15 @@ def self_test(fixture):
           obliged(proofs("refuted", "proven"), proofs("proven", "refuted")), moved(), item_f)
     check("two that exchange them and their order in the list fail", "FAIL",
           obliged(proofs("refuted", "proven", ids="ab"), proofs("refuted", "proven", ids="ba")), moved(), item_f)
+    check("a refuted obligation that moves behind another one passes", "PASS",
+          obliged(proofs("refuted", "proven", ids="ab"), proofs("proven", "refuted", ids="bc")), moved())
+    check("two obligations of two kinds that change their order and their ids pass", "PASS",
+          obliged(proofs("refuted", "proven", kinds=("refinement", "postcondition"), ids="ab"),
+                  proofs("proven", "refuted", kinds=("postcondition", "refinement"), ids="cd")), moved())
+    check("two of one kind that exchange their statuses, with new ids, fail", "FAIL",
+          obliged(proofs("refuted", "proven", ids="ab"), proofs("proven", "refuted", ids="cd")), moved(), item_f)
+    check("a new order in which one obligation took the other's status fails", "FAIL",
+          obliged(proofs("refuted", "proven", ids="ab"), proofs("refuted", "proven", ids="bc")), moved(), item_f)
     check("an obligation of another kind fails", "FAIL",
           obliged(proofs("refuted"), proofs("refuted", kinds=("postcondition",))), moved(), item_f)
     check("an added obligation fails", "FAIL", obliged(proofs("refuted"), proofs("refuted", "proven")), moved(), item_f)

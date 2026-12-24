@@ -124,7 +124,7 @@ def compare(gate, base, cand, manifest_edition, tests, volatile, log, served=SER
     rules, _ = gate.read_volatile(volatile)
     if tests is not None:
         for which, tree, una in (("previous release", base, tests[0]), ("candidate", cand, tests[1])):
-            log.append(f"servers: the test build of the {which} ({tree.commit}): sha256 {digest(una)}")
+            log.append(f"servers: the binary given as the test build of the {which} (compared as {tree.commit}): sha256 {digest(una)}")
     old, new = (gate.packages(t, "examples", 1, manifest_edition) for t in (base, cand))
     for path in served:
         versions = [(rev, tree, table[path]) for rev, tree, table in (("base", base, old), ("candidate", cand, new))

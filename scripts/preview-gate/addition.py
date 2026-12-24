@@ -13,7 +13,7 @@ fields:
            accept the construct in that edition
 
 The gate checks items (a), (b), (d), (e), (g), (h) and, of (c), that `ref` is a rule of the
-candidate that names records of docs/adr, each accepted, and the quotes. An addition covers a
+candidate that names an accepted record of docs/adr, and the quotes. An addition covers a
 program that the candidate accepts or refuses with other errors: one whose errors are all still
 there is not covered. It prints each quote, and each error that the previous binary reports and
 the candidate's does not. Review judges that the rule defines the form the case uses, that a
@@ -29,7 +29,7 @@ import tomllib
 
 FIELDS = {"quotes": list, "permits": str}
 RECORD = re.compile(r"\bADR ([0-9]{4})\b")
-ACCEPTED = re.compile(r"^- Status: *(.*)$", re.MULTILINE)
+STATUS = re.compile(r"^- Status: *[*_]*(.*)$", re.MULTILINE)
 # What a case may hold (item (e)): `console`, or no grant at all.
 GRANTS = {"console", "run: grants none"}
 
@@ -74,7 +74,7 @@ def sentence(text, quote):
 def unaccepted(cand, record):
     """Why a record that the rule names is not an accepted one of the candidate, or None."""
     files = [p for p in cand.blobs if p.startswith(f"docs/adr/{record}-") and p.endswith(".md")]
-    status = ACCEPTED.search(cand.text(files[0])) if len(files) == 1 else None
+    status = STATUS.search(cand.text(files[0])) if len(files) == 1 else None
     if status is None:
         return f"ADR {record} has no single file of docs/adr with a Status line"
     return None if status[1].startswith("Accepted") else f"ADR {record} is not accepted: its status is {status[1][:60]!r}"
@@ -90,10 +90,9 @@ def specification(gate, base, cand, base_rev, e, edition):
     named = sorted(set(RECORD.findall(text)))
     if not named:
         return f"{ref} of the candidate names no record of docs/adr"
-    for record in named:
-        problem = unaccepted(cand, record)
-        if problem:
-            return f"{ref} of the candidate names a record that adds nothing: {problem} (item (c))"
+    problems = [unaccepted(cand, record) for record in named]
+    if all(problems):
+        return f"{ref} of the candidate names no accepted record: {'; '.join(problems)} (item (c))"
     before = base.text(path, required=False) or ""
     quotes = quotes_of(e)
     after = {p: plain(cand.text(p)) for p in sorted(cand.blobs)
@@ -121,7 +120,8 @@ def specification(gate, base, cand, base_rev, e, edition):
 
 def authority(gate, tree, case):
     """Item (e): what the case holds beyond `console`, or an empty set. Every manifest of the
-    case counts, a dependency's too; a `una.toml` with a table or a key not known here counts."""
+    case counts, a dependency's too; a `una.toml` with a table or a key not known here counts.
+    `profile` and `max_memory` give no authority, label or trust, and do not."""
     found = {m.group(1) for line in case.expect[0] for m in [gate.GRANT_LINE.fullmatch(line)] if m}
     for name, _ in case.files:
         if name.split("/")[-1] == "ita.una":
@@ -131,8 +131,8 @@ def authority(gate, tree, case):
             run = doc.get("run", {})
             found |= set(run.get("grants", ()))
             found |= {f"una.toml: {k}" for k in set(doc) - {"package", "run"}}
-            found |= {f"una.toml: package.{k}" for k in set(doc.get("package", {})) - {"name", "version", "edition"}}
-            found |= {f"una.toml: run.{k}" for k in set(run) - {"entry", "grants"}}
+            found |= {f"una.toml: package.{k}" for k in set(doc.get("package", {})) - {"name", "version", "edition", "profile"}}
+            found |= {f"una.toml: run.{k}" for k in set(run) - {"entry", "grants", "max_memory"}}
     return found - GRANTS
 
 
@@ -225,6 +225,13 @@ def self_test(fixture):
     record = "docs/adr/0114-ranges.md"
     check("a rule that names a proposed record fails", "FAIL",
           new(then=lambda: f.write(record, "# Ranges\n\n- Status: Proposed\n")), want="is not accepted")
+    check("a rule that names the accepted record and one that it superseded passes", "PASS", new(then=lambda: (
+        f.write(f.NUMERICS, f.NUMERICS_AFTER.replace("ADR 0114", "ADR 0113, ADR 0114")),
+        f.write("docs/adr/0113-old.md", "# Old\n\n- Status: Superseded by ADR 0114\n"))))
+    check("a status in bold is read", "PASS",
+          new(then=lambda: f.write(record, "# Ranges\n\n- Status: **Accepted by the Owner**\n")))
+    check("a proposed record whose status is in bold fails", "FAIL",
+          new(then=lambda: f.write(record, "# Ranges\n\n- Status: **Proposed**, to be Accepted\n")), want="is not accepted")
     check("a rule that names a record with no file fails", "FAIL",
           new(then=lambda: f.git("rm", "-qf", record)), want="has no single file")
     check("an addition in an edition that is stable at the candidate fails", "FAIL",
@@ -257,11 +264,14 @@ def self_test(fixture):
             f.write(f"{case}/una.toml", f'[package]\nname = "n"\nversion = "0.1.0"\nedition = "0.3"\n{package}{rest}')
         return new(edition="0.3", then=write)
     check("a `una.toml` that grants `console` passes", "PASS", toml('[run]\nentry = "m"\ngrants = ["console"]\n'))
+    check("a `una.toml` with a profile and a memory budget passes", "PASS",
+          toml('[run]\nentry = "m"\nmax_memory = 9\n', package='profile = "systems"\n'))
     for name, more in (("another grant", {"rest": '[run]\nentry = "m"\ngrants = ["console", "clock"]\n'}),
                        ("a trusted module", {"rest": '[trusted]\nmodules = ["m"]\n'}),
                        ("a ceiling", {"rest": '[boundaries]\nm = ["Console"]\n'}),
-                       ("another key of `run`", {"rest": '[run]\nentry = "m"\nmax_memory = 9\n'}),
-                       ("another key of `package`", {"package": 'profile = "systems"\n'})):
+                       ("a table of labels", {"rest": '[labels]\nm = "internal"\n'}),
+                       ("an unknown key of `run`", {"rest": '[run]\nentry = "m"\nother = 9\n'}),
+                       ("an unknown key of `package`", {"package": 'other = "x"\n'})):
         check(f"a `una.toml` with {name} fails", "FAIL", toml(**more), want="item (e)")
     for name, line in (("edition", "- **x** (#7, a change of the edition `0.4` preview; kind: addition)\n"),
                        ("issue", "- **x** (#8, a change of the edition `0.5` preview; kind: addition)\n")):
