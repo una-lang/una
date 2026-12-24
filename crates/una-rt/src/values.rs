@@ -643,8 +643,11 @@ pub fn retain(word: i64) {
 
 /// Releases a reference to `word`, and frees what its last reference kept.
 pub fn release(word: i64) {
-    let mut pending = vec![word];
-    while let Some(word) = pending.pop() {
+    // Empty until an object with children is freed, so that the list costs no other release an
+    // allocation.
+    let mut pending = Vec::new();
+    let mut next = Some(word);
+    while let Some(word) = next.take().or_else(|| pending.pop()) {
         let Some(index) = slot(word) else {
             continue;
         };
@@ -4530,6 +4533,31 @@ mod tests {
             table.0.capacity()
         );
         credited
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_release_that_frees_no_children_allocates_nothing() {
+        // #3519: `release` runs at every scope exit, and its work list must cost nothing until
+        // an object with children is freed.
+        let measured = |work: &dyn Fn()| {
+            let before = crate::ffi::thread_allocated();
+            work();
+            crate::ffi::thread_allocated() - before
+        };
+        // The first release makes room in the queue of free slots, which is not `release`'s own.
+        release(text_word("first".to_owned()));
+
+        let immediate = int_word(&BigInt::from(7));
+        assert_eq!(slot(immediate), None);
+        assert_eq!(measured(&|| release(immediate)), 0, "an immediate");
+
+        let shared = text_word("shared".to_owned());
+        retain(shared);
+        assert_eq!(measured(&|| release(shared)), 0, "a reference is left");
+        assert_eq!(text_value(shared), "shared");
+        assert_eq!(measured(&|| release(shared)), 0, "the last reference");
+        assert_eq!(live(), 0);
     }
 
     #[test]
