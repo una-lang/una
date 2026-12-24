@@ -688,6 +688,9 @@ fn resolve_and_lock(
     // Consent missing (rule 25): reported after the review, with the flags that accept it.
     let mut consent: Vec<ProjectError> = Vec::new();
     let mut accept: Vec<String> = Vec::new();
+    // The root's path needs by package name and major line: a second one is refused, since the
+    // lock holds a package once on its major line (spec/30 §3 rule 1, §4 rules 2 and 3).
+    let mut taken = crate::package::TakenLines::new();
     for (index_of_need, need) in read.needs.iter().enumerate() {
         let refuse = |code: Code, message: String| ProjectError {
             code,
@@ -810,6 +813,17 @@ fn resolve_and_lock(
         let problems = crate::package::dependency_problems(need, &settings, &manifest, true);
         if invalid || !problems.is_empty() {
             diagnostics.extend(located(sources, manifest_id, problems));
+            continue;
+        }
+        if let Some(twice) = settings
+            .version
+            .as_ref()
+            .and_then(|v| Version::parse_full(&v.value).ok())
+            .and_then(|version| {
+                crate::package::needed_twice(&mut taken, need, &version, &dependency.dir)
+            })
+        {
+            diagnostics.extend(located(sources, manifest_id, vec![twice]));
             continue;
         }
         // `una ita update <name>…`: a need it is not asked to raise keeps what the lock
