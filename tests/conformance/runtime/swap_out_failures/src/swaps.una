@@ -1,0 +1,66 @@
+-- test: a list swapped out of a map value or a list element by hand, by `or_else` at the last use of its option, is the program's alone: a failure after the swap leaves the caller's map as it was, a closure or another option that holds the list keeps its old value, and an absent key gives the default, in both engines (#3302, spec/17 §7, spec/14 §1)
+-- spec: spec/17 §7
+-- grant: console
+-- expect: run-output "kept: {1: [1, 2, 3]}"
+-- expect: run-output "failed: {1: [1, 2, 3]}"
+-- expect: run-output "absent: {1: [1, 2, 3], 2: [9]}"
+-- expect: run-output "closure: 3 [1, 2, 3, 4]"
+-- expect: run-output "option: [1, 2, 3, 4] [1, 2, 3, 4, 5]"
+-- expect: run-output "text: ab a"
+-- expect: run-output "row: [[1, 2]] []"
+module swaps
+
+pub kind Limit = | Full
+
+--- Swaps the list of `key` out of `groups`, adds `item` and puts it back; fails between the
+--- two when `item` is over 9.
+add(edit groups: Map[Int, List[Int]], key: Int, item: Int) -> Unit
+  fails Limit
+=
+  var group = groups.get(key: key).or_else(default: [])
+  edit groups.set(key: key, value: [])
+  group = group.append(item: item)
+  if item > 9
+    fail Full
+  edit groups.set(key: key, value: group)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var groups: Map[Int, List[Int]] = empty_map()
+  for item in 1..3
+    add(edit groups, key: 1, item: item)
+      if error use unit
+  @console.print("kept: {groups}")
+  add(edit groups, key: 1, item: 10)
+    if error use unit
+  add(edit groups, key: 2, item: 11)
+    if error use unit
+  @console.print("failed: {groups}")
+  add(edit groups, key: 2, item: 9)
+    if error use unit
+  @console.print("absent: {groups}")
+  var first = groups.get(key: 1).or_else(default: [])
+  const held = first
+  const size = fn() -> held.len
+  first = first.append(item: 4)
+  @console.print("closure: {size()} {first}")
+  edit groups.set(key: 1, value: first)
+  const found = groups.get(key: 1)
+  var second = found.or_else(default: [])
+  second = second.append(item: 5)
+  const before = found.or_else(default: [])
+  @console.print("option: {before} {second}")
+  var names: Map[Int, Text] = empty_map()
+  edit names.set(key: 1, value: "a")
+  var name = names.get(key: 1).or_else(default: "none")
+  name = "{name}b"
+  const old = names.get(key: 1).or_else(default: "none")
+  @console.print("text: {name} {old}")
+  var rows: List[List[Int]] = [[1]]
+  var row = rows.at(index: 0).or_else(default: [])
+  row = row.append(item: 2)
+  if 0 < rows.len
+    edit rows.set(index: 0, item: row)
+  const beyond = rows.at(index: 7).or_else(default: [])
+  @console.print("row: {rows} {beyond}")

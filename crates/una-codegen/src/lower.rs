@@ -128,6 +128,16 @@ impl Kind {
                 | Kind::Coll
         )
     }
+
+    /// Whether a value of the kind may be updated in place when nothing else holds it (`spec/16
+    /// §4` rule 7): a list, a map, a text, a record or a variant, a dense value, a collection,
+    /// or a value of a type parameter, which may be any of them.
+    fn updates_in_place(self) -> bool {
+        matches!(
+            self,
+            Kind::List | Kind::Map | Kind::Text | Kind::Data | Kind::Dense | Kind::Coll | Kind::Any
+        )
+    }
 }
 
 fn unsupported(what: impl Into<String>) -> CodegenError {
@@ -4838,6 +4848,15 @@ impl<'p> Lowerer<'_, 'p, '_> {
                             catch,
                         );
                     }
+                    // `or_else` at the last use of its option takes the option over, so the value
+                    // under `Some` is held once by its new binding, and its next update can
+                    // happen in place (#3302).
+                    if function.name == "or_else"
+                        && let Some(value) =
+                            self.or_else_owned(args, &values, ty, env, scope, catch, rest)?
+                    {
+                        return Ok(value);
+                    }
                     return self.prelude(&function.name, &values, *span, scope, catch);
                 }
                 // The functions of `std.collections` whose bodies are native (`spec/28`).
@@ -4990,6 +5009,75 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 self.returned_word(returned, ty)
             }
         }
+    }
+
+    /// `or_else(option, default)`, of type `ty`, at the last use of the option in the scope that
+    /// owns it (#3302): the option leaves the scope, and its value under `Some` moves out of it
+    /// when nothing else holds the option, or is retained otherwise (`una_rt_take_field`); then
+    /// the option is released. So a value that only the option held is held once by the result,
+    /// where a read that keeps the option (`una_rt_or_else`) leaves the option holding it to the
+    /// end of the scope, and its next update copies it. `default` moves too at its last use, and
+    /// is released under `Some`. `None` when the call reads the option as before:
+    /// - the option is read later, borrowed from, or not the scope's own ([`Lowerer::moving`]);
+    /// - the two arguments share a word;
+    /// - the result is of a kind that no update changes in place ([`Kind::updates_in_place`]).
+    ///
+    /// Nothing between the two arguments leaving the scope and the result entering it can fail
+    /// or stop, so no failure path sees them in neither place. O(1).
+    #[allow(clippy::too_many_arguments)]
+    fn or_else_owned(
+        &mut self,
+        args: &[Atom],
+        values: &[Value],
+        ty: &Type,
+        env: &Env,
+        scope: &mut Scope,
+        catch: &Catch,
+        rest: &Expr,
+    ) -> Result<Option<Value>, CodegenError> {
+        let ([option_atom, default_atom], &[option, default]) = (args, values) else {
+            return Err(internal("`or_else` takes an option and its default"));
+        };
+        let value_kind = kind(ty)?;
+        if option == default || !value_kind.updates_in_place() {
+            return Ok(None);
+        }
+        let Some(position) = self.moving(option_atom, env, scope, catch, rest) else {
+            return Ok(None);
+        };
+        let (_, option_kind) = scope.remove(position);
+        let default_moves = match self.moving(default_atom, env, scope, catch, rest) {
+            Some(position) => {
+                scope.remove(position);
+                true
+            }
+            None => false,
+        };
+        let some = self.builder.create_block();
+        let none = self.builder.create_block();
+        let done = self.join();
+        let tag = self.tag(option)?;
+        let absent = self.builder.ins().icmp_imm_s(IntCC::NotEqual, tag, 0);
+        self.builder.ins().brif(absent, none, &[], some, &[]);
+
+        self.builder.switch_to_block(some);
+        let first = self.builder.ins().iconst(types::I64, 0);
+        let value = self.call("una_rt_take_field", &[option, first])?;
+        if default_moves {
+            self.release(default, value_kind);
+        }
+        self.release(option, option_kind);
+        self.builder.ins().jump(done, &[value.into()]);
+
+        // `None` is an immediate, with no reference to release.
+        self.builder.switch_to_block(none);
+        if !default_moves {
+            self.retain(default, value_kind);
+        }
+        self.builder.ins().jump(done, &[default.into()]);
+
+        self.builder.switch_to_block(done);
+        self.param(done).map(Some)
     }
 
     /// The borrowed word of an atom, and its kind.

@@ -15,7 +15,9 @@
 //! never read as no copy). Each count must be exactly that one copy, at both sizes: before the
 //! fix each grew by one per turn. A loop whose turns were already linear, followed by one
 //! update of its list, copies nothing either: the loop's tuple is unpacked, so the update after
-//! it no longer copies (#2982's native cause).
+//! it no longer copies (#2982's native cause). A list swapped out of a map value or a list
+//! element by hand grows in place too (#3302): `or_else` at the last use of its option takes the
+//! list out of the option.
 //! Each check reads only its own counter: other notes of the debug runtime are ignored, and a
 //! leak or a use of a released value still fails the run's exit status (ADR 0107 §9).
 //!
@@ -181,6 +183,28 @@ fn main_body(shape: &str, n: usize) -> String {
         "kept_in_closure" => format!(
             "  var items: List[Int] = []\n  var seen = 0\n  for value in 1..{n}\n    const snapshot = items\n    const peek = fn() -> snapshot.at(index: 0).or_else(default: 0)\n    add(edit items, value)\n    seen = seen + peek()\n  @console.print(\"{{items.len}} {{seen}}\")\n"
         ),
+        // #3302: a list swapped out of a map value by hand: read it, empty the slot, append, and
+        // put it back.
+        "swap_out_of_map" => format!(
+            "  var groups: Map[Int, List[Int]] = empty_map()\n  for value in 1..{n}\n    var group = groups.get(key: 0).or_else(default: [])\n    edit groups.set(key: 0, value: [])\n    group = group.append(item: value)\n    edit groups.set(key: 0, value: group)\n  const kept = groups.get(key: 0).or_else(default: [])\n  const last = kept.at(index: {n} - 1).or_else(default: 0)\n  @console.print(\"{{kept.len}} {{last}}\")\n"
+        ),
+        // The same out of an element of a list of lists.
+        "swap_out_of_list" => format!(
+            "  var rows: List[List[Int]] = [[], []]\n  for value in 1..{n}\n    var row = rows.at(index: 1).or_else(default: [])\n    if 1 < rows.len\n      edit rows.set(index: 1, item: [])\n    row = row.append(item: value)\n    if 1 < rows.len\n      edit rows.set(index: 1, item: row)\n  const kept = rows.at(index: 1).or_else(default: [])\n  const last = kept.at(index: {n} - 1).or_else(default: 0)\n  @console.print(\"{{kept.len}} {{last}}\")\n"
+        ),
+        // The same at a new key in each turn, where the default is the list that grows.
+        "swap_default" => format!(
+            "  var groups: Map[Int, List[Int]] = empty_map()\n  for value in 1..{n}\n    var group = groups.get(key: value).or_else(default: [])\n    group = group.append(item: value)\n    edit groups.set(key: value, value: group)\n  const kept = groups.get(key: {n}).or_else(default: [])\n  const last = kept.at(index: 0).or_else(default: 0)\n  @console.print(\"{{groups.len}} {{last}}\")\n"
+        ),
+        // The twin of `swap_out_of_map`: `found`, the option, is read again after the append, so
+        // it still holds the list, which every turn after the first copies.
+        "swap_option_kept" => format!(
+            "  var groups: Map[Int, List[Int]] = empty_map()\n  var seen = 0\n  for value in 1..{n}\n    const found = groups.get(key: 0)\n    var group = found.or_else(default: [])\n    edit groups.set(key: 0, value: [])\n    group = group.append(item: value)\n    edit groups.set(key: 0, value: group)\n    const before = found.or_else(default: [])\n    seen = seen + before.len\n  const kept = groups.get(key: 0).or_else(default: [])\n  @console.print(\"{{kept.len}} {{seen}}\")\n"
+        ),
+        // The twin whose slot keeps the list: the map holds it at the append.
+        "swap_slot_kept" => format!(
+            "  var groups: Map[Int, List[Int]] = empty_map()\n  var seen = 0\n  for value in 1..{n}\n    var group = groups.get(key: 0).or_else(default: [])\n    group = group.append(item: value)\n    const before = groups.get(key: 0).or_else(default: [])\n    seen = seen + before.len\n    edit groups.set(key: 0, value: group)\n  const kept = groups.get(key: 0).or_else(default: [])\n  @console.print(\"{{kept.len}} {{seen}}\")\n"
+        ),
         other => panic!("no shape {other}"),
     };
     format!("{HELPERS}\npub main() -> Unit\n  uses @console: Console[print]\n=\n{body}{CONTROL}")
@@ -225,6 +249,9 @@ fn expected(shape: &str, n: usize) -> String {
         "kept_in_record" | "kept_in_map" => {
             format!("{} {} {} {}", not_thirds(n), not_thirds(n - 1), n - 1, n)
         }
+        "swap_out_of_map" | "swap_out_of_list" | "swap_default" => format!("{n} {n}"),
+        // `before` is the list before the turn's append: `value - 1` items.
+        "swap_option_kept" | "swap_slot_kept" => format!("{n} {}", (n - 1) * n / 2),
         // The sum of `value - 1` over the turns 2 to n.
         "kept_in_closure" => format!("{} {}", not_thirds(n), (n - 1) * n / 2),
         other => panic!("no shape {other}"),
@@ -447,4 +474,35 @@ fn a_list_kept_by_another_binding_at_each_turn_is_copied_and_keeps_its_value() {
 fn a_list_held_between_two_updates_of_a_turn_is_copied_and_keeps_its_value() {
     // Every turn's `set` updates a list that `before` holds.
     copies_once_per_turn("held_between", |n| n - 1);
+}
+
+#[test]
+fn a_list_swapped_out_of_a_map_value_copies_no_list_in_either_engine_3302() {
+    copies_no_list("swap_out_of_map");
+}
+
+#[test]
+fn a_list_swapped_out_of_a_list_element_copies_no_list_in_either_engine_3302() {
+    copies_no_list("swap_out_of_list");
+}
+
+#[test]
+fn a_default_that_grows_is_copied_by_no_turn_in_native_code_3302() {
+    for n in SIZES {
+        assert_eq!(
+            native_run("swap_default", n),
+            1,
+            "swap_default {n}: native copies, the control's one included"
+        );
+    }
+}
+
+#[test]
+fn a_list_whose_option_is_read_again_is_copied_and_keeps_its_value_3302() {
+    copies_once_per_turn("swap_option_kept", |n| n - 1);
+}
+
+#[test]
+fn a_list_that_its_map_slot_still_holds_is_copied_and_keeps_its_value_3302() {
+    copies_once_per_turn("swap_slot_kept", |n| n - 1);
 }
