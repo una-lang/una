@@ -686,9 +686,6 @@ struct Lowerer<'e, 'p, 'b> {
     raw_result: Option<RawTy>,
     /// The cleanup of the failure paths (#3345, #3376), shared by every exit of the body.
     cleanup: Cleanup,
-    /// Whether the code now being lowered runs again in a loop of the body
-    /// ([`Lowerer::leave_if`]).
-    looped: bool,
     /// Whether the next [`Lowerer::expr`] lowers a tail (ADR 0107 rule 6, #1497): of a loop's
     /// body, which only the loops arm, just before their body, or of a marked function's body,
     /// which [`function`] arms. `expr` takes it at its entry and keeps it only through the
@@ -735,7 +732,7 @@ struct Lowerer<'e, 'p, 'b> {
 /// for one, and each pays at most once: an expression counts only the rungs made since it began
 /// ([`Cleanup::own`]), and of the branches that end it only the first to start again counts
 /// those made before them. So all the paths started again hold at most as many rungs as the body
-/// makes references, and the cleanup's code stays linear in the body.
+/// makes references, and the cleanup's code outside loops stays linear in the body.
 ///
 /// **A rung stands beside the last exit that reaches it.** A word is live up to its rungs, and
 /// Cranelift's register allocator gives a spilled word one stack slot for all the code from its
@@ -743,6 +740,11 @@ struct Lowerer<'e, 'p, 'b> {
 /// so the branch to an exit names the way on first ([`Lowerer::leave_if`]): the rungs that no
 /// later exit reaches then stand between the two, and the slot is free again after them. The
 /// blocks are cold, so their code is still written at the function's end.
+///
+/// **In a loop a path holds the owned words alone.** Its code runs most, so no word waits there
+/// for a later exit: a path with a given-up rung starts again at once, and the exits keep their
+/// place after the loop. The price is up to one rung per owned word at each exit of the loop, so
+/// the cleanup of a loop's body is linear in its exits times the words they own.
 ///
 /// The paths and the order read only the words of the body, in the order the lowering makes
 /// them, so the same source always gives the same bytes.
@@ -766,6 +768,9 @@ struct Cleanup {
     heir: Option<usize>,
     /// The exits, by number, in the lowering's order.
     exits: Vec<FailureExit>,
+    /// Whether the code now being lowered runs again in a loop of the body: its paths hold the
+    /// owned words alone, and its exits keep their place ([`Lowerer::leave_if`]).
+    looped: bool,
 }
 
 /// What [`Cleanup::enter`] puts aside for [`Cleanup::leave`].
@@ -830,13 +835,17 @@ impl Cleanup {
             .iter()
             .filter(|&&(index, live)| !live && index >= self.own)
             .count();
-        if given_up > owned.len() {
+        // In a loop nothing pays for a new path, so it does not count as a restart.
+        let looped = self.looped && path.iter().any(|&(_, live)| !live);
+        if looped || given_up > owned.len() {
             path.clear();
             wanted.clear();
             for &word in owned {
                 *wanted.entry(word).or_default() += 1;
             }
-            self.restarts += 1;
+            if !looped {
+                self.restarts += 1;
+            }
         }
         for &(word, kind) in owned {
             match wanted.get_mut(&(word, kind)) {
@@ -1085,7 +1094,6 @@ pub(crate) fn function<'p>(
         raw: BTreeMap::new(),
         tail: Tail::None,
         cleanup: Cleanup::default(),
-        looped: false,
         returns: None,
         raw_failed: None,
         sret: None,
@@ -2605,14 +2613,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
         };
         let mut owned = Self::owned_items(&current, &kinds, &raws);
         // The iteration's budget: a stop there leaves as a failure of the body would.
-        let around = std::mem::replace(&mut self.looped, true);
+        let around = std::mem::replace(&mut self.cleanup.looped, true);
         let budget = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(budget, &owned, &nested);
         self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, &raws, following)?;
         }
-        self.looped = around;
+        self.cleanup.looped = around;
 
         // The next iteration, from the end of the body or a `skip`.
         self.builder.switch_to_block(following);
@@ -2881,7 +2889,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         guarded.outer.extend(owned_state.iter().copied());
         guarded.exit = None;
         let mut cond_env = inner.clone();
-        let around = std::mem::replace(&mut self.looped, true);
+        let around = std::mem::replace(&mut self.cleanup.looped, true);
         let holds = self.expr(cond, &mut cond_env, &mut Scope::new(), &guarded)?;
         let state_arguments: Vec<cranelift_codegen::ir::BlockArg> =
             current.iter().map(|&v| v.into()).collect();
@@ -2912,7 +2920,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, &raws, following)?;
         }
-        self.looped = around;
+        self.cleanup.looped = around;
 
         // The next iteration, from the end of the body or a `skip`.
         self.builder.switch_to_block(following);
@@ -3141,14 +3149,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
         let mut owned = Self::owned_items(&current, &kinds, &raws);
         // The iteration's budget: a stop there leaves as a failure of the body would, the state
         // and a range's cursor released.
-        let around = std::mem::replace(&mut self.looped, true);
+        let around = std::mem::replace(&mut self.cleanup.looped, true);
         let budget = self.call("una_rt_budget", &[site])?;
         self.stop_or_fail(budget, &owned, &nested);
         self.tail = Tail::Loop;
         if let Some(tuple) = self.expr(body, &mut inner, &mut owned, &nested)? {
             self.unpack_state(tuple, &kinds, &raws, following)?;
         }
-        self.looped = around;
+        self.cleanup.looped = around;
 
         // `stop`: a range's cursor is released, and the state goes to the exit.
         self.builder.switch_to_block(stopping);
@@ -3919,7 +3927,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
     ///
     /// **Size of the code.** Each word a scope comes to own gets one rung under its catch, and
     /// each time a word is given up changes the ownership of one rung, so the rungs and their
-    /// tests are linear in the body, in whatever order the words are given up (#3345, #3376).
+    /// tests are linear in the body, in whatever order the words are given up (#3345, #3376). In
+    /// a loop each exit may hold a rung for each word it owns instead ([`Cleanup`]).
     /// The exits add at most the inverted test of a branch to a success path
     /// ([`Lowerer::leave_if`]), which the machine's own branch takes in; the words they release
     /// stay live up to the last exit that can reach their rungs. Finding the exit's rungs walks
@@ -3967,7 +3976,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// up, and adds a rung for each owned reference that has none on it. A word that the scope
     /// owns more than once, as an alias that did not move does, has one rung per reference. When
     /// the given-up rungs that may be counted outnumber the owned references, the path starts
-    /// again at the catch with the owned references alone ([`Cleanup`]).
+    /// again at the catch with the owned references alone ([`Cleanup`]). In a loop it does so at
+    /// the first given-up rung.
     ///
     /// Every word of the path is defined on every way here: it was in scope at an earlier point
     /// of this path, which dominates this one, or it is in scope now. O(p log r) for a path of
@@ -4067,7 +4077,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         scope: &Scope,
         catch: &Catch,
     ) -> bool {
-        let beside = !self.looped
+        let beside = !self.cleanup.looped
             && !self.raw_values.contains(failed)
             && !self.rungs(scope, catch).is_empty();
         if beside {
@@ -12669,6 +12679,22 @@ mod tests {
                 );
                 assert!(paths.cleanup.rungs.len() <= 2 * (owned + rounds));
             }
+        }
+    }
+
+    /// #3376: in a loop a path holds the owned words alone, so no word is live longer there than
+    /// the body owns it.
+    #[test]
+    fn a_path_in_a_loop_holds_the_owned_words_alone_3376() {
+        for owned in [2, 3, 9] {
+            let mut paths = Paths::new(owned);
+            paths.exit();
+            paths.cleanup.looped = true;
+            paths.longest = 0;
+            paths.thread(100);
+            // Each exit of `thread` owns one word less than the body.
+            assert_eq!(paths.longest, owned - 1);
+            assert!(paths.cleanup.rungs.len() <= owned * 101);
         }
     }
 

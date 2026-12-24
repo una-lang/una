@@ -177,7 +177,50 @@ pub main() -> Unit
 /// the one the call takes: as many lists are owned at a time, however long the function, and one
 /// less at each failure exit.
 fn threaded(n: usize, lists: &[&str]) -> String {
-    let mut source = String::from(
+    let mut body = String::new();
+    for (i, list) in lists.iter().enumerate() {
+        body.push_str(&format!("  const {list}0 = [{i}]\n"));
+    }
+    for i in 0..n {
+        for list in lists {
+            body.push_str(&format!(
+                "  const {list}{} = grown({list}{i}, limit: limit)\n    if error pass\n",
+                i + 1
+            ));
+        }
+    }
+    turned(&format!("{body}  {}\n", lens(n, lists)))
+}
+
+/// [`threaded`] in the body of a loop.
+fn threaded_in_a_loop(n: usize, lists: &[&str]) -> String {
+    let mut body = String::from("  var total = 0\n  for i in 0..<limit\n");
+    for list in lists {
+        body.push_str(&format!("    const {list}0 = [i]\n"));
+    }
+    for i in 0..n {
+        for list in lists {
+            body.push_str(&format!(
+                "    const {list}{} = grown({list}{i}, limit: limit)\n      if error pass\n",
+                i + 1
+            ));
+        }
+    }
+    turned(&format!(
+        "{body}    total = total + {}\n  total\n",
+        lens(n, lists)
+    ))
+}
+
+/// The sum of the lengths of the `lists` after round `n`.
+fn lens(n: usize, lists: &[&str]) -> String {
+    let lens: Vec<String> = lists.iter().map(|list| format!("{list}{n}.len")).collect();
+    lens.join(" + ")
+}
+
+/// The program whose function `turned` has the body `body`, which calls `grown`.
+fn turned(body: &str) -> String {
+    format!(
         "module main
 
 pub kind Limit = | Over
@@ -195,32 +238,15 @@ grown(items: List[Int], limit: Int) -> List[Int]
 turned(limit: Int) -> Int
   fails Limit
 =
-",
-    );
-    for (i, list) in lists.iter().enumerate() {
-        source.push_str(&format!("  const {list}0 = [{i}]\n"));
-    }
-    for i in 0..n {
-        for list in lists {
-            source.push_str(&format!(
-                "  const {list}{} = grown({list}{i}, limit: limit)\n    if error pass\n",
-                i + 1
-            ));
-        }
-    }
-    let lens: Vec<String> = lists.iter().map(|list| format!("{list}{n}.len")).collect();
-    source.push_str(&format!("  {}\n", lens.join(" + ")));
-    source.push_str(
-        "
+{body}
 pub main() -> Unit
   uses @console: Console[print]
 =
-  const n = turned(1000000)
+  const n = turned(1000)
     if error use 0
-  @console.print(\"{n}\")
-",
-    );
-    source
+  @console.print(\"{{n}}\")
+"
+    )
 }
 
 /// The object of the program `source`, compiled as `una build` compiles it, in the directory
@@ -448,6 +474,15 @@ fn the_frame_of_a_function_that_threads_values_does_not_grow_with_its_length_337
             lists.len()
         );
     }
+    // In a loop, whose code runs most, no list given up keeps a slot for a later exit.
+    let [short, long] = [2, 10].map(|n| {
+        let source = threaded_in_a_loop(n, &THREE);
+        largest_frame(&program(&format!("frame-loop-{n}"), &source))
+    });
+    assert!(
+        long <= short + 64,
+        "three lists threaded in a loop: {short} bytes of stack for 2 rounds, {long} for 10"
+    );
 }
 
 /// [`assert_linear`] of the relocations of `una_rt_release` and of the bytes of code.
