@@ -73,7 +73,7 @@ impl Running {
 /// `commands`. `ping` and `tools/list` are answered while a call runs, calls in the order they
 /// came. Every request gets one response, on one line of `output`, which nothing else writes.
 ///
-/// A message past a bound is never silent: each refusal is a U7017 diagnostic, which names the
+/// A message past a bound is never silent: each refusal is a U7018 diagnostic, which names the
 /// bound, written as one line of the log's form to `log`. A message past [`MAX_DEPTH`] or
 /// [`MAX_VALUES`] is dropped, and the session goes on. A line past [`MAX_MESSAGE`], one that is
 /// not JSON and one cut short by the end of the input end the session.
@@ -503,7 +503,7 @@ fn no_file() -> Location {
     }
 }
 
-/// The U7017 diagnostic of a refused message.
+/// The U7018 diagnostic of a refused message.
 fn refusal_diagnostic(refusal: Refusal, dropped: bool) -> Diagnostic {
     let what = if dropped {
         "una mcp dropped a message of the client"
@@ -511,7 +511,7 @@ fn refusal_diagnostic(refusal: Refusal, dropped: bool) -> Diagnostic {
         "una mcp stopped reading the client's messages"
     };
     let message = format!("{what}: {}", refusal.reason);
-    let mut diagnostic = Diagnostic::error(Code::U7017, message, no_file());
+    let mut diagnostic = Diagnostic::error(Code::U7018, message, no_file());
     diagnostic.limit = refusal.limit;
     diagnostic
 }

@@ -74,7 +74,7 @@ pub trait Commands: Sync {
 /// How the diagnostics of refused messages are written to the log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogForm {
-    /// One line per diagnostic, `error[U7017]: <message>`.
+    /// One line per diagnostic, `error[U7018]: <message>`.
     Text,
     /// One `una.diagnostic/1` document per line (`spec/13 §1`), as with `--json`.
     Json,
@@ -98,14 +98,14 @@ pub struct Settings {
 pub enum Ended {
     /// The client closed its input between two messages, after `dropped` messages were dropped.
     Normally {
-        /// How many messages were dropped, each reported as U7017.
+        /// How many messages were dropped, each reported as U7018.
         dropped: usize,
     },
     /// The server refused a line after which it reads no further.
     Refused {
-        /// How many messages were dropped before, each reported as U7017.
+        /// How many messages were dropped before, each reported as U7018.
         dropped: usize,
-        /// The U7017 diagnostic of the line that ended the session.
+        /// The U7018 diagnostic of the line that ended the session.
         diagnostic: Box<Diagnostic>,
     },
     /// A command ended with an internal compiler error (U8001). Its response was written, and

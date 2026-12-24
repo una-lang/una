@@ -328,7 +328,7 @@ pub enum Code {
     U7016,
     /// A message of the client that `una mcp` refuses: past a bound of its transport, or not
     /// JSON (ADR 0150 rule 5.3).
-    U7017,
+    U7018,
     /// Internal compiler error (always a bug).
     U8001,
 }
@@ -461,7 +461,7 @@ impl Code {
         Code::U7014,
         Code::U7015,
         Code::U7016,
-        Code::U7017,
+        Code::U7018,
         Code::U8001,
     ];
 
@@ -1107,8 +1107,8 @@ impl Code {
                 domain: Domain::Project,
                 meaning: "A message of the editor that `una lsp` refuses: past a bound of its transport, not framed or not JSON",
             },
-            Code::U7017 => &Entry {
-                code: "U7017",
+            Code::U7018 => &Entry {
+                code: "U7018",
                 domain: Domain::Project,
                 meaning: "A message of the client that `una mcp` refuses: past a bound of its transport, or not JSON",
             },

@@ -134,7 +134,7 @@ pub fn text(code: Code) -> &'static str {
         Code::U7014 => include_str!("../explain/U7014.md"),
         Code::U7015 => include_str!("../explain/U7015.md"),
         Code::U7016 => include_str!("../explain/U7016.md"),
-        Code::U7017 => include_str!("../explain/U7017.md"),
+        Code::U7018 => include_str!("../explain/U7018.md"),
         Code::U8001 => include_str!("../explain/U8001.md"),
     }
 }

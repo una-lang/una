@@ -701,7 +701,7 @@ fn a_message_past_a_bound_is_dropped_and_the_session_goes_on() {
     assert!(ran.ended.reported());
     let diagnostic: Value = serde_json::from_str(ran.log.trim_end()).unwrap();
     assert_eq!(diagnostic["schema"], "una.diagnostic/1");
-    assert_eq!(diagnostic["code"], "U7017");
+    assert_eq!(diagnostic["code"], "U7018");
     assert_eq!(
         diagnostic["limit"],
         json!({ "name": "MAX_VALUES", "bound": 2048, "seen": 2049 })
@@ -738,7 +738,7 @@ fn input_that_is_not_the_protocol_ends_the_session() {
         };
         assert!(diagnostic.message.contains(reason), "{diagnostic:?}");
         assert!(ran.ended.reported());
-        assert_eq!(ran.log, format!("error[U7017]: {}\n", diagnostic.message));
+        assert_eq!(ran.log, format!("error[U7018]: {}\n", diagnostic.message));
         // The running call is cancelled and answered.
         assert_eq!(ran.responses.len(), 1);
         assert_eq!(code(&ran.responses[0]), -32800);
