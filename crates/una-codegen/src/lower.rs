@@ -738,7 +738,8 @@ struct Lowerer<'e, 'p, 'b> {
 /// the exits that share its rung, so a body that threads a few values would keep more of them
 /// live than it owns. Where at most [`FEW_OWNED`] references are owned, one of them new to the
 /// path, and the path holds a given-up rung, it starts again without counting: at most that many
-/// rungs per exit, so the code stays linear. The exits of such a body then keep no more words
+/// rungs each time a path is made, which is at each exit and where a nested expression or a
+/// branch begins, so the code stays linear. The exits of such a body then keep no more words
 /// live than it has owned at once.
 ///
 /// The choice reads only the words of the body, in the order the lowering makes them, and
@@ -770,9 +771,10 @@ struct Cleanup {
 const SHORT_PATH: usize = 4;
 
 /// The most owned references for which a path starts again at the first new word after one is
-/// given up ([`Cleanup`]). It makes at most 8 rungs of code per exit, and saves the frame a slot
-/// for each given-up word that is spilled, which Cranelift's register allocator does not share
-/// between words whose rungs all stand at the function's end.
+/// given up ([`Cleanup`]). It makes at most 8 rungs of code each time a path is made, at an exit
+/// or where a nested expression or a branch begins. It saves the frame a slot for each given-up
+/// word that is spilled, which Cranelift's register allocator does not share between words whose
+/// rungs all stand at the function's end.
 const FEW_OWNED: usize = 8;
 
 /// What [`Cleanup::enter`] puts aside for [`Cleanup::leave`].

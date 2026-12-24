@@ -240,8 +240,8 @@ fn program_size(name: &str, source: &str) -> (usize, u64) {
     code_size(&program(name, source))
 }
 
-/// The most bytes that a function of `object` takes for its stack slots: the constant that its
-/// prologue, in the first 64 bytes, subtracts from the stack pointer. 0 when none does.
+/// The most stack that the prologue of a function of `object` takes: what it saves and its slots.
+/// The object holds a function that takes some, so none found is a prologue that went unread.
 fn largest_frame(object: &[u8]) -> u64 {
     let file = object::File::parse(object).unwrap();
     let mut largest = 0;
@@ -255,25 +255,103 @@ fn largest_frame(object: &[u8]) -> u64 {
         }
         let start = usize::try_from(symbol.address() - section.address()).unwrap();
         let code = &section.data().unwrap()[start..];
-        let code = &code[..code.len().min(64)];
-        let taken = match file.architecture() {
-            // `sub sp, sp, #imm12`, with or without `lsl #12`.
-            Architecture::Aarch64 => code
-                .chunks_exact(4)
-                .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
-                .find(|word| word & 0xFF80_03FF == 0xD100_03FF)
-                .map(|word| ((word >> 10) & 0xFFF) << (((word >> 22) & 1) * 12)),
-            // `sub rsp, imm32` and `sub rsp, imm8`.
-            Architecture::X86_64 => code.windows(7).find_map(|bytes| match bytes {
-                [0x48, 0x81, 0xEC, a, b, c, d] => Some(u32::from_le_bytes([*a, *b, *c, *d])),
-                [0x48, 0x83, 0xEC, a, ..] => Some(u32::from(*a)),
-                _ => None,
-            }),
+        largest = largest.max(match file.architecture() {
+            Architecture::Aarch64 => aarch64_frame(code),
+            Architecture::X86_64 => x86_64_frame(code),
             other => panic!("the prologue of {other:?} is not known to this test"),
-        };
-        largest = largest.max(u64::from(taken.unwrap_or(0)));
+        });
     }
+    assert!(largest > 0, "no function of the object takes any stack");
     largest
+}
+
+/// The bytes that the arm64 `code` of a function takes from the stack pointer before its first
+/// call: its saves, and its slots as a constant or, past what the instruction holds, a register.
+fn aarch64_frame(code: &[u8]) -> u64 {
+    // A signed field of `bits` bits from bit `low` of `word`, for a push: the bytes it takes.
+    let pushed = |word: u32, low: u32, bits: u32, scale: u64| {
+        let field = u64::from((word >> low) & ((1 << bits) - 1));
+        ((1 << bits) - field) * scale
+    };
+    let mut constants = [None::<u64>; 32];
+    let mut frame = 0;
+    for word in code.chunks_exact(4).take(24) {
+        let word = u32::from_le_bytes(word.try_into().unwrap());
+        let register = (word & 31) as usize;
+        let part = u64::from((word >> 5) & 0xFFFF) << (16 * ((word >> 21) & 3));
+        if word & 0xFC00_0000 == 0x9400_0000
+            || word & 0xFC00_0000 == 0x1400_0000
+            || word == 0xD65F_03C0
+        {
+            // `bl`, `b` and `ret`.
+            break;
+        } else if word & 0xFFC0_03E0 == 0xA980_03E0 || word & 0xFFC0_03E0 == 0x6D80_03E0 {
+            // `stp x, x, [sp, #-n]!`, and the same of `d` registers.
+            frame += pushed(word, 15, 7, 8);
+        } else if word & 0xFBE0_0FE0 == 0xF800_0FE0 {
+            // `str x, [sp, #-n]!`, and the same of a `d` register.
+            frame += pushed(word, 12, 9, 1);
+        } else if word & 0x7F80_0000 == 0x5280_0000 {
+            // `movz`.
+            constants[register] = Some(part);
+        } else if word & 0x7F80_0000 == 0x7280_0000 {
+            // `movk`, into a part that `movz` left 0.
+            constants[register] = constants[register].map(|low| low | part);
+        } else if word & 0xFF80_03FF == 0xD100_03FF {
+            // `sub sp, sp, #n`, with or without `lsl #12`.
+            frame += u64::from((word >> 10) & 0xFFF) << (12 * ((word >> 22) & 1));
+        } else if word & 0xFFE0_03FF == 0xCB20_03FF {
+            // `sub sp, sp, x`.
+            let size = constants[((word >> 16) & 31) as usize];
+            frame += size.expect("the size of a large frame is a constant this test can read");
+        }
+    }
+    frame
+}
+
+/// The bytes that the x86-64 `code` of a function takes from the stack pointer: the saved `rbp`,
+/// and the constant subtracted in its first 64 bytes. 0 when it does not begin as a frame does.
+fn x86_64_frame(code: &[u8]) -> u64 {
+    // `push rbp; mov rbp, rsp`.
+    if !code.starts_with(&[0x55, 0x48, 0x89, 0xE5]) {
+        return 0;
+    }
+    let code = &code[..code.len().min(64)];
+    let taken = code.windows(7).find_map(|bytes| match bytes {
+        // `sub rsp, imm32` and `sub rsp, imm8`.
+        [0x48, 0x81, 0xEC, a, b, c, d] => Some(u32::from_le_bytes([*a, *b, *c, *d])),
+        [0x48, 0x83, 0xEC, a, ..] => Some(u32::from(*a)),
+        _ => None,
+    });
+    8 + u64::from(taken.unwrap_or(0))
+}
+
+/// The frames that [`largest_frame`] reads: small ones, and one too large for the constant of an
+/// arm64 `sub`, whose size a register holds.
+#[test]
+fn a_prologue_of_any_size_is_read_3376() {
+    // `stp x29, x30, [sp, #-16]!; mov x29, sp; str x28, [sp, #-16]!`.
+    let saves = [0xA9BF_7BFD_u32, 0x9100_03FD, 0xF81F_0FFC];
+    for (slots, size) in [
+        (vec![], 32),
+        // `sub sp, sp, #96`.
+        (vec![0xD101_83FF], 32 + 96),
+        // `sub sp, sp, #1, lsl #12`.
+        (vec![0xD140_07FF], 32 + 4096),
+        // `mov x16, #0x1010; sub sp, sp, x16`.
+        (vec![0xD282_0210, 0xCB30_63FF], 32 + 0x1010),
+        // `mov w16, #0x10; movk w16, #1, lsl #16; sub sp, sp, x16`.
+        (vec![0x5280_0210, 0x72A0_0030, 0xCB30_63FF], 32 + 0x1_0010),
+    ] {
+        let code: Vec<u8> = saves
+            .iter()
+            .chain(&slots)
+            .flat_map(|word| word.to_le_bytes())
+            .collect();
+        assert_eq!(aarch64_frame(&code), size, "{slots:x?}");
+    }
+    let frame = [0x55, 0x48, 0x89, 0xE5, 0x48, 0x81, 0xEC, 0x10, 0x10, 0, 0];
+    assert_eq!(x86_64_frame(&frame), 8 + 0x1010);
 }
 
 /// Each doubling of `n` must add about what the one before added: twice as much, plus or minus
@@ -346,13 +424,15 @@ fn the_failure_cleanup_grows_linearly_when_exits_own_eight_values_3376() {
 }
 
 /// #3376: a function that threads two or three lists takes no more stack when it is longer, so
-/// a recursive one reaches the same depth: a list given up holds no stack slot of its own.
+/// a recursive one reaches the same depth: a list given up holds no stack slot of its own. The
+/// three lists are the case that grew; the two are here to stay as they were. The frames were
+/// measured on arm64 only; on x86-64, where a call keeps fewer registers, this test is the check.
 #[test]
 fn the_frame_of_a_function_that_threads_values_does_not_grow_with_its_length_3376() {
-    // The prologue is read right: twenty lists alive at a call are more than the registers that
-    // a call keeps, so some of them have stack slots.
+    // Slots are counted, not only saves: twenty lists alive at a call are more than the registers
+    // that a call keeps, and saving those takes less than this.
     let many = largest_frame(&program("frame-oldest", &oldest_first(20)));
-    assert!(many >= 64, "twenty live lists take {many} bytes of stack");
+    assert!(many >= 160, "twenty live lists take {many} bytes of stack");
     for lists in [&THREE[..2], &THREE[..]] {
         let [short, long] = [10, 100].map(|n| {
             let name = format!("frame-{}-{n}", lists.len());
