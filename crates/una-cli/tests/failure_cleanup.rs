@@ -412,33 +412,32 @@ fn the_failure_cleanup_grows_linearly_when_values_are_threaded_3376() {
     assert_linear_code(&sizes, &measured);
 }
 
-/// The lists of [`threaded`] whose frame is bounded.
+/// The lists of [`threaded`], few and more than the registers that a call keeps.
 const THREE: [&str; 3] = ["a", "b", "c"];
+const NINE: [&str; 9] = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
 
-/// #3376: the same with eight lists owned at each failure exit, the most for which the cleanup
-/// keeps no given-up list on its path past the next new one.
+/// #3376: the same with nine lists.
 #[test]
-fn the_failure_cleanup_grows_linearly_when_exits_own_eight_values_3376() {
-    let lists = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+fn the_failure_cleanup_grows_linearly_when_nine_values_are_threaded_3376() {
     let sizes = [5, 10, 20, 40];
     let measured: Vec<(usize, u64)> = sizes
         .iter()
-        .map(|&n| program_size(&format!("eight-{n}"), &threaded(n, &lists)))
+        .map(|&n| program_size(&format!("nine-{n}"), &threaded(n, &NINE)))
         .collect();
     assert_linear_code(&sizes, &measured);
 }
 
-/// #3376: a function that threads two or three lists takes no more stack when it is longer, so
-/// a recursive one reaches the same depth: a list given up holds no stack slot of its own. The
-/// three lists are the case that grew; the two are here to stay as they were. The frames were
-/// measured on arm64 only; on x86-64, where a call keeps fewer registers, this test is the check.
+/// #3376: a function that threads lists takes no more stack when it is longer, so a recursive
+/// one reaches the same depth: the slot of a list given up is free again for a later one. The
+/// frames were measured on arm64 only; on x86-64, where a call keeps fewer registers, this test
+/// is the check.
 #[test]
 fn the_frame_of_a_function_that_threads_values_does_not_grow_with_its_length_3376() {
     // Slots are counted, not only saves: twenty lists alive at a call are more than the registers
     // that a call keeps, and saving those takes less than this.
     let many = largest_frame(&program("frame-oldest", &oldest_first(20)));
     assert!(many >= 160, "twenty live lists take {many} bytes of stack");
-    for lists in [&THREE[..2], &THREE[..]] {
+    for lists in [&THREE[..2], &THREE[..], &NINE[..]] {
         let [short, long] = [10, 100].map(|n| {
             let name = format!("frame-{}-{n}", lists.len());
             largest_frame(&program(&name, &threaded(n, lists)))
