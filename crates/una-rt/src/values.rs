@@ -1493,30 +1493,40 @@ pub(crate) fn closure(code: Code, arity: i64) -> i64 {
 }
 
 /// Adds `value`, retained, to the fields, items or captured values of `object`, which the
-/// caller has just made and is the only one to reference. One borrow of the heap.
+/// caller has just made and is the only one to reference. One borrow of the heap. A value with
+/// no object has no reference to count, and takes a path of its own that does not ask.
 pub fn push(object: i64, value: i64) {
     let Some(index) = slot(object) else {
         return;
     };
+    let Some(counted) = slot(value) else {
+        HEAP.with(|heap| push_cell(&mut heap.borrow_mut(), index, value));
+        return;
+    };
     let at_limit = HEAP.with(|heap| {
         let mut heap = heap.borrow_mut();
-        if let Some(value) = slot(value)
-            && count_reference(&mut heap, value)
-        {
-            return true;
+        let at_limit = count_reference(&mut heap, counted);
+        if !at_limit {
+            push_cell(&mut heap, index, value);
         }
-        if let Some(cells) = heap
-            .slots
-            .get_mut(index)
-            .and_then(|slot| slot.object.as_mut())
-            .and_then(Object::cells_mut)
-        {
-            cells.push(value);
-        }
-        false
+        at_limit
     });
     if at_limit {
         crate::runtime::count_limit_reached();
+    }
+}
+
+/// Puts `value` at the end of the cells of the object in the slot `index` of `heap`, for
+/// [`push`]. A slot whose object has none, or that has no object, stays as it is.
+#[inline]
+fn push_cell(heap: &mut Heap, index: usize, value: i64) {
+    if let Some(cells) = heap
+        .slots
+        .get_mut(index)
+        .and_then(|slot| slot.object.as_mut())
+        .and_then(Object::cells_mut)
+    {
+        cells.push(value);
     }
 }
 
