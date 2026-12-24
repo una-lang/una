@@ -36,6 +36,7 @@ use una_diag::Code;
 use una_hash::{Encoder, KeyError, OrderedTable, ProcessKey, Sink, SipKey};
 
 use super::collections::{unchanged, with_object_mut};
+use super::dense::{DenseKind, Element};
 use super::{
     NONE, Object, alloc, bool_word, copied, data, equal_words, fault, int_value, list, push,
     release, retain, some, unique, with,
@@ -301,6 +302,39 @@ fn integer<S: Sink>(encoder: &mut Encoder<'_, S>, n: &BigInt) {
     encoder.big(sign == Sign::Minus, &magnitude);
 }
 
+/// Writes the hash encoding of an `Lu[T]` (`spec/28 §1` rule 2): its size, then its factors, a
+/// matrix, and its pivots, a list of integers, as `factors()` and `pivots()` give them and as
+/// the interpreter writes them. The layout that holds the pivots as a last row of floats
+/// ([`DenseKind::Lu`]) never shows. `false` for a value of another layout. O(size²).
+fn lu<S: Sink>(encoder: &mut Encoder<'_, S>, parts: &super::dense::Parts) -> bool {
+    let &[_, n] = parts.layout.shape.as_slice() else {
+        return false;
+    };
+    let at = |k: usize| match parts.elements.get(k) {
+        Some(Element::Raw(x)) => Some(*x),
+        _ => None,
+    };
+    let factors = n.saturating_mul(n);
+    encoder.len(n);
+    encoder.len(n);
+    encoder.len(n);
+    for k in 0..factors {
+        let Some(x) = at(k) else {
+            return false;
+        };
+        encoder.f64_bits(una_core::float::to_bits(x));
+    }
+    encoder.len(n);
+    for k in 0..n {
+        let Some(pivot) = at(factors.saturating_add(k)) else {
+            return false;
+        };
+        // A row index, an exact small integer.
+        encoder.len(pivot as usize);
+    }
+    true
+}
+
 /// The size and the words of a bit set.
 fn bit_set_words(word: i64) -> (usize, Vec<u64>) {
     with(word, |object| match object {
@@ -396,21 +430,29 @@ fn encode<S: Sink>(types: &Types, encoder: &mut Encoder<'_, S>, desc: i64, word:
                     pending.push(Part::Typed(*key, Rc::clone(&params), k));
                 }
             }
-            // The shape, then each element in row-major order, whatever the view's offset and
-            // strides (ADR 0120, the amendment of ADR 0119 rule 9), as in the interpreter.
+            // The shape, a tensor's rank before its lengths, then each element in row-major
+            // order, whatever the view's offset and strides (ADR 0120, the amendment of ADR
+            // 0119 rule 9), as in the interpreter. An `Lu` has a case of its own.
             Some(Shape::Dense(of)) => {
                 let Some(parts) = super::dense::parts(word) else {
                     return false;
                 };
+                if parts.layout.kind == DenseKind::Lu {
+                    if !lu(encoder, &parts) {
+                        return false;
+                    }
+                    continue;
+                }
+                if parts.layout.kind == DenseKind::Tensor {
+                    encoder.len(parts.layout.shape.rank());
+                }
                 for length in parts.layout.shape.as_slice() {
                     encoder.len(*length);
                 }
                 for element in parts.elements.into_iter().rev() {
                     pending.push(match element {
-                        super::dense::Element::Raw(x) => Part::Raw(x),
-                        super::dense::Element::Word(item) => {
-                            Part::Typed(*of, Rc::clone(&params), item)
-                        }
+                        Element::Raw(x) => Part::Raw(x),
+                        Element::Word(item) => Part::Typed(*of, Rc::clone(&params), item),
                     });
                 }
             }
@@ -969,8 +1011,9 @@ fn difference(desc: i64, s: i64, t: i64, owned: bool, pairs: usize, over: &Cell<
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::super::{copies, int_word, list_items};
+    use super::super::{copies, dense, int_word, list_items};
     use super::*;
+    use crate::render::{Field, Variant};
 
     fn n(value: i64) -> i64 {
         int_word(&BigInt::from(value))
@@ -995,6 +1038,254 @@ mod tests {
     /// An empty table under a fixed key, as a run makes one with its own.
     fn table(set: bool) -> i64 {
         alloc(object(set, Table::new(SipKey { k0: 7, k1: 9 })))
+    }
+
+    // The bytes below are written by hand from `spec/28 §1` rule 2 (ADR 0120, Appendix A), and
+    // `una-interp`'s `hashes` pins the same ones for the interpreter.
+
+    /// The integer `n`, below 256: the byte 0, then 8 bytes, little-endian.
+    fn small(n: u8) -> Vec<u8> {
+        vec![0, n, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    /// An `F64` whose canonical bits end in six zero bytes: the byte 2, then the 8 bytes,
+    /// little-endian. 1.0 is `0x3FF0...`, 2.0 `0x4000...`, 3.0 `0x4008...`, 4.0 `0x4010...`,
+    /// 5.0 `0x4014...` and 6.0 `0x4018...`.
+    fn float(high: u8, low: u8) -> Vec<u8> {
+        vec![2, 0, 0, 0, 0, 0, 0, low, high]
+    }
+
+    /// The types of the encoding tests: the integers, `F64`, `F32`, `Decimal[2]`,
+    /// `Complex[F64]`, `Complex[F32]`, a dense type of `F64` and one of integers, a record that
+    /// holds a `Decimal[2]`.
+    fn types() -> Types {
+        let field = |name: &str, ty: usize| Field {
+            name: name.to_owned(),
+            ty,
+            redacted: None,
+            shown: true,
+        };
+        let record = |name: &str, fields: Vec<Field>| {
+            Shape::Data(vec![Variant {
+                name: name.to_owned(),
+                fields,
+                server: None,
+            }])
+        };
+        Types(vec![
+            Shape::Int,
+            Shape::F64,
+            Shape::F32,
+            Shape::Decimal(2),
+            record("Complex", vec![field("re", 1), field("im", 1)]),
+            record("Complex", vec![field("re", 2), field("im", 2)]),
+            Shape::Dense(1),
+            Shape::Dense(0),
+            record("Price", vec![field("amount", 3)]),
+        ])
+    }
+
+    /// The hash encoding of `word`, a value of type `ty` of [`types`], as bytes. It takes the
+    /// word over.
+    fn encoded(ty: usize, word: i64) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let desc = Descriptor::Structural(ty).word();
+        assert!(encode(&types(), &mut Encoder::new(&mut bytes), desc, word));
+        release(word);
+        bytes
+    }
+
+    /// The list of `words`, taken over.
+    fn list_of(words: Vec<i64>) -> i64 {
+        let xs = list();
+        for word in words {
+            push(xs, word);
+            release(word);
+        }
+        xs
+    }
+
+    fn floats(xs: &[f64]) -> i64 {
+        list_of(xs.iter().map(|x| super::super::f64_word(*x)).collect())
+    }
+
+    /// `make` of the list `xs`, which is released.
+    fn from_list(xs: i64, make: impl FnOnce(i64) -> i64) -> i64 {
+        let made = make(xs);
+        release(xs);
+        made
+    }
+
+    #[test]
+    fn a_decimal_encodes_as_its_coefficient() {
+        // 12.50 at scale 2 is 1250, 0x04E2; the scale is not encoded.
+        assert_eq!(encoded(3, n(1250)), [0, 0xE2, 0x04, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            encoded(3, n(-1250)),
+            [0, 0x1E, 0xFB, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]
+        );
+        // 2^70, past 64 bits: the byte 1, the sign, 9 bytes of magnitude.
+        let wide = [1, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40];
+        assert_eq!(encoded(3, int_word(&BigInt::from(1u128 << 70))), wide);
+        // At a uniform position, by the descriptor of its type.
+        let mut bytes = Vec::new();
+        let desc = Descriptor::Decimal(3).word();
+        assert!(encode(
+            &types(),
+            &mut Encoder::new(&mut bytes),
+            desc,
+            n(1250)
+        ));
+        assert_eq!(bytes, [0, 0xE2, 0x04, 0, 0, 0, 0, 0, 0]);
+        // In a record's cell, after the record's declaration index.
+        let price = data(0);
+        push(price, n(1250));
+        assert_eq!(encoded(8, price), [small(0), bytes].concat());
+    }
+
+    #[test]
+    fn a_complex_value_encodes_as_index_0_then_its_components() {
+        let x = data(0);
+        for part in [1.0, -2.0] {
+            let word = super::super::f64_word(part);
+            push(x, word);
+            release(word);
+        }
+        assert_eq!(
+            encoded(4, x),
+            [small(0), float(0x3F, 0xF0), float(0xC0, 0x00)].concat()
+        );
+        // 1.0 is 0x3F800000 in binary32 and -2.0 is 0xC0000000, each an integer.
+        let y = data(0);
+        push(y, super::super::f32_word(1.0));
+        push(y, super::super::f32_word(-2.0));
+        assert_eq!(
+            encoded(5, y),
+            [
+                0, 0, 0, 0, 0, 0, 0, 0, 0, // the declaration index
+                0, 0, 0, 0x80, 0x3F, 0, 0, 0, 0, // `re`
+                0, 0, 0, 0, 0xC0, 0, 0, 0, 0, // `im`
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dense_value_encodes_as_its_shape_then_its_elements() {
+        let one = float(0x3F, 0xF0);
+        let zero = vec![2, 0, 0, 0, 0, 0, 0, 0, 0];
+        let array = |xs: i64| from_list(xs, |xs| dense::array(0, xs));
+        assert_eq!(
+            encoded(6, array(floats(&[1.0]))),
+            [small(1), one.clone()].concat()
+        );
+        assert_eq!(
+            encoded(6, array(floats(&[1.0, 0.0]))),
+            [small(2), one.clone(), zero].concat()
+        );
+        // Integer elements, held as words, each by its own case.
+        assert_eq!(
+            encoded(7, array(list_of(vec![n(7), n(8)]))),
+            [small(2), small(7), small(8)].concat()
+        );
+        // The same six elements as 2 rows of 3 and as 3 rows of 2.
+        let six = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let elements = [
+            one,
+            float(0x40, 0x00),
+            float(0x40, 0x08),
+            float(0x40, 0x10),
+            float(0x40, 0x14),
+            float(0x40, 0x18),
+        ]
+        .concat();
+        let matrix = |rows: i64, columns: i64, xs: &[f64]| {
+            from_list(floats(xs), |xs| dense::matrix(0, n(rows), n(columns), xs))
+        };
+        let wide = [small(2), small(3), elements.clone()].concat();
+        assert_eq!(encoded(6, matrix(2, 3, &six)), wide);
+        assert_eq!(
+            encoded(6, matrix(3, 2, &six)),
+            [small(3), small(2), elements.clone()].concat()
+        );
+        // A tensor writes its rank first.
+        let m = matrix(2, 3, &six);
+        let tensor = dense::matrix_to_tensor(0, m);
+        release(m);
+        assert_eq!(
+            encoded(6, tensor),
+            [small(2), small(2), small(3), elements].concat()
+        );
+        // Without its rank, an integer tensor of shape [2] that holds 2 and 0 would encode as an
+        // empty one of shape [2, 2, 0].
+        let integers = |shape: &[i64], xs: &[i64]| {
+            let words = |xs: &[i64]| list_of(xs.iter().map(|x| n(*x)).collect());
+            let (shape, items) = (words(shape), words(xs));
+            let made = dense::tensor(0, shape, items);
+            release(shape);
+            release(items);
+            made
+        };
+        assert_eq!(
+            encoded(7, integers(&[2], &[2, 0])),
+            [small(1), small(2), small(2), small(0)].concat()
+        );
+        assert_eq!(
+            encoded(7, integers(&[2, 2, 0], &[])),
+            [small(3), small(2), small(2), small(0)].concat()
+        );
+        // A NaN is the canonical one, 0x7FF8 and six zero bytes, whatever its payload, and `-0.0`,
+        // 0x8000 and six zero bytes, is not `0.0`.
+        let odd = f64::from_bits(0xFFF0_0000_0000_0001);
+        assert_eq!(
+            encoded(6, array(floats(&[odd, -0.0, 0.0]))),
+            [
+                small(3),
+                float(0x7F, 0xF8),
+                float(0x80, 0x00),
+                float(0x00, 0x00)
+            ]
+            .concat()
+        );
+        // A transpose, a view with strides of its own, encodes as the compact matrix it equals.
+        let m = matrix(3, 2, &[1.0, 4.0, 2.0, 5.0, 3.0, 6.0]);
+        let view = dense::matrix_transpose(0, m);
+        release(m);
+        assert_eq!(encoded(6, view), wide);
+        // A slice, a view with an offset, encodes as the array of its elements.
+        let whole = array(floats(&[9.0, 1.0, 9.0]));
+        let slice = dense::array_slice(0, whole, n(1), n(2));
+        release(whole);
+        assert_eq!(encoded(6, slice), [small(1), float(0x3F, 0xF0)].concat());
+    }
+
+    #[test]
+    fn an_lu_encodes_as_its_size_its_factors_and_its_pivots() {
+        // [[2.0, 1.0], [4.0, 4.0]]: step 0 exchanges row 0 with row 1, step 1 keeps row 1. The
+        // factors are [4.0, 4.0, 0.5, -1.0] and the pivots [1, 1].
+        let m = from_list(floats(&[2.0, 1.0, 4.0, 4.0]), |xs| {
+            dense::matrix(0, n(2), n(2), xs)
+        });
+        let found = dense::matrix_lu(0, m);
+        release(m);
+        let f = super::super::field(found, 0);
+        retain(f);
+        release(found);
+        assert_eq!(
+            encoded(6, f),
+            [
+                small(2), // the size
+                small(2), // the factors: rows, columns, elements
+                small(2),
+                float(0x40, 0x10),
+                float(0x40, 0x10),
+                float(0x3F, 0xE0),
+                float(0xBF, 0xF0),
+                small(2), // the pivots: length, items
+                small(1),
+                small(1),
+            ]
+            .concat()
+        );
     }
 
     #[test]

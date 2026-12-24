@@ -1,0 +1,27 @@
+-- test: in a `systems` package, a product of two decimals, and a quotient and a remainder by a value, carry an `overflow` obligation that no bound on the operands proves, so each is unknown; twice the remainder, which a `Half` mode compares with the divisor, is refuted when it can leave the range (ADR 0120 rules 14 and 19, ADR 0109 rule 3)
+-- spec: spec/29 §16
+-- expect: error U5002 at src/decimals.una:11:58
+-- expect: error U5002 at src/decimals.una:16:3
+-- expect: error U5002 at src/decimals.una:21:3
+-- expect: error U5001 at src/decimals.una:27:3
+module decimals
+
+pub kind Price = Decimal[2] in 0.00..999.99
+
+pub total(price: Price, quantity: Price) -> Decimal[4] = price * quantity
+
+pub share(price: Price, people: Price) -> Decimal[2]
+  requires people > 0.00
+=
+  price.divide(by: people, scale: 2, rounding: HalfEven)
+
+pub rest(price: Price, people: Price) -> Decimal[2]
+  requires people > 0.00
+=
+  price.remainder(by: people, scale: 0)
+
+-- The coefficient reaches 3 * 10^18, which fits, and twice the remainder does not.
+pub nearest(a: Decimal[19]) -> Decimal[0]
+  requires a >= 0.0 and a <= 0.3
+=
+  a.rescale(scale: 0, rounding: HalfEven)

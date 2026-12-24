@@ -1,7 +1,7 @@
 ---
 construct: "[package] profile"
-editions: ["0.3", "0.4"]
-spec: ["spec/13 §7", "spec/18 §3", "spec/30 §2", "spec/30 §12"]
+editions: ["0.3", "0.4", "0.5"]
+spec: ["spec/13 §7", "spec/18 §3", "spec/29 §16", "spec/30 §2", "spec/30 §12"]
 codes: [U5001, U5002, U7002, U7008]
 ---
 
@@ -12,6 +12,8 @@ codes: [U5001, U5002, U7002, U7008]
 A profile says what kind of program a package is. `app`, the default, is the language as every earlier edition has it. `systems` is for programs that must stay within fixed machine limits, such as a service with a hard memory cap. It only adds obligations and declarations, never removes a check: a `systems` package that runs declares its memory budget with [`[run] max_memory`](../run/max_memory.md).
 
 **What `systems` adds.** In a `systems` package, `Int` arithmetic stays in a machine word, and the verifier proves it. Each `+`, `-`, `*`, `/`, `mod` and unary `-` on `Int` outside clauses, `convert()` on an `Int` magnitude, and the prelude's `sum`, `abs` and `to_int()` on `I64` and `U64` carry an `overflow` obligation: the exact result lies in -2^62 to 2^62 - 1. An `Int` literal outside that range is refuted at once. A guard, a refinement of the operands, a fixed-width type, or the wrapping or saturating methods of one prove or replace the obligation. Values that enter from `parse_int`, `to_int` of a text, JSON or `Clock.now()` have no known range, so arithmetic on them needs a guard. In an `app` package the same arithmetic promotes to a larger integer and carries no obligation.
+
+In edition `0.5` a `Decimal[s]` follows the same rule, since its coefficient is an `Int`: each operator and method that computes a coefficient carries an `overflow` obligation, and so does aligning an operand to a larger scale, as `a + b` and `a < b` do when their scales differ. At scale 2, the coefficient holds every amount below 46 quadrillion (4.6 × 10^16), so a refined kind for the amounts of a program proves its sums: `kind Amount = Decimal[2] in -999_999_999.99..999_999_999.99`. It proves products and quotients by a literal too. A product of two values, or a quotient by one, is U5002, as for `Int`: write one factor or the divisor as a literal, or compute it in a dependency whose profile is `app`.
 
 In edition `0.3` the profile is a key of `una.toml`:
 
@@ -164,6 +166,27 @@ module meter
 pub total(a: Int, b: Int) -> Int = if a in 0..1000 and b in 0..1000 then a + b else 0
 ```
 
+In edition `0.5`, a sum of decimals is proven the same way, here by the refinement of its operands:
+
+`ita.una`
+
+```una
+ita meter
+  version 0.1.0
+  edition 0.5
+  profile systems
+```
+
+`src/meter.una`
+
+```una
+module meter
+
+pub kind Amount = Decimal[2] in -999_999_999.99..999_999_999.99
+
+pub total(a: Amount, b: Amount) -> Decimal[2] = a + b
+```
+
 ## Edge cases
 
 **A `systems` package that runs declares its budget.** With an entry and no `max_memory`, the manifest is rejected at the entry:
@@ -216,5 +239,5 @@ Further rules:
 
 ## Normative source
 
-- `spec/13 §7`: project files; `spec/18 §3`: the `overflow` obligation; `spec/30 §2`: `ita.una`; `spec/30 §12`: dependencies.
-- Decision record: ADR 0109.
+- `spec/13 §7`: project files; `spec/18 §3`: the `overflow` obligation; `spec/29 §16`: the same on a decimal; `spec/30 §2`: `ita.una`; `spec/30 §12`: dependencies.
+- Decision records: ADR 0109; ADR 0120 rule 19 for decimals.

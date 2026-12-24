@@ -214,15 +214,45 @@ impl Checker<'_, '_, '_> {
         self.env.profile_of(self.module) == Profile::Systems && !self.exact_integers()
     }
 
+    /// Records the `overflow` obligation of the comparison of two decimals at `span` in a
+    /// `systems` package, whose operand of smaller scale is aligned to the other's by a product
+    /// (ADR 0120 rules 19 and 20). A literal that fits once aligned carries none, nor does a
+    /// comparison of one scale; a module constant does, which the verifier proves at once.
+    /// Constant work beyond reading the literal.
+    pub(crate) fn alignment_site(&mut self, sides: [(&Expr, &Ty); 2], span: Span) {
+        let [(left, a), (right, b)] = sides;
+        let (Some(a), Some(b)) = (self.decimal_scale(a), self.decimal_scale(b)) else {
+            return;
+        };
+        if a == b || !self.int_word() {
+            return;
+        }
+        let aligned = if a < b { left } else { right };
+        let fits = super::decimal::float_text(aligned).is_some_and(|text| {
+            matches!(
+                una_core::decimal::literal(text, a.max(b)),
+                una_core::decimal::Literal::Value(c)
+                    if i64::try_from(&c).is_ok_and(|c| {
+                        // -2^62 is in the range, and 2^62 is not.
+                        c < 1 << 62 || (c == 1 << 62 && super::decimal::negated(aligned))
+                    })
+            )
+        });
+        if !fits {
+            self.obligation(ObligationKind::Overflow, span, None);
+        }
+    }
+
     /// Records the `overflow` obligation of an operator or a conversion of type `ty` at `span`:
-    /// on a fixed-width type as [`Self::overflow_site`] does, and on `Int`, or a measured `Int`,
-    /// in a `systems` package (ADR 0109 rule 3). Called by the arithmetic operators, unary `-`
-    /// and `convert()`, not by the element-wise operators of dense values.
+    /// on a fixed-width type as [`Self::overflow_site`] does, and on `Int` or a decimal, whose
+    /// coefficient is an `Int`, measured or not, in a `systems` package (ADR 0109 rule 3, ADR
+    /// 0120 rule 19). Called by the arithmetic operators, unary `-`, `convert()` and the
+    /// methods of `Decimal`, not by the element-wise operators of dense values.
     pub(crate) fn int_overflow_site(&mut self, ty: &Ty, span: Span) {
         if self.exact_integers() {
             return;
         }
-        let int = matches!(self.resolve(ty).magnitude(), Ty::Int);
+        let int = matches!(self.resolve(ty).magnitude(), Ty::Int | Ty::Decimal(_));
         if int && self.int_word() {
             self.obligation(ObligationKind::Overflow, span, None);
         } else {
@@ -604,6 +634,11 @@ impl Checker<'_, '_, '_> {
                             number: ConvertNumber::Decimal(*scale),
                         }
                     };
+                    // The product of the coefficient by k, in a `systems` package (ADR 0120
+                    // rule 19).
+                    if k > 1 {
+                        self.int_overflow_site(magnitude, span);
+                    }
                     self.resolved(span, op);
                     Some(measured)
                 }

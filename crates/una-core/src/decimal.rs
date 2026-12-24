@@ -54,6 +54,15 @@ impl Rounding {
         Rounding::ALL.get(index).copied()
     }
 
+    /// Whether the mode compares the fraction with one half (rule 14): the three `Half` modes.
+    /// The others only test whether it is zero.
+    pub fn compares_half(self) -> bool {
+        matches!(
+            self,
+            Rounding::HalfEven | Rounding::HalfAwayFromZero | Rounding::HalfTowardZero
+        )
+    }
+
     /// The variant's name in the prelude.
     pub fn name(self) -> &'static str {
         match self {
@@ -90,7 +99,8 @@ pub fn round_div(n: &BigInt, d: &BigInt, mode: Rounding) -> Option<BigInt> {
     let q = an / ad;
     let r = an % ad;
     let nonzero = r != BigUint::default();
-    let half = {
+    // Only a `Half` mode doubles the remainder.
+    let half = || {
         let twice: BigUint = &r << 1u32;
         twice.cmp(ad)
     };
@@ -100,15 +110,17 @@ pub fn round_div(n: &BigInt, d: &BigInt, mode: Rounding) -> Option<BigInt> {
         Rounding::AwayFromZero => nonzero,
         Rounding::TowardPositive => nonzero && !negative,
         Rounding::TowardNegative => nonzero && negative,
-        Rounding::HalfEven | Rounding::HalfAwayFromZero | Rounding::HalfTowardZero => match half {
-            std::cmp::Ordering::Greater => true,
-            std::cmp::Ordering::Less => false,
-            std::cmp::Ordering::Equal => match mode {
-                Rounding::HalfEven => odd,
-                Rounding::HalfAwayFromZero => true,
-                _ => false,
-            },
-        },
+        Rounding::HalfEven | Rounding::HalfAwayFromZero | Rounding::HalfTowardZero => {
+            match half() {
+                std::cmp::Ordering::Greater => true,
+                std::cmp::Ordering::Less => false,
+                std::cmp::Ordering::Equal => match mode {
+                    Rounding::HalfEven => odd,
+                    Rounding::HalfAwayFromZero => true,
+                    _ => false,
+                },
+            }
+        }
     };
     let magnitude = if up { q + 1u8 } else { q };
     let sign = if negative { Sign::Minus } else { Sign::Plus };

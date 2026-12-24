@@ -776,3 +776,20 @@ moves = [
   "U5001 src/sweep_flow_join_fnvalue.una 51:218 -> 51:228",
   "U5001 src/sweep_flow_join_fnvalue.una 69:218 -> 69:228",
 ]
+
+# New case of #3369 (ADR 0120 rule 19): `v0.5.7` accepts it, the candidate reports the `overflow`
+# obligations of its decimal operations, as those of `Int` in a `systems` package.
+
+[[change]]
+case = "verification/systems_decimal_overflow"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3369
+
+[[change]]
+case = "verification/systems_decimal_values"
+edition = "0.5"
+kind = "stricter"
+ref = "-"
+issue = 3369

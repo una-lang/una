@@ -172,8 +172,11 @@ impl<'a> Checker<'_, 'a, '_> {
                                 Ty::Int
                             }
                         };
-                        // On `Int` in a `systems` package too (ADR 0109 rule 3).
-                        self.int_overflow_site(&ty, span);
+                        // On `Int` in a `systems` package too (ADR 0109 rule 3), and on a
+                        // decimal (ADR 0120 rule 19), whose negated literal is one literal.
+                        if !(self.is_decimal(&ty) && super::decimal::plain_literal(operand)) {
+                            self.int_overflow_site(&ty, span);
+                        }
                         let label = self.deep(&found);
                         return ty.with_label(&label);
                     }
@@ -1219,6 +1222,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let decimals = self.is_decimal(&left_number) && self.is_decimal(&right_number);
                 if decimals {
                     self.same_unit(span, &left_ty, &right_ty);
+                    self.alignment_site([(left, &left_number), (right, &right_number)], span);
                 }
                 let same = !decimals && self.same(span, &left_ty, &right_ty, symbol);
                 self.mixed_floats(mark, span, right, &left_ty, &right_ty);
@@ -1267,6 +1271,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 let decimals = self.is_decimal(&left_number) && self.is_decimal(&right_number);
                 if decimals {
                     self.same_unit(span, &left_ty, &right_ty);
+                    self.alignment_site([(left, &left_number), (right, &right_number)], span);
                 }
                 let mark = self.report.count();
                 let same = !decimals && self.same(span, &left_ty, &right_ty, symbol);
@@ -1461,6 +1466,8 @@ impl<'a> Checker<'_, 'a, '_> {
         if let Ty::Decimal(a) = first_top.magnitude() {
             let a = *a;
             let ty = self.decimal_arithmetic(first_ty, a, float(first), second, op, span);
+            // Its coefficient, in a `systems` package (ADR 0120 rule 19).
+            self.int_overflow_site(&ty, span);
             let expected = expected_resolved.as_ref();
             return self.operator_units(ty, combine, pair, mark, swapped, expected, operand, span);
         }

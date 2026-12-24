@@ -1,0 +1,98 @@
+-- test: in a `systems` package, each operation that computes the coefficient of a decimal carries an `overflow` obligation, refused when nothing bounds its operands: `+` and `-`, aligned to one scale or not, `*`, unary `-`, `abs`, `widen`, `rescale`, `rescale_exact`, `to_int`, `divide`, `remainder`, `to_decimal()` of a `U64` and `convert()`, in a lambda and in the condition of `for until` too; a step before the result carries one as well, an operand aligned to a larger scale in `-`, `<`, `==`, `divide` and `remainder`, also when the result fits (ADR 0120 rule 19, ADR 0109 rule 3)
+-- spec: spec/29 §16
+-- expect: error U5001 at src/decimals.una:31:55
+-- expect: error U5001 at src/decimals.una:33:60
+-- expect: error U5001 at src/decimals.una:36:59
+-- expect: error U5001 at src/decimals.una:39:44
+-- expect: error U5001 at src/decimals.una:41:43
+-- expect: error U5001 at src/decimals.una:43:45
+-- expect: error U5001 at src/decimals.una:45:44
+-- expect: error U5001 at src/decimals.una:48:44
+-- expect: error U5001 at src/decimals.una:53:3
+-- expect: error U5001 at src/decimals.una:55:35
+-- expect: error U5001 at src/decimals.una:57:42
+-- expect: error U5001 at src/decimals.una:59:41
+-- expect: error U5001 at src/decimals.una:62:37
+-- expect: error U5001 at src/decimals.una:65:68
+-- expect: error U5001 at src/decimals.una:68:79
+-- expect: error U5001 at src/decimals.una:74:13
+-- expect: error U5001 at src/decimals.una:84:3
+-- expect: error U5001 at src/decimals.una:87:53
+-- expect: error U5001 at src/decimals.una:89:51
+-- expect: error U5001 at src/decimals.una:95:3
+-- expect: error U5001 at src/decimals.una:98:41
+module decimals
+
+pub measure Meter
+
+pub measure Kilometer = 1000 * Meter
+
+-- `+` and `-` on coefficients of one scale.
+pub add(a: Decimal[2], b: Decimal[2]) -> Decimal[2] = a + b
+
+pub take_off(a: Decimal[2], b: Decimal[2]) -> Decimal[2] = a - b
+
+-- The coefficient of `a` is aligned to scale 4 before the sum.
+pub aligned(a: Decimal[2], b: Decimal[4]) -> Decimal[4] = a + b
+
+-- A product by a literal, and the negation.
+pub percent(a: Decimal[2]) -> Decimal[4] = a * 1.08
+
+pub negate(a: Decimal[2]) -> Decimal[2] = -a
+
+pub distance(a: Decimal[2]) -> Decimal[2] = a.abs()
+
+pub widened(a: Decimal[2]) -> Decimal[4] = a.widen(scale: 4)
+
+-- A result with fewer digits can still lie outside the range.
+pub shorter(a: Decimal[2]) -> Decimal[1] = a.rescale(scale: 1, rounding: HalfEven)
+
+pub exact(a: Decimal[2]) -> Decimal[1]
+  requires a == 922337203685477580.80
+=
+  a.rescale_exact(scale: 1)
+
+pub whole(a: Decimal[2]) -> Int = a.to_int(rounding: TowardZero)
+
+pub split(a: Decimal[2]) -> Decimal[2] = a.divide(by: 0.01, scale: 2, rounding: HalfEven)
+
+pub left(a: Decimal[2]) -> Decimal[2] = a.remainder(by: 99999999999999999.00, scale: 0)
+
+-- A `U64` value can lie outside the tagged range.
+pub counted(n: U64) -> Decimal[0] = n.to_decimal()
+
+-- `convert()` multiplies the coefficient by 1000.
+pub to_meters(d: Decimal[2] of Kilometer) -> Decimal[2] of Meter = d.convert()
+
+-- The body of a lambda and the condition of `for until` are code that runs.
+pub doubled(xs: List[Decimal[2]]) -> List[Decimal[4]] = xs.map(each: fn(x) -> x * 2.0)
+
+pub grow(start: Decimal[2]) -> Decimal[2]
+=
+  var x = start
+  var left: U8 = 100
+  for until x + x > 10.00 decreases left
+    stop when left == 0
+    left = left - 1
+    x = 0.00
+  x
+
+-- The result is always 0.0000, and the coefficient of `a` aligned to scale 4 can leave the range.
+pub difference(a: Decimal[2], b: Decimal[4]) -> Decimal[4]
+  requires a == b
+=
+  a - b
+
+-- A comparison across scales aligns the operand of smaller scale.
+pub cheaper(a: Decimal[2], b: Decimal[4]) -> Bool = a < b
+
+pub alike(a: Decimal[4], b: Decimal[2]) -> Bool = a == b
+
+-- The quotient is `a` itself, and the dividend aligned by 10^4 can leave the range.
+pub unchanged(a: Decimal[2]) -> Decimal[2]
+  requires a >= -1000000000000000.00 and a <= 1000000000000000.00
+=
+  a.divide(by: 1.00, scale: 2, rounding: HalfEven)
+
+-- The remainder is less than 3.00, and the dividend aligned by 10^2 can leave the range.
+pub rest(a: Decimal[2]) -> Decimal[2] = a.remainder(by: 3.00, scale: 0)
