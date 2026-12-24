@@ -1652,6 +1652,35 @@ pub(crate) fn tensor_all_finite(_site: i64, t: i64) -> i64 {
     all_finite_of(t)
 }
 
+/// `d.to_finite()`: the whole scan, then the answer (rules 36 and 54): `Some` of the value
+/// itself, one reference more and no copy, or `None` when an element is not finite. O(size)
+/// time, O(1) space.
+fn to_finite_of(d: i64) -> i64 {
+    word(|| {
+        let header = dense(d)?;
+        let Some(items) = header.f64_iter() else {
+            return bad();
+        };
+        let finite = items.fold(true, |all, x| all & x.is_finite());
+        Some(if finite { some(d) } else { NONE })
+    })
+}
+
+/// `a.to_finite()`.
+pub(crate) fn array_to_finite(_site: i64, a: i64) -> i64 {
+    to_finite_of(a)
+}
+
+/// `m.to_finite()`.
+pub(crate) fn matrix_to_finite(_site: i64, m: i64) -> i64 {
+    to_finite_of(m)
+}
+
+/// `t.to_finite()`.
+pub(crate) fn tensor_to_finite(_site: i64, t: i64) -> i64 {
+    to_finite_of(t)
+}
+
 /// `d.sum_exact()`: the exact sum of integer elements, in arbitrary precision. O(size).
 fn sum_exact_of(d: i64) -> i64 {
     let total = dense(d).and_then(|header| {
@@ -2591,6 +2620,54 @@ mod tests {
         assert_eq!(floats(c), vec![7.0, 9.0, 3.0]);
         assert_eq!(floats(d), vec![7.0, 9.0, 5.0]);
         for word in [a, s, c, d] {
+            release(word);
+        }
+    }
+
+    #[test]
+    fn to_finite_gives_the_value_itself_or_none_and_copies_nothing() {
+        for n in [0_usize, 1, 64, 4096] {
+            let a = array_of(&vec![1.5; n]);
+            let (live, copies) = (super::super::live(), super::super::copies());
+            let option = array_to_finite(0, a);
+            // The `Option` is the one object made, at every size, and it holds the array itself.
+            assert_eq!(super::super::live(), live + 1);
+            assert_eq!(super::super::copies(), copies);
+            assert_eq!(field(option, 0), a);
+            release(option);
+            assert_eq!(super::super::live(), live);
+            release(a);
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for at in 0..3 {
+                let mut xs = [1.0, -0.0, f64::MAX];
+                xs[at] = bad;
+                let a = array_of(&xs);
+                let live = super::super::live();
+                assert_eq!(array_to_finite(0, a), NONE);
+                assert_eq!(super::super::live(), live);
+                release(a);
+            }
+        }
+    }
+
+    #[test]
+    fn to_finite_reads_a_views_own_elements_only() {
+        let m = matrix_filled(0, int_word(&2.into()), int_word(&2.into()), f(0.5));
+        let n = take(matrix_set(
+            0,
+            m,
+            int_word(&0.into()),
+            int_word(&1.into()),
+            f(f64::INFINITY),
+        ));
+        assert_eq!(matrix_to_finite(0, n), NONE);
+        let left = matrix_column(0, n, int_word(&0.into()));
+        let right = matrix_column(0, n, int_word(&1.into()));
+        let option = array_to_finite(0, left);
+        assert_eq!(field(option, 0), left);
+        assert_eq!(array_to_finite(0, right), NONE);
+        for word in [option, left, right, n, m] {
             release(word);
         }
     }

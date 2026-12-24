@@ -1,0 +1,10 @@
+-- test: a package function `to_finite` over an `F64` is the package's own, by its name and as a method, in edition 0.4 and in edition 0.5, whose built-in `to_finite` is a method of dense values only
+-- spec: spec/29 §17
+-- expect: ok
+module m
+
+pub to_finite(x: F64) -> Option[F64] = if x.is_finite() then Some(x) else None
+
+pub by_name(x: F64) -> Option[F64] = to_finite(x)
+
+pub by_method(x: F64) -> Option[F64] = x.to_finite()

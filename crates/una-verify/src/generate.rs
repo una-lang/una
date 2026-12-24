@@ -4363,8 +4363,27 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// 38), which a clause cannot state: on `Some`, `lu` holds an `Lu[T]` of the matrix's size,
     /// `solve` a matrix of the right-hand side's shape, `solve_array` an array of its length,
     /// and `cholesky` a matrix of the receiver's shape. Each kernel checks the shape it gives
-    /// before it returns.
+    /// before it returns. `to_finite` holds its receiver (rule 36), so every term of its shape
+    /// is the receiver's.
     fn dense_facts(&mut self, name: &str, values: &[Tv], x: &Tv, ctx: &mut Ctx) {
+        if matches!(
+            name,
+            "dense_array_to_finite" | "dense_matrix_to_finite" | "dense_tensor_to_finite"
+        ) {
+            if let (Some(tag), Some(payload), Some(receiver)) =
+                (self.tag(x), self.field(x, 0, 0), values.first())
+            {
+                let facts: Vec<F> = self
+                    .shape_terms(&payload)
+                    .into_iter()
+                    .zip(self.shape_terms(receiver))
+                    .map(|(kept, own)| F::eq(kept, own))
+                    .collect();
+                let some = F::eq(tag, F::Int("0".to_owned()));
+                ctx.assume(F::op("=>", vec![some, F::and(facts)]));
+            }
+            return;
+        }
         if !matches!(
             name,
             "dense_matrix_lu"

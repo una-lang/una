@@ -1,0 +1,18 @@
+-- test: `to_finite` gives an `Option` of the same dense type over `Finite64`, or over `Finite64` in the unit of a measured receiver, and the result goes where the element type is `F64`
+-- spec: spec/29 §17
+-- expect: ok
+module m
+
+pub measure Meter
+
+pub kind Ratio = F64 where it >= 0.5 and it <= 1.0
+
+pub checked(a: Array[F64]) -> Option[Array[Finite64]] = a.to_finite()
+
+pub widened(m: Matrix[F64]) -> Option[Matrix[F64]] = m.to_finite()
+
+pub cube(t: Tensor[F64]) -> Option[Tensor[Finite64]] = t.to_finite()
+
+pub measured(a: Array[F64 of Meter]) -> Option[Array[F64 of Meter]] = a.to_finite()
+
+pub bounded(a: Array[Ratio]) -> Option[Array[Finite64]] = a.to_finite()

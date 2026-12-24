@@ -135,7 +135,7 @@ fn every_dense_contract_keeps_each_of_its_clauses() {
             }
         }
     }
-    assert_eq!(expected.len(), 132, "{expected:?}");
+    assert_eq!(expected.len(), 135, "{expected:?}");
     for (name, requires, ensures) in expected {
         let signature = types
             .program

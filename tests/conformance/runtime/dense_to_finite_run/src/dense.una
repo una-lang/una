@@ -1,0 +1,37 @@
+-- test: `to_finite` of an array, a matrix and a tensor gives `Some` of the same value when every element is finite, the empty array included, and `None` when one element is NaN or an infinity at any position; a view is scanned by its own elements; the elements of the result go where a `Finite64` is expected
+-- spec: spec/29 §17
+-- grant: console
+-- expect: run-output "array Some(array([1.0, -0.0, 2.5])) Some(array([])) None None None"
+-- expect: run-output "matrix Some(matrix(rows: 1, columns: 2, elements: [1.0, 2.0])) None"
+-- expect: run-output "column Some(array([1.0, 3.0])) None"
+-- expect: run-output "tensor Some(tensor(shape: [2, 1], elements: [1.0, 2.0])) None"
+-- expect: run-output "same true 3.0 3"
+module dense
+
+twice(x: Finite64) -> F64 = x + x
+
+-- Twice the last element of `a`, when every element is finite.
+last(a: Array[F64]) -> Text
+  requires a.len > 0
+=
+  when a.to_finite()
+    is Some(b) -> "{b == a} {twice(b.get(index: a.len - 1))} {b.len}"
+    is None -> "None"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const good: List[F64] = [1.0, -0.0, 2.5]
+  const nothing: List[F64] = []
+  const starts: List[F64] = [nan(), 1.0, 2.0]
+  const inside: List[F64] = [1.0, infinity(), 2.0]
+  const ends: List[F64] = [1.0, 2.0, -infinity()]
+  @console.print("array {array(good).to_finite()} {array(nothing).to_finite()} {array(starts).to_finite()} {array(inside).to_finite()} {array(ends).to_finite()}")
+  const pair: List[F64] = [1.0, 2.0]
+  const mixed: List[F64] = [1.0, infinity(), 3.0, 4.0]
+  const m = matrix(rows: 2, columns: 2, elements: mixed)
+  @console.print("matrix {matrix(rows: 1, columns: 2, elements: pair).to_finite()} {m.to_finite()}")
+  @console.print("column {m.column(index: 0).to_finite()} {m.column(index: 1).to_finite()}")
+  @console.print("tensor {tensor(shape: [2, 1], elements: pair).to_finite()} {m.to_tensor().to_finite()}")
+  const readings: List[F64] = [1.0, 2.0, 1.5]
+  @console.print("same {last(array(readings))}")

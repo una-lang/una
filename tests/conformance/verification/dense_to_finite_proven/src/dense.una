@@ -1,0 +1,34 @@
+-- test: on `Some`, the value that `to_finite` holds has its receiver's shape, so an index in range of the receiver is proven in range of it, and each of its elements is a `Finite64`
+-- spec: spec/29 §17
+-- expect: ok
+module dense
+
+halved(x: Finite64) -> F64 = x / 2.0
+
+pub first(a: Array[F64]) -> F64
+  requires a.len > 0
+=
+  when a.to_finite()
+    is Some(b) -> halved(b.get(index: 0))
+    is None -> 0.0
+
+pub corner(m: Matrix[F64]) -> F64
+  requires m.rows > 0 and m.columns > 0
+=
+  when m.to_finite()
+    is Some(n) -> halved(n.get(row: m.rows - 1, column: m.columns - 1))
+    is None -> 0.0
+
+pub cell(t: Tensor[F64]) -> F64
+  requires t.rank == 2 and t.dim(axis: 0) > 0 and t.dim(axis: 1) > 1
+=
+  when t.to_finite()
+    is Some(u) -> halved(u.get(at: [0, 1]))
+    is None -> 0.0
+
+pub product(a: Matrix[F64], b: Matrix[F64]) -> Option[Matrix[F64]]
+  requires a.columns == b.rows
+=
+  when a.to_finite()
+    is Some(x) -> Some(x.multiply(by: b))
+    is None -> None

@@ -4525,3 +4525,55 @@ edition = "0.3"
 kind = "conformance-fix"
 ref = "spec/07 §7"
 issue = 3528
+
+# #3367: `to_finite` of a dense value (ADR 0120 rule 36).
+
+[[change]]
+case = "runtime/dense_to_finite_run"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §17 rule 9"
+issue = 3367
+quotes = [
+  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+]
+
+[[change]]
+case = "security/dense_to_finite_labels"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §17 rule 9"
+issue = 3367
+quotes = [
+  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+]
+
+[[change]]
+case = "types/dense_to_finite"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §17 rule 9"
+issue = 3367
+quotes = [
+  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+]
+
+[[change]]
+case = "verification/dense_to_finite_proven"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §17 rule 9"
+issue = 3367
+quotes = [
+  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+]
+
+[[change]]
+case = "verification/dense_to_finite_refuted"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §17 rule 9"
+issue = 3367
+quotes = [
+  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+]

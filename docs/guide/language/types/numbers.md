@@ -173,11 +173,32 @@ pub mean(a: Finite32, b: Finite32) -> F32 = (a + b) / 2.0
 | `a.sum()`, `m.sum()`, `m.row_sums()`, `m.column_sums()` | `F64`, or `Array[F64]` per row or column | |
 | `a.dot(with: b)` | `F64` | `a.len == b.len` |
 | `a.norm2()` | `F64`, the Euclidean norm, scaled so it overflows only when the norm does | |
+| `x.all_finite()` | `Bool`, whether every element is finite | |
+| `x.to_finite()` | `Option` of `x` itself with elements of type `Finite64`; `None` when one is NaN or an infinity | |
 | `a.multiply(by: b)` | the matrix product | `a.columns == b.rows` |
 | `m.multiply_array(by: v)` | the matrix times a vector | `m.columns == v.len` |
 | `edit c.add_product(of: a, and: b)` | `c = c + a b`, in place | the shapes agree |
 | `a.lu()`, `a.cholesky()` | `Option` of a factorization | `a` is square |
 | `a.solve(rhs: b)`, `a.solve_array(rhs: v)` | `Option` of the solution of `a x = b` | `a` is square, `b` of its rows |
+
+`to_finite()` tests a whole value once, at the boundary where it arrives, and the type carries the answer from there on: every element read from the result is a `Finite64`, and its shape is the receiver's, so the code behind the boundary needs no other test.
+
+```una
+-- edition 0.5
+module sensor
+
+--- A gain applied to a reading that is known to be finite.
+amplified(reading: Finite64, gain: F64) -> F64 = reading * gain
+
+--- The first reading of a batch, amplified, or `fallback` when the batch holds a NaN or an
+--- infinity.
+pub leading(batch: Array[F64], gain: F64, fallback: F64) -> F64
+  requires batch.len > 0
+=
+  when batch.to_finite()
+    is Some(clean) -> amplified(clean.get(index: 0), gain: gain)
+    is None -> fallback
+```
 
 **The order of a kernel.** Each element of a kernel's result is one chain of IEEE operations whose operands and order the specification fixes (`spec/29 §17`, "Definitions by scalar chains"). A sum puts element k in lane k mod L, adds each lane from `+0` in order, and combines the lanes in a fixed tree. An inner product, the heart of `dot`, `multiply`, `multiply_array`, `add_product` and the factorizations, cuts its terms into blocks of KB, runs each block as one chain of `fma` from `+0`, and adds the blocks in order. An implementation may vectorize and run independent chains at once, but must not change a chain, so every engine on every target gives the same bits. L is 32 for `F64` and KB is 64, and **both are constants of the language** (ADR 0120, amendment of 2026-12-10): no release changes them in this edition, so the last digits of a sum, a dot product or a matrix kernel are fixed. A program that needs a particular order writes `fold`, which visits the elements left to right.
 
@@ -622,7 +643,7 @@ The repair is `reading * gain.to_f32()`, which rounds the gain to binary32 first
 - **`F32` literals round once.** `0.1` as an `F32` is `0x3DCCCCCD`, the binary32 value nearest one tenth, never the binary32 value nearest the binary64 value of `0.1`. A literal beyond the binary32 range, as `1.0e39` where an `F32` is expected, is U2031.
 - **No exception for infinities in `Complex`.** `complex(re: infinity(), im: 0.0) * complex(re: 1.0, im: 0.0)` is `complex(re: inf, im: nan)`, as the formula gives; no rule recovers an infinity after a NaN.
 - **A sum of `F64` lists.** `List[F64]` has no `sum`, since a float sum depends on its order; write `fold`, or build an `Array[F64]` and use its `sum`, whose order the specification fixes.
-- **Not yet.** `to_finite` and transcendental functions (`exp`, `sin`, `sqrt` of a complex value) are refused until their steps land (`spec/29 §17`, `§18`, `§19`).
+- **Not yet.** Transcendental functions (`exp`, `sin`, `sqrt` of a complex value) are refused until their steps land (`spec/29 §18`, `§19`).
 - **Edition `0.6`.** `Array`, `Matrix` and `Tensor` of `F32` or `Complex` elements (U2002 in edition `0.5`) and the `simd required` clause (U0101 at `simd` in edition `0.5`) are edition `0.6` (ADR 0120, amendment of 2026-12-20).
 
 ## Diagnostics

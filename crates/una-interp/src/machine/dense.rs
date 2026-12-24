@@ -89,6 +89,7 @@ pub(super) const METHODS: &[&str] = &[
     "dot",
     "norm2",
     "all_finite",
+    "to_finite",
     "sum_exact",
     "dot_exact",
     "row_sums",
@@ -970,6 +971,16 @@ impl<'p> Machine<'p, '_> {
                 // The whole scan, then the answer (rule 54).
                 let finite = items.fold(true, |all, x| all & x.is_finite());
                 Ok(Value::Bool(finite))
+            }
+            "to_finite" => {
+                let items = receiver.f64_iter().ok_or_else(|| bad(method))?;
+                // The whole scan, then the answer (rule 54): the receiver itself, not a copy.
+                let finite = items.fold(true, |all, x| all & x.is_finite());
+                Ok(if finite {
+                    some(Value::Dense(receiver))
+                } else {
+                    none()
+                })
             }
             "sum_exact" => {
                 let mut total = BigInt::from(0);
