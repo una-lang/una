@@ -487,10 +487,6 @@ impl Checker<'_, '_, '_> {
                 } else {
                     DecimalOp::FromF64(s)
                 };
-                // ADR 0120 rule 19: the coefficient it rounds to, in a `systems` package.
-                if self.int_word() {
-                    self.obligation(ObligationKind::Overflow, span, None);
-                }
                 self.resolved(span, Res::IntMethod(Prim::Decimal(op)));
                 let decimal = Ty::Decimal(s).in_unit(unit.as_ref()).with_label(&label);
                 Some(match self.env.prelude_kind("Option") {

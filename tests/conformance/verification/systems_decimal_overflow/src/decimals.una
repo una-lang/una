@@ -10,17 +10,17 @@
 -- expect: error U5001 at src/decimals.una:48:44
 -- expect: error U5001 at src/decimals.una:53:3
 -- expect: error U5001 at src/decimals.una:55:35
--- expect: error U5001 at src/decimals.una:59:3
--- expect: error U5001 at src/decimals.una:61:41
--- expect: error U5001 at src/decimals.una:64:37
--- expect: error U5001 at src/decimals.una:67:68
--- expect: error U5001 at src/decimals.una:70:79
--- expect: error U5001 at src/decimals.una:76:13
--- expect: error U5001 at src/decimals.una:86:3
--- expect: error U5001 at src/decimals.una:89:53
--- expect: error U5001 at src/decimals.una:91:51
--- expect: error U5001 at src/decimals.una:97:3
--- expect: error U5001 at src/decimals.una:100:41
+-- expect: error U5001 at src/decimals.una:57:42
+-- expect: error U5001 at src/decimals.una:59:41
+-- expect: error U5001 at src/decimals.una:62:37
+-- expect: error U5001 at src/decimals.una:65:68
+-- expect: error U5001 at src/decimals.una:68:79
+-- expect: error U5001 at src/decimals.una:74:13
+-- expect: error U5001 at src/decimals.una:84:3
+-- expect: error U5001 at src/decimals.una:87:53
+-- expect: error U5001 at src/decimals.una:89:51
+-- expect: error U5001 at src/decimals.una:95:3
+-- expect: error U5001 at src/decimals.una:98:41
 module decimals
 
 pub measure Meter
@@ -54,9 +54,7 @@ pub exact(a: Decimal[2]) -> Decimal[1]
 
 pub whole(a: Decimal[2]) -> Int = a.to_int(rounding: TowardZero)
 
-pub shared(a: Decimal[2]) -> Decimal[2]
-=
-  a.divide(by: 0.01, scale: 2, rounding: HalfEven)
+pub split(a: Decimal[2]) -> Decimal[2] = a.divide(by: 0.01, scale: 2, rounding: HalfEven)
 
 pub left(a: Decimal[2]) -> Decimal[2] = a.remainder(by: 99999999999999999.00, scale: 0)
 

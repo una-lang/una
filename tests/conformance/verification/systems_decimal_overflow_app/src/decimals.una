@@ -34,9 +34,7 @@ pub exact(a: Decimal[2]) -> Decimal[1]
 
 pub whole(a: Decimal[2]) -> Int = a.to_int(rounding: TowardZero)
 
-pub shared(a: Decimal[2]) -> Decimal[2]
-=
-  a.divide(by: 0.01, scale: 2, rounding: HalfEven)
+pub split(a: Decimal[2]) -> Decimal[2] = a.divide(by: 0.01, scale: 2, rounding: HalfEven)
 
 pub left(a: Decimal[2]) -> Decimal[2] = a.remainder(by: 99999999999999999.00, scale: 0)
 

@@ -5843,11 +5843,10 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// coefficient that [`Walker::coefficient_steps`] lists, then the result. `to_int()`
     /// computes an `Int`, and `to_decimal()` takes an `I64` or a `U64`, which can lie outside
     /// that range, as `to_int()` of one does. A comparison computes only its aligned operands,
-    /// and `coefficient()` nothing. A value that enters from a text or a `Json` is an
-    /// entry point, which carries none, as `parse_int`'s; one converted from a float has its
-    /// own ([`Walker::float_coefficient_site`]). The operands are bounded by nothing here but
-    /// what the hypotheses say, and no step is a hypothesis of a later one. At most six
-    /// obligations per operation.
+    /// and `coefficient()` nothing. A value that enters from a text, a `Json` or a float is an
+    /// entry point, which carries none, as `parse_int`'s. The operands are bounded by nothing
+    /// here but what the hypotheses say, and no step is a hypothesis of a later one. At most
+    /// six obligations per operation.
     #[allow(clippy::too_many_arguments)]
     fn coefficient_sites(
         &mut self,
@@ -5863,10 +5862,6 @@ impl<'p, 'i> Walker<'p, 'i> {
             return;
         };
         if self.profile != Profile::Systems {
-            return;
-        }
-        if let DecimalOp::FromF64(scale) | DecimalOp::FromF32(scale) = op {
-            self.float_coefficient_site(scale, span, ctx);
             return;
         }
         // Every operation is named, so that a new one says whether its result is a coefficient
@@ -5940,38 +5935,6 @@ impl<'p, 'i> Walker<'p, 'i> {
             None => (x.f.clone(), OverflowOf::Unbounded(op.as_str())),
         };
         self.overflow_site(exact, (INT_LEAST, INT_GREATEST), guard, of, span, ctx);
-    }
-
-    /// The `overflow` obligation of `to_decimal(scale:, rounding:)` on a float in a `systems`
-    /// package (ADR 0120 rule 19), over the coefficient at `scale` that it rounds to: unknown
-    /// by construction, since the encoding has no term for the value inside its `Option`, so no
-    /// query is sent.
-    fn float_coefficient_site(&mut self, scale: u8, span: Span, ctx: &Ctx) {
-        if self.exact {
-            return;
-        }
-        let text = format!(
-            "{} in {}..{}",
-            self.text(span),
-            coefficient_text(INT_LEAST, scale),
-            coefficient_text(INT_GREATEST, scale)
-        );
-        let mut place = self.place(ObligationKind::Overflow, None);
-        place.decimal = true;
-        place.unknown = Some("the verifier states no bound on the decimal of a float".to_owned());
-        place.flow = Some(FROM_FLOAT.to_owned());
-        self.push(
-            ObligationKind::Overflow,
-            text,
-            span,
-            None,
-            Vec::new(),
-            Vec::new(),
-            vec![F::Bool(false)],
-            ctx,
-            place,
-            vec![ctx.divisions.to_vec()],
-        );
     }
 
     /// The coefficients that `op` computes before its result (ADR 0120 rule 19), in the order it
@@ -9861,9 +9824,6 @@ fn uninterpreted(f: &F) -> bool {
 /// What to do about an `overflow` obligation on a product, a quotient or a remainder of two
 /// decimals, which no bound on them proves (`spec/29 §16` rule 18).
 const TWO_VALUES: &str = "no guard and no refined kind proves the range of a product, a quotient or a remainder of two values: write one factor, or the divisor, as a literal, or compute it in a package whose profile is `app`, used as a dependency";
-
-/// What to do about the `overflow` obligation of `to_decimal` on a float.
-const FROM_FLOAT: &str = "no guard and no refined kind proves the range of the decimal of a float: read the decimal from its text with `parse_decimal`, or convert the float in a package whose profile is `app`, used as a dependency";
 
 /// A coefficient that an operation of decimals computes before its result.
 struct CoefficientStep {
