@@ -2140,6 +2140,7 @@ def self_test():
                   override=True, env={"FAKE_COMMIT": "0123456789ab"})
         scenario2("override: a una that gives no version document is unchecked", "INCOMPLETE", {},
                   bins=(broken, binaries[1]), override=True, want_log="no una.version/1")
+        results.append(fixture.front_test(stand_in))
 
     with tempfile.TemporaryDirectory(prefix="preview-gate-kinds-") as tmp:
         extra = fixture.Fixture(sys.modules[__name__], tmp)
