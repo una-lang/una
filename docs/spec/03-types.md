@@ -62,7 +62,8 @@ A refinement predicate is written in the **refinement language** RL, a subset of
 - `+`, `-`, unary `-`; `*` where at least one operand is a literal; `/` and `mod` by a nonzero literal;
 - `==`, `!=`, `<`, `<=`, `>`, `>=`, `in range`, `is Variant`;
 - `and`, `or`, `not`, `implies`;
-- calls to predicates (§4).
+- calls to predicates (§4);
+- (Edition `0.6`, ADR 0147.) `when` over a sum kind, only as the body of a `predicate reflect` (§4).
 
 An expression outside RL in a `where`, `requires` or `ensures` clause is an error (U2014), reported at the outermost offending sub-expression. Outside RL, in particular, are the ordering of `Text`, `is` with a literal, comparing with a variant by `==`, `unit` and interpolated text; the diagnostic carries an edit from `x == V` to `x is V` and from `x is 1` to `x == 1` (ADR 0024).
 
@@ -80,7 +81,7 @@ Predicates are named, pure, total boolean functions usable in RL.
 
 | Form | Body | Visible to the solver | How a value obtains the fact |
 | --- | --- | --- | --- |
-| `predicate reflect` | MUST be in RL and MUST NOT call itself directly or indirectly (U2015) | Yes, as a definition | Proven statically |
+| `predicate reflect` | MUST be in RL, or (edition `0.6`) a `when` over a sum kind, below, and MUST NOT call itself directly or indirectly (U2015) | Yes, as a definition | Proven statically |
 | `predicate opaque` | Any pure, non-failing expression (U2015 otherwise) | No, only as an uninterpreted symbol | `checked` at runtime (`spec/06 §6`) or a capability operation's `ensures` (`spec/05 §2`) |
 
 ```una
@@ -88,6 +89,33 @@ Predicates are named, pure, total boolean functions usable in RL.
 predicate reflect adult(age: Int) -> Bool = age >= 18
 
 predicate opaque valid_phone(t: Text) -> Bool = t.len == 11 and is_digits(t)
+```
+
+**`when` in a `reflect` body** (edition `0.6`, ADR 0147). The body of a `predicate reflect` MAY be a `when` of this shape, so that a predicate states the link between a variant and its fields:
+
+1. **The scrutinee** is of a sum kind that a package declares, of `Option` or of `Result`. It is a parameter, a binding of an arm of an enclosing `when` of this shape, or a path of record fields on one of them. A field of a variant is never a step of the path: `e.f` on a sum stays U1001.
+2. **The arms** are variant patterns, `is V(...)`, at least one, and an optional last `else`. They match every variant or end with `else` (U2007).
+3. **The body of an arm** is one line in RL, in which the bindings of the enclosing arms stand beside the parameters, or a nested `when` of this shape.
+
+A literal or range pattern, a statement (`const` and `var` included), and any other form outside RL in an arm are U2015, with a message that names the arm. Clauses keep the RL of §3: they call the predicate. The body is typed as code that runs, and a call in code gives the value of its definition. In editions `0.1` to `0.5`, a `when` in a `reflect` body is U2015.
+
+```una
+-- edition 0.6
+pub kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)
+
+--- Whether `v` falls short by `at_least` or more.
+pub predicate reflect short_by(v: Verdict, at_least: Int) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall >= at_least
+    is Meets -> false
+
+pub assess(net: Int, held: Int) -> Verdict
+  ensures result is BelowFloor implies short_by(result, at_least: 1)
+=
+  if held >= net
+    Meets(headroom: held - net)
+  else
+    BelowFloor(shortfall: net - held)
 ```
 
 Opaque predicates are sound by construction: the solver knows nothing about them beyond facts established at runtime, so they cannot introduce inconsistency. Their bodies run in the interpreter when `checked` evaluates them.

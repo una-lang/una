@@ -2,7 +2,7 @@
 construct: "ita.lock"
 editions: ["0.4"]
 spec: ["spec/30 §4", "spec/30 §9", "spec/12 §9"]
-codes: [U7009, U7010, U7013]
+codes: [U5003, U7009, U7010, U7013]
 ---
 
 # `ita.lock`
@@ -47,7 +47,7 @@ pub one() -> Int = 1
 ```text
 lock 1 | lock 2                   -- 2 when the lock holds a path package
 solver
-  encoding "una-smt-1"
+  encoding "una-smt-1"             -- "una-smt-2" in edition 0.6
   name "z3"
   version "<solver version>"
   logic "QF_UFLIA"
@@ -64,11 +64,12 @@ package <name> <version>         -- one per package of the program but the root
 
 - **Canonical.** Packages are sorted by name, then version; a lock in another order is U7009.
 - **The solver section** has the six keys of `verification.lock`, in this order.
+- **The encoding** names how `una` writes a proof obligation for the solver, and each edition has one: `una-smt-1` up to edition `0.5`, and `una-smt-2` in edition `0.6`. After changing a package's edition to or from `0.6`, run `una ita lock`, which writes the edition's encoding; until then `una check` reports U5003 at the encoding.
 - **The format.** `una ita lock` writes format 2 whenever the lock holds a path package: each path package then has a `uses` line, what its code uses, computed again at every lock and `--check`, or `nothing`. A path package whose content digest or use is not the one the lock records is U7009 at its need, until `una ita lock` records it; a wider use needs `--accept-use <package>`. A lock of format 1 has no `uses` line and is still read.
 
 ## Examples
 
-A solver section with another encoding is U7009:
+A solver section with an encoding that no edition has is U7009:
 
 `ita.una`
 
@@ -136,6 +137,7 @@ The repair for a chain below the accepted version is to lock again at a fresh re
 
 ## Diagnostics
 
+- [U5003](../../../../crates/una-explain/explain/U5003.md): a pinned solver version that is not the one `una` has, or the encoding of another edition.
 - [U7009](../../../../crates/una-explain/explain/U7009.md): a missing, invalid or inconsistent `ita.lock`, or a ceiling wider than the one it records.
 - [U7010](../../../../crates/una-explain/explain/U7010.md): with `--check`, a registry package whose provenance does not verify, or whose root chain ends below the root version the command accepted.
 - [U7013](../../../../crates/una-explain/explain/U7013.md): with `--check`, a provenance that counts a retired witness without its proof, or a stored floor that cannot be read.
@@ -148,4 +150,4 @@ Edition `0.4` and later. Editions `0.1` to `0.3` keep `verification.lock`.
 
 - `spec/30 §4`: the grammar, what reading checks, and `una ita lock`.
 - `spec/30 §9` rule 7: the provenance `--check` verifies, and trust on first use.
-- `spec/12 §9`: the solver pin.
+- `spec/12 §9`: the solver pin and the encoding of each edition.

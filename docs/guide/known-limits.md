@@ -193,7 +193,7 @@ pub below_floor(gap: Cents) -> Verdict
   BelowFloor(shortfall: gap)
 ```
 
-A caller reads the property from the contract of the producer, not from the verdict it holds. Edition `0.6` is planned to admit a `when` in a `reflect` predicate, which lets a predicate state the link between a variant and its payload; until a release serves it, the limits above hold.
+A caller reads the property from the contract of the producer, not from the verdict it holds. Edition `0.6`, in development, admits a `when` over a sum kind in a `reflect` predicate, so a predicate states the link between a variant and its payload, and a contract calls it ([`predicate`](language/types/predicate.md#a-property-of-a-variants-fields)). Inside such a predicate, the solver does not know the declared range of a field: a proof that needs it reads the field in code.
 
 ## Platforms
 

@@ -93,9 +93,11 @@ Besides the hypotheses above, a query holds ground facts for every term in it: `
 | Variant test `a is C` | `declare-fun i!tag!T (T) Int`, `(= (i!tag!T a) k_C)` with `k_C` the declaration index, plus ground fact `0 <= tag < n` per occurring term |
 | Ordering on payload-free sums | Comparison of tags |
 | Text literals | One constant per distinct literal, with a `distinct` assertion over all literal constants in the query |
-| `predicate reflect p` | `define-fun` (non-recursive, so expandable) |
+| `predicate reflect p` | `define-fun` (non-recursive, so expandable). (Edition `0.6`, ADR 0147.) A `when` in its body is a chain of `ite`: each arm but the last tests `(= (i!tag!S v) k_V)` of its scrutinee `v`, the last arm or `else` is the final branch, with no test, and a binding is the accessor of its field applied to `v`; plus the ground facts of each application (below) |
 | `predicate opaque p` | `declare-fun` (no definition, no axioms) |
 | `a div k`, `a mod k` | SMT-LIB `div`, `mod` (Euclidean), `k` a literal or `-` applied to one; by a value that is not a literal, the uninterpreted `i!div!Int`, `i!mod!Int` (§2) |
+
+**The scrutinees of an applied predicate** (edition `0.6`, ADR 0147 rule 4). For each application `u!p!p(t̄)`, in a query's assertions and outside a definition, of a predicate `p` whose own body has a `when`, the query holds one ground fact `0 <= (i!tag!S s) < n_S` for each scrutinee `s` of that body, with the parameters of `p` replaced by `t̄` and `n_S` the number of variants of `S`. The facts follow every other ground fact, in the order in which the applications first occur, and the scrutinees of one application follow the order of the body; a fact the query already holds is not stated again. A definition itself holds no ground fact, since its variables are bound: the declared refinement of a field is not known inside the body of a predicate, which can leave an obligation without a proof and never gives one wrongly.
 
 **Namespaces** (ADR 0038 D8). Every SMT symbol derived from user content carries the prefix `u!`, and every symbol the encoder introduces carries the prefix `i!`, so the two cannot collide by construction, whatever names a program declares. Only the SMT-LIB sorts `Int` and `Bool` and the SMT-LIB operators are unprefixed.
 
@@ -192,7 +194,9 @@ step_budget      = 5000000
 random_seed      = 0
 ```
 
-`logic` is the logic of every query without an `F64` term. A query with one (edition `0.3`) declares the logic `ALL` and is sent with the step budget 5,000,000, a constant of the encoding `una-smt-1`, whatever `step_budget` sets (`spec/29 §8`).
+(Edition `0.6`, ADR 0147 rule 6 and ADR 0033, amendment of 2026-12-10, decision 6.) The encoding is a property of the edition: `una-smt-1` up to edition `0.5`, and `una-smt-2` in edition `0.6`, which adds the definitions and the ground facts of a `when` in a `reflect` predicate (§4). The queries of editions `0.1` to `0.5` are those of `una-smt-1`, byte for byte. A lock MUST pin the encoding of its package's edition: `ita.lock` with the encoding of another edition is U5003 at its value, before any query, with the repair `una ita lock`, which writes the edition's; so moving a package to another encoding verifies every obligation again.
+
+`logic` is the logic of every query without an `F64` term. A query with one (edition `0.3`) declares the logic `ALL` and is sent with the step budget 5,000,000, a constant of both encodings, whatever `step_budget` sets (`spec/29 §8`).
 
 The proof cache lives in `.una/cache/proofs/` (not committed). The key is SHA-256 over the lock file contents and the exact query text; the value is the status, reason and model. (v0.4, ADR 0124 rule 10.) The key also covers the solver's build, the SHA-256 of the Z3 library built into `una`, between the lock and the query, each part separated by a NUL byte (and, under ADR 0122 rule 48, as one more length-prefixed field after the lock's `solver` section): entries of another build are simply not found, and each machine verifies its caches once again after `una` changes its solver. A development build's digest differs from every release's, and it writes and reads only the package's own `.una/cache/`. Changing the lock invalidates the cache. Each entry is one JSON file named by the key in hex, written through a temporary file and a rename; an unreadable entry is solved again, and `unknown` with reason `wallclock` is never cached (ADR 0033). (v0.2, ADR 0064.) Each entry carries an HMAC-SHA-256 tag, under the user's secret key, over its key and its answer:
 - An entry whose tag is missing or does not match is not an answer. The query is solved again, and the entry is rewritten.
