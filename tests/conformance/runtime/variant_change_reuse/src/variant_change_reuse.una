@@ -1,0 +1,42 @@
+-- test: a binding rebuilt as the same variant, as one with more fields and as one with fewer holds exactly the fields of the variant it was given, in every iteration of a loop, and an alias taken before a rebuild keeps its variant and its fields (#3326, spec/17 §7)
+-- spec: spec/17 §7
+-- grant: console
+-- expect: run-output "p0 0 1 2 3"
+-- expect: run-output "l0 0 10"
+-- expect: run-output "m0 1 11"
+-- expect: run-output "d0"
+-- expect: run-output "p1 1 2 3 4"
+-- expect: run-output "l1 1 11"
+-- expect: run-output "m1 2 12"
+-- expect: run-output "d1"
+-- expect: run-output "kept: d1 / end 7 8 9 10"
+module variant_change_reuse
+
+pub kind Shape = Dot(name: Text) | Line(name: Text, low: Int, high: Int) | Path(name: Text, a: Int,
+  b: Int, c: Int, d: Int
+)
+
+--- The name of `shape`, then its numbers.
+show(shape: Shape) -> Text
+=
+  when shape
+    is Dot(name) -> name
+    is Line(name, low, high) -> "{name} {low} {high}"
+    is Path(name, a, b, c, d) -> "{name} {a} {b} {c} {d}"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var shape = Dot(name: "start")
+  for i in 0..<2
+    shape = Path(name: "p{i}", a: i, b: i + 1, c: i + 2, d: i + 3)
+    @console.print(show(shape))
+    shape = Line(name: "l{i}", low: i, high: i + 10)
+    @console.print(show(shape))
+    shape = Line(name: "m{i}", low: i + 1, high: i + 11)
+    @console.print(show(shape))
+    shape = Dot(name: "d{i}")
+    @console.print(show(shape))
+  const kept = shape
+  shape = Path(name: "end", a: 7, b: 8, c: 9, d: 10)
+  @console.print("kept: {show(kept)} / {show(shape)}")

@@ -4184,31 +4184,46 @@ pub fn set_owned_list(site: i64, xs: i64, index: i64, item: i64) -> i64 {
 /// A variant or record at position `tag`, made from `old`, a value of the same kind that the
 /// caller gives up at its last use (#30): when nothing else holds `old`, its object is reused,
 /// with its fields released, for the fields the caller then pushes; otherwise a new one.
+///
+/// A reused object that keeps its position keeps the storage of its fields too, so an edit in
+/// place neither frees nor allocates that storage (ADR 0107 rule 3, #3326). Another variant may
+/// have fewer fields, so it starts from none, and no object holds room for the fields of a
+/// variant it no longer is. O(f) for the f fields released, besides what they free.
+///
+/// The caller's duty, which nothing here can check: `old` is of the kind of the new value, so
+/// that the same position has the same number of fields, and the caller pushes exactly those.
 pub fn reuse(old: i64, tag: i64) -> i64 {
-    if unique(old) {
-        let index = slot(old);
-        let fields = HEAP.with(|heap| {
+    // The test that nothing else holds `old` and the taking of its fields are one borrow.
+    let taken = slot(old).and_then(|index| {
+        HEAP.with(|heap| {
             let mut heap = heap.borrow_mut();
-            match index
-                .and_then(|i| heap.slots.get_mut(i))
-                .and_then(|slot| slot.object.as_mut())
-            {
-                Some(Object::Data {
-                    tag: old_tag,
-                    fields,
+            match heap.slots.get_mut(index) {
+                Some(Slot {
+                    count: 1,
+                    object:
+                        Some(Object::Data {
+                            tag: old_tag,
+                            fields,
+                        }),
+                    ..
                 }) => {
+                    let same = *old_tag == tag;
                     *old_tag = tag;
-                    Some(std::mem::take(fields))
+                    Some((std::mem::take(fields), same))
                 }
                 _ => None,
             }
-        });
-        if let Some(fields) = fields {
-            for field in fields {
-                release(field);
-            }
-            return old;
+        })
+    });
+    if let Some((mut fields, same)) = taken {
+        // An immediate has no reference to release: the filter saves the call.
+        for field in fields.drain(..).filter(|&field| is_handle(field)) {
+            release(field);
         }
+        if same {
+            with_cells(old, |cells| *cells = fields);
+        }
+        return old;
     }
     if is_handle(old) {
         fell_back();
@@ -6207,6 +6222,93 @@ mod tests {
         release(longer);
         release(other);
         assert_eq!(live(), before.0);
+        assert_eq!(faults(), 0);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn an_edit_in_place_allocates_no_storage_for_the_fields_3326() {
+        // ADR 0107 rule 3: a field edit is in place when the count is 1 at the last use. With
+        // fields that are immediates, the edits allocate 0 bytes at every number of edits and
+        // of fields.
+        let before = (live(), fallbacks());
+        for width in [1, 4, 9] {
+            for edits in [8, 64, 512] {
+                let words: Vec<i64> = (0..width).map(n).collect();
+                let record = data(0);
+                for &word in &words {
+                    push(record, word);
+                }
+                let allocated = crate::ffi::thread_allocated();
+                for _ in 0..edits {
+                    assert_eq!(reuse(record, 0), record);
+                    for &word in &words {
+                        push(record, word);
+                    }
+                }
+                assert_eq!(
+                    crate::ffi::thread_allocated() - allocated,
+                    0,
+                    "{edits} edits of a record of {width} fields"
+                );
+                assert_eq!(items(record), words);
+                release(record);
+            }
+        }
+        // A field that is a handle is released at each edit, and a release may allocate its
+        // work list, of one word here since the text stays held. The storage of the two fields,
+        // two words or more, would pass that bound.
+        let text = text_word("held".to_owned());
+        for edits in [8, 64, 512] {
+            let record = data(0);
+            push(record, text);
+            push(record, n(1));
+            let allocated = crate::ffi::thread_allocated();
+            for _ in 0..edits {
+                assert_eq!(reuse(record, 0), record);
+                push(record, text);
+                push(record, n(1));
+            }
+            let bytes = crate::ffi::thread_allocated() - allocated;
+            assert!(
+                bytes <= edits * size_of::<i64>(),
+                "{edits} edits of a record with a text allocated {bytes} bytes"
+            );
+            assert_eq!(items(record), vec![text, n(1)]);
+            release(record);
+        }
+        release(text);
+        assert_eq!((live(), fallbacks()), before);
+        assert_eq!(faults(), 0);
+    }
+
+    #[test]
+    fn a_reused_object_releases_its_fields_and_keeps_room_for_its_own_variant_only_3326() {
+        let before = live();
+        let room = |word| with_cells(word, |cells| cells.capacity()).unwrap_or(0);
+        let text = text_word("held".to_owned());
+        let value = data(2);
+        for word in [text, n(1), text, n(2), n(3)] {
+            push(value, word);
+        }
+        release(text);
+        // The record's two references keep the text; its reuse gives up both.
+        assert_eq!(live() - before, 2);
+        let wide = room(value);
+        assert!(wide >= 5);
+        let same = reuse(value, 2);
+        assert_eq!((same, tag(same), count(same)), (value, 2, 0));
+        assert_eq!(live() - before, 1);
+        assert_eq!(room(same), wide);
+        push(same, n(4));
+        // Another variant of the kind takes the object, not the room.
+        let other = reuse(same, 0);
+        assert_eq!((other, tag(other), count(other)), (value, 0, 0));
+        assert_eq!(room(other), 0);
+        push(other, n(5));
+        assert_eq!(items(other), vec![n(5)]);
+        release(other);
+        assert_eq!(live(), before);
         assert_eq!(faults(), 0);
     }
 
