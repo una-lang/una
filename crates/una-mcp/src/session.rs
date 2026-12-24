@@ -389,7 +389,13 @@ impl Session<'_, '_, '_> {
                 continue;
             }
             let cancel = Arc::new(AtomicBool::new(false));
-            match self.spawn(call, Arc::clone(&cancel)) {
+            // The system can refuse a large stack, as a limit on virtual memory does: the command
+            // then runs on the default one, as `una` itself does (#2357).
+            let stack = self.commands.stack_bytes();
+            let spawned = self
+                .spawn(call.clone(), Arc::clone(&cancel), stack)
+                .or_else(|_| self.spawn(call, Arc::clone(&cancel), None));
+            match spawned {
                 Ok(()) => {
                     self.running = Some(Running {
                         id,
@@ -410,10 +416,10 @@ impl Session<'_, '_, '_> {
         Ok(())
     }
 
-    /// Runs `call` on its own thread, which sends its outcome to the loop.
-    fn spawn(&self, call: Call, cancel: Arc<AtomicBool>) -> io::Result<()> {
+    /// Runs `call` on its own thread, with `stack` bytes of stack when given, which sends its outcome to the loop.
+    fn spawn(&self, call: Call, cancel: Arc<AtomicBool>, stack: Option<usize>) -> io::Result<()> {
         let mut builder = std::thread::Builder::new();
-        if let Some(bytes) = self.commands.stack_bytes() {
+        if let Some(bytes) = stack {
             builder = builder.stack_size(bytes);
         }
         let commands = self.commands;

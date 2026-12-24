@@ -1458,7 +1458,7 @@ fn version_names_the_editions_and_the_pinned_z3() {
     assert_eq!(
         stdout(&output),
         format!(
-            "{{\"schema\":\"una.version/1\",\"version\":\"{version}\",\"editions\":[\"0.1\",\"0.2\",\"0.3\",\"0.4\",\"0.5\",\"0.6\"],\"preview\":[\"0.3\",\"0.4\",\"0.5\",\"0.6\"],\"z3\":\"5.1.0\",\"build\":\"development\"}}\n"
+            "{{\"schema\":\"una.version/1\",\"version\":\"{version}\",\"editions\":[\"0.1\",\"0.2\",\"0.3\",\"0.4\",\"0.5\",\"0.6\"],\"preview\":[\"0.3\",\"0.4\",\"0.5\",\"0.6\"],\"z3\":\"5.1.0\",\"mcp\":{{\"protocol\":\"2026-07-28\",\"tools\":\"una-mcp/1\"}},\"build\":\"development\"}}\n"
         )
     );
     // The pinned Z3 is the one of the repository's lock.

@@ -29,6 +29,9 @@ pub struct Solving {
     pub(crate) memory_mib: u64,
     pub(crate) proof_key: Option<crate::proof_key::ProofKey>,
     pub(crate) itaoca: Option<una_project::itaoca::Itaoca>,
+    /// The call of `una mcp` that the command serves, which confines its loads and cancels its
+    /// solvers (ADR 0150); `None` for a command of the command line.
+    pub(crate) served: Option<std::sync::Arc<crate::mcp::Served>>,
 }
 
 impl Solving {
@@ -39,6 +42,7 @@ impl Solving {
             memory_mib: crate::solver_child::DEFAULT_MEMORY_MIB,
             proof_key: None,
             itaoca: None,
+            served: None,
         }
     }
 }
@@ -125,7 +129,7 @@ fn tier_one_phases(
         };
     }
     let mut settings = settings(package, solving);
-    settings.cancel = cancel;
+    settings.cancel = cancel.or_else(|| solving.served.as_ref().map(|served| served.cancel()));
     let cache_enabled = settings.cache.is_some();
     let found = match una_verify::verify(&obligations, &settings) {
         Ok(outcomes) => {

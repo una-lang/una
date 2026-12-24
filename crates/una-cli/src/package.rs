@@ -10,7 +10,8 @@ use una_project::itaoca::Itaoca;
 use una_project::tree::{EntryId, entry_id};
 use una_project::vendor::Problem;
 use una_project::{
-    Edition, Format, Manifest, ProjectError, Role, discover, parse_lock_file, parse_manifest_file,
+    Confinement, Edition, Format, Manifest, ProjectError, Role, parse_lock_file,
+    parse_manifest_file,
 };
 use una_syntax::ita;
 use una_syntax::{FileId, SourceDb, SourceFile, Span};
@@ -139,7 +140,25 @@ pub fn load_in(
     overlay: &BTreeMap<PathBuf, String>,
     itaoca: Option<&Itaoca>,
 ) -> Result<Package, LoadError> {
-    load_within(path, overlay, itaoca, una_project::content::MAX_BYTES)
+    load_served(path, overlay, itaoca, None)
+}
+
+/// [`load_in`], for a call of `una mcp` when `served` is given: the load is then confined to the
+/// root of the session (ADR 0150 rules 2.3 and 2.4), and a refusal of the confinement is noted
+/// for the call's result.
+pub(crate) fn load_served(
+    path: &Path,
+    overlay: &BTreeMap<PathBuf, String>,
+    itaoca: Option<&Itaoca>,
+    served: Option<&crate::mcp::Served>,
+) -> Result<Package, LoadError> {
+    let confinement = served.map(crate::mcp::Served::confinement);
+    let bound = una_project::content::MAX_BYTES;
+    let loaded = load_within(path, overlay, itaoca, bound, confinement);
+    if let (Some(served), Err(error)) = (served, &loaded) {
+        served.note(error);
+    }
+    loaded
 }
 
 /// [`load_in`], with the root's manifest and modules and its path dependencies sharing the
@@ -150,8 +169,9 @@ fn load_within(
     overlay: &BTreeMap<PathBuf, String>,
     itaoca: Option<&Itaoca>,
     total: u64,
+    confinement: Option<&Confinement>,
 ) -> Result<Package, LoadError> {
-    let mut loaded = discover(path)?;
+    let mut loaded = una_project::discover_within(path, confinement)?;
     let mut left = total.saturating_sub(
         loaded
             .files
@@ -177,7 +197,7 @@ fn load_within(
         modules: Vec::new(),
         disk_paths: BTreeMap::new(),
         enclosing_edition: if loaded.single {
-            enclosing_edition(path, loaded.single_id)?
+            enclosing_edition(path, loaded.single_id, confinement)?
         } else {
             None
         },
@@ -203,6 +223,9 @@ fn load_within(
     {
         // The files as decoded once, by the source database (#2252).
         let manifest = package.sources.file(id).clone();
+        if let Some(confinement) = confinement {
+            dependencies_inside(path, &manifest, confinement)?;
+        }
         load_dependencies(path, &manifest, overlay, &mut package, &mut left);
         if let Some(lock) = package.lock {
             let lock = package.sources.file(lock).clone();
@@ -406,8 +429,15 @@ pub fn load_files(files: &[(String, String)]) -> Result<Package, LoadError> {
 /// [`unchanged`] checks that nothing the result rests on changed meanwhile, and an error
 /// naming what changed is returned otherwise. O(depth of the path), and O(links × components)
 /// for a manifest that is a link.
-fn enclosing_edition(path: &Path, file: Option<EntryId>) -> Result<Option<Edition>, LoadError> {
-    Ok(enclosing_manifest(path, file)?.map(|(_, edition)| edition))
+///
+/// A search confined to a directory (ADR 0150 rule 2.3) reads no manifest above it: one that is
+/// there refuses the file, whatever it holds.
+fn enclosing_edition(
+    path: &Path,
+    file: Option<EntryId>,
+    confinement: Option<&Confinement>,
+) -> Result<Option<Edition>, LoadError> {
+    Ok(enclosing_manifest(path, file, confinement)?.map(|(_, edition)| edition))
 }
 
 /// The root of the package that the file `path` belongs to, for the language server (ADR
@@ -444,7 +474,7 @@ pub fn enclosing_root(path: &Path) -> Result<Option<PathBuf>, LoadError> {
             parent.join(name)
         }
     };
-    let Some((dir, _)) = enclosing_manifest(&real, None)? else {
+    let Some((dir, _)) = enclosing_manifest(&real, None, None)? else {
         return Ok(None);
     };
     let named = path.ancestors().skip(1).find(|ancestor| {
@@ -458,6 +488,7 @@ pub fn enclosing_root(path: &Path) -> Result<Option<PathBuf>, LoadError> {
 fn enclosing_manifest(
     path: &Path,
     file: Option<EntryId>,
+    confinement: Option<&Confinement>,
 ) -> Result<Option<(PathBuf, Edition)>, LoadError> {
     #[cfg(test)]
     walk_hook::fire(&walk_hook::Step::Started);
@@ -492,7 +523,7 @@ fn enclosing_manifest(
     walk_hook::fire(&walk_hook::Step::Pinned);
     // Pass 2: the manifests of the directories searched, nearest first.
     let mut seen = Vec::new();
-    let found = search_manifests(&chain, &mut seen)?;
+    let found = search_manifests(&chain, &mut seen, confinement)?;
     // Whatever was found holds only if nothing it rests on changed meanwhile.
     unchanged(&pinned_file, &chain, &seen)?;
     Ok(found)
@@ -623,8 +654,24 @@ fn changed(at: &Path) -> LoadError {
 fn search_manifests(
     chain: &[Pinned],
     seen: &mut Vec<Observed>,
+    confinement: Option<&Confinement>,
 ) -> Result<Option<(PathBuf, Edition)>, LoadError> {
     for dir in chain.iter().filter(|dir| dir.searched) {
+        if let Some(confinement) = confinement {
+            let inside = confinement.holds(&dir.path);
+            for name in ["ita.una", "una.toml"] {
+                let manifest = dir.path.join(name);
+                if inside {
+                    // A link out of the directory is refused before it is read.
+                    confinement.admits(&manifest)?;
+                } else if observe(&manifest, seen)? != Entry::Absent {
+                    return Err(LoadError::ManifestAbove(manifest));
+                }
+            }
+            if !inside {
+                continue;
+            }
+        }
         let ita = dir.path.join("ita.una");
         match observe(&ita, seen)? {
             Entry::Absent => {}
@@ -1005,6 +1052,32 @@ fn writable_by_others(_: &std::fs::Metadata) -> bool {
 /// O(min(n, 256 MiB)).
 fn read_toml(path: &Path) -> Result<(Vec<u8>, Option<EntryId>), String> {
     una_project::tree::read_regular_identified(path, una_project::content::MAX_BYTES)
+}
+
+/// Refuses the package at `root` when a path dependency that its `ita.una` names leads outside
+/// the directory of `confinement`: the load would read it there (ADR 0150 rule 2.4). It is a
+/// refusal of the load, since a diagnostic would be one that the CLI does not report. One
+/// canonicalization for each dependency read, at most [`MAX_PATH_DEPENDENCIES`].
+fn dependencies_inside(
+    root: &Path,
+    manifest: &SourceFile,
+    confinement: &Confinement,
+) -> Result<(), LoadError> {
+    let (read, _) = una_syntax::ita::parse_manifest(manifest);
+    let paths = read.needs.iter().filter_map(|need| match &need.origin {
+        Some(una_syntax::ita::At {
+            value: una_syntax::ita::Origin::Path(dir),
+            ..
+        }) => Some(dir.trim_end_matches('/')),
+        _ => None,
+    });
+    for dir in paths.take(MAX_PATH_DEPENDENCIES) {
+        // Any other directory is a diagnostic of the need, and is not read.
+        if una_project::ita::is_relative_dir(dir) {
+            confinement.admits(&root.join(dir))?;
+        }
+    }
+    Ok(())
 }
 
 /// The most path dependencies a package names (spec/30 §1 rule 4): a need past them is refused
@@ -2280,7 +2353,7 @@ mod tests {
         let read = std::fs::metadata(path)
             .ok()
             .and_then(|meta| entry_id(&meta));
-        enclosing_edition(path, read)
+        enclosing_edition(path, read, None)
     }
 
     /// The directory of the loose file swapped after its bytes were read and before the first
@@ -2309,7 +2382,7 @@ mod tests {
                     swap(&a, &b);
                 }
             });
-            let result = enclosing_edition(&loose, read);
+            let result = enclosing_edition(&loose, read, None);
             assert!(changed(&result), "planted {planted}: {result:?}");
             walk_hook::clear();
             swap(&mine, &fake);
@@ -2764,12 +2837,12 @@ mod tests {
                 .chain(whole.manifest.iter())
                 .map(|id| whole.sources.file(*id).raw_len() as u64)
                 .sum::<u64>();
-        let package = load_within(&dir, &BTreeMap::new(), None, held - 1).unwrap();
+        let package = load_within(&dir, &BTreeMap::new(), None, held - 1, None).unwrap();
         let tool = &package.dependencies[1];
         let error = tool.error.as_deref().unwrap_or_default();
         assert!(error.contains("may hold together"), "{error}");
         assert!(package.dependencies[0].error.is_none());
-        let package = load_within(&dir, &BTreeMap::new(), None, held).unwrap();
+        let package = load_within(&dir, &BTreeMap::new(), None, held, None).unwrap();
         assert!(package.dependencies.iter().all(|dep| dep.error.is_none()));
         // 1,001 path needs: the last is refused by the count.
         let mut many = "ita demo\n  version 0.1.0\n  edition 0.4\n\nneeds\n".to_owned();

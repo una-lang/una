@@ -22,7 +22,7 @@ use una_project::{Edition, Format};
 use una_syntax::{Interner, SourceDb};
 
 use crate::fix_edits::{self, Composed};
-use crate::package::{self, Package, load_with};
+use crate::package::{self, Package};
 use crate::verification::{self, Solving};
 use crate::{ExitStatus, Tier, analyze, check_files, keyword_set, on_large_stack};
 
@@ -185,7 +185,11 @@ pub(crate) fn fix_command(
     stderr: &mut dyn Write,
 ) -> io::Result<ExitStatus> {
     let root = crate::write_root(path);
-    let mut write = |disk: &Path, text: &str| crate::write_through_rename(&root, disk, text);
+    let served = options.solving.served.clone();
+    let mut write = |disk: &Path, text: &str| match &served {
+        Some(served) => served.write(&root, disk, text),
+        None => crate::write_through_rename(&root, disk, text),
+    };
     fix_with(path, options, &mut || {}, &mut write, stdout, stderr)
 }
 
@@ -200,7 +204,9 @@ fn fix_with(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<ExitStatus> {
-    let package = match package::load(path) {
+    // As `package::load`, confined when the command serves a call of `una mcp` (ADR 0150).
+    let served = options.solving.served.clone();
+    let package = match package::load_served(path, &BTreeMap::new(), None, served.as_deref()) {
         Ok(package) => package,
         Err(error) => {
             writeln!(stderr, "error: {error}")?;
@@ -236,7 +242,14 @@ fn fix_with(
     // the final check reuses them when every file is the same, rather than solve again.
     let mut checked: Option<(Files, Vec<Diagnostic>)> = None;
     let stopped = loop {
-        let package = match reload(path, &modules, &pinned, before_load, stderr)? {
+        let package = match reload(
+            path,
+            &modules,
+            &pinned,
+            before_load,
+            served.as_deref(),
+            stderr,
+        )? {
             Ok(package) => package,
             Err(stop) => return end(stop, Written::NOTHING, &options, stdout, stderr),
         };
@@ -306,7 +319,14 @@ fn fix_with(
             b.start.col,
         ))
     });
-    let package = match reload(path, &modules, &pinned, before_load, stderr)? {
+    let package = match reload(
+        path,
+        &modules,
+        &pinned,
+        before_load,
+        served.as_deref(),
+        stderr,
+    )? {
         Ok(package) => package,
         Err(stop) => return end(stop, Written::NOTHING, &options, stdout, stderr),
     };
@@ -348,9 +368,22 @@ fn fix_with(
         after_writes: true,
     };
     if !options.dry_run {
+        let changed = |name: &String, module: &Module| {
+            !module.invalid && (original.get(name) != Some(&module.text) || module.crlf)
+        };
+        if let Some(served) = &served {
+            let targets = modules
+                .iter()
+                .filter(|(name, module)| changed(name, module))
+                .map(|(_, module)| module.disk.as_path());
+            if let Err(refused) = served.admits_writes(targets) {
+                writeln!(stderr, "error: {refused}")?;
+                return Ok(ExitStatus::Usage);
+            }
+        }
         let mut done: BTreeSet<&str> = BTreeSet::new();
         for (name, module) in &modules {
-            if module.invalid || original.get(name) == Some(&module.text) && !module.crlf {
+            if !changed(name, module) {
                 continue;
             }
             if let Err(error) = write(&module.disk, &module.text) {
@@ -364,7 +397,14 @@ fn fix_with(
             done.insert(name.as_str());
         }
     }
-    let package = match reload(path, &modules, &pinned, before_load, stderr)? {
+    let package = match reload(
+        path,
+        &modules,
+        &pinned,
+        before_load,
+        served.as_deref(),
+        stderr,
+    )? {
         Ok(package) => package,
         Err(stop) => return end(stop, written, &options, stdout, stderr),
     };
@@ -718,6 +758,7 @@ fn reload(
     modules: &BTreeMap<String, Module>,
     pinned: &Pinned,
     before_load: &mut dyn FnMut(),
+    served: Option<&crate::mcp::Served>,
     stderr: &mut dyn Write,
 ) -> io::Result<Result<Package, Stop>> {
     before_load();
@@ -726,7 +767,7 @@ fn reload(
         .filter(|module| !module.invalid)
         .map(|module| (module.disk.clone(), module.text.clone()))
         .collect();
-    let package = match load_with(path, &overlay) {
+    let package = match package::load_served(path, &overlay, None, served) {
         Ok(package) => package,
         Err(error) => {
             writeln!(stderr, "error: {error}")?;

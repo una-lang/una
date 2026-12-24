@@ -16,6 +16,7 @@ mod fix_edits;
 mod ita;
 mod ita_registry;
 mod lsp;
+mod mcp;
 mod migrate;
 mod musl_inputs;
 mod package;
@@ -129,10 +130,11 @@ fn check_timed(
     timings: Option<&timings::Timings>,
 ) -> Result<Checked, LoadError> {
     let package = timings::timed(timings, timings::Phase::Load, || {
-        package::load_in(
+        package::load_served(
             path,
             &std::collections::BTreeMap::new(),
             solving.itaoca.as_ref(),
+            solving.served.as_deref(),
         )
     })?;
     let (mut diagnostics, program, pending, timing_graph) = on_large_stack(|| {
@@ -1026,9 +1028,11 @@ where
     // fragment of its document before the U8001 one (`spec/13 §5`: one document). No `--json`
     // command streams: `una run` puts the program's output inside `una.run/1`. The language
     // server speaks its protocol on stdout as it goes, so it is never held.
-    let held = json && !matches!(command, Some(Command::Lsp));
+    let held = json && !matches!(command, Some(Command::Lsp | Command::Mcp { .. }));
     let guard = Guard {
-        json,
+        // Only messages of the protocol go to the stdout of `una mcp`, so a panic of the server
+        // itself is reported on stderr (ADR 0150 rule 1.1).
+        json: json && !matches!(command, Some(Command::Mcp { .. })),
         held,
         location,
     };
@@ -1041,11 +1045,24 @@ where
             parsed,
             stdout,
             stderr,
-            stderr_is_terminal,
-            environment,
-            heap,
+            Host {
+                stderr_is_terminal,
+                environment,
+                heap,
+                served: None,
+            },
         )
     })
+}
+
+/// What a command is given of the process that runs it, beside its command line and its streams.
+#[derive(Clone, Copy)]
+struct Host<'a> {
+    stderr_is_terminal: bool,
+    environment: Environment<'a>,
+    heap: Heap<'a>,
+    /// The call of `una mcp` that the command serves, if it serves one (ADR 0150).
+    served: Option<&'a std::sync::Arc<mcp::Served>>,
 }
 
 /// Parses the command line. [`run`] calls it once for a line that parses, and once more for
@@ -1224,10 +1241,14 @@ fn run_command(
     parsed: Option<Cli>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
-    stderr_is_terminal: bool,
-    environment: Environment<'_>,
-    heap: Heap<'_>,
+    host: Host<'_>,
 ) -> ExitStatus {
+    let Host {
+        stderr_is_terminal,
+        environment,
+        heap,
+        served,
+    } = host;
     // The key of the proof cache is resolved when a command verifies, and not before: `una fmt`
     // never makes one (ADR 0064). A key file that exists but is refused turns the cache off,
     // with a note on stderr (#1164), except under `--json`, whose stderr stays empty
@@ -1255,6 +1276,7 @@ fn run_command(
             }
         },
         itaoca: itaoca(environment),
+        served: served.cloned(),
     };
     let parsed = match parsed {
         Some(cli) => Ok(cli),
@@ -1379,7 +1401,11 @@ fn run_command(
                 };
                 fix::fix_command(&path, options, stdout, stderr)
             }
-            Command::Fmt { path, check } if ita::is_project_file(&path) => {
+            // A call of `una mcp` never writes a manifest (ADR 0150 rule 2.7): with its write it
+            // goes to `fmt_command` below, which refuses the file.
+            Command::Fmt { path, check }
+                if ita::is_project_file(&path) && (check || served.is_none()) =>
+            {
                 let output = ita::Output {
                     json,
                     color: use_color(color, stderr_is_terminal),
@@ -1568,7 +1594,13 @@ fn run_command(
                     json,
                     color: use_color(color, stderr_is_terminal),
                 };
-                fmt_command(&path, options, stdout, stderr)
+                fmt_command(
+                    &path,
+                    options,
+                    served.map(std::sync::Arc::as_ref),
+                    stdout,
+                    stderr,
+                )
             }
             Command::Contract { name } => {
                 let color = use_color(color, stderr_is_terminal);
@@ -1702,6 +1734,18 @@ fn run_command(
                 );
                 lsp::serve(stdout, stderr, json, solving)
             }
+            Command::Mcp {
+                root,
+                solver_wallclock,
+                solver_memory,
+            } => mcp::serve(
+                &root,
+                (solver_wallclock, solver_memory),
+                json,
+                stdout,
+                stderr,
+                host,
+            ),
         },
         // clap reports `--help` as an error that belongs on stdout with exit code 0.
         Err(error) => {
@@ -1732,8 +1776,18 @@ struct VersionDocument {
     /// The editions served as previews, oldest first; `[]` when none (ADR 0121 rule 7).
     preview: Vec<&'static str>,
     z3: &'static str,
+    /// What `una mcp` serves (ADR 0150 rule 4.4).
+    mcp: McpVersion,
     #[serde(skip_serializing_if = "Option::is_none")]
     build: Option<&'static str>,
+}
+
+/// The key `mcp` of `una.version/1`: the current revision of the Model Context Protocol that
+/// `una mcp` serves, and the version of its tool table.
+#[derive(serde::Serialize)]
+struct McpVersion {
+    protocol: &'static str,
+    tools: &'static str,
 }
 
 /// Whether this `una` is a development build (ADR 0124 rule 19): one built without the
@@ -1807,6 +1861,10 @@ fn version_command(json: bool, stdout: &mut dyn Write) -> io::Result<ExitStatus>
             editions,
             preview,
             z3,
+            mcp: McpVersion {
+                protocol: una_mcp::PROTOCOL,
+                tools: una_mcp::TOOLS_VERSION,
+            },
             build,
         };
         // INVARIANT: a struct of strings always serializes.
@@ -2063,10 +2121,21 @@ struct FmtOptions {
 fn fmt_command(
     path: &Path,
     options: FmtOptions,
+    served: Option<&mcp::Served>,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> io::Result<ExitStatus> {
-    let package = match load(path) {
+    // The file that a call of `una mcp` names to be written is a module (ADR 0150 rule 2.7).
+    if let Some(served) = served
+        && !options.check
+        && path.is_file()
+        && let Err(refused) = served.admits_writes([path])
+    {
+        writeln!(stderr, "error: {refused}")?;
+        return Ok(ExitStatus::Usage);
+    }
+    let overlay = std::collections::BTreeMap::new();
+    let package = match package::load_served(path, &overlay, None, served) {
         Ok(package) => package,
         Err(error) => {
             writeln!(stderr, "error: {error}")?;
@@ -2127,8 +2196,20 @@ fn fmt_command(
     if diagnostics.iter().any(|d| d.code == Code::U8001) {
         writes.clear();
     }
+    if let Some(served) = served
+        && let Err(refused) =
+            served.admits_writes(writes.iter().map(|(target, _)| target.as_path()))
+    {
+        writeln!(stderr, "error: {refused}")?;
+        return Ok(ExitStatus::Usage);
+    }
     for (target, canonical) in writes {
-        if let Err(error) = write_through_rename(&write_root(path), target, &canonical) {
+        let root = write_root(path);
+        let written = match served {
+            Some(served) => served.write(&root, target, &canonical),
+            None => write_through_rename(&root, target, &canonical),
+        };
+        if let Err(error) = written {
             writeln!(
                 stderr,
                 "error: cannot write `{}`: {error}",

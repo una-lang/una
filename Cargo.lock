@@ -1364,6 +1364,7 @@ dependencies = [
  "una-interp",
  "una-link",
  "una-lsp",
+ "una-mcp",
  "una-project",
  "una-report",
  "una-syntax",
