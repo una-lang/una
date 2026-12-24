@@ -1,0 +1,60 @@
+-- test: a `reflect` predicate whose body is a `when` gives in code the value of its definition for every variant, through a record field, a binding of an arm, `Option` and `Result` (ADR 0147)
+-- spec: spec/03 §4
+-- grant: console
+-- expect: run-output "short: true, false, false"
+-- expect: run-output "filed: true, false, false"
+-- expect: run-output "given: true, false, false"
+-- expect: run-output "settled: true, false, true"
+module verdicts
+
+pub kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)
+
+pub kind Report
+  inner: Verdict
+  reviewed: Bool
+
+pub kind Filing = Absent | Filed(report: Report)
+
+pub predicate reflect short_by(v: Verdict, at_least: Int) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall >= at_least
+    is Meets -> false
+
+pub predicate reflect filing_short(f: Filing) -> Bool =
+  when f
+    is Filed(report) ->
+      when report.inner
+        is BelowFloor(shortfall) -> shortfall > 0
+        else -> false
+    is Absent -> false
+
+pub predicate reflect given(price: Option[Int]) -> Bool =
+  when price
+    is Some(value) -> value > 0
+    is None -> false
+
+pub predicate reflect settled(r: Result[Int, Text]) -> Bool =
+  when r
+    is Ok(value) -> value > 0
+    is Err -> true
+
+pub filed(inner: Verdict) -> Filing = Filed(report: Report(inner: inner, reviewed: true))
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const below = BelowFloor(shortfall: 3)
+  const meets = Meets(headroom: 3)
+  const at_floor = short_by(below, at_least: 3)
+  const past_floor = short_by(below, at_least: 4)
+  const of_meets = short_by(meets, at_least: 0)
+  @console.print("short: {at_floor}, {past_floor}, {of_meets}")
+  @console.print("filed: {filing_short(filed(below))}, {filing_short(filed(meets))}, {filing_short(Absent)}")
+  const some: Option[Int] = Some(1)
+  const zero: Option[Int] = Some(0)
+  const none: Option[Int] = None
+  @console.print("given: {given(some)}, {given(zero)}, {given(none)}")
+  const good: Result[Int, Text] = Ok(1)
+  const nought: Result[Int, Text] = Ok(0)
+  const bad: Result[Int, Text] = Err("no")
+  @console.print("settled: {settled(good)}, {settled(nought)}, {settled(bad)}")

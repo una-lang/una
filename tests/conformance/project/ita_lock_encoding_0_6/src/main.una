@@ -1,0 +1,6 @@
+-- test: a lock that pins `una-smt-1` for a package of edition 0.6, whose encoding is `una-smt-2`, stops tier 1 at its `encoding`; `una ita lock` writes the edition's (ADR 0147 rule 6)
+-- spec: spec/12 §9
+-- expect: error U5003 at ita.lock:5:12
+module main
+
+pub one() -> Int = 1

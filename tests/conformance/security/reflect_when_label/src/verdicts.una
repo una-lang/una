@@ -1,0 +1,15 @@
+-- test: called in code, a `reflect` predicate whose body is a `when` gives a result with the label of its argument, so whether a `secret` value is of a variant does not reach a public result (ADR 0147)
+-- spec: spec/07 §3
+-- expect: error U4001 at src/verdicts.una:15:40
+module verdicts
+
+pub kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)
+
+pub predicate reflect short(v: Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall > 0
+    is Meets -> false
+
+pub kept(v: secret Verdict) -> secret Bool = short(v)
+
+pub shown(v: secret Verdict) -> Bool = short(v)

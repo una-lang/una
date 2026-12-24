@@ -1,0 +1,12 @@
+-- test: before edition 0.6 a `when` in the body of a `reflect` predicate is U2015, with a message that names edition 0.6 (ADR 0147)
+-- spec: spec/03 §4
+-- expect: error U2015 at src/verdicts.una:10:3
+module verdicts
+
+pub kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)
+
+--- Whether the verdict falls short.
+pub predicate reflect short(v: Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall > 0
+    is Meets -> false

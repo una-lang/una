@@ -1,0 +1,39 @@
+-- test: in a `reflect` predicate, the pattern of an arm of a `when` names a variant or is `else`, and its body is one line of the refinement language or a nested `when`: a literal or range pattern, a statement, a call of a function and `if ... then ... else` are each U2015 (ADR 0147 rule 1)
+-- spec: spec/03 §4
+-- expect: error U2015 at src/verdicts.una:17:7
+-- expect: error U2015 at src/verdicts.una:23:5
+-- expect: error U2015 at src/verdicts.una:28:5
+-- expect: error U2015 at src/verdicts.una:33:33
+-- expect: error U2015 at src/verdicts.una:38:33
+module verdicts
+
+pub kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)
+
+pub twice(n: Int) -> Int = n * 2
+
+pub predicate reflect with_statement(v: Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) ->
+      const doubled = shortfall * 2
+      doubled > 0
+    is Meets -> false
+
+pub predicate reflect with_range(n: Int) -> Bool =
+  when n
+    in 0..9 -> true
+    else -> false
+
+pub predicate reflect with_literal(n: Int) -> Bool =
+  when n
+    is 0 -> true
+    else -> false
+
+pub predicate reflect with_call(v: Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> twice(shortfall) > 0
+    is Meets -> false
+
+pub predicate reflect with_if(v: Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> if shortfall > 0 then true else false
+    is Meets -> false

@@ -1,0 +1,9 @@
+-- test: the scrutinee of a `when` in a `reflect` predicate is of a sum kind that a package declares, of `Option` or of `Result`: a `when` over a sum of the standard library is U2015 at the scrutinee (ADR 0147 rule 1)
+-- spec: spec/03 §4
+-- expect: error U2015 at src/verdicts.una:7:8
+module verdicts
+
+pub predicate reflect absent(failure: FileError) -> Bool =
+  when failure
+    is NotFound -> true
+    else -> false

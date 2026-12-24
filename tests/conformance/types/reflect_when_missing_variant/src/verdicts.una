@@ -1,0 +1,10 @@
+-- test: a `when` in a `reflect` predicate matches every variant or ends with `else`, as in code (ADR 0147)
+-- spec: spec/10 §4
+-- expect: error U2007 at src/verdicts.una:9:3
+module verdicts
+
+pub kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)
+
+pub predicate reflect short(v: Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall > 0

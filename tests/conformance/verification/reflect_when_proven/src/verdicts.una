@@ -1,0 +1,171 @@
+-- test: in edition 0.6 the body of a `reflect` predicate may be a `when` over a sum kind: over a parameter, `Option`, `Result`, a path of record fields, a binding of an arm, a generic kind and a recursive one, with an `else` or without, and a contract that calls it is proven, as is one that only a tag outside a kind's variants would break; `reflect_when_refuted` has the twin of each (ADR 0147)
+-- spec: spec/03 §4, spec/12 §4
+-- expect: ok
+module verdicts
+
+pub kind Cents = Int in 0..900000000000000
+
+pub kind Verdict = Meets(headroom: Cents) | BelowFloor(shortfall: Cents)
+
+pub kind Report
+  inner: Verdict
+  reviewed: Bool
+
+pub kind Filing = Absent | Filed(report: Report)
+
+pub kind Outcome = Skipped | Examined(verdict: Verdict)
+
+pub kind Slot[T] = Empty | Held(item: T)
+
+pub kind Expr = Lit(value: Int) | Add(left: Expr, right: Expr)
+
+--- Whether `v` falls short by `at_least` or more.
+pub predicate reflect short_by(v: Verdict, at_least: Int) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall >= at_least
+    is Meets -> false
+
+--- Whether a price is known and at least `least`.
+pub predicate reflect priced_from(quote: Option[Cents], least: Int) -> Bool =
+  when quote
+    is Some(value) -> value >= least
+    is None -> false
+
+--- Whether a settlement succeeded with at least `least`.
+pub predicate reflect settled_from(settled: Result[Cents, Text], least: Int) -> Bool =
+  when settled
+    is Ok(value) -> value >= least
+    is Err -> false
+
+--- Whether `v` has no shortfall.
+pub predicate reflect not_short(v: Verdict) -> Bool =
+  when v
+    is BelowFloor(shortfall) -> shortfall == 0
+    else -> true
+
+--- Whether the verdict of a report falls short.
+pub predicate reflect report_short(r: Report) -> Bool =
+  when r.inner
+    is BelowFloor(shortfall) -> shortfall > 0
+    is Meets -> false
+
+--- Whether an examined verdict falls short.
+pub predicate reflect outcome_short(o: Outcome) -> Bool =
+  when o
+    is Examined(verdict) ->
+      when verdict
+        is BelowFloor(shortfall) -> shortfall > 0
+        is Meets -> false
+    is Skipped -> false
+
+--- Whether the verdict of a filed report falls short.
+pub predicate reflect filing_short(f: Filing) -> Bool =
+  when f
+    is Filed(report) ->
+      when report.inner
+        is BelowFloor(shortfall) -> shortfall > 0
+        is Meets -> false
+    is Absent -> false
+
+--- Whether a slot holds a positive number.
+pub predicate reflect positive_slot(s: Slot[Int]) -> Bool =
+  when s
+    is Held(item) -> item > 0
+    is Empty -> false
+
+--- Whether `e` is a sum whose left side is a positive literal.
+pub predicate reflect left_positive(e: Expr) -> Bool =
+  when e
+    is Add(left, right) ->
+      when left
+        is Lit(value) -> value > 0
+        is Add -> false
+    is Lit -> false
+
+--- Whether `v` meets the floor, with the arm of `Meets` last.
+pub predicate reflect meets_last(v: Verdict) -> Bool =
+  when v
+    is BelowFloor -> false
+    is Meets -> true
+
+--- Whether `v` falls below the floor, with the arm of `BelowFloor` last.
+pub predicate reflect short_last(v: Verdict) -> Bool =
+  when v
+    is Meets -> false
+    is BelowFloor -> true
+
+--- The verdict on `held` against `net`.
+pub assess(net: Cents, held: Cents) -> Verdict
+  ensures result is BelowFloor implies short_by(result, at_least: 1)
+=
+  if held >= net
+    Meets(headroom: held - net)
+  else
+    BelowFloor(shortfall: net - held)
+
+pub price(amount: Cents) -> Option[Cents]
+  requires amount >= 5
+  ensures priced_from(result, least: 5)
+=
+  Some(amount)
+
+pub settle(amount: Cents) -> Result[Cents, Text]
+  requires amount >= 5
+  ensures settled_from(result, least: 5)
+=
+  Ok(amount)
+
+pub clear(amount: Cents) -> Verdict
+  ensures not_short(result)
+=
+  Meets(headroom: amount)
+
+pub report_gap(gap: Cents) -> Report
+  requires gap > 0
+  ensures report_short(result)
+=
+  Report(inner: BelowFloor(shortfall: gap), reviewed: false)
+
+pub examine(gap: Cents) -> Outcome
+  requires gap >= 1
+  ensures outcome_short(result)
+=
+  Examined(verdict: BelowFloor(shortfall: gap))
+
+pub file(inner: Verdict) -> Filing
+  requires short_by(inner, at_least: 1)
+  ensures filing_short(result)
+=
+  Filed(report: Report(inner: inner, reviewed: true))
+
+pub hold(item: Int) -> Slot[Int]
+  requires item >= 1
+  ensures positive_slot(result)
+=
+  Held(item: item)
+
+pub plus(n: Int, right: Expr) -> Expr
+  requires n >= 1
+  ensures left_positive(result)
+=
+  Add(left: Lit(value: n), right: right)
+
+--- The contract of a caller: the hypothesis rules out `Meets`.
+pub shortfall_of(v: Verdict) -> Int
+  requires short_by(v, at_least: 1)
+  ensures result >= 1
+=
+  when v
+    is BelowFloor(shortfall) -> shortfall
+    is Meets -> 0
+
+pub call_it(gap: Cents) -> Int
+  requires gap >= 1
+=
+  shortfall_of(BelowFloor(shortfall: gap))
+
+--- No value is of both variants: only a tag that no value has takes both last arms.
+pub apart(v: Verdict) -> Verdict
+  ensures not (meets_last(result) and short_last(result))
+=
+  v
