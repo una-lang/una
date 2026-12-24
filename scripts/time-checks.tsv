@@ -86,6 +86,7 @@ hard-timeout	crates/una-itaty/tests/end_to_end.rs	*	deadlines of the product tha
 performance	crates/una-link/tests/elf_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 hard-timeout	crates/una-link/tests/link.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
 performance	crates/una-link/tests/scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
+hard-timeout	crates/una-mcp/tests/session.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
 hard-timeout	crates/una-project/tests/content.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
 performance	crates/una-project/tests/extents_scaling.rs	*	scaling bounds through assert_growth; warns until 1.0.0 through the policy of crates/una-cli/tests/common/timing.rs
 hard-timeout	crates/una-project/tests/project.rs	*	deadlines of the product that must fire, and guards against a hang or a runaway
