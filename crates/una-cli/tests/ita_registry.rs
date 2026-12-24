@@ -568,6 +568,52 @@ fn a_published_release_is_locked_fetched_yanked_and_audited() {
     assert!(out.contains("audit reports nothing as clean"), "{out}");
 }
 
+/// `spec/30 §3` rule 1 (#2903): a path need and a registry need of one package on one major line
+/// are U7008 at the second, in either order, by `una ita lock`, which writes nothing, and by
+/// `una check`, which has no lock and no release to read.
+#[test]
+fn a_path_need_beside_a_registry_need_on_one_major_line_is_refused() {
+    let (registry, _, _) = published_registry("path-and-registry");
+    let release = "  acme/ledger 0.3 from acme\n";
+    let local = "  acme/ledger as own from path \"deps/ledger\"\n    accept name\n";
+    for (name, needs, origins) in [
+        (
+            "registry-then-path",
+            format!("{release}{local}"),
+            "from path \"deps/ledger\" and from source acme",
+        ),
+        (
+            "path-then-registry",
+            format!("{local}{release}"),
+            "from source acme and from path \"deps/ledger\"",
+        ),
+    ] {
+        let (dir, _, itaoca) = project(name, &registry);
+        let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
+        std::fs::write(dir.join("ita.una"), manifest.replace(release, &needs)).unwrap();
+        std::fs::create_dir_all(dir.join("deps/ledger/src")).unwrap();
+        std::fs::write(
+            dir.join("deps/ledger/ita.una"),
+            "ita acme/ledger\n  version 0.3.5\n  edition 0.4\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("deps/ledger/src/ledger.una"),
+            "module ledger\n\npub total() -> Int = 4\n",
+        )
+        .unwrap();
+        let expected = format!("`acme/ledger` is needed twice on the major line 0.3, {origins}");
+        let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+        assert_eq!(status, 1, "{name}: {out}{err}");
+        assert!(err.contains("U7008"), "{name}: {err}");
+        assert!(err.contains(&expected), "{name}: {err}");
+        assert!(!dir.join("ita.lock").exists(), "{name}");
+        let (status, _, err) = una_in(&["una", "check", path(&dir)], &itaoca);
+        assert_eq!(status, 1, "{name}: {err}");
+        assert!(err.contains(&expected), "{name}: {err}");
+    }
+}
+
 /// A locked and fetched release, then a log grown by one entry and a fresh checkpoint written
 /// to the mirror, and `una ita lock` again: the lock's resolution point moves to the new size,
 /// where Itaoca holds the files and no provenance yet. Returns the package, the mirror, Itaoca

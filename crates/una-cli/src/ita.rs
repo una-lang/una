@@ -688,8 +688,9 @@ fn resolve_and_lock(
     // Consent missing (rule 25): reported after the review, with the flags that accept it.
     let mut consent: Vec<ProjectError> = Vec::new();
     let mut accept: Vec<String> = Vec::new();
-    // The root's path needs by package name and major line: a second one is refused, since the
-    // lock holds a package once on its major line (spec/30 §3 rule 1, §4 rules 2 and 3).
+    // The root's needs by package name and major line: a second one where either is a path
+    // need is refused, since the lock holds a package once on its major line (spec/30 §3
+    // rule 1, §4 rules 2 and 3).
     let mut taken = crate::package::TakenLines::new();
     for (index_of_need, need) in read.needs.iter().enumerate() {
         let refuse = |code: Code, message: String| ProjectError {
@@ -741,6 +742,10 @@ fn resolve_and_lock(
             else {
                 continue;
             };
+            if let Some(twice) = crate::package::needed_twice(&mut taken, need, &least, None) {
+                diagnostics.extend(located(sources, manifest_id, vec![twice]));
+                continue;
+            }
             let identity = Identity {
                 source: source.clone(),
                 name: need.name.value.to_string(),
@@ -820,7 +825,12 @@ fn resolve_and_lock(
             .as_ref()
             .and_then(|v| Version::parse_full(&v.value).ok())
             .and_then(|version| {
-                crate::package::needed_twice(&mut taken, need, &version, &dependency.dir)
+                crate::package::needed_twice(
+                    &mut taken,
+                    need,
+                    &version,
+                    Some(dependency.dir.as_str()),
+                )
             })
         {
             diagnostics.extend(located(sources, manifest_id, vec![twice]));

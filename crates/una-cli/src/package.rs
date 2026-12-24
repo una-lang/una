@@ -1279,7 +1279,7 @@ pub fn project(package: &Package) -> (Manifest, Vec<Diagnostic>) {
             .map(|id| parse_ita_lock(package.sources.file(id)).0);
         // The path dependencies: checked, then mounted with their package extents.
         let mut versions: BTreeMap<String, String> = BTreeMap::new();
-        // The path needs seen so far by package name and major line (spec/30 §3 rule 1).
+        // The needs seen so far by package name and major line (spec/30 §3 rule 1).
         let mut taken = TakenLines::new();
         for (index, need) in needs.iter().enumerate() {
             let refuse = |message: String| ProjectError {
@@ -1313,6 +1313,18 @@ pub fn project(package: &Package) -> (Manifest, Vec<Diagnostic>) {
                     continue;
                 }
             };
+            // A registry need's line is the one it writes, known whether or not its release
+            // loaded.
+            if registry_need
+                && let Some(twice) = need
+                    .version
+                    .as_ref()
+                    .and_then(|v| una_project::version::Version::parse(&v.value).ok())
+                    .and_then(|written| needed_twice(&mut taken, need, &written.version, None))
+            {
+                located(manifest_id, vec![twice]);
+                continue;
+            }
             let Some(dependency) = package
                 .dependencies
                 .iter()
@@ -1360,7 +1372,9 @@ pub fn project(package: &Package) -> (Manifest, Vec<Diagnostic>) {
                     .version
                     .as_ref()
                     .and_then(|v| una_project::version::Version::parse_full(&v.value).ok())
-                    .and_then(|version| needed_twice(&mut taken, need, &version, &dependency.dir))
+                    .and_then(|version| {
+                        needed_twice(&mut taken, need, &version, Some(dependency.dir.as_str()))
+                    })
             {
                 located(manifest_id, vec![twice]);
                 continue;
@@ -1674,35 +1688,44 @@ pub(crate) fn dependency_problems(
     problems
 }
 
-/// The root's path needs taken so far, by package name and major line, each with its directory.
-pub(crate) type TakenLines = BTreeMap<(String, una_project::version::Line), String>;
+/// The root's needs taken so far, by package name and major line, each with where it comes
+/// from (`path "<dir>"` or `source <name>`) and whether it is a path need.
+pub(crate) type TakenLines = BTreeMap<(String, una_project::version::Line), (String, bool)>;
 
-/// Two path needs of one package on one major line (spec/30 §3 rule 1): `ita.lock` holds each
-/// package once on its major line (§4 rules 2 and 3), so the second is U7008 at its need, before
-/// anything is mounted or written. `version` is the dependency's own full version and `dir` the
-/// need's directory. Two registry needs are left to the manifest check. O(log n) for n needs
-/// taken.
+/// Two root needs of one package on one major line where either is a path need (spec/30 §3
+/// rule 1): `ita.lock` holds each package once on its major line (§4 rules 2 and 3), so the
+/// second is U7008 at its need, before anything is mounted or written. Two registry needs are
+/// left to the manifest check (one source) and to resolution. `version` is the dependency's
+/// own full version for a path need, or the need's least version for a registry need; `dir`
+/// is the path need's directory. O(log n) for n needs taken.
 pub(crate) fn needed_twice(
     taken: &mut TakenLines,
     need: &ita::Need,
     version: &una_project::version::Version,
-    dir: &str,
+    dir: Option<&str>,
 ) -> Option<ProjectError> {
     let line = version.line();
+    let here = match (dir, need.origin.as_ref().map(|o| &o.value)) {
+        (Some(dir), _) => format!("path \"{dir}\""),
+        (None, Some(ita::Origin::Source(source))) => format!("source {source}"),
+        (None, _) => format!("source {}", una_project::ita::ITATY),
+    };
     match taken.entry((need.name.value.to_string(), line)) {
         std::collections::btree_map::Entry::Vacant(vacant) => {
-            vacant.insert(dir.to_owned());
+            vacant.insert((here, dir.is_some()));
             None
         }
-        std::collections::btree_map::Entry::Occupied(first) => Some(ProjectError {
-            code: Code::U7008,
-            range: need.range.clone(),
-            message: format!(
-                "`{}` is needed twice on the major line {line}, from path \"{dir}\" and from path \"{}\"; ita.lock holds a package once on its major line, so keep one of the needs",
-                need.name.value,
-                first.get()
-            ),
-        }),
+        std::collections::btree_map::Entry::Occupied(occupied) => {
+            let (first, path) = occupied.get();
+            (*path || dir.is_some()).then(|| ProjectError {
+                code: Code::U7008,
+                range: need.range.clone(),
+                message: format!(
+                    "`{}` is needed twice on the major line {line}, from {here} and from {first}; ita.lock holds a package once on its major line, so keep one of the needs",
+                    need.name.value
+                ),
+            })
+        }
     }
 }
 
