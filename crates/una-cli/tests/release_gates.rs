@@ -2671,7 +2671,7 @@ fn a_pre_release_has_a_summary_and_is_published_as_a_pre_release() {
     ] {
         std::fs::write(path, text).unwrap();
     }
-    let page = out.join("release-page.md");
+    let page = out.join("release-notes.md");
     let publish = |version: &str| {
         let output = Command::new("sh")
             .arg(root().join("scripts/release-publish.sh"))
@@ -2715,7 +2715,9 @@ fn a_pre_release_has_a_summary_and_is_published_as_a_pre_release() {
     let notes = format!(
         "# Una\n\nSee [limits]({files}/docs/guide/known-limits.md) and [all]({files}/CHANGELOG.md).\n\n## Changelog\n\n"
     );
-    let end = format!("\n{validation}\nThe archives were built from commit {commit}.\n");
+    let end = format!(
+        "\n{validation}\nThe archives were built locally from commit {commit} with `scripts/local-release.sh`.\n"
+    );
     assert_eq!(
         std::fs::read_to_string(&page).unwrap(),
         format!("{notes}- A change.\n{end}")
@@ -2729,14 +2731,40 @@ fn a_pre_release_has_a_summary_and_is_published_as_a_pre_release() {
             "{notes}Every change of this version, with its issue: [CHANGELOG.md]({files}/CHANGELOG.md).\n{end}"
         )
     );
-    // A missing part stops the script, and no page and no command are left.
-    for part in [
-        built.join("user-notes.md"),
-        built.join("notes.md"),
-        out.join("summary.md"),
+    // At the limit, the changelog still stands on the page; one byte more, and the link does.
+    std::fs::write(built.join("notes.md"), "").unwrap();
+    let around = notes.len() + end.len();
+    for (size, kept) in [(125_000, true), (125_001, false)] {
+        let section = format!("{}\n", "x".repeat(size - around - 1));
+        std::fs::write(built.join("notes.md"), &section).unwrap();
+        publish("0.4.0");
+        let text = std::fs::read_to_string(&page).unwrap();
+        assert_eq!(text.contains(&section), kept, "{size}");
+        assert_eq!(text.contains("Every change of this version"), !kept);
+    }
+    // Whatever stops the script leaves no page, no part of one and no command: a missing or an
+    // empty part, two commits, notes over the limit alone, a relative link it does not rewrite.
+    std::fs::write(built.join("notes.md"), "- A change.\n").unwrap();
+    let two = format!("{validation}- Commit: `{commit}`\n");
+    let long = "x".repeat(130_000);
+    for (part, text) in [
+        (built.join("user-notes.md"), None),
+        (built.join("notes.md"), None),
+        (out.join("summary.md"), None),
+        (built.join("user-notes.md"), Some("")),
+        (built.join("notes.md"), Some("")),
+        (out.join("summary.md"), Some("")),
+        (out.join("summary.md"), Some(two.as_str())),
+        (built.join("user-notes.md"), Some(long.as_str())),
+        (built.join("user-notes.md"), Some("See [this](0.3.9.md).\n")),
+        (built.join("user-notes.md"), Some("[this]: ../guide/x.md\n")),
     ] {
         let kept = std::fs::read(&part).unwrap();
-        std::fs::remove_file(&part).unwrap();
+        std::fs::write(&page, "the page of an earlier run").unwrap();
+        match text {
+            None => std::fs::remove_file(&part).unwrap(),
+            Some(text) => std::fs::write(&part, text).unwrap(),
+        }
         let output = Command::new("sh")
             .arg(root().join("scripts/release-publish.sh"))
             .arg("0.4.0")
@@ -2744,11 +2772,22 @@ fn a_pre_release_has_a_summary_and_is_published_as_a_pre_release() {
             .arg(&built)
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(1), "{}", part.display());
-        assert!(output.stdout.is_empty(), "{}", part.display());
-        assert!(!page.exists(), "{}", part.display());
+        let case = format!("{} {text:.40?}", part.display());
+        assert_eq!(output.status.code(), Some(1), "{case}");
+        assert!(output.stdout.is_empty(), "{case}");
+        let left: Vec<_> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().starts_with("release-notes"))
+            .collect();
+        assert!(left.is_empty(), "{case}: {left:?}");
         std::fs::write(&part, kept).unwrap();
     }
+    // Code is no link: a generic function of the notes keeps its brackets.
+    let code = "`f[T](x)`\n\n```una\npub caught[E](run: Int) -> Int = run\n```\n";
+    std::fs::write(built.join("user-notes.md"), code).unwrap();
+    publish("0.4.0");
+    assert!(std::fs::read_to_string(&page).unwrap().starts_with(code));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

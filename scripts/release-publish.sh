@@ -1,5 +1,6 @@
 #!/bin/sh
-# Writes the page of a release, OUT/release-page.md, and prints the command that publishes it
+# Writes the page of a release, OUT/release-notes.md, in the place of the file that
+# scripts/release-gates.sh wrote under that name, and prints the command that publishes it
 # (#717, #3531, docs/release-gates.md §4). The page holds, in this order:
 #   1. the user's notes of the version, BUILT/user-notes.md, with their relative links made links
 #      to the files of the tag;
@@ -26,8 +27,9 @@ fail() {
     echo "release publish: FAIL ($1)" >&2
     exit 1
 }
-page="$out/release-page.md"
+page="$out/release-notes.md"
 rm -f "$page"
+trap 'rm -f "$page.part" "$page.link"' EXIT
 for part in "$built/user-notes.md" "$built/notes.md" "$out/summary.md"; do
     [ -s "$part" ] || fail "no $part"
 done
@@ -35,14 +37,24 @@ commit=$(sed -n 's/^- Commit: `\([0-9a-f]\{40\}\)`$/\1/p' "$out/summary.md")
 [ "${#commit}" -eq 40 ] || fail "$out/summary.md names no single commit"
 
 files="https://github.com/una-lang/una/blob/v$version"
-# The page with the text of the file $1 as its changelog. The notes stand in docs/release-notes/.
-write_page() {
+# The user's notes, with their relative links made links to the tag. They stand in
+# docs/release-notes/. A relative link of a form that is not rewritten stops the script.
+linked_notes() {
     sed -e "s|](\.\./\.\./|]($files/|g" -e "s|](\.\./|]($files/docs/|g" "$built/user-notes.md"
+}
+left=$(linked_notes | awk '/^ *```/ { code = !code; next } !code' \
+    | sed -E -e 's/`[^`]*`//g' -e 's/\]\((https?:\/\/|#)[^)]*\)//g' \
+    | grep -E '\]\(|^ *\[[^]]+\]: *[^h ]|(href|src)="?\.' | head -n 1 || true)
+[ -z "$left" ] || fail "a relative link of the user's notes is not of the form ](../: $left"
+
+# The page with the text of the file $1 as its changelog.
+write_page() {
+    linked_notes
     printf '\n## Changelog\n\n'
     cat "$1"
     echo
     cat "$out/summary.md"
-    printf '\nThe archives were built from commit %s.\n' "$commit"
+    printf '\nThe archives were built locally from commit %s with `scripts/local-release.sh`.\n' "$commit"
 }
 write_page "$built/notes.md" > "$page.part"
 if [ "$(wc -c < "$page.part")" -gt 125000 ]; then
