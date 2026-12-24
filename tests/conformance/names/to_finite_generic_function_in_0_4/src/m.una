@@ -1,0 +1,10 @@
+-- test: in edition 0.4 a package function `to_finite` over a type parameter is an ordinary function, by its name and as a method, since the dense values and their built-in `to_finite` are of edition 0.5
+-- spec: spec/29 §17
+-- expect: ok
+module m
+
+pub to_finite[T](x: T) -> Option[T] = Some(x)
+
+pub by_name(x: Int) -> Option[Int] = to_finite(x)
+
+pub by_method(x: Int) -> Option[Int] = x.to_finite()

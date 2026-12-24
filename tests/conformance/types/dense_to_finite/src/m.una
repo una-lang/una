@@ -16,3 +16,10 @@ pub cube(t: Tensor[F64]) -> Option[Tensor[Finite64]] = t.to_finite()
 pub measured(a: Array[F64 of Meter]) -> Option[Array[F64 of Meter]] = a.to_finite()
 
 pub bounded(a: Array[Ratio]) -> Option[Array[Finite64]] = a.to_finite()
+
+-- The elements keep both their unit and `Finite64`: without the unit, they are `Finite64`.
+pub plain(a: Array[F64 of Meter]) -> Option[Array[Finite64]]
+=
+  when a.to_finite()
+    is Some(b) -> Some(b.magnitude())
+    is None -> None

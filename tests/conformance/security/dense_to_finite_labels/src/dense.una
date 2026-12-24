@@ -1,6 +1,9 @@
--- test: whether `to_finite` finds every element finite is decided by the elements, so for a matrix of secret elements it is secret, U4003 at a public sink, while the matrix's rows print
+-- test: whether `to_finite` finds every element finite is decided by the elements, so for a matrix, an array or a tensor of secret elements it is secret, U4003 at a public sink, and so is an element read from the value it holds, while the matrix's rows print
 -- spec: spec/29 §17
--- expect: error U4003 at src/dense.una:10:18
+-- expect: error U4003 at src/dense.una:13:18
+-- expect: error U4003 at src/dense.una:18:18
+-- expect: error U4003 at src/dense.una:23:18
+-- expect: error U4003 at src/dense.una:29:18
 module dense
 
 pub report(m: Matrix[secret F64]) -> Unit
@@ -8,3 +11,19 @@ pub report(m: Matrix[secret F64]) -> Unit
 =
   @console.print("{m.rows}")
   @console.print("{is_some(m.to_finite())}")
+
+pub report_array(a: Array[secret F64]) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{is_some(a.to_finite())}")
+
+pub report_tensor(t: Tensor[secret F64]) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{is_some(t.to_finite())}")
+
+pub report_element(m: Matrix[secret F64], other: Matrix[Finite64]) -> Unit
+  uses @console: Console[print]
+=
+  const held = m.to_finite().or_else(default: other)
+  @console.print("{held.at(row: 0, column: 0)}")

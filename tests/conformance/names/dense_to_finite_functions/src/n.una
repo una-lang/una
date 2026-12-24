@@ -1,0 +1,3 @@
+module n
+
+pub to_finite(x: Array[I32]) -> Bool = true

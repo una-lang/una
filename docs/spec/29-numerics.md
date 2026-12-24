@@ -326,6 +326,8 @@ Edition `0.5` (ADR 0120 rules 26 to 54, V4, IF2 to IF8). Everything in this sect
 
    `to_finite` (ADR 0120 rule 36) is on every `Array`, `Matrix` and `Tensor` of `F64` elements, refined or measured. The value inside `Some` is `x` itself, not a copy, and its element type is `Finite64` (§18 rule 9), in the unit of `x`'s elements when they are measured, so each element it gives is known to be finite: `get` on it goes where a `Finite64` is expected with no test of its own.
 
+   `x.to_finite()` on such a value resolves ahead of a function of that name. So that no call changes its meaning, a function `to_finite` that could take one, whose first parameter is an `Array`, a `Matrix` or a `Tensor` of `F64` elements, refined, measured or labeled, or of a type parameter, or is a type parameter, is U1002 at its name, with the rename as advice, and an import of one from a module of an earlier edition is U1002 at the name it imports. A function `to_finite` over another type, such as `F64`, is the package's own.
+
 10. **Product kernels** (`F64` elements):
 
     | Method | Contract | Definition |

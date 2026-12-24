@@ -1869,7 +1869,11 @@ impl<'a> Env<'a> {
     /// the Owner's signature), #3368. Each rule is
     /// the edition's of the module that declares or imports the function (ADR 0122 rule 49):
     /// a dependency of edition 0.4 may declare `to_decimal(n: Int)`, and a module of edition
-    /// 0.5 that imports it is U1002 at the import.
+    /// 0.5 that imports it is U1002 at the import. `to_finite` follows the same rule (ADR 0120
+    /// rule 36, ADR 0121 rules 4 and 5): the method of a dense value of `F64` elements resolves
+    /// ahead, so a function `to_finite` whose first parameter can take one, an `Array`, a
+    /// `Matrix` or a `Tensor` of `F64`, refined or measured, or of a type parameter, or a type
+    /// parameter itself, is U1002.
     fn no_function_to_decimal(&self, report: &mut Report<'_>) {
         if self.edition < Edition::V0_5 {
             return;
@@ -1886,22 +1890,30 @@ impl<'a> Env<'a> {
                 "to_f32" => {
                     integer || first.is_some_and(|ty| matches!(ty, Ty::F64 | Ty::Decimal(_)))
                 }
+                "to_finite" => first.is_some_and(|ty| match ty {
+                    Ty::Param(_) => true,
+                    Ty::Dense(Dense::Array | Dense::Matrix | Dense::Tensor, element) => {
+                        matches!(element.magnitude(), Ty::F64 | Ty::Param(_))
+                    }
+                    _ => false,
+                }),
                 _ => false,
             }
         };
         // The conversion, and the first parameters it is built in for.
-        let what = |name: &str| {
-            if name == "to_f32" {
-                (
-                    "`to_f32` on an integer, an `F64` or a `Decimal[s]`",
-                    "an integer, an `F64`, a `Decimal[s]` or a type parameter",
-                )
-            } else {
-                (
-                    "`to_decimal` on an integer or a float",
-                    "an integer, an `F64`, an `F32` or a type parameter",
-                )
-            }
+        let what = |name: &str| match name {
+            "to_f32" => (
+                "`to_f32` on an integer, an `F64` or a `Decimal[s]`",
+                "an integer, an `F64`, a `Decimal[s]` or a type parameter",
+            ),
+            "to_finite" => (
+                "`to_finite` on an `Array`, a `Matrix` or a `Tensor` of `F64` elements",
+                "a dense value of `F64` elements or of a type parameter, or for a type parameter",
+            ),
+            _ => (
+                "`to_decimal` on an integer or a float",
+                "an integer, an `F64`, an `F32` or a type parameter",
+            ),
         };
         for def in &self.functions {
             let FnAst::Function(function) = def.ast else {
@@ -1935,7 +1947,7 @@ impl<'a> Env<'a> {
             for import in &module.tree.imports {
                 for ident in &import.names {
                     let name = module.interner.resolve(ident.name);
-                    if name != "to_decimal" && name != "to_f32" {
+                    if !matches!(name, "to_decimal" | "to_f32" | "to_finite") {
                         continue;
                     }
                     let Some(Entity::Function(id)) = module.imports.get(name) else {

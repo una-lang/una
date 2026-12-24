@@ -1,0 +1,3 @@
+module e
+
+pub to_finite[T](x: Array[T]) -> Bool = true

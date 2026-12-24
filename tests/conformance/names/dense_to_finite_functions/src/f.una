@@ -1,0 +1,3 @@
+module f
+
+pub to_finite[T](x: T) -> Bool = true

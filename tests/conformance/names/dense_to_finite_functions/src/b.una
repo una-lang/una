@@ -1,0 +1,5 @@
+module b
+
+pub measure Meter
+
+pub to_finite(x: Matrix[F64 of Meter]) -> Bool = true

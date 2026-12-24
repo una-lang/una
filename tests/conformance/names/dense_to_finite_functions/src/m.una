@@ -1,0 +1,13 @@
+-- test: in edition 0.5 a package function `to_finite` that could take a dense value of `F64` elements is U1002 at its name, since `x.to_finite()` of one is built in and resolves ahead of it: an `Array`, a measured `Matrix`, a `Tensor` of a refined `F64`, an `Array` of secret elements, an `Array` of a type parameter, and a type parameter; one over an `F64` or over an `Array` of integers is the package's own (ADR 0120 rule 36, ADR 0121 rules 4 and 5)
+-- spec: spec/29 §17
+-- expect: error U1002 at src/a.una:3:5
+-- expect: error U1002 at src/b.una:5:5
+-- expect: error U1002 at src/c.una:5:5
+-- expect: error U1002 at src/d.una:3:5
+-- expect: error U1002 at src/e.una:3:5
+-- expect: error U1002 at src/f.una:3:5
+module m
+
+pub to_finite(x: F64) -> Option[F64] = if x.is_finite() then Some(x) else None
+
+pub by_method(x: F64) -> Option[F64] = x.to_finite()
