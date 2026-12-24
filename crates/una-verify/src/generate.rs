@@ -151,6 +151,10 @@ pub struct Site {
     /// repairs are those of ADR 0109 rule 3: a guard, a refinement of the operands, a
     /// fixed-width type, or the wrapping or saturating methods of one.
     pub int: bool,
+    /// Whether the obligation is an `overflow` one on the coefficient of a decimal in a
+    /// `systems` package, whose repairs are a guard and a refinement of the operands (ADR 0120
+    /// rule 19).
+    pub decimal: bool,
     /// For an `overflow` obligation over the result of a prelude call that states no bound on
     /// it, as `sum`'s, the callee: a refutation sets that result freely, so it is no run, and
     /// the obligation is unknown (ADR 0109 rule 3).
@@ -1709,6 +1713,30 @@ impl<'p, 'i> Walker<'p, 'i> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '_')
     }
 
+    /// Whether the operand of unary `-` at `span` is written as a float literal, inside
+    /// parentheses or not, as the checker reads one (`decimal::plain_literal` in `una-check`):
+    /// a constant's name and a constant expression are not one. Linear in the operand's text.
+    fn written_decimal(&self, span: Option<&Span>) -> bool {
+        let Some(span) = span else {
+            return false;
+        };
+        let text = self.text(*span);
+        let mut written = text.trim();
+        while written.starts_with('(') && written.ends_with(')') {
+            written = written[1..written.len() - 1].trim();
+        }
+        let mut before = ' ';
+        written.starts_with(|c: char| c.is_ascii_digit())
+            && written.chars().all(|c| {
+                // A sign belongs to the literal only right after the exponent's letter.
+                let part = c.is_ascii_digit()
+                    || matches!(c, '_' | '.' | 'e' | 'E')
+                    || (matches!(c, '-' | '+') && matches!(before, 'e' | 'E'));
+                before = c;
+                part
+            })
+    }
+
     // ----- declarations -----
 
     fn function(&mut self, fun: &'p Fun) {
@@ -3032,6 +3060,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                     std::rc::Rc::make_mut(&mut ctx.divisions).push((divisor.f.clone(), *span));
                 }
                 self.decimal_sites(*prim, args, &values, arg_spans, *span, ctx);
+                self.coefficient_sites(*prim, args, &values, arg_spans, &x, *span, ctx);
                 self.fixed_sites(ty, *prim, args, &values, arg_spans, *span, ctx);
                 if let Prim::Fixed(op, int) = prim {
                     self.fixed_facts(*op, *int, args, &values, &x.f, ctx);
@@ -5818,6 +5847,174 @@ impl<'p, 'i> Walker<'p, 'i> {
         }
     }
 
+    /// The `overflow` obligation of an operation of `Decimal` in a `systems` package (ADR 0120
+    /// rule 19): the coefficient it computes, over the operands' coefficients as
+    /// [`Walker::decimal`] encodes it, lies in the tagged range, [`INT_LEAST`] to
+    /// [`INT_GREATEST`], as the result of an `Int` operation does (ADR 0109 rule 3). `to_int()`
+    /// computes an `Int`, and `to_decimal()` takes an `I64` or a `U64`, which can lie outside
+    /// that range, as `to_int()` of one does. Comparisons and `coefficient()` compute no
+    /// coefficient. A value that enters from a text, a `Json` or a float is an entry point,
+    /// which carries none, as `parse_int`'s. The operands are bounded by nothing here but what
+    /// the hypotheses say. Constant work per operation beyond the obligation itself.
+    #[allow(clippy::too_many_arguments)]
+    fn coefficient_sites(
+        &mut self,
+        prim: Prim,
+        args: &[Atom],
+        values: &[Tv],
+        arg_spans: &[Span],
+        x: &Tv,
+        span: Span,
+        ctx: &Ctx,
+    ) {
+        let Prim::Decimal(op) = prim else {
+            return;
+        };
+        if self.profile != Profile::Systems {
+            return;
+        }
+        // Every operation is named, so that a new one says whether it computes a coefficient.
+        let computes = match op {
+            DecimalOp::Add(..)
+            | DecimalOp::Sub(..)
+            | DecimalOp::Mul
+            | DecimalOp::Widen(..)
+            | DecimalOp::Rescale(..)
+            | DecimalOp::RescaleExact(..)
+            | DecimalOp::Divide(..)
+            | DecimalOp::Remainder(..)
+            | DecimalOp::ToInt(_)
+            | DecimalOp::Abs => true,
+            // A negated literal is one literal (`spec/18 §3` rule 5), as the checker reads it.
+            DecimalOp::Neg => {
+                !(matches!(args.first(), Some(Atom::Decimal { .. }))
+                    && self.written_decimal(arg_spans.first()))
+            }
+            DecimalOp::FromInt => matches!(
+                values.first().map(|v| &v.ty),
+                Some(Type::Base {
+                    base: Base::Fixed(IntType::I64 | IntType::U64),
+                    ..
+                })
+            ),
+            DecimalOp::Eq(..)
+            | DecimalOp::Ne(..)
+            | DecimalOp::Lt(..)
+            | DecimalOp::Le(..)
+            | DecimalOp::Gt(..)
+            | DecimalOp::Ge(..)
+            | DecimalOp::Coefficient
+            | DecimalOp::FromF64(_)
+            | DecimalOp::ToF64(_)
+            | DecimalOp::FromF32(_)
+            | DecimalOp::ToF32(_)
+            | DecimalOp::ToText(_)
+            | DecimalOp::Parse(_)
+            | DecimalOp::FromJson(_)
+            | DecimalOp::ToJson(_) => false,
+        };
+        if !computes {
+            return;
+        }
+        let scale = decimal_scale(&x.ty).unwrap_or(0);
+        // An operation with no term is still not proven: its obligation is over the result,
+        // which nothing bounds.
+        let (exact, of) = match self.decimal(op, values) {
+            Some(exact) => (exact, OverflowOf::Decimal(scale)),
+            None => (x.f.clone(), OverflowOf::Unbounded(op.as_str())),
+        };
+        let guard = self.coefficient_guard(op, values, arg_spans);
+        self.overflow_site(exact, (INT_LEAST, INT_GREATEST), guard, of, span, ctx);
+    }
+
+    /// The guard of the `overflow` obligation of `op` (ADR 0120 rule 19): it bounds the
+    /// operands by value, as in `a >= -1.00 and a <= 1.00`, never the result, whose test would
+    /// be an operation of its own. For `+` and `-`, each aligned coefficient in -(2^61 - 1) to
+    /// 2^61 - 1; for a product by a literal, the other factor; for the other operations, the
+    /// receiver, when a divisor is a literal. `None` when no such test proves the goal: a
+    /// product or a quotient of two values, which the encoding leaves uninterpreted
+    /// (`spec/12 §2`), or a scale so much larger that no nonzero operand fits.
+    fn coefficient_guard(
+        &self,
+        op: DecimalOp,
+        values: &[Tv],
+        arg_spans: &[Span],
+    ) -> Option<String> {
+        let written = |i: usize| arg_spans.get(i).map(|s| self.text(*s));
+        // The coefficient of a literal operand; one past `i128` counts as its greatest value.
+        let literal = |i: usize| -> Option<i128> {
+            match literal_int(self.literal(values.get(i)?.f.clone())) {
+                F::Int(digits) => Some(digits.parse::<i128>().unwrap_or(i128::MAX)),
+                _ => None,
+            }
+        };
+        // The greatest coefficient that stays within `bound` once multiplied by 10^k.
+        let aligned = |bound: i128, k: u8| {
+            10i128
+                .checked_pow(u32::from(k))
+                .map_or(0, |power| bound / power)
+        };
+        let bounds = match op {
+            DecimalOp::Add(a, b) | DecimalOp::Sub(a, b) => {
+                let half = (1i128 << 61) - 1;
+                let m = a.max(b);
+                vec![(0, aligned(half, m - a)), (1, aligned(half, m - b))]
+            }
+            DecimalOp::Mul => {
+                let (value, factor) = match (literal(0), literal(1)) {
+                    (None, Some(factor)) => (0, factor),
+                    (Some(factor), None) => (1, factor),
+                    _ => return None,
+                };
+                vec![(value, INT_GREATEST.checked_div(factor.checked_abs()?)?)]
+            }
+            DecimalOp::Widen(a, s) => vec![(0, aligned(INT_GREATEST, s.saturating_sub(a)))],
+            // The magnitude of the result is at most the operand's.
+            DecimalOp::Neg
+            | DecimalOp::Abs
+            | DecimalOp::Rescale(..)
+            | DecimalOp::RescaleExact(..)
+            | DecimalOp::ToInt(_) => vec![(0, INT_GREATEST)],
+            DecimalOp::Divide(a, b, s) => {
+                literal(1)?;
+                let k = b.saturating_add(s).saturating_sub(a);
+                vec![(0, aligned(INT_GREATEST, k))]
+            }
+            // The remainder is at most the receiver in magnitude, at its own scale.
+            DecimalOp::Remainder(a, b, s) => {
+                literal(1)?;
+                let t = una_core::decimal::remainder_scale(a, b, s);
+                vec![(0, aligned(INT_GREATEST, t.saturating_sub(a)))]
+            }
+            DecimalOp::FromInt => {
+                return Some(format!("{} in {INT_LEAST}..{INT_GREATEST}", written(0)?));
+            }
+            _ => return None,
+        };
+        let mut tests = Vec::new();
+        for (i, bound) in bounds {
+            if bound == 0 {
+                return None;
+            }
+            // A literal within its bound needs no test; no test helps one beyond it.
+            if let Some(value) = literal(i) {
+                if value.unsigned_abs() > bound.unsigned_abs() {
+                    return None;
+                }
+                continue;
+            }
+            let scale = decimal_scale(&values.get(i)?.ty)?;
+            // A decimal literal has a point, at scale 0 too (ADR 0120 rule 12).
+            let mut limit = coefficient_text(bound, scale);
+            if scale == 0 {
+                limit.push_str(".0");
+            }
+            let operand = written(i)?;
+            tests.push(format!("{operand} >= -{limit} and {operand} <= {limit}"));
+        }
+        (!tests.is_empty()).then(|| tests.join(" and "))
+    }
+
     /// The obligations of a primitive of fixed-width integers (`spec/18 §3`, `§5`): an
     /// `overflow` obligation for arithmetic whose result has a fixed-width type and for a
     /// narrowing conversion, and the precondition `0 <= n and n < width` of a shift. Unary `-`
@@ -6160,11 +6357,22 @@ impl<'p, 'i> Walker<'p, 'i> {
             return;
         }
         let goal = within(exact, least, greatest);
-        let text = format!("{} in {least}..{greatest}", self.text(span));
+        // A decimal's range is shown by value, at the scale of the result.
+        let shown = |bound: i128| match of {
+            OverflowOf::Decimal(scale) => coefficient_text(bound, scale),
+            _ => bound.to_string(),
+        };
+        let text = format!(
+            "{} in {}..{}",
+            self.text(span),
+            shown(least),
+            shown(greatest)
+        );
         let mut assertions: Vec<F> = ctx.hyps.iter().map(|h| h.f.clone()).collect();
         let mut place = self.place(ObligationKind::Overflow, Some(&goal));
         place.guard = guard;
-        place.int = !matches!(of, OverflowOf::Fixed);
+        place.int = matches!(of, OverflowOf::Int | OverflowOf::Unbounded(_));
+        place.decimal = matches!(of, OverflowOf::Decimal(_));
         if let OverflowOf::Unbounded(callee) = of {
             place.unbounded = Some(callee.to_owned());
         }
@@ -7849,6 +8057,7 @@ impl<'p, 'i> Walker<'p, 'i> {
                 function_value: None,
                 guard: None,
                 int: false,
+                decimal: false,
                 unbounded: None,
                 unknown: None,
                 effect: None,
@@ -7886,6 +8095,7 @@ impl<'p, 'i> Walker<'p, 'i> {
             effect: None,
             guard: None,
             int: false,
+            decimal: false,
             unbounded: None,
             unknown: None,
         }
@@ -9357,9 +9567,29 @@ enum OverflowOf<'a> {
     Fixed,
     /// `Int` in a `systems` package (ADR 0109 rule 3).
     Int,
+    /// The coefficient of a decimal of this scale in a `systems` package (ADR 0120 rule 19);
+    /// scale 0 for the `Int` of `to_int()`.
+    Decimal(u8),
     /// The result of the named prelude function in a `systems` package, which states no bound
     /// on it.
     Unbounded(&'a str),
+}
+
+/// The scale of `ty` when it is a `Decimal[s]`.
+fn decimal_scale(ty: &Type) -> Option<u8> {
+    match ty {
+        Type::Base {
+            base: Base::Decimal(scale),
+            ..
+        } => Some(*scale),
+        _ => None,
+    }
+}
+
+/// The value of the coefficient `bound` at scale `scale`, as a decimal is written.
+fn coefficient_text(bound: i128, scale: u8) -> String {
+    let digits = bound.to_string();
+    una_core::decimal::render_digits(&digits, scale).unwrap_or(digits)
 }
 
 /// The guard that states the `overflow` goal of the arithmetic primitive `prim` with its
@@ -10986,6 +11216,248 @@ mod tests {
                 .all(|o| o.kind != ObligationKind::Overflow),
             "{:?}",
             obligations.iter().map(|o| &o.goal).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn decimal_operations_of_a_systems_package_have_overflow_obligations() {
+        // ADR 0120 rule 19: in `systems`, each operation that computes a coefficient carries an
+        // `overflow` obligation whose goal is the coefficient's tagged range, written by value
+        // at the scale of the result, with a guard that bounds the operands by value. A
+        // comparison, `coefficient()`, a negated literal and `to_decimal()` of an `Int` carry
+        // none. In `app`, no operation does.
+        let text = "x + z\nx * y\nx * 100.0\n-x\n-2.5\nx.abs()\nx.widen(scale: 4)\nz.rescale_exact(scale: 2)\nx == y\nx.coefficient()\nu.to_decimal()\ni.to_decimal()\nx.widen(scale: 38)\n";
+        let mut sources = SourceDb::new();
+        let file = sources.add("m.una", text.as_bytes());
+        let decimal = |scale: u8| base(Base::Decimal(scale));
+        let var = |name: &str| Atom::Var(name.to_owned());
+        let literal = |coefficient: &str, scale: u8| Atom::Decimal {
+            coefficient: coefficient.to_owned(),
+            scale,
+        };
+        // Each operation as it is written, with its operands' texts.
+        let operations = [
+            (
+                "x + z",
+                DecimalOp::Add(2, 4),
+                decimal(4),
+                vec![("x", var("x")), ("z", var("z"))],
+            ),
+            (
+                "x * y",
+                DecimalOp::Mul,
+                decimal(4),
+                vec![("x", var("x")), ("y", var("y"))],
+            ),
+            (
+                "x * 100.0",
+                DecimalOp::Mul,
+                decimal(3),
+                vec![("x", var("x")), ("100.0", literal("1000", 1))],
+            ),
+            ("-x", DecimalOp::Neg, decimal(2), vec![("x", var("x"))]),
+            (
+                "-2.5",
+                DecimalOp::Neg,
+                decimal(1),
+                vec![("2.5", literal("25", 1))],
+            ),
+            ("x.abs()", DecimalOp::Abs, decimal(2), vec![("x", var("x"))]),
+            (
+                "x.widen(scale: 4)",
+                DecimalOp::Widen(2, 4),
+                decimal(4),
+                vec![("x", var("x"))],
+            ),
+            (
+                "z.rescale_exact(scale: 2)",
+                DecimalOp::RescaleExact(4, 2),
+                decimal(2),
+                vec![("z", var("z"))],
+            ),
+            (
+                "x == y",
+                DecimalOp::Eq(2, 2),
+                base(Base::Bool),
+                vec![("x", var("x")), ("y", var("y"))],
+            ),
+            (
+                "x.coefficient()",
+                DecimalOp::Coefficient,
+                base(Base::Int),
+                vec![("x", var("x"))],
+            ),
+            (
+                "u.to_decimal()",
+                DecimalOp::FromInt,
+                decimal(0),
+                vec![("u", var("u"))],
+            ),
+            (
+                "i.to_decimal()",
+                DecimalOp::FromInt,
+                decimal(0),
+                vec![("i", var("i"))],
+            ),
+            (
+                "x.widen(scale: 38)",
+                DecimalOp::Widen(2, 38),
+                decimal(38),
+                vec![("x", var("x"))],
+            ),
+        ];
+        let whole = Span::new(file, 0, 1);
+        let mut body = Expr::Atom {
+            atom: Atom::Unit,
+            span: whole,
+        };
+        for (index, (written, op, ty, operands)) in operations.iter().enumerate().rev() {
+            let start = text.find(written).unwrap();
+            let span = Span::new(file, start, start + written.len());
+            let arg_spans = operands
+                .iter()
+                .map(|(operand, _)| {
+                    let at = start + written.find(operand).unwrap();
+                    Span::new(file, at, at + operand.len())
+                })
+                .collect();
+            body = Expr::Let {
+                name: format!("%{index}"),
+                ty: ty.clone(),
+                value: Box::new(Bound::Rhs(Rhs::Prim {
+                    prim: Prim::Decimal(*op),
+                    args: operands.iter().map(|(_, atom)| atom.clone()).collect(),
+                    arg_spans,
+                    span,
+                })),
+                body: Box::new(body),
+                span,
+                written: false,
+            };
+        }
+        let program = |profile: Profile| Program {
+            profile,
+            modules: vec![una_core::Module {
+                path: "m".to_owned(),
+                decls: vec![Decl::Fun(Box::new(Fun {
+                    name: "f".to_owned(),
+                    type_params: Vec::new(),
+                    constraints: Vec::new(),
+                    params: vec![
+                        ("x".to_owned(), decimal(2)),
+                        ("y".to_owned(), decimal(2)),
+                        ("z".to_owned(), decimal(4)),
+                        ("u".to_owned(), base(Base::Fixed(IntType::U64))),
+                        ("i".to_owned(), base(Base::Int)),
+                    ],
+                    result: base(Base::Unit),
+                    edits: 0,
+                    uses: Vec::new(),
+                    uses_of: Vec::new(),
+                    locks: Vec::new(),
+                    fails: None,
+                    error: None,
+                    requires: Vec::new(),
+                    ensures: Vec::new(),
+                    body: body.clone(),
+                    span: whole,
+                    public: false,
+                }))],
+                examples: Vec::new(),
+                constants: Vec::new(),
+                ..una_core::Module::default()
+            }],
+            ..Program::default()
+        };
+        let systems = program(Profile::Systems);
+        let obligations = super::obligations(&systems, &sources, SourceLayout::Joined).unwrap();
+        let overflow: Vec<(&str, Option<&str>)> = obligations
+            .iter()
+            .filter(|o| o.kind == ObligationKind::Overflow)
+            .map(|o| {
+                assert!(o.site.decimal && !o.site.int, "{}", o.goal);
+                (o.goal.as_str(), o.site.guard.as_deref())
+            })
+            .collect();
+        // 2^62 is 4611686018427387904, and 2^61 - 1 is 2305843009213693951.
+        assert_eq!(
+            overflow,
+            [
+                (
+                    "x + z in -461168601842738.7904..461168601842738.7903",
+                    Some(
+                        "x >= -230584300921369.39 and x <= 230584300921369.39 and z >= -230584300921369.3951 and z <= 230584300921369.3951"
+                    ),
+                ),
+                ("x * y in -461168601842738.7904..461168601842738.7903", None),
+                (
+                    "x * 100.0 in -4611686018427387.904..4611686018427387.903",
+                    Some("x >= -46116860184273.87 and x <= 46116860184273.87"),
+                ),
+                (
+                    "-x in -46116860184273879.04..46116860184273879.03",
+                    Some("x >= -46116860184273879.03 and x <= 46116860184273879.03"),
+                ),
+                (
+                    "x.abs() in -46116860184273879.04..46116860184273879.03",
+                    Some("x >= -46116860184273879.03 and x <= 46116860184273879.03"),
+                ),
+                (
+                    "x.widen(scale: 4) in -461168601842738.7904..461168601842738.7903",
+                    Some("x >= -461168601842738.79 and x <= 461168601842738.79"),
+                ),
+                (
+                    "z.rescale_exact(scale: 2) in -46116860184273879.04..46116860184273879.03",
+                    Some("z >= -461168601842738.7903 and z <= 461168601842738.7903"),
+                ),
+                (
+                    "u.to_decimal() in -4611686018427387904..4611686018427387903",
+                    Some("u in -4611686018427387904..4611686018427387903"),
+                ),
+                (
+                    "x.widen(scale: 38) in -0.00000000000000000004611686018427387904..0.00000000000000000004611686018427387903",
+                    None,
+                ),
+            ]
+        );
+        // The repairs name no fixed-width type and no wrapping, which a decimal has not.
+        let refuted = crate::run::Outcome {
+            status: una_diag::ObligationStatus::Refuted,
+            reason: None,
+            cached: false,
+            path: None,
+            bindings: Vec::new(),
+            division: None,
+            values_error: None,
+        };
+        let negation = obligations
+            .iter()
+            .find(|o| o.goal.starts_with("-x in"))
+            .unwrap();
+        let diagnostics = crate::report::diagnostics(
+            std::slice::from_ref(negation),
+            std::slice::from_ref(&refuted),
+            &sources,
+            una_diag::ManifestKind::Toml,
+        );
+        let repairs: Vec<&str> = diagnostics[0]
+            .repairs
+            .iter()
+            .map(|r| r.description.as_str())
+            .collect();
+        assert_eq!(
+            repairs,
+            [
+                "guard the operation with `if x >= -46116860184273879.03 and x <= 46116860184273879.03`",
+                "bound the operands with a refined kind, as `kind Amount = Decimal[2] in -999_999.99..999_999.99` for a parameter or a field, so that the exact result stays in the range",
+            ]
+        );
+        let app = program(Profile::App);
+        let obligations = super::obligations(&app, &sources, SourceLayout::Joined).unwrap();
+        assert!(
+            obligations
+                .iter()
+                .all(|o| o.kind != ObligationKind::Overflow)
         );
     }
 

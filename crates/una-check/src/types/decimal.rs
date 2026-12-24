@@ -6,10 +6,11 @@
 //! A decimal value is its coefficient in the refinement language and in the verifier (V2), so
 //! literals, `+`, `-`, unary `-`, comparisons and `*` by a literal are terms; the methods are
 //! code only (U2014 in a clause), with the obligations they carry: `division` for `divide`
-//! and `remainder`, a `precondition` for `rescale_exact`.
+//! and `remainder`, a `precondition` for `rescale_exact`, and, in a `systems` package, an
+//! `overflow` for each operation that computes a coefficient (rule 19).
 
 use una_core::decimal::{self, Literal as DecimalLiteral, MAX_SCALE};
-use una_core::{DecimalOp, Prim};
+use una_core::{DecimalOp, IntType, Prim};
 use una_diag::{Code, ObligationKind};
 use una_project::Edition;
 use una_syntax::Span;
@@ -31,6 +32,16 @@ pub(crate) fn is_float_literal(expr: &Expr) -> bool {
             op: UnaryOp::Neg,
             operand,
         } => is_float_literal(operand),
+        _ => false,
+    }
+}
+
+/// Whether `expr` is a float literal, inside parentheses or not: its negation is one literal
+/// (`spec/18 §3` rule 5).
+pub(crate) fn plain_literal(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Literal(Literal::Float(_)) => true,
+        ExprKind::Paren(inner) => plain_literal(inner),
         _ => false,
     }
 }
@@ -426,6 +437,14 @@ impl Checker<'_, '_, '_> {
                     );
                     self.unchecked_args(args);
                 }
+                // ADR 0109 rule 3, ADR 0120 rule 19: an `I64` or a `U64` can lie outside the
+                // tagged range, so its coefficient carries an `overflow` obligation in a
+                // `systems` package, as `to_int()` does.
+                if matches!(receiver.magnitude(), Ty::Fixed(IntType::I64 | IntType::U64))
+                    && self.int_word()
+                {
+                    self.obligation(ObligationKind::Overflow, span, None);
+                }
                 self.resolved(span, Res::IntMethod(Prim::Decimal(DecimalOp::FromInt)));
                 Some(Ty::Decimal(0).in_unit(unit.as_ref()).with_label(&label))
             }
@@ -490,6 +509,12 @@ impl Checker<'_, '_, '_> {
                 }
                 let result =
                     self.decimal_method_args(a, method, args, span, &mut label, unit.as_ref())?;
+                // ADR 0120 rule 19: a method that computes a coefficient, or the integer of
+                // `to_int`, carries an `overflow` obligation in a `systems` package;
+                // `coefficient()` computes nothing, and the floats have no coefficient.
+                if method != "coefficient" {
+                    self.int_overflow_site(&result, span);
+                }
                 Some(result.with_label(&label))
             }
             _ => None,

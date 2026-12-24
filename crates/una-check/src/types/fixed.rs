@@ -215,14 +215,15 @@ impl Checker<'_, '_, '_> {
     }
 
     /// Records the `overflow` obligation of an operator or a conversion of type `ty` at `span`:
-    /// on a fixed-width type as [`Self::overflow_site`] does, and on `Int`, or a measured `Int`,
-    /// in a `systems` package (ADR 0109 rule 3). Called by the arithmetic operators, unary `-`
-    /// and `convert()`, not by the element-wise operators of dense values.
+    /// on a fixed-width type as [`Self::overflow_site`] does, and on `Int` or a decimal, whose
+    /// coefficient is an `Int`, measured or not, in a `systems` package (ADR 0109 rule 3, ADR
+    /// 0120 rule 19). Called by the arithmetic operators, unary `-`, `convert()` and the
+    /// methods of `Decimal`, not by the element-wise operators of dense values.
     pub(crate) fn int_overflow_site(&mut self, ty: &Ty, span: Span) {
         if self.exact_integers() {
             return;
         }
-        let int = matches!(self.resolve(ty).magnitude(), Ty::Int);
+        let int = matches!(self.resolve(ty).magnitude(), Ty::Int | Ty::Decimal(_));
         if int && self.int_word() {
             self.obligation(ObligationKind::Overflow, span, None);
         } else {
@@ -604,6 +605,11 @@ impl Checker<'_, '_, '_> {
                             number: ConvertNumber::Decimal(*scale),
                         }
                     };
+                    // The product of the coefficient by k, in a `systems` package (ADR 0120
+                    // rule 19).
+                    if k > 1 {
+                        self.int_overflow_site(magnitude, span);
+                    }
                     self.resolved(span, op);
                     Some(measured)
                 }

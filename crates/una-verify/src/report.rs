@@ -365,6 +365,17 @@ fn repairs(obligation: &Obligation, manifest: ManifestKind) -> Vec<Repair> {
         ObligationKind::Overflow if site.int => {
             candidates.extend(int_overflow_repairs(site.guard.as_deref()));
         }
+        // ADR 0120 rule 19: on the coefficient of a decimal in a `systems` package, guard the
+        // operation or refine its operands. A decimal has no fixed-width type and no wrapping.
+        ObligationKind::Overflow if site.decimal => {
+            if let Some(guard) = &site.guard {
+                candidates.push((None, format!("guard the operation with `if {guard}`")));
+            }
+            candidates.push((
+                None,
+                "bound the operands with a refined kind, as `kind Amount = Decimal[2] in -999_999.99..999_999.99` for a parameter or a field, so that the exact result stays in the range".to_owned(),
+            ));
+        }
         // `spec/18 §3`: guard the operation, give the value a wider type, or name the
         // wrapping or saturating arithmetic that is meant.
         ObligationKind::Overflow => {

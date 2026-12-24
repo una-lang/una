@@ -1,0 +1,76 @@
+-- test: in a `systems` package, a refinement, a guard or a `requires` that bounds the operands proves the `overflow` obligation of each operation on a decimal; comparisons across scales, `coefficient()`, a negated literal, `to_decimal()` of a type of at most 32 bits, values read from JSON, clauses and `reflect` bodies carry none (ADR 0120 rule 19, ADR 0109 rule 3)
+-- spec: spec/29 §16
+-- expect: ok
+module decimals
+
+pub measure Meter
+
+pub measure Kilometer = 1000 * Meter
+
+pub kind Amount = Decimal[2] in -999_999_999.99..999_999_999.99
+
+pub add(a: Amount, b: Amount) -> Decimal[2] = a + b
+
+pub aligned(a: Amount, b: Decimal[4]) -> Decimal[4]
+  requires b >= -1.0 and b <= 1.0
+=
+  a - b
+
+-- The guard that the diagnostic proposes for `a + b`.
+pub guarded(a: Decimal[2], b: Decimal[2]) -> Decimal[2]
+=
+  if a >= -23058430092136939.51 and a <= 23058430092136939.51 and b >= -1.0 and b <= 1.0
+    a + b
+  else
+    0.00
+
+pub with_tax(a: Amount) -> Decimal[2] = (a * 1.08).rescale(scale: 2, rounding: HalfEven)
+
+pub credit(a: Amount) -> Decimal[2] = -a
+
+pub distance(a: Amount) -> Decimal[2] = a.abs()
+
+pub widened(a: Amount) -> Decimal[4] = a.widen(scale: 4)
+
+pub exact(a: Amount) -> Decimal[2] = a.widen(scale: 4).rescale_exact(scale: 2)
+
+pub whole(a: Amount) -> Int = a.to_int(rounding: TowardZero)
+
+pub third(a: Amount) -> Decimal[2] = a.divide(by: 3.00, scale: 2, rounding: HalfEven)
+
+-- The remainder of a division by 3.00 is less than 3.00 for every `a`.
+pub left(a: Decimal[2]) -> Decimal[2] = a.remainder(by: 3.00, scale: 0)
+
+pub counted(n: U64) -> Decimal[0]
+  requires n <= 1000
+=
+  n.to_decimal()
+
+pub to_meters(d: Decimal[2] of Kilometer) -> Decimal[2] of Meter
+  requires d.magnitude() >= -1.0 and d.magnitude() <= 1.0
+=
+  d.convert()
+
+-- No obligation: a comparison computes no coefficient that the program keeps.
+pub cheaper(a: Decimal[2], b: Decimal[4]) -> Bool = a < b
+
+-- No obligation: the coefficient is already there.
+pub raw(a: Decimal[2]) -> Int = a.coefficient()
+
+-- No obligation: a negated literal is one literal.
+pub floor() -> Decimal[2] = -12.50
+
+-- No obligation: every `U32` lies in the tagged range.
+pub small(n: U32) -> Decimal[0] = n.to_decimal()
+
+-- No obligation: a value read from outside enters with no operation.
+pub entered(j: Json) -> Option[Decimal[2]] = as_decimal(j, scale: 2)
+
+-- No obligation: a clause computes exactly.
+pub needs(a: Decimal[2], b: Decimal[2]) -> Int
+  requires a + b > 46116860184273879.04
+=
+  0
+
+-- No obligation: a `reflect` body computes exactly.
+pub predicate reflect beyond(a: Decimal[2], b: Decimal[2]) -> Bool = a + b > 46116860184273879.04
