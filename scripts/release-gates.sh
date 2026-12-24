@@ -74,8 +74,8 @@
 #                scripts/preview-gate/volatile.txt. A change or difference that no entry of
 #                tests/conformance/preview-changes.toml added since that tag justifies FAILs; a
 #                wall-clock `unknown` that persists after one re-run, an output that is not the
-#                command's `una` document, a part of G6's corpus not built yet (the hunt's fixed
-#                slice) or an unchecked previous `una` makes the gate could not run (INCOMPLETE,
+#                command's `una` document, a missing part of G6's corpus (the hunt's fixed
+#                slice), the missing run of a package that grants `serve` (#3389) or an unchecked previous `una` makes the gate could not run (INCOMPLETE,
 #                never PASS), and the record's "Preview gate" section names why; an edition of G6
 #                that `Edition::is_preview` no longer marks FAILs it (the stable mode of ADR 0144
 #                rule 19 is not built yet). UNA_GATES_PREVIEW_BASE names the tag in
@@ -937,7 +937,7 @@ run() {
         elif [ $status = 3 ] && [ "$gate" = preview ]; then
             # INCOMPLETE (ADR 0144 G6): a wall-clock `unknown` or a time-out that persisted after
             # one re-run (item 5), an output that is not its command's `una` document, a part of
-            # the corpus not built yet (item 2), or an unchecked previous `una` (item 1). Never
+            # the corpus missing (item 2) or a run missing (#3389), or an unchecked previous `una` (item 1). Never
             # PASS and never "no change". No row, so the verdict is INCOMPLETE and the exit code
             # 3; the gate's result line, which names why, goes to the record's "Preview gate".
             NOT_RUN+=("$gate")
