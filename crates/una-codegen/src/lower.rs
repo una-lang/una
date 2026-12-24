@@ -724,6 +724,15 @@ struct Lowerer<'e, 'p, 'b> {
 /// passes without a release: the exits are numbered, and a rung whose word is owned at some of
 /// its exits only tests the number. So the exits of a body share their rungs in whatever order
 /// its words are given up.
+///
+/// **A path stays in proportion to what is owned.** A body that threads values, each made from
+/// one it gives up, would leave a given-up rung behind at each step. So when the given-up rungs
+/// of a path outnumber the owned references more than twice, the path starts again at the root,
+/// with rungs for the owned references alone ([`Lowerer::rungs`]). The given-up rungs pay for
+/// the new ones, two for one, and each pays at most once: an expression counts only the rungs
+/// made since it began ([`Cleanup::own`]), and of the branches that end it only the first to
+/// start again counts those made before them. So all the paths started again hold at most as
+/// many rungs as the body makes references, and the cleanup's code stays linear in the body.
 #[derive(Default)]
 struct Cleanup {
     /// The rungs, a parent always before its children.
@@ -734,8 +743,128 @@ struct Cleanup {
     /// word from it down to the root is defined on every way to this code
     /// ([`Lowerer::expr`] restores it at the end of each nested expression).
     tops: BTreeMap<Block, usize>,
+    /// The first rung that the expression now being lowered may count to start its path again:
+    /// the rungs from it on were made since the expression began.
+    own: usize,
+    /// The paths started again by the expression now being lowered and by the branches that end
+    /// it: a branch counts the rungs made before it only when no branch before it started again.
+    restarts: usize,
+    /// [`Cleanup::own`] for the next expression, a branch that ends the one now being lowered.
+    heir: Option<usize>,
     /// The exits, by number, in the lowering's order.
     exits: Vec<FailureExit>,
+}
+
+/// The given-up rungs that a path of the cleanup may hold beside twice its owned references
+/// before it starts again ([`Cleanup`]): short paths are cheaper to pass than to repeat.
+const SHORT_PATH: usize = 4;
+
+/// What [`Cleanup::enter`] puts aside for [`Cleanup::leave`].
+struct Outside {
+    /// [`Cleanup::tops`].
+    tops: BTreeMap<Block, usize>,
+    /// [`Cleanup::own`].
+    own: usize,
+    /// [`Cleanup::restarts`], when the expression inside counts its own.
+    restarts: Option<usize>,
+}
+
+impl Cleanup {
+    /// Begins a nested expression. It may count the rungs from `heir` on, when it is a branch
+    /// that ends the expression around it, and only those it makes otherwise.
+    fn enter(&mut self, heir: Option<usize>) -> Outside {
+        let outside = Outside {
+            tops: self.tops.clone(),
+            own: self.own,
+            restarts: heir.is_none().then_some(self.restarts),
+        };
+        self.own = heir.unwrap_or(self.rungs.len());
+        outside
+    }
+
+    /// Ends the nested expression that [`Cleanup::enter`] began: its rungs leave the path.
+    fn leave(&mut self, outside: Outside) {
+        self.tops = outside.tops;
+        self.own = outside.own;
+        if let Some(restarts) = outside.restarts {
+            self.restarts = restarts;
+        }
+    }
+
+    /// The path for the references `owned` under the catch `root`, as [`Lowerer::rungs`] gives
+    /// it, which it makes the path of the code now being lowered.
+    fn path(&mut self, root: Block, owned: &[(Value, Kind)]) -> Vec<(usize, bool)> {
+        let mut wanted: BTreeMap<(Value, Kind), usize> = BTreeMap::new();
+        for &word in owned {
+            *wanted.entry(word).or_default() += 1;
+        }
+        let mut path = Vec::new();
+        let mut next = self.tops.get(&root).copied();
+        while let Some(index) = next {
+            path.push((index, false));
+            next = self.rungs.get(index).and_then(|rung| rung.parent);
+        }
+        path.reverse();
+        for (index, live) in &mut path {
+            if let Some(rung) = self.rungs.get(*index)
+                && let Some(count) = wanted.get_mut(&(rung.word, rung.kind))
+                && *count > 0
+            {
+                *count -= 1;
+                *live = true;
+            }
+        }
+        while path.last().is_some_and(|&(_, live)| !live) {
+            path.pop();
+        }
+        let given_up = path
+            .iter()
+            .filter(|&&(index, live)| !live && index >= self.own)
+            .count();
+        if given_up > 2 * owned.len() + SHORT_PATH {
+            path.clear();
+            wanted.clear();
+            for &word in owned {
+                *wanted.entry(word).or_default() += 1;
+            }
+            self.restarts += 1;
+        }
+        for &(word, kind) in owned {
+            match wanted.get_mut(&(word, kind)) {
+                Some(count) if *count > 0 => *count -= 1,
+                _ => continue,
+            }
+            let parent = path.last().map(|&(index, _)| index);
+            let key = (root, parent, word, kind);
+            let index = match self.children.get(&key) {
+                Some(&index) => index,
+                None => {
+                    let index = self.rungs.len();
+                    self.rungs.push(Rung {
+                        root,
+                        parent,
+                        word,
+                        kind,
+                        marks: Vec::new(),
+                    });
+                    self.children.insert(key, index);
+                    index
+                }
+            };
+            path.push((index, true));
+        }
+        match path.last() {
+            Some(&(top, _)) => self.tops.insert(root, top),
+            None => self.tops.remove(&root),
+        };
+        path
+    }
+
+    /// Lets the next expression, a branch, count the rungs that the expression it ends may
+    /// count, unless a branch before it started a path again since `restarts`.
+    fn bequeath(&mut self, restarts: usize) {
+        self.heir = (self.restarts == restarts).then_some(self.own);
+    }
 }
 
 /// One reference that failure exits release ([`Cleanup`]).
@@ -1202,10 +1331,11 @@ impl<'p> Lowerer<'_, 'p, '_> {
         scope: &mut Scope,
         catch: &Catch,
     ) -> Result<Option<Value>, CodegenError> {
+        let heir = self.cleanup.heir.take();
         self.rungs(scope, catch);
-        let tops = self.cleanup.tops.clone();
+        let outside = self.cleanup.enter(heir);
         let value = self.expr_in(expr, env, scope, catch);
-        self.cleanup.tops = tops;
+        self.cleanup.leave(outside);
         value
     }
 
@@ -1540,11 +1670,13 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         .brif(condition, then_block, &[], else_block, &[]);
                     // The branches share the rungs of the words owned before them.
                     self.rungs(scope, catch);
+                    let restarts = self.cleanup.restarts;
                     let mut reached = false;
                     for (block, branch) in [(then_block, then), (else_block, otherwise)] {
                         self.builder.switch_to_block(block);
                         self.tail = tail;
                         self.join_raw = join_raw;
+                        self.cleanup.bequeath(restarts);
                         reached |= self.branch(branch, env, scope, join, catch)?;
                     }
                     return self.joined(join, reached);
@@ -1571,6 +1703,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     let join = self.join_of(join_raw);
                     // The arms share the rungs of the words owned before them.
                     self.rungs(scope, catch);
+                    let restarts = self.cleanup.restarts;
                     let mut reached = false;
                     for arm in arms {
                         let arm_block = self.builder.create_block();
@@ -1603,6 +1736,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         }
                         self.tail = tail;
                         self.join_raw = join_raw;
+                        self.cleanup.bequeath(restarts);
                         reached |= self.branch_in(&arm.body, &mut inner, scope, join, catch)?;
                         self.builder.switch_to_block(next);
                     }
@@ -1610,6 +1744,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         Some(otherwise) => {
                             self.tail = tail;
                             self.join_raw = join_raw;
+                            self.cleanup.bequeath(restarts);
                             reached |= self.branch(otherwise, env, scope, join, catch)?;
                         }
                         // The checker proves the arms exhaustive.
@@ -2839,7 +2974,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         // The loop's own words, such as its cursor, leave the cleanup's path with it, as the
         // words of a nested expression do ([`Lowerer::expr`]).
         self.rungs(scope, catch);
-        let tops = self.cleanup.tops.clone();
+        let outside = self.cleanup.enter(None);
         let finals = match source.as_ref() {
             LoopSource::Until { .. } => self.lower_until_items(expr, env, scope, catch),
             LoopSource::Ever { .. } => self.lower_ever_items(expr, env, scope, catch),
@@ -2847,7 +2982,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 self.lower_for_items(expr, env, scope, catch)
             }
         };
-        self.cleanup.tops = tops;
+        self.cleanup.leave(outside);
         finals
     }
 
@@ -3769,13 +3904,17 @@ impl<'p> Lowerer<'_, 'p, '_> {
     /// **Size of the code.** Each word a scope comes to own gets one rung under its catch, and
     /// each time a word is given up changes the ownership of one rung, so the rungs and their
     /// tests are linear in the body, in whatever order the words are given up (#3345, #3376).
-    /// The success paths hold no instruction for it. Finding the exit's rungs walks the path to
+    /// The exits add no Cranelift instruction to a success path; the words they release stay live
+    /// up to the exits that can reach their rungs. Finding the exit's rungs walks the path to
     /// the catch, at compile time.
     ///
     /// **Cost of a failure.** An exit passes each rung of its path once: a release for each word
-    /// it owns, and a test of its number for each word given up before it. Each of those words
-    /// was made since the catch was installed, so the work is at most in proportion to the work
-    /// already done under it.
+    /// it owns, and a test of its number at each rung that only some exits release at. The path of
+    /// k owned references has at most 3k + [`SHORT_PATH`] rungs, beside those that it began on:
+    /// a function's parameters, or the path around a nested expression. A test is one comparison for each
+    /// range of exits that own the word: more than one when several branches each fail before
+    /// and after they give the same word up. The tests of all rungs together are linear in the
+    /// body.
     fn fail(&mut self, failure: Value, scope: &Scope, catch: &Catch) {
         let path = self.rungs(scope, catch);
         let Some(&(top, _)) = path.last() else {
@@ -3806,13 +3945,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
     ///
     /// It continues the path the code is on, less the rungs at its end whose words were given
     /// up, and adds a rung for each owned reference that has none on it. A word that the scope
-    /// owns more than once, as an alias that did not move does, has one rung per reference.
+    /// owns more than once, as an alias that did not move does, has one rung per reference. When
+    /// the given-up rungs that may be counted outnumber the owned references more than twice,
+    /// the path starts again at the catch with the owned references alone ([`Cleanup`]).
     ///
     /// Every word of the path is defined on every way here: it was in scope at an earlier point
     /// of this path, which dominates this one, or it is in scope now. O(p log r) for a path of
     /// p rungs of the body's r.
     fn rungs(&mut self, scope: &Scope, catch: &Catch) -> Vec<(usize, bool)> {
-        let root = catch.block;
         let owned: Vec<(Value, Kind)> = catch
             .outer
             .iter()
@@ -3820,58 +3960,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             .filter(|(_, kind)| kind.counted())
             .copied()
             .collect();
-        let mut wanted: BTreeMap<(Value, Kind), usize> = BTreeMap::new();
-        for &word in &owned {
-            *wanted.entry(word).or_default() += 1;
-        }
-        let mut path = Vec::new();
-        let mut next = self.cleanup.tops.get(&root).copied();
-        while let Some(index) = next {
-            path.push((index, false));
-            next = self.cleanup.rungs.get(index).and_then(|rung| rung.parent);
-        }
-        path.reverse();
-        for (index, live) in &mut path {
-            if let Some(rung) = self.cleanup.rungs.get(*index)
-                && let Some(count) = wanted.get_mut(&(rung.word, rung.kind))
-                && *count > 0
-            {
-                *count -= 1;
-                *live = true;
-            }
-        }
-        while path.last().is_some_and(|&(_, live)| !live) {
-            path.pop();
-        }
-        for (word, kind) in owned {
-            match wanted.get_mut(&(word, kind)) {
-                Some(count) if *count > 0 => *count -= 1,
-                _ => continue,
-            }
-            let parent = path.last().map(|&(index, _)| index);
-            let key = (root, parent, word, kind);
-            let index = match self.cleanup.children.get(&key) {
-                Some(&index) => index,
-                None => {
-                    let index = self.cleanup.rungs.len();
-                    self.cleanup.rungs.push(Rung {
-                        root,
-                        parent,
-                        word,
-                        kind,
-                        marks: Vec::new(),
-                    });
-                    self.cleanup.children.insert(key, index);
-                    index
-                }
-            };
-            path.push((index, true));
-        }
-        match path.last() {
-            Some(&(top, _)) => self.cleanup.tops.insert(root, top),
-            None => self.cleanup.tops.remove(&root),
-        };
-        path
+        self.cleanup.path(catch.block, &owned)
     }
 
     /// The code of the failure paths ([`Cleanup`]), once every exit of the body is known: one
@@ -12299,8 +12388,8 @@ mod tests {
         })
     }
 
-    /// The package of the cleanup tests (#3376): `eat`, which owns its list, since it appends
-    /// to it, and `drain`, of the scrutinee `way`, whose body is `n` new lists `x0` to
+    /// The package of the cleanup tests (#3376): `eat` and `next`, which own their list, since
+    /// they append to it, and return a `Bool` and the longer list, and `drain`, of the scrutinee `way`, whose body is `n` new lists `x0` to
     /// `x<n - 1>`, then `rest`.
     fn drain_package(n: usize, rest: Expr) -> una_core::Program {
         let mut body = rest;
@@ -12318,8 +12407,15 @@ mod tests {
             prelude_call("append", vec![var("xs"), Atom::Int("1".to_owned())]),
             returned(Atom::Bool(true)),
         );
+        let next = bind(
+            "more",
+            ints(),
+            prelude_call("append", vec![var("xs"), Atom::Int("1".to_owned())]),
+            returned(var("more")),
+        );
         package_of(vec![
             fun_decl("eat", &[("xs", ints())], base(Base::Bool), eat),
+            fun_decl("next", &[("xs", ints())], ints(), next),
             fun_decl(
                 "drain",
                 &[("way", named("m", "Way"))],
@@ -12417,6 +12513,172 @@ mod tests {
                 },
             )
         });
+    }
+
+    /// The lengths of the paths that [`Cleanup`] gives a body, and the rungs it makes: the
+    /// bookkeeping of the lowering, without its code.
+    struct Paths {
+        cleanup: Cleanup,
+        owned: Vec<(Value, Kind)>,
+        made: u32,
+        longest: usize,
+    }
+
+    impl Paths {
+        /// A body that owns `n` new references.
+        fn new(n: usize) -> Self {
+            let mut paths = Paths {
+                cleanup: Cleanup::default(),
+                owned: Vec::new(),
+                made: 0,
+                longest: 0,
+            };
+            (0..n).for_each(|_| paths.make());
+            paths
+        }
+
+        /// Makes a reference.
+        fn make(&mut self) {
+            self.owned.push((Value::from_u32(self.made), Kind::List));
+            self.made += 1;
+        }
+
+        /// A failure exit: its path has each owned reference once.
+        fn exit(&mut self) {
+            let path = self.cleanup.path(Block::from_u32(0), &self.owned);
+            let mut owned: Vec<Value> = path
+                .iter()
+                .filter(|(_, live)| *live)
+                .map(|&(index, _)| self.cleanup.rungs[index].word)
+                .collect();
+            owned.sort();
+            let mut expected: Vec<Value> = self.owned.iter().map(|&(word, _)| word).collect();
+            expected.sort();
+            assert_eq!(owned, expected);
+            self.longest = self.longest.max(path.len());
+        }
+
+        /// `rounds` steps that each give the oldest reference up, may fail, and make another.
+        fn thread(&mut self, rounds: usize) {
+            for _ in 0..rounds {
+                self.owned.remove(0);
+                self.exit();
+                self.make();
+            }
+        }
+
+        /// The branches that end the expression, each lowered from the state before them.
+        fn branches(&mut self, count: usize, mut branch: impl FnMut(&mut Self, usize)) {
+            self.cleanup.path(Block::from_u32(0), &self.owned);
+            let restarts = self.cleanup.restarts;
+            let owned = self.owned.clone();
+            for index in 0..count {
+                self.cleanup.bequeath(restarts);
+                let heir = self.cleanup.heir.take();
+                let outside = self.cleanup.enter(heir);
+                branch(self, index);
+                self.cleanup.leave(outside);
+                self.owned.clone_from(&owned);
+            }
+        }
+    }
+
+    /// #3376: a body that threads values, each made from one it gives up, keeps every path of
+    /// its cleanup in proportion to the values it owns, however long the body, so a failure
+    /// passes a bounded number of rungs; and the rungs stay linear in the body.
+    #[test]
+    fn a_path_of_the_cleanup_stays_in_proportion_to_the_owned_words_3376() {
+        for owned in [2, 3, 8] {
+            for rounds in [100, 1_000] {
+                let mut paths = Paths::new(owned);
+                paths.exit();
+                paths.thread(rounds);
+                assert!(
+                    paths.longest <= 3 * owned + SHORT_PATH,
+                    "{owned} owned, {rounds} rounds: a path of {}",
+                    paths.longest
+                );
+                assert!(paths.cleanup.rungs.len() <= 2 * (owned + rounds));
+            }
+        }
+    }
+
+    /// #3376: the same when each round ends in a branch that fails and one that holds the rest
+    /// of the body, as a guard does.
+    #[test]
+    fn a_path_of_the_cleanup_stays_short_through_nested_guards_3376() {
+        fn guarded(paths: &mut Paths, rounds: usize) {
+            if rounds == 0 {
+                return;
+            }
+            paths.thread(3);
+            paths.branches(2, |paths, index| {
+                if index == 0 {
+                    paths.exit();
+                } else {
+                    guarded(paths, rounds - 1);
+                }
+            });
+        }
+        let mut paths = Paths::new(3);
+        guarded(&mut paths, 300);
+        assert!(
+            paths.longest <= 3 * 3 + SHORT_PATH,
+            "a path of {}",
+            paths.longest
+        );
+        assert!(paths.cleanup.rungs.len() <= 2 * paths.made as usize);
+    }
+
+    /// #3376: branches that share a path at the point where it is about to start again don't
+    /// each start it again: the rungs stay linear in the body, not one per owned word per
+    /// branch.
+    #[test]
+    fn branches_do_not_each_start_the_path_again_3376() {
+        let n = 200;
+        // Two words to give up below each word to keep, and `SHORT_PATH` more: the path is at the
+        // limit, and the next word given up passes it.
+        let mut paths = Paths::new(3 * n + SHORT_PATH);
+        paths.exit();
+        let mut index = 0;
+        paths.owned.retain(|_| {
+            index += 1;
+            index > SHORT_PATH && (index - SHORT_PATH) % 3 == 0
+        });
+        paths.exit();
+        assert_eq!((paths.owned.len(), paths.cleanup.restarts), (n, 0));
+        // Each branch gives another word up, so each would start another path of `n - 1`.
+        paths.branches(n, |paths, branch| {
+            paths.owned.remove(branch);
+            paths.exit();
+        });
+        assert!(
+            paths.cleanup.rungs.len() <= 2 * paths.made as usize,
+            "{} rungs for {} references",
+            paths.cleanup.rungs.len(),
+            paths.made
+        );
+    }
+
+    /// #3376: the code of a body that threads two or three lists through calls that may fail is
+    /// linear in its steps.
+    #[test]
+    fn the_cleanup_is_linear_when_values_are_threaded_3376() {
+        for threaded in [2, 3] {
+            assert_cleanup_is_linear("threaded", |steps| {
+                let rest = (0..steps)
+                    .rev()
+                    .fold(returned(Atom::Bool(true)), |rest, i| {
+                        bind(
+                            &format!("x{}", i + threaded),
+                            ints(),
+                            call_in_m("next", vec![var(&format!("x{i}"))]),
+                            rest,
+                        )
+                    });
+                drained(threaded, rest)
+            });
+        }
     }
 
     /// #3376: exits that all own the words of their path hold no number and no test: the

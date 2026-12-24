@@ -6,7 +6,9 @@
 //!
 //! The exits share the rungs in whatever order the words are given up (#3376): a word that moved
 //! away before an exit keeps its rung, which the exit passes without a release. So values
-//! consumed oldest first, each with an exit after its move, make O(n) code too.
+//! consumed oldest first, each with an exit after its move, make O(n) code too. The rungs an
+//! exit passes stay in proportion to the words it owns, which the unit tests of the lowering
+//! check on the paths themselves.
 //!
 //! Two kinds of evidence, counted, never timed (ADR 0132 rule 17):
 //! - the code size of such a function at growing `n`: the relocations that name `una_rt_release`,
@@ -171,6 +173,54 @@ pub main() -> Unit
     source
 }
 
+/// `n` rounds that each thread three lists through a call that may fail, each list made from
+/// the one the call takes: three lists are owned at a time, however long the function.
+fn threaded(n: usize) -> String {
+    let mut source = String::from(
+        "module main
+
+pub kind Limit = | Over
+
+--- `items` with one item more, failing when it is longer than `limit`.
+grown(items: List[Int], limit: Int) -> List[Int]
+  fails Limit
+=
+  const more = items.append(item: 1)
+  if more.len > limit
+    fail Over
+  more
+
+--- Three lists, grown in turn.
+turned(limit: Int) -> Int
+  fails Limit
+=
+  const a0 = [0]
+  const b0 = [1]
+  const c0 = [2]
+",
+    );
+    for i in 0..n {
+        for list in ["a", "b", "c"] {
+            source.push_str(&format!(
+                "  const {list}{} = grown({list}{i}, limit: limit)\n    if error pass\n",
+                i + 1
+            ));
+        }
+    }
+    source.push_str(&format!("  a{n}.len + b{n}.len + c{n}.len\n"));
+    source.push_str(
+        "
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const n = turned(1000000)
+    if error use 0
+  @console.print(\"{n}\")
+",
+    );
+    source
+}
+
 /// The code size of the program `source`, compiled as `una build` compiles it, in the directory
 /// `name`.
 fn program_size(name: &str, source: &str) -> (usize, u64) {
@@ -221,6 +271,17 @@ fn the_failure_cleanup_grows_linearly_when_values_are_given_up_oldest_first_3376
     let measured: Vec<(usize, u64)> = sizes
         .iter()
         .map(|&n| program_size(&format!("oldest-{n}"), &oldest_first(n)))
+        .collect();
+    assert_linear_code(&sizes, &measured);
+}
+
+/// #3376: the same for a function that threads three lists.
+#[test]
+fn the_failure_cleanup_grows_linearly_when_values_are_threaded_3376() {
+    let sizes = [10, 20, 40, 80];
+    let measured: Vec<(usize, u64)> = sizes
+        .iter()
+        .map(|&n| program_size(&format!("threaded-{n}"), &threaded(n)))
         .collect();
     assert_linear_code(&sizes, &measured);
 }
@@ -683,4 +744,147 @@ fn failure_paths_release_the_values_given_up_in_any_order_once_3376() {
     if cfg!(debug_assertions) {
         assert!(!notes(&stderr).is_empty(), "no counts: {stderr}");
     }
+}
+
+/// [`ORDERS`]' `oldest` and `turns` with calls that wait instead of failing: call `k` counts
+/// for minutes with its list and the caller's alive, so the deadline of the `within` cuts it
+/// there; a `k` past the last call waits in none.
+const CUTS: &str = r#"module main
+
+import std.time (millisecond)
+
+--- Counts to `n`, one check point per turn.
+spin(n: Int) -> Int
+=
+  var total = 0
+  for i in 1..n
+    total = total + 1
+  total
+
+--- The sum of `items` with `i` added, which takes minutes when `i` is `k`.
+used(items: List[Int], i: Int, k: Int) -> Int
+=
+  const more = items.append(item: i)
+  const spun = if i == k then spin(4000000000) else 0
+  more.sum() + spun
+
+--- Four lists given up oldest first.
+oldest(k: Int) -> Int
+=
+  const a = [1]
+  const b = [2]
+  const c = [3]
+  const d = [4]
+  const w = used(a, i: 0, k: k)
+  const x = used(b, i: 1, k: k)
+  const y = used(c, i: 2, k: k)
+  const z = used(d, i: 3, k: k)
+  w + x + y + z
+
+--- Lists given up oldest first in each turn of a loop, whose state is a list.
+turns(k: Int) -> Int
+=
+  var total: List[Int] = []
+  for i in 0..<4
+    const a = [i]
+    const b = [i, i]
+    const x = used(a, i: i, k: k)
+    const y = used(b, i: i + 1, k: k)
+    total = total.append(item: x + y)
+  total.sum()
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  for k in 0..3
+    const a = oldest(k) within 100 * millisecond
+      if error use -1
+    const b = turns(k) within 100 * millisecond
+      if error use -1
+    @console.print("{k}: {a} {b}")
+  @console.print("whole: {oldest(9)} {turns(9)}")
+"#;
+
+/// A cancellation leaves a function by the path a failure takes, so it releases what is owned
+/// at its exit, once, whichever words were given up before it (#3376): the debug runtime finds
+/// no leak and no use of a released value.
+#[test]
+fn cuts_release_the_values_given_up_oldest_first_once_3376() {
+    let (status, stdout, stderr) = build_and_run("cuts", CUTS);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        "0: -1 -1\n1: -1 -1\n2: -1 -1\n3: -1 -1\nwhole: 16 34\n"
+    );
+    assert!(
+        !stderr.contains("internal error"),
+        "the debug runtime found a counting fault:\n{stderr}"
+    );
+}
+
+/// An abort inside a task ends the run by its own way, past the cleanup, with lists given up
+/// before it and lists still owned: call 2 of `oldest` appends past the memory budget.
+const ABORTED: &str = r#"module main
+
+pub kind Limit = | Over
+
+--- The length of `items` grown by `n` items; negative lengths fail.
+grown(items: List[Int], n: Int) -> Int
+  fails Limit
+=
+  if n < 0
+    fail Over
+  var more = items
+  for i in 1..n
+    more = more.append(item: i)
+  more.len
+
+--- Three lists given up oldest first, the second grown to `n` items.
+oldest(n: Int) -> Int
+  fails Limit
+=
+  const a = [1]
+  const b = [2]
+  const c = [3]
+  const x = grown(a, n: 1)
+    if error pass
+  const y = grown(b, n: n)
+    if error pass
+  const z = grown(c, n: 1)
+    if error pass
+  x + y + z
+
+--- `oldest(n)`, or -1.
+handled(n: Int) -> Int
+=
+  const sum = oldest(n)
+    if error use -1
+  sum
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  together
+    const few = handled(3)
+    const many = handled(100000000)
+  @console.print("{few} {many}")
+"#;
+
+#[test]
+fn an_abort_in_a_task_after_values_were_given_up_ends_the_run_cleanly_3376() {
+    let dir = scratch("aborted");
+    package(&dir, ABORTED);
+    let built = una(&dir, &["build", "."]);
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let run = Command::new(dir.join("target/una/cleanup"))
+        .args(["--max-memory", "16"])
+        .current_dir(&dir)
+        .env("UNA_DEBUG_COUNTERS", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(stderr.contains("[U6003]"), "{run:?}");
+    assert!(!stderr.contains("internal error"), "{run:?}");
+    assert!(run.stdout.is_empty(), "{run:?}");
 }
