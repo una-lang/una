@@ -76,7 +76,7 @@ pub fn write_atomically(
 ///
 /// What is checked is the temporary file as it was opened, not only the path it was opened by: no
 /// component of its directory was a link when it was opened, and it is the file at its name there
-/// ([`opened_at`]). Until then it is empty. The file is then renamed by its path, inside one
+/// (`opened_at`). Until then it is empty. The file is then renamed by its path, inside one
 /// directory. Were that directory replaced after the check, its name, unique to this write, is
 /// not in the new one, and the rename fails. What is left is a replacement while the rename
 /// itself resolves its two paths, the window that [`write_atomically`] has too. Where the open
