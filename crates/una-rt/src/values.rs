@@ -447,7 +447,38 @@ fn count_excess(heap: &mut Heap) {
 }
 
 thread_local! {
-    static HEAP: RefCell<Heap> = RefCell::new(Heap::default());
+    static HEAP: HeapCell = HeapCell(RefCell::new(Heap::default()));
+}
+
+/// The thread's heap behind its run-time borrow check. In the crate's tests it counts the
+/// borrows, so that a test pins how many an operation makes; elsewhere it is the `RefCell`.
+struct HeapCell(RefCell<Heap>);
+
+#[cfg(test)]
+thread_local! {
+    /// The borrows of the thread's heap so far, in tests.
+    static HEAP_BORROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl HeapCell {
+    #[inline]
+    fn borrow(&self) -> std::cell::Ref<'_, Heap> {
+        #[cfg(test)]
+        HEAP_BORROWS.with(|count| count.set(count.get() + 1));
+        self.0.borrow()
+    }
+
+    #[inline]
+    fn borrow_mut(&self) -> std::cell::RefMut<'_, Heap> {
+        #[cfg(test)]
+        HEAP_BORROWS.with(|count| count.set(count.get() + 1));
+        self.0.borrow_mut()
+    }
+
+    #[inline]
+    fn try_borrow_mut(&self) -> Result<std::cell::RefMut<'_, Heap>, std::cell::BorrowMutError> {
+        self.0.try_borrow_mut()
+    }
 }
 
 /// A task's heap, and its test counters, while it is parked (`sched`, ADR 0117 rule 2).
@@ -618,26 +649,32 @@ pub fn retain(word: i64) {
     let Some(index) = slot(word) else {
         return;
     };
+    if HEAP.with(|heap| count_reference(&mut heap.borrow_mut(), index)) {
+        crate::runtime::count_limit_reached();
+    }
+}
+
+/// Counts a reference to the object in the slot `index` of `heap`, for [`retain`] and for an
+/// operation that already borrows the heap. A slot with no object counts a fault. Whether the
+/// count was at its limit, and so was not incremented: the caller then ends its borrow and the
+/// process (`runtime::count_limit_reached`), and writes nothing first (ADR 0113 rule 5).
+#[inline]
+#[must_use]
+fn count_reference(heap: &mut Heap, index: usize) -> bool {
     #[cfg(debug_assertions)]
     counters::retained();
-    let at_limit = HEAP.with(|heap| {
-        let mut heap = heap.borrow_mut();
-        match heap.slots.get_mut(index) {
-            Some(slot) if slot.object.is_some() => {
-                if slot.count >= count_limit() {
-                    return true;
-                }
-                slot.count += 1;
-                false
+    match heap.slots.get_mut(index) {
+        Some(slot) if slot.object.is_some() => {
+            if slot.count >= count_limit() {
+                return true;
             }
-            _ => {
-                heap.faults += 1;
-                false
-            }
+            slot.count += 1;
+            false
         }
-    });
-    if at_limit {
-        crate::runtime::count_limit_reached();
+        _ => {
+            heap.faults += 1;
+            false
+        }
     }
 }
 
@@ -1456,14 +1493,18 @@ pub(crate) fn closure(code: Code, arity: i64) -> i64 {
 }
 
 /// Adds `value`, retained, to the fields, items or captured values of `object`, which the
-/// caller has just made and is the only one to reference.
+/// caller has just made and is the only one to reference. One borrow of the heap.
 pub fn push(object: i64, value: i64) {
     let Some(index) = slot(object) else {
         return;
     };
-    retain(value);
-    HEAP.with(|heap| {
+    let at_limit = HEAP.with(|heap| {
         let mut heap = heap.borrow_mut();
+        if let Some(value) = slot(value)
+            && count_reference(&mut heap, value)
+        {
+            return true;
+        }
         if let Some(cells) = heap
             .slots
             .get_mut(index)
@@ -1472,7 +1513,11 @@ pub fn push(object: i64, value: i64) {
         {
             cells.push(value);
         }
+        false
     });
+    if at_limit {
+        crate::runtime::count_limit_reached();
+    }
 }
 
 /// Field `index` of a variant or record, item `index` of a list, or captured value `index` of
@@ -4192,25 +4237,73 @@ pub fn set_owned(site: i64, xs: i64, index: i64, item: i64) -> i64 {
 /// itself, updated in place, when nothing else holds it, in O(1); else a copy, in O(n).
 /// Outside the range, the run aborts at the call `site` as [`set_owned`] does. A copy past the
 /// memory budget stops the run or the task with U6003 at `site`, and the answer is 0 (#3199).
+/// An update in place borrows the heap once, and once more for each object it then releases.
 pub fn set_owned_list(site: i64, xs: i64, index: i64, item: i64) -> i64 {
-    let Some(position) = set_position(xs, index) else {
-        return set_outside(site);
-    };
-    if !unique(xs) {
-        let updated = set_list(site, xs, index, item);
-        release(xs);
-        return updated;
+    match replace_item(xs, list_index(index), item) {
+        Replaced::Item(old) => {
+            release(old);
+            xs
+        }
+        Replaced::Shared => {
+            let updated = set_list(site, xs, index, item);
+            release(xs);
+            updated
+        }
+        Replaced::Outside => set_outside(site),
+        Replaced::AtLimit => crate::runtime::count_limit_reached(),
     }
-    retain(item);
-    let old = with_cells(xs, |cells| {
-        cells
-            .get_mut(position)
-            .map(|cell| std::mem::replace(cell, item))
+}
+
+/// What [`replace_item`] did.
+enum Replaced {
+    /// The item is in the list; this is the one it held there, whose reference the caller owns.
+    Item(i64),
+    /// Nothing: another reference holds the list.
+    Shared,
+    /// Nothing: the list has no such position.
+    Outside,
+    /// Nothing: the count of the item was at its limit, and the caller ends the process.
+    AtLimit,
+}
+
+/// Puts `item`, retained, at `position` of the list `xs`, when it has that position and one
+/// reference: the three tests and the write under one borrow of the heap, in O(1). It runs no
+/// compiled code, budget check, release or abort: those are the caller's, after the borrow. A
+/// handle with no object counts a fault and has no position, as in [`set_position`].
+fn replace_item(xs: i64, position: Option<usize>, item: i64) -> Replaced {
+    let Some(index) = slot(xs) else {
+        return Replaced::Outside;
+    };
+    HEAP.with(|heap| {
+        let mut heap = heap.borrow_mut();
+        let Some((count, len)) = heap.slots.get(index).and_then(|slot| {
+            let object = slot.object.as_ref()?;
+            Some((slot.count, object.cells().len()))
+        }) else {
+            heap.faults += 1;
+            return Replaced::Outside;
+        };
+        let Some(position) = position.filter(|&at| at < len) else {
+            return Replaced::Outside;
+        };
+        if count != 1 {
+            return Replaced::Shared;
+        }
+        if let Some(item) = slot(item)
+            && count_reference(&mut heap, item)
+        {
+            return Replaced::AtLimit;
+        }
+        let cell = heap
+            .slots
+            .get_mut(index)
+            .and_then(|slot| slot.object.as_mut())
+            .and_then(Object::cells_mut)
+            .and_then(|cells| cells.get_mut(position));
+        // Every list has the cell. An object whose cells are fixed keeps them, and the caller
+        // releases `item` again.
+        Replaced::Item(cell.map_or(item, |cell| std::mem::replace(cell, item)))
     })
-    .flatten();
-    // `set_position` found the cell, so `old` is the item it held.
-    release(old.unwrap_or(item));
-    xs
 }
 
 /// A variant or record at position `tag`, made from `old`, a value of the same kind that the
@@ -6346,6 +6439,87 @@ mod tests {
         release(xs);
         assert_eq!(live(), before);
         assert_eq!(faults(), 0);
+    }
+
+    /// The borrows of the heap that `f` makes.
+    fn borrows(f: impl FnOnce()) -> usize {
+        let before = HEAP_BORROWS.with(std::cell::Cell::get);
+        f();
+        HEAP_BORROWS.with(std::cell::Cell::get) - before
+    }
+
+    #[test]
+    fn an_update_in_place_borrows_the_heap_once_at_every_size() {
+        let before = (live(), copies());
+        for size in [1, 10, 1_000] {
+            let xs = list();
+            for i in 0..size {
+                assert_eq!(borrows(|| push(xs, n(i))), 1, "a push of a small integer");
+            }
+            for at in [0, size / 2, size - 1] {
+                let made = borrows(|| assert_eq!(set_owned_list(0, xs, n(at), n(-1)), xs));
+                assert_eq!(made, 1, "small items, {at} of {size}");
+            }
+            // A text in the place of a small integer: still one. Then one more for the text
+            // that leaves the list, which is released after the borrow.
+            let text = text_word("x".to_owned());
+            assert_eq!(borrows(|| push(xs, text)), 1, "a push of a text");
+            assert_eq!(
+                borrows(|| assert_eq!(set_owned_list(0, xs, n(0), text), xs)),
+                1
+            );
+            assert_eq!(
+                borrows(|| assert_eq!(set_owned_list(0, xs, n(0), text), xs)),
+                2
+            );
+            assert_eq!(
+                borrows(|| assert_eq!(set_owned_list(0, xs, n(0), n(7)), xs)),
+                2
+            );
+            assert_eq!(int_value(field(xs, 0)).to_string(), "7");
+            release(text);
+            release(xs);
+        }
+        assert_eq!((live(), copies()), before);
+        assert_eq!(faults(), 0);
+    }
+
+    #[test]
+    fn a_set_that_does_not_write_leaves_the_list_and_the_item() {
+        let before = (live(), copies(), faults());
+        let xs = list();
+        let (old, new) = (text_word("old".to_owned()), text_word("new".to_owned()));
+        push(xs, old);
+        let count = |word: i64| HEAP.with(|heap| heap.borrow().slots[slot(word).unwrap()].count);
+        // Outside the list: one fault, the abort's, nothing retained and the list kept.
+        let past = int_word(&(BigInt::from(1) << 64));
+        for index in [n(1), n(-1), n(i64::MAX), past] {
+            let faults_before = faults();
+            assert_eq!(set_owned_list(0, xs, index, new), 0);
+            assert_eq!(faults() - faults_before, 1, "{index}");
+            assert_eq!((count(xs), count(old), count(new)), (1, 2, 1));
+            assert_eq!(field(xs, 0), old);
+            release(index);
+        }
+        // Held twice: a copy takes the item, and the other holder keeps its list.
+        retain(xs);
+        let copy = set_owned_list(0, xs, n(0), new);
+        assert_ne!(copy, xs);
+        assert_eq!((field(xs, 0), field(copy, 0)), (old, new));
+        assert_eq!((count(xs), count(old), count(new)), (1, 2, 2));
+        // A word that is no handle has no position: the abort's fault alone.
+        let faults_before = faults();
+        assert_eq!(set_owned_list(0, n(5), n(0), new), 0);
+        assert_eq!(faults() - faults_before, 1);
+        // A freed list: a fault for the use and one for the abort, and the item is kept.
+        release(copy);
+        assert_eq!(set_owned_list(0, copy, n(0), new), 0);
+        assert_eq!(faults() - faults_before, 3);
+        assert_eq!(count(new), 1);
+        for word in [xs, old, new] {
+            release(word);
+        }
+        assert_eq!((live(), copies()), (before.0, before.1 + 1));
     }
 
     #[test]

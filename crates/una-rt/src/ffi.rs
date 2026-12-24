@@ -2469,6 +2469,41 @@ mod tests {
 
     #[test]
     #[ignore = "run by `i2_a_count_at_its_limit_ends_the_process_and_never_returns`"]
+    fn i2_count_limit_in_a_push_scenario() {
+        limit_scenario(
+            &limit_trace("i2_count_limit_in_a_push_scenario").to_string_lossy(),
+            2,
+            || {
+                let xs = values::list();
+                let x = values::text_word("x".to_owned());
+                values::retain(x);
+                values::push(xs, x);
+                eprintln!("{MARK}");
+                0
+            },
+        );
+    }
+
+    #[test]
+    #[ignore = "run by `i2_a_count_at_its_limit_ends_the_process_and_never_returns`"]
+    fn i2_count_limit_in_a_set_scenario() {
+        limit_scenario(
+            &limit_trace("i2_count_limit_in_a_set_scenario").to_string_lossy(),
+            2,
+            || {
+                let xs = values::list();
+                values::push(xs, values::int_word(&1.into()));
+                let x = values::text_word("x".to_owned());
+                values::retain(x);
+                values::set_owned_list(0, xs, values::int_word(&0.into()), x);
+                eprintln!("{MARK}");
+                0
+            },
+        );
+    }
+
+    #[test]
+    #[ignore = "run by `i2_a_count_at_its_limit_ends_the_process_and_never_returns`"]
     fn i2_count_limit_in_a_task_scenario() {
         let lambda =
             Code(i64::try_from(to_the_limit as extern "C" fn(i64) -> Returned as usize).unwrap());
@@ -2551,6 +2586,8 @@ mod tests {
         let cases = [
             ("ffi::tests::i2_count_limit_shipped_scenario", 3, INTERNAL),
             ("ffi::tests::i2_count_limit_in_main_scenario", 3, INTERNAL),
+            ("ffi::tests::i2_count_limit_in_a_push_scenario", 3, INTERNAL),
+            ("ffi::tests::i2_count_limit_in_a_set_scenario", 3, INTERNAL),
             (
                 "ffi::tests::i2_count_limit_with_the_memory_it_needs_scenario",
                 1,
