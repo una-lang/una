@@ -29,7 +29,7 @@ pub predicate reflect filing_short(f: Filing) -> Bool =
         else -> false
     is Absent -> false
 
-pub predicate reflect given(price: Option[Int]) -> Bool =
+pub predicate reflect positive(price: Option[Int]) -> Bool =
   when price
     is Some(value) -> value > 0
     is None -> false
@@ -59,8 +59,8 @@ pub main() -> Unit
   @console.print("filed: {filing_short(filed(below))}, {filing_short(filed(meets))}, {filing_short(Absent)}")
   const some: Option[Int] = Some(1)
   const zero: Option[Int] = Some(0)
-  const none: Option[Int] = None
-  @console.print("given: {given(some)}, {given(zero)}, {given(none)}")
+  const no_price: Option[Int] = None
+  @console.print("given: {positive(some)}, {positive(zero)}, {positive(no_price)}")
   const good: Result[Int, Text] = Ok(1)
   const nought: Result[Int, Text] = Ok(0)
   const bad: Result[Int, Text] = Err("no")
