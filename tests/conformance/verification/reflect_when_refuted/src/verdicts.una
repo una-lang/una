@@ -1,5 +1,5 @@
--- test: the twins of `reflect_when_proven`: for each form of a `when` in a `reflect` predicate, a contract that some value breaks is U5001 with a counterexample, never proven (ADR 0147)
--- spec: spec/03 §4, spec/12 §4
+-- test: the twins of `reflect_when_proven`: for each form of a `when` in a `reflect` predicate, a contract that some value breaks is U5001 with a counterexample, never proven (ADR 0147, spec/12 §4)
+-- spec: spec/03 §4
 -- expect: error U5001 at src/verdicts.una:156:5
 -- expect: error U5001 at src/verdicts.una:162:3
 -- expect: error U5001 at src/verdicts.una:168:3

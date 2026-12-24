@@ -1,5 +1,5 @@
--- test: in edition 0.6 the body of a `reflect` predicate may be a `when` over a sum kind: over a parameter, `Option`, `Result`, a path of record fields, a binding of an arm, a generic kind and a recursive one, with an `else` or without, and a contract that calls it is proven, as is one that only a tag outside a kind's variants would break; `reflect_when_refuted` has the twin of each (ADR 0147)
--- spec: spec/03 §4, spec/12 §4
+-- test: in edition 0.6 the body of a `reflect` predicate may be a `when` over a sum kind: over a parameter, `Option`, `Result`, a path of record fields, a binding of an arm, a generic kind and a recursive one, with an `else` or without, and a contract that calls it is proven, as is one that only a tag outside a kind's variants would break; `reflect_when_refuted` has the twin of each (ADR 0147, spec/12 §4)
+-- spec: spec/03 §4
 -- expect: ok
 module verdicts
 
