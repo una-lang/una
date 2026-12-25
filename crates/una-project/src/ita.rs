@@ -4,6 +4,7 @@
 //! ([`una_syntax::ita`]); every problem of `ita.una` and `itaty.una` is U7008, and every
 //! problem of `ita.lock` is U7009, at its line (rules 13 and 17).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use una_diag::Code;
@@ -719,7 +720,8 @@ fn check_needs(
     errors: &mut Vec<ProjectError>,
 ) {
     let mut locals: BTreeMap<String, String> = BTreeMap::new();
-    let mut identities: BTreeSet<String> = BTreeSet::new();
+    // The source of the first registry need of each name and major line.
+    let mut lines: BTreeMap<(String, Line), &str> = BTreeMap::new();
     for need in &read.needs {
         if let Err(message) = check_package_name(&need.name.value) {
             errors.push(error(code, need.name.range.clone(), message));
@@ -782,25 +784,27 @@ fn check_needs(
             )),
             (Some(version), false) => match Version::parse(&version.value) {
                 Ok(written) => {
-                    let identity = format!(
-                        "{} {} {}",
-                        need.origin.as_ref().map_or(ITATY.to_owned(), |o| match &o.value {
-                            Origin::Source(s) => s.clone(),
-                            _ => String::new(),
-                        }),
-                        need.name.value,
-                        written.version.line()
-                    );
-                    if !identities.insert(identity) {
-                        errors.push(error(
+                    // A second one is refused whatever its source (ADR 0122 rule 21, amendment
+                    // of 2026-12-24). A path need's line is its dependency's, which the loader
+                    // reads and checks against these.
+                    let source = match need.origin.as_ref().map(|o| &o.value) {
+                        Some(Origin::Source(source)) => source.as_str(),
+                        _ => ITATY,
+                    };
+                    let line = written.version.line();
+                    match lines.entry((need.name.value.to_string(), line)) {
+                        Entry::Vacant(vacant) => {
+                            vacant.insert(source);
+                        }
+                        Entry::Occupied(first) => errors.push(error(
                             code,
                             need.range.clone(),
                             format!(
-                                "`{}` is needed twice on the major line {}",
+                                "`{}` is needed twice on the major line {line}, from source {source} and from source {}; ita.lock holds a package once on its major line, so keep one of the needs",
                                 need.name.value,
-                                written.version.line()
+                                first.get()
                             ),
-                        ));
+                        )),
                     }
                 }
                 Err(message) => errors.push(error(code, version.range.clone(), message)),

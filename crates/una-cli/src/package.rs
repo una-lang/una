@@ -1695,9 +1695,9 @@ pub(crate) type TakenLines = BTreeMap<(String, una_project::version::Line), (Str
 /// Two root needs of one package on one major line where either is a path need (spec/30 §3
 /// rule 1): `ita.lock` holds each package once on its major line (§4 rules 2 and 3), so the
 /// second is U7008 at its need, before anything is mounted or written. Two registry needs are
-/// left to the manifest check (one source) and to resolution. `version` is the dependency's
-/// own full version for a path need, or the need's least version for a registry need; `dir`
-/// is the path need's directory. O(log n) for n needs taken.
+/// left to the manifest check, which refuses the second one the same way. `version` is the
+/// dependency's own full version for a path need, or the need's least version for a registry
+/// need; `dir` is the path need's directory. O(log n) for n needs taken.
 pub(crate) fn needed_twice(
     taken: &mut TakenLines,
     need: &ita::Need,

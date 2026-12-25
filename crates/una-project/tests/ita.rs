@@ -157,7 +157,20 @@ fn needs_are_checked() {
     has(
         &format!("{HEAD}\nneeds\n  json 2.0\n  json 2.3\n"),
         Code::U7008,
-        "needed twice on the major line 2",
+        "needed twice on the major line 2, from source itaty and from source itaty",
+    );
+    // From two registries it is one package too: the lock holds it once on its major line
+    // (ADR 0122 rule 21, amendment of 2026-12-24, #2903). Two major lines are two packages.
+    has(
+        &format!("{HEAD}{source}\nneeds\n  json 2.0\n  json 2.3 as other from acme\n"),
+        Code::U7008,
+        "`json` is needed twice on the major line 2, from source acme and from source itaty; ita.lock holds a package once on its major line, so keep one of the needs",
+    );
+    assert_eq!(
+        errors(&format!(
+            "{HEAD}{source}\nneeds\n  json 2.0\n  json 3.0 as other from acme\n"
+        )),
+        Vec::<String>::new()
     );
     assert_eq!(
         errors(&format!("{HEAD}\nneeds\n  json 1.0\n  json 2.0 as json2\n")),

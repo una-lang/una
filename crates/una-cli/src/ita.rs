@@ -1183,6 +1183,10 @@ fn resolve_and_lock(
                     .iter()
                     .find(|(id, _)| id == identity)
                     .map(|(_, range)| range.clone()),
+                // The indices of `root_needs` and `need_ranges` are the same.
+                Problem::TwoSources(two) => {
+                    need_ranges.get(two.root).map(|(_, range)| range.clone())
+                }
                 Problem::Bound(_) | Problem::Index { .. } => None,
             };
             // A read of a source's registry that failed has the kind that registry recorded:

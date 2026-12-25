@@ -24,7 +24,8 @@
 // A `Problem` ends a resolution, once: its size costs nothing on the path that succeeds.
 #![allow(clippy::result_large_err)]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 
 use crate::version::{Line, Version};
@@ -43,6 +44,16 @@ pub struct Identity {
 impl fmt::Display for Identity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} {} ({})", self.name, self.line, self.source)
+    }
+}
+
+impl Identity {
+    /// Its source as `ita.una` writes it after `from`: `path "<dir>"`, or `source <name>`.
+    fn origin(&self) -> String {
+        match self.source.strip_prefix("path ") {
+            Some(dir) => format!("path \"{dir}\""),
+            None => format!("source {}", self.source),
+        }
     }
 }
 
@@ -137,6 +148,45 @@ pub struct Policy {
 /// The cooldown of rule 25, 72 hours, in seconds.
 pub const COOLDOWN: u64 = 72 * 3600;
 
+/// A package of the build list, and the release whose own need asks for it; `None` when the
+/// root needs it itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// The package.
+    pub package: (Identity, Version),
+    /// The release that needs it.
+    pub by: Option<(Identity, Version)>,
+}
+
+impl fmt::Display for Asked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.by {
+            Some((by, version)) => write!(f, "`{} {version}`", by.name)?,
+            None => f.write_str("ita.una")?,
+        }
+        let (package, version) = &self.package;
+        write!(
+            f,
+            " needs `{} {version}` from {}",
+            package.name,
+            package.origin()
+        )
+    }
+}
+
+/// Two packages of one name and major line from two sources (ADR 0122 rule 21, amendment of
+/// 2026-12-24, #2903).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TwoSources {
+    /// The index of the first need of the root through which the release that asks for
+    /// `second` is reached.
+    pub root: usize,
+    /// The package met first: the root's own need, or the one an earlier need brings in.
+    pub first: Asked,
+    /// The package that a release's own need brings in beside it.
+    pub second: Asked,
+}
+
 /// Why there is no resolution (U7013 where the command reports it).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -169,6 +219,8 @@ pub enum Problem {
         /// The pre-release selected.
         version: Version,
     },
+    /// The build list would hold two packages of one name and major line, from two sources.
+    TwoSources(Box<TwoSources>),
     /// A bound of rule 23 is exceeded.
     Bound(String),
     /// The index could not answer.
@@ -209,6 +261,11 @@ impl fmt::Display for Problem {
             Problem::PreRelease { identity, version } => write!(
                 f,
                 "the pre-release {version} of {identity} would be selected, though no need the resolution reaches names a pre-release of it; write a need of the version to take"
+            ),
+            Problem::TwoSources(two) => write!(
+                f,
+                "{}, and {}, both on the major line {}; ita.lock holds a package once on its major line, so remove one of the needs of ita.una that bring them in, or take both from one source",
+                two.second, two.first, two.second.package.0.line
             ),
             Problem::Bound(what) => write!(f, "the resolution exceeds a bound: {what}"),
             Problem::Index { why, .. } => f.write_str(why),
@@ -305,6 +362,7 @@ pub fn resolve(
             version: version.clone(),
         });
     }
+    resolver.one_source_per_line(root, &resolution.list)?;
     Ok(resolution)
 }
 
@@ -703,6 +761,78 @@ impl Resolver<'_> {
                 held: held_back,
             }),
         }
+    }
+
+    /// Refuses a build list that holds two packages of one name and major line from two sources,
+    /// one of them brought in by a release's own need (ADR 0122 rule 21, amendment of
+    /// 2026-12-24): the lock holds a package once on its major line. Two such needs of the root
+    /// itself are U7008 before anything is resolved (`spec/30 §3` rule 1).
+    ///
+    /// The packages the root needs come first, then those its needs bring in, need by need in
+    /// the order of `ita.una`, each release's needs in the order of their identities, so the
+    /// problem reported depends on no other order. It reads no release again. O(P + R) with hash
+    /// maps for P packages and R needs, plus the sort of each release's needs.
+    fn one_source_per_line(
+        &mut self,
+        root: &[Need],
+        list: &BTreeMap<Identity, Version>,
+    ) -> Result<(), Problem> {
+        let selected = |identity: &Identity| {
+            list.get(identity)
+                .map(|version| (identity.clone(), version.clone()))
+                .ok_or_else(|| Problem::Index {
+                    source: None,
+                    why: format!("{identity} is needed and not in the build list"),
+                })
+        };
+        // The first package of each name and major line.
+        let mut taken: HashMap<(String, Line), Asked> = HashMap::new();
+        for need in root {
+            let identity = need.identity();
+            if let Entry::Vacant(vacant) = taken.entry((identity.name.clone(), identity.line)) {
+                vacant.insert(Asked {
+                    package: selected(&identity)?,
+                    by: None,
+                });
+            }
+        }
+        let mut reached: HashSet<Identity> = HashSet::new();
+        for (at, need) in root.iter().enumerate() {
+            let mut work: VecDeque<Identity> = VecDeque::from([need.identity()]);
+            while let Some(identity) = work.pop_front() {
+                if !reached.insert(identity.clone()) {
+                    continue;
+                }
+                let by = selected(&identity)?;
+                let mut needs: Vec<Identity> = self
+                    .needs_of(&identity, &by.1)?
+                    .iter()
+                    .map(Need::identity)
+                    .collect();
+                needs.sort();
+                for next in needs {
+                    let asked = Asked {
+                        package: selected(&next)?,
+                        by: Some(by.clone()),
+                    };
+                    match taken.entry((next.name.clone(), next.line)) {
+                        Entry::Vacant(vacant) => {
+                            vacant.insert(asked);
+                        }
+                        Entry::Occupied(first) if first.get().package.0 != next => {
+                            return Err(Problem::TwoSources(Box::new(TwoSources {
+                                root: at,
+                                first: first.get().clone(),
+                                second: asked,
+                            })));
+                        }
+                        Entry::Occupied(_) => {}
+                    }
+                    work.push_back(next);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The identities reachable from the root by the needs of the selected releases, with

@@ -139,7 +139,7 @@ change util 0.2.0 -> 0.3.0 (path deps/util): digest sha256:… -> sha256:…; ma
 
 The commands report the diagnostics of the files they read: see [`ita.una`](manifest.md), [`ita.lock`](lock.md) and [path dependencies](path-dependencies.md). Resolution adds one:
 
-- [U7013](../../../../crates/una-explain/explain/U7013.md): no resolution: a need no release meets, an avoided version with no later release, a bound exceeded, a source with no mirror, or a need of `itaty`. `publish` and `yank` report a refused publication with it too.
+- [U7013](../../../../crates/una-explain/explain/U7013.md): no resolution: a need no release meets, an avoided version with no later release, a bound exceeded, one package from two sources on one major line, a source with no mirror, or a need of `itaty`. `publish` and `yank` report a refused publication with it too.
 - [U7014](../../../../crates/una-explain/explain/U7014.md): the keys of a locked package's owner changed, until `--accept-key` records it; and with `audit`, a locked release that is yanked, under an advisory, or signed after a stated compromise, or whose owner has a pending recovery or a key change.
 
 ## Edition
