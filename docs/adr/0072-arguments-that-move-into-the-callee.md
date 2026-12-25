@@ -95,3 +95,21 @@ Implemented under #284. D2 left a cost: a call that still needs its argument ret
 This is not the rejected "flag per call": nothing is decided at run time, and no callee branches on how it was called.
 
 **Complexity.** Choosing an entry costs O(parameters) per call site at compile time. Run time changes by a constant per call, and no copy is added.
+
+## Amendment (2026-12-25): lent `edit` arguments (#3387)
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 214). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
+- Issue: #3387.
+
+It replaces these sentences; every other sentence stands.
+
+1. **D1, first sentence.** *Old:* "An argument that is a binding moves into the callee when nothing the caller runs afterwards reads that binding: neither the code after the call, nor the code its failure reaches (a handling clause, or what follows an `attempt`)." *New:* the same sentence, followed by "An argument that only the code a failure reaches still reads may be lent instead (item 5)."
+2. **D1, first bullet.** *Old:* "Any other argument is borrowed, as before." *New:* "Any other argument is borrowed, as before, unless it is lent."
+3. **D1, second bullet.** *Old:* "a binding that the failure path reads never moves." *New:* "a binding that the failure path reads never moves, and is lent only where no failure or cancellation can reach that path once the callee has taken it."
+4. **D3, first sentence.** *Old:* "The interpreter applies the same moves." *New:* "The interpreter applies the same moves. Lending is the native backend's alone: the interpreter copies a value that would be lent."
+5. **Lending.** The caller may lend an argument when (a) on success nothing after the call reads its binding; (b) from the call to the end of the outermost handled expression whose handler still holds the binding, no failure and no cancellation can occur; (c) the call stands inside no `within` of the caller's body; and (d) the binding is not a parameter lent to the caller. The callee takes a lent argument, or updates it in place, only at a point after which no failure and no cancellation can leave the callee. Until then the argument is the caller's, unchanged, and the callee copies it to update it.
+6. **Aborts.** An abort after the callee took an argument of a call that lends one is returned under a tag of its own. The caller then stops without reading or releasing anything, and the task's heap ends with it.
+7. **Implementation note of 2026-10-13, item 1.** *Old:* "so a function has at most two". *New:* "so a function has at most three, with the entry for lent arguments".
+8. **Amendment of 2026-10-07, IP-3.** *Old:* "IP-3, `acc = f(acc) if error use acc`, still copies at each call: the failure path reads `acc`, so it never moves (D1)." *New:* "IP-3, `acc = f(acc) if error use acc`, copies at each call unless `f` itself updates its argument at a point that no failure, call, loop or other check point can follow, and the call is lent by item 5."
+9. **D2, "In the callee".** After its last sentence: "In the entry for lent arguments, a failure or a cancellation leaves every owned parameter to the caller, which releases or keeps it; on success the body releases or moves it."
+10. **Implementation note of 2026-10-13, item 2.** Before its first sentence: "A call that lends an argument (item 5) takes the entry for lent arguments, and the caller keeps a reference to the argument of each owned parameter until the call succeeds. For any other call:"
