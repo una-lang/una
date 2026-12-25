@@ -253,6 +253,18 @@ fn captured(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
     visit(expr, &mut |name, _| read(name, None));
 }
 
+/// The capabilities that `takes` gives the declaration `path`; none when it is absent.
+fn taken<'t, 'e>(
+    takes: &'t BTreeMap<(&str, &str), BTreeSet<&'e str>>,
+    path: &'t Path,
+) -> impl Iterator<Item = &'e str> {
+    takes
+        .get(&(path.module.as_str(), path.name.as_str()))
+        .into_iter()
+        .flatten()
+        .copied()
+}
+
 /// The capabilities `expr` reads, by the name of their binding: those of its operations, those a
 /// declaration that it calls or installs takes, and those that `with` binds again. `takes` gives
 /// the capabilities of each declaration, by module and name; one that is absent takes none.
@@ -265,13 +277,6 @@ pub fn capabilities_read<'e>(
     expr: &'e Expr,
     takes: &BTreeMap<(&str, &str), BTreeSet<&'e str>>,
 ) -> Option<BTreeSet<&'e str>> {
-    let of = |path: &Path| {
-        takes
-            .get(&(path.module.as_str(), path.name.as_str()))
-            .into_iter()
-            .flatten()
-            .copied()
-    };
     let mut read = BTreeSet::new();
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
@@ -285,8 +290,8 @@ pub fn capabilities_read<'e>(
                 Bound::Rhs(Rhs::Op { cap, .. }) => {
                     read.insert(cap.as_str());
                 }
-                Bound::Rhs(Rhs::Call { function, .. }) => read.extend(of(function)),
-                Bound::Rhs(Rhs::Declassify { via, .. }) => read.extend(of(via)),
+                Bound::Rhs(Rhs::Call { function, .. }) => read.extend(taken(takes, function)),
+                Bound::Rhs(Rhs::Declassify { via, .. }) => read.extend(taken(takes, via)),
                 Bound::Rhs(
                     Rhs::Atom(_)
                     | Rhs::Tuple(_)
@@ -303,7 +308,7 @@ pub fn capabilities_read<'e>(
                 Source::Rebind(name) => {
                     read.insert(name.as_str());
                 }
-                Source::Handler { handler, .. } => read.extend(of(handler)),
+                Source::Handler { handler, .. } => read.extend(taken(takes, handler)),
             },
             Expr::Atom { .. }
             | Expr::LetTuple { .. }
