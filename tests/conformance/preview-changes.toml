@@ -4594,3 +4594,24 @@ edition = "0.5"
 kind = "stricter"
 ref = "-"
 issue = 3367
+
+# #3367: `v0.5.7` refutes a refined element that `get` reads from a dense value where the read is
+# itself an argument; the candidate proves it from the receiver's element type (`spec/12 §3`,
+# "Facts"). The refuted case also calls `to_finite`.
+
+[[change]]
+case = "verification/dense_read_refined"
+edition = "0.5"
+kind = "conformance-fix"
+ref = "spec/12 §3"
+issue = 3367
+
+[[change]]
+case = "verification/dense_read_refined_refuted"
+edition = "0.5"
+kind = "addition"
+ref = "spec/29 §17 rule 9"
+issue = 3367
+quotes = [
+  "Not yet implemented, and refused until their steps land: `to_finite` (the kinds `Finite64` and `Finite32` themselves are in the prelude, §18 rule 9); the element types `F32`, `Complex[F64]` and `Complex[F32]` of the dense values, measured or not; and `simd required`.",
+]

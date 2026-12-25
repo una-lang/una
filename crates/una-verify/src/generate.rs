@@ -4365,7 +4365,32 @@ impl<'p, 'i> Walker<'p, 'i> {
     /// and `cholesky` a matrix of the receiver's shape. Each kernel checks the shape it gives
     /// before it returns. `to_finite` holds its receiver (rule 36), so every term of its shape
     /// is the receiver's.
+    ///
+    /// `get` gives an element of its receiver, so its result has the refinements of the
+    /// receiver's element type (ADR 0103 rule 6), by [`Walker::assume_refinements`] as any
+    /// refined result. O(size of the element type).
     fn dense_facts(&mut self, name: &str, values: &[Tv], x: &Tv, ctx: &mut Ctx) {
+        if matches!(name, "dense_array_get" | "dense_matrix_get")
+            || name.starts_with("dense_tensor_get_")
+        {
+            // A result whose own type is refined has had its facts.
+            if !states_refinement(&x.ty)
+                && let Some(Type::Base {
+                    base: Base::Named { args, .. },
+                    ..
+                }) = values.first().map(|receiver| &receiver.ty)
+                && let Some(element) = args.first()
+                && states_refinement(element)
+                && sort(element) == x.f.sort()
+            {
+                let read = Tv {
+                    f: x.f.clone(),
+                    ty: element.clone(),
+                };
+                self.assume_refinements(ctx, &read);
+            }
+            return;
+        }
         if matches!(
             name,
             "dense_array_to_finite" | "dense_matrix_to_finite" | "dense_tensor_to_finite"

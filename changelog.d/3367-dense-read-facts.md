@@ -1,0 +1,3 @@
+- **Edition 0.5: an element that `get` reads from a dense value carries the refinement of its element type into an argument** (#3367, `spec/12 §3`, ADR 0103 rule 6; a change of the edition `0.5` preview, for the heading "Edition `0.5` preview: changes that may need edits" of ADR 0121 rule 6, by its conformance case `dense_read_refined`; kind: conformance fix, looser, `spec/12 §3`). With `b: Array[Finite64]`, `halved(b.get(index: 0))` is proven for a parameter `x: Finite64`. It holds for `Array`, `Matrix` and `Tensor` and for every refinement of an element type, and the fact comes from the receiver's type alone: an element of an `Array[F64]` has none. No program needs an edit.
+editions: 0.5
+kind: conformance fix, looser

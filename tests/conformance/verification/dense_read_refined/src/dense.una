@@ -1,0 +1,49 @@
+-- test: an element read with `get` from a dense value whose element type is refined satisfies that refinement where it is an argument: from an array that is a parameter, that `array` builds or that an `Option` holds, from a matrix and from a tensor, for `Finite64`, a range and another condition
+-- spec: spec/29 §17
+-- expect: ok
+module dense
+
+pub kind Warm = F64 where it > 1.0
+
+halved(x: Finite64) -> F64 = x / 2.0
+
+digit(n: I32 in 1..10) -> I32 = n
+
+heat(x: Warm) -> F64 = x
+
+pub parameter(b: Array[Finite64]) -> F64
+  requires b.len > 0
+=
+  halved(b.get(index: 0))
+
+pub built(xs: List[Finite64]) -> F64
+  requires xs.len > 0
+=
+  const b = array(xs)
+  halved(b.get(index: 0))
+
+pub optional(o: Option[Array[Finite64]]) -> F64
+=
+  when o
+    is Some(b) -> if b.len > 0 then halved(b.get(index: 0)) else 0.0
+    is None -> 0.0
+
+pub cell(m: Matrix[Finite64]) -> F64
+  requires m.rows > 0 and m.columns > 0
+=
+  halved(m.get(row: 0, column: 0))
+
+pub entry(t: Tensor[Finite64]) -> F64
+  requires t.rank == 2 and t.dim(axis: 0) > 0 and t.dim(axis: 1) > 1
+=
+  halved(t.get(at: [0, 1]))
+
+pub ranged(b: Array[I32 in 1..10]) -> I32
+  requires b.len > 0
+=
+  digit(b.get(index: 0))
+
+pub warm(b: Array[Warm]) -> F64
+  requires b.len > 0
+=
+  heat(b.get(index: 0))
