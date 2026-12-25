@@ -97,7 +97,9 @@ impl TestKeyword {
 
 pub use label::{Accepts, Label, Level, Names, counters as label_counters};
 pub use last_use::{LastUse, NameUses, NoRoom, Stretch};
-pub use names::{FieldReads, field_reads, has_tasks, read_counts, rhs_vars, vars};
+pub use names::{
+    FieldReads, capabilities_read, field_reads, has_tasks, read_counts, rhs_vars, vars,
+};
 pub use print::{atomic, print_atom, print_module, print_term, print_term_with, print_type, quote};
 pub use taken::{Taken, taken};
 pub use text::Text;

@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Atom, Bound, Expr, LoopSource, Rhs, Source};
+use crate::{Atom, Bound, Expr, LoopSource, Path, Rhs, Source, depth};
 
 /// Every binder that `expr` reads, in it and in the lambdas it makes.
 pub fn vars(expr: &Expr, out: &mut BTreeSet<String>) {
@@ -253,6 +253,77 @@ fn captured(expr: &Expr, read: &mut dyn FnMut(&str, Option<usize>)) {
     visit(expr, &mut |name, _| read(name, None));
 }
 
+/// The capabilities `expr` reads, by the name of their binding: those of its operations, those a
+/// declaration that it calls or installs takes, and those that `with` binds again. `takes` gives
+/// the capabilities of each declaration, by module and name; one that is absent takes none.
+///
+/// `None` when `expr` makes a lambda or a task, which keeps every capability in scope where it is
+/// made (E-Lam, `spec/11 §4`). A name that `expr` itself binds by `with` counts as read too, so
+/// the answer may hold more than `expr` reads from outside, never less. O(size of `expr`) set
+/// operations, with no recursion on the native stack.
+pub fn capabilities_read<'e>(
+    expr: &'e Expr,
+    takes: &BTreeMap<(&str, &str), BTreeSet<&'e str>>,
+) -> Option<BTreeSet<&'e str>> {
+    let of = |path: &Path| {
+        takes
+            .get(&(path.module.as_str(), path.name.as_str()))
+            .into_iter()
+            .flatten()
+            .copied()
+    };
+    let mut read = BTreeSet::new();
+    let mut pending = vec![expr];
+    while let Some(expr) = pending.pop() {
+        match expr {
+            Expr::Together { .. }
+            | Expr::TogetherFor { .. }
+            | Expr::FirstOf { .. }
+            | Expr::Start { .. } => return None,
+            Expr::Let { value, .. } => match value.as_ref() {
+                Bound::Rhs(Rhs::Lambda { .. }) => return None,
+                Bound::Rhs(Rhs::Op { cap, .. }) => {
+                    read.insert(cap.as_str());
+                }
+                Bound::Rhs(Rhs::Call { function, .. }) => read.extend(of(function)),
+                Bound::Rhs(Rhs::Declassify { via, .. }) => read.extend(of(via)),
+                Bound::Rhs(
+                    Rhs::Atom(_)
+                    | Rhs::Tuple(_)
+                    | Rhs::Prim { .. }
+                    | Rhs::Apply { .. }
+                    | Rhs::Construct { .. }
+                    | Rhs::Field { .. }
+                    | Rhs::List(_)
+                    | Rhs::Checked { .. },
+                )
+                | Bound::Expr(_) => {}
+            },
+            Expr::With { source, .. } => match source {
+                Source::Rebind(name) => {
+                    read.insert(name.as_str());
+                }
+                Source::Handler { handler, .. } => read.extend(of(handler)),
+            },
+            Expr::Atom { .. }
+            | Expr::LetTuple { .. }
+            | Expr::Loop { .. }
+            | Expr::Exit { .. }
+            | Expr::Tasks { .. }
+            | Expr::Quiet { .. }
+            | Expr::If { .. }
+            | Expr::Case { .. }
+            | Expr::Fail { .. }
+            | Expr::Handle { .. }
+            | Expr::Attempt { .. }
+            | Expr::Within { .. }
+            | Expr::Unreachable { .. } => {}
+        }
+        depth::children(expr, &mut |child| pending.push(child));
+    }
+    Some(read)
+}
+
 /// Whether `program` has a `tasks` statement in a function or a handler's operation (`spec/27
 /// §7`): a run of it runs its root task as a coroutine, so that its started tasks take turns
 /// with it (ADR 0117 rule 11). O(size of the program), with no recursion on the native stack.
@@ -330,4 +401,144 @@ pub fn has_tasks(program: &crate::Program) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use una_syntax::Span;
+
+    use super::*;
+    use crate::{Base, Label, Type};
+
+    fn span() -> Span {
+        Span::new(una_syntax::SourceDb::new().add("m.una", b""), 0, 0)
+    }
+
+    fn path(name: &str) -> Path {
+        Path {
+            module: "m".to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn unit() -> Expr {
+        Expr::Atom {
+            atom: Atom::Unit,
+            span: span(),
+        }
+    }
+
+    /// `let x: Unit = rhs in body`.
+    fn bind(rhs: Rhs, body: Expr) -> Expr {
+        Expr::Let {
+            name: "x".to_owned(),
+            ty: Type::Base {
+                base: Base::Unit,
+                refinements: Vec::new(),
+                label: Label::public(),
+            },
+            value: Box::new(Bound::Rhs(rhs)),
+            body: Box::new(body),
+            span: span(),
+            written: false,
+        }
+    }
+
+    /// `m.name()`.
+    fn call(name: &str) -> Rhs {
+        Rhs::Call {
+            function: path(name),
+            type_args: Vec::new(),
+            args: Vec::new(),
+            arg_spans: Vec::new(),
+            span: span(),
+        }
+    }
+
+    /// `@cap.write()`.
+    fn op(cap: &str) -> Rhs {
+        Rhs::Op {
+            cap: cap.to_owned(),
+            capability: "Log".to_owned(),
+            capability_path: path("Log"),
+            op: "write".to_owned(),
+            args: Vec::new(),
+            arg_spans: Vec::new(),
+            labels: Vec::new(),
+            outcome: Label::public(),
+            span: span(),
+        }
+    }
+
+    /// `with @cap = source` around `body`.
+    fn with(cap: &str, source: Source, body: Expr) -> Expr {
+        Expr::With {
+            cap: cap.to_owned(),
+            source,
+            body: Box::new(body),
+        }
+    }
+
+    /// Each way a body reads a capability is found, wherever it is nested, and a body that makes
+    /// a lambda or a task reads every one in scope.
+    #[test]
+    fn capabilities_read_finds_each_read_and_every_closure() {
+        let takes = BTreeMap::from([
+            (("m", "logs"), BTreeSet::from(["log"])),
+            (("m", "prefixed"), BTreeSet::from(["console"])),
+        ]);
+        let read = |expr: &Expr| {
+            capabilities_read(expr, &takes)
+                .map(|names| names.into_iter().map(str::to_owned).collect::<Vec<_>>())
+        };
+        let some = |names: &[&str]| Some(names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>());
+
+        assert_eq!(read(&unit()), some(&[]));
+        assert_eq!(read(&bind(call("pure"), unit())), some(&[]));
+        assert_eq!(read(&bind(op("clock"), unit())), some(&["clock"]));
+        assert_eq!(read(&bind(call("logs"), unit())), some(&["log"]));
+        assert_eq!(
+            read(&with("k", Source::Rebind("journal".to_owned()), unit())),
+            some(&["journal"])
+        );
+        let installed = Source::Handler {
+            handler: path("prefixed"),
+            args: Vec::new(),
+            arg_spans: Vec::new(),
+            given: false,
+            span: span(),
+        };
+        assert_eq!(read(&with("k", installed, unit())), some(&["console"]));
+        let nested = Expr::If {
+            cond: Atom::Unit,
+            then: Box::new(bind(op("clock"), unit())),
+            otherwise: Box::new(Expr::Attempt {
+                body: Box::new(bind(call("logs"), unit())),
+                span: span(),
+            }),
+        };
+        assert_eq!(read(&nested), some(&["clock", "log"]));
+
+        let lambda = Rhs::Lambda {
+            params: Vec::new(),
+            body: Box::new(unit()),
+            function: None,
+        };
+        assert_eq!(read(&bind(op("clock"), bind(lambda, unit()))), None);
+        let started = Expr::Tasks {
+            bound: None,
+            body: Box::new(Expr::Start {
+                task: Box::new(unit()),
+                rights: Vec::new(),
+                span: span(),
+            }),
+            span: span(),
+        };
+        assert_eq!(read(&started), None);
+        let together = Expr::Together {
+            tasks: vec![unit(), unit()],
+            span: span(),
+        };
+        assert_eq!(read(&together), None);
+    }
 }

@@ -1,0 +1,168 @@
+-- test: a lambda, a task and a handler's operation keep the capabilities in scope where they are made, whichever of them their body reads, in both engines (E-Lam, E-OpHandler): a lambda that reads one of two capabilities; a lambda that reads neither, over a list and over an empty one; a lambda in a lambda that alone reads the outer capability; a lambda that passes a capability to a function; a task that binds a capability again with `with` and one that installs a handler that takes one, each beside a task that reads none; a lambda that attempts a call and reads none; and a handler of two operations, of which one reads the handler's capability, in one branch
+-- spec: spec/11 §4
+-- grant: console
+-- expect: run-output "a: 1"
+-- expect: run-output "a: 2"
+-- expect: run-output "one of two: 2"
+-- expect: run-output "neither: [2, 3, 4] []"
+-- expect: run-output "a: 10"
+-- expect: run-output "a: 20"
+-- expect: run-output "nested: 2"
+-- expect: run-output "a: passed 1"
+-- expect: run-output "passed: 1"
+-- expect: run-output "b: again 5"
+-- expect: run-output "bound again: 6"
+-- expect: run-output "c: installed 7"
+-- expect: run-output "installed: 8"
+-- expect: run-output "a: attempts 2"
+-- expect: run-output "attempted: [1, 0]"
+-- expect: run-output "a: total 3"
+-- expect: run-output "operations: 3"
+module closures
+
+pub kind Refusal = | Refused
+
+pub capability Log
+  op write(line: Text) -> Unit
+
+pub handler prefixed(prefix: Text) for Log
+  uses @console: Console[print]
+  op write(line) = @console.print("{prefix}: {line}")
+
+pub capability Meter
+  op next(n: Int) -> Int
+  op show(n: Int) -> Unit
+
+--- Two operations, of which `show` alone reads the handler's capability, in one branch.
+pub handler metered() for Meter
+  uses @log: Log[write]
+  op next(n) = n + 1
+  op show(n) =
+    if n > 2
+      @log.write("total {n}")
+
+--- Writes `line` to `@log`.
+write_line(line: Text) -> Unit
+  uses @log: Log[write]
+=
+  @log.write(line)
+
+--- `n`, or a refusal when it is not positive.
+positive(n: Int) -> Int
+  fails Refusal
+=
+  if n <= 0
+    fail Refused
+  n
+
+--- A lambda that reads `@log` of the two capabilities in scope.
+one_of_two(xs: List[Int]) -> Int
+  uses @log: Log[write]
+  uses @other: Log[write]
+=
+  const written = xs.map(each: fn(x) -> @log.write("{x}"))
+  written.len
+
+--- A lambda that reads neither.
+neither(xs: List[Int]) -> List[Int]
+  uses @log: Log[write]
+  uses @other: Log[write]
+=
+  xs.map(each: fn(x) -> x + 1)
+
+--- A lambda whose own lambda alone reads `@log`.
+nested(rows: List[List[Int]]) -> Int
+  uses @log: Log[write]
+  uses @other: Log[write]
+=
+  const written = rows.map(each: fn(row) -> row.map(each: fn(x) -> @log.write("{x}")))
+  written.len
+
+--- A lambda that passes `@log` to a function.
+passed(xs: List[Int]) -> Int
+  uses @log: Log[write]
+  uses @other: Log[write]
+=
+  const written = xs.map(each: fn(x) -> write_line("passed {x}"))
+  written.len
+
+--- `write_line`, giving `n`.
+written(line: Text, n: Int) -> Int
+  uses @log: Log[write]
+=
+  @log.write(line)
+  n
+
+--- A task that binds `@log` again, beside one that reads no capability.
+bound_again(n: Int) -> Int
+  uses @log: Log[write]
+  uses @other: Log[write]
+=
+  together
+    const a = written("again {n}", n: n) with @log = @other
+    const b = n - 4
+  a + b
+
+--- A task that installs a handler that takes `@console`, beside one that reads no capability.
+installed(n: Int) -> Int
+  uses @console: Console[print]
+  uses @other: Log[write]
+=
+  together
+    const a = n - 6
+    const b = written("installed {n}", n: n) with @log = prefixed("c")
+  a + b
+
+--- What `r` gives, 0 for a refusal.
+value_of(r: Result[Int, Refusal]) -> Int
+=
+  when r
+    is Ok(n) -> n
+    is Err(e) -> 0
+
+--- A lambda that attempts a call and reads no capability.
+attempted(xs: List[Int]) -> List[Int]
+  uses @log: Log[write]
+=
+  @log.write("attempts {xs.len}")
+  const tried = xs.map(each: fn(x) -> attempt positive(x))
+  tried.map(each: fn(r) -> value_of(r))
+
+--- The two operations of `metered`.
+operations(n: Int) -> Int
+  uses @meter: Meter[next, show]
+=
+  var total = 0
+  for i in 0..<n
+    total = @meter.next(total)
+    @meter.show(total)
+  total
+
+--- Every case, with `@log` and `@other` installed.
+cases() -> Unit
+  uses @console: Console[print]
+  uses @log: Log[write]
+  uses @other: Log[write]
+=
+  const one = one_of_two([1, 2])
+  @console.print("one of two: {one}")
+  const some = neither([1, 2, 3])
+  const empty = neither([])
+  @console.print("neither: {some} {empty}")
+  const rows = nested([[10], [20]])
+  @console.print("nested: {rows}")
+  const calls = passed([1])
+  @console.print("passed: {calls}")
+  const again = bound_again(5)
+  @console.print("bound again: {again}")
+  const made = installed(7)
+  @console.print("installed: {made}")
+  const tried = attempted([1, -1])
+  @console.print("attempted: {tried}")
+  const total = operations(3) with @meter = metered()
+  @console.print("operations: {total}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  cases() with @log = prefixed("a"), @other = prefixed("b")

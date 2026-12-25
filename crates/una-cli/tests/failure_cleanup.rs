@@ -226,6 +226,8 @@ fn check_balance(name: &str, source: &str, code: i32, output: &str, counts: &[&s
     // a push per part more); the balance of objects, retains and releases is unchanged.
     // #3378 moved them once more: a loop's state moves to the next iteration, so 54 values pass
     // on without a retain and a release; the balance is again unchanged.
+    // A lambda's entry then stopped loading the capabilities its body does not read: one
+    // `una_rt_field` fewer in `MAIN_FAILS`, whose `keep` is made in the scope of `@console`.
     assert!(
         report == counts,
         "{name}: the counts are not the pinned ones, which the failure paths before #3345 \
@@ -440,7 +442,7 @@ fn a_failure_out_of_main_releases_each_owned_value_once_3345() {
             "objects allocated: 18",
             "retains: 8",
             "releases: 21",
-            "runtime calls: 65",
+            "runtime calls: 64",
             "runtime calls to una_rt_closure: 1",
             "runtime calls to una_rt_closure_code: 1",
             "runtime calls to una_rt_console_print: 1",
@@ -449,7 +451,7 @@ fn a_failure_out_of_main_releases_each_owned_value_once_3345() {
             "runtime calls to una_rt_event: 1",
             "runtime calls to una_rt_event_arg: 1",
             "runtime calls to una_rt_event_end: 1",
-            "runtime calls to una_rt_field: 2",
+            "runtime calls to una_rt_field: 1",
             "runtime calls to una_rt_host_instance: 1",
             "runtime calls to una_rt_int_text: 2",
             "runtime calls to una_rt_leave: 2",

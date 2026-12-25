@@ -71,7 +71,7 @@ pub fn measure_f64_canonical(mode: &str) -> bool {
 
 use lower::Body;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use cranelift_codegen::ir::{AbiParam, InstBuilder, UserFuncName, types};
@@ -437,6 +437,28 @@ fn callee<'p>(
             })),
             _ => None,
         })
+}
+
+/// The capabilities each function and handler of `program` takes, by module and name, for those
+/// that take one. O(d log d) in its declarations and their capabilities.
+fn capabilities(program: &Program) -> BTreeMap<(&str, &str), BTreeSet<&str>> {
+    let mut taken: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
+    for module in &program.modules {
+        for decl in &module.decls {
+            let (name, uses) = match decl {
+                Decl::Fun(fun) => (&fun.name, &fun.uses),
+                Decl::Handler { name, uses, .. } => (name, uses),
+                _ => continue,
+            };
+            if !uses.is_empty() {
+                taken
+                    .entry((module.path.as_str(), name.as_str()))
+                    .or_default()
+                    .extend(uses.iter().map(|need| need.cap.as_str()));
+            }
+        }
+    }
+    taken
 }
 
 fn internal(error: impl fmt::Display) -> CodegenError {
@@ -902,6 +924,9 @@ struct Emitter<'p> {
     raw_sigs: BTreeMap<String, Option<lower::RawSig>>,
     /// The owned parameters of each function of the package (ADR 0072 D2).
     owned: BTreeMap<String, Vec<bool>>,
+    /// The capabilities each function and handler of the package takes, by module and name, for
+    /// those that take one ([`una_core::capabilities_read`]).
+    capabilities: BTreeMap<(&'p str, &'p str), BTreeSet<&'p str>>,
     pending: Vec<(FuncId, Body<'p>)>,
     /// The number of lambdas declared so far.
     lambdas: usize,
@@ -971,6 +996,7 @@ impl<'p> Emitter<'p> {
             marks: BTreeMap::new(),
             raw_sigs: BTreeMap::new(),
             owned: owned::owned_params(program),
+            capabilities: capabilities(program),
             pending: Vec::new(),
             lambdas: 0,
             data: BTreeMap::new(),
