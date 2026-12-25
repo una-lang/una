@@ -1269,7 +1269,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
             }
             // The tail of a loop's body, `let t = (items) in t` with the loop's arity (ADR 0107
             // rule 6, #1497): the items go to the next iteration as a `skip` sends them, with no
-            // tuple. Each item is retained and the body's words are released, the same net
+            // tuple. Each item takes over the body's reference to its word, or is retained, and
+            // the body's other words are released ([`Lowerer::pass_on`], #3378): the same net
             // references as the tuple's pushes, its unpacking and its release.
             if tail == Tail::Loop
                 && let Some(state) = catch
@@ -1741,9 +1742,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
     /// `skip` (`ExitTag::Next`) or `stop` with `state`, the new values of the innermost loop's
     /// state, or the tail of its body, which is a `skip` with the body's tuple's items (ADR 0107
-    /// rule 6, #1497): each item, owned, goes to the loop's block for the tag, retained as a
-    /// tuple's field was, and the body's words are released (`spec/26 §3`). The state must have
-    /// the loop's arity: a mismatch is a lowering bug, never truncated to the shorter of the two.
+    /// rule 6, #1497): each item, owned, goes to the loop's block for the tag, moved out of the
+    /// body's words or retained, and the body's other words are released (`spec/26 §3`,
+    /// [`Lowerer::pass_on`], #3378). The state must have the loop's arity: a mismatch is a
+    /// lowering bug, never truncated to the shorter of the two.
     fn lower_exit(
         &mut self,
         tag: ExitTag,
@@ -1764,6 +1766,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
             )));
         }
         let mut values: Vec<cranelift_codegen::ir::BlockArg> = Vec::new();
+        let mut words = Vec::new();
         for ((atom, &kind), &raw) in state.iter().zip(&exit.kinds).zip(&exit.raws) {
             let value = match raw {
                 // ADR 0107 rule 6, "in its representation of rule 1" (#3353): a raw item
@@ -1772,18 +1775,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 Some(int) => self.raw_operand(atom, int, env)?,
                 None => {
                     let (value, _) = self.atom(atom, env)?;
-                    self.retain(value, kind);
+                    words.push((value, kind));
                     value
                 }
             };
             values.push(value.into());
         }
-        for &(owned, kind) in scope.iter().skip(exit.base).rev() {
-            self.release(owned, kind);
-        }
-        for &(owned, kind) in exit.outer.iter().rev() {
-            self.release(owned, kind);
-        }
+        let owned = scope.iter().skip(exit.base).rev();
+        self.pass_on(&words, owned.chain(exit.outer.iter().rev()).copied());
         let block = match tag {
             ExitTag::Next => exit.next,
             ExitTag::Stop => exit.stop,
@@ -1793,11 +1792,12 @@ impl<'p> Lowerer<'_, 'p, '_> {
     }
 
     /// The tail of a marked function's body, its result tuple's `items` (ADR 0107 rule 6,
-    /// #1497, R6b): each item, owned, is returned as one of the function's results, retained as
-    /// a tuple's field was, and the body's words are released, as [`Lowerer::lower_exit`] does
-    /// for a loop. Every item is retained before any word is released, so an item borrowed
-    /// from a word of the scope (a `case` field, a record) outlives its release. The count must
-    /// be the function's, and the catch its own: a mismatch is a lowering bug, never truncated.
+    /// #1497, R6b): each item, owned, is returned as one of the function's results, moved out
+    /// of the body's words or retained, and the body's other words are released, as
+    /// [`Lowerer::lower_exit`] does for a loop ([`Lowerer::pass_on`], #3378). Every retain
+    /// comes before any release, so an item borrowed from a word of the scope (a `case` field, a
+    /// record) outlives its release. The count must be the function's, and the catch its own: a
+    /// mismatch is a lowering bug, never truncated.
     fn lower_return(
         &mut self,
         items: &[Atom],
@@ -1820,17 +1820,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
             return Err(internal("a function's tail lies under another catch"));
         }
         let mut values = Vec::with_capacity(items.len());
+        let mut words = Vec::with_capacity(items.len());
         for (atom, &kind) in items.iter().zip(&returns.kinds) {
             let (value, _) = self.atom(atom, env)?;
-            self.retain(value, kind);
+            words.push((value, kind));
             values.push(value);
         }
-        for &(owned, kind) in scope.iter().rev() {
-            self.release(owned, kind);
-        }
-        for &(owned, kind) in catch.outer.iter().rev() {
-            self.release(owned, kind);
-        }
+        let owned = scope.iter().rev().chain(catch.outer.iter().rev());
+        self.pass_on(&words, owned.copied());
         let zero = self.builder.ins().iconst(types::I64, 0);
         self.give_back(zero, Some(&values), zero)
     }
@@ -5886,6 +5883,49 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.runtime(name, &[value]);
         self.builder.ins().jump(done, &[]);
         self.builder.switch_to_block(done);
+    }
+
+    /// Gives each of `items` one reference of its own, at the end of a path that releases the
+    /// words `owned`, in that order (ADR 0107 rule 6, #3378). A reference that the path would
+    /// release passes to an item of the same word instead, a move, so neither a retain nor a
+    /// release runs for it. An item with no such reference left, such as a word borrowed from
+    /// another one, a literal or the second of two items that share a word, is retained.
+    ///
+    /// After the path every count is what a retain of each item and a release of each owned word
+    /// give, and nothing between them reads a count to decide on an update in place, so no later
+    /// update changes. Every retain comes before any release, so an item borrowed from an owned
+    /// word outlives that word's release.
+    ///
+    /// For k items and m owned words, it lowers in O((k + m) log k) time and O(k + m) space, and
+    /// emits at most k retains and m releases.
+    fn pass_on(&mut self, items: &[(Value, Kind)], owned: impl Iterator<Item = (Value, Kind)>) {
+        // How many references of each word the items still need. A kind that is not counted and
+        // a small integer need none, as in [`Lowerer::counting`].
+        let mut needed: BTreeMap<Value, usize> = BTreeMap::new();
+        for &(value, kind) in items {
+            if kind.counted() && !self.never_a_handle(value) {
+                *needed.entry(value).or_default() += 1;
+            }
+        }
+        let mut released = Scope::new();
+        for (word, kind) in owned {
+            match needed.get_mut(&word) {
+                Some(count) if *count > 0 && kind.counted() => *count -= 1,
+                _ => released.push((word, kind)),
+            }
+        }
+        for &(value, kind) in items {
+            if let Some(count) = needed.get_mut(&value)
+                && *count > 0
+                && kind.counted()
+            {
+                *count -= 1;
+                self.retain(value, kind);
+            }
+        }
+        for (word, kind) in released {
+            self.release(word, kind);
+        }
     }
 
     /// Adds a reference to `value`.
@@ -13444,7 +13484,9 @@ mod tests {
     /// parameters, raw. An `Int` item beside a raw one keeps its word, its tag tests and its
     /// counting; an `if` of `U8` in the body joins its value raw. The instruction counts of
     /// each loop's blocks are pinned: (function, the boxing instructions of [`BOXING`] in the
-    /// loop, retains and releases in the loop). The `Int` item of `mixed` keeps its 6 and 3.
+    /// loop, retains and releases in the loop). The `Int` item of `mixed` keeps the release of
+    /// the value it replaces; its new value moves to the next iteration (#3378), where a retain
+    /// and a release with their test of the word made the counts 6 and 3.
     /// Before #3353 (origin/main 4bfc6348e) they were `("sums", 17, 2)`, `("mixed", 15, 4)` and
     /// `("joined", 11, 3)`.
     #[test]
@@ -13462,9 +13504,87 @@ mod tests {
         }
         assert_eq!(
             counts,
-            [("sums", 0, 0), ("mixed", 6, 3), ("joined", 0, 0)],
+            [("sums", 0, 0), ("mixed", 5, 1), ("joined", 0, 0)],
             "(function, boxing instructions in the loop, retains and releases in the loop)"
         );
+    }
+
+    /// The retains and the releases in the loop of a function that loops over `xs: List[Int]`
+    /// with the state items `state`, `Int` words that start at 0, and the body `body`.
+    fn counted_in_loop(state: &[&str], body: Expr) -> (usize, usize) {
+        let list = base(Base::Named {
+            module: PRELUDE_MODULE.to_owned(),
+            name: "List".to_owned(),
+            args: vec![base(Base::Int)],
+        });
+        let items: Vec<(&str, Type)> = state.iter().map(|n| (*n, base(Base::Int))).collect();
+        let init = state.iter().map(|_| Atom::Int("0".to_owned())).collect();
+        let first = state.first().copied().unwrap();
+        let program = package_of(vec![fun_decl(
+            "loops",
+            &[("xs", list)],
+            base(Base::Int),
+            list_loop(&items, init, body, returned(var(first))),
+        )]);
+        let lowered = lowered_entry(&program, "loops", Abi::Word, false);
+        let calls = |name: &str| {
+            lowered
+                .loop_calls
+                .iter()
+                .filter(|call| *call == name)
+                .count()
+        };
+        (calls("una_rt_retain"), calls("una_rt_release"))
+    }
+
+    /// ADR 0107 rule 6 (#3378): at the end of a loop's body, an item takes over the reference
+    /// the body holds to its word. Only a word with no reference to take over is retained, and
+    /// only a word that no item takes over is released.
+    #[test]
+    fn the_tail_of_a_loop_moves_the_words_the_body_owns_3378() {
+        let int = || base(Base::Int);
+        let sum = |name: &str, of: &str, rest: Expr| {
+            bind(
+                name,
+                int(),
+                prim_rhs(Prim::Add, vec![var(of), var("x")]),
+                rest,
+            )
+        };
+        let cases = [
+            // A new value moves, and the value it replaces is released.
+            (
+                "a new value",
+                counted_in_loop(&["a"], sum("a1", "a", state_tuple_tail(vec![var("a1")]))),
+                (0, 1),
+            ),
+            // Values that only change places, or stay, touch no count.
+            (
+                "a swap",
+                counted_in_loop(&["a", "b"], state_tuple_tail(vec![var("b"), var("a")])),
+                (0, 0),
+            ),
+            (
+                "the same value",
+                counted_in_loop(&["a"], state_tuple_tail(vec![var("a")])),
+                (0, 0),
+            ),
+            // Two items share one reference: the first moves, the second is retained.
+            (
+                "a word in two items",
+                counted_in_loop(&["a", "b"], state_tuple_tail(vec![var("b"), var("b")])),
+                (1, 1),
+            ),
+            // The loop's item is borrowed from the list, so there is nothing to move.
+            (
+                "a borrowed word",
+                counted_in_loop(&["a"], state_tuple_tail(vec![var("x")])),
+                (1, 1),
+            ),
+        ];
+        for (case, counts, expected) in cases {
+            assert_eq!(counts, expected, "{case}: (retains, releases) in the loop");
+        }
     }
 
     /// The loop's block parameters of a raw item are recorded raw, so [`raw_crossing`] holds
@@ -13493,11 +13613,11 @@ mod tests {
         );
         assert_eq!(counted(&plain.loop_calls), 0, "{:?}", plain.loop_calls);
         assert!(!plain.loop_calls.iter().any(|call| call == "una_rt_fixed"));
-        // Words: each item is retained at the end of the body and released with it, and its
-        // methods are the runtime's.
+        // Words: each item's new value moves to the next iteration, the value it replaces is
+        // released, and its methods are the runtime's.
         assert_eq!(
             counted(&word_only.loop_calls),
-            6,
+            2,
             "{:?}",
             word_only.loop_calls
         );

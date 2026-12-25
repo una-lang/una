@@ -1,0 +1,75 @@
+-- test: the values that the end of a loop's body and of a function with `edit` parameters pass on keep their meaning when they move: two lists that change places while one grows, one list bound to two `edit` results of which only one is appended to afterwards, a list that a table still holds when the loop appends to it again, a list read from a variant's field that the same iteration replaces, and a promoted `Int` that `skip` passes on unchanged, in both engines (ADR 0107 rule 6, #3378, spec/16 §4, spec/17 §7)
+-- spec: spec/16 §4, §5
+-- grant: console
+-- expect: run-output "swap: [2, 2, 1] [1, 0, 2]"
+-- expect: run-output "shared: [1, 2, 3] [1, 2]"
+-- expect: run-output "history: [[0], [0, 1], [0, 1, 2]] [0, 1, 2]"
+-- expect: run-output "field: [7, 0]"
+-- expect: run-output "skip: 4611686018427387906"
+module moves
+
+pub kind Node = Leaf | Held(items: List[Int])
+
+--- Two lists that change places at every iteration, the one that becomes `b` growing.
+swapped(n: Int) -> Text
+=
+  var a = [1]
+  var b = [2, 2]
+  for i in 0..<n
+    const before = a
+    a = b
+    b = before.append(item: i)
+  "{a} {b}"
+
+--- Appends `item` to `xs` and binds the same list to `ys`.
+mirrored(edit xs: List[Int], edit ys: List[Int], item: Int) -> Unit
+=
+  xs = xs.append(item: item)
+  ys = xs
+
+--- A list that grows while a table holds each of its values.
+history(n: Int) -> Text
+=
+  var rows: List[List[Int]] = []
+  var last: List[Int] = []
+  for i in 0..<n
+    last = last.append(item: i)
+    rows = rows.append(item: last)
+  "{rows} {last}"
+
+--- The items that `node` held before its last update.
+previous(n: Int) -> List[Int]
+=
+  var node = Held(items: [7])
+  var last: List[Int] = []
+  for i in 0..<n
+    when node
+      is Held(items) ->
+        last = items
+        node = Held(items: items.append(item: i))
+      is Leaf ->
+        last = []
+  last
+
+--- A promoted `Int`, raised at every odd `i` and passed on by `skip` at every even one.
+skipped(n: Int) -> Int
+=
+  var big = 4611686018427387904
+  for i in 0..<n
+    if i mod 2 == 0
+      skip
+    big = big + 1
+  big
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("swap: {swapped(3)}")
+  var first = [1]
+  var second = [9]
+  mirrored(edit first, ys: edit second, item: 2)
+  first = first.append(item: 3)
+  @console.print("shared: {first} {second}")
+  @console.print("history: {history(3)}")
+  @console.print("field: {previous(2)}")
+  @console.print("skip: {skipped(4)}")
