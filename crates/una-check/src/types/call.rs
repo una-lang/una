@@ -2994,6 +2994,15 @@ impl<'a> Checker<'_, 'a, '_> {
         }
     }
 
+    /// Whether `expr`, in parentheses or not, is an `if ... then ... else`.
+    fn if_line(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Paren(inner) => Self::if_line(inner),
+            ExprKind::IfLine { .. } => true,
+            _ => false,
+        }
+    }
+
     /// Whether `expr` is an integer literal, possibly negated, a constructor application or a
     /// list literal, whose type an expected type decides.
     fn literal_or_constructor(expr: &Expr) -> bool {
@@ -3218,23 +3227,43 @@ impl<'a> Checker<'_, 'a, '_> {
             // the field's own flow and obligation check; a field that holds a parameter at a
             // nested position keeps the refinement there, since only the literal's elements
             // can prove it.
+            // From edition 0.3, so does a join, when the constructor's own expected type is
+            // given and not only a hint: its branches then flow into the field's given type,
+            // each at its own span (ADR 0103, amendment of 2026-12-20, items 1 and 2; #3457).
+            let hint_only = hint.is_none() || self.hints.contains(&span);
+            let given_join =
+                self.edition() >= Edition::V0_3 && !hint_only && Self::if_line(&arg.value);
+            if hint_only && holds_param(&field.ty.base) {
+                self.hint_expr(&arg.value);
+            }
             let hinted = match hint {
-                Some(hint) if Self::literal_or_constructor(&arg.value) => match &field.ty.base {
-                    Ty::Param(param) => hint
-                        .get(*param)
-                        .filter(|ty| !holds_var(ty))
-                        .map(|ty| ty.unlabeled().clone()),
-                    base if holds_param(base) => {
-                        let hint: Vec<Ty> = hint.iter().map(without_top_label).collect();
-                        Some(base.substitute(&hint)).filter(|ty| !holds_var(ty))
+                Some(hint) if Self::literal_or_constructor(&arg.value) || given_join => {
+                    match &field.ty.base {
+                        Ty::Param(param) => hint
+                            .get(*param)
+                            .filter(|ty| !holds_var(ty))
+                            .map(|ty| ty.unlabeled().clone()),
+                        base if holds_param(base) => {
+                            let hint: Vec<Ty> = hint.iter().map(without_top_label).collect();
+                            Some(base.substitute(&hint)).filter(|ty| !holds_var(ty))
+                        }
+                        _ => None,
                     }
-                    _ => None,
-                },
+                }
                 _ => None,
             };
             let found = match hinted {
                 Some(hinted) => {
-                    let found = self.expr_as(&arg.value, Some(&hinted), role);
+                    let mut found = self.expr_as(&arg.value, Some(&hinted), role);
+                    // A given join's value has the field's given refinements at its nested
+                    // positions, as its recorded type (ADR 0103 rule 6), so the parameter
+                    // takes them: each branch's obligation proves them. Its labels stay.
+                    if given_join && self.given_item(&arg.value) {
+                        let (own, given) = (self.resolve(&found), self.resolve(&hinted));
+                        if own.nested_from(&given) != own {
+                            found = self.labeled_keeping(&found).nested_from(&given);
+                        }
+                    }
                     self.unify_at(arg.value.span, &expected, &found, role);
                     found
                 }

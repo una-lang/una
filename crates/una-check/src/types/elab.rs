@@ -160,8 +160,9 @@ pub(crate) fn program(
         branch_joins: findings
             .records
             .join_refits
-            .iter()
-            .map(|(span, _)| *span)
+            .keys()
+            .copied()
+            .chain(findings.records.join_sites.iter().copied())
             .collect(),
     };
     gaps.missing = missing(env, &program);
@@ -776,7 +777,13 @@ struct Fx<'e, 'a> {
 #[derive(Clone, Debug)]
 enum Wrap {
     /// A branch of a construct that updates `names`: `(value, names...)`, the value of `ty`.
-    Join { names: Vec<String>, ty: Type },
+    /// With `given`, the expected type gives `ty` (ADR 0103 rule 6): the value flows into it
+    /// at the branch.
+    Join {
+        names: Vec<String>,
+        ty: Type,
+        given: bool,
+    },
     /// The body of a function with `edit` parameters: `(params..., result)`.
     Return,
     /// The body of a loop that updates `names`: `(names...)`, its value discarded.
@@ -3168,6 +3175,7 @@ impl<'e, 'a> Fx<'e, 'a> {
         let join = Wrap::Join {
             names: names.clone(),
             ty: unit(),
+            given: false,
         };
         self.tail_wrap = Some(join.clone());
         let then = self.block(&stmt.block);
@@ -3193,6 +3201,7 @@ impl<'e, 'a> Fx<'e, 'a> {
         let saved = self.current_join.replace(Wrap::Join {
             names: names.clone(),
             ty: ty.clone(),
+            given: self.records.join_refits.contains_key(&span),
         });
         let value = self.block_expr(expr);
         self.current_join = saved;
@@ -3238,9 +3247,15 @@ impl<'e, 'a> Fx<'e, 'a> {
         span: Span,
     ) -> CoreExpr {
         let join = matches!(wrap, Wrap::Join { .. });
+        // A value that flows into a given type is bound to it at its own span, whatever it is,
+        // so that its obligations sit there (ADR 0103, amendment of 2026-12-20, item 1; #3457).
+        let mut bound = false;
         let (names, ty) = match wrap {
             Wrap::State { names } => return self.wrap_state(lets, tail, &names, span),
-            Wrap::Join { names, ty } => (names, ty),
+            Wrap::Join { names, ty, given } => {
+                bound = given;
+                (names, ty)
+            }
             Wrap::Return => match self.returning.clone() {
                 Some((names, ty)) => (names, ty),
                 None => {
@@ -3251,10 +3266,10 @@ impl<'e, 'a> Fx<'e, 'a> {
         };
         let value_span = span;
         let value = match tail {
-            CoreExpr::Atom { atom, .. } => atom,
+            CoreExpr::Atom { atom, .. } if !bound => atom,
             other => {
                 let v = self.temp();
-                bind_expr(lets, v.clone(), strip(ty.clone()), other, span, false);
+                bind_expr(lets, v.clone(), strip(ty.clone()), other, span, bound);
                 Atom::Var(v)
             }
         };
@@ -3387,7 +3402,12 @@ impl<'e, 'a> Fx<'e, 'a> {
     fn for_loop(&mut self, lets: &mut Vec<Let>, stmt: &ForStmt) {
         let var_name = self.name(&stmt.var);
         let mut names = Vec::new();
-        self.scan_block(&stmt.block, &[var_name.to_owned()], &mut names);
+        super::updates::in_block(
+            &|ident| self.name(ident),
+            &stmt.block,
+            &[var_name.to_owned()],
+            &mut names,
+        );
         names.retain(|name| self.local(name).is_some());
         let source = match &stmt.source {
             ForSource::List(list) => LoopSource::List(self.atom(lets, list)),
@@ -3459,7 +3479,7 @@ impl<'e, 'a> Fx<'e, 'a> {
     /// clause over the state for the verifier only (ADR 0116 rules 7 and 20).
     fn until_loop(&mut self, lets: &mut Vec<Let>, stmt: &UntilStmt) {
         let mut names = Vec::new();
-        self.scan_block(&stmt.block, &[], &mut names);
+        super::updates::in_block(&|ident| self.name(ident), &stmt.block, &[], &mut names);
         names.retain(|name| self.local(name).is_some());
         let mut init = Vec::new();
         let mut types = Vec::new();
@@ -3545,9 +3565,9 @@ impl<'e, 'a> Fx<'e, 'a> {
             .as_ref()
             .map(|deadline| (self.atom(lets, deadline), deadline.span));
         let mut names = Vec::new();
-        self.scan_block(&stmt.block, &[], &mut names);
+        super::updates::in_block(&|ident| self.name(ident), &stmt.block, &[], &mut names);
         if let Some(on_stop) = &stmt.on_stop {
-            self.scan_block(&on_stop.block, &[], &mut names);
+            super::updates::in_block(&|ident| self.name(ident), &on_stop.block, &[], &mut names);
         }
         names.retain(|name| self.local(name).is_some());
         let mut init = Vec::new();
@@ -3656,6 +3676,7 @@ impl<'e, 'a> Fx<'e, 'a> {
         self.tail_wrap = Some(Wrap::Join {
             names: names.clone(),
             ty: unit(),
+            given: false,
         });
         let body = self.block(&stmt.block);
         let expr = CoreExpr::Tasks {
@@ -4254,7 +4275,7 @@ impl<'e, 'a> Fx<'e, 'a> {
     /// first update.
     fn updates(&self, expr: &BlockExpr) -> Vec<String> {
         let mut found = Vec::new();
-        self.scan_block_expr(expr, &[], &mut found);
+        super::updates::in_block_expr(&|ident| self.name(ident), expr, &[], &mut found);
         found.retain(|name| self.local(name).is_some());
         found
     }
@@ -4262,129 +4283,9 @@ impl<'e, 'a> Fx<'e, 'a> {
     /// [`Self::updates`] of a block.
     fn block_updates(&self, block: &Block) -> Vec<String> {
         let mut found = Vec::new();
-        self.scan_block(block, &[], &mut found);
+        super::updates::in_block(&|ident| self.name(ident), block, &[], &mut found);
         found.retain(|name| self.local(name).is_some());
         found
-    }
-
-    fn scan_block_expr(&self, expr: &BlockExpr, declared: &[String], found: &mut Vec<String>) {
-        match expr {
-            BlockExpr::If(block) => self.scan_if(block, declared, found),
-            BlockExpr::TogetherFor(together) => {
-                let mut inner = declared.to_vec();
-                inner.push(self.name(&together.var).to_owned());
-                self.scan_block(&together.block, &inner, found);
-            }
-            // A branch updates no binding declared outside it (U2023).
-            BlockExpr::FirstOf(_) => {}
-            BlockExpr::When(when) => {
-                for arm in &when.arms {
-                    if let Body::Block(block) = &arm.body {
-                        self.scan_block(block, declared, found);
-                    }
-                }
-            }
-        }
-    }
-
-    fn scan_if(&self, block: &IfBlock, declared: &[String], found: &mut Vec<String>) {
-        self.scan_block(&block.then_block, declared, found);
-        match block.otherwise.as_ref() {
-            ElseBranch::Block(otherwise) => self.scan_block(otherwise, declared, found),
-            ElseBranch::If(next) => self.scan_if(next, declared, found),
-        }
-    }
-
-    fn scan_block(&self, block: &Block, declared: &[String], found: &mut Vec<String>) {
-        let mut local = declared.to_vec();
-        for stmt in &block.stmts {
-            match stmt {
-                Stmt::Let(stmt) => {
-                    self.scan_value(&stmt.value, &local, found);
-                    local.push(self.name(&stmt.name).to_owned());
-                }
-                Stmt::Assign(stmt) => {
-                    self.scan_value(&stmt.value, &local, found);
-                    if let Some((root, _)) = super::memory::place_root(&stmt.place) {
-                        note_update(self.name(root), &local, found);
-                    }
-                }
-                Stmt::IfThen(stmt) => self.scan_block(&stmt.block, &local, found),
-                Stmt::For(stmt) => {
-                    let mut inner = local.clone();
-                    inner.push(self.name(&stmt.var).to_owned());
-                    self.scan_block(&stmt.block, &inner, found);
-                }
-                Stmt::Together(stmt) => {
-                    let before = local.clone();
-                    for branch in &stmt.body {
-                        if let Stmt::Let(branch) = branch {
-                            self.scan_value(&branch.value, &before, found);
-                            local.push(self.name(&branch.name).to_owned());
-                        }
-                    }
-                }
-                Stmt::Handled(handled) => {
-                    for place in self.edit_places_written(&handled.expr) {
-                        if let Some((root, _)) = super::memory::place_root(place) {
-                            note_update(self.name(root), &local, found);
-                        }
-                    }
-                }
-                Stmt::BlockExpr(expr) => self.scan_block_expr(expr, &local, found),
-                Stmt::Stop(_) | Stmt::Skip(_) => {}
-                Stmt::Until(stmt) => self.scan_block(&stmt.block, &local, found),
-                Stmt::Ever(stmt) => {
-                    self.scan_block(&stmt.block, &local, found);
-                    if let Some(on_stop) = &stmt.on_stop {
-                        self.scan_block(&on_stop.block, &local, found);
-                    }
-                }
-                Stmt::OnStop(on_stop) => self.scan_block(&on_stop.block, &local, found),
-                Stmt::Tasks(stmt) => self.scan_block(&stmt.block, &local, found),
-                // A started task updates no binding declared outside it (U2023).
-                Stmt::Start(_) => {}
-            }
-        }
-    }
-
-    fn scan_value(&self, value: &LetValue, declared: &[String], found: &mut Vec<String>) {
-        match value {
-            LetValue::Handled(handled) => {
-                for place in self.edit_places_written(&handled.expr) {
-                    if let Some((root, _)) = super::memory::place_root(place) {
-                        note_update(self.name(root), declared, found);
-                    }
-                }
-            }
-            LetValue::BlockExpr(expr) => self.scan_block_expr(expr, declared, found),
-        }
-    }
-
-    /// The `edit` places of a call as written, without its resolution.
-    fn edit_places_written<'x>(&self, expr: &'x Expr) -> Vec<&'x Expr> {
-        let mut places = Vec::new();
-        let args = match &expr.kind {
-            ExprKind::Call { args, .. } => args,
-            ExprKind::MethodCall {
-                receiver,
-                target,
-                args,
-                ..
-            } => {
-                if *receiver == Some(Convention::Edit) {
-                    places.push(target.as_ref());
-                }
-                args
-            }
-            _ => return places,
-        };
-        places.extend(
-            args.iter()
-                .filter(|a| a.marker == Some(Convention::Edit))
-                .map(|a| &a.value),
-        );
-        places
     }
 
     /// `let %t = option in case %t of { Some(v) ⇒ v } else ⇒ otherwise`.
@@ -6959,13 +6860,6 @@ fn with_label(ty: Type, label: &Label) -> Type {
             fails,
             label: own.join(label),
         },
-    }
-}
-
-/// Records an update of `name`, unless it is declared in the construct.
-fn note_update(name: &str, declared: &[String], found: &mut Vec<String>) {
-    if !declared.iter().any(|d| d == name) && !found.iter().any(|f| f == name) {
-        found.push(name.to_owned());
     }
 }
 

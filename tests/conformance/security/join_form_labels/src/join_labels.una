@@ -1,0 +1,61 @@
+-- test: a join that flows into its given type branch by branch keeps its labels at the whole value: a secret condition, or a secret element in a branch, that reaches a public binding through a constructor, a list literal, a branch that updates a binding or an `if none use` default is rejected, refinements given or not, and the same joins on public values are accepted (ADR 0103, amendment of 2026-12-20, item 1, last bullet)
+-- spec: spec/07 §3
+-- expect: error U4001 at src/join_labels.una:21:29
+-- expect: error U4001 at src/join_labels.una:26:29
+-- expect: error U4001 at src/join_labels.una:31:30
+-- expect: error U4001 at src/join_labels.una:37:24
+-- expect: error U4001 at src/join_labels.una:38:9
+-- expect: error U4001 at src/join_labels.una:46:24
+-- expect: error U4001 at src/join_labels.una:52:29
+module join_labels
+
+pub kind Pos = Int where it > 0
+
+pub kind Box[T]
+  v: T
+
+pub maybe(c: Bool, ps: List[Pos]) -> Option[List[Pos]] = if c then Some(ps) else None
+
+pub field_condition_bad(s: secret Int, ps: List[Pos], qs: List[Pos]) -> Int
+=
+  const b: Box[List[Pos]] = Box(v: if s > 0 then ps else qs)
+  b.v.len
+
+pub field_element_bad(c: Bool, ss: List[secret Pos], ps: List[Pos]) -> Int
+=
+  const b: Box[List[Pos]] = Box(v: if c then ss else ps)
+  b.v.len
+
+pub item_condition_bad(s: secret Int, ps: List[Pos], qs: List[Pos]) -> Int
+=
+  const b: List[List[Pos]] = [if s > 0 then ps else qs]
+  b.len
+
+pub update_condition_bad(s: secret Int, ps: List[Pos], qs: List[Pos]) -> Int
+=
+  var n: Int = 0
+  const b: List[Pos] = if s > 0
+    n = 1
+    ps
+  else
+    qs
+  b.len + n
+
+pub default_condition_bad(c: Bool, s: secret Int, ps: List[Pos], qs: List[Pos]) -> Int
+=
+  const b: List[Pos] = maybe(c, ps: ps)
+    if none use if s > 0 then ps else qs
+  b.len
+
+pub field_refined_bad(s: secret Int, xs: List[Int], ps: List[Pos]) -> Int
+=
+  const b: Box[List[Pos]] = Box(v: if s > 0 then xs else ps)
+  b.v.len
+
+pub public_ok(c: Bool, d: Bool, ps: List[Pos], qs: List[Pos]) -> Int
+=
+  const b: Box[List[Pos]] = Box(v: if c then ps else qs)
+  const i: List[List[Pos]] = [if c then ps else qs]
+  const o: List[Pos] = maybe(c, ps: ps)
+    if none use if d then ps else qs
+  b.v.len + i.len + o.len

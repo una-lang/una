@@ -159,7 +159,12 @@ pub(crate) struct Records {
     /// The joins that flow into a given expected type branch by branch, by span, with that
     /// type, unresolved: the join's type takes its refinements at the nested positions (ADR
     /// 0103 rule 6, amendments of 2026-12-08 and 2026-12-20).
-    pub(crate) join_refits: Vec<(Span, Ty)>,
+    pub(crate) join_refits: BTreeMap<Span, Ty>,
+    /// The joins bound to an annotated binder or a place, or that a statement's handling
+    /// clause makes, whose expected type is given and whose value is the binder's, by span:
+    /// each branch flows into that type at its own span, and no type is refitted (ADR 0103
+    /// rule 6, amendment of 2026-12-20, item 1; #3457).
+    pub(crate) join_sites: BTreeSet<Span>,
     /// Each task's value of a `together for`, in edition `0.3` and later, with the span of its
     /// `together for`: it flows into the element type tier 1 gives the list, a pending
     /// `refinement` forecast decided over Core IR (ADR 0103, amendment of 2026-12-20, the note
@@ -238,6 +243,7 @@ impl Records {
         }
         self.annotations.extend(other.annotations);
         self.task_flows.extend(other.task_flows);
+        self.join_sites.extend(other.join_sites);
         self.lambda_params.extend(other.lambda_params);
         // A lambda's own type takes the refinements of the type arguments its call settles
         // on, in its flow as in its record (ADR 0103 rule 5).
@@ -278,7 +284,7 @@ impl Records {
                 let refitted = recorded.nested_from(&given);
                 self.types.insert(span, refitted);
             }
-            self.join_refits.push((span, given));
+            self.join_refits.insert(span, given);
         }
     }
 }

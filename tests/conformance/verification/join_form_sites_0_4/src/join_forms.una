@@ -1,0 +1,264 @@
+-- test: in edition 0.4, every form of join whose expected type is given flows into it branch by branch: a value that does not fit is refuted at its own branch, never at the whole join, for a block if and when, if none use and if error use, and for a join in parentheses, a list literal, a constructor, an assignment and a branch that updates a binding; a top refinement stays at the join, and a type that is only inferred is never given (ADR 0103, amendment of 2026-12-20, items 1 and 2)
+-- spec: spec/03 §7
+-- expect: error U5001 at src/join_forms.una:76:5
+-- expect: error U5001 at src/join_forms.una:78:5
+-- expect: error U5001 at src/join_forms.una:94:19
+-- expect: error U5001 at src/join_forms.una:108:17
+-- expect: error U5001 at src/join_forms.una:113:27
+-- expect: error U5001 at src/join_forms.una:120:27
+-- expect: error U5001 at src/join_forms.una:132:18
+-- expect: error U5001 at src/join_forms.una:137:27
+-- expect: error U5001 at src/join_forms.una:150:18
+-- expect: error U5001 at src/join_forms.una:151:17
+-- expect: error U5001 at src/join_forms.una:161:71
+-- expect: error U5001 at src/join_forms.una:170:18
+-- expect: error U5001 at src/join_forms.una:173:19
+-- expect: error U5001 at src/join_forms.una:176:85
+-- expect: error U5001 at src/join_forms.una:180:85
+-- expect: error U5001 at src/join_forms.una:188:5
+-- expect: error U5001 at src/join_forms.una:198:5
+-- expect: error U5001 at src/join_forms.una:210:16
+-- expect: error U5001 at src/join_forms.una:238:5
+-- expect: error U5001 at src/join_forms.una:244:16
+-- expect: error U5001 at src/join_forms.una:253:17
+-- expect: error U5001 at src/join_forms.una:264:10
+module join_forms
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 1
+
+pub kind Huge = Int where it > 2
+
+pub kind Missing = | NoRule
+
+pub kind Box[T]
+  v: T
+
+pub zero(x: Int) -> Int = 0
+
+pub one(x: Int) -> Pos = 1
+
+pub make() -> fn(Int) -> Int = zero
+
+pub find(c: Bool) -> Option[fn(Int) -> Pos] = if c then Some(one) else None
+
+pub find_int(c: Bool) -> Option[fn(Int) -> Int] = if c then Some(zero) else None
+
+pub load(c: Bool) -> fn(Int) -> Pos
+  fails Missing
+=
+  if c then one else fail NoRule
+
+pub load_int(c: Bool) -> fn(Int) -> Int
+  fails Missing
+=
+  if c then zero else fail NoRule
+
+pub fetch(c: Bool) -> Option[fn(Int) -> Pos]
+  fails Missing
+=
+  if c then Some(one) else fail NoRule
+
+pub take_f(v: fn(Int) -> Pos) -> Int = 0
+
+pub take_l(v: List[Pos]) -> Int = 0
+
+pub take_ll(v: List[List[Pos]]) -> Int = 0
+
+pub take_b(v: Box[List[Pos]]) -> Int = 0
+
+pub block_if_bad(c: Bool, d: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = if c
+    one
+  else if d
+    make()
+  else
+    zero
+  f(1)
+
+pub block_if_ok(c: Bool, d: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = if c
+    one
+  else if d
+    one
+  else
+    one
+  f(1)
+
+pub when_bad(o: Option[Int]) -> Int
+=
+  let f: fn(Int) -> Pos = when o
+    is Some(v) -> make()
+    is None -> one
+  f(1)
+
+pub when_ok(o: Option[Int]) -> Int
+=
+  let f: fn(Int) -> Pos = when o
+    is Some(v) -> one
+    is None -> one
+  f(1)
+
+pub none_default_bad(c: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = find(c)
+    if none use zero
+  f(1)
+
+pub none_value_bad(c: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = find_int(c)
+    if none use one
+  f(1)
+
+pub none_nested_bad(c: Bool, d: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = find(c)
+    if none use if d then zero else one
+  f(1)
+
+pub none_ok(c: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = find(c)
+    if none use one
+  f(1)
+
+pub error_default_bad(c: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = load(c)
+    if error use zero
+  f(1)
+
+pub error_value_bad(c: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = load_int(c)
+    if error use one
+  f(1)
+
+pub error_ok(c: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = load(c)
+    if error use one
+  f(1)
+
+pub both_clauses_bad(c: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = fetch(c)
+    if error use Some(zero)
+    if none use zero
+  f(1)
+
+pub both_clauses_ok(c: Bool) -> Int
+=
+  let f: fn(Int) -> Pos = fetch(c)
+    if error use Some(one)
+    if none use one
+  f(1)
+
+pub nested_bad(c: Bool, d: Bool) -> Int = take_f(if c then (if d then make() else one) else one)
+
+pub nested_ok(c: Bool, d: Bool) -> Int = take_f(if c then (if d then one else one) else one)
+
+pub nested_block_bad(c: Bool, o: Option[Int]) -> Int
+=
+  let f: fn(Int) -> Pos = if c
+    when o
+      is Some(v) -> one
+      is None -> make()
+  else
+    find(c)
+      if none use zero
+  f(1)
+
+pub list_bad(c: Bool, xs: List[Int], ps: List[Pos]) -> Int = take_ll([ps, if c then xs else ps])
+
+pub list_ok(c: Bool, qs: List[Pos], ps: List[Pos]) -> Int = take_ll([ps, if c then qs else ps])
+
+pub box_bad(c: Bool, xs: List[Int], ps: List[Pos]) -> Int = take_b(Box(v: if c then xs else ps))
+
+pub box_ok(c: Bool, qs: List[Pos], ps: List[Pos]) -> Int = take_b(Box(v: if c then qs else ps))
+
+pub place_bad(c: Bool, xs: List[Int], ps: List[Pos]) -> Int
+=
+  let edit ys: List[Pos] = ps
+  ys = if c
+    xs
+  else
+    ps
+  take_l(ys)
+
+pub updates_bad(c: Bool, xs: List[Int], ps: List[Pos]) -> Int
+=
+  let edit n: Int = 0
+  let ys: List[Pos] = if c
+    n = 1
+    xs
+  else
+    ps
+  take_l(ys) + n
+
+pub updates_fn_bad(o: Option[Int]) -> Int
+=
+  let edit n: Int = 0
+  let f: fn(Int) -> Pos = when o
+    is Some(v) ->
+      n = v
+      one
+    is None -> zero
+  f(1) + n
+
+pub updates_ok(c: Bool, qs: List[Pos], ps: List[Pos]) -> Int
+=
+  let edit n: Int = 0
+  let ys: List[Pos] = if c
+    n = 1
+    qs
+  else
+    ps
+  take_l(ys) + n
+
+pub distinct_ok(c: Bool, bs: List[Big], hs: List[Huge]) -> Int
+=
+  let edit n: Int = 0
+  let ys: List[Pos] = if c
+    n = 1
+    bs
+  else
+    hs
+  take_l(ys) + take_b(Box(v: if c then bs else hs)) + n
+
+pub returned_update_bad(c: Bool, xs: List[Int], ps: List[Pos]) -> List[Pos]
+=
+  let edit n: Int = 0
+  if c
+    n = 1
+    xs
+  else
+    ps
+
+pub top_bad(c: Bool, n: Int) -> Int
+=
+  let p: Pos = if c
+    n
+  else
+    1
+  p
+
+pub returned_bad(c: Bool) -> fn(Int) -> Pos
+=
+  find(c)
+    if none use zero
+
+pub inferred_ok(c: Bool, d: Bool, xs: List[Int], ps: List[Pos]) -> Int
+=
+  let ys = if c then ps else (if d then xs else ps)
+  let zs = [ps, if d then xs else ps]
+  if c then ys.len else zs.len
+
+pub inferred_bad(c: Bool, d: Bool, xs: List[Int], ps: List[Pos]) -> Int
+=
+  let ys = if c then ps else (if d then xs else ps)
+  take_l(ys)
