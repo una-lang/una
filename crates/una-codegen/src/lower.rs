@@ -13485,8 +13485,10 @@ mod tests {
     /// counting; an `if` of `U8` in the body joins its value raw. The instruction counts of
     /// each loop's blocks are pinned: (function, the boxing instructions of [`BOXING`] in the
     /// loop, retains and releases in the loop). The `Int` item of `mixed` keeps the release of
-    /// the value it replaces; its new value moves to the next iteration (#3378), where a retain
-    /// and a release with their test of the word made the counts 6 and 3.
+    /// the value it replaces; its new value moves to the next iteration (#3378). The 4 are two
+    /// `band`s of the addition's test that both words are tagged and two of that release's test
+    /// for a handle. Before #3378 the counts were 6 and 3: a retain and a release of the new
+    /// value, whose one test, two `band`s, the mid-end shared between them.
     /// Before #3353 (origin/main 4bfc6348e) they were `("sums", 17, 2)`, `("mixed", 15, 4)` and
     /// `("joined", 11, 3)`.
     #[test]
@@ -13504,7 +13506,7 @@ mod tests {
         }
         assert_eq!(
             counts,
-            [("sums", 0, 0), ("mixed", 5, 1), ("joined", 0, 0)],
+            [("sums", 0, 0), ("mixed", 4, 1), ("joined", 0, 0)],
             "(function, boxing instructions in the loop, retains and releases in the loop)"
         );
     }

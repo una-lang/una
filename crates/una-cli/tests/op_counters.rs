@@ -610,7 +610,10 @@ fn adr_0107_k1() {
 
 // Re-pinned by #3320: no `una_rt_fixed` call, and the `U64` hash, past the tagged range about
 // three times in four, boxed (`una_rt_box_u64`) once per byte as the loop's state, where it was
-// allocated by each of its two methods: allocations halve.
+// allocated by each of its two methods: allocations halve. Since #3378 no iteration retains a
+// word. The two retains, at every size, stand outside the loops, each with its release: the
+// literal that `h` starts from, which the runtime keeps and the second loop takes a reference to,
+// and the text of `h`, which `"{h}"`, an interpolation of one part, answers as its result.
 #[test]
 fn adr_0107_k2() {
     check(&Kernel {
@@ -626,9 +629,9 @@ fn adr_0107_k2() {
         counts: [
             &[
                 "objects allocated: 753",
-                "retains: 0",
-                "releases: 751",
-                "runtime calls: 7013",
+                "retains: 2",
+                "releases: 753",
+                "runtime calls: 7017",
                 "runtime calls to una_rt_append_owned: 1000",
                 "runtime calls to una_rt_box_u64: 748",
                 "runtime calls to una_rt_budget: 2000",
@@ -648,16 +651,17 @@ fn adr_0107_k2() {
                 "runtime calls to una_rt_operation_begin: 1",
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
-                "runtime calls to una_rt_release: 751",
+                "runtime calls to una_rt_release: 753",
+                "runtime calls to una_rt_retain: 2",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
                 "runtime calls to una_rt_text_literal: 1",
             ],
             &[
                 "objects allocated: 7525",
-                "retains: 0",
-                "releases: 7523",
-                "runtime calls: 70103",
+                "retains: 2",
+                "releases: 7525",
+                "runtime calls: 70107",
                 "runtime calls to una_rt_append_owned: 10000",
                 "runtime calls to una_rt_box_u64: 7520",
                 "runtime calls to una_rt_budget: 20000",
@@ -677,7 +681,8 @@ fn adr_0107_k2() {
                 "runtime calls to una_rt_operation_begin: 1",
                 "runtime calls to una_rt_operation_end: 1",
                 "runtime calls to una_rt_poll: 1",
-                "runtime calls to una_rt_release: 7523",
+                "runtime calls to una_rt_release: 7525",
+                "runtime calls to una_rt_retain: 2",
                 "runtime calls to una_rt_start: 1",
                 "runtime calls to una_rt_stopped: 3",
                 "runtime calls to una_rt_text_literal: 1",
@@ -2306,11 +2311,15 @@ pub main() -> Unit
 ";
 
 /// ADR 0107 rule 6 (#3378): the state of a loop and the results of a call with `edit` arguments
-/// move at the tail. At 10, 100 and 1,000 iterations generated code retains as many words at
-/// every size, and releases one word per iteration, the promoted `Int` that the next one
-/// replaces. No list or text is copied, and the ownership balance is the same at every size. The
-/// run exits with 0, so the debug runtime found no value still referenced after `main` and none
-/// used after its release (`runtime::run`). The output is checked at each size too.
+/// move at the tail. At 10, 100 and 1,000 iterations no tail retains a word. An iteration
+/// retains one word, the text that `"{line}x"` converts to text, and releases two: the reference
+/// of `line` to that text, before the append in place, and the promoted `Int` that the next one
+/// replaces. Two retains stand outside the loop, of the literals that `marks` and `big` start
+/// from. One text is copied in a run, at every size: the literal `""`, which the runtime keeps,
+/// so the first append makes a new text and the later ones update it in place. No list is
+/// copied, and the ownership balance is the same at every size. The run exits with 0, so the
+/// debug runtime found no value still referenced after `main` and none used after its release
+/// (`runtime::run`). The output is checked at each size too.
 #[test]
 fn state_and_edit_results_move_at_the_tail_3378() {
     let kernel = Kernel {
@@ -2334,21 +2343,26 @@ fn state_and_edit_results_move_at_the_tail_3378() {
         }
         assert_eq!(
             count(&report, "lists, maps and texts copied"),
-            0,
+            1,
+            "at {size}"
+        );
+        let iterations = i64::try_from(size).unwrap();
+        assert_eq!(
+            called(&report, "una_rt_retain"),
+            iterations + 2,
             "at {size}"
         );
         counts.push((
             size,
-            called(&report, "una_rt_retain"),
-            called(&report, "una_rt_release") - i64::try_from(size).unwrap(),
+            called(&report, "una_rt_release") - 2 * iterations,
             balance(&report),
         ));
     }
     assert!(
         counts
             .windows(2)
-            .all(|pair| (pair[0].1, pair[0].2, pair[0].3) == (pair[1].1, pair[1].2, pair[1].3)),
-        "(size, retains, releases less one per iteration, balance) moves with the size: {counts:?}"
+            .all(|pair| (pair[0].1, pair[0].2) == (pair[1].1, pair[1].2)),
+        "(size, releases less two per iteration, balance) moves with the size: {counts:?}"
     );
 }
 
