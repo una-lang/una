@@ -585,3 +585,31 @@ Rule 12's steps keep their content, and each stays its own pull request with the
 **What does not change.** A tuple that the program builds as a value stays an object of rule 3. Retains and releases are those the tuple's fields had, so reference counts, updates in place, failures, outputs and traces are unchanged. The interpreter is unchanged. Rule 12's order is unchanged: this is part of rule 6.
 
 **Cost.** One heap allocation fewer each time such an `if` or `when` runs, and k pushes and one release fewer for k values. Lowering stays linear in the size of the program.
+
+## Amendment (2026-12-25): the size of a slot (rules 2 and 11, and the cost tables)
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 214). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
+- Issue: #736.
+
+- Rule 2: "the cost is one slot of 32 bytes per 2^30 reuses" reads "the cost is one slot of 48 bytes per 2^30 reuses".
+- Rule 11, memory budget: "a slot goes from about 88 bytes" reads "a slot goes from 80 bytes", and "to 32" reads "to 48". The slot is a `#[repr(C)]` head that generated code may read (count, mark, layout id, generation, storage address), followed by the owner of the storage, which only `una-rt` reads. Allocation and release of the storage stay in safe Rust.
+- Rule 11, memory budget: the item that begins "an object whose payload lives today inside the slot's enum" is replaced by: "a text of ASCII bytes with no spare room, an `F64`, and an integer whose magnitude fits 64 bits keep their fixed part in the slot, and add no allocation; a text's bytes keep theirs. Any other text, a map, a closure and every other kind that this list does not name add one allocation for the payload's fixed part, 32 to 80 bytes, against the 32 bytes the slot saves: at most 48 bytes more per object than today;".
+- Rule 11, memory budget: the first segment of the table takes "768 bytes", not "512 bytes".
+- Rule 11, memory budget: "about the same for other objects" reads "up to 48 bytes more per object for some kinds".
+- Rule 11, memory budget: "may hold a few bytes more per object" reads "may hold up to 48 bytes more per object".
+- The cost table's row on 64-bit cells: "about 64 bytes per `Point(x: I64, y: I64)` (32-byte slot" reads "about 80 bytes per `Point(x: I64, y: I64)` (48-byte slot", and "about 4x" reads "about 5x".
+- "Known gap that blocks the memory bar": "costs about 4x a Rust `Vec<Point>`" reads "costs about 5x a Rust `Vec<Point>`".
+- Consequences: "for other objects it stays within a few bytes per object of today (rule 11)" reads "for some other kinds it takes up to 48 bytes more per object (rule 11)".
+- Rule 2's checks, their order, the generations, the table that never moves, and every other rule are unchanged.
+
+## Amendment (2026-12-25): the order of rule 2 and of the inline read of a list of words (rules 5, 5a, 6 and 12)
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 214). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
+- Issue: #736.
+
+- Rule 2 MAY land before the rest of rule 1 with rule 4 (#3317, #3320, #3336) and the rest of rule 6 (#3379), which it does not depend on. Rule 3 still comes after rule 1 with rule 4, and after rule 6.
+- For a list of words only, step C of rule 5a (the inline read of `at`) MAY land after rule 2 and before rules 3 and 5. The loops of `fold`, `map` and `filter` over a list of words MAY use the same inline read.
+- Until rule 5 lands, every list holds words, whatever its element type, and counts here as a list of words.
+- For this, a list of words takes with rule 2 what rule 5 gives it: its fixed layout id, and the storage header with its length and its capacity.
+- The read runs rule 2's checks and rule 5's bounds check, in their order. An item that is a handle is read by the runtime, as today.
+- Step C for packed lists still comes after rule 5. The rest of the order is unchanged.
