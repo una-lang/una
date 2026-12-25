@@ -1180,3 +1180,14 @@ ADR 0141, accepted by the Owner on 2026-12-01: with its `hypot` and `atan2`, `ab
    - `types/dense_f32_kind_later_values`: 13:30 and 15:30 become 8:18; 21:15 becomes 18:13; 29:9 becomes 24:21.
 
 **What does not change.** Nothing else of item 2: every other form, code and position it pins, for editions `0.3`, `0.4` and `0.5`, and the freeze it states. The element types stay edition `0.6`. No program that the previous release refuses becomes accepted by this amendment. Some programs that `v0.5.7` accepts are refused: those that write such a type in one of the places of item 1 and never make a value of it.
+
+## Amendment (2026-12-25, Accepted): a row of the clash table (rule 36, #3367)
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 212).
+- Issue: #3367.
+
+**Amendment to ADR 0120 (rule 36; the clash table of the section "Edition `0.4`").** The table gains the row:
+
+| Id | Program | Edition `0.5` |
+| --- | --- | --- |
+| `0120-to-finite-dense` | a package function `to_finite`, accepted by an earlier release in edition `0.5`, whose first parameter is an `Array`, a `Matrix` or a `Tensor` of `F64` elements or of a type parameter, or is a type parameter; or an import of one | U1002: the built-in resolves ahead (rule 36) |
