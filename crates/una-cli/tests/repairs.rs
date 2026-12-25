@@ -758,6 +758,99 @@ fn una_fix_dry_run_writes_nothing_and_reports_the_edits_0084() {
     assert!(una(&root, &["check", "--tier", "0", "."]).status.success());
 }
 
+/// The parts of `una.diagnostic/1` that ADR 0084's amendment of 2026-12-24 speaks of, for each
+/// U2002 of `diagnostics`: the first repair's description, its edit and its `escape_cost`.
+fn base_type_repairs(diagnostics: &Value) -> Vec<(String, Value, Value)> {
+    diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|diagnostic| {
+            assert_eq!(diagnostic["code"], "U2002", "{diagnostic}");
+            assert_eq!(diagnostic["repairs"].as_array().unwrap().len(), 1);
+            let repair = &diagnostic["repairs"][0];
+            (
+                repair["description"].as_str().unwrap().to_owned(),
+                repair["edit"].clone(),
+                repair["escape_cost"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn una_fix_never_removes_a_refinement_from_a_type_argument_3532() {
+    // ADR 0084, amendment of 2026-12-24: writing the base type of a refined type argument
+    // removes a condition that the source states, so the repair is advice that names it. A
+    // named kind, a kind of a kind, a range, a range over a kind and an argument inside another.
+    let source = "module m\n\npub kind Units = Int where it > 0\n\npub kind Few = Units\n\npub total(orders: List[Units]) -> Int = orders.len\n\npub few(orders: List[Few]) -> Int = orders.len\n\npub range(orders: List[Int in 0..5]) -> Int = orders.len\n\npub both(orders: List[Units in 0..5]) -> Int = orders.len\n\npub inner(orders: List[Option[Units]]) -> Int = orders.len\n";
+    let expected: Vec<(String, Value, Value)> =
+        ["Units", "Few", "Int in 0..5", "Units in 0..5", "Units"]
+            .iter()
+            .map(|refined| {
+                (
+                    format!(
+                        "write the base type `Int`, which gives up the condition of `{refined}`"
+                    ),
+                    Value::Null,
+                    Value::from(0),
+                )
+            })
+            .collect();
+    for edition in ["0.1", "0.2"] {
+        let root = package("fix-refined-argument", edition, source);
+        let output = una(&root, &["--json", "check", "--tier", "0", "."]);
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(base_type_repairs(&document["diagnostics"]), expected);
+        assert_eq!(document["fixable"], 0, "{document}");
+        for dry_run in [false, true] {
+            let mut args = vec!["--json", "fix", "--tier", "0", "."];
+            if dry_run {
+                args.insert(2, "--dry-run");
+            }
+            let output = una(&root, &args);
+            assert_eq!(output.status.code(), Some(1));
+            let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(document["dry_run"], dry_run);
+            for key in ["applied", "skipped", "formatted"] {
+                assert_eq!(document[key], serde_json::json!([]), "{key}: {document}");
+            }
+            assert_eq!(base_type_repairs(&document["diagnostics"]), expected);
+            assert_eq!(repaired(&root), source);
+        }
+        // For a person: no `fixed` line, and the diagnostic that remains gives the advice.
+        let output = una(&root, &["fix", "--tier", "0", "."]);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(&expected[0].0), "{stderr}");
+        assert_eq!(repaired(&root), source);
+    }
+}
+
+#[test]
+fn a_repair_that_rewrites_a_condition_keeps_its_edit_3532() {
+    // The same amendment: a repair that writes the condition in the form its diagnostic names
+    // removes none, so `una fix` still applies it (U2014, beside a U2002 that it leaves).
+    let source = "module m\n\npub kind Units = Int where it > 0\n\npub kind P = Over(index: Int) | Fine\n\npub f(p: P, orders: List[Units]) -> Int\n  requires p != Over\n=\n  orders.len\n";
+    let root = package("fix-rewritten-condition", "0.2", source);
+    let output = una(&root, &["--json", "fix", "--tier", "0", "."]);
+    assert_eq!(output.status.code(), Some(1));
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let applied: Vec<&str> = document["applied"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|edit| edit["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(applied, ["U2014"], "{document}");
+    assert_eq!(base_type_repairs(&document["diagnostics"]).len(), 1);
+    assert_eq!(
+        repaired(&root),
+        source.replace("p != Over", "not (p is Over)")
+    );
+}
+
 /// The codes of `una --json check`, sorted.
 fn codes_of(root: &Path) -> Vec<String> {
     let mut codes: Vec<String> = diagnostics(root)
