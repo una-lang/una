@@ -158,3 +158,20 @@ Card numbers are given when the cards are filed.
 - Nothing was run: no `una`, `cargo` or Z3.
 - The U1001 in the covenant example is taken from its README. No evidence file records it.
 - Not checked: that the interpreter and the native backend evaluate a `reflect` predicate whose body is a `when`; how `una.core/1` exports a predicate's body; whether `una fmt` has a canonical layout for a block body of a predicate. Card 1 checks each first.
+
+## Amendment (2026-12-24): the status of a proof that needs a fact a definition does not hold
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 214). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
+- Issue: #3051.
+
+**Why.** Inside a definition the solver holds no ground fact: not the declared range of a field, the range of a fixed-width type, a length of at least 0, or the range of a tag, except the tags that rule 4 states. The query of a true contract that needs one of them is then satisfiable, which `spec/12 §6` reports as `refuted`, U5001 with a counterexample. The record says `unknown`. No obligation is wrongly `proven` in either case, and no rule of the encoding changes.
+
+1. **Rule 5.**
+   - Old: "That can leave an obligation `unknown`, never wrongly `proven`."
+   - New: "That can leave an obligation without a proof, never wrongly `proven`: it is `refuted` (U5001), with a value that no run has, or `unknown`. The same holds for every ground fact that a definition does not hold, such as a length of at least 0, a tag that an arm tests with `is`, or the tag of a scrutinee of a predicate that another predicate applies, since rule 4 reads the applications outside a definition and states the tags of scrutinees only."
+2. **Soundness argument, "Tag range".**
+   - Old: "they exclude the models in which a predicate's argument has a tag outside `[0, n)`, so a `refuted` result no longer rests on a value no run produces."
+   - New: "for each application outside a definition, they exclude the models in which a scrutinee of the predicate has a tag outside `[0, n)`. A `refuted` result can still rest on a value that no run has, where a proof needs a fact that rule 5 leaves out."
+3. **Soundness argument, "The standard model".**
+   - Old: "Proven stays sound, and refuted keeps real counterexamples, with the same argument as every `reflect` predicate today."
+   - New: "Proven stays sound. A refuted result keeps a real counterexample unless it rests on what rule 5 leaves out."
