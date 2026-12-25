@@ -546,3 +546,5 @@ ADR 0106's amendment of 2026-10-31 withdraws the C-emitting backend; the release
 ## Note (2026-12-01): ADR 0141 is the record of rule 18 (#1061)
 
 ADR 0141, accepted by the Owner on 2026-12-01, is the record of rule 18. Rule 3.7's functions, with `atan2` and `hypot`, are methods of edition `0.5`. Two departures from rule 18.3: the implementation is the project's own evaluator in `una_core::elementary`, not CORE-MATH or LLVM's libc; and MPFR is not the test reference, since it is C and the project runs no foreign code in its tests or tools: the reference is an oracle in the project's own code (ADR 0141 rule 7). The accepted text of this record above is unchanged.
+
+Note (2026-12-25): ADR 0141's methods are of edition `0.6`, by its amendment of the same date. In the note of 2026-12-01, 'methods of edition `0.5`' reads 'methods of edition `0.6`'.

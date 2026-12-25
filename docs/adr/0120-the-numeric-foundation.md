@@ -1191,3 +1191,5 @@ ADR 0141, accepted by the Owner on 2026-12-01: with its `hypot` and `atan2`, `ab
 | Id | Program | Edition `0.5` |
 | --- | --- | --- |
 | `0120-to-finite-dense` | a package function `to_finite`, accepted by an earlier release in edition `0.5`, whose first parameter is an `Array`, a `Matrix` or a `Tensor` of `F64` elements or of a type parameter, or is a type parameter; or an import of one | U1002: the built-in resolves ahead (rule 36) |
+
+Note (2026-12-25): the `abs` and `arg` of `Complex[F64]` of the note of 2026-12-01 are methods of edition `0.6`, by ADR 0141's amendment of the same date.
