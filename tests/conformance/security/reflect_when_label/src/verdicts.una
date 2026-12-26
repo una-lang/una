@@ -1,7 +1,6 @@
--- test: a `when` over a `secret` value in a `reflect` predicate gives a `secret` result, as in any function: a public result is U4001 at the scrutinee, for which variant the value is, and at the arm that gives a field, for the field; a `secret` result does not reach a public one through a call, and a `secret` argument does not enter a public parameter (T-Call, spec/10 §5) (ADR 0147)
+-- test: a `when` over a `secret` value in a `reflect` predicate gives a `secret` result: a public one is U4001 at the whole `when`, as at any body of a predicate; a `secret` result does not reach a public one through a call, and a `secret` argument does not enter a public parameter (T-Call, spec/10 §5) (ADR 0147)
 -- spec: spec/07 §3
--- expect: error U4001 at src/verdicts.una:17:8
--- expect: error U4001 at src/verdicts.una:18:33
+-- expect: error U4001 at src/verdicts.una:17:3
 -- expect: error U4001 at src/verdicts.una:28:40
 -- expect: error U4001 at src/verdicts.una:30:59
 module verdicts
