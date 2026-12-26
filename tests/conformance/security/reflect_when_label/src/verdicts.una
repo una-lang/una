@@ -1,8 +1,8 @@
 -- test: a `when` over a `secret` value in a `reflect` predicate gives a `secret` result: a public one is U4001 at the whole `when`, as at any body of a predicate; a `secret` result does not reach a public one through a call, and a `secret` argument does not enter a public parameter (T-Call, spec/10 §5) (ADR 0147)
 -- spec: spec/07 §3
--- expect: error U4001 at src/verdicts.una:17:3
--- expect: error U4001 at src/verdicts.una:28:40
--- expect: error U4001 at src/verdicts.una:30:59
+-- expect: error U4001 at src/verdicts.una:16:3
+-- expect: error U4001 at src/verdicts.una:27:40
+-- expect: error U4001 at src/verdicts.una:29:59
 module verdicts
 
 pub kind Verdict = Meets(headroom: Int) | BelowFloor(shortfall: Int)
