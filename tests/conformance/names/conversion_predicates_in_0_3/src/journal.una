@@ -1,0 +1,11 @@
+trusted module journal
+
+--- What the journal shows of a count.
+pub policy to_f64
+  from secret Nat
+  to Text
+  via rounded
+  purpose "journal"
+  owner clinic
+
+rounded(n: secret Nat) -> Text = "about 5000"

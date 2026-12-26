@@ -1,0 +1,21 @@
+trusted module journal
+
+--- What the journal shows of a price.
+pub policy to_f32
+  from secret Decimal[2]
+  to Text
+  via price
+  purpose "journal"
+  owner clinic
+
+--- What the journal shows of a dose.
+pub policy to_decimal
+  from secret F64
+  to Text
+  via dose
+  purpose "journal"
+  owner clinic
+
+price(amount: secret Decimal[2]) -> Text = "a price"
+
+dose(amount: secret F64) -> Text = "a dose"

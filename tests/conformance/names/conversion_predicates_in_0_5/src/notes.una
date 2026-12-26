@@ -1,0 +1,14 @@
+trusted module notes
+
+--- Whether a text is long enough to hold a number.
+pub predicate reflect to_f64(t: Text) -> Bool = t.len > 0
+
+--- What the journal shows of a note.
+pub policy to_decimal
+  from secret Text
+  to Text
+  via blank
+  purpose "journal"
+  owner clinic
+
+blank(note: secret Text) -> Text = "a note"

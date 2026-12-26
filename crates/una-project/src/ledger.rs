@@ -750,8 +750,9 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
         clashes: &[
             Clash {
                 id: "0120-to-decimal-integer",
-                program: "a package function `to_decimal` whose first parameter has an integer \
-                          type, or an import of one",
+                program: "a package function, predicate or policy `to_decimal` whose first \
+                          parameter (the `from` type of a policy) has an integer type, or \
+                          an import of one",
                 diagnostic: "U1002",
             },
             Clash {
@@ -970,8 +971,9 @@ pub static LEDGER: [Entry; Construct::COUNT] = [
         clashes: &[
             Clash {
                 id: "0120-to-f32-integer",
-                program: "a package function `to_f32` whose first parameter has an integer type, \
-                          or an import of one",
+                program: "a package function, predicate or policy `to_f32` whose first parameter \
+                          (the `from` type of a policy) has an integer type, or an import \
+                          of one",
                 diagnostic: "U1002",
             },
             Clash {

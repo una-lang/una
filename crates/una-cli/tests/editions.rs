@@ -383,6 +383,36 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference] = &[
         added: &[("U1002", "src/m.una:6:5")],
         removed: &[],
     },
+    // The same for a predicate and a policy (#3568); two calls then give the built-in's type.
+    Difference {
+        case: "runtime/conversion_predicates_0_4_run",
+        change: Change::Stricter(Cause::Ledger(&[
+            "0120-to-f32-integer",
+            "0120-to-f32-f64",
+            "0120-to-decimal-integer",
+        ])),
+        added: &[
+            ("U1002", "src/counts.una:10:19"),
+            ("U1002", "src/counts.una:13:19"),
+            ("U1002", "src/journal.una:4:8"),
+            ("U1002", "src/journal.una:12:8"),
+            ("U2001", "src/journal.una:23:36"),
+            ("U2001", "src/journal.una:25:39"),
+        ],
+        removed: &[],
+    },
+    Difference {
+        case: "project/ita_path_dep_0_4_conversion_predicate_import_error/deps/util",
+        change: Change::Stricter(Cause::Ledger(&[
+            "0120-to-f32-integer",
+            "0120-to-decimal-integer",
+        ])),
+        added: &[
+            ("U1002", "src/counts.una:4:23"),
+            ("U1002", "src/journal.una:4:12"),
+        ],
+        removed: &[],
+    },
     // ADR 0120 (`spec/29 §16`): `Decimal[s]` is a type from edition 0.5.
     Difference {
         case: "names/decimal_edition_0_4",

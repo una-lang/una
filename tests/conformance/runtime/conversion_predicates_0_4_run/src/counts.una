@@ -1,0 +1,18 @@
+-- test: in edition 0.4, method syntax on an `Int` or an `F64` calls the package's own predicate or policy `to_f32` or `to_decimal`; edition 0.5, where each name is a built-in conversion, refuses the declarations, so no call changes its result silently (ADR 0120 rules 4, 8 and 15)
+-- spec: spec/29 §18
+-- grant: console
+-- expect: run-output "true false about 5000 a dose"
+module counts
+
+import journal (noted, shown)
+
+--- Whether `n` is exact as a 32-bit float.
+predicate reflect to_f32(n: Int) -> Bool = n in -16777216..16777216
+
+--- Whether `n` fits a decimal field of six digits.
+predicate reflect to_decimal(n: Int) -> Bool = n in -999999..999999
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{5021.to_f32()} {5021000.to_decimal()} {noted(5021)} {shown(2.5)}")
