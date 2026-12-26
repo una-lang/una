@@ -1,0 +1,7 @@
+-- test: a predicate has no type parameters, so one named `to_f32` on every type is U0101 at its bracket, never a clash of names; a function has them, and a predicate on one type is accepted
+-- spec: spec/02 §1
+-- expect: error U0101 at src/filled.una:7:29
+module filled
+
+--- Whether a list holds a reading.
+pub predicate reflect to_f32[T](xs: List[T]) -> Bool = xs.len > 0

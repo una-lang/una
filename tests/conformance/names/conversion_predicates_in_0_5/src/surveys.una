@@ -1,0 +1,12 @@
+module surveys
+
+import lengths (Meter)
+
+--- Whether a height is below the bridge.
+pub predicate reflect to_f64(d: F64 of Meter) -> Bool = d <= 4.5
+
+--- Whether a sample is below the bridge.
+pub predicate reflect to_f32(d: F32 of Meter) -> Bool = d <= 4.5
+
+--- Whether a surveyed height is below the bridge.
+pub predicate opaque to_decimal(d: Decimal[2] of Meter) -> Bool = d <= 4.50

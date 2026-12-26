@@ -1,0 +1,6 @@
+module heights
+
+import distances (Meter)
+
+--- Whether a height is below the bridge.
+pub predicate reflect to_f64(d: F64 of Meter) -> Bool = d <= 4.5

@@ -1,12 +1,18 @@
--- test: in edition 0.5, a package predicate or policy `to_f64`, `to_f32` or `to_decimal` whose first parameter, the `from` type of a policy, is one of the types that the built-in conversion takes is U1002 at its name, as a function is; on another type the name is free (ADR 0114 rule 4.1, ADR 0120 rules 4, 8 and 15)
+-- test: in edition 0.5, a package predicate or policy `to_f64`, `to_f32` or `to_decimal` whose first parameter, the `from` type of a policy, is one of the types that the built-in conversion takes, a refinement of one or a measured one, is U1002 at its name, as a function is; on another type the name is free (ADR 0114 rule 4.1, ADR 0120 rules 4, 8 and 15)
 -- spec: spec/29 §16, §18
--- expect: error U1002 at src/counts.una:13:23
--- expect: error U1002 at src/counts.una:16:23
--- expect: error U1002 at src/counts.una:19:22
+-- expect: error U1002 at src/counts.una:19:23
+-- expect: error U1002 at src/counts.una:22:23
+-- expect: error U1002 at src/counts.una:25:22
 -- expect: error U1002 at src/floats.una:4:23
 -- expect: error U1002 at src/floats.una:7:23
 -- expect: error U1002 at src/journal.una:4:12
 -- expect: error U1002 at src/journal.una:12:12
+-- expect: error U1002 at src/fixed.una:4:23
+-- expect: error U1002 at src/fixed.una:7:23
+-- expect: error U1002 at src/fixed.una:10:22
+-- expect: error U1002 at src/lengths.una:6:23
+-- expect: error U1002 at src/lengths.una:9:23
+-- expect: error U1002 at src/lengths.una:12:22
 module counts
 
 --- Whether `n` is exact as a 64-bit float.

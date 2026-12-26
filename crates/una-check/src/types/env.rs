@@ -1861,11 +1861,8 @@ impl<'a> Env<'a> {
             {
                 continue;
             }
-            let integer = def.params.first().is_some_and(|param| {
-                matches!(
-                    param.ty.base.unlabeled(),
-                    Ty::Int | Ty::Fixed(_) | Ty::Param(_) | Ty::Measured(..)
-                )
+            let integer = conversion_receiver(def).is_some_and(|ty| {
+                matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Param(_) | Ty::Measured(..))
             });
             if integer {
                 report.error(
@@ -1901,7 +1898,7 @@ impl<'a> Env<'a> {
         }
         let edition_0_5 = |module: usize| self.edition_of(module) >= Edition::V0_5;
         let built_in = |def: &FnDef<'_>| {
-            let first = def.params.first().map(|param| param.ty.base.unlabeled());
+            let first = conversion_receiver(def);
             let integer = first.is_some_and(|ty| {
                 matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Param(_) | Ty::Measured(..))
             });
@@ -3516,6 +3513,18 @@ impl<'a> Env<'a> {
             None => base.to_string(),
         }
     }
+}
+
+/// The type of the first parameter of `def`, for the clashes of the built-in conversions. Of a
+/// predicate or a policy it is the magnitude, so a measured type is refused only when the
+/// conversion takes its number: `to_f64` on an `F64 of Meter` is free. Of a function it is the
+/// type itself, and every measured one is refused.
+fn conversion_receiver<'t>(def: &'t FnDef<'_>) -> Option<&'t Ty> {
+    let ty = &def.params.first()?.ty.base;
+    Some(match def.ast {
+        FnAst::Function(_) => ty.unlabeled(),
+        FnAst::Predicate(_) | FnAst::Policy(_) => ty.magnitude(),
+    })
 }
 
 /// The first requirement of each name: a reference bound twice is U1002, and the first binding
