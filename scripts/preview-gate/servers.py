@@ -39,6 +39,8 @@ import subprocess
 import sys
 import tempfile
 
+import parts
+
 SERVERS = ("examples/health", "examples/orders", "examples/proxy")
 SUMMARY = "3 examples run from scripts in test builds: health; orders and proxy in part"
 SCRIPTS = "scripts/preview-gate/servers"
@@ -235,6 +237,8 @@ def self_test(results, gate, root, preview, fixture):
         same, twin = build("same"), build("twin")
 
         def check(name, base, cand, tests, want):
+            if parts.skips(results, "servers: " + name):
+                return
             log = []
             differ, missing, ran = compare(gate, base, cand, lambda *_: "0.4", tests, gate.VOLATILE, log)
             got = ([p.path for p, _ in differ], [p.path for p, _ in missing], ran)
@@ -303,7 +307,7 @@ def self_test(results, gate, root, preview, fixture):
         # The gate's own comparison, on a repository with the servers.
         add("the gate looks for the three unless a self-test says otherwise",
             inspect.signature(preview.compare).parameters["served"].default == SERVERS)
-        whole = fixture.Fixture(preview, os.path.join(work, "gate"), served=True)
+        whole = fixture.Fixture(preview, os.path.join(work, "gate"), served=True, results=results)
         names = [s.split("/")[1] for s in SERVERS]
 
         def drop(count, scripts=False, both=False):
@@ -324,10 +328,9 @@ def self_test(results, gate, root, preview, fixture):
                 ("a difference in a run of a server fails the gate", "FAIL",
                  {"health": {"run": {"new": {"schema": "una.run/1", "status": "ok", "output": ["x"], "trace": []}}}}, drop(0))):
             whole.scenario("servers: in the gate: " + args[0], *args[1:])
-        bare = fixture.Fixture(preview, os.path.join(work, "bare"))
+        bare = fixture.Fixture(preview, os.path.join(work, "bare"), results=results)
         bare.scenario("servers: in the gate: three that neither revision has are INCOMPLETE", "INCOMPLETE", {},
                       want="neither revision has this package", served=SERVERS)
-        results += whole.results + bare.results
         fourth = ("ita x\n  edition 0.4\n\nrun\n  entry m\n  grants\n    serve \"http://127.0.0.1:1\"\n").encode()
         excluded = []
         found = gate.corpus(tree(), tree(edit={"examples/fourth/ita.una": fourth, "examples/fourth/src/m.una": b"module m\n"}),

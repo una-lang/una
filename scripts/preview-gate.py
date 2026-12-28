@@ -130,12 +130,17 @@ Usage:
                            [--base-test-una PATH --candidate-test-una PATH]
                            | --expectations-only)
   scripts/preview-gate.py --print-base [--repo DIR] [--candidate REV]
-  scripts/preview-gate.py --self-test
+  scripts/preview-gate.py --self-test [--self-test-jobs N]
 Exit code: 0 PASS, 1 FAIL, 2 could not compare (a usage error or an input that cannot be read),
 3 INCOMPLETE (a wall-clock `unknown` or a time-out persisted after one re-run, a command gave no
 `una` document, a part of the corpus is missing, or the previous `una` is unchecked). With
 --expectations-only, stage 2 does not run and the result is never a PASS of the gate: it exits 0
 on a stage 1 PASS and says that stage 2 did not run.
+
+The self-test runs its groups of tests in parts (scripts/preview-gate/parts.py), at most N at once: 4, or
+half the cores of the machine when that is less, unless --self-test-jobs says another number. Its output
+is the same for every N. A part that crashes, hangs or gives no result fails it. A failure names its
+part and the command that runs that part alone, which exits 1 when a test of the part fails.
 """
 
 import argparse
@@ -161,6 +166,7 @@ import fixture  # noqa: E402
 import internal_error  # noqa: E402
 import looser  # noqa: E402
 import moved_error  # noqa: E402
+import parts  # noqa: E402
 import previous_error  # noqa: E402
 import servers  # noqa: E402
 import hunt_slice  # noqa: E402
@@ -1189,9 +1195,25 @@ def run(argv):
     parser.add_argument("--print-base", action="store_true",
                         help="print the previous release's tag for --candidate, and exit")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--self-test-jobs", type=int, default=parts.jobs(),
+                        help="parts of the self-test that run at once (default: 4, or half the cores)")
+    parser.add_argument("--self-test-part", nargs=3, metavar=("GROUP", "SHARE", "OF"), help=argparse.SUPPRESS)
+    parser.add_argument("--self-test-result", metavar="PATH", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.self_test_jobs < 1:
+        parser.error("--self-test-jobs is at least 1")
+    if args.self_test_part:
+        group, share, of = args.self_test_part
+        results = parts.Share(int(share), int(of), sys.stderr)
+        GROUPS[group][1](results)
+        rows = [row for _, _, some in results.found + results.strays for row in some]
+        print_rows(rows)
+        if args.self_test_result:  # for the whole self-test, which reads the failures there
+            parts.write(args.self_test_result, results)
+            return 0
+        return 0 if all(ok for _, ok, _ in rows) else 1
     if args.self_test:
-        return self_test()
+        return self_test(args.self_test_jobs)
     if args.print_base:
         try:
             print(previous_release(args.repo, args.candidate))
@@ -1332,11 +1354,11 @@ def grants_test(f):
         f.scenario(f"grant count: {'ita.una' if name == 'm' else 'una.toml'}: {what} passes", "PASS", {}, changed(name, old, new))
 
 
-def self_test():
+def gate_test(results):
+    """The tests of both stages, with the kinds of justification that this file checks."""
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
-    results = []
 
     with tempfile.TemporaryDirectory(prefix="preview-gate-") as tmp:
         def sh(*args):
@@ -1363,6 +1385,7 @@ def self_test():
             return out
 
         sh("init", "-q", "-b", "main")
+        sh("config", "maintenance.auto", "false")  # a `git gc` that it starts leaves the process group
         SPEC_TEXT = ("## 7. Editions\n\n**Edition `0.3` is a preview** ...\n**Edition `0.4` is a preview** ...\n\n"
                      "1. A rule.\n2. Another rule.\n\n## 8. Next\n\n3. A rule of another section.\n")
         write(SPEC, SPEC_TEXT)
@@ -1415,6 +1438,8 @@ def self_test():
         sh("tag", "v0.6.1-nightly.20270101")
 
         def scenario(name, expect_pass, edits):
+            if parts.skips(results, name):
+                return
             sh("checkout", "-q", "-f", "-B", f"s{len(results)}", "v0.6.0")
             sh("clean", "-q", "-fdx")
             edits()
@@ -1871,6 +1896,8 @@ def self_test():
 
         def scenario2(name, expected, behavior, edits=lambda: None, bins=None, hunt=None,
                       override=False, env=None, want_log=None):
+            if parts.skips(results, name):
+                return
             with open(behavior_file, "w", encoding="utf-8") as f:
                 json.dump(behavior, f)
             os.environ["FAKE_BEHAVIOR"] = behavior_file
@@ -2174,7 +2201,7 @@ def self_test():
             with open(at, encoding="utf-8") as f:
                 results.append(("hunt slice: an Itaoca holds the floors and nothing else",
                                 f.read() == "7\n" and len(os.listdir(os.path.join(home, "registry"))) == 1, []))
-        hunt_slice.self_test(results, differential)
+        results.whole("hunt slice", hunt_slice.self_test, differential)
         manifest_reader.self_test(results)
 
         # H1 of the review of #2888: a manifest that the gate read otherwise than `una` hid a
@@ -2305,39 +2332,73 @@ def self_test():
                   override=True, env={"FAKE_COMMIT": "0123456789ab"})
         scenario2("override: a una that gives no version document is unchecked", "INCOMPLETE", {},
                   bins=(broken, binaries[1]), override=True, want_log="no una.version/1")
-        results.append(fixture.front_test(stand_in))
+        results.whole("front", lambda rows: rows.append(fixture.front_test(stand_in)))
 
-    with tempfile.TemporaryDirectory(prefix="preview-gate-kinds-") as tmp:
-        extra = fixture.Fixture(sys.modules[__name__], tmp)
-        sys.modules["addition"].self_test(extra)
-        sys.modules["moved_error"].self_test(extra)
-        sys.modules["looser"].self_test(extra)
-        grants_test(extra)
-        sys.modules["internal_error"].self_test(extra)
-        previous_error.self_test(extra)
-        def newer(expect="ok"):
-            return lambda: extra.case("types/n", edition="0.6", expect=[expect])
-        differs = {"n": {"check": {"old": extra.errors("U7002 1:1")}}}
-        extra.scenario("scope: an edition that the base does not serve is not compared at stage 2, and the log names it",
-                       "PASS", differs, newer(), "stage 2 leaves out edition 0.6")
-        extra.scenario("scope: an edition that the base serves is compared", "FAIL",
-                       dict(differs, **{"--version": "editions: 0.3, 0.4, 0.5, 0.6"}), newer())
-        extra.scenario("scope: a base with no `editions:` line stops the gate", "UNREADABLE", {"--version": "z3: 5.1.0"})
-        extra.scenario("scope: a base that lacks edition 0.3 stops the gate", "UNREADABLE", {"--version": "editions: 0.4, 0.5"})
-        extra.scenario("scope: a case moved to edition 0.6 is a change of stage 1", "FAIL", {},
-                       lambda: extra.case("types/h", edition="0.6"))
-        results += extra.results
+
+def on_fixture(test):
+    """A group whose tests run on the repository of fixture.py."""
+    def group(results):
+        with tempfile.TemporaryDirectory(prefix="preview-gate-kinds-") as tmp:
+            test(fixture.Fixture(sys.modules[__name__], tmp, results=results))
+    return group
+
+
+def scope_test(extra):
+    """The editions that each stage compares."""
+    def newer(expect="ok"):
+        return lambda: extra.case("types/n", edition="0.6", expect=[expect])
+    differs = {"n": {"check": {"old": extra.errors("U7002 1:1")}}}
+    extra.scenario("scope: an edition that the base does not serve is not compared at stage 2, and the log names it",
+                   "PASS", differs, newer(), "stage 2 leaves out edition 0.6")
+    extra.scenario("scope: an edition that the base serves is compared", "FAIL",
+                   dict(differs, **{"--version": "editions: 0.3, 0.4, 0.5, 0.6"}), newer())
+    extra.scenario("scope: a base with no `editions:` line stops the gate", "UNREADABLE", {"--version": "z3: 5.1.0"})
+    extra.scenario("scope: a base that lacks edition 0.3 stops the gate", "UNREADABLE", {"--version": "editions: 0.4, 0.5"})
+    extra.scenario("scope: a case moved to edition 0.6 is a change of stage 1", "FAIL", {},
+                   lambda: extra.case("types/h", edition="0.6"))
+
+
+def servers_test(results):
     servers.self_test(results, differential, os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                       sys.modules[__name__], fixture)
 
-    bad = [r for r in results if not r[1]]
-    for name, ok, failures in results:
+
+# The groups of the self-test in the order of its output: how many shares each has, and its tests. The shares are
+# such that no part takes much longer than another: when a group grows, measure its parts alone and change its number.
+GROUPS = {
+    "gate": (8, gate_test),
+    "addition": (2, on_fixture(addition.self_test)),
+    "moved error": (4, on_fixture(moved_error.self_test)),
+    "looser": (2, on_fixture(looser.self_test)),
+    "grants": (1, on_fixture(grants_test)),
+    "internal error": (1, on_fixture(internal_error.self_test)),
+    "previous error": (3, on_fixture(previous_error.self_test)),
+    "scope": (1, on_fixture(scope_test)),
+    "servers": (1, servers_test),
+}
+
+
+def print_rows(rows):
+    for name, ok, failures in rows:
         print(f"preview gate self-test: {'ok  ' if ok else 'FAIL'} {name}"
               + ("" if ok and not os.environ.get("PREVIEW_GATE_SELF_TEST_VERBOSE") else f": {failures}"))
-    print(f"preview gate self-test: {len(results) - len(bad)} of {len(results)} passed")
-    if bad:
+
+
+def self_test(at_once):
+    command = [sys.executable, "-B", *(["-I"] if sys.flags.isolated else []), os.path.abspath(__file__), "--self-test-part"]
+    results, problems = parts.run(lambda *part: [*command, *(str(x) for x in part)],
+                                  [(name, shares) for name, (shares, _) in GROUPS.items()], at_once)
+    bad = [r for r in results if not r[1]]
+    print_rows(results)
+    for problem in problems:
+        print(f"preview gate self-test: FAIL {problem}")
+    print(f"preview gate self-test: {len(results) - len(bad)} of {len(results)} passed"
+          + (f"; problems with its parts: {len(problems)}" if problems else ""))
+    if problems:
+        print(f"preview gate: FAIL (its self-test: problems with its parts: {len(problems)}, the first: {problems[0]})")
+    elif bad:
         print(f"preview gate: FAIL (its self-test: {len(bad)} of {len(results)} failed, the first: {bad[0][0]})")
-    return 1 if bad else 0
+    return 1 if bad or problems else 0
 
 
 if __name__ == "__main__":

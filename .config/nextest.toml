@@ -82,5 +82,12 @@ threads-required = "num-cpus"
 priority = 100
 
 [[profile.default.overrides]]
-filter = '(package(una-rt) & test(=ffi::tests::every_entry_point_takes_any_word_in_a_run)) | (binary_id(una-cli::serve_runs) & test(=a_serve_section_takes_constant_cpu_time_per_request)) | (binary_id(una-cli::release_gates) & test(=the_preview_gate_passes_its_self_test)) | (binary_id(una-cli::guide) & test(=every_example_of_the_release_notes_is_checked)) | (binary_id(una-fmt::properties) & test(=a_comment_anywhere_keeps_the_output_parsed_canonical_and_equal))'
+filter = '(package(una-rt) & test(=ffi::tests::every_entry_point_takes_any_word_in_a_run)) | (binary_id(una-cli::serve_runs) & test(=a_serve_section_takes_constant_cpu_time_per_request)) | (binary_id(una-cli::guide) & test(=every_example_of_the_release_notes_is_checked)) | (binary_id(una-fmt::properties) & test(=a_comment_anywhere_keeps_the_output_parsed_canonical_and_equal))'
+priority = 90
+
+[[profile.default.overrides]]
+# The preview gate's self-test runs up to 4 parts at once, so it takes as many slots of this run (#2888). The number is
+# `MOST` of scripts/preview-gate/parts.py, whose own self-test fails when the two differ.
+filter = 'binary_id(una-cli::release_gates) & test(=the_preview_gate_passes_its_self_test)'
+threads-required = 4
 priority = 90

@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 
+import parts
+
 STAND_IN = r'''#!{python}
 import json, os, re, sys
 ROLE, HERE = {role!r}, {here!r}
@@ -263,8 +265,8 @@ max_memory = 9
 grants = ["http:https://a.example:get"]
 """
 
-    def __init__(self, gate, tmp, served=False):
-        self.gate, self.tmp, self.results = gate, tmp, []
+    def __init__(self, gate, tmp, served=False, results=None):
+        self.gate, self.tmp, self.results = gate, tmp, [] if results is None else results
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
                         GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
                         GIT_COMMITTER_EMAIL="t@example.invalid")
@@ -280,6 +282,7 @@ grants = ["http:https://a.example:get"]
             self.binaries.append(front(os.path.join(self.tools, f"front-{role}"), path, role,
                                        shlex.quote(os.path.join(self.tools, "documents.json"))))
         self.git("init", "-q", "-b", "main")
+        self.git("config", "maintenance.auto", "false")  # a `git gc` that it starts leaves the process group
         self.write(gate.SPEC, "## 7. Editions\n\n" + "".join(f"**Edition `{e}` is a preview** ...\n"
                                                              for e in ("0.3", "0.4", "0.5", "0.6"))
                    + self.PERMITS + "\n\n## 8. Next\n")
@@ -373,7 +376,10 @@ grants = ["http:https://a.example:get"]
         """Runs both stages on the tag and the edited repository, with the stand-ins' documents by
         key, command and role, and records whether the verdict and the line wanted came, and no line
         unwanted. With `builds`, the stand-ins are the test builds of the servers too. The gate
-        looks for the servers when a revision has a file of one, or else for `served`."""
+        looks for the servers when a revision has a file of one, or else for `served`. A scenario of another
+        share of the self-test (parts.py) does nothing."""
+        if parts.skips(self.results, name):
+            return
         with open(os.path.join(self.tools, "documents.json"), "w", encoding="utf-8") as f:
             json.dump(documents, f)
         self.git("checkout", "-q", "-f", "-B", "s", "v0.5.7")
