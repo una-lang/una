@@ -1,0 +1,15 @@
+-- Written by `una ita`; do not edit.
+lock 2
+
+solver
+  encoding "una-smt-1"
+  name "z3"
+  version "5.1.0"
+  logic "QF_UFLIA"
+  steps 5000000
+  seed 0
+
+package util 0.1.0
+  from path "deps/a"
+  digest "sha256:699cc5750402f0ef1311bd880a66f239e74eabab584d9e1105f60a3d19d4a02a"
+  uses "nothing"

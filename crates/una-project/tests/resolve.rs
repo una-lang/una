@@ -692,3 +692,83 @@ fn the_offline_index_resolves_local_packages_and_refuses_unheld_sources() {
         })
     );
 }
+
+/// A build list holds one package for each name and major line (ADR 0122 rule 21, amendment of
+/// 2026-12-24, #2903): a release's own need that brings in a second one, from another source, is
+/// no resolution, at the first need of the root through which that release is reached.
+#[test]
+fn a_build_list_holds_one_source_for_each_name_and_major_line() {
+    let from = |source: &str, name: &str, version: &str| Need {
+        source: source.to_owned(),
+        name: name.to_owned(),
+        version: v(version),
+    };
+    let mut held = Offline::default();
+    let mut add = |source: &str, name: &str, version: &str, needs: Vec<Need>| {
+        held.add(
+            from(source, name, version).identity(),
+            release(version),
+            needs,
+        );
+    };
+    add("path deps/util", "util", "1.0.0", vec![]);
+    add("path deps/util2", "util", "2.0.0", vec![]);
+    add("acme", "util", "1.2.0", vec![]);
+    add("other", "util", "1.3.0", vec![]);
+    add("acme", "ledger", "1.0.0", vec![from("acme", "util", "1.2")]);
+    add("acme", "bank", "1.0.0", vec![from("acme", "ledger", "1.0")]);
+    add("other", "shop", "1.0.0", vec![from("other", "util", "1.3")]);
+    let held = held;
+    let refused = |root: &[Need]| {
+        let problem = resolve(root, &held, &policy(), Bounds::default()).unwrap_err();
+        let text = problem.to_string();
+        let at = match problem {
+            Problem::TwoSources(two) => Some(two.root),
+            _ => None,
+        };
+        (at, text)
+    };
+    let edit = "both on the major line 1; ita.lock holds a package once on its major line, so remove one of the needs of ita.una that bring them in, or take both from one source";
+    let local = from("path deps/util", "util", "1.0");
+    let ledger = from("acme", "ledger", "1.0");
+    let bank = from("acme", "bank", "1.0");
+    let shop = from("other", "shop", "1.0");
+    let beside_ledger = format!(
+        "`ledger 1.0.0` needs `util 1.2.0` from source acme, and ita.una needs `util 1.0.0` from path \"deps/util\", {edit}"
+    );
+    // The need reported is the one that reaches the release, on either side of the root's own.
+    assert_eq!(
+        refused(&[local.clone(), ledger.clone()]),
+        (Some(1), beside_ledger.clone())
+    );
+    assert_eq!(
+        refused(&[ledger.clone(), local.clone()]),
+        (Some(0), beside_ledger.clone())
+    );
+    // The first need that reaches it, through another release, not the one that names it.
+    assert_eq!(
+        refused(&[local.clone(), bank.clone(), ledger.clone()]),
+        (Some(1), beside_ledger)
+    );
+    // Neither is a need of the root: two releases bring them in.
+    assert_eq!(
+        refused(&[ledger.clone(), shop.clone()]),
+        (
+            Some(1),
+            format!(
+                "`shop 1.0.0` needs `util 1.3.0` from source other, and `ledger 1.0.0` needs `util 1.2.0` from source acme, {edit}"
+            )
+        )
+    );
+    // The accepted neighbors: two major lines, and one package that two needs reach.
+    let two_lines = [
+        from("path deps/util2", "util", "2.0"),
+        ledger.clone(),
+        bank.clone(),
+    ];
+    let resolution = resolve(&two_lines, &held, &policy(), Bounds::default()).unwrap();
+    assert_eq!(resolution.list.len(), 4);
+    let one_source = [from("acme", "util", "1.0"), ledger, bank];
+    let resolution = resolve(&one_source, &held, &policy(), Bounds::default()).unwrap();
+    assert_eq!(resolution.list.len(), 3);
+}

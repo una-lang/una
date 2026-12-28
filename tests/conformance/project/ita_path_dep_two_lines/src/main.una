@@ -1,0 +1,13 @@
+-- test: two path needs of one package on two major lines are two identities, each locked once, and both are mounted
+-- spec: spec/30 §3
+-- expect: ok
+module main
+
+import first.text (tag)
+import second.text (mark)
+
+pub name() -> Text
+=
+  const a = tag()
+  const b = mark()
+  "{a}{b}"

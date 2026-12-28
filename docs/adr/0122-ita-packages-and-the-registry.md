@@ -1655,3 +1655,16 @@ A public function with `uses of p` runs whatever its caller passes for `p`, with
 - Status: Accepted by the Owner on 2026-12-11 (decision 87, una#3000).
 
 Rule 57 names `una.ita/2` and rule 58 names `una.report/3`, because the amendment of 2026-12-10 (#2952) puts the `of` entries in the `authority` array, a change of the array's meaning; the documents of the earlier versions do not hold them.
+
+## Amendment (2026-12-24, #2903): one package for each name and major line
+
+- Status: Accepted (2026-12-25)
+
+This amendment replaces three sentences of the accepted text. The identity of a package is still its source, its name and its major line, and trust lines and consents still name it so, and an `avoid` line still holds for the need it is written under.
+
+1. **Rule 17, consistency, old:** "each identity is locked once;"
+   **New:** "each package is locked once on its major line, by its name, whatever its source;"
+2. **Rule 21, old:** "`json 1.x` and `json 2.x` are two identities and may both be in one program, each a distinct set of modules and kinds; a package that needs both gives one a local name with `as`."
+   **New:** "`json 1.x` and `json 2.x` are two identities and may both be in one program, each a distinct set of modules and kinds; a package that needs both gives one a local name with `as`. A program holds one package for each name and major line: two identities that differ only in their source, such as a directory and a registry, or two directories, are never both in it. The second of two such needs of the root is U7008 at its line. A build list that would hold two, when a release's own need brings one of them in, is no resolution: U7013 at the first need of the root, in the order of `ita.una`, through which that release is reached, and the message names both packages, their sources and the release that asks for the second. Nothing is written in either case."
+3. **Rule 42, the report, `una ita tree` and every review, old:** "A package of an owner name that the root binds to another source, such as an Itaty `acme/util` needed by a public dependency while the root serves `acme` from its own registry, is a distinct identity and harmless to imports, but is marked "same owner name as source acme" in every review, in the tree, and in the report (`"owner_elsewhere": "acme"`)."
+   **New:** "A package of an owner name that the root binds to another source, such as an Itaty `acme/util` needed by a public dependency while the root serves `acme` from its own registry, is a distinct identity and harmless to imports, but is marked "same owner name as source acme" in every review, in the tree, and in the report (`"owner_elsewhere": "acme"`). It is in the program only when no package of its name from another source is on its major line (rule 21)."

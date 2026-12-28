@@ -1,0 +1,3 @@
+module text
+
+pub tag() -> Text = "b"

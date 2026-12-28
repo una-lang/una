@@ -81,6 +81,7 @@ needs
 
 - **`as`** gives the dependency another local name.
 - **No version.** A path need takes its version from the dependency's own `ita.una`.
+- **One need for each major line.** The lock holds a package once on its major line, so a second need of it on that line is refused at its line in `ita.una` (U7008). Two versions on two major lines, such as `0.1.0` and `0.2.0`, may be needed together, each under its own local name.
 - **The lock** records the dependency's version, directory, content digest and what its code uses: run `una ita lock` after adding or changing one, since code that is not the content the lock records is not checked, built or run until it is locked again.
 
 ## Examples

@@ -1,0 +1,3 @@
+module text
+
+pub mark() -> Text = "b"

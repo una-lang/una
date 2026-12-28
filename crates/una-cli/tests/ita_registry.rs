@@ -568,6 +568,250 @@ fn a_published_release_is_locked_fetched_yanked_and_audited() {
     assert!(out.contains("audit reports nothing as clean"), "{out}");
 }
 
+/// `spec/30 §3` rule 1 (#2903): a path need and a registry need of one package on one major line
+/// are U7008 at the second, in either order, by `una ita lock`, which writes nothing, and by
+/// `una check`, which has no lock and no release to read.
+#[test]
+fn a_path_need_beside_a_registry_need_on_one_major_line_is_refused() {
+    let (registry, _, _) = published_registry("path-and-registry");
+    let release = "  acme/ledger 0.3 from acme\n";
+    let local = "  acme/ledger as own from path \"deps/ledger\"\n    accept name\n";
+    for (name, needs, origins) in [
+        (
+            "registry-then-path",
+            format!("{release}{local}"),
+            "from path \"deps/ledger\" and from source acme",
+        ),
+        (
+            "path-then-registry",
+            format!("{local}{release}"),
+            "from source acme and from path \"deps/ledger\"",
+        ),
+    ] {
+        let (dir, _, itaoca) = project(name, &registry);
+        let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
+        std::fs::write(dir.join("ita.una"), manifest.replace(release, &needs)).unwrap();
+        std::fs::create_dir_all(dir.join("deps/ledger/src")).unwrap();
+        std::fs::write(
+            dir.join("deps/ledger/ita.una"),
+            "ita acme/ledger\n  version 0.3.5\n  edition 0.4\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("deps/ledger/src/ledger.una"),
+            "module ledger\n\npub total() -> Int = 4\n",
+        )
+        .unwrap();
+        let expected = format!("`acme/ledger` is needed twice on the major line 0.3, {origins}");
+        let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+        assert_eq!(status, 1, "{name}: {out}{err}");
+        assert!(err.contains("U7008"), "{name}: {err}");
+        assert!(err.contains(&expected), "{name}: {err}");
+        assert!(!dir.join("ita.lock").exists(), "{name}");
+        let (status, _, err) = una_in(&["una", "check", path(&dir)], &itaoca);
+        assert_eq!(status, 1, "{name}: {err}");
+        assert!(err.contains(&expected), "{name}: {err}");
+    }
+}
+
+/// A registry `source` whose owner `acme` published each of `releases`, a name, a version and
+/// the `needs` lines of its statement, a month ago.
+fn registry_of(source: &str, releases: &[(&str, &str, &[&str])]) -> TestRegistry {
+    let mut registry = TestRegistry::new(source);
+    let key = keypair(60, "acme.laptop");
+    registry.register("acme", &key);
+    for (name, version, needs) in releases {
+        let module = name.rsplit('/').next().unwrap();
+        // A `needs` line of a statement is `<source> <name> <version>`.
+        let mut manifest = format!("ita {name}\n  version {version}\n  edition 0.4\n");
+        for (at, need) in needs.iter().enumerate() {
+            let (from, need) = need.split_once(' ').unwrap();
+            let section = if at == 0 { "\nneeds\n" } else { "" };
+            manifest.push_str(&format!("{section}  {need} from {from}\n"));
+        }
+        registry.release_custom(
+            name,
+            version,
+            &manifest,
+            needs,
+            "none",
+            &format!("module {module}\n\npub one() -> Int = 1\n"),
+            &[&key],
+        );
+    }
+    registry.checkpoint(now() - 30 * DAY);
+    registry.append("other", "filler");
+    registry.checkpoint(now() - 60);
+    registry
+}
+
+/// The code, the line and the message of each diagnostic of a `--json` document.
+fn located_codes(out: &str) -> Vec<(String, u64, String)> {
+    let document: serde_json::Value = serde_json::from_str(out).unwrap();
+    document["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            (
+                d["code"].as_str().unwrap().to_owned(),
+                d["primary"]["start"]["line"].as_u64().unwrap(),
+                d["message"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The line of `text` that starts with `start`, from 1.
+fn line_of(text: &str, start: &str) -> u64 {
+    text.lines()
+        .position(|line| line.starts_with(start))
+        .unwrap() as u64
+        + 1
+}
+
+/// `spec/30 §3` rule 1 (#2903): two needs of one package on one major line from two registries
+/// are U7008 at the second, and `una ita lock` leaves the lock it finds as it was. On two major
+/// lines, the lock holds both.
+#[test]
+fn two_registry_needs_of_one_package_on_one_major_line_are_refused() {
+    let acme = registry_of(
+        "acme",
+        &[("acme/util", "0.3.1", &[]), ("acme/ledger", "0.3.1", &[])],
+    );
+    let other = registry_of(
+        "other",
+        &[("acme/util", "0.3.2", &[]), ("acme/util", "0.4.0", &[])],
+    );
+    let (dir, mirror, itaoca) = project("two-registries", &acme);
+    let second = mirror.with_file_name("other");
+    other.write(&second);
+    std::fs::write(
+        itaoca.join("mirrors.una"),
+        format!(
+            "mirrors\n  acme\n    \"file://{}\"\n  other\n    \"file://{}\"\n",
+            mirror.display(),
+            second.display()
+        ),
+    )
+    .unwrap();
+    // No source lists the owner, so a need of its packages may name either.
+    let manifest = |needs: &str| {
+        format!(
+            "{MANIFEST}\nsources\n  acme \"https://ita.acme.example\"\n    root \"{}\"\n  other \"https://ita.other.example\"\n    root \"{}\"\n\nneeds\n{needs}",
+            acme.pin(),
+            other.pin()
+        )
+    };
+    let first = "  acme/util 0.3 from acme\n";
+    std::fs::write(dir.join("ita.una"), manifest(first)).unwrap();
+    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    let before = std::fs::read(dir.join("ita.lock")).unwrap();
+    let text = manifest(&format!("{first}  acme/util 0.3 as own from other\n"));
+    std::fs::write(dir.join("ita.una"), &text).unwrap();
+    let (status, out, err) = una_in(&["una", "--json", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 1, "{out}{err}");
+    let expected = "`acme/util` is needed twice on the major line 0.3, from source other and from source acme; ita.lock holds a package once on its major line, so keep one of the needs";
+    assert_eq!(
+        located_codes(&out),
+        [(
+            "U7008".to_owned(),
+            line_of(&text, "  acme/util 0.3 as own"),
+            expected.to_owned()
+        )]
+    );
+    assert_eq!(std::fs::read(dir.join("ita.lock")).unwrap(), before);
+    let (status, _, err) = una_in(&["una", "check", path(&dir)], &itaoca);
+    assert_eq!(status, 1, "{err}");
+    assert!(err.contains("U7008") && err.contains(expected), "{err}");
+    // The accepted neighbor: `0.3` and `0.4` are two major lines.
+    std::fs::write(
+        dir.join("ita.una"),
+        manifest(&format!("{first}  acme/util 0.4 as own from other\n")),
+    )
+    .unwrap();
+    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    let lock = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    assert!(
+        lock.contains("package acme/util 0.3.1\n") && lock.contains("package acme/util 0.4.0\n"),
+        "{lock}"
+    );
+}
+
+/// `spec/30 §10` rule 3 (#2903): a release whose own need brings in a package beside the root's
+/// path need of it, on one major line, is U7013 at the need that reaches the release, for
+/// different and for equal versions, and nothing is written. On two major lines, the lock holds
+/// both.
+#[test]
+fn a_release_that_needs_a_package_the_root_takes_by_path_has_no_resolution() {
+    let registry = registry_of(
+        "acme",
+        &[
+            ("acme/util", "0.3.1", &[]),
+            ("acme/ledger", "0.3.1", &["acme acme/util 0.3.1"]),
+        ],
+    );
+    let (dir, _, itaoca) = project("beside-a-release", &registry);
+    let release = "  acme/ledger 0.3 from acme\n";
+    let local = "  acme/util from path \"deps/util\"\n    accept name\n";
+    let manifest = std::fs::read_to_string(dir.join("ita.una")).unwrap();
+    std::fs::create_dir_all(dir.join("deps/util/src")).unwrap();
+    std::fs::write(
+        dir.join("deps/util/src/util.una"),
+        "module util\n\npub two() -> Int = 2\n",
+    )
+    .unwrap();
+    let hold = |version: &str| {
+        std::fs::write(
+            dir.join("deps/util/ita.una"),
+            format!("ita acme/util\n  version {version}\n  edition 0.4\n"),
+        )
+        .unwrap();
+    };
+    for (version, needs) in [
+        ("0.3.0", format!("{local}{release}")),
+        ("0.3.1", format!("{release}{local}")),
+    ] {
+        let text = manifest.replace(release, &needs);
+        std::fs::write(dir.join("ita.una"), &text).unwrap();
+        hold(version);
+        let (status, out, err) = una_in(&["una", "--json", "ita", "lock", path(&dir)], &itaoca);
+        assert_eq!(status, 1, "{version}: {out}{err}");
+        assert_eq!(
+            located_codes(&out),
+            [(
+                "U7013".to_owned(),
+                line_of(&text, "  acme/ledger"),
+                format!(
+                    "`acme/ledger 0.3.1` needs `acme/util 0.3.1` from source acme, and ita.una needs `acme/util {version}` from path \"deps/util\", both on the major line 0.3; ita.lock holds a package once on its major line, so remove one of the needs of ita.una that bring them in, or take both from one source"
+                )
+            )]
+        );
+        assert!(!dir.join("ita.lock").exists(), "{version}");
+    }
+    // The accepted neighbor: the directory holds another major line.
+    hold("0.4.0");
+    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 0, "{out}{err}");
+    let before = std::fs::read_to_string(dir.join("ita.lock")).unwrap();
+    assert!(
+        before.contains("package acme/util 0.3.1\n")
+            && before.contains("package acme/util 0.4.0\n"),
+        "{before}"
+    );
+    // A lock that is there stays as it was when the command refuses.
+    hold("0.3.0");
+    let (status, out, err) = una_in(&["una", "ita", "lock", path(&dir)], &itaoca);
+    assert_eq!(status, 1, "{out}{err}");
+    assert!(err.contains("U7013"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("ita.lock")).unwrap(),
+        before
+    );
+}
+
 /// A locked and fetched release, then a log grown by one entry and a fresh checkpoint written
 /// to the mirror, and `una ita lock` again: the lock's resolution point moves to the new size,
 /// where Itaoca holds the files and no provenance yet. Returns the package, the mirror, Itaoca
