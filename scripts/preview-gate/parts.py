@@ -24,6 +24,7 @@ process that is being started then escapes it, so the signal is sent until no pr
 Cost: each part makes the base repository of its group again (about a second), and runs the group's
 tests that need no repository only where they fall to it, or in a few milliseconds in every part."""
 
+import ast
 import collections
 import contextlib
 import fcntl
@@ -255,6 +256,41 @@ def run(command, groups, at_once, seconds=SECONDS, total=TOTAL):
         rows += [(row, ok, detail if ok else f"{detail} {alone(name, place % of, of)}")
                  for place, _, some in found for row, ok, detail in some]
     return rows, problems
+
+
+def sources(gate):
+    """The text of preview-gate.py, at `gate`, and that of its modules by name."""
+    def read(path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    folder = os.path.splitext(gate)[0]
+    return read(gate), {name[:-3]: read(os.path.join(folder, name)) for name in sorted(os.listdir(folder)) if name.endswith(".py")}
+
+
+def left_out(gate, modules):
+    """A problem for each test that no group runs: a function at the top of preview-gate.py or of a module whose
+    name ends in `_test`, to which no chain of names leads from `GROUPS`. Not this module's, which run on their
+    own, nor the gate's `self_test`, which runs the groups. A test with another name is not seen."""
+    trees = {"": ast.parse(gate), **{name: ast.parse(text) for name, text in modules.items() if name != "parts"}}
+    known = {(name, item.name): item for name, tree in trees.items() for item in tree.body if isinstance(item, ast.FunctionDef)}
+    alias = {name: {some.asname or some.name: some.name for item in ast.walk(tree) if isinstance(item, ast.Import) for some in item.names}
+             for name, tree in trees.items()}
+    seen = set()
+    todo = [("", item.value) for item in trees[""].body if isinstance(item, ast.Assign) and ast.unparse(item.targets[0]) == "GROUPS"]
+    while todo:
+        name, tree = todo.pop()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name):
+                key = (name, node.id)
+            elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                key = (alias[name].get(node.value.id), node.attr)
+            else:
+                continue
+            if key in known and key not in seen:
+                seen.add(key)
+                todo.append((key[0], known[key]))
+    return [f"no group of `GROUPS` runs `{name or 'preview-gate'}.{test}`" for name, test in known
+            if test.endswith("_test") and (name, test) not in seen | {("", "self_test")}]
 
 
 def self_test(results):
@@ -503,6 +539,17 @@ def gate_self_test(results):
     results.append(("a part that gives no result makes the gate's self-test a FAIL that names it",
                     ends[1][0] == 1 and "preview gate: FAIL (its self-test: problems with its parts: 1, the first: "
                     "part 2 of 2 of `g` did not end in 1 s)" in ends[1][2], ends[1]))
+    text, modules = sources(path)
+    lines = text.splitlines(keepends=True)
+    without = {name: left_out("".join(line for line in lines if not line.startswith(f'    "{name}": (')), modules) for name in gate.GROUPS}
+    more = left_out(text, dict(modules, new="def self_test(fixture):\n    pass\n"))
+    gate.parts.run, gate.parts.left_out, out = lambda *_: ([("a", True, "")], []), lambda *_: more, io.StringIO()
+    with contextlib.redirect_stdout(out):
+        end = gate.main(["--self-test"])
+    results.append(("a test that no group runs fails the self-test, for each group that is taken out and for a new module",
+                    left_out(text, modules) == [] and all(without.values()) and "no group of `GROUPS` runs `stable.self_test`" in without["stable"]
+                    and more == ["no group of `GROUPS` runs `new.self_test`"] and end == 1 and more[0] in out.getvalue(),
+                    (left_out(text, modules), without, more, end, out.getvalue())))
 
     def group(results):
         for name in "ab":

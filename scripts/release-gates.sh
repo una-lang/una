@@ -77,9 +77,9 @@
 #                command's `una` document, a missing part of G6's corpus (the hunt's fixed
 #                slice), the missing run of a package that grants `serve` (#3389) or an unchecked
 #                previous `una` makes the gate could not run (INCOMPLETE,
-#                never PASS), and the record's "Preview gate" section names why; an edition of G6
-#                that `Edition::is_preview` no longer marks FAILs it (the stable mode of ADR 0144
-#                rule 19 is not built yet). UNA_GATES_PREVIEW_BASE names the tag in
+#                never PASS), and the record's "Preview gate" section names why; an edition that
+#                `Edition::is_preview` no longer marks is judged by ADR 0144 rule 19, with the
+#                evidence of each entry read from git. UNA_GATES_PREVIEW_BASE names the tag in
 #                place of the newest vX.Y.Z ancestor; UNA_GATES_PREVIEW_JOBS the programs run at
 #                once (default 4). It builds with cargo, twice: a test build of the tag and one of
 #                SHA, which run the three example servers from scripts (#3389), in a target

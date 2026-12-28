@@ -1499,7 +1499,7 @@ fn the_clone_release_tag_is_undone_and_only_in_the_clone() {
 /// volatile field or a message passes it; a wall-clock `unknown` that persists after one re-run
 /// makes it INCOMPLETE. Fail closed (review of #3385): an output that is not its command's `una`
 /// document, a missing part of the corpus, or an unchecked previous `una` makes it INCOMPLETE,
-/// and an edition that `Edition::is_preview` no longer marks stops it; a package of `examples/`
+/// and an `Edition::is_preview` that `spec/13 §7` does not confirm stops it; a package of `examples/`
 /// with a `run` entry is run, and one that grants `serve` is not, which makes it INCOMPLETE
 /// (#3389). The hunt's fixed slice is the pinned one, and a program of it that differs fails it
 /// (#2888). A conformance fix (ADR 0121 amendment of 2026-12-22) holds at both
@@ -1511,7 +1511,10 @@ fn the_clone_release_tag_is_undone_and_only_in_the_clone() {
 /// expects, and is INCOMPLETE otherwise (#2888). A looser result (ADR 0121 amendment of
 /// 2026-12-26, `looser`) holds only where the previous release refuses the program and the
 /// candidate accepts it or refuses it with fewer errors, and its entry names the rule that makes
-/// it valid (#3528).
+/// it valid (#3528). The stable mode (ADR 0144 rule 19, #2888): a change of a stable edition
+/// passes only with the card, the review and the merged head of its fix, read from git; a
+/// `solver` entry only when every obligation keeps its status; and at the flip the report's
+/// `preview` values alone change.
 #[test]
 fn the_preview_gate_passes_its_self_test() {
     let output = Command::new("python3")
@@ -1529,7 +1532,7 @@ fn the_preview_gate_passes_its_self_test() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        stdout.contains("preview gate self-test: 579 of 579 passed"),
+        stdout.contains("preview gate self-test: 765 of 765 passed"),
         "{stdout}"
     );
 }
@@ -1538,7 +1541,8 @@ fn the_preview_gate_passes_its_self_test() {
 /// parts at once and no more than half the cores; `.config/nextest.toml` reserves 4 slots for it. The
 /// parts together are the whole, no test missing and none twice, with the rows in one order; a part
 /// that crashes, hangs, gives no result, or names other tests than the rest of its group fails the
-/// self-test. No process of a part outlives the run, also when a signal ends it.
+/// self-test, and so does a test that no group runs. No process of a part outlives the run, also
+/// when a signal ends it.
 #[test]
 fn the_parts_of_the_preview_gates_self_test_are_the_whole() {
     let output = Command::new("python3")
@@ -1551,7 +1555,7 @@ fn the_parts_of_the_preview_gates_self_test_are_the_whole() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        output.status.success() && stdout.contains("parts self-test: 37 of 37 passed"),
+        output.status.success() && stdout.contains("parts self-test: 38 of 38 passed"),
         "{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     );

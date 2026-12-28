@@ -23,13 +23,22 @@ What it reads, at BASE and at the candidate:
   crates/una-cli/tests/common/hermetic.rs  the edition of a loose case (the test seal, SEAL)
   crates/una-project/src/ledger.rs         the ledger's constructs and unsettled points
   CHANGELOG.md and changelog.d/            the rule 6 entries of the window
-  crates/una-project/src/manifest.rs       `Edition::is_preview`: the gate has only its preview
-                                           mode, so an edition of G6 that is no longer a preview
-                                           there, at BASE or at the candidate, or a function the
-                                           gate cannot read, stops it (exit 2): the stable mode of
-                                           ADR 0144 rule 19 is not built yet
+  crates/una-project/src/manifest.rs       `Edition::is_preview`, which gives each edition its mode;
+                                           a function that the gate cannot read stops it (exit 2)
+  verification.lock, docs/reviews/         the evidence of a stable edition's entries, with the
+                                           merge commits since BASE and their changelog fragments
 
-The rule, per case of a preview edition at BASE (the editions that BASE or the candidate marks
+The mode of an edition (scripts/preview-gate/stable.py): a preview at BASE and at the candidate has
+the kinds below. One that is stable at the candidate has those of ADR 0144 rule 19 alone,
+`soundness-fix`, `security-fix`, `conformance-fix` and `solver`, each with a card and a review that
+the gate checks in git; at the flip, where BASE still marks it as a preview, the report's
+`edition.preview` and `edition.preview_constructs` are left out for editions 0.3 to 0.5. One that is
+stable at BASE and a preview at the candidate stops the gate (exit 2), and so does, once an edition
+of G6 is no longer a preview, a marker of `spec/13 §7` that `is_preview` does not confirm, or the
+reverse. A stable edition has neither `looser` nor `previous-internal-error` (below). The warning
+U7017 and the justification "retired (ADR 0145)" are not built: either difference fails.
+
+The rule, per case of an edition at BASE (those of G6, and those that BASE or the candidate marks
 as a preview):
   - same path, same edition, same expectations: unchanged;
   - same path, other expectations, or other edition: a change;
@@ -42,7 +51,7 @@ as a preview):
   - every change needs one entry of preview-changes.toml added since BASE, of a kind that the
     edition allows and that holds (below); an entry that names no change fails too.
 
-The kinds of justification (ADR 0121 rule 12):
+The kinds of justification of a preview edition (ADR 0121 rule 12):
   u7007     the candidate expects U7007 at the case (a deletion needs none), and `ref` is a
             construct of the ledger
   unsettled `ref` is an unsettled point of the ledger at BASE and at the candidate (rule 5: a
@@ -75,7 +84,7 @@ The kinds of justification (ADR 0121 rule 12):
 An entry of kind `fix` or `conformance-fix` may also name an internal error of the previous
 release alone on a new case, `previous-internal-error`, with `obligations` and `written`: the
 case is then a difference that the entry justifies, not INCOMPLETE (previous_error.py).
-Edition 0.3 keeps its own terms (rule 13): only `stricter`, `fix`, `reformat`, `moved-error`,
+While it is a preview, edition 0.3 keeps its own terms (rule 13): only `stricter`, `fix`, `reformat`, `moved-error`,
 `addition` and `looser` with `permits`, and `conformance-fix` where no result changes. Every kind
 needs a rule 6 entry of the window (strict, D of Owner decision 83): one line that cites the
 issue, names the edition's preview (the edition in backquotes and the word "preview") and says
@@ -159,6 +168,7 @@ import tomllib
 import traceback
 
 sys.dont_write_bytecode = True  # the gate's clone stays exact
+os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"  # every git of the gate reads the objects, not `refs/replace`
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "preview-gate"))
 import addition  # noqa: E402
 import differential  # noqa: E402
@@ -169,6 +179,7 @@ import moved_error  # noqa: E402
 import parts  # noqa: E402
 import previous_error  # noqa: E402
 import servers  # noqa: E402
+import stable  # noqa: E402
 import hunt_slice  # noqa: E402
 import manifest as manifest_reader  # noqa: E402
 
@@ -179,6 +190,7 @@ SEAL = "crates/una-cli/tests/common/hermetic.rs"
 LEDGER = "crates/una-project/src/ledger.rs"
 MANIFEST = "crates/una-project/src/manifest.rs"
 SCHEMA = "una.preview-changes/1"
+# The kinds of a preview edition; those of a stable one are `stable.KINDS`.
 KINDS = ("u7007", "unsettled", "fix", "stricter", "reformat", "conformance-fix", "addition", "moved-error", "looser")
 # The kinds of ADR 0121's amendments of 2026-12-23 and of 2026-12-26, each checked by a module of its own.
 CHECKS = {"addition": addition, "moved-error": moved_error, "looser": looser}
@@ -266,12 +278,12 @@ def spec_rule_both(base, cand, base_rev, ref):
 
 
 def extra_fields(entry):
-    """The fields that an entry has beyond the five, each of its shape: those of a kind of CHECKS, or
-    those of an internal error of the previous release alone."""
-    if entry.get("kind") in previous_error.KINDS:
-        return previous_error.fields(entry)
-    known = CHECKS[entry["kind"]].FIELDS if entry.get("kind") in CHECKS else {}
-    return {k for k, shape in known.items() if isinstance(entry.get(k), shape)
+    """The fields that an entry has beyond the five, each of its shape: those of a kind of CHECKS,
+    those of a kind of a stable edition, and those of an internal error of the previous release alone."""
+    kind = entry.get("kind")
+    known = CHECKS[kind].FIELDS if kind in CHECKS else stable.FIELDS if kind in stable.KINDS else {}
+    return previous_error.fields(entry) | {
+        k for k, shape in known.items() if isinstance(entry.get(k), shape) and not isinstance(entry.get(k), bool)
             and (shape is not list or all(isinstance(x, str) for x in entry[k]))}
 
 
@@ -306,17 +318,18 @@ def rule6(e, edition, changelog):
     return None
 
 
-def bound(e, edition, loosens, gained, changelog):
+def bound(loosens, gained, lines):
     """Why a `conformance-fix` entry does not keep its bound, or None (ADR 0121 amendment of
     2026-12-22, item 3; #3478). `loosens`: a refused program becomes accepted; `gained`: the
-    grant specs the case or program gains, or None when they are unknown."""
+    grant specs the case or program gains, or None when they are unknown; `lines`: the changelog
+    lines that hold for the entry."""
     if gained is None:
         return ("the candidate has no program of this path, so its grants are unknown and the entry cannot "
                 "be held to its bound (ADR 0121 amendment of 2026-12-22, item 3)")
     if gained:
         return (f"it gains the grant {', '.join(sorted(gained))}, which widens authority: a "
                 "conformance fix never does (ADR 0121 amendment of 2026-12-22, item 3)")
-    if loosens and not any(says_kind(line, "looser") for line in rule6_lines(e, edition, changelog)):
+    if loosens and not any(says_kind(line, "looser") for line in lines):
         return ("a refused program becomes accepted, and no rule 6 line of the entry also says "
                 "`kind:` looser (ADR 0121 amendment of 2026-12-10, item 6; amendment of "
                 "2026-12-22, item 3)")
@@ -388,27 +401,18 @@ IS_PREVIEW = re.compile(r"fn is_preview\(self\) -> bool \{(.*?)\n    \}", re.DOT
 TRUE_ARM = re.compile(r"((?:Edition::V\d+_\d+\s*\|?\s*)+)=>\s*true")
 
 
+# An `is_preview` with no preview edition: every arm is `false`.
+ALL_FALSE = re.compile(r"\s*match self \{\s*(?:(?:Edition::V\d+_\d+\s*\|?\s*)+=>\s*false,\s*)+\}\s*")
+
+
 def marked_previews(tree):
     """The editions that `Edition::is_preview` returns true for at this revision, or None when the
     function cannot be read."""
     body = IS_PREVIEW.search(tree.text(MANIFEST, required=False) or "")
     arms = TRUE_ARM.findall(body.group(1)) if body else []
+    if body and ALL_FALSE.fullmatch(body.group(1)):
+        return set()
     return {".".join(v) for v in re.findall(r"V(\d+)_(\d+)", arms[0])} if len(arms) == 1 else None
-
-
-def preview_mode(tree):
-    """Stops the gate unless `Edition::is_preview` returns true for every edition of G6 at this
-    revision: the gate has only the preview mode, and the stable mode of ADR 0144 rule 19 (only
-    its evidence-checked kinds) is not built yet. A function it cannot read stops it too."""
-    previews = marked_previews(tree)
-    stable = "cannot be read"
-    if previews is not None:
-        missing = [e for e in EDITIONS if e not in previews]
-        if not missing:
-            return
-        stable = "returns false for " + ", ".join(missing)
-    raise Unreadable(f"{tree.rev}: `Edition::is_preview` ({MANIFEST}) {stable}; the gate has only "
-                     "its preview mode, and the stable mode of ADR 0144 rule 19 is not built yet")
 
 
 def check_override(repo, base_tag, base_commit, una):
@@ -829,14 +833,16 @@ def justifications(tree, where):
         raise Unreadable(f"{where}: {CHANGES}: `change` is not an array of tables")
     out = []
     for i, entry in enumerate(entries):
+        # A `solver` entry, and no other, is for every case and every stable edition.
+        every = isinstance(entry, dict) and (entry.get("case"), entry.get("edition")) == (stable.EVERY,) * 2
         if (not isinstance(entry, dict)
                 or set(entry) - extra_fields(entry) != {"case", "edition", "kind", "ref", "issue"}
                 or not all(isinstance(entry[k], str) for k in ("case", "edition", "kind", "ref"))
                 or not isinstance(entry["issue"], int) or isinstance(entry["issue"], bool)
-                or entry["issue"] <= 0 or entry["kind"] not in KINDS
-                or not EDITION.fullmatch(entry["edition"])):
+                or entry["issue"] <= 0 or entry["kind"] not in KINDS + stable.KINDS
+                or every != (entry["kind"] == "solver") or not (every or EDITION.fullmatch(entry["edition"]))):
             raise Unreadable(f"{where}: {CHANGES}: change {i + 1} is not "
-                             "{case, edition, kind (" + ", ".join(KINDS) + "), ref, issue > 0}")
+                             "{case, edition, kind (" + ", ".join(dict.fromkeys(KINDS + stable.KINDS)) + "), ref, issue > 0}")
         out.append(tuple(sorted((k, tuple(v) if isinstance(v, list) else v) for k, v in entry.items())))
     return out
 
@@ -886,10 +892,11 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
     `served` the servers: `servers.SERVERS`, but for a self-test whose repository has none."""
     base, cand = Tree(repo, base_rev), Tree(repo, cand_rev)
     log = [f"preview gate: base {base_rev} ({base.commit}), candidate {cand.commit}"]
-    preview_mode(base)
-    preview_mode(cand)
-    scope = preview_editions(base) | preview_editions(cand) | set(EDITIONS)
+    judge = stable.Judge(sys.modules[__name__], base, cand)
+    scope = judge.scope
     log.append("editions compared: " + ", ".join(sorted(scope)))
+    if judge.any:
+        log.append("modes: " + ", ".join(f"{e}: {judge.mode(e)}" for e in sorted(scope)))
     # A preview edition is one that both the specification and the code mark, at both revisions.
     previews = set.intersection(*(preview_editions(t) & marked_previews(t) for t in (base, cand)))
     started = time.monotonic()
@@ -952,7 +959,8 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
             raise Unreadable(str(error)) from None
         more, missing_runs, _ = servers.compare(differential, base, cand, manifest_edition, tests,
                                                 volatile or differential.VOLATILE, log, served)
-        found, unsure = found + more, unsure + missing_runs
+        found, hidden = judge.settle(found + more, log)
+        unsure = unsure + missing_runs + hidden
         for program, detail in found:
             differences.setdefault((entry_path(program), program.edition), []).append((program, detail))
         incomplete = [f"{p.path} ({p.revision}, edition {p.edition}): {d}" for p, d in unsure]
@@ -969,11 +977,15 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
                                   f"digest-checked archive, and {why}")
             else:
                 log.append(f"previous una: {binaries[0]} reports {base_rev}'s version and is tied to it")
-    used = {}
+    used, solver = {}, None
     for entry in sorted(entries):
         e = dict(entry)
         key = (e["case"], e["edition"])
-        if key not in changes and key not in differences and key not in stopped:
+        if e["kind"] == "solver":
+            if solver is not None:
+                failures.append("two `solver` entries: one covers the window (ADR 0144 rule 19)")
+            solver = e
+        elif key not in changes and key not in differences and key not in stopped:
             failures.append(f"{e['case']} (edition {e['edition']}): a justification added since "
                             f"{base_rev} names no change of this case")
         elif key in used:
@@ -997,6 +1009,22 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
         # review of #3488). One the candidate has not gains what nobody can read: unknown (H2 of
         # the review of #2888).
         return None if after is None else after - (before or set()) | {f"no more {x}" for x in (had or set()) - has}
+
+    def mixed(edition, sides):
+        """The log's note on an item of a preview edition that holds a package of a stable edition."""
+        held = judge.holds(edition, sides)
+        return [f"for review: it holds a package of the stable edition {', '.join(held)}, and its entry, of a preview "
+                "edition, has no evidence of ADR 0144 rule 19"] if held else []
+
+    def read_program(program):
+        tree = base if program.revision == "base" else cand
+        blobs = dict(program.files)
+        return blobs, lambda name: (contents[blobs[name]] if blobs[name] in contents
+                                    else tree.read(f"{program.path}/{name}"))
+    if solver is not None:
+        problem = judge.solver(solver, used, changes, differences, contents, log)
+        if problem:
+            failures.append(f"solver {solver['ref']!r} (#{solver['issue']}): {problem}")
     for key, (what, was, now) in sorted(changes.items()):
         path, edition = key
         e = used.get(key)
@@ -1004,15 +1032,23 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
         if e is None:
             failures.append(f"{head}: no justification in {CHANGES} added since {base_rev}")
             continue
-        if e["kind"] in CHECKS:
+        notes = []
+        if judge.mode(edition) != "preview":
+            problem = judge.change(e, edition, was, now, spec_problems, gained(key))
+        elif stable.preview_problem(e, edition):
+            problem = stable.preview_problem(e, edition)
+        elif e["kind"] in CHECKS:
             problem, notes = terms(e, edition, changelog, previews), []
             if problem is None:
                 problem, notes = CHECKS[e["kind"]].change(
                     sys.modules[__name__], Context(e, edition, path, base, cand, base_rev, old, new), was, now)
-            log += [f"  {head}: {note}" for note in notes]
         else:
             problem = check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spec_problems,
                             gained(key))
+        if not problem:
+            notes = notes + mixed(edition, [(dict(c.files), lambda name, t=t, c=c: t.read(file_path(c, name)))
+                                            for t, c in ((base, was), (cand, now)) if c is not None])
+        log += [f"  {head}: {note}" for note in notes]
         if problem:
             failures.append(f"{head}: {e['kind']} {e['ref']!r} (#{e['issue']}): {problem}")
         else:
@@ -1027,12 +1063,16 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
                 failures.append(f"{head}: no justification in {CHANGES} added since {base_rev}")
                 failures.append("  " + excerpt(detail))
                 continue
-            if e["kind"] in CHECKS:
+            notes = []
+            if judge.mode(edition) != "preview":
+                problem, notes = judge.difference(e, edition, detail, spec_problems, gained(key))
+            elif stable.preview_problem(e, edition):
+                problem = stable.preview_problem(e, edition)
+            elif e["kind"] in CHECKS:
                 problem, notes = terms(e, edition, changelog, previews), []
                 if problem is None:
                     problem, notes = CHECKS[e["kind"]].difference(
                         sys.modules[__name__], Context(e, edition, path, base, cand, base_rev, old, new), program, detail)
-                log += [f"  {program.path}: {note}" for note in notes]
             else:
                 problem = check_difference(e, edition, detail, names, unsettled, base_unsettled, changelog,
                                            spec_problems, gained(key))
@@ -1042,6 +1082,9 @@ def compare(repo, base_rev, cand_rev, binaries=None, jobs=2, volatile=None, hunt
                 if edition not in previews:
                     problem = f"edition {edition} is no preview, and only a preview has this exception"
                 log.append(previous_error.named(program.path, program.previous))
+            if not problem:
+                notes = notes + mixed(edition, [read_program(program)])
+            log += [f"  {program.path}: {note}" for note in notes]
             if problem:
                 failures.append(f"{head}: {e['kind']} {e['ref']!r} (#{e['issue']}): {problem}")
             else:
@@ -1092,7 +1135,7 @@ def check_difference(e, edition, detail, names, unsettled, base_unsettled, chang
         if problem:
             return problem
         loosens = bool(check_codes(detail, "base")) and not check_codes(detail, "candidate")
-        return bound(e, edition, loosens, gained, changelog)
+        return bound(loosens, gained, rule6_lines(e, edition, changelog))
     if kind == "u7007":
         if e["ref"] not in names:
             return "not a construct of the ledger"
@@ -1131,7 +1174,7 @@ def check(e, edition, was, now, names, unsettled, base_unsettled, changelog, spe
                     "be held to its bound (ADR 0121 amendment of 2026-12-22, item 3)")
         if edition in NARROW_EDITIONS and was.expect != now.expect:
             return f"edition {edition} admits a conformance fix only where no result changes, and its expectations changed"
-        return bound(e, edition, refused(was.expect) and not refused(now.expect), gained, changelog)
+        return bound(refused(was.expect) and not refused(now.expect), gained, rule6_lines(e, edition, changelog))
     if kind == "reformat":
         if now is None:
             return "a deleted or moved case is not a reformat"
@@ -1812,8 +1855,9 @@ def gate_test(results):
             write(CHANGES, "schema = 1\n")
         scenario("an unreadable preview-changes.toml", False, bad_toml)
 
-        # M2 of the review of #3385: the stable mode of ADR 0144 rule 19 is not built, so an
-        # edition of G6 that is no longer a preview, or an unreadable `is_preview`, stops the gate.
+        # M2 of the review of #3385: an `is_preview` that the markers of `spec/13 §7` do not confirm
+        # (this repository's have no 0.5), or that cannot be read, stops the gate. The stable mode has
+        # its own tests (stable.py).
         scenario("an edition of G6 no longer a preview in `is_preview` stops the gate", False,
                  lambda: write(MANIFEST, is_preview("Edition::V0_1 | Edition::V0_2 | Edition::V0_5",
                                                     "Edition::V0_3 | Edition::V0_4")))
@@ -2373,6 +2417,7 @@ GROUPS = {
     "grants": (1, on_fixture(grants_test)),
     "internal error": (1, on_fixture(internal_error.self_test)),
     "previous error": (3, on_fixture(previous_error.self_test)),
+    "stable": (8, on_fixture(stable.self_test)),
     "scope": (1, on_fixture(scope_test)),
     "servers": (1, servers_test),
 }
@@ -2388,6 +2433,7 @@ def self_test(at_once):
     command = [sys.executable, "-B", *(["-I"] if sys.flags.isolated else []), os.path.abspath(__file__), "--self-test-part"]
     results, problems = parts.run(lambda *part: [*command, *(str(x) for x in part)],
                                   [(name, shares) for name, (shares, _) in GROUPS.items()], at_once)
+    problems = parts.left_out(*parts.sources(os.path.abspath(__file__))) + problems
     bad = [r for r in results if not r[1]]
     print_rows(results)
     for problem in problems:
