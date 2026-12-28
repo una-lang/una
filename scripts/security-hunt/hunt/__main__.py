@@ -3,7 +3,7 @@
     python3 -m hunt gen --ops T1,T4 --count 50 --seed 7 --out DIR
     python3 -m hunt reject --manifest DIR/manifest.jsonl --una PATH --root DIR
     python3 -m hunt keep --manifest DIR/manifest.jsonl --una PATH --root DIR
-    python3 -m hunt repro --op T4 --seed SEED --edition 0.2 --out DIR
+    python3 -m hunt repro --op T4 --seed SEED --edition 0.3 --out DIR
     python3 -m hunt gate --una PATH --out DIR --tip SHA
     python3 -B -m hunt timing --una PATH --out DIR [--seed 973] [--count 40] [--z3 PATH]
     python3 -B -m hunt servers --una PATH --out DIR [--seed 1011] [--count 40] [--z3 PATH]
@@ -40,7 +40,7 @@ from collections import Counter
 
 from . import corpus, costclock, drivers, gate, longrun, numerics, serving, verified
 from .families import (LOOP_OPERATORS, NUMERIC_OPERATORS, OPERATORS, SERVER_OPERATORS,
-                       TIMING_OPERATORS, VERIFIED_OPERATORS, editions_for, family_of)
+                       TIMING_OPERATORS, VERIFIED_OPERATORS, family_of)
 from .families.loops import EDITIONS as LOOP_EDITIONS
 from .families.numerics import EDITIONS as NUMERIC_EDITIONS
 from .families.servers import EDITIONS as SERVER_EDITIONS
@@ -79,14 +79,14 @@ def cmd_gen(a):
                                  verified.build(op, seed, edition, True)]
                 continue
             # Families W and N have the constructs of edition 0.4 alone. `--editions gate` writes
-            # the i-th program in the editions the gate's fixed run gives it (`editions_for`:
-            # the operator's own, and the edition 0.3 sample's first seeds), so a sample of the
-            # gate's programs can be checked outside it (#1911).
+            # the i-th program in the editions the gate gives it (`gate.gate_editions`: the fixed
+            # run's, and those of the section of 0.1 and 0.2), so a sample of the gate's programs
+            # can be checked outside it (#1911).
             editions = (TIMING_EDITIONS if op in TIMING_OPERATORS else
                         SERVER_EDITIONS if op in SERVER_OPERATORS else
                         LOOP_EDITIONS if op in LOOP_OPERATORS else
                         NUMERIC_EDITIONS if op in NUMERIC_OPERATORS else
-                        editions_for(op, i) if a.editions == "gate" else a.editions.split(","))
+                        gate.gate_editions(op, i) if a.editions == "gate" else a.editions.split(","))
             for edition in editions:
                 programs.append(drivers._build(op, seed, edition))
     root = drivers.campaign_root(a.out)
@@ -137,7 +137,7 @@ def main(argv=None):
     g.add_argument("--ops", default="")
     g.add_argument("--count", type=int, default=10)
     g.add_argument("--seed", type=int, required=True)
-    g.add_argument("--editions", default="0.1,0.2")
+    g.add_argument("--editions", default="0.3")
     g.add_argument("--out", required=True)
     r = sub.add_parser("repro")
     r.add_argument("--op", required=True)

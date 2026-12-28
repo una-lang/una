@@ -17,18 +17,24 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from hunt import costclock, drivers, families, gate, landlock, native, oracle, sandbox  # noqa: E402
-from hunt.families import (OPERATORS, SAMPLE_COUNT, editions_for, editions_of,  # noqa: E402
-                           sample_forms)
+from hunt.families import (OPERATORS, RETIRING_EDITIONS, editions_for, editions_of,  # noqa: E402
+                           extra_forms)
 from hunt.program import (CLASSES, MUST_REJECT, OPEN, RESIDUAL, Program, derive_seed,  # noqa: E402
                           rng_for)
 from hunt.refactor import _blocks, r6_rename, r9_reorder  # noqa: E402
 from hunt.sandbox import Run  # noqa: E402
 from hunt.una import Varied, package  # noqa: E402
 
-def every_program(n=40):
+def every_program(n=40, retired=False):
+    """The programs of the first `n` seeds of every operator in its editions; with `retired`, also
+    in editions 0.1 and 0.2, whose branches the generators keep until the code of those editions
+    is removed (ADR 0140 §9, card 6), though the fixed run no longer takes them (#2879)."""
     for op in sorted(OPERATORS):
         for i in range(n):
-            for ed in editions_for(op, i):
+            eds = editions_for(op, i)
+            if retired and op[0] not in "DY":
+                eds = tuple(e for e in RETIRING_EDITIONS if e not in eds) + eds
+            for ed in eds:
                 yield OPERATORS[op](derive_seed(1, op, i), ed)
 
 
@@ -82,7 +88,7 @@ class Generators(unittest.TestCase):
         self.assertEqual(len(seen["K2"]), 5)
         self.assertEqual(len(seen["K4"]), 3)
         self.assertFalse(any(p.edition == "0.1" and p.op == "K4" and p.variant != "text"
-                             for p in every_program()))
+                             for p in every_program(retired=True)))
 
     def test_keys_programs_that_run_carry_their_key_file(self):
         for p in every_program():
@@ -92,7 +98,7 @@ class Generators(unittest.TestCase):
                 self.assertIn('categories = ["PII"]', p.files["una.toml"])
 
     def test_together_only_in_edition_0_2(self):
-        for p in every_program():
+        for p in every_program(retired=True):
             # A program that uses `together` in 0.1 on purpose is a must-reject check of the
             # gate (U0103): families C, CS, CP and TC.
             if p.edition == "0.1" and "U0103" not in p.expect:
@@ -195,7 +201,7 @@ class Generators(unittest.TestCase):
         self.assertEqual(seen["G3"], {"chain", "pair", "chain-twin", "pair-twin"})
 
     def test_c_family_is_edition_0_2_and_gated_in_0_1(self):
-        for p in every_program(40):
+        for p in every_program(40, retired=True):
             if p.op not in ("C1", "C2", "C3"):
                 continue
             self.assertIn("together", p.files["src/app/main.una"])
@@ -223,7 +229,7 @@ class Generators(unittest.TestCase):
         self.assertTrue(any(op == "S2" and v.startswith("is-") for op, v in seen))
 
     def test_o_family_classes(self):
-        for p in every_program(60):
+        for p in every_program(60, retired=True):
             if p.op not in ("O1", "O2", "O3"):
                 continue
             if p.edition == "0.1" and p.op in ("O1", "O3"):
@@ -290,7 +296,7 @@ class Generators(unittest.TestCase):
         from hunt.program import MUST_ACCEPT, MUST_REJECT, RESIDUAL
         kinds = {c: k for k, table in FIXED_TABLES for c in table}
         seen = set()
-        for p in every_program(300):
+        for p in every_program(300, retired=True):
             if p.op != "F8":
                 continue
             carrier = next(c for c in sorted(kinds, key=len, reverse=True)
@@ -558,7 +564,7 @@ class Generators(unittest.TestCase):
 
     def test_composed_families_classes(self):
         seen = set()
-        for p in every_program(60):
+        for p in every_program(60, retired=True):
             if p.op not in ("CS1", "CS2", "PG1"):
                 continue
             seen.add((p.op, p.variant.replace("-twin", "")))
@@ -575,7 +581,7 @@ class Generators(unittest.TestCase):
 
     def test_composed2_classes(self):
         seen = set()
-        for p in every_program(60):
+        for p in every_program(60, retired=True):
             if p.op not in ("TC1", "TC2", "TC3", "CP1", "GS1"):
                 continue
             seen.add(p.op)
@@ -1054,6 +1060,64 @@ class Oracle(unittest.TestCase):
 
 
 class Gate(unittest.TestCase):
+    def test_every_pin_only_a_measured_run_sets_blocks_until_measured(self):
+        # #2879: no pin is a note. The pins of the run of 7,321
+        # programs that only a measured run sets are the placeholder until two measured runs set
+        # them (card #3003), and the gate refuses each, naming it.
+        self.assertEqual(gate.MEASURED_PINS, ("PINNED_FALLBACK", "PINNED_NOT_RECHECKED",
+                                              "ORACLE_FORMS", "LIVE_FORMS"))
+        errors = gate.not_measured_errors()
+        self.assertEqual(len(errors), len(gate.not_measured()))
+        for name, error in zip(gate.not_measured(), errors):
+            self.assertIn(f"pin {name}: not yet measured", error)
+        # The placeholder is no value: it is neither a count nor a form, nor a number of seconds.
+        self.assertIsNot(gate.NOT_MEASURED, None)
+        self.assertEqual(repr(gate.NOT_MEASURED), "NOT_MEASURED")
+        with self.assertRaises(TypeError):
+            iter(gate.NOT_MEASURED)
+        with self.assertRaises(TypeError):
+            gate.NOT_MEASURED < 1
+
+    def test_a_measured_pin_is_refused_no_more(self):
+        from unittest import mock
+        values = {"PINNED_FALLBACK": {"a": 1}, "PINNED_NOT_RECHECKED": {"b": 2},
+                  "ORACLE_FORMS": ("B2:x", "C6:y"), "LIVE_FORMS": ("C6:y",)}
+        with mock.patch.multiple(gate, **values):
+            self.assertEqual(gate.not_measured(), [])
+            self.assertEqual(gate.not_measured_errors(), [])
+            self.assertEqual(gate.pin_errors({"a": 1}, {"b": 2}, ["B2:x", "C6:y"], ["C6:y"]), [])
+
+    def test_every_difference_from_a_measured_pin_is_an_error(self):
+        # A count that differs, a reason the pin does not name, a form lost and a form new: each
+        # is an error of the gate, never a note.
+        from unittest import mock
+        with mock.patch.multiple(gate, PINNED_FALLBACK={"a": 1}, PINNED_NOT_RECHECKED={"b": 2},
+                                 ORACLE_FORMS=("B2:x", "C6:y"), LIVE_FORMS=("C6:y",)):
+            cases = (
+                (({"a": 2}, {"b": 2}, ["B2:x", "C6:y"], ["C6:y"]), "2 whole-document fallbacks"),
+                (({"a": 1}, {"b": 2, "c": 1}, ["B2:x", "C6:y"], ["C6:y"]),
+                 "1 declarations not re-checked for 'c'"),
+                (({"a": 1}, {"b": 2}, ["C6:y"], ["C6:y"]), "missing ['B2:x']"),
+                (({"a": 1}, {"b": 2}, ["B2:x", "C6:y", "Q3:z"], ["C6:y"]), "new ['Q3:z']"),
+                (({"a": 1}, {"b": 2}, ["B2:x", "C6:y"], []), "the forms it finds live"),
+                (({"a": 1}, {"b": 2}, ["B2:x", "C6:y"], ["B2:x", "C6:y"]), "new ['B2:x']"),
+            )
+            for args, expected in cases:
+                errors = gate.pin_errors(*args)
+                self.assertEqual(len(errors), 1, (args, errors))
+                self.assertIn(expected, errors[0])
+
+    def test_a_placeholder_pin_is_not_compared_but_refused(self):
+        from unittest import mock
+        with mock.patch.multiple(gate, PINNED_FALLBACK=gate.NOT_MEASURED,
+                                 PINNED_NOT_RECHECKED=gate.NOT_MEASURED,
+                                 ORACLE_FORMS=gate.NOT_MEASURED, LIVE_FORMS=gate.NOT_MEASURED):
+            self.assertEqual(gate.pin_errors({"a": 1}, {"b": 2}, ["B2:x"], ["B2:x"]), [])
+            refused = gate.not_measured()
+            for name in ("PINNED_FALLBACK", "PINNED_NOT_RECHECKED", "ORACLE_FORMS",
+                         "LIVE_FORMS"):
+                self.assertIn(name, refused)
+
     def test_the_fixed_run_is_fixed_and_not_empty(self):
         a, b = gate.programs(), gate.programs()
         self.assertEqual([p.digest() for p in a], [p.digest() for p in b])
@@ -1186,16 +1250,18 @@ class Edition03(unittest.TestCase):
 
     NEW = ("B1", "B2", "Q1", "Q2", "Q3")
 
-    def test_the_new_operators_run_0_2_as_the_probe_and_0_3(self):
+    def test_the_new_operators_run_0_3_alone_in_the_fixed_run(self):
+        # Their edition 0.2 probes run in the section of editions 0.1 and 0.2 (#2879), until #2523
+        # makes every package of 0.2 U7002, whatever it holds.
         for op in self.NEW:
-            self.assertEqual(editions_of(op), ("0.2", "0.3"), op)
-        self.assertEqual(editions_of("T1"), ("0.1", "0.2"))
+            self.assertEqual(editions_of(op), ("0.3",), op)
+            self.assertEqual(families.editions_before_2879(op), ("0.2", "0.3"), op)
+        self.assertEqual(editions_of("T1"), ("0.3",))
         progs = gate.programs()
-        sampled = sum(1 for p in progs if p.edition == "0.3" and p.op not in self.NEW)
-        self.assertGreaterEqual(sampled, SAMPLE_COUNT * (len(OPERATORS) - len(self.NEW)))
-        self.assertFalse(any(p.edition == "0.1" for p in progs if p.op in self.NEW))
         for op in self.NEW:
-            self.assertEqual(sum(1 for p in progs if p.op == op), 2 * gate.COUNT, op)
+            own = [p for p in progs if p.op == op]
+            self.assertEqual({p.edition for p in own}, {"0.3"}, op)
+            self.assertEqual(len(own), families.PROGRAMS_PER_OPERATOR, op)
 
     def test_the_probe_is_a_check_with_its_gate_code(self):
         for op in self.NEW:
@@ -1609,6 +1675,24 @@ class Edition03Guards(unittest.TestCase):
         self.assertIn("no time budget", gate.budget_error(1, "other", "0.5.5"))
         self.assertIn("no time budget", gate.budget_error(1, "other", "1.0.0"))
 
+    def test_a_budget_not_yet_measured_fails_the_gate_at_any_time_and_version(self):
+        # #2879: the placeholder is an error, never a warning, even for a run that took one
+        # second, before 1.0.0 as after it. The gate's own budgets are not placeholders.
+        self.assertEqual(set(gate.RETIRING_TIME_BUDGETS), set(gate.TIME_BUDGETS))
+        self.assertNotIn(gate.NOT_MEASURED, gate.TIME_BUDGETS.values())
+        none = {"sandbox-exec": gate.NOT_MEASURED, "landlock": gate.NOT_MEASURED}
+        for backend in none:
+            for version in ("0.5.5", "1.0.0", "x"):
+                error = gate.budget_error(1, backend, version, none, "the section")
+                self.assertIn("the section took 1 seconds, and the time budget", error)
+                self.assertIn("not yet measured", error)
+                self.assertIn(backend, error)
+                self.assertIsNone(gate.budget_warning(10_000, backend, version, none))
+            self.assertIn("none pinned", gate.budget_record(1, backend, none))
+        self.assertIsNone(gate.budget_error(9, "landlock", "1.0.0", {"landlock": 10}))
+        self.assertIn("over its budget of 10",
+                      gate.budget_error(11, "landlock", "1.0.0", {"landlock": 10}))
+
     def test_the_budget_warns_before_one_point_zero_and_fails_at_three_times_it(self):
         # Owner decision 61 (#2827): over the budget and under 3 times it, a warning before
         # 1.0.0; at 3 times it, or over it from 1.0.0, a failure; an unread version fails.
@@ -1809,92 +1893,276 @@ class Native(unittest.TestCase):
         self.assertEqual(gate.native_strata(rows), [])
 
 
-class Sample03(unittest.TestCase):
-    """The edition 0.3 sample of every operator that does not run edition 0.3 (#818)."""
+class FixedRunEditions(unittest.TestCase):
+    """The fixed run in edition 0.3, with families D and Y in 0.3 and 0.4 (#2879), and every form it
+    had when it ran editions 0.1 and 0.2 too, whose programs are `RetiringEditions`' section."""
 
-    def test_the_first_seeds_of_each_operator_also_run_in_0_3(self):
-        self.assertEqual(editions_for("T1", 0), ("0.1", "0.2", "0.3"))
-        self.assertEqual(editions_for("T1", SAMPLE_COUNT - 1), ("0.1", "0.2", "0.3"))
-        self.assertEqual(editions_for("T1", SAMPLE_COUNT), ("0.1", "0.2"))
-        self.assertEqual(editions_for("B1", 0), ("0.2", "0.3"))
+    @classmethod
+    def setUpClass(cls):
+        cls.progs = gate.programs()
 
-    def test_the_sample_leaves_every_other_program_unchanged(self):
-        # The run without the sample is the run of the operators' own editions, program by
-        # program, in the same order, so the sample adds programs and changes none.
-        without = [p for p in gate.programs()
-                   if p.edition != "0.3" or "0.3" in editions_of(p.op)]
-        own = [OPERATORS[op](derive_seed(gate.SEED, op, i), ed)
-               for op in sorted(OPERATORS) for i in range(gate.COUNT) for ed in editions_of(op)]
-        self.assertEqual([p.digest() for p in without], [p.digest() for p in own])
+    def test_no_program_or_canary_names_edition_0_1_or_0_2(self):
+        self.assertFalse([p.name for p in self.progs if p.edition in RETIRING_EDITIONS])
+        for p in self.progs:
+            manifest = p.files.get("una.toml") or p.files.get("ita.una")
+            self.assertNotRegex(manifest, r'edition\s*=?\s*"?0\.[12]"?\n', p.name)
+        canaries = [gate.canary_reject(), gate.canary_oracle(), gate.canary_oracle_tasks(),
+                    gate.canary_internal(), gate.canary_redacted(), gate.canary_message(),
+                    gate.canary_syntax(), gate.canary_reject_boundary(),
+                    gate.canary_ceiling_control(), gate.canary_oracle_condition()]
+        for c in canaries:
+            self.assertEqual(c.edition, "0.3", c.op)
+            self.assertIn('edition = "0.3"\n', c.files["una.toml"], c.op)
+        for pair in gate.native_pairs().values():
+            for files in pair:
+                self.assertIn('edition = "0.3"\n', files["una.toml"])
 
-    def sample_programs(self):
-        return [p for p in gate.programs() if p.edition == "0.3" and "0.3" not in editions_of(p.op)]
+    def test_the_fixed_run_fails_closed_on_edition_0_1_or_0_2(self):
+        saved = dict(families.OPERATOR_EDITIONS)
+        families.OPERATOR_EDITIONS["T1"] = ("0.2", "0.3")
+        try:
+            with self.assertRaisesRegex(ValueError, "names edition 0.1 or 0.2"):
+                gate.programs()
+        finally:
+            families.OPERATOR_EDITIONS.clear()
+            families.OPERATOR_EDITIONS.update(saved)
 
-    def test_every_sample_program_is_its_0_2_twin_in_edition_0_3(self):
-        # Every one, not a probe's: every field of the edition 0.2 program with the same seed
-        # (class, expected codes, rule, form, varied literals, the re-check's expectation, `prove`,
-        # and any field added later), and its files, but for the edition field of `una.toml`. A
-        # generator that gives edition 0.3 other forms or expectations than 0.2 fails here.
-        progs = self.sample_programs()
-        self.assertGreater(len(progs), 510)
-        own = [f.name for f in dataclasses.fields(Program) if f.name not in ("edition", "files")]
-        self.assertIn("recheck", own)
-        self.assertIn("prove", own)
-        for p in progs:
-            twin = OPERATORS[p.op](p.seed, "0.2")
-            self.assertEqual({k: getattr(p, k) for k in own}, {k: getattr(twin, k) for k in own},
-                             p.name)
-            files = dict(p.files)
-            self.assertIn('edition = "0.3"\n', files["una.toml"], p.name)
-            files["una.toml"] = files["una.toml"].replace('edition = "0.3"\n', 'edition = "0.2"\n')
-            self.assertEqual(files, twin.files, p.name)
-
-    def test_the_sample_runs_every_form_of_every_operator(self):
-        # Each form (variant) the fixed run gives an operator, in any of its editions, is also run
-        # in 0.3, and the first SAMPLE_COUNT seeds are always in the sample; no form is left out.
-        progs = gate.programs()
+    def test_every_operator_has_its_seeds_in_each_of_its_editions(self):
         for op in sorted(OPERATORS):
-            if "0.3" in editions_of(op):
-                continue
-            forms = {p.variant for p in progs if p.op == op and p.edition != "0.3"}
-            forms_03 = {p.variant for p in progs if p.op == op and p.edition == "0.3"}
-            self.assertEqual(forms_03, forms, op)
-            seeds_03 = {p.seed for p in progs if p.op == op and p.edition == "0.3"}
-            first = {derive_seed(gate.SEED, op, i) for i in range(SAMPLE_COUNT)}
-            self.assertTrue(first <= seeds_03, op)
+            want = {(derive_seed(gate.SEED, op, i), ed)
+                    for i in range(families.seed_count(op)) for ed in editions_of(op)}
+            got = {(p.seed, p.edition) for p in self.progs if p.op == op}
+            self.assertTrue(want <= got, op)
+            if op[0] in "DY":
+                # Families D and Y are as they were before #2879: 50 seeds in 0.3 and 0.4.
+                self.assertEqual(families.seed_count(op), families.BEFORE_2879_COUNT, op)
+                self.assertEqual(editions_of(op), ("0.3", "0.4"), op)
+            else:
+                self.assertEqual(families.seed_count(op), families.PROGRAMS_PER_OPERATOR, op)
 
-    def test_the_sample_finds_a_seed_for_every_form_only_another_edition_has(self):
-        # Pinned: no form of the fixed run is out of the sample's reach, and the forms that only
-        # edition 0.1's programs have (by the draw of their seeds, not by an edition rule) run in
-        # 0.3 from seeds past the run's, as edition 0.3 programs only.
+    def test_every_form_the_run_had_before_2879_is_run(self):
+        # Each form (variant) that an operator's programs had in the fixed run before #2879, in
+        # any of its editions of then (0.1 and 0.2, B and Q in 0.2 and 0.3, D and Y in 0.3 and
+        # 0.4, and the edition 0.3 sample), is a form of its programs now.
+        for op in sorted(OPERATORS):
+            def seed_of(i, op=op):
+                return derive_seed(gate.SEED, op, i)
+            before = families.forms_before_2879(op, seed_of)
+            now = {p.variant for p in self.progs if p.op == op}
+            self.assertTrue(before <= now, f"{op}: {sorted(before - now)}")
+
+    def test_the_forms_past_the_run_seeds_are_pinned(self):
+        # Pinned: the forms the run had before #2879 that none of an operator's own seeds gives
+        # now, each run from the first seed past them that does.
         beyond = {}
         for op in sorted(OPERATORS):
             def seed_of(i, op=op):
                 return derive_seed(gate.SEED, op, i)
-            chosen, missing = sample_forms(op, seed_of, gate.COUNT)
+            added, missing = extra_forms(op, seed_of, families.seed_count(op))
             self.assertEqual(missing, set(), op)
-            extra = sorted(i for i in chosen if i >= gate.COUNT)
-            if extra:
-                beyond[op] = sorted(OPERATORS[op](seed_of(i), "0.2").variant for i in extra)
-        self.assertEqual(beyond, {"F7": ["abs-secret-result", "or-else-default-print"],
-                                  "T4": ["lambda-value"]})
-        progs = gate.programs()
-        for op, forms in beyond.items():
-            own = {p.seed for p in progs if p.op == op and p.edition != "0.3"}
-            extra = [p for p in progs if p.op == op and p.edition == "0.3" and p.seed not in own]
-            self.assertEqual(sorted(p.variant for p in extra), forms, op)
+            if added:
+                beyond[op] = [(i, ed, OPERATORS[op](seed_of(i), ed).variant) for i, ed in added]
+        self.assertEqual(beyond, {"F7": [(200, "0.3", "abs-secret-result")]})
+        extra = [p for p in self.progs
+                 if p.op == "F7" and p.seed == derive_seed(gate.SEED, "F7", 200)]
+        self.assertEqual([(p.edition, p.variant) for p in extra], [("0.3", "abs-secret-result")])
 
     def test_the_fixed_run_fails_closed_when_a_form_has_no_seed(self):
-        # Without the search past the run's seeds, F7's and T4's forms of edition 0.1 have none:
-        # the gate's programs() raises rather than run a sample without them.
-        saved = families.SAMPLE_SEARCH
-        families.SAMPLE_SEARCH = 0
+        saved = families.FORM_SEARCH
+        families.FORM_SEARCH = 0
         try:
-            with self.assertRaisesRegex(ValueError, "sample of F7 has no seed"):
+            with self.assertRaisesRegex(ValueError, "fixed run of F7 has no seed"):
                 gate.programs()
         finally:
-            families.SAMPLE_SEARCH = saved
+            families.FORM_SEARCH = saved
 
+    def test_each_family_keeps_its_seeds_forms_and_oracle_programs(self):
+        # Against the run before #2879, per family: the distinct (operator, seed) pairs, the
+        # forms, and the programs with a varied literal (the oracle's) are at least what they
+        # were then (docs/release-gates.md, the hunt gate).
+        from collections import defaultdict
+        from hunt.families import family_of
+        before = {"B": (100, 21, 50), "C": (300, 33, 59), "CP": (50, 4, 0), "CS": (100, 8, 0),
+                  "D": (150, 45, 50), "F": (152, 108, 0), "G": (150, 23, 0), "GS": (50, 8, 0),
+                  "H": (300, 33, 110), "K": (200, 16, 110), "O": (150, 25, 0), "P": (150, 29, 110),
+                  "PG": (50, 7, 0), "Q": (150, 53, 50), "S": (150, 27, 0), "T": (601, 78, 148),
+                  "TC": (150, 13, 0), "Y": (150, 46, 0)}
+        seeds, forms, varied = defaultdict(set), defaultdict(set), defaultdict(int)
+        for p in self.progs:
+            f = family_of(p.op)
+            seeds[f].add((p.op, p.seed))
+            forms[f].add((p.op, p.variant))
+            varied[f] += bool(p.vary)
+        self.assertEqual(set(before), set(seeds))
+        for f, (n_seeds, n_forms, n_varied) in before.items():
+            self.assertGreaterEqual(len(seeds[f]), n_seeds, f)
+            self.assertGreaterEqual(len(forms[f]), n_forms, f)
+            self.assertGreaterEqual(varied[f], n_varied, f)
+
+
+class RetiringEditions(unittest.TestCase):
+    """The section of editions 0.1 and 0.2 (#2879): what the fixed run ran in them until it moved to
+    edition 0.3, kept while `main` serves them. The pull request of #2523 deletes it, and this
+    class."""
+
+    REPO = os.path.join(os.path.dirname(__file__), "..", "..", "..")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.progs = gate.retiring_programs()
+
+    def test_the_section_stays_while_the_compiler_serves_the_editions(self):
+        # Read from the compiler's own source: an edition it serves is run, and one it stops
+        # serving takes the section with it, in the same pull request.
+        path = os.path.join(self.REPO, "crates", "una-project", "src", "manifest.rs")
+        with open(path, encoding="utf-8") as f:
+            listed = re.search(r"pub const ALL: \[Edition; \d+\] = \[(.*?)\];", f.read(), re.S)
+        served = {v.replace("_", ".") for v in re.findall(r"Edition::V(\d+_\d+)", listed.group(1))}
+        self.assertIn("0.3", served)
+        run = {p.edition for p in self.progs}
+        self.assertEqual({e for e in ("0.1", "0.2") if e in served}, run)
+        self.assertEqual(run, set(RETIRING_EDITIONS))
+
+    def test_the_section_refuses_a_una_that_does_not_serve_its_editions(self):
+        self.assertEqual(gate.served_errors(
+            "una 0.6.0\neditions: 0.1, 0.2, 0.3, 0.4, 0.5, 0.6\npreview: 0.3\n"), [])
+        errors = gate.served_errors("una 0.7.0\neditions: 0.3, 0.4\npreview: 0.1, 0.2\n")
+        self.assertEqual(len(errors), 2)
+        self.assertIn("does not serve edition 0.1", errors[0])
+        self.assertIn("does not serve edition 0.2", errors[1])
+        self.assertEqual(len(gate.served_errors("editions: 0.1, 0.3\n")), 1)
+        self.assertIn("lists no editions", gate.served_errors("unknown (no such file)")[0])
+
+    def test_the_section_is_the_programs_the_fixed_run_had_in_its_editions(self):
+        want = [(op, derive_seed(gate.SEED, op, i), ed) for op in sorted(OPERATORS)
+                for i in range(50) for ed in ("0.1", "0.2")
+                if op[0] not in "DY" and not (op[0] in "BQ" and ed == "0.1")]
+        self.assertEqual([(p.op, p.seed, p.edition) for p in self.progs], want)
+        self.assertEqual(gate.RETIRING.sizes, {
+            "programs": len(want), "reject": len(want), "keep": gate.expected_keep(self.progs),
+            "oracle": sum(1 for p in self.progs if p.vary), "differ": len(want)})
+        self.assertFalse({p.name for p in self.progs} & {p.name for p in gate.programs()})
+
+    def test_a_program_lost_or_changed_fails_closed(self):
+        from unittest import mock
+        with mock.patch.object(gate, "BEFORE_2879_COUNT", 49):
+            with self.assertRaisesRegex(ValueError, "are not the pinned ones"):
+                gate.retiring_programs()
+        with mock.patch.dict(gate.OPERATORS, {"T1": gate.OPERATORS["T2"]}):
+            with self.assertRaisesRegex(ValueError, "are not the pinned ones"):
+                gate.retiring_programs()
+
+    def test_the_pins_the_generators_decide_are_theirs(self):
+        from collections import Counter
+        from hunt.families import family_of
+        from hunt.program import MUST_ACCEPT
+        for progs, pins in ((self.progs, gate.RETIRING), (gate.programs(), gate.fixed_pins())):
+            self.assertEqual(sum(1 for p in progs if p.cls == RESIDUAL), pins.residual)
+            self.assertEqual({p.name for p in progs
+                              if p.cls == MUST_ACCEPT and p.recheck == "outside"},
+                             set(pins.unknown))
+            self.assertEqual(Counter(family_of(p.op) for p in progs if p.vary
+                                     and (p.cls == MUST_REJECT or (p.cls == OPEN and p.expect))),
+                             pins.set_aside_rejected)
+            self.assertEqual(sum(1 for p in progs if p.op == "K4" and p.vary),
+                             pins.probe_unavailable["U3014"])
+            self.assertEqual(sum(1 for p in progs if p.vary and native.sampled(p.name)),
+                             pins.native_sample)
+
+    def test_no_pin_of_the_section_is_a_placeholder(self):
+        for field in dataclasses.fields(gate.Pins):
+            self.assertIsNot(getattr(gate.RETIRING, field.name), gate.NOT_MEASURED, field.name)
+
+    def test_its_canaries_are_programs_of_its_edition(self):
+        edition = gate.RETIRING_CANARY_EDITION
+        self.assertIn(edition, RETIRING_EDITIONS)
+        for build in (gate.canary_reject, gate.canary_oracle, gate.canary_oracle_tasks,
+                      gate.canary_internal, gate.canary_redacted, gate.canary_message,
+                      gate.canary_syntax):
+            c = build(edition)
+            self.assertEqual(c.edition, edition, c.op)
+            self.assertIn(f'edition = "{edition}"\n', c.files["una.toml"], c.op)
+        for pair in gate.native_pairs(edition).values():
+            for files in pair:
+                self.assertIn(f'edition = "{edition}"\n', files["una.toml"])
+
+    def test_each_0_2_program_is_its_0_3_twin_but_for_the_edition(self):
+        # The rule the edition 0.3 sample was held to (#818), now over every seed the two share:
+        # every field of the two programs of one seed, and their files but for the edition line.
+        # Families B and Q, whose 0.2 programs are the edition gate's probes, have no such twin.
+        fixed = {(p.op, p.seed): p for p in gate.programs() if p.edition == "0.3"}
+        own = [f.name for f in dataclasses.fields(Program) if f.name not in ("edition", "files")]
+        self.assertIn("recheck", own)
+        self.assertIn("prove", own)
+        twins = 0
+        for p in self.progs:
+            if p.edition != "0.2" or p.op[0] in "BQ":
+                continue
+            twin = fixed[(p.op, p.seed)]
+            self.assertEqual({k: getattr(p, k) for k in own}, {k: getattr(twin, k) for k in own},
+                             p.name)
+            files = dict(twin.files)
+            files["una.toml"] = files["una.toml"].replace('edition = "0.3"\n', 'edition = "0.2"\n')
+            self.assertEqual(files, p.files, p.name)
+            twins += 1
+        self.assertEqual(twins, 50 * sum(1 for op in OPERATORS if op[0] not in "BQDY"))
+
+
+class Judging(unittest.TestCase):
+    """`gate.judge`, which holds each of the gate's two sets of programs to its own pins, on driver
+    results written here."""
+
+    def judged(self, drop=None, pins=None):
+        from unittest import mock
+        progs = [p for p in gate.retiring_programs() if p.op == "T1"][:4]
+        rows = [dict(p.manifest(), digest=p.digest()) for p in progs]
+
+        def reject(part, una, root, timeout, out, *rest, **kw):
+            for r in part:
+                if r["name"] != drop:
+                    out.write(json.dumps(dict(r, verdict="rejected", expect_seen=True, codes=[
+                        [c, "f", 1, 1] for c in r["expect"]])) + "\n")
+            return {}
+
+        def keep(part, una, root, timeout, out, refactors):
+            return {}
+
+        def differ(part, una, core, root, timeout, out, z3=None):
+            for r in part:
+                out.write(json.dumps(dict(r, verdict="rejected", differ=None)) + "\n")
+            return {}
+        none = dict.fromkeys(("residual", "differ_compared", "accepted_declarations",
+                              "oracle_compared", "variants_compared", "live", "native_sample",
+                              "native_compared", "native_variants"), 0)
+        none.update(dict.fromkeys(("unknown", "fallback", "not_rechecked", "unexported",
+                                   "family_compared", "set_aside_rejected", "probe_unavailable"),
+                                  {}))
+        none.update(oracle_forms=(), live_forms=(), native_families=(),
+                    sizes={"programs": 4, "reject": 4, "differ": 4})
+        none.update(pins or {})
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(drivers, "must_reject", reject), \
+                mock.patch.object(drivers, "must_keep", keep), \
+                mock.patch.object(drivers, "differ", differ):
+            return progs, gate.judge("una", tmp, progs, rows, gate.Pins(**none), "core", "z3")
+
+    def test_it_judges_against_the_pins_it_is_given(self):
+        progs, clean = self.judged()
+        self.assertEqual(clean.findings, [])
+        # These four programs have no pair kept and none for the oracle, which the gate refuses.
+        rest = [e for e in clean.errors if not e.startswith(("keep", "oracle"))]
+        self.assertEqual(rest, [])
+        self.assertEqual(clean.sizes["programs"], 4)
+        lost = self.judged(drop=progs[0].name)[1].errors
+        self.assertIn("reject: judged 3 of 4 cases", lost)
+        for pins, error in (({"residual": 1}, "0 residual programs compared, and the gate pins 1"),
+                            ({"live": 1}, "under the floor of 1"),
+                            ({"unknown": {"x": "y"}}, "a pinned unknown is no longer unknown"),
+                            ({"unexported": {"dependencies": 2}}, "and the gate pins 2"),
+                            ({"oracle_forms": ("a:b",)}, "missing ['a:b']"),
+                            ({"set_aside_rejected": {"T": 1}}, "and the gate pins 1")):
+            errors = self.judged(pins=pins)[1].errors
+            self.assertTrue(any(error in e for e in errors), (pins, errors))
 
 
 def _listener():
@@ -2789,11 +3057,26 @@ class Probe(unittest.TestCase):
         self.assertNotIn("work(1) with", text)
 
     def test_the_live_forms_are_those_the_probe_can_see(self):
+        self.assertEqual(set(gate.PINNED_PROBE_UNAVAILABLE), {"U3014"})
+        # The two forms pins are set together, from the same measured runs (#2879, card #3003).
+        self.assertEqual(gate.LIVE_FORMS is gate.NOT_MEASURED,
+                         gate.ORACLE_FORMS is gate.NOT_MEASURED)
+        if gate.LIVE_FORMS is gate.NOT_MEASURED:
+            # Not measured yet: the gate refuses both (`Gate`), and this test checks the probe's
+            # rule on the measured values once they are pinned.
+            self.assertIn("LIVE_FORMS", gate.not_measured())
+            return
+        # The probe cannot see an installation under a public program counter (S-41, #1544).
         self.assertNotIn("H3:install-under-pc", gate.LIVE_FORMS)
         self.assertIn("H3:install-under-pc", gate.ORACLE_FORMS)
-        self.assertEqual(set(gate.LIVE_FORMS), {"C6:secret-fan-out", "H3:reach-under-pc"})
         self.assertTrue(set(gate.LIVE_FORMS) <= set(gate.ORACLE_FORMS))
-        self.assertEqual(set(gate.PINNED_PROBE_UNAVAILABLE), {"U3014"})
+        self.assertEqual(tuple(sorted(gate.LIVE_FORMS)), tuple(gate.LIVE_FORMS))
+        self.assertEqual(tuple(sorted(gate.ORACLE_FORMS)), tuple(gate.ORACLE_FORMS))
+
+    @classmethod
+    def setUpClass(cls):
+        cls.gate_runs = {(p.op, p.seed, p.edition)
+                         for p in gate.programs() + gate.retiring_programs()}
 
     def test_gen_in_the_gates_editions_writes_each_seed_as_the_fixed_run_runs_it(self):
         from hunt.__main__ import cmd_gen
@@ -2809,11 +3092,22 @@ class Probe(unittest.TestCase):
             with open(os.path.join(tmp, "manifest.jsonl"), encoding="utf-8") as f:
                 rows = [json.loads(line) for line in f]
         want = {(op, i, ed) for op in ("S2", "B1") for i in range(2)
-                for ed in editions_for(op, i)}
+                for ed in gate.gate_editions(op, i)}
         got = {(r["op"], i, r["edition"]) for r in rows for i in range(2)
                if r["seed"] == derive_seed(767, r["op"], i)}
         self.assertEqual(got, want)
-        self.assertIn(("S2", 0, "0.3"), want)
+        self.assertEqual({ed for op, i, ed in want if (op, i) == ("S2", 0)}, {"0.1", "0.2", "0.3"})
+        self.assertEqual({ed for op, i, ed in want if (op, i) == ("B1", 0)}, {"0.2", "0.3"})
+
+    def test_the_gates_editions_are_those_of_its_programs(self):
+        # `hunt gen --editions gate` is what the Rust suite checks for syntax errors (#1911): its
+        # editions are those in which the gate runs a seed, the section of 0.1 and 0.2 included.
+        for op in OPERATORS:
+            for i in (0, 49, 50):
+                seed = derive_seed(767, op, i)
+                run = {ed for o, s, ed in self.gate_runs if (o, s) == (op, seed)}
+                want = set(gate.gate_editions(op, i)) if i < families.seed_count(op) else set()
+                self.assertEqual(run, want, (op, i))
 
 
 if __name__ == "__main__":

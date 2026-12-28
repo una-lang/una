@@ -1770,6 +1770,8 @@ s = json.load(open(sys.argv[1]))
 print("- Verdict: %s; seed %s, %s programs, una tip `%s`" % (s["verdict"], s["seed"], s["sizes"]["programs"], s["tip"]))
 for key in ("reject", "keep", "oracle", "differ"):
     print("- %s: %s of %s cases judged" % (key, s["sizes"][key]["judged"], s["sizes"][key]["expected"]))
+r = s["sizes"]["retiring"]
+print("- Editions 0.1 and 0.2, a section of its own: %s programs in %s seconds; " % (r["programs"], s["retiring"]["seconds"]) + ", ".join("%s %s of %s" % (key, r[key]["judged"], r[key]["expected"]) for key in ("reject", "keep", "oracle", "differ")))
 d = s["sizes"]["differ"]
 print("- Re-check comparison: %s programs read clean, %s pinned unknown, %s residual" % (d["clean"], d["unknown"], d["residual"]))
 o = s["sizes"]["oracle"]

@@ -53,8 +53,8 @@ GENERATORS = "scripts/security-hunt"
 PART = "the hunt's fixed slice (ADR 0144 G6 item 2)"
 FILE = "scripts/preview-gate/hunt_slice.py"
 PINNED = {
-    "0.3": {"programs": 1274, "distinct": 632,
-            "sha256": "6f3172e987e2b2e5107be81c6eafccf73d1f968855fcd639af3092d276ffd568"},
+    "0.3": {"programs": 7057, "distinct": 1394,
+            "sha256": "d9e1a9c7b1236ae2fdcf0af8857da56e5577403a0883a58ad504eeaa83fed1c1"},
     "0.4": {"programs": 356, "distinct": 253,
             "sha256": "c73a65cbc750dd6332a614d68f7889782708e5582f01756f0d9d4aa0c932d898"},
     "0.5": {"programs": 138, "distinct": 101,

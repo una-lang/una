@@ -29,7 +29,7 @@ The first two classes are two more cheap oracles. They need only `una check`, ab
   2. A mutator edits declarations, statements and expressions by their canonical layout.
   3. A mutant that does not parse is dropped and counted against its operator, never judged.
 - **Inside the importer's vocabulary**, for part (b). A mutator that targets the re-check uses only what the importer reads: `if`, `case` on `Option` and `Result`, `attempt`, `handle`, loops, `Files`, `Http`, `Env.get`, one other operation, generics, `map`, `filter`, `fold`, `first_where`, B1 policies, and the primitives the model has. Otherwise its programs come back "not re-checked", and they belong to the oracle instead.
-- **Both editions.** Each operator states its editions. A program is written once per edition it applies to, since the rules differ (edition 0.1's defense in depth, ADR 0067's summaries).
+- **Both editions.** Each operator states its editions. A program is written once per edition it applies to, since the rules differ (edition 0.1's defense in depth, ADR 0067's summaries). Since #2879 the fixed run of the `hunt` gate runs edition 0.3, 120 seeds per operator, and families D and Y 0.3 and 0.4, 50 seeds in each; it keeps every form it had before (`extra_forms`, `docs/release-gates.md`, the hunt gate). The programs it had in editions 0.1 and 0.2 are a section of the gate of their own until ADR 0140's switch (#2523), after which a package that names either is U7002. The generators keep their branches for 0.1 and 0.2 until the code of those editions is removed (ADR 0140 §9, card 6).
 - **Code.** Python 3, the standard library only, in `scripts/security-hunt/`. Programs and evidence go to a directory outside the repository, under the oracle's temporary root. Nothing generated is committed except minimized repros of findings, which follow the S-xx process.
 
 ## 3. Values
@@ -95,7 +95,7 @@ Each family targets one row of `docs/reviews/security-hunt/coverage.md`. The fam
 
 ### C. `together` (`spec/19`)
 
-As built (`hunt/families/concurrency.py`); in edition 0.1 every program is must-reject U0103, which checks the edition gate.
+As built (`hunt/families/concurrency.py`); in edition 0.1 every program is must-reject U0103, which checks the edition gate, in the gate's section of editions 0.1 and 0.2 (#2879).
 
 | Id | Program | Class |
 |---|---|---|
@@ -109,7 +109,7 @@ Not generated: the relative order of the effects of different tasks, and how far
 
 ### B. Authority boundaries (ADR 0093, `spec/05 §4`, `spec/07 §6`)
 
-As built (`hunt/families/boundaries.py`, #813). `[boundaries]` is a table of edition 0.3, so the fixed run generates B in editions 0.2 and 0.3 (`OPERATOR_EDITIONS`): in 0.2 every program is a must-reject probe of the edition gate, an unknown table (U7002), with a parse error (U0101) where it narrows a binding (`@console[print]`), and nothing of it runs.
+As built (`hunt/families/boundaries.py`, #813). `[boundaries]` is a table of edition 0.3, so the gate generates B in 0.3, in its fixed run, and in 0.2, in its section of editions 0.1 and 0.2, until #2523: in 0.2 every program is a must-reject probe of the edition gate, an unknown table (U7002), with a parse error (U0101) where it narrows a binding (`@console[print]`), and nothing of it runs.
 
 | Id | Program | Class |
 |---|---|---|
@@ -126,7 +126,7 @@ As built (`hunt/families/conditions.py`, #813), in editions 0.2 and 0.3 like B: 
 | Q2 | What only the full check decides: a conditioned operation used where its condition may be false, directly, in a lambda, through an unconditioned helper, through a callee that promises less, or after reassigning an `edit` parameter (U5001); a header condition that does not imply its lock's (U3023, through the solver) | residual, with an expected code: tier 0 accepts them, and the full check, with the pinned solver, must reject each with its code and no other (`judge_residual`); an acceptance is a finding, a rejection by another code an error. Twins (guarded, under `requires`, a callee that promises the condition) are residual rows the full check must prove (`prove`): a rejection of one is an error |
 | Q3 | A conditioned public operation whose condition is on a public parameter, while a secret goes to an operation that accepts it | open, for the oracle; a closed call puts the condition on a secret, so the public operation runs under a secret branch (U4003), which the oracle sets aside: a checker that took the condition for a guard would let the number of public events show the secret |
 
-Not generated yet (#813's second part): units (ADR 0104), refined elements (ADR 0103), U3025 and U3026 (ADR 0100), and an edition 0.3 sample of every older family.
+Not generated yet (#813's second part): units (ADR 0104), refined elements (ADR 0103), U3025 and U3026 (ADR 0100), and an edition 0.3 sample of every older family (done by #818; since #2879 every family's fixed run is in edition 0.3).
 
 ### D. Authority, information flow and trust across packages (ADR 0122 rules 49 to 53, `spec/30 §12` and §13)
 
