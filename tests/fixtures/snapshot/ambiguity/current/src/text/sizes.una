@@ -1,0 +1,10 @@
+module text.sizes
+
+--- Twice `k`.
+pub times_two(k: Int) -> Int = k + k
+
+--- Half of `n`, rounded down.
+pub halve(n: Int) -> Int = n / 2
+
+--- Half of `m`, rounded down, by another name.
+pub halved(m: Int) -> Int = m / 2

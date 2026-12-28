@@ -115,6 +115,43 @@ pub(crate) enum Command {
         #[arg(long, value_name = "MIB", default_value_t = 4096, value_parser = clap::value_parser!(u64).range(256..=1_048_576))]
         solver_memory: u64,
     },
+    /// Compare what a package guarantees with a baseline: authority, trust, escapes, information
+    /// flow, the verifier's lock and requirements
+    ///
+    /// Exit code 0 means that the report was made, not that nothing changed: its outcome holds
+    /// the result, and it names each part that was not compared, such as contracts.
+    #[command(args_conflicts_with_subcommands = true)]
+    Diff {
+        #[command(subcommand)]
+        command: Option<DiffCommand>,
+
+        /// The package directory, compared with --baseline; the current directory by default
+        path: Option<PathBuf>,
+
+        /// The snapshot file to compare the package with
+        #[arg(long, value_name = "SNAPSHOT")]
+        baseline: Option<PathBuf>,
+
+        /// Compare two snapshot files and check no package: the baseline
+        #[arg(long, value_name = "SNAPSHOT")]
+        from: Option<PathBuf>,
+
+        /// Compare two snapshot files and check no package: the current side
+        #[arg(long, value_name = "SNAPSHOT")]
+        to: Option<PathBuf>,
+
+        /// The date of the run, as YYYY-MM-DD; today in UTC by default
+        #[arg(long, value_name = "DATE")]
+        date: Option<String>,
+
+        /// Stop a solver query after this many seconds; the obligation is then unknown
+        #[arg(long, value_name = "SECONDS", default_value_t = 60)]
+        solver_wallclock: u64,
+
+        /// The memory limit of each solver query in MiB, from 256 to 1048576 (ADR 0124)
+        #[arg(long, value_name = "MIB", default_value_t = 4096, value_parser = clap::value_parser!(u64).range(256..=1_048_576))]
+        solver_memory: u64,
+    },
     /// List every proof obligation with its status
     Obligations {
         /// The package directory, or a single file
@@ -383,6 +420,33 @@ pub(crate) enum Command {
         /// Cancel a call that has run for this many seconds, from 1 to 86400 (ADR 0150)
         #[arg(long, value_name = "SECONDS", default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=86_400))]
         call_timeout: u64,
+    },
+}
+
+/// The commands of `una diff` (`spec/33 §2.1`).
+#[derive(Debug, Subcommand)]
+pub(crate) enum DiffCommand {
+    /// Write a package's guarantee snapshot, the baseline of a later comparison
+    Snapshot {
+        /// The package directory
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// The file to write
+        #[arg(long, value_name = "FILE")]
+        out: PathBuf,
+
+        /// The date of the snapshot, as YYYY-MM-DD; today in UTC by default
+        #[arg(long, value_name = "DATE")]
+        date: Option<String>,
+
+        /// Stop a solver query after this many seconds; the obligation is then unknown
+        #[arg(long, value_name = "SECONDS", default_value_t = 60)]
+        solver_wallclock: u64,
+
+        /// The memory limit of each solver query in MiB, from 256 to 1048576 (ADR 0124)
+        #[arg(long, value_name = "MIB", default_value_t = 4096, value_parser = clap::value_parser!(u64).range(256..=1_048_576))]
+        solver_memory: u64,
     },
 }
 

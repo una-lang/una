@@ -1,0 +1,11 @@
+module shop.prices
+
+--- The price with tax, in cents.
+pub with_tax(amount: Int, percent: Int) -> Int
+  requires percent >= 0
+=
+  const added = amount * percent / 100
+  amount + added
+
+--- The larger of two prices.
+pub dearer(a: Int, b: Int) -> Int = if a >= b then a else b

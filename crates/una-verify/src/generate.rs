@@ -102,6 +102,26 @@ pub struct Obligation {
     pub(crate) join_paths: Vec<F>,
 }
 
+impl Obligation {
+    /// The SHA-256, in hex, of the obligation's query as SMT-LIB text, and of its full query
+    /// when it has one, without the lock's options: what a guarantee snapshot records of a
+    /// proof (`spec/33 §2.2` rule 5). Two obligations of one goal whose digests differ were
+    /// proven in different contexts. Linear in the size of the queries.
+    pub fn query_digest(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(self.query.text_with(&[]).as_bytes());
+        if let Some(full) = &self.full {
+            hasher.update(b"\0");
+            hasher.update(full.text_with(&[]).as_bytes());
+        }
+        hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+}
+
 /// What a binding that a loop updates holds, for the reason of an obligation the loop leaves
 /// unknown: a loop keeps a list's length when it only `set`s its elements (ADR 0071 D2), and
 /// keeps nothing else of a map or another value (#404).

@@ -2145,6 +2145,7 @@ una [--json] [--color never|auto|always] <COMMAND>
 | `una contract <module.function>` | full header, declared or inferred |
 | `una trace <REQUIREMENT_ID>` | requirement → contracts → proof status |
 | `una report [path]` | build report: proofs, authority, policies, escapes, assumptions, trusted code |
+| `una diff [path] --baseline <snapshot>` | what changed since a baseline in authority, trust, escapes, information flow, the verifier's lock and requirements; `una diff snapshot [path] --out <file>` writes the baseline; `--from <snapshot> --to <snapshot>` compares two files; exit code 0 says that the report was made, and the report names each part it did not compare, such as contracts |
 | `una explain <code>` | explanation of a diagnostic, with a failing and a fixed example |
 | `una lsp` | the language server, for editors |
 | `una mcp [root]` | the Model Context Protocol server, for agents, confined to the directory `root`; `--solver-wallclock`, `--solver-memory`, `--call-timeout` |
@@ -2209,7 +2210,7 @@ una [--json] [--color never|auto|always] <COMMAND>
 
 **`una trace <REQUIREMENT_ID>`** also reads the package in the current directory, and checks it at tier 1. It reports the package's diagnostics first, as `una contract` does; in a package without diagnostics, an unknown identifier is a usage error (exit code 2).
 
-**Output streams.** In human mode, diagnostics go to stderr and command results to stdout. With `--json`, the document goes to stdout and stderr stays empty, except for an internal compiler error.
+**Output streams.** In human mode, diagnostics go to stderr and command results to stdout. With `--json`, the document goes to stdout and stderr stays empty, except for an internal compiler error and the warning of `una diff` that an obligation is not proven.
 
 **Exit codes**
 

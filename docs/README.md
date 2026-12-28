@@ -52,6 +52,7 @@
 | `spec/30-packages.md` | Packages and dependencies: `ita.una` and `ita.lock`, edition `0.4` |
 | `spec/31-http-servers.md` | HTTP servers, edition `0.4` |
 | `spec/32-quality.md` | Una Quality: metrics, configuration, gates and the `UQ` registry (Draft, ADR 0127 accepted; not implemented, no command runs it) |
+| `spec/33-guarantee-diff.md` | The guarantee diff, `una diff`: its verdicts, approvals and gate (ADR 0128; the snapshot, the comparison of facts and the report are normative, the rest is Draft) |
 
 ## Starting a contribution
 

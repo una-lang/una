@@ -352,7 +352,7 @@ fn default_lock_text(lock: &una_project::Lock) -> String {
 }
 
 /// The directory of `una.toml`, or of the file of a single-file package.
-fn package_root(package: &Package) -> Option<PathBuf> {
+pub(crate) fn package_root(package: &Package) -> Option<PathBuf> {
     let file = package
         .manifest
         .or_else(|| package.modules.first().copied())?;

@@ -306,6 +306,7 @@ Every command but `una lsp` and `una mcp` takes `--json` and prints exactly one 
 | `una contract <module.function>` | Prints a function's header, declared or inferred |
 | `una trace <REQUIREMENT_ID>` | Follows a requirement to its functions and proofs |
 | `una report` | The build report: what is proven, trusted, assumed and declassified |
+| `una diff` | Compares a package with a baseline: what it can do, trusts and releases that it did not before; names what it did not compare, such as contracts |
 | `una explain <code>` | Explains a diagnostic code, with examples |
 | `una --version` | The version, the editions it serves and the pinned Z3 |
 

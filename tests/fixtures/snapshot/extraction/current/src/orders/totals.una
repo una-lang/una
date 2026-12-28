@@ -1,0 +1,14 @@
+module orders.totals
+
+--- The gross of an order line, in cents.
+pub gross_of(price: Int, count: Int) -> Int
+=
+  const gross = price * count
+  gross
+
+--- The total of an order line, in cents, after a discount in percent.
+pub line_total(price: Int, count: Int, discount: Int) -> Int
+=
+  const gross = gross_of(price, count)
+  const off = gross * discount / 100
+  gross - off
