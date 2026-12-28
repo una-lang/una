@@ -1,0 +1,10 @@
+module shop.prices
+
+--- The price with tax, in cents.
+pub gross(net: Int, rate: Int) -> Int
+=
+  const tax = net * rate / 100
+  net + tax
+
+--- The larger of two prices.
+pub dearer(a: Int, b: Int) -> Int = if a > b then a else b

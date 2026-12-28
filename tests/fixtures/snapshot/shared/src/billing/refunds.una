@@ -1,0 +1,14 @@
+module billing.refunds
+
+--- The part of `amount` refunded at `percent`, in cents.
+pub refund(amount: Int, percent: Int) -> Int
+  requires percent >= 0
+=
+  const part = amount * percent
+  part / 100
+
+--- The refunds of `amounts` at `percent` that are above zero.
+pub refunds(amounts: List[Int], percent: Int) -> List[Int]
+=
+  const scaled = amounts.map(each: fn(a) -> a * percent / 100)
+  scaled.filter(keep: fn(r) -> r > 0)

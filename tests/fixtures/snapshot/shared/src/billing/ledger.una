@@ -1,0 +1,4 @@
+module billing.ledger
+
+--- Whether a balance, in cents, is in credit.
+pub in_credit(balance: Int) -> Bool = balance > 0

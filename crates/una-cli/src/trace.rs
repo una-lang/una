@@ -29,17 +29,17 @@ struct Trace<'a> {
 }
 
 #[derive(Serialize)]
-struct RequirementDoc {
-    id: String,
-    status: &'static str,
-    text: String,
+pub(crate) struct RequirementDoc {
+    pub(crate) id: String,
+    pub(crate) status: &'static str,
+    pub(crate) text: String,
     /// The source as the declaration writes it: `human`, or its kind and its document quoted
     /// as a text literal, as `policy "Handbook 2.1"`.
-    source: String,
+    pub(crate) source: String,
     /// The exact text of the source's document, or `null` for `human` (#2638): `source` is a
     /// rendering, this is the value. Additive within `una.trace/1`.
     document: Option<String>,
-    owner: String,
+    pub(crate) owner: String,
 }
 
 #[derive(Serialize)]
@@ -221,7 +221,11 @@ fn derived(modules: &Modules<'_>, id: &str) -> Vec<String> {
     out
 }
 
-fn requirement_doc(modules: &Modules<'_>, requirement: &RequirementDecl) -> RequirementDoc {
+/// A requirement as its declaration states it.
+pub(crate) fn requirement_doc(
+    modules: &Modules<'_>,
+    requirement: &RequirementDecl,
+) -> RequirementDoc {
     let text = |lit: &TextLit| -> String {
         lit.parts
             .iter()

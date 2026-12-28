@@ -13,6 +13,7 @@ mod contract;
 mod core_json;
 mod fix;
 mod fix_edits;
+mod guarantee;
 mod ita;
 mod ita_registry;
 mod lsp;
@@ -48,13 +49,14 @@ use una_diag::{Code, Diagnostic, render_human, render_json};
 use una_syntax::ast::File;
 use una_syntax::{FileId, Interner, KeywordSet, Lexed, SourceDb, Span, lex_in, parse};
 
-use crate::args::{Cli, ColorChoice, Command, ItaCommand, TierArg};
+use crate::args::{Cli, ColorChoice, Command, DiffCommand, ItaCommand, TierArg};
 pub use crate::package::{LoadError, Package, load};
 pub use crate::std_builtins::{
     Builtin, STD_BUILTINS_SCHEMA, builtin_docs, builtins, std_builtin_items, std_builtins,
 };
 pub use crate::std_listing::{Item, STD_LISTING_SCHEMA, Variant, std_items, std_listing};
 pub use crate::verification::{DEFAULT_WALLCLOCK, Solving, Verification};
+pub mod snapshot;
 pub mod solver_child;
 
 /// The exit status of a `una` command (`spec/13 §5`).
@@ -1185,6 +1187,10 @@ fn panic_location(command: Option<&Command>) -> una_diag::Location {
                 | ItaCommand::Bundle { path, .. }
                 | ItaCommand::Unbundle { path, .. },
         }) => Some(path.clone()),
+        Some(Command::Diff { command, path, .. }) => match command {
+            Some(DiffCommand::Snapshot { path, .. }) => Some(path.clone()),
+            None => Some(path.clone().unwrap_or_else(|| ".".into())),
+        },
         // `una ita add` and `update` work on the package in the current directory.
         Some(Command::Ita {
             command: ItaCommand::Add { .. } | ItaCommand::Update { .. },
@@ -1433,6 +1439,49 @@ fn run_command(
                     runtime_sha256: runtime_archive::reported_sha256(environment),
                 };
                 report::report_command(&path, options, stdout, stderr)
+            }
+            Command::Diff {
+                command:
+                    Some(DiffCommand::Snapshot {
+                        path,
+                        out,
+                        date,
+                        solver_wallclock,
+                        solver_memory,
+                    }),
+                ..
+            } => {
+                let options = guarantee::command::DiffOptions {
+                    json,
+                    color: use_color(color, stderr_is_terminal),
+                    date,
+                    solving: solving(solver_wallclock, solver_memory, json, stderr),
+                };
+                guarantee::command::snapshot_command(&path, &out, &options, stdout, stderr)
+            }
+            Command::Diff {
+                command: None,
+                path,
+                baseline,
+                from,
+                to,
+                date,
+                solver_wallclock,
+                solver_memory,
+            } => {
+                let options = guarantee::command::DiffOptions {
+                    json,
+                    color: use_color(color, stderr_is_terminal),
+                    date,
+                    solving: solving(solver_wallclock, solver_memory, json, stderr),
+                };
+                let sides = guarantee::command::Sides {
+                    path,
+                    baseline,
+                    from,
+                    to,
+                };
+                guarantee::command::diff_command(&sides, &options, stdout, stderr)
             }
             Command::Obligations {
                 path,

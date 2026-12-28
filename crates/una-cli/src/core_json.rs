@@ -9,7 +9,14 @@
 //! value or `null`, a `Box` its content. Labels, spans and paths have the forms of `spec/13 §8`.
 //! Every `match` below is exhaustive, so a new form of Core does not compile until it is encoded,
 //! and every `kind` comes from the variant's own name through `stringify!`.
+//!
+//! The same writer has a second mode, [`Mode::Fingerprint`], for the body fingerprint of
+//! `spec/32 §3` rule 4 (#2569): a body in this encoding with every span removed, every clause's
+//! source text removed, and every binder name replaced by its first-occurrence ordinal. One
+//! encoder serves both, so a form of Core added to the document is in the fingerprint too. The
+//! document mode writes exactly what it wrote before the mode existed.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
@@ -33,30 +40,102 @@ pub(crate) enum J {
     Str(String),
     Arr(Vec<J>),
     Obj(Vec<(&'static str, J)>),
+    /// Nothing: an object's key whose value this is, or an array's item, is not written. Only
+    /// the fingerprint mode makes it (a span); the document never holds one.
+    Omit,
+    /// A binder's name, written as its first-occurrence ordinal in its namespace when the value
+    /// is serialized for a fingerprint, as itself otherwise. Only the fingerprint mode makes it.
+    Name(String, Ns, Role),
 }
 
-impl Serialize for J {
+/// Whether a name is written where it is bound or where it is used: a run of `let`s seeds the
+/// names it uses and does not bind (`run_text`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// Where the name is bound: a `let`, a parameter, an arm's bind, `with c = ...`.
+    Bind,
+    /// Where it is used.
+    Use,
+}
+
+/// The namespace of a binder's name: each counts its ordinals apart, so a value and a
+/// capability reference that share a spelling stay two names.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Ns {
+    /// A value: a parameter, a `let`, a loop variable, an arm's bind, `it`, a handled error.
+    Value,
+    /// A capability reference: `uses @c`, `with c = ...`, `c.op(...)`.
+    Cap,
+    /// A type parameter.
+    Type,
+}
+
+/// The ordinals of the names met so far, by namespace, in the order they are first written.
+#[derive(Default)]
+pub(crate) struct Ordinals {
+    names: BTreeMap<(Ns, String), usize>,
+    counts: [usize; 3],
+}
+
+impl Ordinals {
+    /// The ordinal of `name`, given at its first occurrence: `v0`, `v1`, ... for values, `c0`,
+    /// ... for capability references, `t0`, ... for type parameters. O(log b) for b names.
+    pub(crate) fn of(&mut self, ns: Ns, name: &str) -> String {
+        let (slot, prefix) = match ns {
+            Ns::Value => (0, 'v'),
+            Ns::Cap => (1, 'c'),
+            Ns::Type => (2, 't'),
+        };
+        let next = self.counts.get(slot).copied().unwrap_or(0);
+        let ordinal = *self.names.entry((ns, name.to_owned())).or_insert(next);
+        if ordinal == next
+            && let Some(count) = self.counts.get_mut(slot)
+        {
+            *count += 1;
+        }
+        format!("{prefix}{ordinal}")
+    }
+}
+
+/// A value as it is serialized: with `ordinals`, every [`J::Name`] is written as its ordinal,
+/// numbered in the order the names are written (first occurrence in the output).
+struct Out<'a>(&'a J, Option<&'a RefCell<Ordinals>>);
+
+impl Serialize for Out<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            J::Null => serializer.serialize_unit(),
+        let ordinals = self.1;
+        match self.0 {
+            J::Null | J::Omit => serializer.serialize_unit(),
             J::Bool(b) => serializer.serialize_bool(*b),
             J::Num(n) => serializer.serialize_u64(*n),
             J::Str(s) => serializer.serialize_str(s),
+            J::Name(name, ns, _) => match ordinals {
+                Some(ordinals) => serializer.serialize_str(&ordinals.borrow_mut().of(*ns, name)),
+                None => serializer.serialize_str(name),
+            },
             J::Arr(items) => {
-                let mut seq = serializer.serialize_seq(Some(items.len()))?;
-                for item in items {
-                    seq.serialize_element(item)?;
+                let kept = items.iter().filter(|item| !matches!(item, J::Omit));
+                let mut seq = serializer.serialize_seq(Some(kept.clone().count()))?;
+                for item in kept {
+                    seq.serialize_element(&Out(item, ordinals))?;
                 }
                 seq.end()
             }
             J::Obj(fields) => {
-                let mut map = serializer.serialize_map(Some(fields.len()))?;
-                for (key, value) in fields {
-                    map.serialize_entry(key, value)?;
+                let kept = fields.iter().filter(|(_, value)| !matches!(value, J::Omit));
+                let mut map = serializer.serialize_map(Some(kept.clone().count()))?;
+                for (key, value) in kept {
+                    map.serialize_entry(key, &Out(value, ordinals))?;
                 }
                 map.end()
             }
         }
+    }
+}
+
+impl Serialize for J {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Out(self, None).serialize(serializer)
     }
 }
 
@@ -103,9 +182,22 @@ fn strings(items: &[String]) -> J {
     list(items, |item| s(item))
 }
 
-/// The writer of one document: the sources, for the spans.
+/// What the writer writes.
+enum Mode<'s> {
+    /// The `una.core/1` document, with the sources for the spans.
+    Document(&'s SourceDb),
+    /// The text a body fingerprint hashes (`spec/32 §3` rule 4): no span, no clause text, and
+    /// every binder as a [`J::Name`].
+    Fingerprint,
+    /// The terms, types and definitions of a guarantee snapshot (`spec/33 §2.2` rules 3 and 4):
+    /// names and clause texts as the document writes them, and no span, since a declaration
+    /// that only moved in its file has not changed.
+    Terms,
+}
+
+/// The writer of one document, or of one fingerprinted body.
 struct Writer<'s> {
-    sources: &'s SourceDb,
+    mode: Mode<'s>,
     /// The headers of the package's functions after inference, for the facts Core does not
     /// hold: `of` clauses and result summaries (#443).
     headers: &'s [Header],
@@ -115,8 +207,41 @@ struct Writer<'s> {
 }
 
 impl Writer<'_> {
+    /// A use of a value's name.
+    fn var(&self, name: &str) -> J {
+        self.named(name, Ns::Value, Role::Use)
+    }
+
+    /// A value's name where it is bound.
+    fn bind(&self, name: &str) -> J {
+        self.named(name, Ns::Value, Role::Bind)
+    }
+
+    /// A use of a capability reference's name.
+    fn cap(&self, name: &str) -> J {
+        self.named(name, Ns::Cap, Role::Use)
+    }
+
+    fn named(&self, name: &str, ns: Ns, role: Role) -> J {
+        match self.mode {
+            Mode::Document(_) | Mode::Terms => s(name),
+            Mode::Fingerprint => J::Name(name.to_owned(), ns, role),
+        }
+    }
+
+    /// An optional span: `null` when absent in the document, never written in the other modes.
+    fn opt_span(&self, span: Option<&Span>) -> J {
+        match self.mode {
+            Mode::Document(_) => opt(span, |span| self.span(*span)),
+            Mode::Fingerprint | Mode::Terms => J::Omit,
+        }
+    }
+
     fn span(&self, span: Span) -> J {
-        let location = self.sources.location(span);
+        let Mode::Document(sources) = self.mode else {
+            return J::Omit;
+        };
+        let location = sources.location(span);
         J::Obj(vec![
             ("file", J::Str(location.file)),
             (
@@ -137,7 +262,10 @@ impl Writer<'_> {
     }
 
     fn spans(&self, spans: &[Span]) -> J {
-        list(spans, |span| self.span(*span))
+        match self.mode {
+            Mode::Document(_) => list(spans, |span| self.span(*span)),
+            Mode::Fingerprint | Mode::Terms => J::Omit,
+        }
     }
 
     fn label(&self, label: &Label) -> J {
@@ -186,7 +314,7 @@ impl Writer<'_> {
     }
 
     fn binder(&self, (name, ty): &(String, Type)) -> J {
-        J::Arr(vec![s(name), self.ty(ty)])
+        J::Arr(vec![self.bind(name), self.ty(ty)])
     }
 
     fn binders(&self, binders: &[(String, Type)]) -> J {
@@ -226,7 +354,7 @@ impl Writer<'_> {
                 "name" => s(name),
                 "args" => list(args, |a| self.ty(a)),
             ),
-            Base::Param(name) => node!(Param, "value" => s(name)),
+            Base::Param(name) => node!(Param, "value" => self.named(name, Ns::Type, Role::Use)),
             Base::Tuple(items) => node!(Tuple, "value" => list(items, |t| self.ty(t))),
             Base::Unknown => node!(Unknown),
         }
@@ -234,7 +362,7 @@ impl Writer<'_> {
 
     fn use_(&self, u: &Use) -> J {
         let mut fields = vec![
-            ("cap", s(&u.cap)),
+            ("cap", self.cap(&u.cap)),
             ("capability", s(&u.capability)),
             ("ops", strings(&u.ops)),
         ];
@@ -273,7 +401,7 @@ impl Writer<'_> {
 
     fn term(&self, term: &Term) -> J {
         match term {
-            Term::Var(name) => node!(Var, "value" => s(name)),
+            Term::Var(name) => node!(Var, "value" => self.var(name)),
             Term::It => node!(It),
             Term::Result => node!(Result),
             Term::Int(digits) => node!(Int, "value" => s(digits)),
@@ -405,10 +533,16 @@ impl Writer<'_> {
     }
 
     fn clause(&self, clause: &Clause) -> J {
+        // The source text names the binders as written: the term says the same with them
+        // renamed, so a fingerprint keeps the term only.
+        let text = match self.mode {
+            Mode::Document(_) | Mode::Terms => s(&clause.text),
+            Mode::Fingerprint => J::Omit,
+        };
         J::Obj(vec![
             ("term", self.term(&clause.term)),
-            ("text", s(&clause.text)),
-            ("span", opt(clause.span.as_ref(), |span| self.span(*span))),
+            ("text", text),
+            ("span", self.opt_span(clause.span.as_ref())),
         ])
     }
 
@@ -425,7 +559,7 @@ impl Writer<'_> {
 
     fn atom(&self, atom: &Atom) -> J {
         match atom {
-            Atom::Var(name) => node!(Var, "value" => s(name)),
+            Atom::Var(name) => node!(Var, "value" => self.var(name)),
             Atom::Int(digits) => node!(Int, "value" => s(digits)),
             // ADR 0114 rule 17: its bits as 16 lowercase hex digits.
             Atom::F64(bits) => J::Obj(vec![
@@ -630,7 +764,7 @@ impl Writer<'_> {
                 outcome,
                 span,
             } => node!(Op,
-                "cap" => s(cap),
+                "cap" => self.cap(cap),
                 "capability" => s(capability),
                 "capability_path" => self.path(capability_path),
                 "op" => s(op),
@@ -679,7 +813,7 @@ impl Writer<'_> {
                 span,
             } => node!(Checked,
                 "value" => self.atom(value),
-                "it" => s(it),
+                "it" => self.bind(it),
                 "predicate" => self.expr(predicate),
                 "formula" => self.term(formula),
                 "ctor" => self.ctor(ctor),
@@ -715,7 +849,7 @@ impl Writer<'_> {
             ("ctor", self.ctor(&arm.ctor)),
             (
                 "binds",
-                list(&arm.binds, |b| opt(b.as_ref(), |name| s(name))),
+                list(&arm.binds, |b| opt(b.as_ref(), |name| self.bind(name))),
             ),
             ("body", self.expr(&arm.body)),
         ])
@@ -723,7 +857,7 @@ impl Writer<'_> {
 
     fn source(&self, source: &Source) -> J {
         match source {
-            Source::Rebind(name) => node!(Rebind, "value" => s(name)),
+            Source::Rebind(name) => node!(Rebind, "value" => self.cap(name)),
             Source::Handler {
                 handler,
                 args,
@@ -805,7 +939,7 @@ impl Writer<'_> {
             return body;
         };
         let mut node = node!(Let,
-            "name" => s(name),
+            "name" => self.bind(name),
             "ty" => self.ty(ty),
             "value" => self.bound(value),
             "body" => body,
@@ -888,13 +1022,13 @@ impl Writer<'_> {
             ),
             Expr::Tasks { bound, body, span } => node!(Tasks,
                 "bound" => opt(bound.as_ref(), |(b, _)| self.atom(b)),
-                "bound_span" => opt(bound.as_ref(), |(_, at)| self.span(*at)),
+                "bound_span" => self.opt_span(bound.as_ref().map(|(_, at)| at)),
                 "body" => self.expr(body),
                 "span" => self.span(*span),
             ),
             Expr::Start { task, rights, span } => node!(Start,
                 "task" => self.expr(task),
-                "rights" => list(rights, |name| s(name)),
+                "rights" => list(rights, |name| self.var(name)),
                 "span" => self.span(*span),
             ),
             Expr::Quiet { body, timing, span } => node!(Quiet,
@@ -953,7 +1087,7 @@ impl Writer<'_> {
                 handler,
             } => node!(Handle,
                 "body" => self.expr(body),
-                "error" => s(error),
+                "error" => self.bind(error),
                 "handler" => self.expr(handler),
             ),
             Expr::Attempt { body, span } => {
@@ -975,12 +1109,18 @@ impl Writer<'_> {
                 "span" => self.span(*span),
             ),
             Expr::With { cap, source, body } => node!(With,
-                "cap" => s(cap),
+                "cap" => self.named(cap, Ns::Cap, Role::Bind),
                 "source" => self.source(source),
                 "body" => self.expr(body),
             ),
             Expr::Unreachable { span, goal } => {
-                node!(Unreachable, "span" => self.span(*span), "goal" => s(goal))
+                // The goal is the arms' conditions as source text, binders as written: the
+                // arms themselves are in the fingerprint.
+                let goal = match self.mode {
+                    Mode::Document(_) | Mode::Terms => s(goal),
+                    Mode::Fingerprint => J::Omit,
+                };
+                node!(Unreachable, "span" => self.span(*span), "goal" => goal)
             }
         }
     }
@@ -1282,7 +1422,7 @@ pub(crate) fn document(
         .map(|&(span, effects, fails)| (span, (effects, fails)))
         .collect();
     let writer = Writer {
-        sources,
+        mode: Mode::Document(sources),
         headers,
         of_lambdas: &of_lambdas,
     };
@@ -1324,6 +1464,199 @@ pub(crate) fn document(
         ));
     }
     una_diag::json_text(&J::Obj(keys))
+}
+
+/// The names a fingerprinted body is given before its first node: they are bound by the
+/// declaration's header, which is outside the hash (ADR 0127 rule 5), so they take the first
+/// ordinals of their namespaces in this order, and renaming one leaves the fingerprint unchanged.
+#[derive(Default)]
+pub(crate) struct Seed<'a> {
+    /// The type parameters, in order.
+    pub(crate) types: Vec<&'a str>,
+    /// The value parameters, in order.
+    pub(crate) values: Vec<&'a str>,
+    /// The capability references of `uses`, in order.
+    pub(crate) caps: Vec<&'a str>,
+}
+
+/// The fingerprint writer: no sources, no headers, no `of` lambdas (what they add is inferred
+/// from the body, which is hashed).
+fn fingerprint_writer(of_lambdas: &BTreeMap<Span, (bool, bool)>) -> Writer<'_> {
+    Writer {
+        mode: Mode::Fingerprint,
+        headers: &[],
+        of_lambdas,
+    }
+}
+
+/// `node` serialized with its names as ordinals, `ordinals` holding the seeded ones.
+fn resolved(node: &J, ordinals: Ordinals) -> Result<String, serde_json::Error> {
+    let ordinals = RefCell::new(ordinals);
+    una_diag::json_text(&Out(node, Some(&ordinals)))
+}
+
+/// The writer of a guarantee snapshot's terms (`spec/33 §2.2` rules 3 and 4): the forms of
+/// `una.core/1` without spans, as JSON values. Each method is linear in the encoded size.
+#[derive(Default)]
+pub(crate) struct Terms {
+    /// None: a contract holds no lambda given to an `of` parameter.
+    of_lambdas: BTreeMap<Span, (bool, bool)>,
+}
+
+impl Terms {
+    fn writer(&self) -> Writer<'_> {
+        Writer {
+            mode: Mode::Terms,
+            headers: &[],
+            of_lambdas: &self.of_lambdas,
+        }
+    }
+
+    /// A term.
+    pub(crate) fn term(&self, term: &Term) -> Result<serde_json::Value, serde_json::Error> {
+        serde_json::to_value(self.writer().term(term))
+    }
+
+    /// A type.
+    pub(crate) fn ty(&self, ty: &Type) -> Result<serde_json::Value, serde_json::Error> {
+        serde_json::to_value(self.writer().ty(ty))
+    }
+
+    /// What a function's header states: its parameters, result, `uses`, `fails` and clauses,
+    /// under the keys `una.core/1` gives them, without its body.
+    pub(crate) fn header(&self, fun: &Fun) -> Result<serde_json::Value, serde_json::Error> {
+        let writer = self.writer();
+        serde_json::to_value(J::Obj(vec![
+            ("type_params", strings(&fun.type_params)),
+            ("constraints", writer.constraints(&fun.constraints)),
+            ("params", writer.binders(&fun.params)),
+            ("result", writer.ty(&fun.result)),
+            ("uses", list(&fun.uses, |u| writer.use_(u))),
+            ("fails", opt(fun.fails.as_ref(), |f| s(f))),
+            ("error", opt(fun.error.as_deref(), |p| writer.path(p))),
+            ("requires", writer.clauses(&fun.requires)),
+            ("ensures", writer.clauses(&fun.ensures)),
+        ]))
+    }
+
+    /// An operation of a capability declaration.
+    pub(crate) fn operation(&self, op: &CapOp) -> Result<serde_json::Value, serde_json::Error> {
+        serde_json::to_value(self.writer().cap_op(op))
+    }
+
+    /// The definition of a kind, a predicate or a capability, or `None` for another
+    /// declaration. A predicate is written with its formula, when it is `reflect`, and with the
+    /// digest text of its body in place of the body (`body`, the text [`body_text`] gives,
+    /// which the caller hashes): the formula is what the verifier defines it by, and a body is
+    /// compared only for equality.
+    pub(crate) fn definition(
+        &self,
+        decl: &Decl,
+        digest: impl Fn(&str) -> String,
+    ) -> Result<Option<serde_json::Value>, serde_json::Error> {
+        let writer = self.writer();
+        let node = match decl {
+            Decl::Alias { .. } | Decl::Data { .. } | Decl::Cap { .. } => writer.decl(decl),
+            Decl::Pred {
+                name,
+                reflect,
+                params,
+                body,
+                formula,
+                ..
+            } => {
+                let seed = Seed {
+                    values: params.iter().map(|(name, _)| name.as_str()).collect(),
+                    ..Seed::default()
+                };
+                node!(Pred,
+                    "name" => s(name),
+                    "reflect" => J::Bool(*reflect),
+                    "params" => writer.binders(params),
+                    "formula" => opt(formula.as_ref(), |term| writer.term(term)),
+                    "body" => J::Str(digest(&body_text(body, &seed)?)),
+                )
+            }
+            Decl::Fun(_) | Decl::Handler { .. } | Decl::Policy { .. } => return Ok(None),
+        };
+        serde_json::to_value(node).map(Some)
+    }
+}
+
+/// The text the body fingerprint of `spec/32 §3` rule 4 hashes: `body` in the `una.core/1`
+/// encoding, with no span and no clause text, and every binder name replaced by its
+/// first-occurrence ordinal after the names of `seed`. O(n) in the size of the encoding, with an
+/// O(log b) lookup per name for b binders.
+pub(crate) fn body_text(body: &Expr, seed: &Seed) -> Result<String, serde_json::Error> {
+    let of_lambdas = BTreeMap::new();
+    let node = fingerprint_writer(&of_lambdas).expr(body);
+    let mut ordinals = Ordinals::default();
+    for name in &seed.types {
+        ordinals.of(Ns::Type, name);
+    }
+    for name in &seed.values {
+        ordinals.of(Ns::Value, name);
+    }
+    for name in &seed.caps {
+        ordinals.of(Ns::Cap, name);
+    }
+    resolved(&node, ordinals)
+}
+
+/// The text of a run of `let`s for step 3 of `spec/32 §3` rule 4: the run closed by the value of
+/// its last `let`, `let a = ...; let b = ...; b`, encoded as [`body_text`] encodes a body. The
+/// names the run uses and does not bind stand for the parameters of a function extracted from
+/// it: they take the first ordinals of their namespaces, in the order of their first use, before
+/// the names the run binds. Core gives each binder of a declaration its own name (`x`, `x%2`,
+/// `%t0`), so a name bound anywhere in the run is never also free in it. Every element of `run`
+/// is an `Expr::Let`, each the body of the one before; an empty run gives the text of `null`.
+/// O(n log b) in the size n of the run's encoding.
+pub(crate) fn run_text(run: &[&Expr]) -> Result<String, serde_json::Error> {
+    let of_lambdas = BTreeMap::new();
+    let writer = fingerprint_writer(&of_lambdas);
+    let Some(Expr::Let { name, span, .. }) = run.last() else {
+        return resolved(&J::Null, Ordinals::default());
+    };
+    // The tail is the value of the last `let`, as Core writes a returned binder.
+    let mut node = node!(Atom,
+        "atom" => node!(Var, "value" => writer.var(name)),
+        "span" => writer.span(*span),
+    );
+    for outer in run.iter().rev() {
+        node = writer.let_node(outer, node);
+    }
+    let mut written = Vec::new();
+    names(&node, &mut written);
+    let bound: std::collections::BTreeSet<(Ns, &str)> = written
+        .iter()
+        .filter(|(_, _, role)| *role == Role::Bind)
+        .map(|&(ns, name, _)| (ns, name))
+        .collect();
+    let mut ordinals = Ordinals::default();
+    for &(ns, name, _) in &written {
+        if !bound.contains(&(ns, name)) {
+            ordinals.of(ns, name);
+        }
+    }
+    resolved(&node, ordinals)
+}
+
+/// The names of `node`, in the order they are written.
+fn names<'j>(node: &'j J, out: &mut Vec<(Ns, &'j str, Role)>) {
+    match node {
+        J::Name(name, ns, role) => out.push((*ns, name.as_str(), *role)),
+        J::Arr(items) => {
+            for item in items {
+                names(item, out);
+            }
+        }
+        J::Obj(fields) => {
+            for (_, value) in fields {
+                names(value, out);
+            }
+        }
+        J::Null | J::Bool(_) | J::Num(_) | J::Str(_) | J::Omit => {}
+    }
 }
 
 /// The `kind`s of each enum of `una_core::ir`, as the source declares its variants: what

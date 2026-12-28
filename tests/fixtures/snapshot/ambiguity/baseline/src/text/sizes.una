@@ -1,0 +1,10 @@
+module text.sizes
+
+--- Twice `n`.
+pub double(n: Int) -> Int = n + n
+
+--- Twice `n`, by another name.
+pub twice(n: Int) -> Int = n + n
+
+--- Half of `n`, rounded down.
+pub half(n: Int) -> Int = n / 2

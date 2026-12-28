@@ -1,6 +1,6 @@
 # 32. Quality
 
-Status: Draft (ADR 0127, accepted on 2026-11-02 with ADRs 0128, 0129 and 0131, whose decisions of acceptance this text follows). Each section becomes normative with the phase that implements it (ADR 0127 rule 34), with its fixtures; until then nothing in this chapter is normative.
+Status: Draft (ADR 0127, accepted on 2026-11-02 with ADRs 0128, 0129 and 0131, whose decisions of acceptance this text follows). Each section becomes normative with the phase that implements it (ADR 0127 rule 34), with its fixtures; until then it is not normative. Normative now: §3 rule 4 (symbol identity) and the header of §17.2, which the foundation card of the guarantee diff implements (ADR 0128 rule 29, #2569).
 
 (v0.5, ADR 0137.) **Binding words.** In edition `0.5`, a binding of the surface language that this chapter writes `let` is written `const`, and one it writes `let edit` is written `var` (`spec/02 §6`, `spec/17 §2`); the rules are unchanged: rule 3 of the matching of functions (§3) reads "a contiguous run of `const` and `var` statements"; its table of costs and its operators name Core forms and stay. A Core `let` (`spec/09`) stays. Its Una blocks of edition `0.5` start with the line `-- edition 0.5` and use these words; its other blocks keep the words of their editions.
 
@@ -53,7 +53,14 @@ Una Quality measures a package and reports the values, the findings of the rules
    3. among the rest, a new function whose fingerprint equals that of a contiguous run of `let`s removed from a matched function is `extracted_from` it, labeled `heuristic`;
    4. the rest are `new` or `removed`. Equal fingerprints shared by more than one symbol on a side match none of them.
 
-   (ADR 0128, amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568.) This rule is shared with the guarantee diff and is built first, with the header of §17.2, by a foundation card of its own (#2649, ADR 0128 rule 29), before the rest of Una Quality; phase 1f (#1406) reuses it unchanged. It becomes Normative with that card.
+   (ADR 0128, amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568.) This rule is shared with the guarantee diff and is built first, with the header of §17.2, by a foundation card of its own (#2569, ADR 0128 rule 29), before the rest of Una Quality; phase 1f (#1406) reuses it unchanged.
+
+   **Status: Normative** (#2569). The definitions below make the rule exact. A change to one that changes fingerprints needs a new version of both snapshot schemas (§17.2).
+
+   - **Symbols.** The symbols of a package are those of its own modules, the files under `src/`: each function `m.f`, each operation `op` of a handler `h` as `m.h.op`, each predicate `m.p`, and each lambda of the source in one of them as `m.f#k`, numbered from 1 in the pre-order of the body (a lambda before the lambdas in its own body); a lambda nested in a lambda is numbered within the enclosing declaration, `m.f#2`, not `m.f#1#1`. A function used as a value is not a lambda of the source and is not a symbol. Examples and tests are not symbols. Core IR declares no function that the source does not write; a declaration whose name no source declaration can have is an internal error, never a symbol. Two symbols with one qualified name on a side are an error: the matching is not made.
+   - **Binders.** A binder is every name Core IR binds: the declaration's type parameters, parameters and the capability references of `uses` (for a handler's operation: the handler's parameters, then the operation's, then the handler's `uses`), which take the first ordinals in that order; then a `let`'s name, a tuple's names, a loop's variable and state, an `on stop`'s state, a `together for`'s variable, a lambda's parameters, an arm's binds, a handled error, the capability reference of `with`, and the `it` of `checked`. Values, capability references and type parameters count their ordinals apart. Every use of a binder is written as its ordinal; a global name (a function, a constructor, a kind, a predicate) keeps its qualified name. The fingerprint also leaves out the source text of every clause and of an `exhaustive` goal, and what inference adds to the lambda given to an `of` parameter, each of which the kept nodes determine.
+   - **Runs of `let`s (step 3).** A run is 1 to 32 contiguous `let`s of one chain (a `let` whose body is the next), closed by the value of its last `let`, as `let a = ...; let b = ...; b`. The names a run uses and does not bind take the first ordinals, in the order of their first use, as the parameters of a function extracted from it would. Two runs of one body may have one fingerprint, as `a * b` and `c * d`; a run is removed when the body has fewer runs of its fingerprint than before. Only functions and handlers' operations have runs, and only a new function is `extracted_from`. An extraction longer than 32 `let`s, or whose function takes its parameters in another order than their first use, is not found: it is `new`, and the body it came from is changed. Cost: O(L · 32) runs for L `let`s, linear in L.
+   - **Equal kinds.** Steps 2 and 3 match only symbols of one kind. Ambiguity (step 4) is counted over every symbol of a side, matched by name or not, so an ambiguity can only turn a `renamed` into a `new` and a `removed`.
 
 ## 4. Size
 
@@ -267,7 +274,7 @@ Mode: `verified`. Review signals: a finding here says "review", never "leak". Ti
 
 1. Every metric has a delta against the baseline: absolute, relative, and status change. A delta between different metric versions is `not_comparable`.
 2. Evolution rules: `no_increase` (a ratchet on changed symbols), `no_new` (no new finding at or above a severity), `no_drop` (a coverage or ratio on new code does not fall), and the assurance items of the guarantee diff (#1291, ADR 0128 rule 25): authority expansion, new `trusted`, new declassification, public-contract weakening (a relaxed `requires` of a public function included), and escapes, obligation regressions, toolchain, requirements and assumptions.
-3. A policy weaker than the baseline's, rule by rule (a lower severity, a looser limit, a new waiver), is reported (UQ9201, UQ9301). A new reviewed equivalent mutant is UQ9302 (ADR 0129 rule 12).
+3. A policy weaker than the baseline's, rule by rule (a lower severity, a looser limit, a new waiver), is reported (UQ9201, UQ9301). A changed approvals file is reported (UQ9202, ADR 0128 rule 21) and does not block by itself. A new reviewed equivalent mutant is UQ9302 (ADR 0129 rule 12).
 
 ## 13. Scores
 
@@ -359,14 +366,14 @@ max_recommendations = 5
 | UQ9301 new waiver | warn | warn | warn | block | warn |
 | `waivers.max_days` (waivers and approvals) | 90 | 90 | 90 | 30 | 90 |
 
-UQ9101 to UQ9109 take no severity below `block` and UQ9201 has none (§15 rule 5): their rows are fixed, not defaults. The preset's `max_days` also bounds approvals (§14.4 rule 4). A metric the table does not name is `info` with no threshold in every preset. These are reference values to calibrate on Una's corpus, not findings of the literature; a change is a new preset version. No preset switches off a language guarantee. `numerical` does not block dense loops and assumes no proofs about `F64` beyond `spec/29`.
+UQ9101 to UQ9109 take no severity below `block`, and UQ9201 and UQ9202 have none (§15 rule 5): their rows are fixed, not defaults. The preset's `max_days` also bounds approvals (§14.4 rule 4). A metric the table does not name is `info` with no threshold in every preset. These are reference values to calibrate on Una's corpus, not findings of the literature; a change is a new preset version. No preset switches off a language guarantee. `numerical` does not block dense loops and assumes no proofs about `F64` beyond `spec/29`.
 
 ### 14.4. Waivers
 
 1. A waiver has `rule`, `symbol`, `reason`, `approver`, `expires` and `fingerprint`, all required. It suppresses the findings of that rule on that symbol, which the report still lists as waived.
 2. It lapses on the day after `expires`, by the run's date (`--date`, else the system date in UTC), or when the symbol's fingerprint (§3 rule 4) differs from the waiver's. `expires` MUST be at most `max_days` after the run's date when the waiver is new against the baseline.
-3. A malformed waiver is UQ0001. A lapsed waiver is UQ0003, and the findings it suppressed are reported again. A waiver never approves UQ9101 to UQ9109, and a waiver of one of them is UQ0001; so is a waiver of a code without severity (UQ0001, UQ0002, UQ0003, UQ0102, UQ9201, §15 rule 5) (ADR 0127 rule 28).
-4. **Approvals.** The approvals that §15 rule 1 names are entries of the guarantee diff's approvals file, `guarantees.toml` at the package root (interim; `guarantees.una` in its final form, ADR 0131), read from that fixed path only, never from a path a flag or the configuration names, and each bound to one change by its change id (ADR 0128 rules 22 and 23). An approval new against the baseline expires within the preset's `max_days`, and never more than 90 days after the run's date (ADR 0128 rule 22). The same file holds the reviewed equivalent mutants of §8 rule 4 (ADR 0129 rule 12), which approve nothing.
+3. A malformed waiver is UQ0001. A lapsed waiver is UQ0003, and the findings it suppressed are reported again. A waiver never approves UQ9101 to UQ9109, and a waiver of one of them is UQ0001; so is a waiver of a code without severity (UQ0001, UQ0002, UQ0003, UQ0102, UQ9201, UQ9202, §15 rule 5) (ADR 0127 rule 28).
+4. **Approvals.** The approvals that §15 rule 1 names are entries of the guarantee diff's approvals file, `guarantees.toml` at the package root (interim; `guarantees.una` in its final form, ADR 0131), read from that fixed path only, never from a path a flag or the configuration names, and each bound to one change by its change id (ADR 0128 rules 22 and 23). An approval covers a change only when the baseline already holds it: an approval new against the baseline, marked `added_in_this_change`, covers nothing under `--gate`, and the report still lists it (ADR 0128 rules 32 and 33). An approval new against the baseline expires within the preset's `max_days`, and never more than 90 days after the run's date (ADR 0128 rule 22). The same file holds the reviewed equivalent mutants of §8 rule 4 (ADR 0129 rule 12), which approve nothing.
 
 ### 14.5. Safety visibility
 
@@ -374,12 +381,12 @@ The report header MUST show the configuration's path and SHA-256 digest, the pre
 
 ## 15. Gates and exit codes
 
-1. **Assurance gate:** UQ0102 (the package does not pass `una check`), UQ0101 (a required analysis is not complete), UQ5001 (a required obligation `unknown` or `refuted`), UQ9101 to UQ9109 (authority expansion, new `trusted`, new declassification, public-contract weakening, escapes, obligation regressions, toolchain, requirements and assumptions, ADR 0128 rule 25), each unless an active approval covers that exact change (§14.4 rule 4), never by a waiver (ADR 0127 rule 28). UQ0102 has no severity: it always blocks. A UQ0101 for a value that comes from the guarantee diff always blocks, under either `incomplete` setting (ADR 0127 rule 12, ADR 0128 rule 24).
+1. **Assurance gate:** UQ0102 (the package does not pass `una check`), UQ0101 (a required analysis is not complete), UQ5001 (a required obligation `unknown` or `refuted`), UQ9101 to UQ9109 (authority expansion, new `trusted`, new declassification, public-contract weakening, escapes, obligation regressions, toolchain, requirements and assumptions, ADR 0128 rule 25), each unless an approval that the baseline already holds covers that exact change (§14.4 rule 4, ADR 0128 rule 32), never by a waiver (ADR 0127 rule 28) and never by an approval added in the change under review. UQ0102 has no severity: it always blocks. A UQ0101 for a value that comes from the guarantee diff always blocks, under either `incomplete` setting (ADR 0127 rule 12, ADR 0128 rule 24).
 2. **Structural gate:** the rules of §4 to §11 other than UQ5001.
 3. **Evolution gate:** the rules of §12 other than UQ9101 to UQ9109.
 4. **Non-compensation.** The outcome is `pass` only when no gate has a blocking finding. No score, waiver of another rule or other gate's result offsets a blocking finding.
 5. **Gate of a code** is fixed by §18 and is not configurable. Its severity is configurable, except:
-   - UQ0001, UQ0002, UQ0003, UQ0102 and UQ9201 have none. UQ9201 always blocks, so a configuration injected by path cannot lower the alarm that shows its own lowering (ADR 0127 rule 21);
+   - UQ0001, UQ0002, UQ0003, UQ0102, UQ9201 and UQ9202 have none. UQ9201 always blocks, so a configuration injected by path cannot lower the alarm that shows its own lowering (ADR 0127 rule 21). UQ9202 reports and never blocks by itself (ADR 0128 rule 21);
    - UQ9101 to UQ9109 take no severity below `block`, so `una quality --gate` never passes what `una diff --gate` blocks (ADR 0128 rule 24, ADR 0127 rule 21).
 
    A configuration that sets a severity for a code of the first kind, or lowers one of the second, is UQ0001.
@@ -450,7 +457,28 @@ Adding a key keeps the version; the `metric` ids, `construct` names and `reason`
 
 Written by `una quality snapshot --out <file>`: `schema`, `tool`, `package`, `config` (digest and preset), `source_digest` (SHA-256 over the sorted list of each module's path and content digest), `mode`, `date`, and `symbols`: each symbol with its kind, qualified name, fingerprint, and its observations. It holds no value of a run and no finding.
 
-(ADR 0128, amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568.) The header, `schema`, `tool`, `package`, `source_digest`, `date` and `symbols` with each symbol's kind, qualified name and fingerprint, is shared with `una.guarantee-snapshot/1` (ADR 0128 rule 2) and built first by #2649 (ADR 0128 rule 29), with a test that pins it. `config`, `mode` and the observations are this document's own and come with phase 1f (#1406).
+(ADR 0128, amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568.) The header, `schema`, `tool`, `package`, `source_digest`, `date` and `symbols` with each symbol's kind, qualified name and fingerprint, is shared with `una.guarantee-snapshot/1` (ADR 0128 rule 2) and built first by #2569 (ADR 0128 rule 29), with a test that pins it. `config`, `mode` and the observations are this document's own and come with phase 1f (#1406).
+
+**The header. Status: Normative** (#2569). The header is one compact JSON object; its keys come in this order, with the document's own keys at the places shown:
+
+```text
+schema          "una.quality-snapshot/1" | "una.guarantee-snapshot/1"
+tool            { version, solver }
+package         { name, version, edition }
+(config)        this document's own
+source_digest   64 lowercase hexadecimal digits
+(mode)          this document's own
+date            "YYYY-MM-DD"
+symbols         [ { kind, name, fingerprint, (this document's own keys) } ], sorted by qualified name
+(the keys of una.guarantee-snapshot/1, ADR 0128 rule 2)
+```
+
+1. `tool.version` is the version of `una`; `tool.solver` is the SHA-256, in lowercase hexadecimal, of the solver library linked into `una` (ADR 0124 rule 20), or `null` in a build without one.
+2. `package` holds the `name`, `version` and `edition` of the package's manifest. A package without a name or a version and a single file have no snapshot; neither has, in this release, a package with dependencies, whose program of several packages has no Core document yet (`una.core/2`, ADR 0122 rule 59).
+3. `source_digest` is the SHA-256, in lowercase hexadecimal, of the lines `<SHA-256 of the file in lowercase hexadecimal>  <path>\n`, one per module file, sorted by the bytes of the path, each path relative to the package root and written with `/`: the output of `sha256sum` over the sorted files, which standard tools recompute. A path that is empty or holds a control character, two files with one path, and a file whose text `una` reads differently from its bytes (a `\r\n`, bytes that are not UTF-8) have no digest: the snapshot is not written.
+4. `kind` is `function`, `handler_operation`, `predicate` or `lambda`; `name` is the qualified name of §3 rule 4; `fingerprint` is the body fingerprint of §3 rule 4, in lowercase hexadecimal.
+5. A snapshot is collected only from a package that checks with no diagnostic: Core IR leaves out a declaration with a diagnostic, whose symbol would otherwise read as `removed`.
+6. The header of `una.guarantee-snapshot/1` and that of `una.quality-snapshot/1` are written by one writer from one value, and differ only in `schema`; a test pins their bytes for a fixture package (ADR 0128 rule 29). A change of these bytes, a fingerprint's included, is a new version of both schemas.
 
 ### 17.3. SARIF
 
@@ -495,15 +523,16 @@ Codes are never reused. Retired codes stay in this table marked retired. Gaps ar
 | UQ8101 | structural | A concurrency-coverage measure below its limit |
 | UQ9001 | evolution | A measure worse than the baseline under a ratchet |
 | UQ9101 | assurance | Authority wider than the baseline's |
-| UQ9102 | assurance | A new `trusted` module or trusted surface |
-| UQ9103 | assurance | A new declassification |
+| UQ9102 | assurance | A new `trusted` module or trusted surface, or a new use of a host premise |
+| UQ9103 | assurance | A new declassification, or a label lowered in a definition |
 | UQ9104 | assurance | A public contract weaker than the baseline's, or one an exact trivial-contract check finds empty (`spec.trivial.<check>`, ADR 0128 rule 36) |
 | UQ9105 | assurance | A new `checked` site or a raised escape budget (*Draft*: ADR 0128 rule 25, with #1319) |
 | UQ9106 | assurance | An obligation regressed from `proven` (*Draft*: ADR 0128 rule 25, with #1319) |
-| UQ9107 | assurance | A changed verifier lock or edition (*Draft*: ADR 0128 rule 25, with #1319) |
+| UQ9107 | assurance | A changed verifier lock, edition, profile or memory limit (*Draft*: ADR 0128 rule 25, with #1319) |
 | UQ9108 | assurance | A requirement removed, changed, activated or left without its derivation (*Draft*: ADR 0128 rule 25, with #1319) |
 | UQ9109 | assurance | An assumption stronger than the baseline's (*Draft*: ADR 0128 rule 25, with #1319) |
 | UQ9201 | evolution | A quality policy weaker than the baseline's |
+| UQ9202 | evolution | A changed approvals file of the guarantee diff |
 | UQ9301 | evolution | A new waiver |
 | UQ9302 | evolution | A new reviewed equivalence (*Draft*: ADR 0129 rule 12, with #1323) |
 
@@ -544,15 +573,16 @@ Drafts of `una explain` for each code. Each final text also holds a minimal exam
 - **UQ8101.** Operations that can wait run without a deadline, or tasks without handled cancellation, above the limit. Bound waits with `within` where the program must answer in time.
 - **UQ9001.** A measure of a changed function is worse than in the baseline, under a rule that forbids worsening. Bring it back to the baseline's value, or change the rule in a reviewed change.
 - **UQ9101.** The package can perform operations the baseline could not. Authority growth needs a recorded approval in the guarantee diff's approvals file, bound to this change; a waiver cannot approve it.
-- **UQ9102.** A `trusted` module or trusted surface was added. Trusted code is outside proof; it needs a recorded approval.
-- **UQ9103.** A new declassification was added. It lowers a label; it needs a recorded approval.
+- **UQ9102.** A `trusted` module or trusted surface was added, or the package uses the host in a way that rests on a premise it did not rest on. Trusted code is outside proof and a premise is assumed; it needs a recorded approval.
+- **UQ9103.** A new declassification was added, or a kind, an alias or a capability has a label lowered or removed, which opens a flow. It needs a recorded approval.
 - **UQ9104.** A public contract is weaker than in the baseline: a stronger `requires`, which breaks callers, a relaxed `requires`, which lets callers through that it kept out, or a weaker `ensures`, which promises less. A simpler implementation never offsets it. (ADR 0128, amendment of 2026-12-03, accepted by the Owner on 2026-12-04, #2568.) It also holds a public contract that an exact trivial-contract check finds empty, such as an `ensures` valid with no hypothesis or a `requires` no call can meet (`spec.trivial.<check>`). Restore the contract, or record an approval in a change of its own: under `--gate`, an approval added by the change it covers covers nothing (ADR 0128 rule 32).
 - **UQ9105** (*Draft*). A `checked` site was added or the escape budget raised. Each escapes proof; it needs a recorded approval.
 - **UQ9106** (*Draft*). An obligation that the baseline proved is now `unknown` or `refuted`. Restore the proof, or record an approval.
-- **UQ9107** (*Draft*). The verifier's lock or the edition changed, so every proof rests on a different verifier or different rules. It needs a recorded approval.
-- **UQ9108** (*Draft*). A requirement was removed, its text or source changed, it became active, or it lost a derived function or its last test. Activation is a person's decision; it needs a recorded approval.
+- **UQ9107** (*Draft*). The verifier's lock, the edition, the profile or the memory limit changed, so every proof, or the program that runs, rests on different rules. It needs a recorded approval.
+- **UQ9108** (*Draft*). A requirement was removed, its text or source changed, it became active or left `active`, or it lost a derived function or its last test. Activation is a person's decision; it needs a recorded approval.
 - **UQ9109** (*Draft*). An operation of a capability now promises more about the environment than in the baseline, so every caller assumes more. It needs a recorded approval.
 - **UQ9201.** The quality policy is weaker than the baseline's: a rule was lowered, a limit loosened or a rule switched off. It has no severity and always blocks. Review the change of `quality.toml` as you would a change of code.
+- **UQ9202.** The approvals file of the guarantee diff changed. It has no severity and never blocks by itself: an approval covers a change only once the baseline holds it. Review each approval that was added.
 - **UQ9301.** A waiver was added. Waivers are reviewed exceptions with an expiry; check its reason and approver.
 - **UQ9302** (*Draft*). A mutant was recorded as equivalent by review, which removes it from the mutation denominators. Check that the mutant cannot change any behavior the contract admits.
 

@@ -72,6 +72,9 @@ const HOST_CAPABILITIES: [&str; 7] = [
     "HttpServer",
 ];
 
+/// The premise that labeled operations rest on; the others rest on host operations.
+pub(crate) const LABELED_PREMISE: &str = "H5";
+
 /// The premises on the host that acceptance rests on (ADR 0094 rule 5), in the order of
 /// `spec/13 §6`: an id and its statement, as `spec/13 §6` writes it. They are assumed of
 /// the deployment, never proven: the report lists each with what the package uses it for.
@@ -97,7 +100,7 @@ const PREMISES: [(&str, &str); 6] = [
         "the environment variables that exist are the same in both runs; their values may differ",
     ),
     (
-        "H5",
+        LABELED_PREMISE,
         "what an operation answers through a binding where it is labeled l′, and whether it fails, is a function only of the arguments and of the part of the host state at or below l′",
     ),
 ];
@@ -628,29 +631,19 @@ pub(crate) fn report_command(
             stderr,
         );
     };
-    // A clause the solver proves without any hypothesis is trivial.
-    let layout = crate::verification::source_layout(&package);
-    let trivial_queries =
-        on_large_stack(|| una_verify::trivial_ensures(&analysis.program, &package.sources, layout));
-    let trivial: BTreeSet<(String, Span)> =
-        match una_verify::verify(&trivial_queries, &settings(&package, &options.solving)) {
-            Ok(outcomes) => trivial_queries
-                .iter()
-                .zip(outcomes)
-                .filter(|(_, outcome)| outcome.status == ObligationStatus::Proven)
-                .map(|(obligation, _)| (obligation.declaration.clone(), obligation.source))
-                .collect(),
-            Err(problem) => {
-                return report_unverified(
-                    &[problem_diagnostic(&package, problem)],
-                    &package,
-                    options.json,
-                    options.color,
-                    stdout,
-                    stderr,
-                );
-            }
-        };
+    let trivial = match trivial_clauses(&package, &analysis, &options.solving) {
+        Ok(trivial) => trivial,
+        Err(problem) => {
+            return report_unverified(
+                &[problem_diagnostic(&package, problem)],
+                &package,
+                options.json,
+                options.color,
+                stdout,
+                stderr,
+            );
+        }
+    };
     let mut counts = Counts::default();
     for outcome in &verification.outcomes {
         match outcome.status {
@@ -708,6 +701,84 @@ pub(crate) fn report_command(
     } else {
         ExitStatus::Success
     })
+}
+
+/// The `ensures` clauses that the solver proves without any hypothesis, which are trivial: each
+/// with its declaration and its span.
+pub(crate) fn trivial_clauses(
+    package: &Package,
+    analysis: &Analysis,
+    solving: &crate::verification::Solving,
+) -> Result<BTreeSet<(String, Span)>, una_verify::Problem> {
+    let layout = crate::verification::source_layout(package);
+    let program = &analysis.program;
+    let queries = on_large_stack(|| una_verify::trivial_ensures(program, &package.sources, layout));
+    let outcomes = una_verify::verify(&queries, &settings(package, solving))?;
+    Ok(queries
+        .iter()
+        .zip(outcomes)
+        .filter(|(_, outcome)| outcome.status == ObligationStatus::Proven)
+        .map(|(obligation, _)| (obligation.declaration.clone(), obligation.source))
+        .collect())
+}
+
+/// The facts of the build report that a guarantee snapshot takes as the report states them
+/// (`spec/33 §2.2` rule 6); it takes the others, with their symbols and positions, from Core.
+pub(crate) struct Facts {
+    /// `tcb.trusted_modules`: each module and its lines.
+    pub(crate) trusted_modules: Vec<(String, usize)>,
+    /// `tcb.host_capabilities`.
+    pub(crate) host_capabilities: Vec<String>,
+    /// `assumptions`: each capability, its operations and their `ensures`.
+    pub(crate) assumptions: Vec<(String, Vec<String>, Vec<String>)>,
+    /// `premises`: each id and what the package uses it for.
+    pub(crate) premises: Vec<(&'static str, Vec<String>)>,
+    /// `requirements`: each identifier and the functions derived from it.
+    pub(crate) derived: BTreeMap<String, Vec<String>>,
+    /// `coverage`: its four counts, in the report's order.
+    pub(crate) coverage: [usize; 4],
+    /// `out_of_model`.
+    pub(crate) out_of_model: Vec<&'static str>,
+}
+
+/// The [`Facts`] of a checked package, from its build report.
+pub(crate) fn facts(
+    package: &Package,
+    analysis: &Analysis,
+    trivial: &BTreeSet<(String, Span)>,
+) -> Facts {
+    let report = build(package, analysis, Counts::default(), trivial, None, None);
+    Facts {
+        trusted_modules: report
+            .tcb
+            .trusted_modules
+            .into_iter()
+            .map(|trusted| (trusted.module, trusted.lines))
+            .collect(),
+        host_capabilities: report.tcb.host_capabilities,
+        assumptions: report
+            .assumptions
+            .into_iter()
+            .map(|a| (a.capability, a.operations, a.ensures))
+            .collect(),
+        premises: report
+            .premises
+            .into_iter()
+            .map(|premise| (premise.id, premise.used_for))
+            .collect(),
+        derived: report
+            .requirements
+            .into_iter()
+            .map(|requirement| (requirement.id, requirement.derived))
+            .collect(),
+        coverage: [
+            report.coverage.pub_functions,
+            report.coverage.with_ensures,
+            report.coverage.with_derived_from,
+            report.coverage.trivial_ensures,
+        ],
+        out_of_model: report.out_of_model,
+    }
 }
 
 fn build(
@@ -915,8 +986,8 @@ fn build(
         for example in &module.examples {
             sites.expr(&example.body);
         }
-        if sites.checked > 0 {
-            checked.insert(module.path.clone(), sites.checked);
+        if !sites.checked.is_empty() {
+            checked.insert(module.path.clone(), sites.checked.len());
         }
         calls.extend(sites.declassify);
     }
@@ -989,7 +1060,7 @@ fn build(
         .map(|(id, statement)| PremiseDoc {
             id,
             statement,
-            used_for: if *id == "H5" {
+            used_for: if *id == LABELED_PREMISE {
                 labeled.clone()
             } else {
                 host_ops
@@ -1329,13 +1400,16 @@ fn arbitrary_precision(program: &una_core::Program) -> Vec<String> {
 
 /// The policy call sites and `checked` escapes of Core IR.
 #[derive(Default)]
-struct Sites {
-    declassify: Vec<(Span, String)>,
-    checked: usize,
+pub(crate) struct Sites<'p> {
+    /// Each policy call: its span and the policy's qualified name.
+    pub(crate) declassify: Vec<(Span, String)>,
+    /// Each `checked`: its span and its predicate over `it`.
+    pub(crate) checked: Vec<(Span, &'p una_core::Term)>,
 }
 
-impl Sites {
-    fn decl(&mut self, decl: &Decl) {
+impl<'p> Sites<'p> {
+    /// Adds the sites of a declaration.
+    pub(crate) fn decl(&mut self, decl: &'p Decl) {
         match decl {
             Decl::Fun(fun) => self.expr(&fun.body),
             Decl::Pred { body, .. } => self.expr(body),
@@ -1348,7 +1422,8 @@ impl Sites {
         }
     }
 
-    fn expr(&mut self, expr: &Expr) {
+    /// Adds the sites of an expression.
+    pub(crate) fn expr(&mut self, expr: &'p Expr) {
         match expr {
             Expr::Let { value, body, .. } => {
                 match value.as_ref() {
@@ -1417,20 +1492,25 @@ impl Sites {
 
     /// The expressions of a loop's source: only the condition of `until`; the others are
     /// atoms.
-    fn source(&mut self, source: &LoopSource) {
+    fn source(&mut self, source: &'p LoopSource) {
         match source {
             LoopSource::Until { cond, .. } => self.expr(cond),
             LoopSource::List(_) | LoopSource::Range { .. } | LoopSource::Ever { .. } => {}
         }
     }
 
-    fn rhs(&mut self, rhs: &Rhs) {
+    fn rhs(&mut self, rhs: &'p Rhs) {
         match rhs {
             Rhs::Declassify { policy, span, .. } => {
                 self.declassify.push((*span, policy.qualified()));
             }
-            Rhs::Checked { predicate, .. } => {
-                self.checked += 1;
+            Rhs::Checked {
+                predicate,
+                formula,
+                span,
+                ..
+            } => {
+                self.checked.push((*span, formula));
                 self.expr(predicate);
             }
             Rhs::Lambda { body, .. } => self.expr(body),
@@ -1441,7 +1521,7 @@ impl Sites {
 
 /// The purpose and owner of every policy, by qualified name.
 /// The `pub` handlers of the package, by qualified name.
-fn public_handlers(modules: &Modules<'_>) -> BTreeSet<String> {
+pub(crate) fn public_handlers(modules: &Modules<'_>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for (_, tree) in modules.trees {
         let Some(path) = modules.path(tree) else {
@@ -1458,7 +1538,7 @@ fn public_handlers(modules: &Modules<'_>) -> BTreeSet<String> {
     out
 }
 
-fn policies(modules: &Modules<'_>) -> BTreeMap<String, (String, String)> {
+pub(crate) fn policies(modules: &Modules<'_>) -> BTreeMap<String, (String, String)> {
     let mut out = BTreeMap::new();
     for (_, tree) in modules.trees {
         let Some(path) = modules.path(tree) else {
