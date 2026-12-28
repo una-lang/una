@@ -1534,6 +1534,29 @@ fn the_preview_gate_passes_its_self_test() {
     );
 }
 
+/// The self-test above runs in parts, each a process group (`scripts/preview-gate/parts.py`), at most 4
+/// parts at once and no more than half the cores; `.config/nextest.toml` reserves 4 slots for it. The
+/// parts together are the whole, no test missing and none twice, with the rows in one order; a part
+/// that crashes, hangs, gives no result, or names other tests than the rest of its group fails the
+/// self-test. No process of a part outlives the run, also when a signal ends it.
+#[test]
+fn the_parts_of_the_preview_gates_self_test_are_the_whole() {
+    let output = Command::new("python3")
+        .arg("-B")
+        .arg("-I")
+        .arg(root().join("scripts/preview-gate/parts.py"))
+        .arg("--self-test")
+        .env("TMPDIR", env!("CARGO_TARGET_TMPDIR"))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("parts self-test: 37 of 37 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// The preview gate (docs/release-gates.md §2 "The preview gate"): it runs cargo only for
 /// the test builds of the example servers, so it is a solver gate; it runs the product and the
 /// previous release's published `una`, checked against the digest of that release's validation

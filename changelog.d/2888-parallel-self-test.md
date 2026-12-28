@@ -1,0 +1,3 @@
+- **Release gate `preview`: its self-test runs in parallel parts** (#2888). `scripts/preview-gate.py --self-test` runs its groups of tests in parts, at most 4 at once and no more than half the cores of the machine (`--self-test-jobs` sets another number). The tests, their count and the order of the output stay the same. A part that crashes, hangs or gives no result, and parts that together do not have each test once, fail the self-test; a failure names its part and the command that runs that part alone. No process of a part outlives the self-test, also when a signal ends it. `cargo nextest` reserves 4 slots for it. No language rule, check of a program or behavior of `una` changes.
+editions: none
+kind: none
