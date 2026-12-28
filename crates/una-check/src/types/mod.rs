@@ -77,6 +77,9 @@ pub use hover::{Hover, HoverStats, HoverType};
 pub use index::Index;
 pub use interruptible::{Home as InterruptibleHome, INTERRUPTIBLE, Interruptible};
 pub use timing::{TimingEdge, TimingGraph, TimingNode, TimingPlace, TimingTarget};
+
+use std::convert::Infallible;
+
 use una_diag::{
     Code, Diagnostic, Edit, Escape, Location, ObligationKind, Related, Repair, Severity,
 };
@@ -610,7 +613,22 @@ pub struct Rejected {
 
 /// Type-checks the modules of `package` that have no syntax errors.
 pub fn check_types(package: &PackageInput<'_>) -> TypeCheck {
-    check_types_and(package, false).0
+    // A hook that cannot stop: `Infallible` proves that the check ends with its result.
+    match check_types_and(package, false, &mut || Ok::<(), Infallible>(())) {
+        Ok((check, _)) => check,
+        Err(never) => match never {},
+    }
+}
+
+/// [`check_types`], which calls `going` before each pass over a module, before each check of a
+/// function that the fixpoint of the summaries repeats, and between the passes over the whole
+/// package, and ends with its error: a check that is stopped gives no result at all, so a part
+/// of one is never taken for the whole.
+pub fn check_types_while<E>(
+    package: &PackageInput<'_>,
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<TypeCheck, E> {
+    check_types_and(package, false, going).map(|(check, _)| check)
 }
 
 /// [`check_types`], and the Core IR of each rejected declaration whose elaboration is complete
@@ -618,7 +636,10 @@ pub fn check_types(package: &PackageInput<'_>) -> TypeCheck {
 /// returns: the rejected declarations are elaborated apart, after it, from what the checks
 /// recorded, and change nothing in it.
 pub fn check_types_with_rejected(package: &PackageInput<'_>) -> (TypeCheck, Vec<Rejected>) {
-    check_types_and(package, true)
+    match check_types_and(package, true, &mut || Ok::<(), Infallible>(())) {
+        Ok(checked) => checked,
+        Err(never) => match never {},
+    }
 }
 
 /// The module whose `main` the host calls (`spec/04 §8`): the run entry of the manifest, or
@@ -642,7 +663,12 @@ fn host_entry(package: &PackageInput<'_>) -> Option<String> {
     Some(path.join("."))
 }
 
-fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeCheck, Vec<Rejected>) {
+fn check_types_and<E>(
+    package: &PackageInput<'_>,
+    with_rejected: bool,
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<(TypeCheck, Vec<Rejected>), E> {
+    going()?;
     let mut report = Report::new(package.sources);
     let sources = package
         .modules
@@ -789,7 +815,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     // Pass 1 also records the result summaries of generic functions (ADR 0067); in edition
     // 0.2 they then reach their least fixpoint, below.
     let mut collected = authority::Collected::default();
-    let mut learned = pass_one(&mut env, &facts, package, &mut collected);
+    let mut learned = pass_one(&mut env, &facts, package, &mut collected, going)?;
     authority::infer(&mut env, &collected, &mut report);
     // No label is settled before every header is known: until then an operation of an inferred
     // reference, and an inferred failure, have an unknown type without labels. So, unless no
@@ -803,7 +829,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         env.forget_labels();
         env.headers_known = true;
         let mut unused = authority::Collected::default();
-        learned = pass_one(&mut env, &facts, package, &mut unused);
+        learned = pass_one(&mut env, &facts, package, &mut unused, going)?;
     }
     let PassOne {
         edges,
@@ -811,7 +837,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         clocks,
         depths,
     } = learned;
-    settle_summaries(&mut env, &facts, package, &edges, &mut report);
+    settle_summaries(&mut env, &facts, package, &edges, &mut report, going)?;
     // Edition 0.3 (ADR 0100 rule 3): the functions whose inferred failure rests on code in
     // error, once the capabilities of their operations are inferred.
     let in_error = dead::in_error(&env, &collected);
@@ -865,6 +891,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             let mut unused = authority::Collected::default();
             for module in 0..package.modules.len() {
                 if env.reports(module) {
+                    going()?;
                     check::module(
                         &mut env,
                         &facts,
@@ -953,7 +980,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
                 break;
             }
             env.site_labels_read = true;
-            settle_summaries(&mut env, &facts, package, &edges, &mut report);
+            settle_summaries(&mut env, &facts, package, &edges, &mut report, going)?;
         }
     }
     // ADR 0117 amendment of 2026-12-11 (B): the depth floor after each call of code a started
@@ -966,6 +993,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         let mut unused = authority::Collected::default();
         for module in 0..package.modules.len() {
             if env.reports(module) {
+                going()?;
                 check::module(
                     &mut env,
                     &facts,
@@ -997,6 +1025,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     let mut unused = authority::Collected::default();
     for module in 0..package.modules.len() {
         if env.reports(module) {
+            going()?;
             check::module(
                 &mut env,
                 &facts,
@@ -1029,6 +1058,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         let mut scratch = Report::new(&standard.sources);
         let mut standard_findings = Findings::default();
         for module in env.prelude..env.modules.len() {
+            going()?;
             check::module(
                 &mut env,
                 &facts,
@@ -1058,6 +1088,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         );
         findings.standard_records = standard_findings.records;
     }
+    going()?;
     // ADR 0126 rules 4 and 5: the package's constants, evaluated once, in dependency order.
     {
         let ids: Vec<usize> = (0..env.constants.len())
@@ -1087,6 +1118,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             &mut report,
         );
     }
+    going()?;
     authority::testing_installs(&findings, &mut report, |span| env.edition_at(span));
     // Edition 0.3: no release is reachable from a call into a boundary (ADR 0093 rule 8).
     crossing::releases(&env, &findings, &mut report);
@@ -1109,6 +1141,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     authority::drive_state_units(&env, package.settings, &mut report);
     let drive_units = authority::drive_units(&env, package.settings);
     authority::serve_functions(&env, package.settings, &mut report);
+    going()?;
     // `L_res` of the checked package, computed once for every site that joins it (ADR 0116 P9).
     let residue = timing::residue_of(&env, &findings);
     authority::drive_timing(&env, &findings, package.settings, &residue, &mut report);
@@ -1187,11 +1220,13 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     findings
         .obligations
         .dedup_by(|a, b| a.0 == ObligationKind::EffectCondition && a == b);
+    going()?;
     let headers = headers(&env);
     let handler_headers = handler_headers(&env);
     // S-39: the calls and operations under a raised program counter whose running can append
     // events of its own are `quiet` too.
     flow::close_quiet(&env, &mut findings);
+    going()?;
     let (mut program, gaps) = elab::program(&env, &findings, package.sources, &standard.sources);
     // INVARIANT: the Core IR that `authority::limit_timing` reads labels off is the one that is
     // verified and run, but for the names of the labeled constants; checked in a debug build for
@@ -1208,6 +1243,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         "the names of the constants change the Core IR of the package"
     );
     program.entry = host_entry(package);
+    going()?;
     // ADR 0103: the pending `refinement` obligations of the flows into refined positions,
     // decided by the rule tier 1 uses (#615).
     #[cfg(test)]
@@ -1363,6 +1399,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             ));
         }
     }
+    going()?;
     let index = index::build(&env, &findings);
     // ADR 0091 decision 5: elaborated only on request, after the program, and read by nothing
     // but `una core --with-rejected`.
@@ -1424,7 +1461,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         file_state: env.file_state.clone(),
         diagnostics: report.diagnostics,
     };
-    (check, rejected)
+    Ok((check, rejected))
 }
 
 /// The headers of the functions of the modules that report, after inference.
@@ -1990,16 +2027,18 @@ struct PassOne {
 /// Pass 1 over every module: collects what the inference of headers needs into `collected`, and
 /// starts the result summaries and the label variables of `edit` bindings. Its diagnostics are
 /// dropped.
-fn pass_one(
+fn pass_one<E>(
     env: &mut Env<'_>,
     facts: &facts::KindFacts,
     package: &PackageInput<'_>,
     collected: &mut authority::Collected,
-) -> PassOne {
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<PassOne, E> {
     let mut scratch = Report::new(package.sources);
     let mut findings = Findings::default();
     for module in 0..package.modules.len() {
         if env.reports(module) {
+            going()?;
             check::module(
                 env,
                 facts,
@@ -2012,7 +2051,7 @@ fn pass_one(
         }
     }
     env.opaque_plain = opaque_plain(env, &findings.edges);
-    PassOne {
+    Ok(PassOne {
         edges: findings
             .edges
             .iter()
@@ -2025,7 +2064,7 @@ fn pass_one(
         // The depth floor of a started task needs the labels of the check points of the whole
         // package, so pass 2 is probed for it.
         depths: switch::runs_tasks(env, &findings, package.settings.serve.is_some()),
-    }
+    })
 }
 
 /// Whether pass 1 over every module, run once more, leaves the summaries, the raises of `of`
@@ -2042,9 +2081,17 @@ fn one_more_round_changes_nothing(
     env.edit_labels_changed = false;
     env.summaries_grew = false;
     let mut unused = authority::Collected::default();
-    pass_one(env, facts, package, &mut unused);
+    // A hook that cannot stop: this runs in a debug build only, and answers with a `bool`.
+    let going = &mut || Ok::<(), Infallible>(());
+    match pass_one(env, facts, package, &mut unused, going) {
+        Ok(_) => {}
+        Err(never) => match never {},
+    }
     if env.site_labels_read {
-        solve_labels(env, facts, package);
+        match solve_labels(env, facts, package, going) {
+            Ok(()) => {}
+            Err(never) => match never {},
+        }
     }
     !env.edit_labels_changed && !env.summaries_grew
 }
@@ -2067,17 +2114,18 @@ fn raises(
 /// of a site. The summaries count the site labels, and the solutions count the summaries but no
 /// site label ([`solve_labels`]); both grow with each other, so the two steps in turn reach the
 /// least pair, whatever the order. Edition 0.1 has neither.
-fn settle_summaries(
+fn settle_summaries<E>(
     env: &mut Env<'_>,
     facts: &facts::KindFacts,
     package: &PackageInput<'_>,
     edges: &[(usize, usize)],
     report: &mut Report<'_>,
-) {
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<(), E> {
     if package.settings.edition < Edition::V0_2 {
-        return;
+        return Ok(());
     }
-    summary_fixpoint(env, facts, package.sources, edges);
+    summary_fixpoint(env, facts, package.sources, edges, going)?;
     // ADR 0075 rule 5: once the summaries are final, pass 1 runs once more over the
     // declarations, so the label variables of editable bindings count every callee's final
     // summary. Its diagnostics and what it collects are dropped. Should that change a
@@ -2117,19 +2165,25 @@ fn settle_summaries(
             break;
         }
         env.edit_labels_changed = false;
-        solve_labels(env, facts, package);
+        solve_labels(env, facts, package, going)?;
         if !env.edit_labels_changed {
             break;
         }
-        summary_fixpoint(env, facts, package.sources, edges);
+        summary_fixpoint(env, facts, package.sources, edges, going)?;
     }
+    Ok(())
 }
 
 /// Pass 1 once more over the package, to solve the label variables of editable bindings under
 /// the summaries as they are (ADR 0075 rule 5), with every site label read as `public`: the
 /// labels of `within`, `first of` and `Clock` readings and the file-state label are set aside
 /// for it, and put back. What it adds to a summary is below what the summary has with them.
-fn solve_labels(env: &mut Env<'_>, facts: &facts::KindFacts, package: &PackageInput<'_>) {
+fn solve_labels<E>(
+    env: &mut Env<'_>,
+    facts: &facts::KindFacts,
+    package: &PackageInput<'_>,
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<(), E> {
     let read = std::mem::replace(&mut env.site_labels_read, false);
     let within_timing = std::mem::take(&mut env.within_timing);
     let clock_timing = std::mem::take(&mut env.clock_timing);
@@ -2139,6 +2193,7 @@ fn solve_labels(env: &mut Env<'_>, facts: &facts::KindFacts, package: &PackageIn
     let mut collected = authority::Collected::default();
     for module in 0..package.modules.len() {
         if env.reports(module) {
+            going()?;
             check::module(
                 env,
                 facts,
@@ -2154,6 +2209,7 @@ fn solve_labels(env: &mut Env<'_>, facts: &facts::KindFacts, package: &PackageIn
     env.within_timing = within_timing;
     env.clock_timing = clock_timing;
     env.file_state = file_state;
+    Ok(())
 }
 
 /// The least fixpoint of the result summaries of the generic functions (ADR 0067 L2): over
@@ -2161,12 +2217,13 @@ fn solve_labels(env: &mut Env<'_>, facts: &facts::KindFacts, package: &PackageIn
 /// are checked again until none of their summaries grows. Summaries only grow, over finitely
 /// many positions and type parameters, so each loop ends, and a function is checked again
 /// only with its own component.
-fn summary_fixpoint(
+fn summary_fixpoint<E>(
     env: &mut Env<'_>,
     facts: &facts::KindFacts,
     sources: &SourceDb,
     edges: &[(usize, usize)],
-) {
+    going: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<(), E> {
     let generic: std::collections::BTreeSet<usize> = env
         .functions
         .iter()
@@ -2205,6 +2262,7 @@ fn summary_fixpoint(
         let mut queue: std::collections::VecDeque<usize> = component.iter().copied().collect();
         let mut queued = members.clone();
         while let Some(function) = queue.pop_front() {
+            going()?;
             queued.remove(&function);
             let before = summary::size(env, function);
             // A check that changes the solution of a label variable is followed by one more,
@@ -2237,6 +2295,7 @@ fn summary_fixpoint(
             }
         }
     }
+    Ok(())
 }
 
 /// Collects diagnostics, with the sources their spans point into.

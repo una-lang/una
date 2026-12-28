@@ -230,3 +230,35 @@ Q1 to Q5: answered (a), Owner decision 173 (2026-12-21). Q6: answered (a), Owner
 - **Windows paths** (ADR 0143): the drive, UNC and `\\?\` forms of rule 2.2 follow the general rule; how `std::fs::canonicalize` behaves for them on the target was not checked.
 - **Whether a macOS sandbox profile** could confine the server and still meet ADR 0124's outer minimum for its solver children (rule 2.8) was not tried.
 - **Host behavior:** how Claude Code, Cursor and other hosts treat `readOnlyHint`, `isError` and `outputSchema` was not checked.
+
+## Amendment (2026-12-24, Accepted): the code, `server/discover` and a cancelled call (#3421)
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 212). The accepted text of this record above this amendment is unchanged; where they differ, this amendment governs.
+- Issues: #3421, #3422, #3423.
+
+### 1. The code is U7018
+
+ADR 0145 rule 9, accepted on 2026-12-10, gives U7017 to the warning on a package of an edition that an accepted plan retires. ADR 0121 rule 16 (e) and ADR 0144 name it with that meaning. The code of this record is the next one, U7018.
+
+- **Rule 5.3, old:** "The next free code of the project domain, U7017 (`spec/13:279` ends at U7016), "a message of the client that `una mcp` refuses", with the shape of U7016 and its `limit` key."
+- **Rule 5.3, new:** "The code U7018 of the project domain, "a message of the client that `una mcp` refuses", with the shape of U7016 and its `limit` key. U7017 is the code of ADR 0145 rule 9."
+
+"U7017" also reads "U7018" in the four other places of this record that name it: twice in rule 7.2, once in the transport tests and once in implementation card 2. Rule 3.4 names no number and does not change.
+
+### 2. `server/discover` is one of the methods
+
+Revision `2026-07-28` says of `server/discover`: "Servers **MUST** implement it."
+
+- **Rule 1.2, old:** "`ping`, `tools/list`, `tools/call` and `notifications/cancelled` (with `requestId`), under the revision of rule 4.3."
+- **Rule 1.2, new:** "`server/discover`, `ping`, `tools/list`, `tools/call` and `notifications/cancelled` (with `requestId`), under the revision of rule 4.3. `server/discover` belongs to revision `2026-07-28` only. Its answer is fixed for a release: the revisions served, the `tools` capability, the name and version of the server, and its instructions. It holds no text of the project."
+
+Every method that rule 1.2 does not name is still answered with -32601.
+
+### 3. A call that the client cancelled gets no response
+
+Revision `2026-07-28` says of a cancelled request, for the stdio transport, that servers "**MUST NOT** send any further messages for it".
+
+- **Rule 5.2, old:** "A cancelled call returns a JSON-RPC error and never a partial document"
+- **Rule 5.2, new:** "A call that the client cancelled gets no response, in either revision, whether it was running or waiting. A call that ends by its time limit or with the session gets a JSON-RPC error. Neither ever gets a partial document"
+- **Conformance test 3, old:** "`notifications/cancelled` during a tier-1 `check` ends its solver children (no child survives the call) and returns an error, not a document."
+- **Conformance test 3, new:** "`notifications/cancelled` during a tier-1 `check` ends its solver children (no child survives the call), and no response is sent for that call; the next call is served. A call past its time limit returns an error, not a document."

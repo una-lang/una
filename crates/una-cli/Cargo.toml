@@ -23,6 +23,7 @@ una-http.workspace = true
 una-interp.workspace = true
 una-link.workspace = true
 una-lsp.workspace = true
+una-mcp.workspace = true
 una-project.workspace = true
 una-report.workspace = true
 una-syntax.workspace = true
