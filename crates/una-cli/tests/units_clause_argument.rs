@@ -55,6 +55,10 @@ fn printing(edition: &str) -> PathBuf {
     };
     let version = edition.replace('_', ".");
     rewrite("ita.una", "edition 0.6", &format!("edition {version}"));
+    if edition != "0_6" {
+        // The lock of an edition up to 0.5 pins the encoding of those editions (ADR 0147).
+        rewrite("ita.lock", "una-smt-2", "una-smt-1");
+    }
     if edition == "0_4" {
         rewrite("src/width.una", "\n  const ", "\n  let ");
     }
