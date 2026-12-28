@@ -22,6 +22,12 @@
 //!
 //! The module `clashes` derives the clashes of the pairs `0.3` to `0.4` and `0.4` to `0.5` from
 //! the compiler's own tables, so that a clash that a record forgot fails (#2901).
+//!
+//! Each difference of those two pairs has a kind, `New`, `Stricter` or `Looser` (rule 11), and a
+//! `Stricter` one cites its clash in the edition ledger. `NEW_PACKAGES` adds a `New` package for
+//! each construct that no package of the conformance suite writes in the edition before. The
+//! coverage check fails for a ledger entry with no `New` package, and for a clash with neither a
+//! `Stricter` package nor a generated program (#2902).
 
 // Tests may unwrap freely (compiler/conventions.md §1).
 #![allow(
@@ -37,70 +43,107 @@ mod pinned_una;
 #[path = "editions/clashes.rs"]
 mod clashes;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use clashes::{Pair, TO_0_4, TO_0_5};
 use serde_json::Value;
 use una_project::Edition;
+use una_project::ledger::{Construct, Entry};
 
-/// An edition `0.3` package whose output in edition `0.4` differs by design: the diagnostics a
-/// rule that targets edition `0.4` adds, and those it removes, a code and `file:line:col` each.
-struct Difference04 {
+/// The kind of a difference between two editions (ADR 0121 rule 11).
+enum Change {
+    /// The package writes these constructs of the later edition: the earlier one refuses it, and
+    /// the later one reads it, with a result of its own.
+    New(&'static [Construct]),
+    /// The later edition refuses what the earlier one accepts.
+    Stricter(Cause),
+    /// The later edition accepts what the earlier one refuses, or refuses it at a later point or
+    /// with another message. The text is the rule, or the ledger id of its clash.
+    Looser(&'static str),
+}
+
+/// What a `Stricter` difference cites.
+enum Cause {
+    /// The ledger ids of its clashes, as rule 11 asks.
+    Ledger(&'static [&'static str]),
+    /// The rule that makes the later edition stricter, for a rule that no construct of the
+    /// ledger carries, as an entry of `EXPECTED_DIFFERENCES_0_6` cites its decision.
+    Record(&'static str),
+}
+
+/// A package whose output in an edition differs by design from its output in the edition before:
+/// the kind of the difference, the diagnostics the later edition adds and those it removes, a
+/// code and `file:line:col` each.
+struct Difference {
     /// The package, relative to `tests/conformance`.
     case: &'static str,
-    /// The diagnostics edition `0.4` reports and edition `0.3` does not.
+    /// The kind of the difference.
+    change: Change,
+    /// The diagnostics the later edition reports and the earlier one does not.
     added: &'static [(&'static str, &'static str)],
-    /// The diagnostics edition `0.3` reports and edition `0.4` does not.
+    /// The diagnostics the earlier edition reports and the later one does not.
     removed: &'static [(&'static str, &'static str)],
 }
 
 /// The edition `0.3` packages whose output in edition `0.4` differs by design. The rules of ADRs
 /// 0119 and 0120 are no longer among them: ADR 0139 rule 6 moves them to edition `0.5`, so their
 /// packages are in `EXPECTED_DIFFERENCES_0_5`.
-const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
+const EXPECTED_DIFFERENCES_0_4: &[Difference] = &[
     // ADR 0116 rule 0: `within` is a reserved word, so the function of that name is U0103 at
     // its declaration, and the module that no longer parses reports no U4002 in its body (a case
     // of edition 0.2 moved to 0.3, ADR 0140 rule 20; its edition 0.1 twin was deleted, rule 18).
-    Difference04 {
+    Difference {
         case: "security/s17_checked_reads_secret",
+        change: Change::Stricter(Cause::Ledger(&["0116-within-name"])),
         added: &[("U0103", "src/main.una:17:5")],
         removed: &[("U4002", "src/main.una:20:3")],
     },
     // ADR 0073 J5, the same rule as `security/json_labels_0_3` below, in a case of edition 0.2
     // moved to 0.3 (ADR 0140 rule 20).
-    Difference04 {
+    Difference {
         case: "security/json_labels",
+        change: Change::Looser("ADR 0073 J5, amendment of 2026-11-09 (#917)"),
         added: &[("U4001", "src/json_labels.una:25:43")],
         removed: &[("U4001", "src/json_labels.una:25:47")],
     },
     // ADR 0073 J5, accepted amendment of 2026-11-09 (#917): a `Json` constructor accepts a
     // labeled argument from edition 0.4 and labels its result, so the U4001 at the argument
     // moves to where the `secret Json` meets the declared `Json` result.
-    Difference04 {
+    Difference {
         case: "security/json_labels_0_3",
+        change: Change::Looser("ADR 0073 J5, amendment of 2026-11-09 (#917)"),
         added: &[("U4001", "src/json_labels_0_3.una:25:43")],
         removed: &[("U4001", "src/json_labels_0_3.una:25:47")],
     },
     // ADR 0116 amendment of 2026-11-09 (#898, C1, C6): a reading of `Clock.now` carries its
     // timing label from edition 0.4, so the handler's `op count`, which returns one as the plain
     // `Int` its operation declares, is U4001 there (moved from a loose file, ADR 0140 rule 20).
-    Difference04 {
+    Difference {
         case: "authority/host_in_given_arg",
+        change: Change::Stricter(Cause::Record(
+            "ADR 0116, amendment of 2026-11-09 (#898, C1, C6)",
+        )),
         added: &[("U4001", "src/host_in_given_arg.una:16:16")],
         removed: &[],
     },
     // ADR 0116 amendment of 2026-11-09 (#898, C1, C6): a reading of `Clock.now` carries its
     // timing label from edition 0.4, so the elapsed time of work on a `secret` prints no more.
-    Difference04 {
+    Difference {
         case: "security/clock_reading_edition_0_3",
+        change: Change::Stricter(Cause::Record(
+            "ADR 0116, amendment of 2026-11-09 (#898, C1, C6)",
+        )),
         added: &[("U4003", "src/leak.una:15:18")],
         removed: &[],
     },
     // `spec/07 §7` rule 8: from edition 0.4 a value of another type that a `when` on a value of a
     // type parameter `T` gives has the label `T*`, where it had `T`. What it decides carries that
     // label to the caller, and to an update of a binding of type `T` under it.
-    Difference04 {
+    Difference {
         case: "security/when_type_parameter_choice_0_3",
+        change: Change::Stricter(Cause::Record("`spec/07 §7` rule 8")),
         added: &[
             ("U4001", "src/rules.una:23:9"),
             ("U4001", "src/rules.una:26:31"),
@@ -108,8 +151,9 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
         removed: &[],
     },
     // The same rule: a computation that starts from such a value is accepted from edition 0.4.
-    Difference04 {
+    Difference {
         case: "security/when_type_parameter_computed_0_3",
+        change: Change::Looser("`spec/07 §7` rule 8"),
         added: &[],
         removed: &[
             ("U4001", "src/rules.una:13:37"),
@@ -119,47 +163,54 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
         ],
     },
     // ADR 0123 rule 0 (`spec/31 §1`): `std.host` exports `HttpServer` from edition 0.4.
-    Difference04 {
+    Difference {
         case: "names/host_server_import_0_3",
+        change: Change::New(&[Construct::HttpServer]),
         added: &[],
         removed: &[("U1001", "src/m.una:6:18")],
     },
     // ADR 0116 rule 12: `HttpError.Interrupted` is a variant from edition 0.4, and so is
     // `RateLimited` (ADR 0117 rule 8), which the `when` then lacks.
-    Difference04 {
+    Difference {
         case: "names/http_interrupted_0_3",
+        change: Change::New(&[Construct::ForEver]),
         added: &[("U2007", "src/poll.una:9:3")],
         removed: &[("U1001", "src/poll.una:18:8")],
     },
     // ADR 0117 rule 8: `HttpError.RateLimited` is a variant from edition 0.4, and so is
     // `Interrupted` (ADR 0116 rule 12), which the `when` then lacks.
-    Difference04 {
+    Difference {
         case: "names/http_rate_limited_0_3",
+        change: Change::New(&[Construct::GrantLimits]),
         added: &[("U2007", "src/poll.una:9:3")],
         removed: &[("U1001", "src/poll.una:18:8")],
     },
     // ADR 0117 rule 9 (`spec/27 §10`): `std.limit` is an importable module from edition 0.4.
-    Difference04 {
+    Difference {
         case: "names/limit_0_3",
+        change: Change::New(&[Construct::Limiter]),
         added: &[],
         removed: &[("U1001", "src/gate.una:6:8")],
     },
     // ADR 0123 rule 21 (`spec/31 §8`): `test_request` is a name of `std.testing` from edition
     // 0.4.
-    Difference04 {
+    Difference {
         case: "names/test_request_import_0_3",
+        change: Change::New(&[Construct::HttpServer]),
         added: &[],
         removed: &[("U1001", "src/m.una:6:21")],
     },
     // ADR 0117 rule 6: `first of` is an expression from edition 0.4.
-    Difference04 {
+    Difference {
         case: "syntax/first_of_before_0_4",
+        change: Change::New(&[Construct::FirstOf]),
         added: &[],
         removed: &[("U0101", "src/late.una:10:17")],
     },
     // ADR 0116 rule 0: `diverges` and `within` are reserved words.
-    Difference04 {
+    Difference {
         case: "syntax/long_running_words_in_0_3",
+        change: Change::Stricter(Cause::Ledger(&["0116-diverges-name", "0116-within-name"])),
         added: &[
             ("U0103", "src/words03.una:8:7"),
             ("U0103", "src/words03.una:9:7"),
@@ -172,8 +223,9 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
     // declaration and at each call; a module that does not parse has no canonical form, so the
     // line over 100 columns that `una migrate` cannot rewrap is U7001 (a case of edition 0.2
     // moved to 0.3, ADR 0140 rule 20).
-    Difference04 {
+    Difference {
         case: "runtime/constraint_native",
+        change: Change::Stricter(Cause::Ledger(&["0116-within-name"])),
         added: &[
             ("U7001", "src/constraint_native.una:22:1"),
             ("U0103", "src/constraint_native.una:25:1"),
@@ -183,8 +235,9 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
         removed: &[],
     },
     // ADR 0116 rule 5: `stop when` and `skip` are statements from edition 0.4.
-    Difference04 {
+    Difference {
         case: "syntax/loop_exits_before_0_4",
+        change: Change::New(&[Construct::StopSkip]),
         added: &[],
         removed: &[("U0101", "src/before.una:10:10")],
     },
@@ -192,36 +245,42 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
     // and an identifier from edition 0.4. A name `example` is accepted there, and an `example`
     // declaration loses its U0103 and rewrite: it is the ordinary syntax error of a name at
     // column 1 followed by a text literal, and its body is no longer read as a test's.
-    Difference04 {
+    Difference {
         case: "fmt/example_in_0_3_untouched",
+        change: Change::Looser("ADR 0105, amendment of 2026-11-05"),
         added: &[("U0101", "src/m.una:8:9")],
         removed: &[("U0103", "src/m.una:8:1")],
     },
-    Difference04 {
+    Difference {
         case: "names/example_name_0_3",
+        change: Change::Looser("ADR 0105, amendment of 2026-11-05"),
         added: &[],
         removed: &[("U0101", "src/m.una:8:7")],
     },
-    Difference04 {
+    Difference {
         case: "syntax/example_in_0_3",
+        change: Change::Looser("ADR 0105, amendment of 2026-11-05"),
         added: &[("U0101", "src/m.una:8:9")],
         removed: &[("U0103", "src/m.una:8:1")],
     },
-    Difference04 {
+    Difference {
         case: "syntax/example_recovery_0_3",
+        change: Change::Looser("ADR 0105, amendment of 2026-11-05"),
         added: &[("U0101", "src/m.una:9:9")],
         removed: &[("U0103", "src/m.una:9:1"), ("U1001", "src/m.una:11:20")],
     },
     // ADR 0116 rule 19: an example's `stop after` line exists from edition 0.4.
-    Difference04 {
+    Difference {
         case: "syntax/stop_after_before_0_4",
+        change: Change::New(&[Construct::StopAfter]),
         added: &[],
         removed: &[("U0101", "src/before.una:11:3")],
     },
     // ADR 0116 rule 5 (spec/26 §3 rule 1, #1807): `stop` and `skip` are statements from
     // edition 0.4 and names before it.
-    Difference04 {
+    Difference {
         case: "syntax/bare_stop_skip_before_0_4",
+        change: Change::New(&[Construct::StopSkip]),
         added: &[("U2040", "src/loops.una:11:5")],
         removed: &[
             ("U1001", "src/loops.una:10:5"),
@@ -229,40 +288,46 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
         ],
     },
     // The same rule; a case of edition 0.2 moved to 0.3 (ADR 0140 rule 20).
-    Difference04 {
+    Difference {
         case: "syntax/bare_stop_before_0_4_edition_0_2",
+        change: Change::New(&[Construct::StopSkip]),
         added: &[],
         removed: &[("U1001", "src/loops.una:9:5")],
     },
-    Difference04 {
+    Difference {
         case: "syntax/stop_skip_bound_before_0_4",
+        change: Change::Stricter(Cause::Ledger(&["0116-stop-skip-statement"])),
         added: &[
             ("U2034", "src/names.una:11:5"),
             ("U2034", "src/names.una:13:5"),
         ],
         removed: &[],
     },
-    Difference04 {
+    Difference {
         case: "syntax/stop_when_before_0_4",
+        change: Change::New(&[Construct::StopSkip]),
         added: &[],
         removed: &[("U0101", "src/loops.una:9:10")],
     },
     // ADR 0117 rules 1 and 2: `tasks` and `start` are statements from edition 0.4.
-    Difference04 {
+    Difference {
         case: "syntax/tasks_before_0_4",
+        change: Change::New(&[Construct::TasksStart]),
         added: &[],
         removed: &[("U0101", "src/late.una:11:5")],
     },
     // ADR 0116 rule 7: `for until` is a loop form from edition 0.4.
-    Difference04 {
+    Difference {
         case: "syntax/until_before_0_4",
+        change: Change::New(&[Construct::ForUntil]),
         added: &[],
         removed: &[("U0101", "src/before.una:9:13")],
     },
     // ADR 0117 rule 13: `e within d` is an expression from edition 0.4, and there its unitless
     // deadline `5` is refused where a duration is required.
-    Difference04 {
+    Difference {
         case: "syntax/within_before_0_4",
+        change: Change::New(&[Construct::Within]),
         added: &[("U2028", "src/late.una:10:26")],
         removed: &[("U0101", "src/late.una:10:19")],
     },
@@ -273,23 +338,33 @@ const EXPECTED_DIFFERENCES_0_4: &[Difference04] = &[
 /// `0.4` to edition `0.5`. Each is the edition `0.4` twin of an edition `0.3` package that this
 /// comparison made with edition `0.4` before the move (ADR 0119 and ADR 0120, amendments of
 /// 2026-11-06: "each comparison with edition `0.3` is made with edition `0.4`").
-const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
+const EXPECTED_DIFFERENCES_0_5: &[Difference] = &[
     // ADR 0126 rule 1: a module constant exists from edition 0.5.
-    Difference04 {
+    Difference {
         case: "syntax/module_constant_before_0_5",
+        change: Change::New(&[Construct::ModuleConstants]),
         added: &[],
         removed: &[("U0101", "src/m.una:6:7")],
     },
     // ADR 0119 rule 0: `std.collections` is an importable module from edition 0.5.
-    Difference04 {
+    Difference {
         case: "names/collections_import_0_4",
+        change: Change::New(&[Construct::Collections]),
         added: &[],
         removed: &[("U1001", "src/m.una:6:8")],
     },
     // ADR 0120 rule 4 (`spec/29 §18` rule 6, `§16` rule 5): the built-in `to_f32` and
     // `to_decimal` resolve ahead of a package function of their name from edition 0.5.
-    Difference04 {
+    Difference {
         case: "names/conversion_functions_in_0_4",
+        change: Change::Stricter(Cause::Ledger(&[
+            "0120-to-f32-integer",
+            "0120-to-f32-f64",
+            "0120-to-f32-parameter",
+            "0120-to-decimal-integer",
+            "0120-to-decimal-float",
+            "0120-to-decimal-parameter",
+        ])),
         added: &[
             ("U1002", "src/a.una:3:5"),
             ("U1002", "src/b.una:3:5"),
@@ -302,42 +377,48 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
     },
     // ADR 0120 rule 36 (`spec/29 §17` rule 9): from edition 0.5 the built-in `to_finite` of a
     // dense value resolves ahead of a package function that can take one.
-    Difference04 {
+    Difference {
         case: "names/to_finite_generic_function_in_0_4",
+        change: Change::Stricter(Cause::Ledger(&["0120-to-finite-dense"])),
         added: &[("U1002", "src/m.una:6:5")],
         removed: &[],
     },
     // ADR 0120 (`spec/29 §16`): `Decimal[s]` is a type from edition 0.5.
-    Difference04 {
+    Difference {
         case: "names/decimal_edition_0_4",
+        change: Change::New(&[Construct::Decimal]),
         added: &[],
         removed: &[("U0101", "src/m.una:6:22")],
     },
     // ADR 0120 rule 15 (`spec/29 §18` rule 6): `to_decimal` of an `F32` exists from edition
     // 0.5, where it gives the `Option[Decimal[2]]` that this function's `Option[Int]` refuses.
-    Difference04 {
+    Difference {
         case: "names/decimal_f32_conversions_in_0_4",
+        change: Change::New(&[Construct::Decimal, Construct::F32]),
         added: &[("U2001", "src/m.una:7:36")],
         removed: &[("U1001", "src/m.una:7:14"), ("U1001", "src/m.una:7:69")],
     },
     // ADR 0120 rule 15 (`spec/29 §16` rule 5): `to_f32()` of a `Decimal[2]` exists from
     // edition 0.5, where it gives the `F32` that this function's `Int` refuses.
-    Difference04 {
+    Difference {
         case: "names/decimal_to_f32_in_0_4",
+        change: Change::New(&[Construct::Decimal, Construct::F32]),
         added: &[("U2001", "src/m.una:6:36")],
         removed: &[("U0101", "src/m.una:6:23")],
     },
     // ADR 0119 rule 18: a package function `update` whose first parameter is a `Map`.
-    Difference04 {
+    Difference {
         case: "names/map_update_function_in_0_4",
+        change: Change::Stricter(Cause::Ledger(&["0119-map-update"])),
         added: &[("U1002", "src/a.una:6:5")],
         removed: &[],
     },
     // ADR 0120 rule 1: `F32`, `Decimal`, `Complex`, `Array`, `Matrix`, `Tensor` and `Lu` are
     // built-in names from edition 0.5, so a kind, variant or unit of one of those names is
     // refused there.
-    Difference04 {
+    Difference {
         case: "names/numeric_names_in_0_4",
+        change: Change::Stricter(Cause::Ledger(&["0120-type-names"])),
         added: &[
             ("U1002", "src/m.una:6:10"),
             ("U1002", "src/m.una:8:10"),
@@ -351,8 +432,14 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
     },
     // ADR 0120: the names of the numeric foundation resolve from edition 0.5, where
     // `as_decimal` returns the `Option[Decimal[2]]` that edition 0.4 cannot write.
-    Difference04 {
+    Difference {
         case: "names/numerics_in_0_4",
+        change: Change::New(&[
+            Construct::Decimal,
+            Construct::Dense,
+            Construct::F32,
+            Construct::Complex,
+        ]),
         added: &[("U2001", "src/m.una:17:38")],
         removed: &[
             ("U1001", "src/m.una:11:13"),
@@ -365,15 +452,17 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
     },
     // ADR 0137 rule 1 (`spec/01 §5`): `const` and `var` are keywords of edition 0.5, so the
     // bindings edition 0.4 refuses are accepted there.
-    Difference04 {
+    Difference {
         case: "syntax/const_var_in_0_4",
+        change: Change::New(&[Construct::ConstVar]),
         added: &[],
         removed: &[("U0101", "src/m.una:9:9"), ("U0103", "src/m.una:14:3")],
     },
     // ADR 0120 rule 1 (`spec/01 §5`): `simd` is reserved before edition 0.5 and an identifier
     // from it.
-    Difference04 {
+    Difference {
         case: "syntax/simd_word_in_0_4",
+        change: Change::Looser("0120-simd-word"),
         added: &[],
         removed: &[
             ("U0103", "src/simd04.una:9:7"),
@@ -383,21 +472,24 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
     // ADR 0120 rule 1 and its amendment of 2026-12-20 (#3409): `simd` is reserved before edition
     // 0.5, so `simd required` is U0103 at `simd` in edition 0.4; edition 0.5 frees the word but
     // has no `simd required` clause, which is edition 0.6, so the same clause is U0101 there.
-    Difference04 {
+    Difference {
         case: "syntax/simd_required_in_0_4",
+        change: Change::Looser("0120-simd-word"),
         added: &[("U0101", "src/lanes.una:8:3")],
         removed: &[("U0103", "src/lanes.una:8:3")],
     },
     // ADR 0122 rule 49 (#2260): the dependencies of edition 0.4 of the cases of a root of
     // edition 0.5, each checked alone here, use or clash with names of edition 0.5; under their
     // root they keep their own edition's result, which the cases expect.
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_array_in_0_5_error/deps/util",
+        change: Change::New(&[Construct::Dense]),
         added: &[],
         removed: &[("U2002", "src/text.una:3:13")],
     },
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_f32_in_0_5_error/deps/util",
+        change: Change::New(&[Construct::F32]),
         added: &[],
         removed: &[
             ("U1001", "src/text.una:3:13"),
@@ -406,18 +498,21 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
     },
     // #2295: the type checker of a module of edition 0.4 has none of the upper-case names of
     // edition 0.5 either; in edition 0.5 they are the built-ins, with their own errors.
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_complex_arity_error/deps/util",
+        change: Change::New(&[Construct::Complex]),
         added: &[("U2003", "src/text.una:3:13")],
         removed: &[("U1001", "src/text.una:3:13")],
     },
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_f32_refinement_error/deps/util",
+        change: Change::New(&[Construct::F32]),
         added: &[("U2001", "src/text.una:3:36")],
         removed: &[("U1001", "src/text.una:3:21")],
     },
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_finite_rounding_error/deps/util",
+        change: Change::New(&[Construct::Decimal, Construct::F32]),
         added: &[("U2001", "src/text.una:3:39")],
         removed: &[
             ("U1001", "src/text.una:3:15"),
@@ -425,50 +520,61 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
             ("U1001", "src/text.una:5:23"),
         ],
     },
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_in_0_5_own_rules/deps/util",
+        change: Change::Stricter(Cause::Ledger(&[
+            "0120-to-decimal-integer",
+            "0119-map-update",
+        ])),
         added: &[("U1002", "src/text.una:3:5"), ("U1002", "src/text.una:5:5")],
         removed: &[],
     },
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_to_decimal_import_error/deps/util",
+        change: Change::Stricter(Cause::Ledger(&["0120-to-decimal-integer"])),
         added: &[("U1002", "src/text.una:3:5")],
         removed: &[],
     },
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_to_finite_import_error/deps/util",
+        change: Change::Stricter(Cause::Ledger(&["0120-to-finite-dense"])),
         added: &[("U1002", "src/text.una:3:5")],
         removed: &[],
     },
     // The same rule by method syntax: `t.parse_decimal(scale: 2)`, `t.parse_f32()` and
     // `xs.array()` find no function of edition 0.5 in a module of edition 0.4 (U1001).
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_array_method_error/deps/util",
+        change: Change::New(&[Construct::Dense]),
         added: &[],
         removed: &[("U1001", "src/text.una:5:14")],
     },
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_parse_decimal_method_error/deps/util",
+        change: Change::New(&[Construct::Decimal]),
         added: &[],
         removed: &[("U1001", "src/text.una:5:27")],
     },
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_parse_f32_method_error/deps/util",
+        change: Change::New(&[Construct::F32]),
         added: &[],
         removed: &[("U1001", "src/text.una:5:27")],
     },
     // Kinds named `F32`, `Complex` and `Matrix`, valid in edition 0.4 and U1002 in edition 0.5;
     // their root of edition 0.5 is U1002 at each import.
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_f32_kind_import_error/deps/util",
+        change: Change::Stricter(Cause::Ledger(&["0120-type-names"])),
         added: &[
             ("U1002", "src/text.una:3:10"),
             ("U1002", "src/text.una:5:10"),
         ],
         removed: &[],
     },
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_4_matrix_kind_import_error/deps/util",
+        change: Change::Stricter(Cause::Ledger(&["0120-type-names"])),
         added: &[
             ("U1002", "src/text.una:3:10"),
             ("U2003", "src/text.una:5:15"),
@@ -477,14 +583,16 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
     },
     // ADR 0122 rule 49: a root of edition 0.4 cannot depend on a package of edition 0.5 (U7012);
     // as edition 0.5 it can.
-    Difference04 {
+    Difference {
         case: "project/ita_path_dep_0_5_in_0_4_error",
+        change: Change::Looser("ADR 0122 rule 49"),
         added: &[],
         removed: &[("U7012", "ita.una:6:3")],
     },
     // ADR 0120 (`spec/29 §17`): `Matrix`, `Tensor` and `Lu` are built in from edition 0.5.
-    Difference04 {
+    Difference {
         case: "types/dense_edition_0_4",
+        change: Change::Stricter(Cause::Ledger(&["0120-type-names"])),
         added: &[
             ("U1002", "src/dense.una:6:10"),
             ("U1002", "src/dense.una:8:10"),
@@ -495,8 +603,9 @@ const EXPECTED_DIFFERENCES_0_5: &[Difference04] = &[
     },
     // ADR 0120 rule 2 (`spec/29 §16`, #3366): range sugar with decimal bounds is of edition
     // 0.5, where `Decimal[s]` is a type.
-    Difference04 {
+    Difference {
         case: "types/decimal_range_sugar_edition_0_4",
+        change: Change::New(&[Construct::Decimal]),
         added: &[],
         removed: &[("U0101", "src/m.una:6:28")],
     },
@@ -707,7 +816,7 @@ fn every_edition_0_3_package_checks_the_same_in_edition_0_4() {
             (name, package)
         })
         .collect();
-    for Difference04 { case: name, .. } in EXPECTED_DIFFERENCES_0_4 {
+    for Difference { case: name, .. } in EXPECTED_DIFFERENCES_0_4 {
         assert!(
             cases.iter().any(|(case, _)| case == name),
             "{name} is not an edition 0.3 package"
@@ -1002,7 +1111,7 @@ fn every_edition_0_4_package_checks_the_same_in_edition_0_5() {
             (name, package)
         })
         .collect();
-    for Difference04 { case: name, .. } in EXPECTED_DIFFERENCES_0_5 {
+    for Difference { case: name, .. } in EXPECTED_DIFFERENCES_0_5 {
         assert!(
             cases.iter().any(|(case, _)| case == name),
             "{name} is not an edition 0.4 package"
@@ -2025,4 +2134,508 @@ fn a_dependency_of_edition_0_4_keeps_its_words_under_a_root_of_edition_0_5() {
             Some(message) => assert_eq!(messages, [message], "{case}"),
         }
     }
+}
+
+/// A package that writes constructs of an edition and that the conformance suite does not hold
+/// as a package of the edition before: its result there, and none in the construct's edition.
+struct NewPackage {
+    /// The constructs it writes.
+    constructs: &'static [Construct],
+    /// Its text.
+    source: Source,
+    /// Every diagnostic of the edition before, at tier 0, in reporting order.
+    before: &'static [(&'static str, &'static str)],
+}
+
+/// The text of a [`NewPackage`].
+enum Source {
+    /// A module `src/m.una`, the sections of `ita.una` it needs, and those of `una.toml` that
+    /// would say the same before edition `0.4`.
+    Module {
+        ita: &'static str,
+        toml: &'static str,
+        module: &'static str,
+    },
+    /// A package of the conformance suite in the construct's edition. In the edition before only
+    /// the edition line of its `ita.una` changes.
+    Conformance(&'static str),
+}
+
+/// The `New` packages of the constructs that no package of `EXPECTED_DIFFERENCES_0_4` and
+/// `EXPECTED_DIFFERENCES_0_5` writes, or that only a name of theirs stands for there.
+const NEW_PACKAGES: &[NewPackage] = &[
+    NewPackage {
+        constructs: &[Construct::Diverges],
+        source: Source::Module {
+            ita: "",
+            toml: "",
+            module: "module m
+
+pub watched(rounds: Int) -> Int
+  diverges
+=
+  rounds + 1
+",
+        },
+        before: &[("U0101", "src/m.una:4:3")],
+    },
+    // A `for ever` needs `diverges`, which edition 0.3 refuses first.
+    NewPackage {
+        constructs: &[Construct::Diverges, Construct::ForEver, Construct::StopSkip],
+        source: Source::Module {
+            ita: "",
+            toml: "",
+            module: "module m
+
+pub drained(queued: Int) -> Int
+  diverges
+=
+  let edit left = queued
+  for ever
+    stop when left < 1
+    left = left - 1
+  left
+",
+        },
+        before: &[("U0101", "src/m.una:4:3")],
+    },
+    NewPackage {
+        constructs: &[
+            Construct::Diverges,
+            Construct::ForEverWithin,
+            Construct::StdTime,
+        ],
+        source: Source::Module {
+            ita: "",
+            toml: "",
+            module: "module m
+
+import std.time (second)
+
+pub polls() -> Int
+  diverges
+=
+  let edit count = 0
+  for ever within 2 * second
+    count = count + 1
+  count
+",
+        },
+        before: &[("U1001", "src/m.una:3:8"), ("U0101", "src/m.una:6:3")],
+    },
+    NewPackage {
+        constructs: &[Construct::Drive],
+        source: Source::Module {
+            ita: "\ndrive\n  module m\n  ticks 16\n",
+            toml: "\n[drive]\nmodule = \"m\"\nticks = 16\n",
+            module: "module m
+
+import std.drive (Tick)
+
+pub init() -> Int = 0
+
+pub step(edit missed: Int, input: Tick) -> Unit
+=
+  missed = missed + input.missed
+",
+        },
+        before: &[
+            ("U1001", "src/m.una:3:8"),
+            ("U1001", "src/m.una:7:35"),
+            ("U7002", "una.toml:6:2"),
+        ],
+    },
+    NewPackage {
+        constructs: &[Construct::StdTime],
+        source: Source::Module {
+            ita: "",
+            toml: "",
+            module: "module m
+
+import std.time (Millisecond, second)
+
+pub lease() -> Int of Millisecond = 30 * second
+",
+        },
+        before: &[
+            ("U1001", "src/m.una:3:8"),
+            ("U2029", "src/m.una:5:23"),
+            ("U1001", "src/m.una:5:42"),
+        ],
+    },
+    NewPackage {
+        constructs: &[Construct::GrantLimits],
+        source: Source::Module {
+            ita: "\nrun\n  grants\n    http \"https://api.example.com\" get\n      at most 1 per minute\n",
+            toml: "\n[run]\ngrants = [\"http:https://api.example.com get at most 1 per minute\"]\n",
+            module: "module m
+
+pub retries() -> Int = 3
+",
+        },
+        before: &[("U7002", "una.toml:7:11")],
+    },
+    NewPackage {
+        constructs: &[Construct::HttpServer, Construct::Serve],
+        source: Source::Module {
+            ita: "\nrun\n  grants\n    serve \"http://127.0.0.1:8080\"\n\nserve\n  module m\n",
+            toml: "\n[serve]\nmodule = \"m\"\n",
+            module: "module m
+
+import std.host (Reply, Request)
+
+pub handle(request: internal Request) -> internal Reply = Reply(status: 204, headers: [], body: \"\")
+",
+        },
+        before: &[
+            ("U1001", "src/m.una:3:18"),
+            ("U1001", "src/m.una:3:25"),
+            ("U7002", "una.toml:6:2"),
+        ],
+    },
+    // The project files themselves: an `ita.una` that names edition 0.3 is refused as a whole,
+    // so its lock and its `needs` have no diagnostic of their own.
+    NewPackage {
+        constructs: &[
+            Construct::ItaManifest,
+            Construct::ItaLock,
+            Construct::Needs,
+        ],
+        source: Source::Conformance("project/ita_path_dep"),
+        before: &[("U7008", "ita.una:3:11")],
+    },
+    NewPackage {
+        constructs: &[Construct::MapUpdate],
+        source: Source::Module {
+            ita: "",
+            toml: "",
+            module: "module m
+
+pub counted(edit visits: Map[Text, Int], page: Text) -> Unit
+=
+  edit visits.update(key: page, initial: 0, change: fn(count: Int) -> count + 1)
+",
+        },
+        before: &[("U1001", "src/m.una:5:15")],
+    },
+    NewPackage {
+        constructs: &[Construct::Dense, Construct::Sum],
+        source: Source::Module {
+            ita: "",
+            toml: "",
+            module: "module m
+
+pub exposure(positions: Array[F64]) -> F64 = positions.sum()
+",
+        },
+        before: &[("U2002", "src/m.una:3:25"), ("U2001", "src/m.una:3:46")],
+    },
+    NewPackage {
+        constructs: &[Construct::Dense, Construct::Dot, Construct::ArgumentLabels],
+        source: Source::Module {
+            ita: "",
+            toml: "",
+            module: "module m
+
+pub weighted(prices: Array[F64], weights: Array[F64]) -> F64 = prices.dot(with: weights)
+",
+        },
+        before: &[("U0101", "src/m.una:3:75")],
+    },
+    NewPackage {
+        constructs: &[
+            Construct::Dense,
+            Construct::MatrixKernels,
+            Construct::ArgumentLabels,
+        ],
+        source: Source::Module {
+            ita: "",
+            toml: "",
+            module: "module m
+
+pub accumulated(edit total: Matrix[F64], left: Matrix[F64], right: Matrix[F64]) -> Unit
+=
+  edit total.add_product(of: left, and: right)
+",
+        },
+        before: &[("U0101", "src/m.una:5:36")],
+    },
+    NewPackage {
+        constructs: &[Construct::SimdName],
+        source: Source::Module {
+            ita: "",
+            toml: "",
+            module: "module m
+
+pub lanes(simd: Int) -> Int = simd * 2
+",
+        },
+        before: &[("U0103", "src/m.una:3:11"), ("U0103", "src/m.una:3:31")],
+    },
+];
+
+impl NewPackage {
+    /// The edition of its constructs, which is one.
+    fn edition(&self) -> Edition {
+        let edition = self.constructs[0].entry().edition;
+        for construct in self.constructs {
+            assert_eq!(construct.entry().edition, edition, "{construct:?}");
+        }
+        edition
+    }
+
+    /// Writes it at `root`, as a package of `edition`.
+    fn write(&self, root: &Path, edition: Edition) {
+        match self.source {
+            Source::Module { ita, toml, module } => {
+                std::fs::create_dir_all(root.join("src")).unwrap();
+                let sections = if edition >= Edition::V0_4 { ita } else { toml };
+                write_project(root, edition, sections);
+                std::fs::write(root.join("src/m.una"), module).unwrap();
+            }
+            Source::Conformance(case) => {
+                copy_dir(&conformance().join(case), root);
+                set_ita_edition(root, &format!("  edition {}", edition.name()));
+            }
+        }
+    }
+}
+
+/// The `code file:line:col` of each diagnostic of `package` in `edition`, checked at tier 0 in
+/// this process.
+fn new_package_as(package: &NewPackage, index: usize, edition: Edition) -> Vec<String> {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "editions-new-{}-{index}-{}",
+        std::process::id(),
+        edition.name()
+    ));
+    package.write(&root, edition);
+    let checked = una_cli::check(&root, una_cli::Tier::Zero).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    checked
+        .diagnostics
+        .iter()
+        .map(|d| {
+            let at = &d.primary;
+            format!("{} {}:{}:{}", d.code, at.file, at.start.line, at.start.col)
+        })
+        .collect()
+}
+
+/// Every package of `NEW_PACKAGES` has its diagnostics in the edition before its constructs, and
+/// none in theirs.
+#[test]
+fn every_new_package_is_refused_before_its_edition_and_accepted_in_it() {
+    let mut wrong = Vec::new();
+    for (index, package) in NEW_PACKAGES.iter().enumerate() {
+        let after = package.edition();
+        let pair = if after == Edition::V0_4 {
+            TO_0_4
+        } else {
+            TO_0_5
+        };
+        assert_eq!(pair.after, after);
+        assert!(!package.before.is_empty());
+        let mut wanted: Vec<String> = package
+            .before
+            .iter()
+            .map(|(code, at)| format!("{code} {at}"))
+            .collect();
+        let mut found = new_package_as(package, index, pair.before);
+        wanted.sort();
+        found.sort();
+        if found != wanted {
+            wrong.push(format!(
+                "{:?} in edition {}: {found:?}, not {wanted:?}",
+                package.constructs,
+                pair.before.name()
+            ));
+        }
+        let found = new_package_as(package, index, after);
+        if !found.is_empty() {
+            wrong.push(format!(
+                "{:?} in edition {}: {found:?}",
+                package.constructs,
+                after.name()
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The two pairs with their differences.
+const DIFFERENCES: [(Pair, &[Difference]); 2] = [
+    (TO_0_4, EXPECTED_DIFFERENCES_0_4),
+    (TO_0_5, EXPECTED_DIFFERENCES_0_5),
+];
+
+/// What is wrong with the kind of `difference`, a package of the pair whose later edition adds
+/// the ledger entries `entries`.
+fn kind_problem(difference: &Difference, entries: &[&Entry]) -> Option<String> {
+    let clash = |id: &str| {
+        entries
+            .iter()
+            .flat_map(|entry| entry.clashes)
+            .find(|clash| clash.id == id)
+    };
+    let adds = |code: &str| difference.added.iter().any(|(added, _)| *added == code);
+    match &difference.change {
+        Change::New(constructs) => {
+            if constructs.is_empty() || difference.removed.is_empty() {
+                return Some("a new package names its constructs, refused before".to_owned());
+            }
+            constructs
+                .iter()
+                .find(|construct| !entries.iter().any(|entry| entry.id == **construct))
+                .map(|construct| format!("{construct:?} is of another edition"))
+        }
+        Change::Stricter(_) if difference.added.is_empty() => {
+            Some("a stricter difference adds a diagnostic".to_owned())
+        }
+        Change::Stricter(Cause::Record(record)) => record
+            .is_empty()
+            .then(|| "a stricter difference cites its rule".to_owned()),
+        Change::Stricter(Cause::Ledger(ids)) => {
+            if ids.is_empty() {
+                return Some("a stricter difference cites its clash".to_owned());
+            }
+            ids.iter().find_map(|id| {
+                let Some(clash) = clash(id) else {
+                    return Some(format!("`{id}` is no clash of the later edition"));
+                };
+                let code = clashes::first_code(clash.diagnostic);
+                (!code.is_some_and(adds)).then(|| format!("`{id}` says {code:?}, not added here"))
+            })
+        }
+        Change::Looser(rule) => {
+            if rule.is_empty() || difference.removed.is_empty() {
+                return Some("a looser difference removes a diagnostic, by a rule".to_owned());
+            }
+            None
+        }
+    }
+}
+
+#[test]
+fn every_difference_has_the_kind_its_diagnostics_show() {
+    let mut wrong = Vec::new();
+    for (pair, differences) in DIFFERENCES {
+        let entries: Vec<&Entry> = pair.added().collect();
+        for difference in differences {
+            if let Some(why) = kind_problem(difference, &entries) {
+                wrong.push(format!("{}: {why}", difference.case));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The constructs that a `New` package of `pair` writes, and the clashes that a `Stricter`
+/// package cites or a generated program shows.
+fn covered(pair: Pair) -> (BTreeSet<Construct>, BTreeSet<&'static str>) {
+    let mut constructs: BTreeSet<Construct> = NEW_PACKAGES
+        .iter()
+        .flat_map(|package| package.constructs)
+        .copied()
+        .collect();
+    let mut ids = clashes::generated_clashes(pair);
+    for (_, differences) in DIFFERENCES.iter().filter(|(of, _)| of.after == pair.after) {
+        for difference in *differences {
+            match &difference.change {
+                Change::New(written) => constructs.extend(*written),
+                Change::Stricter(Cause::Ledger(cited)) => ids.extend(*cited),
+                Change::Stricter(Cause::Record(_)) | Change::Looser(_) => {}
+            }
+        }
+    }
+    (constructs, ids)
+}
+
+/// The entries with no `New` package among `constructs`, and the clashes of `entries` that are
+/// not among `ids` (ADR 0121 rule 11, "Coverage").
+fn uncovered(
+    entries: &[&Entry],
+    constructs: &BTreeSet<Construct>,
+    ids: &BTreeSet<&str>,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for entry in entries {
+        if !constructs.contains(&entry.id) {
+            problems.push(format!(
+                "the ledger entry `{}` has no `New` package: add one to `NEW_PACKAGES`",
+                entry.name
+            ));
+        }
+        for clash in entry.clashes {
+            if !ids.contains(clash.id) {
+                problems.push(format!(
+                    "the clash `{}` has neither a `Stricter` package nor a generated program",
+                    clash.id
+                ));
+            }
+        }
+    }
+    problems
+}
+
+#[test]
+fn every_ledger_entry_has_a_new_package_and_every_clash_a_case() {
+    for pair in [TO_0_4, TO_0_5] {
+        let entries: Vec<&Entry> = pair.added().collect();
+        assert!(!entries.is_empty());
+        let (constructs, ids) = covered(pair);
+        let problems = uncovered(&entries, &constructs, &ids);
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+}
+
+/// The coverage check fails for each entry without its package, and for each clash without its
+/// case.
+#[test]
+fn a_ledger_entry_or_a_clash_without_its_case_fails_the_coverage() {
+    for pair in [TO_0_4, TO_0_5] {
+        let entries: Vec<&Entry> = pair.added().collect();
+        let (constructs, ids) = covered(pair);
+        for entry in &entries {
+            let mut fewer = constructs.clone();
+            fewer.remove(&entry.id);
+            let problems = uncovered(&entries, &fewer, &ids);
+            assert_eq!(problems.len(), 1, "{problems:#?}");
+            assert!(problems[0].contains(entry.name), "{problems:#?}");
+            for clash in entry.clashes {
+                let mut fewer = ids.clone();
+                fewer.remove(clash.id);
+                let problems = uncovered(&entries, &constructs, &fewer);
+                assert_eq!(problems.len(), 1, "{problems:#?}");
+                assert!(problems[0].contains(clash.id), "{problems:#?}");
+            }
+        }
+    }
+}
+
+/// The check of the kinds fails for a kind that the diagnostics do not show.
+#[test]
+fn a_difference_of_the_wrong_kind_fails_the_check() {
+    let entries: Vec<&Entry> = TO_0_4.added().collect();
+    let wrong = |change: Change, part: &str| {
+        let difference = Difference {
+            case: "syntax/long_running_words_in_0_3",
+            change,
+            added: &[("U0103", "src/words03.una:8:7")],
+            removed: &[],
+        };
+        let problem = kind_problem(&difference, &entries).unwrap_or_default();
+        assert!(problem.contains(part), "`{problem}` has no `{part}`");
+    };
+    wrong(Change::New(&[Construct::Diverges]), "refused before");
+    wrong(Change::Looser("ADR 0116 rule 0"), "removes a diagnostic");
+    wrong(
+        Change::Stricter(Cause::Ledger(&["0137-const-name"])),
+        "no clash of the later edition",
+    );
+    wrong(
+        Change::Stricter(Cause::Ledger(&["0117-rate-limited-when"])),
+        "not added here",
+    );
+    wrong(Change::Stricter(Cause::Ledger(&[])), "cites its clash");
 }

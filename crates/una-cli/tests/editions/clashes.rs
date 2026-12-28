@@ -548,7 +548,7 @@ const NAME: &[Form] = &[Form::Function, Form::Parameter, Form::Field, Form::Line
 
 /// The forms of a program that each clash of the ledger is about. Its `program` is a sentence;
 /// this says the same to the generator, which reads the names from the sentence. A clash with no
-/// row has no generated program, and needs a `Stricter` package of the edition test.
+/// row has no generated program, and needs a `Stricter` package (`super::uncovered`).
 const FORMS: &[(&str, &[Form])] = &[
     ("0116-stop-skip-statement", &[Form::Line]),
     ("0116-diverges-name", NAME),
@@ -605,6 +605,16 @@ pub struct Case {
     name: String,
     source: String,
     clashes: Vec<&'static Clash>,
+}
+
+/// The ids of the clashes of `pair` that a generated program shows.
+pub fn generated_clashes(pair: Pair) -> BTreeSet<&'static str> {
+    let listed = pair.entries();
+    cases(tables(pair.before), tables(pair.after), &listed)
+        .iter()
+        .flat_map(|case| &case.clashes)
+        .map(|clash| clash.id)
+        .collect()
 }
 
 /// The clashes of the ledger that a program with `name` in `form` is about: those that name it,
@@ -883,7 +893,7 @@ fn on_type(name: &str, ty: &str) -> String {
 
 /// The first code in the text of a clash's `diagnostic`; `None` when it says that the program is
 /// accepted.
-fn first_code(diagnostic: &str) -> Option<&str> {
+pub fn first_code(diagnostic: &str) -> Option<&str> {
     diagnostic
         .split(|c: char| !c.is_ascii_alphanumeric())
         .find(|word| {
