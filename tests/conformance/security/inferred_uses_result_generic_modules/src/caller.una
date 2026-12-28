@@ -1,0 +1,11 @@
+-- test: a function of another module, checked before or after the caller, whose private helper has an inferred `uses` gives its caller the labels that the helper decides (spec/07 §7 rule 8)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/caller.una:11:3
+module caller
+
+import helper (Seed, passed)
+
+pub shown(key: secret Int, y: secret Int) -> Int
+  uses @seed: Seed[get]
+=
+  passed(key, y: y)

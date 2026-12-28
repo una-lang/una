@@ -1,0 +1,53 @@
+-- test: lambdas whose operations accept `internal` stay legal beside an argument that raises the depth floor to `internal` (ADR 0117 amendment of 2026-12-24)
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "done"
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+capability Notes
+  op note(k: Int) -> Unit
+    accepts internal
+
+handler kept() for Notes
+  op note(k) = unit
+
+noted(k: Int) -> Int
+  uses @notes: Notes[note]
+=
+  @notes.note(k)
+  k
+
+pair(f: fn(Int) -> Int, g: fn(Int) -> Int, n: Int) -> Int
+  uses of f
+  uses of g
+=
+  const a = f(n)
+  const b = g(n)
+  a + b
+
+worker(key: internal Int) -> Unit
+  uses @notes: Notes[note]
+=
+  const k = pair(fn(i) -> noted(i), g: fn(i) -> noted(i), n: size(deep(key * 30)))
+  unit
+
+run_all(key: internal Int) -> Unit
+  uses @notes: Notes[note]
+=
+  tasks
+    start worker(key)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  run_all(1) with @notes = kept()
+  @console.print("done")

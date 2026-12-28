@@ -1,0 +1,29 @@
+-- test: the edit of `via_time_declared_parameter`: the policy is called before the block, where nothing runs beside it: accepted
+-- spec: spec/27 §11
+-- expect: ok
+module app
+
+import release (shown)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+clocked() -> Unit
+  uses @console: Console[print]
+=
+  const r = attempt count(3000) within 15 * millisecond
+  @console.print("met {r.is_ok()}")
+
+pub both(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  const known = shown(n)
+  together
+    const a = clocked()
+    const b = count(n)
+  unit

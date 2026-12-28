@@ -1,0 +1,8 @@
+ita tensor_axis_sum_budget_0_6
+  version 0.1.0
+  edition 0.6
+
+run
+  entry dense
+  grants
+    console

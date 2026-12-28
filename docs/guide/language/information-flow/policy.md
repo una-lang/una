@@ -145,6 +145,8 @@ pub hundreds(text: confidential[Private] Text) -> public Nat = text.len / 100
 
 **A policy never releases a function value.** Its `from`, its `to`, the error kind of its `via` function and the parameters of the operations that function may perform hold no function type, at any depth: not `to fn(secret Text) -> Text`, not a record with a field `reveal: fn(secret Int) -> Int`, not an `Option` or a list of functions. A released function could be applied to any secret, any number of times, and each application would be a release that the policy never checks and the report never lists. Each of these is U4005. Release the data the function would compute instead, one policy call per value. A lambda written inside a `via` body may still be used there, as in `.filter(keep: fn(line) -> line.len > 0)`, and it is checked for labels as a lambda in any other function.
 
+**A policy takes no part in answering a peer.** Its `from` holds no `ReplyRight` or `Exchange`, at any depth, and the `uses` of its `via` function permit no operation of `HttpServer`, not `next`, not `reply`, not `close`, nor one whose result or error kind holds a `ReplyRight`. Each of these is U4005. Give the policy the `Request`, or the fields it needs, release the decision, and reply in the function that calls the policy, as in `const status = if allowed(exchange.request) then 200 else 403`. The labels of the reply are then checked where it is written.
+
 **No `requires` on `via`.** A policy call checks its argument against `from` only, so the `via` body may assume nothing more:
 
 `ita.una`
@@ -179,6 +181,83 @@ hundreds(text: confidential[Private] Text) -> public Nat
 =
   text.len / 100
 ```
+
+**A policy that repeats a step.** The code that a started task or the `handle` of a `serve` section runs may not call a policy whose `via` function calls itself and can hold data above `internal`: U4002 at the call. Give the `via` a number of steps that the code fixes. The range is `public`, the body only picks the next value, and nothing ends the steps early. Here the policy says whether four typed digits open a door:
+
+`ita.una`
+
+```una
+ita door
+  version 0.1.0
+  edition 0.5
+
+trusted
+  door.release
+
+run
+  grants
+    env
+    serve "http://127.0.0.1:8080"
+
+serve
+  module door.app
+```
+
+`src/door/release.una`
+
+```una
+trusted module door.release
+
+pub policy opens
+  from internal Text
+  to internal Bool
+  via matches
+  purpose "say whether the typed digits open the door"
+  owner support
+
+--- Whether `typed` is the code of the door, the text of `DOOR_CODE`. Without a code of four
+--- characters, nothing opens the door.
+matches(typed: internal Text) -> internal Bool
+  uses @env: Env[get]
+=
+  const code: secret Text = @env.get("DOOR_CODE")
+    if none use ""
+  const left = typed.chars()
+  const right = code.chars()
+  var same = left.len == 4 and right.len == 4
+  for i in 0..<4
+    same = if left.at(index: i) == right.at(index: i) then same else false
+  same
+```
+
+`src/door/app.una`
+
+```una
+module door.app
+
+import door.release (opens)
+import std.host (Reply, Request, Status)
+
+--- Opens the door for the right four digits, sent as the body of the request.
+pub handle(request: internal Request) -> internal Reply
+  uses @env: Env[get]
+=
+  const typed = request.body
+  const right = opens(typed)
+  if typed.len != 4 or not typed.is_digits()
+    text(status: 400, message: "send four digits")
+  else if right
+    text(status: 200, message: "open")
+  else
+    text(status: 403, message: "wrong code")
+
+--- A reply with a plain-text message.
+text(status: Status, message: Text) -> Reply = Reply(status: status, headers: [], body: message)
+```
+
+The `via` reads the code of the door itself, from the environment that the package runs in, and declares it `secret`: `handle` gets the answer alone. `matches` takes the same steps and makes the same calls for every code of four characters. `handle` calls the policy first and then decides the answer: reading the environment accepts `public` data only, so the call may not stand under a condition on the request.
+
+A real door also limits how many guesses a client may make; this example leaves that out.
 
 **No release under a labeled program counter.** At a call `p(v)`, the program counter (the label of the conditions that decided whether this line runs; see [Branches and failures: implicit flows](/learn/information-flow/branches-and-failures-implicit-flows/)) must be below the `to` label. Choosing whether to release by a `secret` condition would reveal it:
 
@@ -294,9 +373,9 @@ Further rules:
 
 ## Diagnostics
 
-- [U4002](../../../../crates/una-explain/explain/U4002.md): a policy call under a program counter above its `to` label, or `if error pass` or `if error fail` on a policy failure labeled above `public`.
+- [U4002](../../../../crates/una-explain/explain/U4002.md): a policy call under a program counter above its `to` label; in the code of a started task or of `handle`, a call of a policy that recurses and can hold data above `internal`; or `if error pass` or `if error fail` on a policy failure labeled above `public`.
 - [U4004](../../../../crates/una-explain/explain/U4004.md): a policy outside a trusted module.
-- [U4005](../../../../crates/una-explain/explain/U4005.md): a `via` function that is public, has a `requires` clause, is used other than through its policy, or whose types do not match the policy's; or a policy whose `from`, `to`, `via` error kind or permitted operations hold a function type.
+- [U4005](../../../../crates/una-explain/explain/U4005.md): a `via` function that is public, has a `requires` clause, is used other than through its policy, or whose types do not match the policy's; or a policy whose `from`, `to`, `via` error kind or permitted operations hold a function type; or a policy whose `from` holds a reply right, or whose `via` function's `uses` permit an operation of `HttpServer`, or one whose result or error kind holds a reply right.
 - [U4009](../../../../crates/una-explain/explain/U4009.md): a policy call in a package that names, outside its tests, a handler of a capability the policy's `via` uses.
 
 ## Edition
@@ -305,7 +384,7 @@ Policies are the same in editions `0.1` and `0.2`. Editions `0.3`, `0.4` and `0.
 
 ## Normative source
 
-- `spec/07 §5`: declassification policies, rules 1 to 6 and 8; `spec/07 §6`: trusted modules.
+- `spec/07 §5`: declassification policies, rules 1 to 6 and 8 to 10; `spec/07 §6`: trusted modules.
 - `spec/02 §4`: the grammar.
 - `spec/13 §6`: the build report.
 - `spec/14 §3`: `Keys.hmac` and its labels.

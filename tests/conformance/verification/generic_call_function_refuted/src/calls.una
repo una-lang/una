@@ -1,0 +1,49 @@
+-- test: the result of a call of a generic function is no function of numbers that its argument does not take, and gives no number that its argument does not give (ADR 0037 rule 2, ADR 0103 rule 4, edition 0.5)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/calls.una:24:3
+-- expect: error U5001 at src/calls.una:29:3
+-- expect: error U5001 at src/calls.una:34:3
+-- expect: error U5001 at src/calls.una:39:3
+-- expect: error U5001 at src/calls.una:44:3
+-- expect: error U5001 at src/calls.una:49:3
+module calls
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+same[T](x: T) -> T = x
+
+one[T](x: T, y: T) -> T = if true then x else y
+
+make[T](x: T) -> fn(T) -> Bool = fn(y) -> true
+
+pub fewer(edit n: Int, f: fn(Big) -> Int) -> fn(Pos) -> Int
+=
+  n = n + 1
+  same(f)
+
+pub every(edit n: Int, f: fn(Pos) -> Int) -> fn(Int) -> Int
+=
+  n = n + 1
+  same(f)
+
+pub two(edit n: Int, f: fn(Pos) -> Int, g: fn(Pos) -> Int) -> fn(Int) -> Int
+=
+  n = n + 1
+  one(f, y: g)
+
+pub prelude(edit n: Int, f: Option[fn(Pos) -> Int], g: fn(Pos) -> Int) -> fn(Int) -> Int
+=
+  n = n + 1
+  or_else(f, default: g)
+
+pub in_a_list(edit n: Int, fs: List[fn(Pos) -> Int]) -> List[fn(Int) -> Int]
+=
+  n = n + 1
+  same(fs)
+
+pub at_the_result(edit n: Int, f: fn(Int) -> Int) -> fn(Int) -> Pos
+=
+  n = n + 1
+  same(f)

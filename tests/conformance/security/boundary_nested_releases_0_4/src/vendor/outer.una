@@ -1,0 +1,22 @@
+module vendor.outer
+
+import app.log (Log)
+
+pub outer_of(n: Int, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  f(n)
+
+pub outer_at(n: secret Int, f: fn(secret Int) -> Int) -> Int = f(n)
+
+pub outer_id(n: Int) -> Int = n
+
+pub outer_log(n: Int) -> Int
+  uses @log: Log[write]
+=
+  @log.write(n)
+
+pub handler outer_relay(g: fn(Int) -> Int) for Log
+  op write(n) = g(n)
+
+pub outer_gives(n: Int, f: fn(fn(Int) -> Int) -> Int) -> Int = f(outer_id)

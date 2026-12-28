@@ -1,0 +1,71 @@
+-- test: a function in a list that a generic function returns gives back a value that it captured, which is accepted for `public` data (spec/07 §7 rule 8), in edition 0.3
+-- spec: spec/07 §7
+-- expect: ok
+module rules
+
+kind Bad = | Oops
+
+kind Box[A]
+  run: fn(A) -> A
+
+kind Steps[A]
+  steps: List[fn(A) -> A]
+
+listed[T](x: T) -> List[fn(T) -> T] = [fn(n) -> x]
+
+boxed[T](x: T) -> List[Box[T]] = [Box(run: fn(n) -> x)]
+
+in_some[T](x: T) -> Option[List[fn(T) -> T]] = Some([fn(n) -> x])
+
+nested[T](x: T) -> List[List[fn(T) -> T]] = [[fn(n) -> x]]
+
+pub taken(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  for f in listed(key)
+    let r: Int = f(0)
+    @console.print("{r}")
+
+pub printed(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  for b in boxed(key)
+    let r = (b.run)(0)
+    @console.print("{r}")
+
+pub decided(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  for fs in nested(key)
+    for f in fs
+      if f(0) > 5
+        @console.print("a")
+
+pub failed(key: Int) -> Int
+  fails Bad
+=
+  when in_some(key)
+    is Some(fs) ->
+      for f in fs
+        if f(0) > 5
+          fail Oops
+      0
+    is None -> 0
+
+alone[T](x: T) -> Steps[T] = Steps(steps: [fn(n) -> x])
+
+pub from_a_kind(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  for f in alone(key).steps
+    let r: Int = f(0)
+    @console.print("{r}")
+
+handed[T](x: T) -> List[fn(fn(T) -> Int) -> Int] = [fn(k) -> k(x)]
+
+pub to_a_function(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  for g in handed(key)
+    let r: Int = g(fn(b) -> b)
+    @console.print("{r}")

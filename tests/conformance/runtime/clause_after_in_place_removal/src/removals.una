@@ -1,0 +1,722 @@
+-- test: in edition 0.5, the `if none` clause of a statement that removes from a `Stack`, a `Queue` or a `PriorityQueue` in place runs exactly when nothing was there, for items of every shape, and the removal is done; a deadline before it changes nothing when it is kept; both engines agree
+-- spec: spec/06 §3
+-- grant: console
+-- expect: run-output "stack_int_use: 8 then 41, 0 left"
+-- expect: run-output "stack_int_fail: 8, 0 left"
+-- expect: run-output "stack_int_fail_empty: drained"
+-- expect: run-output "stack_int_within: 8 then 41, 0 left"
+-- expect: run-output "stack_large_use: 123456789012345678901234567891 then 41, 0 left"
+-- expect: run-output "stack_text_use: a text of more than one word! then none!, 0 left"
+-- expect: run-output "stack_list_use: 3 then 2, 0 left"
+-- expect: run-output "stack_record_use: 7 home then 40 none, 0 left"
+-- expect: run-output "stack_function_use: 7 then -6, 0 left"
+-- expect: run-output "stack_function_fail: 7, 0 left"
+-- expect: run-output "stack_function_fail_empty: drained"
+-- expect: run-output "stack_function_within: 7 then -6, 0 left"
+-- expect: run-output "stack_option_use: Some(7) then None, 0 left"
+-- expect: run-output "front_int_use: 8 then 41, 0 left"
+-- expect: run-output "front_int_fail: 8, 0 left"
+-- expect: run-output "front_int_fail_empty: drained"
+-- expect: run-output "front_int_within: 8 then 41, 0 left"
+-- expect: run-output "front_text_use: a text of more than one word! then none!, 0 left"
+-- expect: run-output "front_function_use: 7 then -6, 0 left"
+-- expect: run-output "front_function_fail: 7, 0 left"
+-- expect: run-output "front_function_fail_empty: drained"
+-- expect: run-output "front_function_within: 7 then -6, 0 left"
+-- expect: run-output "back_int_use: 8 then 41, 0 left"
+-- expect: run-output "back_int_fail: 8, 0 left"
+-- expect: run-output "back_int_fail_empty: drained"
+-- expect: run-output "back_int_within: 8 then 41, 0 left"
+-- expect: run-output "back_text_use: a text of more than one word! then none!, 0 left"
+-- expect: run-output "back_function_use: 7 then -6, 0 left"
+-- expect: run-output "back_function_fail: 7, 0 left"
+-- expect: run-output "back_function_fail_empty: drained"
+-- expect: run-output "back_function_within: 7 then -6, 0 left"
+-- expect: run-output "urgent_int_use: 8 then 41, 0 left"
+-- expect: run-output "urgent_int_fail: 8, 0 left"
+-- expect: run-output "urgent_int_fail_empty: drained"
+-- expect: run-output "urgent_int_within: 8 then 41, 0 left"
+-- expect: run-output "urgent_text_use: a text of more than one word! then none!, 0 left"
+-- expect: run-output "urgent_function_use: 7 then -6, 0 left"
+-- expect: run-output "urgent_function_fail: 7, 0 left"
+-- expect: run-output "urgent_function_fail_empty: drained"
+-- expect: run-output "urgent_function_within: 7 then -6, 0 left"
+-- expect: run-output "ranked_use: 7 1 then 40 2, 0 left"
+-- expect: run-output "ranked_fail: 7 1, 0 left"
+-- expect: run-output "ranked_fail_empty: drained"
+-- expect: run-output "ranked_within: 7 1 then 40 2, 0 left"
+module removals
+
+import std.collections (PriorityQueue, Queue, Ranked, Stack, empty_queue, empty_stack,
+  highest_first, lowest_first
+)
+import std.time (second)
+
+kind Visit
+  page: Int
+  title: Text
+
+kind Emptied = | Drained
+
+--- Whether the clause of a removal gives the item that was there: the functions that call a removed
+--- function ask it first.
+clause_runs() -> Bool
+=
+  var held: Stack[Int] = empty_stack()
+  edit held.push(item: 7)
+  const first = edit held.pop()
+    if none use 40
+  first == 7
+
+stack_int_use() -> Text
+=
+  var held: Stack[Int] = empty_stack()
+  edit held.push(item: 7)
+  const first = edit held.pop()
+    if none use 40
+  const second = edit held.pop()
+    if none use 40
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}, {held.len} left"
+
+stack_int_fail() -> Text
+  fails Emptied
+=
+  var held: Stack[Int] = empty_stack()
+  edit held.push(item: 7)
+  const first = edit held.pop()
+    if none fail Drained
+  const a = if first > 0 then first + 1 else 0
+  "{a}, {held.len} left"
+
+stack_int_fail_empty() -> Text
+  fails Emptied
+=
+  var held: Stack[Int] = empty_stack()
+  edit held.push(item: 7)
+  const first = edit held.pop()
+    if none fail Drained
+  const second = edit held.pop()
+    if none fail Drained
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}"
+
+stack_int_within() -> Text
+=
+  var held: Stack[Int] = empty_stack()
+  edit held.push(item: 7)
+  const first = edit held.pop() within 60 * second
+    if error use None
+    if none use 40
+  const second = edit held.pop() within 60 * second
+    if error use None
+    if none use 40
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}, {held.len} left"
+
+stack_large_use() -> Text
+=
+  var held: Stack[Int] = empty_stack()
+  edit held.push(item: 123456789012345678901234567890)
+  const first = edit held.pop()
+    if none use 40
+  const second = edit held.pop()
+    if none use 40
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}, {held.len} left"
+
+stack_text_use() -> Text
+=
+  var held: Stack[Text] = empty_stack()
+  edit held.push(item: "a text of more than one word")
+  const first = edit held.pop()
+    if none use "none"
+  const second = edit held.pop()
+    if none use "none"
+  "{first}! then {second}!, {held.len} left"
+
+stack_list_use() -> Text
+=
+  var held: Stack[List[Int]] = empty_stack()
+  edit held.push(item: [1, 2, 3])
+  const first = edit held.pop()
+    if none use [4, 5]
+  const second = edit held.pop()
+    if none use [4, 5]
+  const a = if first == [1, 2, 3] then first.len else 0
+  const b = if second == [4, 5] then second.len else 0
+  "{a} then {b}, {held.len} left"
+
+stack_record_use() -> Text
+=
+  var held: Stack[Visit] = empty_stack()
+  edit held.push(item: Visit(page: 7, title: "home"))
+  const first = edit held.pop()
+    if none use Visit(page: 40, title: "none")
+  const second = edit held.pop()
+    if none use Visit(page: 40, title: "none")
+  const a = if first == Visit(page: 7, title: "home") then "{first.page} {first.title}" else "other"
+  const b = if second == Visit(page: 40,
+    title: "none"
+  ) then "{second.page} {second.title}" else "other"
+  "{a} then {b}, {held.len} left"
+
+stack_function_use() -> Text
+=
+  var held: Stack[fn(Int) -> Int] = empty_stack()
+  edit held.push(item: fn(n) -> n + 1)
+  const first = edit held.pop()
+    if none use fn(n) -> 0 - n
+  const second = edit held.pop()
+    if none use fn(n) -> 0 - n
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}, {held.len} left"
+
+stack_function_fail() -> Text
+  fails Emptied
+=
+  var held: Stack[fn(Int) -> Int] = empty_stack()
+  edit held.push(item: fn(n) -> n + 1)
+  const first = edit held.pop()
+    if none fail Drained
+  const a = if clause_runs() then first(6) else 0
+  "{a}, {held.len} left"
+
+stack_function_fail_empty() -> Text
+  fails Emptied
+=
+  var held: Stack[fn(Int) -> Int] = empty_stack()
+  edit held.push(item: fn(n) -> n + 1)
+  const first = edit held.pop()
+    if none fail Drained
+  const second = edit held.pop()
+    if none fail Drained
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}"
+
+stack_function_within() -> Text
+=
+  var held: Stack[fn(Int) -> Int] = empty_stack()
+  edit held.push(item: fn(n) -> n + 1)
+  const first = edit held.pop() within 60 * second
+    if error use None
+    if none use fn(n) -> 0 - n
+  const second = edit held.pop() within 60 * second
+    if error use None
+    if none use fn(n) -> 0 - n
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}, {held.len} left"
+
+stack_option_use() -> Text
+=
+  var held: Stack[Option[Int]] = empty_stack()
+  edit held.push(item: Some(7))
+  const first = edit held.pop()
+    if none use None
+  const second = edit held.pop()
+    if none use None
+  "{first} then {second}, {held.len} left"
+
+front_int_use() -> Text
+=
+  var held: Queue[Int] = empty_queue()
+  edit held.push(item: 7)
+  const first = edit held.pop()
+    if none use 40
+  const second = edit held.pop()
+    if none use 40
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}, {held.len} left"
+
+front_int_fail() -> Text
+  fails Emptied
+=
+  var held: Queue[Int] = empty_queue()
+  edit held.push(item: 7)
+  const first = edit held.pop()
+    if none fail Drained
+  const a = if first > 0 then first + 1 else 0
+  "{a}, {held.len} left"
+
+front_int_fail_empty() -> Text
+  fails Emptied
+=
+  var held: Queue[Int] = empty_queue()
+  edit held.push(item: 7)
+  const first = edit held.pop()
+    if none fail Drained
+  const second = edit held.pop()
+    if none fail Drained
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}"
+
+front_int_within() -> Text
+=
+  var held: Queue[Int] = empty_queue()
+  edit held.push(item: 7)
+  const first = edit held.pop() within 60 * second
+    if error use None
+    if none use 40
+  const second = edit held.pop() within 60 * second
+    if error use None
+    if none use 40
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}, {held.len} left"
+
+front_text_use() -> Text
+=
+  var held: Queue[Text] = empty_queue()
+  edit held.push(item: "a text of more than one word")
+  const first = edit held.pop()
+    if none use "none"
+  const second = edit held.pop()
+    if none use "none"
+  "{first}! then {second}!, {held.len} left"
+
+front_function_use() -> Text
+=
+  var held: Queue[fn(Int) -> Int] = empty_queue()
+  edit held.push(item: fn(n) -> n + 1)
+  const first = edit held.pop()
+    if none use fn(n) -> 0 - n
+  const second = edit held.pop()
+    if none use fn(n) -> 0 - n
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}, {held.len} left"
+
+front_function_fail() -> Text
+  fails Emptied
+=
+  var held: Queue[fn(Int) -> Int] = empty_queue()
+  edit held.push(item: fn(n) -> n + 1)
+  const first = edit held.pop()
+    if none fail Drained
+  const a = if clause_runs() then first(6) else 0
+  "{a}, {held.len} left"
+
+front_function_fail_empty() -> Text
+  fails Emptied
+=
+  var held: Queue[fn(Int) -> Int] = empty_queue()
+  edit held.push(item: fn(n) -> n + 1)
+  const first = edit held.pop()
+    if none fail Drained
+  const second = edit held.pop()
+    if none fail Drained
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}"
+
+front_function_within() -> Text
+=
+  var held: Queue[fn(Int) -> Int] = empty_queue()
+  edit held.push(item: fn(n) -> n + 1)
+  const first = edit held.pop() within 60 * second
+    if error use None
+    if none use fn(n) -> 0 - n
+  const second = edit held.pop() within 60 * second
+    if error use None
+    if none use fn(n) -> 0 - n
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}, {held.len} left"
+
+back_int_use() -> Text
+=
+  var held: Queue[Int] = empty_queue()
+  edit held.push_front(item: 7)
+  const first = edit held.pop_back()
+    if none use 40
+  const second = edit held.pop_back()
+    if none use 40
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}, {held.len} left"
+
+back_int_fail() -> Text
+  fails Emptied
+=
+  var held: Queue[Int] = empty_queue()
+  edit held.push_front(item: 7)
+  const first = edit held.pop_back()
+    if none fail Drained
+  const a = if first > 0 then first + 1 else 0
+  "{a}, {held.len} left"
+
+back_int_fail_empty() -> Text
+  fails Emptied
+=
+  var held: Queue[Int] = empty_queue()
+  edit held.push_front(item: 7)
+  const first = edit held.pop_back()
+    if none fail Drained
+  const second = edit held.pop_back()
+    if none fail Drained
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}"
+
+back_int_within() -> Text
+=
+  var held: Queue[Int] = empty_queue()
+  edit held.push_front(item: 7)
+  const first = edit held.pop_back() within 60 * second
+    if error use None
+    if none use 40
+  const second = edit held.pop_back() within 60 * second
+    if error use None
+    if none use 40
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}, {held.len} left"
+
+back_text_use() -> Text
+=
+  var held: Queue[Text] = empty_queue()
+  edit held.push_front(item: "a text of more than one word")
+  const first = edit held.pop_back()
+    if none use "none"
+  const second = edit held.pop_back()
+    if none use "none"
+  "{first}! then {second}!, {held.len} left"
+
+back_function_use() -> Text
+=
+  var held: Queue[fn(Int) -> Int] = empty_queue()
+  edit held.push_front(item: fn(n) -> n + 1)
+  const first = edit held.pop_back()
+    if none use fn(n) -> 0 - n
+  const second = edit held.pop_back()
+    if none use fn(n) -> 0 - n
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}, {held.len} left"
+
+back_function_fail() -> Text
+  fails Emptied
+=
+  var held: Queue[fn(Int) -> Int] = empty_queue()
+  edit held.push_front(item: fn(n) -> n + 1)
+  const first = edit held.pop_back()
+    if none fail Drained
+  const a = if clause_runs() then first(6) else 0
+  "{a}, {held.len} left"
+
+back_function_fail_empty() -> Text
+  fails Emptied
+=
+  var held: Queue[fn(Int) -> Int] = empty_queue()
+  edit held.push_front(item: fn(n) -> n + 1)
+  const first = edit held.pop_back()
+    if none fail Drained
+  const second = edit held.pop_back()
+    if none fail Drained
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}"
+
+back_function_within() -> Text
+=
+  var held: Queue[fn(Int) -> Int] = empty_queue()
+  edit held.push_front(item: fn(n) -> n + 1)
+  const first = edit held.pop_back() within 60 * second
+    if error use None
+    if none use fn(n) -> 0 - n
+  const second = edit held.pop_back() within 60 * second
+    if error use None
+    if none use fn(n) -> 0 - n
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}, {held.len} left"
+
+urgent_int_use() -> Text
+=
+  var held: PriorityQueue[Int, Int] = lowest_first()
+  edit held.push(item: 7, priority: 1)
+  const first = edit held.pop()
+    if none use 40
+  const second = edit held.pop()
+    if none use 40
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}, {held.len} left"
+
+urgent_int_fail() -> Text
+  fails Emptied
+=
+  var held: PriorityQueue[Int, Int] = lowest_first()
+  edit held.push(item: 7, priority: 1)
+  const first = edit held.pop()
+    if none fail Drained
+  const a = if first > 0 then first + 1 else 0
+  "{a}, {held.len} left"
+
+urgent_int_fail_empty() -> Text
+  fails Emptied
+=
+  var held: PriorityQueue[Int, Int] = lowest_first()
+  edit held.push(item: 7, priority: 1)
+  const first = edit held.pop()
+    if none fail Drained
+  const second = edit held.pop()
+    if none fail Drained
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}"
+
+urgent_int_within() -> Text
+=
+  var held: PriorityQueue[Int, Int] = lowest_first()
+  edit held.push(item: 7, priority: 1)
+  const first = edit held.pop() within 60 * second
+    if error use None
+    if none use 40
+  const second = edit held.pop() within 60 * second
+    if error use None
+    if none use 40
+  const a = if first > 0 then first + 1 else 0
+  const b = if second > 0 then second + 1 else 0
+  "{a} then {b}, {held.len} left"
+
+urgent_text_use() -> Text
+=
+  var held: PriorityQueue[Text, Int] = lowest_first()
+  edit held.push(item: "a text of more than one word", priority: 1)
+  const first = edit held.pop()
+    if none use "none"
+  const second = edit held.pop()
+    if none use "none"
+  "{first}! then {second}!, {held.len} left"
+
+urgent_function_use() -> Text
+=
+  var held: PriorityQueue[fn(Int) -> Int, Int] = lowest_first()
+  edit held.push(item: fn(n) -> n + 1, priority: 1)
+  const first = edit held.pop()
+    if none use fn(n) -> 0 - n
+  const second = edit held.pop()
+    if none use fn(n) -> 0 - n
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}, {held.len} left"
+
+urgent_function_fail() -> Text
+  fails Emptied
+=
+  var held: PriorityQueue[fn(Int) -> Int, Int] = lowest_first()
+  edit held.push(item: fn(n) -> n + 1, priority: 1)
+  const first = edit held.pop()
+    if none fail Drained
+  const a = if clause_runs() then first(6) else 0
+  "{a}, {held.len} left"
+
+urgent_function_fail_empty() -> Text
+  fails Emptied
+=
+  var held: PriorityQueue[fn(Int) -> Int, Int] = lowest_first()
+  edit held.push(item: fn(n) -> n + 1, priority: 1)
+  const first = edit held.pop()
+    if none fail Drained
+  const second = edit held.pop()
+    if none fail Drained
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}"
+
+urgent_function_within() -> Text
+=
+  var held: PriorityQueue[fn(Int) -> Int, Int] = lowest_first()
+  edit held.push(item: fn(n) -> n + 1, priority: 1)
+  const first = edit held.pop() within 60 * second
+    if error use None
+    if none use fn(n) -> 0 - n
+  const second = edit held.pop() within 60 * second
+    if error use None
+    if none use fn(n) -> 0 - n
+  const a = if clause_runs() then first(6) else 0
+  const b = if clause_runs() then second(6) else 0
+  "{a} then {b}, {held.len} left"
+
+ranked_use() -> Text
+=
+  var held: PriorityQueue[Int, Int] = highest_first()
+  edit held.push(item: 7, priority: 1)
+  const first = edit held.pop_ranked()
+    if none use Ranked(item: 40, priority: 2)
+  const second = edit held.pop_ranked()
+    if none use Ranked(item: 40, priority: 2)
+  const a = if first == Ranked(item: 7,
+    priority: 1
+  ) then "{first.item} {first.priority}" else "other"
+  const b = if second == Ranked(item: 40,
+    priority: 2
+  ) then "{second.item} {second.priority}" else "other"
+  "{a} then {b}, {held.len} left"
+
+ranked_fail() -> Text
+  fails Emptied
+=
+  var held: PriorityQueue[Int, Int] = highest_first()
+  edit held.push(item: 7, priority: 1)
+  const first = edit held.pop_ranked()
+    if none fail Drained
+  const a = if first == Ranked(item: 7,
+    priority: 1
+  ) then "{first.item} {first.priority}" else "other"
+  "{a}, {held.len} left"
+
+ranked_fail_empty() -> Text
+  fails Emptied
+=
+  var held: PriorityQueue[Int, Int] = highest_first()
+  edit held.push(item: 7, priority: 1)
+  const first = edit held.pop_ranked()
+    if none fail Drained
+  const second = edit held.pop_ranked()
+    if none fail Drained
+  const a = if first == Ranked(item: 7,
+    priority: 1
+  ) then "{first.item} {first.priority}" else "other"
+  const b = if second == Ranked(item: 40,
+    priority: 2
+  ) then "{second.item} {second.priority}" else "other"
+  "{a} then {b}"
+
+ranked_within() -> Text
+=
+  var held: PriorityQueue[Int, Int] = highest_first()
+  edit held.push(item: 7, priority: 1)
+  const first = edit held.pop_ranked() within 60 * second
+    if error use None
+    if none use Ranked(item: 40, priority: 2)
+  const second = edit held.pop_ranked() within 60 * second
+    if error use None
+    if none use Ranked(item: 40, priority: 2)
+  const a = if first == Ranked(item: 7,
+    priority: 1
+  ) then "{first.item} {first.priority}" else "other"
+  const b = if second == Ranked(item: 40,
+    priority: 2
+  ) then "{second.item} {second.priority}" else "other"
+  "{a} then {b}, {held.len} left"
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const stack_int_use_text = stack_int_use()
+  @console.print("stack_int_use: {stack_int_use_text}")
+  const stack_int_fail_text = stack_int_fail()
+    if error use "drained"
+  @console.print("stack_int_fail: {stack_int_fail_text}")
+  const stack_int_fail_empty_text = stack_int_fail_empty()
+    if error use "drained"
+  @console.print("stack_int_fail_empty: {stack_int_fail_empty_text}")
+  const stack_int_within_text = stack_int_within()
+  @console.print("stack_int_within: {stack_int_within_text}")
+  const stack_large_use_text = stack_large_use()
+  @console.print("stack_large_use: {stack_large_use_text}")
+  const stack_text_use_text = stack_text_use()
+  @console.print("stack_text_use: {stack_text_use_text}")
+  const stack_list_use_text = stack_list_use()
+  @console.print("stack_list_use: {stack_list_use_text}")
+  const stack_record_use_text = stack_record_use()
+  @console.print("stack_record_use: {stack_record_use_text}")
+  const stack_function_use_text = stack_function_use()
+  @console.print("stack_function_use: {stack_function_use_text}")
+  const stack_function_fail_text = stack_function_fail()
+    if error use "drained"
+  @console.print("stack_function_fail: {stack_function_fail_text}")
+  const stack_function_fail_empty_text = stack_function_fail_empty()
+    if error use "drained"
+  @console.print("stack_function_fail_empty: {stack_function_fail_empty_text}")
+  const stack_function_within_text = stack_function_within()
+  @console.print("stack_function_within: {stack_function_within_text}")
+  const stack_option_use_text = stack_option_use()
+  @console.print("stack_option_use: {stack_option_use_text}")
+  const front_int_use_text = front_int_use()
+  @console.print("front_int_use: {front_int_use_text}")
+  const front_int_fail_text = front_int_fail()
+    if error use "drained"
+  @console.print("front_int_fail: {front_int_fail_text}")
+  const front_int_fail_empty_text = front_int_fail_empty()
+    if error use "drained"
+  @console.print("front_int_fail_empty: {front_int_fail_empty_text}")
+  const front_int_within_text = front_int_within()
+  @console.print("front_int_within: {front_int_within_text}")
+  const front_text_use_text = front_text_use()
+  @console.print("front_text_use: {front_text_use_text}")
+  const front_function_use_text = front_function_use()
+  @console.print("front_function_use: {front_function_use_text}")
+  const front_function_fail_text = front_function_fail()
+    if error use "drained"
+  @console.print("front_function_fail: {front_function_fail_text}")
+  const front_function_fail_empty_text = front_function_fail_empty()
+    if error use "drained"
+  @console.print("front_function_fail_empty: {front_function_fail_empty_text}")
+  const front_function_within_text = front_function_within()
+  @console.print("front_function_within: {front_function_within_text}")
+  const back_int_use_text = back_int_use()
+  @console.print("back_int_use: {back_int_use_text}")
+  const back_int_fail_text = back_int_fail()
+    if error use "drained"
+  @console.print("back_int_fail: {back_int_fail_text}")
+  const back_int_fail_empty_text = back_int_fail_empty()
+    if error use "drained"
+  @console.print("back_int_fail_empty: {back_int_fail_empty_text}")
+  const back_int_within_text = back_int_within()
+  @console.print("back_int_within: {back_int_within_text}")
+  const back_text_use_text = back_text_use()
+  @console.print("back_text_use: {back_text_use_text}")
+  const back_function_use_text = back_function_use()
+  @console.print("back_function_use: {back_function_use_text}")
+  const back_function_fail_text = back_function_fail()
+    if error use "drained"
+  @console.print("back_function_fail: {back_function_fail_text}")
+  const back_function_fail_empty_text = back_function_fail_empty()
+    if error use "drained"
+  @console.print("back_function_fail_empty: {back_function_fail_empty_text}")
+  const back_function_within_text = back_function_within()
+  @console.print("back_function_within: {back_function_within_text}")
+  const urgent_int_use_text = urgent_int_use()
+  @console.print("urgent_int_use: {urgent_int_use_text}")
+  const urgent_int_fail_text = urgent_int_fail()
+    if error use "drained"
+  @console.print("urgent_int_fail: {urgent_int_fail_text}")
+  const urgent_int_fail_empty_text = urgent_int_fail_empty()
+    if error use "drained"
+  @console.print("urgent_int_fail_empty: {urgent_int_fail_empty_text}")
+  const urgent_int_within_text = urgent_int_within()
+  @console.print("urgent_int_within: {urgent_int_within_text}")
+  const urgent_text_use_text = urgent_text_use()
+  @console.print("urgent_text_use: {urgent_text_use_text}")
+  const urgent_function_use_text = urgent_function_use()
+  @console.print("urgent_function_use: {urgent_function_use_text}")
+  const urgent_function_fail_text = urgent_function_fail()
+    if error use "drained"
+  @console.print("urgent_function_fail: {urgent_function_fail_text}")
+  const urgent_function_fail_empty_text = urgent_function_fail_empty()
+    if error use "drained"
+  @console.print("urgent_function_fail_empty: {urgent_function_fail_empty_text}")
+  const urgent_function_within_text = urgent_function_within()
+  @console.print("urgent_function_within: {urgent_function_within_text}")
+  const ranked_use_text = ranked_use()
+  @console.print("ranked_use: {ranked_use_text}")
+  const ranked_fail_text = ranked_fail()
+    if error use "drained"
+  @console.print("ranked_fail: {ranked_fail_text}")
+  const ranked_fail_empty_text = ranked_fail_empty()
+    if error use "drained"
+  @console.print("ranked_fail_empty: {ranked_fail_empty_text}")
+  const ranked_within_text = ranked_within()
+  @console.print("ranked_within: {ranked_within_text}")

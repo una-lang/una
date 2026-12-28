@@ -1,0 +1,145 @@
+-- test: the refinements of a function type compare by the variance of the type argument that holds it: one way in data, and both ways where a kind has the parameter in a function type, through recursive kinds too (ADR 0103 rule 4, ADR 0046 rule 1)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/fn_argument_variance.una:59:62
+-- expect: error U5001 at src/fn_argument_variance.una:61:61
+-- expect: error U5001 at src/fn_argument_variance.una:63:63
+-- expect: error U5001 at src/fn_argument_variance.una:67:62
+-- expect: error U5001 at src/fn_argument_variance.una:69:61
+-- expect: error U5001 at src/fn_argument_variance.una:71:63
+-- expect: error U5001 at src/fn_argument_variance.una:75:62
+-- expect: error U5001 at src/fn_argument_variance.una:77:61
+-- expect: error U5001 at src/fn_argument_variance.una:79:63
+-- expect: error U5001 at src/fn_argument_variance.una:83:62
+-- expect: error U5001 at src/fn_argument_variance.una:85:61
+-- expect: error U5001 at src/fn_argument_variance.una:87:63
+-- expect: error U5001 at src/fn_argument_variance.una:91:74
+-- expect: error U5001 at src/fn_argument_variance.una:93:73
+-- expect: error U5001 at src/fn_argument_variance.una:95:75
+-- expect: error U5001 at src/fn_argument_variance.una:99:74
+-- expect: error U5001 at src/fn_argument_variance.una:101:73
+-- expect: error U5001 at src/fn_argument_variance.una:103:75
+-- expect: error U5001 at src/fn_argument_variance.una:107:77
+-- expect: error U5001 at src/fn_argument_variance.una:109:76
+-- expect: error U5001 at src/fn_argument_variance.una:111:78
+-- expect: error U5001 at src/fn_argument_variance.una:115:77
+-- expect: error U5001 at src/fn_argument_variance.una:117:76
+-- expect: error U5001 at src/fn_argument_variance.una:119:78
+-- expect: error U5001 at src/fn_argument_variance.una:123:75
+-- expect: error U5001 at src/fn_argument_variance.una:125:74
+-- expect: error U5001 at src/fn_argument_variance.una:127:76
+-- expect: error U5001 at src/fn_argument_variance.una:133:60
+-- expect: error U5001 at src/fn_argument_variance.una:141:61
+module fn_argument_variance
+
+pub kind Pos = Int where it > 0
+
+pub kind Box[T]
+  item: T
+
+--- A field takes `T`, so an argument of `Sink` compares both ways.
+pub kind Sink[T]
+  take_it: fn(T) -> Pos
+
+--- As data and in a function type.
+pub kind Both[T]
+  item: T
+  need: fn(T) -> Int
+
+--- One of two mutually recursive kinds holds the function type.
+pub kind Ping[T] = PingEnd | PingOn(next: Pong[T])
+
+pub kind Pong[T] = PongEnd(need: fn(T) -> Int) | PongOn(next: Ping[T])
+
+--- The parameters change places, so the function type reaches both.
+pub kind Swap[A, B] = SwapEnd(need: fn(A) -> Int) | SwapOn(rest: Swap[B, A])
+
+--- Recursive, with no function type.
+pub kind Tree[T] = Leaf(item: T) | Node(kids: List[Tree[T]])
+
+sink_drop(x: Sink[fn(Int) -> Pos]) -> Sink[fn(Int) -> Int] = x
+
+sink_add(x: Sink[fn(Int) -> Int]) -> Sink[fn(Int) -> Pos] = x
+
+sink_param(x: Sink[fn(Int) -> Int]) -> Sink[fn(Pos) -> Int] = x
+
+sink_same(x: Sink[fn(Int) -> Pos]) -> Sink[fn(Int) -> Pos] = x
+
+both_drop(x: Both[fn(Int) -> Pos]) -> Both[fn(Int) -> Int] = x
+
+both_add(x: Both[fn(Int) -> Int]) -> Both[fn(Int) -> Pos] = x
+
+both_param(x: Both[fn(Int) -> Int]) -> Both[fn(Pos) -> Int] = x
+
+both_same(x: Both[fn(Int) -> Pos]) -> Both[fn(Int) -> Pos] = x
+
+ping_drop(x: Ping[fn(Int) -> Pos]) -> Ping[fn(Int) -> Int] = x
+
+ping_add(x: Ping[fn(Int) -> Int]) -> Ping[fn(Int) -> Pos] = x
+
+ping_param(x: Ping[fn(Int) -> Int]) -> Ping[fn(Pos) -> Int] = x
+
+ping_same(x: Ping[fn(Int) -> Pos]) -> Ping[fn(Int) -> Pos] = x
+
+pong_drop(x: Pong[fn(Int) -> Pos]) -> Pong[fn(Int) -> Int] = x
+
+pong_add(x: Pong[fn(Int) -> Int]) -> Pong[fn(Int) -> Pos] = x
+
+pong_param(x: Pong[fn(Int) -> Int]) -> Pong[fn(Pos) -> Int] = x
+
+pong_same(x: Pong[fn(Int) -> Pos]) -> Pong[fn(Int) -> Pos] = x
+
+swap_a_drop(x: Swap[fn(Int) -> Pos, Int]) -> Swap[fn(Int) -> Int, Int] = x
+
+swap_a_add(x: Swap[fn(Int) -> Int, Int]) -> Swap[fn(Int) -> Pos, Int] = x
+
+swap_a_param(x: Swap[fn(Int) -> Int, Int]) -> Swap[fn(Pos) -> Int, Int] = x
+
+swap_a_same(x: Swap[fn(Int) -> Pos, Int]) -> Swap[fn(Int) -> Pos, Int] = x
+
+swap_b_drop(x: Swap[Int, fn(Int) -> Pos]) -> Swap[Int, fn(Int) -> Int] = x
+
+swap_b_add(x: Swap[Int, fn(Int) -> Int]) -> Swap[Int, fn(Int) -> Pos] = x
+
+swap_b_param(x: Swap[Int, fn(Int) -> Int]) -> Swap[Int, fn(Pos) -> Int] = x
+
+swap_b_same(x: Swap[Int, fn(Int) -> Pos]) -> Swap[Int, fn(Int) -> Pos] = x
+
+in_list_drop(x: Sink[List[fn(Int) -> Pos]]) -> Sink[List[fn(Int) -> Int]] = x
+
+in_list_add(x: Sink[List[fn(Int) -> Int]]) -> Sink[List[fn(Int) -> Pos]] = x
+
+in_list_param(x: Sink[List[fn(Int) -> Int]]) -> Sink[List[fn(Pos) -> Int]] = x
+
+in_list_same(x: Sink[List[fn(Int) -> Pos]]) -> Sink[List[fn(Int) -> Pos]] = x
+
+list_of_drop(x: List[Sink[fn(Int) -> Pos]]) -> List[Sink[fn(Int) -> Int]] = x
+
+list_of_add(x: List[Sink[fn(Int) -> Int]]) -> List[Sink[fn(Int) -> Pos]] = x
+
+list_of_param(x: List[Sink[fn(Int) -> Int]]) -> List[Sink[fn(Pos) -> Int]] = x
+
+list_of_same(x: List[Sink[fn(Int) -> Pos]]) -> List[Sink[fn(Int) -> Pos]] = x
+
+twice_drop(x: Sink[Sink[fn(Int) -> Pos]]) -> Sink[Sink[fn(Int) -> Int]] = x
+
+twice_add(x: Sink[Sink[fn(Int) -> Int]]) -> Sink[Sink[fn(Int) -> Pos]] = x
+
+twice_param(x: Sink[Sink[fn(Int) -> Int]]) -> Sink[Sink[fn(Pos) -> Int]] = x
+
+twice_same(x: Sink[Sink[fn(Int) -> Pos]]) -> Sink[Sink[fn(Int) -> Pos]] = x
+
+boxed_drop(x: Box[fn(Int) -> Pos]) -> Box[fn(Int) -> Int] = x
+
+boxed_add(x: Box[fn(Int) -> Int]) -> Box[fn(Int) -> Pos] = x
+
+boxed_param(x: Box[fn(Int) -> Int]) -> Box[fn(Pos) -> Int] = x
+
+boxed_same(x: Box[fn(Int) -> Pos]) -> Box[fn(Int) -> Pos] = x
+
+tree_drop(x: Tree[fn(Int) -> Pos]) -> Tree[fn(Int) -> Int] = x
+
+tree_add(x: Tree[fn(Int) -> Int]) -> Tree[fn(Int) -> Pos] = x
+
+tree_param(x: Tree[fn(Int) -> Int]) -> Tree[fn(Pos) -> Int] = x
+
+tree_same(x: Tree[fn(Int) -> Pos]) -> Tree[fn(Int) -> Pos] = x

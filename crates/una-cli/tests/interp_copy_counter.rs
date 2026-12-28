@@ -35,9 +35,16 @@ fn run(name: &str, body: &str) -> (usize, String) {
         dir.join("ita.lock"),
     )
     .unwrap();
+    let diverges = if body.contains("for ever") {
+        "  diverges\n"
+    } else {
+        ""
+    };
     std::fs::write(
         dir.join("src/main.una"),
-        format!("module main\n\npub main() -> Unit\n  uses @console: Console[print]\n=\n{body}"),
+        format!(
+            "module main\n\npub main() -> Unit\n  uses @console: Console[print]\n{diverges}=\n{body}"
+        ),
     )
     .unwrap();
     let ran = interp_copies::run(&dir);
@@ -97,6 +104,26 @@ fn the_list_a_together_for_visits_is_counted_once_at_any_size() {
             ),
         );
         assert_eq!(printed, format!("{}\n", n * (n + 1) / 2));
+        assert_eq!(copies, 1, "{n}");
+    }
+}
+
+#[test]
+fn a_text_that_an_on_stop_block_reads_is_copied_once_and_nothing_after_the_loop_is() {
+    // The loop keeps its state from before it began, so the first turn's append copies the text
+    // whatever the block reads, and the turns after it hold their copy alone: the count shows
+    // that the block's read adds no copy a turn. That the block still finds `first` whole is
+    // what the printed text shows. Once the loop has ended, nothing of it stays among the later
+    // code: the next loop appends to its list in place, which the count does show. It is a list
+    // since a text that later code still reads is concatenated anew, which counts no copy.
+    for n in SIZES {
+        let (copies, printed) = run(
+            &format!("on_stop_{n}"),
+            &format!(
+                "  const word = \"abc\"\n  const first = \"{{word}}!\"\n  var t = first\n  var n = 0\n  for ever\n    stop when n == {n}\n    n = n + 1\n    t = \"{{t}}y\"\n  on stop\n    @console.print(\"{{t.len}} {{first}}\")\n  var xs: List[Int] = []\n  for i in 0..<{n}\n    xs = xs.append(item: i)\n  @console.print(\"{{xs.len}}\")\n"
+            ),
+        );
+        assert_eq!(printed, format!("{} abc!\n{n}\n", n + 4));
         assert_eq!(copies, 1, "{n}");
     }
 }

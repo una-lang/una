@@ -70,9 +70,7 @@ impl Checker<'_, '_, '_> {
                 *index += 1;
                 self.env.edit_label_spans.insert(name.clone(), span);
                 self.env.edit_labels_seen = true;
-                if self.pass == Pass::Collect {
-                    self.edit_open.push((name.clone(), var));
-                }
+                self.edit_open.push((name.clone(), var));
                 // Once an earlier check learned what the variable resolves to, every label
                 // position of that type has a variable of its own (ADR 0075 rule 1).
                 match self.env.edit_shapes.get(&name).cloned() {
@@ -202,7 +200,7 @@ impl Checker<'_, '_, '_> {
     ) -> bool {
         let mut changed = false;
         for (name, var) in open {
-            let resolved = vars.resolve(&Ty::Var(*var));
+            let resolved = vars.resolve_unlabeled(&Ty::Var(*var));
             if shapes.contains_key(name) {
                 continue;
             }
@@ -223,6 +221,24 @@ impl Checker<'_, '_, '_> {
             changed = true;
         }
         changed
+    }
+
+    /// At the end of a pass 2 check, the first open variable that resolved to a type and has no
+    /// shape, which pass 1 did not learn: its labels were read in the order of its uses, not
+    /// from the least solution (ADR 0075 rule 1). O(log V) for a variable with a shape.
+    pub(crate) fn unshaped<'o>(
+        open: &'o [(String, usize)],
+        vars: &super::unify::Vars,
+        shapes: &BTreeMap<String, Ty>,
+    ) -> Option<&'o str> {
+        open.iter()
+            .find(|(name, var)| {
+                !shapes.contains_key(name) && {
+                    let resolved = vars.resolve_unlabeled(&Ty::Var(*var));
+                    closed(&resolved) || holds_function(&resolved)
+                }
+            })
+            .map(|(name, _)| name.as_str())
     }
 
     /// In pass 1, records the labels that `found` brings to the label variables of `expected`,

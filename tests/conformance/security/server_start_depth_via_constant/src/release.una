@@ -1,0 +1,17 @@
+trusted module release
+
+const pin: secret Int = 5
+
+pub policy shown
+  from internal Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+written(k: Int) -> Int
+=
+  if k > pin
+    0
+  else
+    1 + written(k + 1)

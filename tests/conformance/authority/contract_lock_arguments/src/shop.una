@@ -1,0 +1,36 @@
+-- test: the argument that a locked condition speaks of has its refinement proven where it is stated: an unproven element is refuted, a refined one accepted (ADR 0092 rule 8)
+-- spec: spec/05 §3
+-- expect: error U5001 at src/shop.una:14:3
+module shop
+
+pub kind Pos = Int where it > 0
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+pub narrow_bad(edit n: Int, xs: List[Int]) -> List[Pos]
+=
+  n = 1
+  xs
+
+pub narrow_ok(edit n: Int, xs: List[Pos]) -> List[Pos]
+=
+  n = 1
+  xs
+
+pub update(n: Pos) -> Unit
+  uses @log: Log[write where n > 0]
+=
+  @log.write(n)
+
+pub update_each(xs: List[Int], ps: List[Pos]) -> Int
+  uses @log: Log[write]
+=
+  var n = 0
+  const ys = narrow_bad(edit n, xs)
+  const zs = narrow_ok(edit n, xs: ps)
+  for y in ys
+    update(y)
+  for z in zs
+    update(z)
+  n

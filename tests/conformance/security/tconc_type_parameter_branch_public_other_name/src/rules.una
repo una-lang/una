@@ -1,0 +1,33 @@
+-- test: `tconc_type_parameter_branch_public` with a type parameter of another name in the function that holds the deadline: accepted too
+-- spec: spec/27 §11
+-- expect: ok
+module rules
+
+import std.time (millisecond)
+
+same[V: Eq](x: V, y: V) -> Bool = x == y
+
+idle(n: Int) -> Bool = n > 0
+
+handled[W: Eq](x: W, y: W) -> Bool
+=
+  const r = attempt same(x, y: y) within 3000 * millisecond
+  r.is_ok()
+
+both[T: Eq](x: T, y: T) -> Bool
+=
+  const m = first of
+    handled(x, y: y)
+    idle(3)
+  m
+
+beside[T: Eq](x: T, y: T) -> Bool
+=
+  together
+    const a = handled(x, y: y)
+    const b = idle(3)
+  a
+
+pub paired(key: Int) -> Bool = beside(key, y: 5)
+
+pub joined(key: Int) -> Bool = both(key, y: 5)

@@ -1,0 +1,55 @@
+-- test: an operation whose condition is `not s` runs in no turn of a loop when `s` is true, and in every turn when it is false, where a `with` in the loop binds a capability named `s` too, as it does with the value under a name of its own, in both engines (spec/05 §3, spec/11 §2)
+-- spec: spec/05 §3
+-- grant: console
+-- expect: run-output "ran 0"
+-- expect: run-output "ran 1"
+-- expect: run-output "one name: done"
+-- expect: run-output "ran 0"
+-- expect: run-output "ran 1"
+-- expect: run-output "apart: done"
+module conditions
+
+capability Source
+  op get(n: Int) -> Int
+
+handler make() for Source
+  op get(n) = n + 1
+
+next(n: Int) -> Int
+  uses @s: Source[get]
+=
+  @s.get(n)
+
+told(value: Bool) -> Text = "{value}"
+
+one_name(s: Bool) -> Unit
+  uses @console: Console[print where not s]
+=
+  for i in 0..<2
+    if s != true
+      @console.print("ran {i}")
+    const t = told(s)
+    const m = next(i) with @s = make()
+    if m > 1000 or t == ""
+      stop
+
+apart(dry: Bool) -> Unit
+  uses @console: Console[print where not dry]
+=
+  for i in 0..<2
+    if dry != true
+      @console.print("ran {i}")
+    const t = told(dry)
+    const m = next(i) with @s = make()
+    if m > 1000 or t == ""
+      stop
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  one_name(true)
+  one_name(false)
+  @console.print("one name: done")
+  apart(true)
+  apart(false)
+  @console.print("apart: done")

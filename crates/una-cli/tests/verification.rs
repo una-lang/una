@@ -3,7 +3,12 @@
 //! `verification.lock` on the path (`compiler/testing.md §3`).
 
 // Tests may unwrap freely (compiler/conventions.md §1).
-#![allow(clippy::expect_used, clippy::indexing_slicing, clippy::unwrap_used)]
+#![allow(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic,
+    clippy::unwrap_used
+)]
 
 #[path = "common/hermetic.rs"]
 mod hermetic;
@@ -121,7 +126,16 @@ fn loaded_and_generated(
             .join()
             .unwrap()
     });
-    Ok((checked, obligations.unwrap()))
+    let obligations = match obligations {
+        Ok(obligations) => obligations,
+        // Tier 1 runs only on a package without diagnostics; a Core IR of one that has some may
+        // name what no declaration has.
+        Err(una_verify::Problem::UnresolvedCallee { .. }) if !checked.diagnostics.is_empty() => {
+            Vec::new()
+        }
+        Err(problem) => panic!("{}: {problem:?}", path.display()),
+    };
+    Ok((checked, obligations))
 }
 
 #[test]

@@ -1,0 +1,8 @@
+-- test: in edition 0.1 a lambda in a list literal takes the parameter types of the expected function type without their labels, since a call of the generic function raises every element of its result by every type argument (spec/07 §7 rule 8); the twin `security/list_lambda_result_0_1` is refused
+-- spec: spec/07 §7
+-- expect: ok
+module list_lambda_labels_0_1
+
+compared[T](x: T) -> List[fn(T, T) -> Bool] = [fn(a, b) -> a == b]
+
+pub read(key: Int, low: Int) -> Bool = compared(key).fold(initial: false, step: fn(acc: Bool, f: fn(Int, Int) -> Bool) -> f(key, low))

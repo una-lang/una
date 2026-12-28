@@ -1,0 +1,19 @@
+-- test: the policy call stands in the argument of a call that `start` runs: the started task evaluates it, so it is judged as one in the task
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:18:15
+module app
+
+import release (shown)
+import std.host (Console)
+
+say(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start say(shown(1))
+  @console.print("end")

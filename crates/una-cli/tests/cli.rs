@@ -698,6 +698,16 @@ fn codes(output: &Output) -> Vec<String> {
         .collect()
 }
 
+/// The conformance runner compares the set of the errors, so it can't tell one report from
+/// three at one place; this counts them.
+#[test]
+fn a_via_with_every_server_operation_is_reported_once() {
+    let case = "tests/conformance/security/policy_via_server_without_list";
+    let check = una(&["check", "--json", case]);
+    assert_eq!(check.status.code(), Some(1), "{}", stderr(&check));
+    assert_eq!(codes(&check), ["U4005"]);
+}
+
 #[test]
 fn fmt_rewrites_non_canonical_files_and_leaves_files_with_syntax_errors() {
     // Syntax errors are reported and their files left untouched.

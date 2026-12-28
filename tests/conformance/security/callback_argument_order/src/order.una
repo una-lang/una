@@ -1,0 +1,52 @@
+-- test: a function value or a passed-on parameter runs under the label of the list, in whatever order the arguments are written: U4002 at the function, and accepted over an unlabeled list
+-- spec: spec/07 §7
+-- expect: error U4002 at src/order.una:26:25
+-- expect: error U4002 at src/order.una:32:21
+-- expect: error U4002 at src/order.una:38:24
+-- expect: error U4002 at src/order.una:45:21
+module order
+
+--- Prints `n` and gives it back.
+say(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+--- Whether `n` is positive; prints it.
+asks(n: Int) -> Bool
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n > 0
+
+pub list_first(xs: secret List[Int]) -> Unit
+  uses @console: Console[print]
+=
+  let r = map(xs, each: say)
+  unit
+
+pub function_first(xs: secret List[Int]) -> Unit
+  uses @console: Console[print]
+=
+  let r = map(each: say, xs: xs)
+  unit
+
+pub predicate_first(xs: secret List[Int]) -> Unit
+  uses @console: Console[print]
+=
+  let r = filter(keep: asks, xs: xs)
+  unit
+
+--- Passes its parameter on, before the list.
+pub passes(each: fn(Int) -> Int, xs: secret List[Int]) -> Unit
+  uses of each
+=
+  let r = map(each: each, xs: xs)
+  unit
+
+pub unlabeled(xs: List[Int]) -> Unit
+  uses @console: Console[print]
+=
+  let r = map(each: say, xs: xs)
+  unit

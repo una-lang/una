@@ -111,6 +111,12 @@ pub(crate) struct Gaps {
     /// nested deeper than [`una_core::depth::MAX_DEPTH`] (#2264): the declaration is left out
     /// of the program, so that no later pass recurses that deep, and the checker rejects it.
     pub(crate) deep: Vec<Span>,
+    /// The declarations of the package whose Core IR breaks the rule that a value's name is
+    /// bound once ([`una_core::misbound`]), with the name: each is left out of the program.
+    pub(crate) misbound: Vec<(Span, String)>,
+    /// The positions at which the Core IR of a declaration of the package has `unit` where the
+    /// type is another one ([`una_core::stray_unit`]).
+    pub(crate) stray: Vec<Span>,
 }
 
 /// Elaborates the package's modules, in path order, and the contracts of the standard
@@ -124,11 +130,149 @@ pub(crate) fn program(
     sources: &SourceDb,
     standard: &SourceDb,
 ) -> (Program, Gaps) {
-    let dbs = Dbs { sources, standard };
+    let dbs = Dbs {
+        sources,
+        standard,
+        labeled: false,
+    };
+    program_of(env, findings, dbs)
+}
+
+/// The program of [`program`] for a rule that reads labels off Core IR ([`super::between`]). A
+/// constant is there its value, and a value written alone has no label, so each reference to a
+/// constant whose declared type has a label above `public` names the constant instead: `%c<id>`,
+/// or `%c<id>%t<n>` when its value is bound to the temporary `%t<n>` ([`constant_reference`]).
+/// It differs from [`program`] in nothing else ([`same_but_labels`]), no `let` and no level of
+/// nesting added, and no engine and no verifier reads it.
+pub(crate) fn labeled_program(
+    env: &Env<'_>,
+    findings: &Findings,
+    sources: &SourceDb,
+    standard: &SourceDb,
+) -> Program {
+    let dbs = Dbs {
+        sources,
+        standard,
+        labeled: true,
+    };
+    program_of(env, findings, dbs).0
+}
+
+/// The constant that a name of a [`labeled_program`] stands for, by its id, and the temporary of
+/// its value, empty for a literal; `None` for a binder.
+pub(crate) fn constant_reference(name: &str) -> Option<(usize, &str)> {
+    let rest = name.strip_prefix("%c")?;
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let (id, temporary) = rest.split_at(end);
+    Some((id.parse().ok()?, temporary))
+}
+
+/// The declared type in Core IR of each constant that a [`labeled_program`] names, by its id: the
+/// type that a function which gives the same value has as its result.
+pub(crate) fn labeled_constants(
+    env: &Env<'_>,
+    findings: &Findings,
+    sources: &SourceDb,
+    standard: &SourceDb,
+) -> BTreeMap<usize, Type> {
+    let dbs = Dbs {
+        sources,
+        standard,
+        labeled: true,
+    };
+    let labeled = env
+        .constants
+        .iter()
+        .enumerate()
+        .filter(|(id, _)| labeled_constant(env, *id));
+    labeled
+        .map(|(id, def)| {
+            let fx = Fx::new(env, findings, dbs, def.module);
+            (id, fx.ty(&def.declared.base))
+        })
+        .collect()
+}
+
+/// Whether the declared type of constant `id` has a label above `public`, at any depth.
+fn labeled_constant(env: &Env<'_>, id: usize) -> bool {
+    env.constants
+        .get(id)
+        .is_some_and(|def| !def.declared.base.deep_label(&env.kind_labels).is_public())
+}
+
+/// The literal of constant `id`, when its value is one.
+pub(crate) fn literal_of(env: &Env<'_>, findings: &Findings, id: usize) -> Option<Atom> {
+    let def = env.constants.get(id)?;
+    let evaluated = if def.module >= env.prelude {
+        &findings.standard_constants
+    } else {
+        &findings.constants
+    };
+    evaluated.folded.get(&id)?.get(&def.ast.value.span).cloned()
+}
+
+/// Whether `labeled` is `plain` once each name of a constant is replaced by the atom that `plain`
+/// has there: the temporary in the name, or the constant's `literal`. For a debug assertion: it
+/// compares the texts of the two, every field and span included, in O(size of the texts).
+pub(crate) fn same_but_labels(
+    labeled: &Program,
+    plain: &Program,
+    literal: &dyn Fn(usize) -> Option<Atom>,
+) -> bool {
+    if labeled == plain {
+        return true;
+    }
+    let text = format!("{labeled:?}");
+    // A quote inside a text is escaped, so only a name matches.
+    let mut parts = text.split("Var(\"%c");
+    let mut back = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let Some((name, after)) = part.split_once("\")") else {
+            return false;
+        };
+        let atom = match constant_reference(&format!("%c{name}")) {
+            Some((id, "")) => literal(id),
+            Some((_, temporary)) => Some(Atom::Var(temporary.to_owned())),
+            None => None,
+        };
+        let Some(atom) = atom else {
+            return false;
+        };
+        back += &format!("{atom:?}");
+        back.push_str(after);
+    }
+    back == format!("{plain:?}")
+}
+
+/// [`same_but_labels`] with the `literals` of the constants by their ids, on a thread with the
+/// stack that a recursive walk of Core IR needs ([`una_core::depth::STACK_BYTES`]): the comparison
+/// and the texts recurse once per level, and a caller of the check, a test for one, may have less.
+/// Where the system refuses that stack, it runs on the current thread, as the command does.
+pub(crate) fn same_but_labels_on_its_stack(
+    labeled: &Program,
+    plain: &Program,
+    literals: &BTreeMap<usize, Atom>,
+) -> bool {
+    let same = || same_but_labels(labeled, plain, &|id| literals.get(&id).cloned());
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(una_core::depth::STACK_BYTES);
+        match thread.spawn_scoped(scope, same) {
+            Ok(thread) => thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            Err(_) => same(),
+        }
+    })
+}
+
+/// The program of [`program`] or of [`labeled_program`], as `dbs` says.
+fn program_of(env: &Env<'_>, findings: &Findings, dbs: Dbs<'_>) -> (Program, Gaps) {
     let mut gaps = Gaps::default();
     let mut modules: Vec<CoreModule> = (0..env.prelude)
         .filter(|module| env.reports(*module))
-        .map(|module| elaborate_module(env, findings, dbs, module, &mut gaps.lost, &mut gaps.deep))
+        .map(|module| elaborate_module(env, findings, dbs, module, &mut gaps))
         .collect();
     if let Some(kinds) = prelude_kinds(env, findings, dbs, &mut gaps.standard) {
         modules.push(kinds);
@@ -156,6 +300,8 @@ pub(crate) fn program(
         // counter whose frames hush a started task that ends alone.
         task_chain: env.task_chain,
         raised_calls: findings.raised_calls.clone(),
+        // ADR 0117 amendment of 2026-12-24 (D): the tasks that write no events.
+        silent_starts: findings.silent_starts.keys().copied().collect(),
         // ADR 0103, amendment of 2026-12-20, item 1: the joins that flow branch by branch.
         branch_joins: findings
             .records
@@ -163,9 +309,23 @@ pub(crate) fn program(
             .iter()
             .map(|(span, _)| *span)
             .collect(),
+        // The package's, which the type check sets on the program it returns.
+        entry: None,
     };
     gaps.missing = missing(env, &program);
     (program, gaps)
+}
+
+/// Whether `expr` is a call with an `edit` argument or receiver.
+pub(crate) fn marked(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Call { args, .. } => args.iter().any(|a| a.marker == Some(Convention::Edit)),
+        ExprKind::MethodCall { receiver, args, .. } => {
+            *receiver == Some(Convention::Edit)
+                || args.iter().any(|a| a.marker == Some(Convention::Edit))
+        }
+        _ => false,
+    }
 }
 
 /// What a declaration of the package is in Core IR, and its name there, when it has one: a
@@ -317,7 +477,11 @@ pub(crate) fn rejected(
     sources: &SourceDb,
     standard: &SourceDb,
 ) -> Vec<super::Rejected> {
-    let dbs = Dbs { sources, standard };
+    let dbs = Dbs {
+        sources,
+        standard,
+        labeled: false,
+    };
     let mut out = Vec::new();
     for module in (0..env.prelude).filter(|module| env.reports(*module)) {
         let Some(m) = env.modules.get(module) else {
@@ -534,8 +698,12 @@ pub(crate) fn refined_flows(
     sources: &SourceDb,
     standard: &SourceDb,
     elements: &BTreeMap<Span, Type>,
-) -> Vec<(Span, Type, Type)> {
-    let dbs = Dbs { sources, standard };
+) -> Vec<(Span, Option<Span>, Type, Type)> {
+    let dbs = Dbs {
+        sources,
+        standard,
+        labeled: false,
+    };
     let records = &findings.records;
     let flows = records.refined_flows.iter().map(|flow| {
         let mut fx = Fx::new(env, findings, dbs, flow.module);
@@ -544,6 +712,7 @@ pub(crate) fn refined_flows(
         }
         (
             flow.span,
+            flow.statement,
             fx.convert(&flow.target),
             fx.convert(&flow.source),
         )
@@ -558,7 +727,7 @@ pub(crate) fn refined_flows(
         if let Some(def) = flow.function.and_then(|id| env.functions.get(id)) {
             fx.type_params.clone_from(&def.type_params);
         }
-        Some((flow.span, element.clone(), fx.convert(value)))
+        Some((flow.span, None, element.clone(), fx.convert(value)))
     });
     flows.chain(tasks).collect()
 }
@@ -577,6 +746,9 @@ fn records_of<'f>(env: &Env<'_>, findings: &'f Findings, module: usize) -> &'f R
 struct Dbs<'e> {
     sources: &'e SourceDb,
     standard: &'e SourceDb,
+    /// Whether a reference to a constant with a label above `public` names the constant
+    /// ([`labeled_program`]).
+    labeled: bool,
 }
 
 fn elaborate_module(
@@ -584,8 +756,7 @@ fn elaborate_module(
     findings: &Findings,
     dbs: Dbs<'_>,
     module: usize,
-    lost: &mut Vec<(Span, String)>,
-    deep: &mut Vec<Span>,
+    gaps: &mut Gaps,
 ) -> CoreModule {
     let mut out = CoreModule {
         path: env
@@ -600,6 +771,8 @@ fn elaborate_module(
         } else {
             una_core::TestKeyword::Example
         },
+        // ADR 0103, amendment of 2026-12-08: the module's own edition, as in `given_join`.
+        whole_joins: env.edition_of(module) < una_project::Edition::V0_3,
         // ADR 0122 rule 50: a dependency's module keeps its package's profile, which the
         // verifier generates its `overflow` obligations under.
         profile: env
@@ -612,6 +785,13 @@ fn elaborate_module(
     let Some(m) = env.modules.get(module) else {
         return out;
     };
+    let Gaps {
+        lost,
+        deep,
+        misbound,
+        stray,
+        ..
+    } = gaps;
     for (decl, entity) in m.tree.decls.iter().zip(m.decls.clone()) {
         // #2316: a declaration whose constants pass the caps of the substitution budget is
         // U2041 and left out, so that elaboration never builds the Core IR the caps refuse.
@@ -637,6 +817,14 @@ fn elaborate_module(
                 None => true,
             }
         };
+        // `spec/09 §1` rule 3: every pass after elaboration relies on it, so it is checked in
+        // every build, and a declaration that breaks it is an internal error, left out.
+        let mut bound_once = |found: Option<&str>| {
+            if let Some(name) = found {
+                misbound.push((decl.span, name.to_owned()));
+            }
+            found.is_none()
+        };
         match (&decl.kind, entity) {
             (DeclKind::Example(example), _) => {
                 if let Some(example) = fx.example(example) {
@@ -644,7 +832,17 @@ fn elaborate_module(
                         Expectation::Holds { check, .. } => Some(check),
                         _ => None,
                     });
-                    if shallow(&mut std::iter::once(&example.body).chain(checks)) {
+                    // Each `expect` line is evaluated by itself, with `result` bound.
+                    let mut lines = example.expectations.iter().filter_map(|e| match e {
+                        Expectation::Holds { result, check, .. } => {
+                            una_core::misbound([result.as_str()], [check])
+                        }
+                        _ => None,
+                    });
+                    if shallow(&mut std::iter::once(&example.body).chain(checks))
+                        && bound_once(una_core::misbound([], [&example.body]).or(lines.next()))
+                    {
+                        stray.extend(una_core::stray_unit([(&example.body, None)]));
                         out.examples.push(example);
                     }
                 }
@@ -652,21 +850,39 @@ fn elaborate_module(
             (DeclKind::Const(_), Some(Entity::Const(id))) => {
                 if let Some(check) = fx.constant_check(id)
                     && shallow(&mut std::iter::once(&check.body))
+                    && bound_once(una_core::misbound([], [&check.body]))
                 {
+                    stray.extend(una_core::stray_unit([(&check.body, None)]));
                     out.constants.push(check);
                 }
             }
             (_, Some(entity)) => {
                 if let Some(core) = fx.decl(&decl.kind, entity) {
                     let keep = match &core {
-                        una_core::Decl::Fun(fun) => shallow(&mut std::iter::once(&fun.body)),
-                        una_core::Decl::Pred { body, .. } => shallow(&mut std::iter::once(body)),
-                        una_core::Decl::Handler { ops, .. } => {
+                        una_core::Decl::Fun(fun) => {
+                            let params = fun.params.iter().map(|(name, _)| name.as_str());
+                            shallow(&mut std::iter::once(&fun.body))
+                                && bound_once(una_core::misbound(params, [&fun.body]))
+                        }
+                        una_core::Decl::Pred { params, body, .. } => {
+                            let params = params.iter().map(|(name, _)| name.as_str());
+                            shallow(&mut std::iter::once(body))
+                                && bound_once(una_core::misbound(params, [body]))
+                        }
+                        una_core::Decl::Handler { params, ops, .. } => {
+                            let own = params.iter().map(|(name, _)| name.as_str());
+                            let ops_own = ops.iter().flat_map(|op| &op.params);
+                            let params = own.chain(ops_own.map(String::as_str));
                             shallow(&mut ops.iter().map(|op| &op.body))
+                                && bound_once(una_core::misbound(
+                                    params,
+                                    ops.iter().map(|op| &op.body),
+                                ))
                         }
                         _ => true,
                     };
                     if keep {
+                        stray.extend(fx.stray_unit(&core, entity));
                         out.decls.push(core);
                     }
                 }
@@ -756,6 +972,9 @@ struct Fx<'e, 'a> {
     current_join: Option<Wrap>,
     /// The tuple type of the call at a span, for a call with `edit` arguments.
     call_tuple: Option<(Span, Type)>,
+    /// The handling clauses, the deadlines and the `with` bindings that
+    /// [`Self::handled_body`] has elaborated, by their spans.
+    applied: std::collections::BTreeSet<Span>,
     /// The names of the state of the innermost loop whose body is elaborated, outside any
     /// task in it: what its `skip` and `stop` exit with (`spec/26 §3`).
     loop_names: Option<Vec<String>>,
@@ -807,6 +1026,7 @@ impl<'e, 'a> Fx<'e, 'a> {
             current_join: None,
             loop_names: None,
             call_tuple: None,
+            applied: std::collections::BTreeSet::new(),
             constant: None,
             sharing: false,
             shared: BTreeMap::new(),
@@ -838,10 +1058,25 @@ impl<'e, 'a> Fx<'e, 'a> {
         (result, hoisted)
     }
 
-    /// A reference to constant `id` (ADR 0126 rule 8): its value, substituted; when sharing,
-    /// a record or a list is elaborated once into the hoisted bindings, and each reference is
-    /// its temporary.
+    /// A reference to constant `id` (ADR 0126 rule 8): its value ([`Fx::constant_value`]), or, in
+    /// a [`labeled_program`], the constant's name when its type has a label above `public`. A
+    /// reference inside another constant's value stays its value: the label that counts is that
+    /// of the constant the code names, which the checks hold at or above the label of each
+    /// constant in it. O(size of the type) more for each reference there.
     fn constant_atom(&mut self, lets: &mut Vec<Let>, id: usize) -> Atom {
+        let atom = self.constant_value(lets, id);
+        if !self.dbs.labeled || self.constant.is_some() || !labeled_constant(self.env, id) {
+            return atom;
+        }
+        match atom {
+            Atom::Var(temporary) => Atom::Var(format!("%c{id}{temporary}")),
+            _ => Atom::Var(format!("%c{id}")),
+        }
+    }
+
+    /// The value of constant `id`, substituted; when sharing, a record or a list is elaborated
+    /// once into the hoisted bindings, and each reference is its temporary.
+    fn constant_value(&mut self, lets: &mut Vec<Let>, id: usize) -> Atom {
         let scalar = self
             .env
             .constants
@@ -915,6 +1150,8 @@ impl<'e, 'a> Fx<'e, 'a> {
                 span,
             },
         );
+        #[cfg(test)]
+        let body = hook::rebound(def.name, body);
         Some(una_core::ConstantCheck {
             name: def.name.to_owned(),
             body,
@@ -981,6 +1218,34 @@ impl<'e, 'a> Fx<'e, 'a> {
         binder
     }
 
+    /// Where `decl`, the Core IR of `entity`, has `unit` in place of a value of another type:
+    /// its bodies are compared with the results that the declaration, or the capability of a
+    /// handler, gives them.
+    fn stray_unit(&self, decl: &Decl, entity: Entity) -> Option<Span> {
+        match decl {
+            Decl::Fun(fun) => una_core::stray_unit([(&fun.body, Some(&fun.result))]),
+            Decl::Pred { body, .. } => una_core::stray_unit([(body, Some(&bool_ty()))]),
+            Decl::Handler { ops, .. } => {
+                let capability = match entity {
+                    Entity::Handler(id) => self.env.handlers.get(id)?.capability,
+                    _ => None,
+                };
+                let declared = capability.and_then(|id| self.env.capabilities.get(id));
+                let results: Vec<Option<Type>> = ops
+                    .iter()
+                    .map(|op| {
+                        let mut all = declared?.ops.iter();
+                        let def = all.find(|def| def.name == op.name)?;
+                        Some(self.convert(&def.result.base))
+                    })
+                    .collect();
+                let bodies = ops.iter().zip(&results);
+                una_core::stray_unit(bodies.map(|(op, result)| (&op.body, result.as_ref())))
+            }
+            _ => None,
+        }
+    }
+
     /// A fresh temporary, `%t<n>`.
     fn temp(&mut self) -> Name {
         let name = format!("%t{}", self.temps);
@@ -1006,7 +1271,17 @@ impl<'e, 'a> Fx<'e, 'a> {
 
     fn convert(&self, ty: &Ty) -> Type {
         match ty {
-            Ty::Labeled(label, inner) => with_label(self.convert(inner), label),
+            Ty::Labeled(label, inner) => {
+                let core = self.convert(inner);
+                // Before edition 0.4 the checker leaves `ℓ_T` plain on the value of a `when` on
+                // a value of `T`; Core IR has it starred there, in every edition.
+                if self.env.edition_of(self.module) < una_project::Edition::V0_4 {
+                    let label = placed_label(own_param(&core), label);
+                    with_label(core, &label)
+                } else {
+                    with_label(core, label)
+                }
+            }
             // ADR 0104 rule 5: a unit is erased; Core holds the magnitude type.
             Ty::Measured(_, inner) => self.convert(inner),
             // ADR 0103: a refined nested position keeps its refinements in Core IR.
@@ -1316,29 +1591,32 @@ impl<'e, 'a> Fx<'e, 'a> {
                     continue;
                 };
                 let op = self.name(op).to_owned();
-                let Some(site) = super::lock::header_site(self.env, def, entry, &op) else {
-                    continue;
-                };
-                let (at, header) = (site.at, site.header);
-                // (a): only an operation that the header lists by name gets the edit.
-                let edit = site
-                    .listed
-                    .then(|| self.lock_edit(site.insert, header, condition, entry))
-                    .flatten();
-                // The condition as its string reads, its escapes decoded (#727).
-                let mut lock = self.clause(condition);
-                if let Some(text) = entry.source.text(condition.span) {
-                    text.clone_into(&mut lock.text);
+                let sites = super::lock::header_sites(self.env, def, entry, &op);
+                let once = sites.len() == 1;
+                for site in sites {
+                    let (at, header) = (site.at, site.header);
+                    // (a): only an operation that the header lists by name gets the edit, and
+                    // only one that it lists once: a condition written on two entries of one
+                    // operation is U1002 (`spec/05 §9` rule 8).
+                    let edit = (site.listed && once)
+                        .then(|| self.lock_edit(site.insert, header, condition, entry))
+                        .flatten();
+                    // The condition as its string reads, its escapes decoded (#727).
+                    let mut lock = self.clause(condition);
+                    if let Some(text) = entry.source.text(condition.span) {
+                        text.clone_into(&mut lock.text);
+                    }
+                    locks.push(una_core::Lock {
+                        cap: entry.binding.to_owned(),
+                        header: header.map(|header| self.clause(header)),
+                        lock,
+                        op: op.clone(),
+                        at,
+                        entry: entry.span,
+                        edit,
+                        once,
+                    });
                 }
-                locks.push(una_core::Lock {
-                    cap: entry.binding.to_owned(),
-                    header: header.map(|header| self.clause(header)),
-                    lock,
-                    op,
-                    at,
-                    entry: entry.span,
-                    edit,
-                });
             }
         }
         locks
@@ -2311,6 +2589,8 @@ impl<'e, 'a> Fx<'e, 'a> {
         if hook::breaks(decl_key(&decl).1) {
             self.broken.set(true);
         }
+        #[cfg(test)]
+        let decl = hook::rebound_in(decl);
         (!self.broken.get()).then_some(decl)
     }
 
@@ -2337,6 +2617,8 @@ impl<'e, 'a> Fx<'e, 'a> {
         // values are bound once, before the handlers are installed.
         let (body, hoisted) = self.sharing(|fx| fx.example_body(example));
         let body = close(hoisted, body?);
+        #[cfg(test)]
+        let body = hook::rebound(&name, body);
         let result = "result".to_owned();
         let mut expectations = Vec::new();
         for expectation in &example.expectations {
@@ -2349,6 +2631,8 @@ impl<'e, 'a> Fx<'e, 'a> {
                     // constants it names (#2264).
                     let check = self.shared_body(|fx| fx.expr(expr));
                     self.result = outer;
+                    #[cfg(test)]
+                    let check = hook::rebound(&text, check);
                     Expectation::Holds {
                         result: result.clone(),
                         check,
@@ -2373,6 +2657,7 @@ impl<'e, 'a> Fx<'e, 'a> {
         (!self.broken.get()).then_some(Example {
             name,
             body,
+            result: strip(self.type_at(example.action.span)),
             expectations,
             stop_after: example.stop_after.as_ref().map(|line| line.iterations),
         })
@@ -2552,7 +2837,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                         && handled.with.is_empty()
                         && handled.within.is_none()
                         && handled.handlings.is_empty()
-                        && !self.marked(&handled.expr) =>
+                        && !marked(&handled.expr) =>
                 {
                     tail = self.return_line(&handled.expr);
                     wrapped = true;
@@ -2625,7 +2910,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                     self.types.insert(binder.clone(), ty.clone());
                     bind_expr(&mut lets, binder, ty, value, span, written.is_some());
                 }
-                Stmt::Handled(handled) if self.marked(&handled.expr) => {
+                Stmt::Handled(handled) if marked(&handled.expr) => {
                     let atom = self.marked_call(&mut lets, handled);
                     if index == last {
                         tail = CoreExpr::Atom {
@@ -2757,6 +3042,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                     }
                 }
             };
+            self.applied.insert(binding.span);
             bindings.push((cap, source));
         }
         let mut current = match body {
@@ -2764,6 +3050,7 @@ impl<'e, 'a> Fx<'e, 'a> {
             None => self.expr(&handled.expr),
         };
         if let Some((atom, deadline_span)) = deadline {
+            self.applied.insert(deadline_span);
             let passing = handled
                 .handlings
                 .iter()
@@ -2778,6 +3065,7 @@ impl<'e, 'a> Fx<'e, 'a> {
         }
         let value_ty = self.type_at(handled.expr.span);
         for handling in &handled.handlings {
+            self.applied.insert(handling.span);
             current = match &handling.kind {
                 HandlingKind::ErrorPass => current,
                 HandlingKind::ErrorFail(variant) => {
@@ -2796,7 +3084,9 @@ impl<'e, 'a> Fx<'e, 'a> {
                     let error = self.bind("error");
                     let outer = self.error.replace(error.clone());
                     let mut inner = Vec::new();
-                    let default = self.atom(&mut inner, value);
+                    let default = self.expr(value);
+                    let default = self.bound_default(&mut inner, default, value.span, span);
+                    self.join_default(&mut components, value.span);
                     let mut atoms = places.clone();
                     atoms.push(default);
                     let t = self.temp();
@@ -2823,11 +3113,24 @@ impl<'e, 'a> Fx<'e, 'a> {
                 }
                 HandlingKind::NoneFail(variant) if !components.is_empty() => {
                     let otherwise = self.fail(variant);
-                    self.unwrap_last(current, &mut components, otherwise, span)
+                    self.unwrap_last(current, &mut components, otherwise, None, span)
                 }
                 HandlingKind::NoneUse(value) if !components.is_empty() => {
-                    let otherwise = self.expr(value);
-                    self.unwrap_last(current, &mut components, otherwise, span)
+                    let mut otherwise = self.expr(value);
+                    // In editions `0.1` and `0.2` each path of the default flows into the
+                    // call's own type ([`Fx::unwrap_last`]), with no binder between the two.
+                    if self.env.edition_of(self.module) >= una_project::Edition::V0_3 {
+                        let mut inner = Vec::new();
+                        let atom = self.bound_default(&mut inner, otherwise, value.span, span);
+                        otherwise = close(
+                            inner,
+                            CoreExpr::Atom {
+                                atom,
+                                span: value.span,
+                            },
+                        );
+                    }
+                    self.unwrap_last(current, &mut components, otherwise, Some(value.span), span)
                 }
                 HandlingKind::ErrorUse(value) => {
                     let error = self.bind("error");
@@ -2937,13 +3240,109 @@ impl<'e, 'a> Fx<'e, 'a> {
         self.quiet_construct(deadline_span, within, span)
     }
 
+    /// The last component of a call's tuple takes the type the checker gave the call's value
+    /// with the `use` default at `default`, the join of the two, as a call with no `edit`
+    /// argument does (`spec/03 §7`, ADR 0103 rule 5). At the nested positions that the type of
+    /// the statement gives, it is that type, which each of the two flows into. At the top it
+    /// keeps only the refinements that the component already has, since the binder of the
+    /// component assumes them.
+    fn join_default(&self, components: &mut [Type], default: Span) {
+        let Some(last) = components.last_mut() else {
+            return;
+        };
+        let mut joined = self
+            .records
+            .defaults
+            .get(&default)
+            .map_or_else(unknown, |ty| self.ty(ty));
+        if let Some(given) = self.records.given_defaults.get(&default) {
+            joined = given_inside(&joined, &self.ty(given), true);
+        }
+        if let Type::Base { refinements, .. } = &mut joined {
+            refinements.retain(|own| {
+                una_core::flow::refinements(last)
+                    .iter()
+                    .any(|held| held.clause.term == own.clause.term)
+            });
+        }
+        *last = joined;
+    }
+
+    /// The value of a `use` default at `span` of a call with `edit` arguments, bound to the type
+    /// its statement gives it, below the top: each of its paths flows into that type under the
+    /// path's own condition (`spec/12 §3`). The nested positions are proved at the path's value
+    /// (ADR 0103, amendment of 2026-12-20, item 1), and the function types at `statement`, the
+    /// span of the call, as for a call with no `edit` argument. The top stays the default's own,
+    /// whose flow is the binder's. Its own type is that of the default alone: the call's value
+    /// has no part in it.
+    fn bound_default(
+        &mut self,
+        lets: &mut Vec<Let>,
+        value: CoreExpr,
+        span: Span,
+        statement: Span,
+    ) -> Atom {
+        let own = match self.records.default_types.get(&span) {
+            Some(own) => self.ty(own),
+            None => self.type_at(span),
+        };
+        let given = self.records.given_defaults.get(&span).map(|ty| self.ty(ty));
+        let inside = |functions| match &given {
+            Some(given) => given_inside(&own, given, functions),
+            None => own.clone(),
+        };
+        let (nested, whole) = (inside(false), inside(true));
+        let mut atom = match value {
+            CoreExpr::Atom { atom, .. } if nested == own => atom,
+            value => {
+                let name = self.temp();
+                bind_expr(
+                    lets,
+                    name.clone(),
+                    strip(nested.clone()),
+                    value,
+                    span,
+                    false,
+                );
+                // An expression has the place of each of its paths in it, so one binder serves
+                // both flows, each path's under its own condition.
+                if let Some(last) = lets.last_mut()
+                    && last.name == name
+                    && matches!(last.value, Bound::Expr(_))
+                {
+                    last.ty = strip(whole);
+                    last.span = statement;
+                    return Atom::Var(name);
+                }
+                Atom::Var(name)
+            }
+        };
+        if whole != nested {
+            let name = self.temp();
+            lets.push(Let {
+                name: name.clone(),
+                ty: strip(whole),
+                value: Bound::Rhs(Rhs::Atom(atom)),
+                span: statement,
+                written: false,
+                destructure: None,
+            });
+            atom = Atom::Var(name);
+        }
+        atom
+    }
+
     /// `if none` on the last component of a call's tuple: the places keep their new values,
-    /// and the option is unwrapped.
+    /// and the option is unwrapped. `default` is the span of a `use` default, whose type the
+    /// component then joins from edition `0.3`. In editions `0.1` and `0.2` the component keeps
+    /// the refinements of the call's own type at each position inside it, which the default
+    /// flows into (ADR 0103 rule 6, amendment of 2026-12-08: those editions are unchanged).
     fn unwrap_last(
         &mut self,
         tuple: CoreExpr,
         components: &mut [Type],
         otherwise: CoreExpr,
+        default: Option<Span>,
         span: Span,
     ) -> CoreExpr {
         let mut lets = Vec::new();
@@ -2972,6 +3371,19 @@ impl<'e, 'a> Fx<'e, 'a> {
             } => args.first().cloned().unwrap_or_else(unknown),
             _ => unknown(),
         };
+        if let Some(last) = components.last_mut() {
+            *last = inner;
+        }
+        if let Some(default) = default {
+            let own = components.last().cloned();
+            self.join_default(components, default);
+            if self.env.edition_of(self.module) < una_project::Edition::V0_3
+                && let (Some(last), Some(own)) = (components.last_mut(), own)
+            {
+                *last = given_inside(last, &own, true);
+            }
+        }
+        let inner = components.last().cloned().unwrap_or_else(unknown);
         let unwrapped = self.unwrap_option(
             CoreExpr::Atom {
                 atom: Atom::Var(option.clone()),
@@ -2982,10 +3394,7 @@ impl<'e, 'a> Fx<'e, 'a> {
             span,
         );
         let v = self.temp();
-        bind_expr(&mut lets, v.clone(), inner.clone(), unwrapped, span, false);
-        if let Some(last) = components.last_mut() {
-            *last = inner;
-        }
+        bind_expr(&mut lets, v.clone(), inner, unwrapped, span, false);
         let mut atoms: Vec<Atom> = kept.iter().map(|(n, _)| Atom::Var(n.clone())).collect();
         atoms.push(Atom::Var(v));
         let r = self.temp();
@@ -3051,7 +3460,7 @@ impl<'e, 'a> Fx<'e, 'a> {
     /// The value of a `let` or of an assignment.
     fn value(&mut self, lets: &mut Vec<Let>, value: &LetValue) -> (CoreExpr, Span) {
         match value {
-            LetValue::Handled(handled) if self.marked(&handled.expr) => {
+            LetValue::Handled(handled) if marked(&handled.expr) => {
                 let span = handled.expr.span;
                 let atom = self.marked_call(lets, handled);
                 (CoreExpr::Atom { atom, span }, span)
@@ -3691,7 +4100,7 @@ impl<'e, 'a> Fx<'e, 'a> {
             .unwrap_or_default();
         let handled = &stmt.handled;
         let mut inner = Vec::new();
-        let value = if self.marked(&handled.expr) {
+        let value = if marked(&handled.expr) {
             let atom = self.marked_call(&mut inner, handled);
             CoreExpr::Atom {
                 atom,
@@ -3869,7 +4278,7 @@ impl<'e, 'a> Fx<'e, 'a> {
             };
             let mark = self.scope.len();
             let mut inner = Vec::new();
-            let value = if self.marked(&handled.expr) {
+            let value = if marked(&handled.expr) {
                 let atom = self.marked_call(&mut inner, handled);
                 CoreExpr::Atom {
                     atom,
@@ -3912,18 +4321,6 @@ impl<'e, 'a> Fx<'e, 'a> {
         )
     }
 
-    /// Whether `expr` is a call with an `edit` argument or receiver.
-    fn marked(&self, expr: &Expr) -> bool {
-        match &expr.kind {
-            ExprKind::Call { args, .. } => args.iter().any(|a| a.marker == Some(Convention::Edit)),
-            ExprKind::MethodCall { receiver, args, .. } => {
-                *receiver == Some(Convention::Edit)
-                    || args.iter().any(|a| a.marker == Some(Convention::Edit))
-            }
-            _ => false,
-        }
-    }
-
     /// The `edit` places of the call `expr`, in parameter order.
     fn edit_places<'x>(&self, expr: &'x Expr) -> Vec<&'x Expr> {
         let mut written: Vec<(Option<Convention>, &Expr)> = Vec::new();
@@ -3953,10 +4350,31 @@ impl<'e, 'a> Fx<'e, 'a> {
         places.into_iter().map(|(_, value)| value).collect()
     }
 
+    /// [`Self::marked_call_atom`], with every handling clause and deadline of `handled`
+    /// elaborated: one that was parsed and has no part in Core IR is an internal error (U8001),
+    /// never dropped.
+    fn marked_call(&mut self, lets: &mut Vec<Let>, handled: &Handled) -> Atom {
+        let atom = self.marked_call_atom(lets, handled);
+        let mut written = handled
+            .within
+            .iter()
+            .map(|deadline| deadline.span)
+            .chain(handled.with.iter().map(|binding| binding.span))
+            .chain(handled.handlings.iter().map(|handling| handling.span));
+        if !self.broken.get() && written.any(|span| !self.applied.contains(&span)) {
+            self.lost.borrow_mut().push(
+                "a handling clause, a deadline or a `with` binding of a call with `edit` arguments"
+                    .to_owned(),
+            );
+            self.broken.set(true);
+        }
+        atom
+    }
+
     /// A statement or `let` whose expression is a call with `edit` arguments: the call
     /// returns `(places..., result)`, each place takes its new value, and the result is
     /// returned (`spec/17 §4`). The places change only when the call returns (`§7` rule 1).
-    fn marked_call(&mut self, lets: &mut Vec<Let>, handled: &Handled) -> Atom {
+    fn marked_call_atom(&mut self, lets: &mut Vec<Let>, handled: &Handled) -> Atom {
         let expr = &handled.expr;
         let span = expr.span;
         // `edit m.set(key: k, value: v)` is `m = with(m, k, v)`, and `edit m.remove(key: k)`
@@ -3972,8 +4390,8 @@ impl<'e, 'a> Fx<'e, 'a> {
             Some(Res::BitSetUpdate(op)) => Some(Prim::BitSet(op)),
             _ => None,
         };
-        if handled.within.is_some()
-            && let Some(atom) = self.update_within(lets, handled)
+        if (handled.within.is_some() || !handled.handlings.is_empty() || !handled.with.is_empty())
+            && let Some(atom) = self.handled_update(lets, handled)
         {
             return atom;
         }
@@ -3989,7 +4407,7 @@ impl<'e, 'a> Fx<'e, 'a> {
                 values.push(self.atom(lets, &arg.value));
             }
             let t = self.temp();
-            let ty = self.type_at(target.span);
+            let ty = strip(self.type_at(target.span));
             lets.push(Let::inferred(
                 t.clone(),
                 ty,
@@ -4081,25 +4499,32 @@ impl<'e, 'a> Fx<'e, 'a> {
             .map_or(Atom::Unit, |(name, _)| Atom::Var(name.clone()))
     }
 
-    /// The in-place update of a map, a set or a sequence bounded by `within` (`spec/27 §5`):
-    /// the update, and the read of a removal, run inside the `within`, as `(new value, result)`;
-    /// the target takes the new value only when the `within` succeeds, and keeps its value from
-    /// before otherwise, as a call's `edit` places do (`spec/17 §7` rule 1). `None` when
-    /// `handled` is no such update.
-    fn update_within(&mut self, lets: &mut Vec<Let>, handled: &Handled) -> Option<Atom> {
+    /// The in-place update of a collection with a deadline (`spec/27 §5`), `with` bindings or
+    /// handling clauses (`spec/06 §3`), as `edit s.pop()` with `if none use d`: the update, and
+    /// the read of a removal, run inside them, as `(new value, result)`, so the clauses take the
+    /// read's value as they take a call's; the target takes the new value only when the whole
+    /// succeeds, and keeps its value from before otherwise, as a call's `edit` places do
+    /// (`spec/17 §7` rule 1). `None` when `handled` is no such update.
+    fn handled_update(&mut self, lets: &mut Vec<Let>, handled: &Handled) -> Option<Atom> {
         let expr = &handled.expr;
         let span = expr.span;
         let (prim, read) = match self.res(span) {
             Some(Res::MapUpdate(op)) => (Prim::Map(op), None),
             Some(Res::SetUpdate(op)) => (Prim::Set(op), None),
+            Some(Res::HashMapUpdate(op)) => (Prim::HashMap(op), None),
+            Some(Res::HashSetUpdate(op)) => (Prim::HashSet(op), None),
+            Some(Res::BitSetUpdate(op)) => (Prim::BitSet(op), None),
             Some(Res::SeqUpdate(op)) => (Prim::Seq(op), op.removed().map(Prim::Seq)),
+            Some(Res::PriorityUpdate { op, read }) => {
+                (Prim::Priority(op), read.map(Prim::Priority))
+            }
             _ => return None,
         };
         let ExprKind::MethodCall { target, args, .. } = &expr.kind else {
             self.broken.set(true);
             return Some(Atom::Unit);
         };
-        // Only the place's current value is read before the `within`; the arguments are
+        // Only the place's current value is read before a `within`; the arguments are
         // computed inside it, so its deadline bounds them, after `d` (`spec/27 §5` rules 2
         // and 5), as for a call with `edit` arguments.
         let mut arg_spans = vec![target.span];
@@ -4110,7 +4535,9 @@ impl<'e, 'a> Fx<'e, 'a> {
             arg_spans.push(arg.value.span);
             values.push(self.atom(&mut inner, &arg.value));
         }
-        let target_ty = self.type_at(target.span);
+        // The new value has the place's type without the refinement of the whole collection,
+        // which the assignment to the place proves (`spec/17 §5` rule 2).
+        let target_ty = strip(self.type_at(target.span));
         let result_ty = self.type_at(span);
         let result = match read {
             Some(read) => {
@@ -4230,7 +4657,7 @@ impl<'e, 'a> Fx<'e, 'a> {
             None => Atom::Unit,
         };
         let t = self.temp();
-        let ty = self.type_at(target.span);
+        let ty = strip(self.type_at(target.span));
         lets.push(Let::inferred(
             t.clone(),
             ty,
@@ -6149,7 +6576,40 @@ impl<'e, 'a> Fx<'e, 'a> {
             };
             let via_name = self.env.text(def.module, policy.via.name);
             let via = match self.env.lower(def.module, via_name) {
-                Some(Entity::Function(via)) => self.function_path(via),
+                Some(Entity::Function(via)) => {
+                    // `declassify` has the declared result, never the tuple of a function with
+                    // `edit` parameters (`spec/17 §4`). U2021 refuses a `via` with conventions,
+                    // and the policy is then a failed declaration; past it, this is an internal
+                    // error (U8001). The declaration has no Core IR in either case, which is
+                    // U8001 too when no error rejects the package ([`missing`]). A module that
+                    // does not report has a syntax error, and its policies are not checked.
+                    // Failed declarations do not nest, so the last one that starts before the
+                    // name is the only one that can hold it: O(log D) for D of them.
+                    if self
+                        .env
+                        .functions
+                        .get(via)
+                        .is_none_or(|f| f.params.iter().any(|p| p.convention.is_some()))
+                    {
+                        let at = policy.via.span;
+                        let reported = !self.env.reports(def.module)
+                            || self
+                                .findings
+                                .failed
+                                .range(..=at)
+                                .next_back()
+                                .is_some_and(|decl| decl.file == at.file && at.end <= decl.end);
+                        if !reported {
+                            self.lost.borrow_mut().push(
+                                "the declared result of a policy whose `via` function has `edit` or `take` parameters"
+                                    .to_owned(),
+                            );
+                        }
+                        self.broken.set(true);
+                        return Atom::Unit;
+                    }
+                    self.function_path(via)
+                }
                 _ => {
                     self.broken.set(true);
                     return Atom::Unit;
@@ -6319,6 +6779,35 @@ impl<'e, 'a> Fx<'e, 'a> {
             refinements: Vec::new(),
             label: Label::public(),
         };
+        // `initial` has the map's value type, whatever `change` takes (`spec/21 §1` rule 5): it is
+        // proved here, at its own span (`spec/12 §3`), where the checker records its flow. The
+        // result of `change` has the type `change` gives it, and `with` proves that at the map's
+        // value type. The new map has the type arguments of the call, as the result of any call
+        // with an `edit` argument does, and the place that takes it proves the rest (`spec/17 §5`
+        // rule 2).
+        let start = self.temp();
+        lets.push(Let {
+            name: start.clone(),
+            ty: value_ty.clone(),
+            value: Bound::Rhs(Rhs::Atom(initial.clone())),
+            span: *initial_span,
+            written: true,
+            destructure: None,
+        });
+        let changed_ty = match self.records.types.get(change_span).map(Ty::unlabeled) {
+            Some(Ty::Fn(change)) => self.ty(&change.result),
+            _ => strip(value_ty.clone()),
+        };
+        let mut map_ty = strip(map_ty);
+        if let Type::Base {
+            base: Base::Named { args, .. },
+            ..
+        } = &mut map_ty
+        {
+            for (arg, given) in args.iter_mut().zip(type_args) {
+                *arg = self.ty(given);
+            }
+        }
         let found = self.temp();
         lets.push(Let::inferred(
             found.clone(),
@@ -6338,7 +6827,7 @@ impl<'e, 'a> Fx<'e, 'a> {
             },
             option_ty,
             CoreExpr::Atom {
-                atom: initial.clone(),
+                atom: Atom::Var(start),
                 span: *initial_span,
             },
             span,
@@ -6354,10 +6843,10 @@ impl<'e, 'a> Fx<'e, 'a> {
                 arg_spans: vec![*initial_span],
                 span: *change_span,
             },
-            &value_ty,
+            &changed_ty,
             span,
         );
-        lets.push(Let::inferred(after.clone(), value_ty, changed, span));
+        lets.push(Let::inferred(after.clone(), changed_ty, changed, span));
         let updated = self.temp();
         lets.push(Let::inferred(
             updated.clone(),
@@ -6612,7 +7101,9 @@ fn bind_expr(lets: &mut Vec<Let>, name: Name, ty: Type, expr: CoreExpr, span: Sp
             } if var.starts_with('%')
                 && lets.last().is_some_and(|last| {
                     last.destructure.is_none()
-                        && last.name == var
+                        // A constant's name merges the temporary of its value, as the temporary
+                        // itself does ([`labeled_program`]).
+                        && last.name == constant_reference(&var).map_or(var.as_str(), |(_, t)| t)
                         && !(written && last.ty != ty && has_fn_type(&ty))
                         // The temporary of an `Int` literal outside the tagged range, which a
                         // `systems` package binds, keeps its own span, the literal's
@@ -6662,15 +7153,12 @@ fn bind_expr(lets: &mut Vec<Let>, name: Name, ty: Type, expr: CoreExpr, span: Sp
     }
 }
 
-/// Whether a Core type is or contains a function type, under type arguments.
+/// Whether a Core type is or contains a function type, under type arguments or in a component
+/// of a tuple.
 fn has_fn_type(ty: &Type) -> bool {
     match ty {
         Type::Fn { .. } => true,
-        Type::Base {
-            base: Base::Named { args, .. },
-            ..
-        } => args.iter().any(has_fn_type),
-        Type::Base { .. } => false,
+        Type::Base { base, .. } => base.types().iter().any(has_fn_type),
     }
 }
 
@@ -6814,12 +7302,19 @@ fn lost(ty: &Ty, core: &Type) -> Option<String> {
     }
     // A collection's Core label also holds the label its shape implies (ADR 0119 rule 3),
     // which only raises it.
+    let expected = core_label(own_param(core), &ty.top_label());
     let kept = match ty.unlabeled() {
-        Ty::Coll(..) => ty.top_label().flows_to(label),
-        _ => *label == ty.top_label(),
+        Ty::Coll(..) => expected.flows_to(label),
+        // A plain symbolic label out of its place may be starred, which only raises it.
+        _ => *label == expected || *label == placed_label(own_param(core), &expected),
     };
     if !kept {
         return Some(format!("the label `{}` became `{label}`", ty.top_label()));
+    }
+    if let Some(name) = out_of_place(core) {
+        return Some(format!(
+            "the place of the symbolic label `label({name})`, now on a value that is not of type `{name}`, in one"
+        ));
     }
     // ADR 0103: every refinement of a nested position is in Core IR.
     if let Some(refinements) = ty.refinements() {
@@ -6919,6 +7414,55 @@ fn lost(ty: &Ty, core: &Type) -> Option<String> {
     }
 }
 
+/// The type parameter `T` whose plain symbolic label `ℓ_T` labels the top position of `core`,
+/// when that position is not of type `T` (`spec/07 §7` rule 8, "`ℓ_T` only in place", which
+/// holds in the exported Core IR too): a rule of the checker took a label from a value of `T`
+/// to another one and left it plain, and a position of type `T` that takes it next would drop
+/// it. O(n) for `n` symbols, which most labels have none of.
+fn out_of_place(core: &Type) -> Option<&str> {
+    let own = own_param(core);
+    let (Type::Base { label, .. } | Type::Fn { label, .. }) = core;
+    label
+        .symbols
+        .iter()
+        .map(|symbol| &**symbol)
+        .find(|symbol| !symbol.starts_with('?') && !symbol.ends_with('*') && own != Some(*symbol))
+}
+
+/// The type parameter that `core` is, at its top position.
+fn own_param(core: &Type) -> Option<&str> {
+    match core {
+        Type::Base {
+            base: Base::Param(own),
+            ..
+        } => Some(own.as_str()),
+        _ => None,
+    }
+}
+
+/// `label` as Core IR holds it on a position of the type parameter `own`, or of no type
+/// parameter: without a plain symbolic label `ℓ_T` of another type parameter that is beside its
+/// `ℓ*_T`, which is above it, so the label stands for the same (`spec/07 §7` rule 8). A plain
+/// one alone stays, for [`out_of_place`] to find. O(n log n) for `n` symbols.
+fn core_label(own: Option<&str>, label: &Label) -> Label {
+    let mut kept = label.clone();
+    if !label.symbols.is_empty() {
+        kept.symbols.retain(|symbol| {
+            own == Some(&**symbol) || !label.symbols.contains(&format!("{symbol}*"))
+        });
+    }
+    kept
+}
+
+/// `label` on a position of the type parameter `own`, or of no type parameter, with every plain
+/// symbolic label `ℓ_T` of another type parameter written as `ℓ*_T`, which is above it
+/// (`spec/07 §7` rule 8, "`ℓ_T` only in place"). O(n log n) for `n` symbols.
+fn placed_label(own: Option<&str>, label: &Label) -> Label {
+    let mut away = label.clone();
+    away.symbols.retain(|symbol| own != Some(&**symbol));
+    core_label(own, &label.join(&super::ty::starred(&away)))
+}
+
 /// The label that the shape of the collection type `ty` implies on its top (ADR 0119 rule 3,
 /// IF2 to IF4): every label of the arguments that are part of its shape, the labels that
 /// their kinds' fields declare included; `public` for any other type.
@@ -6936,6 +7480,7 @@ fn implied_label(ty: &Ty, kinds: &super::ty::KindLabels) -> Label {
 }
 
 fn with_label(ty: Type, label: &Label) -> Type {
+    let label = &core_label(own_param(&ty), label);
     match ty {
         Type::Base {
             base,
@@ -6972,6 +7517,67 @@ fn note_update(name: &str, declared: &[String], found: &mut Vec<String>) {
 /// The Core tuple type of `components` (`spec/17 §4`).
 fn tuple_type(components: Vec<Type>) -> Type {
     plain(Base::Tuple(components))
+}
+
+/// `own` with the refinements of `given` at each position inside it, those of a function type
+/// with `functions` only. Where the two are different forms, it is `own`. Linear in the size of
+/// the types.
+fn given_inside(own: &Type, given: &Type, functions: bool) -> Type {
+    let position = |own: &Type, given: &Type| match (given_inside(own, given, functions), given) {
+        (Type::Base { base, label, .. }, Type::Base { refinements, .. }) => Type::Base {
+            base,
+            refinements: refinements.clone(),
+            label,
+        },
+        (ty, _) => ty,
+    };
+    match (own, given) {
+        (
+            Type::Base {
+                base,
+                refinements,
+                label,
+            },
+            Type::Base {
+                base: given_base, ..
+            },
+        ) => {
+            let Some((_, inside)) = base.pairs(given_base) else {
+                return own.clone();
+            };
+            let mut inside = inside.iter();
+            Type::Base {
+                base: base.map_types(&mut |own| position(own, inside.next().unwrap_or(own))),
+                refinements: refinements.clone(),
+                label: label.clone(),
+            }
+        }
+        (
+            Type::Fn {
+                params,
+                result,
+                uses,
+                fails,
+                label,
+            },
+            Type::Fn {
+                params: given_params,
+                result: given_result,
+                ..
+            },
+        ) if functions && params.len() == given_params.len() => Type::Fn {
+            params: params
+                .iter()
+                .zip(given_params)
+                .map(|(own, given)| position(own, given))
+                .collect(),
+            result: Box::new(position(result, given_result)),
+            uses: uses.clone(),
+            fails: fails.clone(),
+            label: label.clone(),
+        },
+        (Type::Base { .. } | Type::Fn { .. }, Type::Base { .. } | Type::Fn { .. }) => own.clone(),
+    }
 }
 
 /// `ty` without its refinements: a value whose refinement is still to be proven.
@@ -7049,6 +7655,18 @@ pub(crate) mod hook {
     thread_local! {
         static BROKEN: RefCell<Option<String>> = const { RefCell::new(None) };
         static EAGER: Cell<bool> = const { Cell::new(false) };
+        static FIELDLESS: Cell<bool> = const { Cell::new(false) };
+        static REBOUND: RefCell<Option<Rebinding>> = const { RefCell::new(None) };
+    }
+
+    /// The binders of a held [`Break::rebinding`].
+    struct Rebinding {
+        /// The declaration, test or `expect` line whose bodies get them.
+        of: String,
+        /// The names, the first outermost.
+        names: Vec<String>,
+        /// Whether a body got them.
+        acted: bool,
     }
 
     /// An injected failure, until dropped.
@@ -7061,6 +7679,13 @@ pub(crate) mod hook {
             Break
         }
 
+        /// Computes Core's variance over kinds without fields, so that every type parameter is
+        /// covariant there, whatever the labels say (ADR 0046).
+        pub(crate) fn fieldless_variance() -> Break {
+            FIELDLESS.with(|fieldless| fieldless.set(true));
+            Break
+        }
+
         /// Looks every name of a formula up as a resolution, a local's too, whose span the
         /// records never hold: [`super::Fx::res`] then finds nothing and marks the declaration
         /// broken without a diagnostic, the regression found while adding the host-driven step
@@ -7069,13 +7694,101 @@ pub(crate) mod hook {
             EAGER.with(|eager| eager.set(true));
             Break
         }
+
+        /// Puts a binder of each of `names`, the first outermost, around each body of the
+        /// declaration or test named `of`, or around the `expect` line whose text is `of`, the
+        /// keyword included: a value's name bound twice, as a bug of the elaboration would leave
+        /// it (`spec/09 §1` rule 3). Dropping it fails the test when no body was found, so that a
+        /// wrong `of` never passes for a check that found nothing.
+        pub(crate) fn rebinding(of: &str, names: &[&str]) -> Break {
+            let names = names.iter().map(|name| (*name).to_owned()).collect();
+            let rebinding = Rebinding {
+                of: of.to_owned(),
+                names,
+                acted: false,
+            };
+            REBOUND.with(|rebound| *rebound.borrow_mut() = Some(rebinding));
+            Break
+        }
+    }
+
+    /// The program whose kinds give Core's variance while [`Break::fieldless_variance`] is held.
+    pub(crate) fn fieldless(program: &una_core::Program) -> Option<una_core::Program> {
+        FIELDLESS.with(Cell::get).then(|| {
+            let mut program = program.clone();
+            for module in &mut program.modules {
+                for decl in &mut module.decls {
+                    if let una_core::Decl::Data { variants, .. } = decl {
+                        for variant in variants {
+                            variant.fields.clear();
+                        }
+                    }
+                }
+            }
+            program
+        })
     }
 
     impl Drop for Break {
         fn drop(&mut self) {
+            FIELDLESS.with(|fieldless| fieldless.set(false));
             BROKEN.with(|broken| *broken.borrow_mut() = None);
             EAGER.with(|eager| eager.set(false));
+            let rebinding = REBOUND.with(|rebound| rebound.borrow_mut().take());
+            // Not during a panic: a second one would abort the run and hide the first.
+            if let Some(Rebinding { of, acted, .. }) = rebinding
+                && !std::thread::panicking()
+            {
+                assert!(
+                    acted,
+                    "no body of `{of}` was elaborated to put the binders around"
+                );
+            }
         }
+    }
+
+    /// `body`, in the binders that a held [`Break::rebinding`] puts around the bodies of `of`.
+    pub(super) fn rebound(of: &str, body: una_core::Expr) -> una_core::Expr {
+        let Some(span) = una_core::depth::position(&body) else {
+            return body;
+        };
+        let names = REBOUND.with(|rebound| match rebound.borrow_mut().as_mut() {
+            Some(rebinding) if rebinding.of == of => {
+                rebinding.acted = true;
+                rebinding.names.clone()
+            }
+            _ => Vec::new(),
+        });
+        names.into_iter().rev().fold(body, |body, name| {
+            let unit = una_core::Bound::Rhs(una_core::Rhs::Atom(una_core::Atom::Unit));
+            una_core::Expr::Let {
+                name,
+                ty: una_core::Type::Base {
+                    base: una_core::Base::Unit,
+                    refinements: Vec::new(),
+                    label: una_core::Label::public(),
+                },
+                value: Box::new(unit),
+                body: Box::new(body),
+                span,
+                written: false,
+            }
+        })
+    }
+
+    /// `decl` with [`rebound`] bodies: a function's, a predicate's, each operation's of a handler.
+    pub(super) fn rebound_in(mut decl: una_core::Decl) -> una_core::Decl {
+        let name = super::decl_key(&decl).1.to_owned();
+        let bodies: Vec<&mut una_core::Expr> = match &mut decl {
+            una_core::Decl::Fun(fun) => vec![&mut fun.body],
+            una_core::Decl::Pred { body, .. } => vec![body],
+            una_core::Decl::Handler { ops, .. } => ops.iter_mut().map(|op| &mut op.body).collect(),
+            _ => Vec::new(),
+        };
+        for body in bodies {
+            *body = rebound(&name, body.clone());
+        }
+        decl
     }
 
     pub(super) fn breaks(name: &str) -> bool {
@@ -7189,6 +7902,43 @@ mod tests {
     }
 
     #[test]
+    fn the_consistency_check_finds_a_plain_symbolic_label_out_of_place() {
+        // `spec/07 §7` rule 8: `ℓ_T` labels only a position of type `T`; `ℓ*_T` labels any.
+        let (plain_t, starred_t) = (Label::symbol("T"), Label::symbol("T*"));
+        let check = |ty: Ty, base: Base, label: &Label| {
+            lost(&ty.with_label(label), &with_label(plain(base), label))
+        };
+        let param = |name: &str| Base::Param(name.to_owned());
+        assert_eq!(check(Ty::Param(0), param("T"), &plain_t), None);
+        assert_eq!(check(Ty::Param(0), param("T"), &starred_t), None);
+        assert_eq!(check(Ty::Int, Base::Int, &starred_t), None);
+        assert!(check(Ty::Int, Base::Int, &plain_t).is_some());
+        assert!(check(Ty::Param(1), param("U"), &plain_t).is_some());
+        // Beside its starred one it is left out off its place, and stays in it.
+        let both = plain_t.join(&starred_t);
+        let held = |base: Base| match with_label(plain(base), &both) {
+            Type::Base { label, .. } | Type::Fn { label, .. } => label,
+        };
+        assert_eq!(check(Ty::Int, Base::Int, &both), None);
+        assert_eq!(check(Ty::Param(1), param("U"), &both), None);
+        assert_eq!(check(Ty::Param(0), param("T"), &both), None);
+        assert_eq!(held(Base::Int), starred_t);
+        assert_eq!(held(param("U")), starred_t);
+        assert_eq!(held(param("T")), both);
+        // Before edition 0.4 a plain one alone is starred off its place, and stays in it.
+        assert_eq!(placed_label(None, &plain_t), starred_t);
+        assert_eq!(placed_label(Some("U"), &plain_t), starred_t);
+        assert_eq!(placed_label(Some("T"), &plain_t), plain_t);
+        assert_eq!(placed_label(Some("T"), &both), both);
+        assert_eq!(placed_label(None, &both), starred_t);
+        let placed = lost(
+            &Ty::Int.with_label(&plain_t),
+            &with_label(plain(Base::Int), &starred_t),
+        );
+        assert_eq!(placed, None);
+    }
+
+    #[test]
     fn the_consistency_check_finds_a_lost_refinement_of_a_function_type() {
         // ADR 0037 rule 11: `fn(Small) -> Pos` keeps both refinements.
         let alias = |id: usize| super::super::ty::Refinement::Alias(id, Vec::new());
@@ -7233,6 +7983,70 @@ mod tests {
             lost(&function, &no_result).as_deref(),
             Some("a refinement of the result of a function type")
         );
+    }
+
+    /// A program whose one constant check is `(<atom>, "a \"}\" b")`, bound to a temporary.
+    fn of_atom(atom: Atom) -> Program {
+        let mut db = SourceDb::new();
+        let file = db.add("src/app.una", b"module app\n");
+        let span = Span {
+            file,
+            start: 0,
+            end: 6,
+        };
+        let text = Atom::Text("a \"}\" b".to_owned());
+        let lets = vec![Let::inferred(
+            "%t0".to_owned(),
+            tuple_type(vec![text_ty(), text_ty()]),
+            Bound::Rhs(Rhs::Tuple(vec![atom, text])),
+            span,
+        )];
+        let tail = CoreExpr::Atom {
+            atom: Atom::Var("%t0".to_owned()),
+            span,
+        };
+        Program {
+            modules: vec![CoreModule {
+                constants: vec![una_core::ConstantCheck {
+                    name: "limit".to_owned(),
+                    body: close(lets, tail),
+                    span,
+                }],
+                ..CoreModule::default()
+            }],
+            ..Program::default()
+        }
+    }
+
+    #[test]
+    fn the_names_of_constants_are_the_only_difference_the_comparison_allows() {
+        let value = || Atom::Text("Var(\"%c1\")".to_owned());
+        let name = |name: &str| Atom::Var(name.to_owned());
+        // Constant 1 is that text, constant 12 a number, and no other constant is a literal.
+        let literal = |id: usize| match id {
+            1 => Some(value()),
+            12 => Some(Atom::Int("7".to_owned())),
+            _ => None,
+        };
+        let same = |labeled: Atom, plain: Atom| {
+            same_but_labels(&of_atom(labeled), &of_atom(plain), &literal)
+        };
+        assert!(same(value(), value()));
+        assert!(same(name("%c1"), value()));
+        assert!(same(name("%c12"), Atom::Int("7".to_owned())));
+        assert!(same(name("%c2%t5"), name("%t5")));
+        // Another constant's value, another temporary, a constant that is no literal, a name that
+        // is no constant's, and a constant's name in the plain program.
+        assert!(!same(name("%c12"), value()));
+        assert!(!same(name("%c2%t5"), name("%t6")));
+        assert!(!same(name("%c2"), value()));
+        assert!(!same(name("%cx"), value()));
+        assert!(!same(name("%t1"), value()));
+        assert!(!same(value(), name("%c1")));
+        assert_eq!(constant_reference("%c12"), Some((12, "")));
+        assert_eq!(constant_reference("%c12%t5"), Some((12, "%t5")));
+        assert_eq!(constant_reference("%t5"), None);
+        assert_eq!(constant_reference("count%2"), None);
     }
 }
 

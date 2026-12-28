@@ -1,0 +1,26 @@
+-- test: a `via` function gives `public` data to a function that is not generic, which gives them to a generic one that starts tasks: the requests its tasks can leave running count as `internal`, the most that the `via` can hold, so an `internal` deadline after it is accepted
+-- spec: spec/27 §11
+-- expect: ok
+module main
+
+import release (verdict)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+in_time[T](n: T) -> internal Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+pub main() -> Unit
+  uses @http: Http[get]
+=
+  const a = verdict(1)
+  const s: internal Bool = in_time(1)
+  unit

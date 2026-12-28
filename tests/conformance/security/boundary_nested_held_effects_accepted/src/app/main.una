@@ -1,0 +1,79 @@
+-- test: the effects that code in a nested lambda reaches through a handler or a named function are accepted when the ceiling of each boundary around it allows them (ADR 0093 rules 3, 5 and 14)
+-- spec: spec/05 §4
+-- expect: ok
+module app.main
+
+import app.log (Log)
+import vendor.inner (inner_id, inner_loud, inner_of)
+
+local_id(n: Int) -> Int = n
+
+local_of(n: Int, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  f(n)
+
+local_loud(n: Int, f: fn(Int) -> Int uses @console: Console[print]) -> Int
+=
+  f(n) with @console = local_mute()
+
+handler local_mute() for Console
+  op print(line) = unit
+
+say(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+handler loud() for Log
+  uses @console: Console[print]
+  op write(n) = say(n)
+
+handler relay(h: fn(Int) -> Int uses @console: Console[print]) for Log
+  op write(n) = local_loud(n, f: h)
+
+pub handler_uses(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> @log.write(k))) with @log = loud()
+
+pub handler_given_a_function(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> @log.write(k))) with @log = relay(say)
+
+pub handler_given_a_named_function(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_of(n, f: fn(m) -> local_of(m, f: fn(k) -> @log.write(k))) with @log = relay(say)
+
+pub function_called_by_name(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_loud(n, f: fn(m) -> local_loud(m, f: fn(k) -> say(k)))
+
+pub function_passed_on(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_of(n, f: fn(m) -> local_of(m, f: fn(k) -> local_loud(k, f: say)))
+
+pub function_in_two_lambdas(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_of(n, f: fn(m) -> local_of(m, f: fn(k) -> say(k)))
+
+pub binding_of_the_function(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> local_loud(k, f: say)))
+
+pub lambda_with_uses(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_of(n, f: fn(m) -> local_of(m, f: fn(j) -> local_loud(j, f: fn(k) -> k)))
+
+test "an effect among the arguments of a call"
+  given @console = local_mute()
+  do inner_of(1, f: fn(m) -> inner_id(say(m)))
+  expect result == 1

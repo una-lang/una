@@ -1,0 +1,102 @@
+-- test: the size of a hash set of values of a type parameter `T`, and whether one is a subset of another, depend on every label of `T`'s type argument, so they carry its starred symbolic label: a value of `T` that they choose, in a loop, a branch, a binding, a list, a record or the argument of a function value, and the size itself, carry it to the caller, where a `secret` field of the record refuses the flow; an item of type `T` added to a set without an annotation, and a function named by `uses of` given to the `update` of such a map, are refused in the generic function itself (spec/07 §7 rule 8, ADR 0119 IF2)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/rules.una:32:9
+-- expect: error U4001 at src/rules.una:39:9
+-- expect: error U4001 at src/rules.una:46:9
+-- expect: error U4001 at src/rules.una:59:16
+-- expect: error U4001 at src/rules.una:77:20
+-- expect: error U4001 at src/rules.una:78:20
+-- expect: error U4002 at src/rules.una:85:45
+-- expect: error U4001 at src/rules.una:88:52
+-- expect: error U4001 at src/rules.una:90:51
+-- expect: error U4001 at src/rules.una:92:59
+-- expect: error U4001 at src/rules.una:96:51
+-- expect: error U4001 at src/rules.una:98:51
+-- expect: error U4001 at src/rules.una:100:35
+-- expect: error U4001 at src/rules.una:102:48
+module rules
+
+import std.collections (empty_hash_set, to_hash_map, to_hash_set)
+
+pub kind Rec
+  id: Int
+  code: secret Int
+
+kind Held[T]
+  value: T
+
+by_loop[T: Eq](x: T, y: T, a: T, b: T) -> T
+=
+  var r = a
+  for i in 1..<to_hash_set([x, y]).len
+    r = b
+  r
+
+by_branch[T: Eq](x: T, y: T, a: T, b: T) -> T
+=
+  var r = a
+  if to_hash_set([x, y]).len is 2
+    r = b
+  r
+
+by_subset[T: Eq](x: T, y: T, a: T, b: T) -> T
+=
+  var r = b
+  if to_hash_set([x]).is_subset(of: to_hash_set([y]))
+    r = a
+  r
+
+by_value[T: Eq](x: T, y: T, a: T, b: T) -> T = if to_hash_set([x, y]).len is 2 then b else a
+
+by_name[T: Eq](x: T, y: T, a: T, b: T) -> T
+=
+  const h = to_hash_set([x]).is_subset(of: to_hash_set([y]))
+  const r = if h then a else b
+  r
+
+annotated[T: Eq](x: T, y: T, a: T, b: T) -> T
+=
+  const r: T = if to_hash_set([x, y]).len is 2 then b else a
+  r
+
+in_list[T: Eq](x: T, y: T, a: T, b: T) -> List[T] = [if to_hash_set([x, y]).len is 2 then b else a]
+
+in_kind[T: Eq](x: T, y: T, a: T,
+  b: T
+) -> Held[T] = Held(value: if to_hash_set([x, y]).len is 2 then b else a)
+
+passed[T: Eq](x: T, y: T, a: T, b: T,
+  read: fn(T) -> Int
+) -> Int = read(if to_hash_set([x, y]).len is 2 then b else a)
+
+counted[T: Eq](x: T, y: T) -> Int = to_hash_set([x, y]).len
+
+added[T: Eq](x: T, y: T) -> Int
+=
+  var m = empty_hash_set()
+  edit m.add(item: x)
+  edit m.add(item: y)
+  m.len
+
+updated[T: Eq](x: T, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  var m = to_hash_map([Entry(key: x, value: 1)])
+  edit m.update(key: x, initial: 1, change: f)
+  1
+
+pub value(x: Rec, y: Rec, a: Rec, b: Rec) -> Int = by_value(x, y: y, a: a, b: b).id
+
+pub name(x: Rec, y: Rec, a: Rec, b: Rec) -> Int = by_name(x, y: y, a: a, b: b).id
+
+pub listed(x: Rec, y: Rec, a: Rec, b: Rec) -> List[Int] = in_list(x, y: y, a: a,
+  b: b
+).map(each: fn(r) -> r.id)
+
+pub held(x: Rec, y: Rec, a: Rec, b: Rec) -> Int = in_kind(x, y: y, a: a, b: b).value.id
+
+pub read(x: Rec, y: Rec, a: Rec, b: Rec) -> Int = passed(x, y: y, a: a, b: b, read: fn(r) -> r.id)
+
+pub size(x: Rec, y: Rec) -> Int = counted(x, y: y)
+
+pub size_added(x: secret Int, y: Int) -> Int = added(x, y: y)

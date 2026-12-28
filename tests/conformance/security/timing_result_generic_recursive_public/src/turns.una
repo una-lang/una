@@ -1,0 +1,25 @@
+-- test: two generic functions that call each other, with a `within` in one of them, give a `public` result for `public` arguments (spec/07 §7 rule 8, spec/27 §5 rule 8) (also spec/27 §5)
+-- spec: spec/07 §7
+-- expect: ok
+module turns
+
+import std.time (millisecond)
+
+--- `below` and `above` call each other, and the deadline stands in one of them only.
+below[T: Ord](x: T, y: T, n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    above(x, y: y, n: n - 1)
+
+above[T: Ord](x: T, y: T, n: Int) -> Int
+=
+  const least = if x < y then 1 else 2
+  const r = below(x, y: y, n: n) within 300 * millisecond
+    if error use 7
+  r
+
+pub first(key: Int, y: Int) -> Int = below(key, y: y, n: 9)
+
+pub second(key: Int, y: Int) -> Int = above(key, y: y, n: 9)

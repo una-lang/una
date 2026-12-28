@@ -1,0 +1,175 @@
+-- test: an assignment whose value is a block with a `skip` is accepted where the place has the label of the condition, where the condition is public, and where the `skip` belongs to another loop or follows the assignment; what follows a loop, its `on stop` included, is checked under the program counter from before the loop
+-- spec: spec/26 §3
+-- grant: console
+-- expect: run-output "0 5 5 5 6"
+-- expect: run-output "for"
+-- expect: run-output "until 0"
+-- expect: run-output "ever 2"
+-- expect: run-output "statement 2"
+-- expect: run-output "for"
+-- expect: run-output "until 0"
+-- expect: run-output "ever 2"
+-- expect: run-output "statement 2"
+-- expect: run-output "7 7"
+module m
+
+pub labeled(s: secret Bool, p: Bool) -> secret Int
+=
+  let edit y: secret Int = 0
+  for i in 1..1
+    y = if p
+      if s
+        skip
+      5
+    else
+      6
+  y
+
+pub public_condition(q: Bool, p: Bool) -> Int
+=
+  let edit y = 0
+  for i in 1..2
+    y = if p
+      if q
+        skip
+      5
+    else
+      6
+  y
+
+pub skip_of_an_inner_loop(s: secret Bool, p: Bool) -> Int
+=
+  let edit y = 0
+  for i in 1..1
+    y = if p
+      for j in 1..2
+        if s
+          skip
+      5
+    else
+      6
+  y
+
+pub skip_of_an_earlier_loop(s: secret Bool, p: Bool) -> Int
+=
+  let edit y = 0
+  for j in 1..2
+    if s
+      skip
+  for i in 1..1
+    y = if p
+      5
+    else
+      6
+  y
+
+pub assigned_before(s: secret Bool, p: Bool) -> Int
+=
+  let edit y = 0
+  for i in 1..1
+    y = if p
+      5
+    else
+      6
+    if s
+      skip
+  y
+
+pub after_a_for(s: secret Bool, p: Bool) -> Unit
+  uses @console: Console[print]
+=
+  let edit y: secret Int = 0
+  for i in 1..2
+    y = if p
+      if s
+        skip
+      5
+    else
+      6
+  @console.print("for")
+
+pub after_a_for_until(s: secret Bool, p: Bool) -> Unit
+  uses @console: Console[print]
+=
+  let edit y: secret Int = 0
+  let edit n = 2
+  for until n <= 0 decreases n
+    n = n - 1
+    y = if p
+      if s
+        skip
+      5
+    else
+      6
+  @console.print("until {n}")
+
+pub after_a_for_ever(s: secret Bool, p: Bool) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  let edit y: secret Int = 0
+  let edit n = 0
+  for ever
+    stop when n > 1
+    n = n + 1
+    y = if p
+      if s
+        skip
+      5
+    else
+      6
+  @console.print("ever {n}")
+
+pub rounds_of_a_statement(s: secret Bool) -> Int
+  diverges
+=
+  let edit y: secret Int = 0
+  let edit n = 0
+  for ever
+    stop when n > 1
+    n = n + 1
+    if s
+      skip
+    y = 5
+  n
+
+pub on_stop_of_a_for_ever(s: secret Bool, p: Bool) -> Int
+  diverges
+=
+  let edit y: secret Int = 0
+  let edit n = 0
+  for ever
+    stop when n > 1
+    n = n + 1
+    y = if p
+      if s
+        skip
+      5
+    else
+      6
+  on stop
+    n = n + 5
+  n
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  let s: secret Bool = true
+  let a = public_condition(true, p: true)
+  let b = public_condition(false, p: true)
+  let c = skip_of_an_inner_loop(s, p: true)
+  let d = skip_of_an_earlier_loop(s, p: true)
+  let e = assigned_before(s, p: false)
+  @console.print("{a} {b} {c} {d} {e}")
+  after_a_for(true, p: true)
+  after_a_for_until(true, p: true)
+  after_a_for_ever(true, p: true)
+  @console.print("statement {rounds_of_a_statement(true)}")
+  after_a_for(false, p: true)
+  after_a_for_until(false, p: true)
+  after_a_for_ever(false, p: true)
+  @console.print("statement {rounds_of_a_statement(false)}")
+  let f = on_stop_of_a_for_ever(true, p: true)
+  let g = on_stop_of_a_for_ever(false, p: true)
+  @console.print("{f} {g}")

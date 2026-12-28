@@ -1,0 +1,15 @@
+-- test: an opaque predicate that calls a policy, checked on `secret` data: `checked` is refused on that data, so the policy gets no value above its `from` type by this way
+-- spec: spec/07 §5
+-- expect: error U4002 at src/main.una:15:3
+module main
+
+import release (verdict)
+
+kind Bad = | Odd
+
+predicate opaque even(n: Int) -> Bool = verdict(n) == 0
+
+pub probe(key: secret Int) -> secret Int
+  fails Bad
+=
+  checked(key, even(it)) else fail Odd

@@ -28,6 +28,7 @@ use una_syntax::ast::{Expr, ExprKind};
 use super::authority::{Holder, Pass, Resolved, names_list, resolve_in};
 use super::check::Checker;
 use super::env::{Entity, Env, Need};
+use super::granting::{Extent, Grant, Granting};
 use super::ty::{CapId, FnUse, Ty};
 use super::{Findings, Report};
 
@@ -37,36 +38,6 @@ use super::{Findings, Report};
 pub(crate) enum Node {
     Function(usize),
     Handler(usize),
-}
-
-/// What the arguments of a call into a boundary grant it (rule 5), collected while they are
-/// checked: the capabilities their functions and lambdas use, the nodes they may run, and a
-/// release written in a lambda among them. An argument evaluated before the call runs outside
-/// the boundary: only what runs inside a lambda deeper than `depth`, wherever the lambda is
-/// written among the arguments, and the named functions given as arguments, are the
-/// boundary's to run. A lambda given to a call that the arguments make before the crossing
-/// counts too: such a call may return it.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Granting {
-    /// The call whose arguments these are.
-    pub(crate) call: Option<Span>,
-    /// The lambda depth of the call's arguments.
-    pub(crate) depth: usize,
-    pub(crate) uses: Vec<(CapId, Vec<String>)>,
-    pub(crate) targets: Vec<Node>,
-    pub(crate) release: Option<Span>,
-    /// A function value given to the boundary whose code is not known here: a parameter, a
-    /// local or a computed value (rule 8, fail closed).
-    pub(crate) opaque: Option<Span>,
-    /// A parameter that an `of` clause names given to the boundary: it runs the effects its
-    /// caller chooses, which no ceiling bounds (rule 5, fail closed).
-    pub(crate) opaque_uses: Option<(Span, String)>,
-    /// A lambda or function value given to the boundary that runs on a binding the check does
-    /// not follow to where it was captured: what it holds is not bounded (rule 5, fail closed).
-    pub(crate) unseen: Option<(Span, String)>,
-    /// What the bindings that the functions and lambdas among them run on lead to where they
-    /// are written (rule 15).
-    pub(crate) sources: Vec<Source>,
 }
 
 /// Whose own bindings a binding of a header is: a function's or a handler's, or those of a
@@ -232,55 +203,33 @@ impl Checker<'_, '_, '_> {
         self.env.boundaries.crossing(self.module, module)
     }
 
-    /// A collector for the arguments of the call into a boundary at `call`, checked from here.
-    pub(crate) fn granting_here(&self, call: Span) -> Granting {
-        Granting {
-            call: Some(call),
-            depth: self.lambda_depth,
-            ..Granting::default()
-        }
-    }
-
     /// Whether the arguments being checked are those of the call into a boundary at `call`,
     /// rather than of a call among them.
     pub(crate) fn crossing_arguments(&self, call: Span) -> bool {
-        self.granting
-            .last()
-            .is_some_and(|g| g.call == Some(call) && g.depth == self.lambda_depth)
+        self.granting.arguments_of(call, self.lambda_depth)
     }
 
-    /// The collector that what the code being checked runs or uses is granted to: the
-    /// innermost one whose arguments enclose a lambda being checked, or, while a named
-    /// function given as one of its own arguments is checked, the crossing's.
-    fn granting_now(&mut self) -> Option<&mut Granting> {
-        let depth = self.lambda_depth;
-        let direct = self.granting_direct;
-        self.granting
-            .last_mut()
-            .filter(|g| direct || depth > g.depth)
+    /// The lambda depth of the code that a use or a function value checked here is: one deeper
+    /// while a named function given as an argument of a call into a boundary is checked, since
+    /// the boundary runs it as it runs a lambda written there.
+    fn granted_depth(&self) -> usize {
+        self.lambda_depth + usize::from(self.granting_direct)
     }
 
     /// After the arguments of an installation of handler `handler` outside every boundary:
     /// what they gave it, the handler may run wherever it is installed, so a boundary that runs
     /// the handler runs it too (rule 8). The named functions and lambdas among them become its
     /// edges and releases, and a function value whose code is not known here makes it opaque.
-    /// The handler is one node for all its installations: a sound over-approximation. What a
-    /// lambda among them uses inside a lambda given to a boundary stays granted to it:
-    /// unreachable from source today, since a lambda's body is an expression and `with` and
-    /// `given` are statements; kept fail-closed.
+    /// The handler is one node for all its installations: a sound over-approximation.
     ///
     /// What they grant is kept for the installation, by `at`, the span its binding records: a
     /// call into a boundary granted that binding counts it with the handler's own `uses`, since
     /// the handler may call the functions and lambdas it was given under bindings of its own.
-    pub(crate) fn handler_arguments(&mut self, handler: usize, at: Span, given: Granting) {
+    pub(crate) fn handler_arguments(&mut self, handler: usize, at: Span, given: &Granting) {
         if self.pass != Pass::Check {
             return;
         }
-        self.record_installed(handler, at, &given);
-        if let Some(outer) = self.granting_now() {
-            outer.uses.extend(given.uses);
-            outer.sources.extend(given.sources);
-        }
+        self.record_installed(handler, at, given);
     }
 
     /// What the arguments of an installation of handler `handler`, bound at `at`, gave it, kept
@@ -327,18 +276,27 @@ impl Checker<'_, '_, '_> {
             && matches!(self.env.lower(self.module, name), Some(Entity::Function(_)))
     }
 
+    /// The extent of a function value given here as an argument of a call into a boundary: the
+    /// call receives it. A local that it reads is recorded where it is read
+    /// ([`Self::captured_value`]), for the calls around this one.
+    fn given_here(&self) -> Extent {
+        Extent::captured(self.lambda_depth + 1, self.lambda_depth)
+    }
+
     /// Records that `span`, an argument of the call into a boundary being checked, gives it a
     /// function value whose code is not known here; `of_param` names it when it is a
     /// parameter that an `of` clause names.
     pub(crate) fn opaque_value(&mut self, span: Span, of_param: Option<String>) {
+        self.opaque_at(self.given_here(), span, of_param);
+    }
+
+    fn opaque_at(&mut self, extent: Extent, span: Span, of_param: Option<String>) {
         if self.pass != Pass::Check {
             return;
         }
-        if let Some(granting) = self.granting.last_mut() {
-            granting.opaque.get_or_insert(span);
-            if let Some(name) = of_param {
-                granting.opaque_uses.get_or_insert((span, name));
-            }
+        self.granting.record(extent, Grant::Opaque(span));
+        if let Some(name) = of_param {
+            self.granting.record(extent, Grant::OpaqueUses(span, name));
         }
     }
 
@@ -347,20 +305,21 @@ impl Checker<'_, '_, '_> {
     /// not follow, so what they hold is not bounded either (rule 5, fail closed). A type without
     /// `uses` runs nothing that a ceiling bounds.
     pub(crate) fn effectful_value(&mut self, span: Span, types: &[&Ty]) {
+        self.effectful_at(self.given_here(), span, types);
+    }
+
+    fn effectful_at(&mut self, extent: Extent, span: Span, types: &[&Ty]) {
         if self.pass != Pass::Check {
             return;
         }
-        let name = types.iter().find_map(|ty| self.fn_uses_name(ty));
-        if let Some(name) = name
-            && let Some(granting) = self.granting.last_mut()
-        {
-            granting.unseen.get_or_insert((span, name));
+        if let Some(name) = types.iter().find_map(|ty| self.fn_uses_name(ty)) {
+            self.granting.record(extent, Grant::Unseen(span, name));
         }
     }
 
     /// The first `uses` binding of the function type that `ty` is, if any.
     fn fn_uses_name(&self, ty: &Ty) -> Option<String> {
-        match self.resolve(ty) {
+        match self.resolve_unlabeled(ty) {
             Ty::Fn(function) => function.uses.first().map(|need| need.name.clone()),
             Ty::Labeled(_, inner) | Ty::Refined(_, inner) => self.fn_uses_name(&inner),
             _ => None,
@@ -369,8 +328,10 @@ impl Checker<'_, '_, '_> {
 
     /// Inside a lambda given to a boundary, a use of local `name` at `span` bound outside the
     /// lambda: if its type may hold a function value, the boundary may run code that is not
-    /// known here (rule 8, fail closed). A local bound inside the lambda takes its value from
-    /// what the lambda receives or computes, which is checked where it is written.
+    /// known here (rule 8, fail closed). A local that the lambda's body binds takes its value
+    /// from what the body computes, which is checked where it is written. The lambda's own
+    /// parameter is bound at the depth where the lambda is written, so it counts as bound
+    /// outside it: a function value that the boundary gives to the lambda is not known here.
     pub(crate) fn captured_value(&mut self, name: &str, span: Span) {
         self.timing_read(name);
         // ADR 0123 IF6 (#1674): a lambda holds what it captures, which no binding of its own
@@ -397,17 +358,13 @@ impl Checker<'_, '_, '_> {
         else {
             return;
         };
-        let depth = self.lambda_depth;
-        let captured = self
-            .granting
-            .last()
-            .is_some_and(|g| depth > g.depth && bound <= g.depth);
-        if captured && self.holds_function(&ty) {
+        if self.granting.reach(self.lambda_depth) && self.holds_function(&ty) {
+            let extent = Extent::captured(self.lambda_depth, bound);
             let of_param = self.of_param(name).map(|_| name.to_owned());
             if of_param.is_none() {
-                self.effectful_value(span, &[&ty]);
+                self.effectful_at(extent, span, &[&ty]);
             }
-            self.opaque_value(span, of_param);
+            self.opaque_at(extent, span, of_param);
         }
     }
 
@@ -416,14 +373,7 @@ impl Checker<'_, '_, '_> {
     /// [`super::timing::holds_function_by`], with the solved unification variables resolved;
     /// a type parameter or an unsolved variable holds one, failing closed (review R2 of #1440).
     pub(crate) fn holds_function(&self, ty: &Ty) -> bool {
-        super::timing::holds_function_by(self.env, ty, &|ty: &Ty| self.resolve(ty))
-    }
-
-    /// The collector of the innermost call into a boundary whose arguments enclose a lambda
-    /// being checked: what runs there, the boundary may run.
-    fn granting_in_lambda(&mut self) -> Option<&mut Granting> {
-        let depth = self.lambda_depth;
-        self.granting.last_mut().filter(|g| depth > g.depth)
+        super::timing::holds_function_by(self.env, ty, &|ty: &Ty| self.resolve_unlabeled(ty))
     }
 
     /// Records that the code being checked runs `to`, by a call or an installation, for
@@ -435,9 +385,8 @@ impl Checker<'_, '_, '_> {
         if let Some(from) = self.node() {
             self.findings.graph.push((from, to));
         }
-        if let Some(granting) = self.granting_in_lambda() {
-            granting.targets.push(to);
-        }
+        self.granting
+            .record(Extent::code(self.lambda_depth), Grant::Target(to));
     }
 
     /// Records that the code being checked uses function `id` as a value: whoever receives it
@@ -451,9 +400,8 @@ impl Checker<'_, '_, '_> {
         if let Some(from) = self.node() {
             self.findings.graph.push((from, to));
         }
-        if let Some(granting) = self.granting_now() {
-            granting.targets.push(to);
-        }
+        self.granting
+            .record(Extent::code(self.granted_depth()), Grant::Target(to));
     }
 
     /// A lambda written at `span`, or a function named there as a value, runs on the bindings
@@ -469,20 +417,21 @@ impl Checker<'_, '_, '_> {
             return;
         }
         let direct = std::mem::replace(&mut self.granting_direct, true);
-        let depth = self.granting_now().map(|g| g.depth);
-        if let Some(depth) = depth {
+        let code = self.granted_depth();
+        if self.granting.reach(code) {
             for need in needs.iter().filter(|need| need.capability.is_some()) {
                 let resolved = self.resolve_cap(&need.name);
+                // The least depth of a call that does not see where the binding was captured.
                 let unseen = match resolved {
-                    Resolved::Handler { .. } => false,
-                    Resolved::Cap { .. } => self.frames_depth > 0 && self.frames_depth <= depth,
-                    Resolved::Missing { .. } => self.frames_depth > 0,
+                    Resolved::Handler { .. } => None,
+                    Resolved::Cap { .. } => Some(self.frames_depth),
+                    Resolved::Missing { .. } => Some(0),
                 };
-                if unseen {
-                    self.opaque_value(span, None);
-                    if let Some(granting) = self.granting.last_mut() {
-                        granting.unseen.get_or_insert((span, need.name.clone()));
-                    }
+                if let Some(bound) = unseen.filter(|_| self.frames_depth > 0) {
+                    let extent = Extent::captured(code, bound);
+                    self.granting.record(extent, Grant::Opaque(span));
+                    self.granting
+                        .record(extent, Grant::Unseen(span, need.name.clone()));
                 }
                 self.granted_use(need.capability, &need.ops, &resolved);
             }
@@ -499,9 +448,8 @@ impl Checker<'_, '_, '_> {
         if let Some(node) = self.node() {
             self.findings.releases.push((node, span));
         }
-        if let Some(granting) = self.granting_in_lambda() {
-            granting.release.get_or_insert(span);
-        }
+        self.granting
+            .record(Extent::code(self.lambda_depth), Grant::Release(span));
     }
 
     /// Inside the arguments of a call into a boundary, records what a function value, a lambda
@@ -513,36 +461,38 @@ impl Checker<'_, '_, '_> {
         ops: &[String],
         resolved: &Resolved,
     ) {
-        if self.pass != Pass::Check || self.granting_now().is_none() {
+        let extent = Extent::code(self.granted_depth());
+        if self.pass != Pass::Check || !self.granting.reach(self.granted_depth()) {
             return;
         }
-        let mut uses: Vec<(CapId, Vec<String>)> = capability
-            .map(|capability| (capability, ops.to_vec()))
-            .into_iter()
-            .collect();
-        let mut target = None;
-        let mut unseen = None;
+        if let Some(capability) = capability {
+            self.granting
+                .record(extent, Grant::Use(capability, ops.to_vec()));
+        }
         if let Resolved::Handler {
             handler: Some(handler),
             span,
             ..
         } = resolved
         {
-            uses.extend(self.handler_uses(*handler));
+            for (capability, ops) in self.handler_uses(*handler) {
+                self.granting.record(extent, Grant::Use(capability, ops));
+            }
             if let Some(installed) = self.findings.installed.get(span) {
-                uses.extend(installed.uses.iter().cloned());
-                unseen.clone_from(&installed.unseen);
+                for (capability, ops) in &installed.uses {
+                    self.granting
+                        .record(extent, Grant::Use(*capability, ops.clone()));
+                }
+                if let Some((given, name)) = &installed.unseen {
+                    self.granting
+                        .record(extent, Grant::Unseen(*given, name.clone()));
+                }
             }
-            target = Some(Node::Handler(*handler));
+            self.granting
+                .record(extent, Grant::Target(Node::Handler(*handler)));
         }
-        let source = self.source(resolved);
-        if let Some(granting) = self.granting_now() {
-            granting.uses.extend(uses);
-            granting.targets.extend(target);
-            granting.sources.extend(source);
-            if granting.unseen.is_none() {
-                granting.unseen = unseen;
-            }
+        if let Some(source) = self.source(resolved) {
+            self.granting.record(extent, Grant::Source(source));
         }
     }
 
@@ -1342,7 +1292,7 @@ pub(crate) fn releases(env: &Env<'_>, findings: &Findings, report: &mut Report<'
                 .related
                 .push(report.related(given, "the function value"));
             diagnostic.repairs.push(Report::advice(
-                "pass a named function or a lambda, whose code the check can follow".to_owned(),
+                "pass a named function, or a lambda written in the call that uses no value whose code is not known here; compute what needs such a value before the call".to_owned(),
             ));
             report.push(diagnostic);
         }
@@ -1547,7 +1497,7 @@ fn installations(
                     .related
                     .push(report.related(crossing, "the call into the boundary"));
                 diagnostic.repairs.push(Report::advice(
-                    "pass a named function or a lambda, whose code the check can follow".to_owned(),
+                    "pass a named function, or a lambda written in the call that uses no value whose code is not known here; compute what needs such a value before the call".to_owned(),
                 ));
                 report.push(diagnostic);
             }

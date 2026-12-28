@@ -1,0 +1,114 @@
+trusted module app.keys
+
+pub kind Shown
+  count: Int
+  name: Text
+
+pub policy count
+  from secret Int
+  to Int
+  via count_of
+  purpose "a test"
+  owner ops
+
+pub policy flag
+  from secret Int
+  to Bool
+  via flag_of
+  purpose "a test"
+  owner ops
+
+pub policy name
+  from secret Int
+  to Text
+  via name_of
+  purpose "a test"
+  owner ops
+
+pub policy items
+  from secret Int
+  to List[Int]
+  via items_of
+  purpose "a test"
+  owner ops
+
+pub policy names
+  from secret Int
+  to List[Text]
+  via names_of
+  purpose "a test"
+  owner ops
+
+pub policy maybe
+  from secret Int
+  to Option[Int]
+  via maybe_of
+  purpose "a test"
+  owner ops
+
+pub policy shown
+  from secret Int
+  to Shown
+  via shown_of
+  purpose "a test"
+  owner ops
+
+pub policy taken
+  from secret Int
+  to Int
+  via taken_of
+  purpose "a test"
+  owner ops
+
+grow(edit n: secret Int) -> Unit
+=
+  n = n + 1
+
+drain(take n: secret Int) -> Int = 7
+
+count_of(n: secret Int) -> Int
+=
+  let edit copy = n
+  grow(edit copy)
+  7
+
+flag_of(n: secret Int) -> Bool
+=
+  let edit copy = n
+  grow(edit copy)
+  false
+
+name_of(n: secret Int) -> Text
+=
+  let edit copy = n
+  grow(edit copy)
+  "seven"
+
+items_of(n: secret Int) -> List[Int]
+=
+  let edit copy = n
+  grow(edit copy)
+  [7]
+
+names_of(n: secret Int) -> List[Text]
+=
+  let edit copy = n
+  grow(edit copy)
+  ["seven"]
+
+maybe_of(n: secret Int) -> Option[Int]
+=
+  let edit copy = n
+  grow(edit copy)
+  Some(7)
+
+shown_of(n: secret Int) -> Shown
+=
+  let edit copy = n
+  grow(edit copy)
+  Shown(count: 7, name: "seven")
+
+taken_of(n: secret Int) -> Int
+=
+  let left = drain(take n)
+  left

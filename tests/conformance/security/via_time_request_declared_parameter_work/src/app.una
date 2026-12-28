@@ -1,0 +1,28 @@
+-- test: a policy `from secret Int` whose `via` declares its parameter `Int` (spec/07 §5 rule 4) and works on it, with no request, beside a deadline whose outcome is printed: the work counts at the labels that the `via` declares, not at the policy's `from`: accepted
+-- spec: spec/27 §11
+-- expect: ok
+module app
+
+import release (shown)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+clocked() -> Unit
+  uses @console: Console[print]
+=
+  const r = attempt count(3000) within 15 * millisecond
+  @console.print("met {r.is_ok()}")
+
+pub both(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  together
+    const a = clocked()
+    const b = shown(n)
+  unit

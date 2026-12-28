@@ -1,0 +1,88 @@
+-- test: a call into a boundary counts the effects that code in a nested lambda reaches through a handler or a captured function: the handler's own `uses`, a function or a parameter given to the handler, a captured parameter, called or passed on, one that an `of` clause names, a binding that the check does not follow, the `uses` of a lambda, and an effect among the arguments of the inner call in a `do` line (ADR 0093 rules 3, 5 and 14)
+-- spec: spec/05 §4
+-- expect: error U3021 at src/app/main.una:48:3
+-- expect: error U3021 at src/app/main.una:53:3
+-- expect: error U3021 at src/app/main.una:58:3
+-- expect: error U3021 at src/app/main.una:63:3
+-- expect: error U3021 at src/app/main.una:68:3
+-- expect: error U3021 at src/app/main.una:73:3
+-- expect: error U3021 at src/app/main.una:78:29
+-- expect: error U3021 at src/app/main.una:83:3
+-- expect: error U3021 at src/app/main.una:87:6
+module app.main
+
+import app.log (Log)
+import vendor.inner (inner_id, inner_loud, inner_of)
+import vendor.outer (outer_of)
+
+local_id(n: Int) -> Int = n
+
+local_of(n: Int, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  f(n)
+
+local_loud(n: Int, f: fn(Int) -> Int uses @console: Console[print]) -> Int
+=
+  f(n) with @console = local_mute()
+
+handler local_mute() for Console
+  op print(line) = unit
+
+say(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+handler loud() for Log
+  uses @console: Console[print]
+  op write(n) = say(n)
+
+handler relay(h: fn(Int) -> Int uses @console: Console[print]) for Log
+  op write(n) = local_loud(n, f: h)
+
+pub handler_uses(n: Int) -> Int
+  uses @console: Console[print]
+=
+  outer_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> @log.write(k))) with @log = loud()
+
+pub handler_given_a_function(n: Int) -> Int
+  uses @console: Console[print]
+=
+  outer_of(n, f: fn(m) -> inner_of(m, f: fn(k) -> @log.write(k))) with @log = relay(say)
+
+pub handler_given_a_parameter(n: Int, g: fn(Int) -> Int uses @console: Console[print]) -> Int
+  uses @console: Console[print]
+=
+  outer_of(n, f: fn(m) -> local_of(m, f: fn(k) -> @log.write(k))) with @log = relay(g)
+
+pub captured_parameter(n: Int, g: fn(Int) -> Int uses @console: Console[print]) -> Int
+  uses @console: Console[print]
+=
+  inner_loud(n, f: fn(m) -> local_loud(m, f: fn(k) -> g(k)))
+
+pub captured_parameter_passed_on(n: Int, g: fn(Int) -> Int uses @console: Console[print]) -> Int
+  uses @console: Console[print]
+=
+  inner_loud(n, f: fn(m) -> local_of(m, f: fn(k) -> local_loud(k, f: g)))
+
+pub captured_of_parameter(n: Int, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  outer_of(n, f: fn(m) -> local_of(m, f: fn(k) -> f(k)))
+
+pub binding_of_a_lambda(n: Int) -> Int
+  uses @console: Console[print]
+=
+  inner_loud(n, f: fn(m) -> inner_of(m, f: fn(k) -> local_loud(k, f: say)))
+
+pub lambda_with_uses(n: Int) -> Int
+  uses @console: Console[print]
+=
+  outer_of(n, f: fn(m) -> local_of(m, f: fn(j) -> local_loud(j, f: fn(k) -> k)))
+
+test "an effect among the arguments of a call"
+  given @console = local_mute()
+  do outer_of(1, f: fn(m) -> inner_id(say(m)))
+  expect result == 1

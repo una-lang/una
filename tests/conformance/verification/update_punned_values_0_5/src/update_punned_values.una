@@ -1,0 +1,101 @@
+-- test: `update` on a map and on a hash map proves `initial` and the result of `change` at the value type at each argument, whether it is labelled or passed under its own name: each _bad function is refuted and each _ok one accepted
+-- spec: spec/21 §1
+-- expect: error U5001 at src/update_punned_values.una:34:8
+-- expect: error U5001 at src/update_punned_values.una:34:36
+-- expect: error U5001 at src/update_punned_values.una:34:51
+-- expect: error U5001 at src/update_punned_values.una:46:8
+-- expect: error U5001 at src/update_punned_values.una:46:27
+-- expect: error U5001 at src/update_punned_values.una:58:8
+-- expect: error U5001 at src/update_punned_values.una:58:43
+-- expect: error U5001 at src/update_punned_values.una:64:8
+-- expect: error U5001 at src/update_punned_values.una:64:27
+-- expect: error U5001 at src/update_punned_values.una:64:36
+-- expect: error U5001 at src/update_punned_values.una:70:8
+-- expect: error U5001 at src/update_punned_values.una:70:36
+-- expect: error U5001 at src/update_punned_values.una:70:51
+-- expect: error U5001 at src/update_punned_values.una:82:8
+-- expect: error U5001 at src/update_punned_values.una:82:27
+-- expect: error U5001 at src/update_punned_values.una:94:8
+-- expect: error U5001 at src/update_punned_values.una:94:43
+-- expect: error U5001 at src/update_punned_values.una:100:8
+-- expect: error U5001 at src/update_punned_values.una:100:27
+-- expect: error U5001 at src/update_punned_values.una:100:36
+module update_punned_values
+
+import std.collections (HashMap, empty_hash_map)
+
+pub kind Pos = Int where it > 0
+
+keep(v: Pos) -> Pos = v
+
+pub map_labelled_bad(first: Int, next: fn(Pos) -> Int) -> Int
+=
+  var q: Map[Text, Pos] = empty_map()
+  edit q.update(key: "b", initial: first, change: next)
+  q.len
+
+pub map_labelled_ok(first: Pos) -> Int
+=
+  var q: Map[Text, Pos] = empty_map()
+  edit q.update(key: "b", initial: first, change: fn(v) -> v)
+  q.len
+
+pub map_initial_bad(initial: Int) -> Int
+=
+  var q: Map[Text, Pos] = empty_map()
+  edit q.update(key: "b", initial, change: keep)
+  q.len
+
+pub map_initial_ok(initial: Pos) -> Int
+=
+  var q: Map[Text, Pos] = empty_map()
+  edit q.update(key: "b", initial, change: fn(v) -> v)
+  q.len
+
+pub map_change_bad(first: Pos, change: fn(Pos) -> Int) -> Int
+=
+  var q: Map[Text, Pos] = empty_map()
+  edit q.update(key: "b", initial: first, change)
+  q.len
+
+pub map_both_bad(initial: Int, change: fn(Pos) -> Int) -> Int
+=
+  var q: Map[Text, Pos] = empty_map()
+  edit q.update(key: "b", initial, change)
+  q.len
+
+pub hash_labelled_bad(first: Int, next: fn(Pos) -> Int) -> Int
+=
+  var q: HashMap[Text, Pos] = empty_hash_map()
+  edit q.update(key: "b", initial: first, change: next)
+  q.len
+
+pub hash_labelled_ok(first: Pos) -> Int
+=
+  var q: HashMap[Text, Pos] = empty_hash_map()
+  edit q.update(key: "b", initial: first, change: fn(v) -> v)
+  q.len
+
+pub hash_initial_bad(initial: Int) -> Int
+=
+  var q: HashMap[Text, Pos] = empty_hash_map()
+  edit q.update(key: "b", initial, change: keep)
+  q.len
+
+pub hash_initial_ok(initial: Pos) -> Int
+=
+  var q: HashMap[Text, Pos] = empty_hash_map()
+  edit q.update(key: "b", initial, change: fn(v) -> v)
+  q.len
+
+pub hash_change_bad(first: Pos, change: fn(Pos) -> Int) -> Int
+=
+  var q: HashMap[Text, Pos] = empty_hash_map()
+  edit q.update(key: "b", initial: first, change)
+  q.len
+
+pub hash_both_bad(initial: Int, change: fn(Pos) -> Int) -> Int
+=
+  var q: HashMap[Text, Pos] = empty_hash_map()
+  edit q.update(key: "b", initial, change)
+  q.len

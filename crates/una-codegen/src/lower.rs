@@ -52,8 +52,8 @@ use cranelift_frontend::FunctionBuilder;
 use cranelift_module::Module;
 use una_core::{
     Atom, Base, Bound, Constraint, Ctor, Decl, Descriptor, ExitTag, Expr, FieldReads, HOST_MODULE,
-    Label, LoopSource, MapOp, Name, PRELUDE_MODULE, Path, Prim, Rhs, Source, Type, field_reads,
-    vars,
+    Label, LoopSource, MapOp, Name, PRELUDE_MODULE, Path, PreludeField, Prim, Rhs, Source, Type,
+    field_reads, prelude_variants, vars,
 };
 use una_syntax::Span;
 
@@ -66,7 +66,7 @@ const SMALL: std::ops::RangeInclusive<i64> = -(1 << 62)..=(1 << 62) - 1;
 /// What a word holds, as far as the code needs to know. Ordered only to key the cleanup
 /// ladders of the failure paths ([`Lowerer::ladders`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
+pub(crate) enum Kind {
     /// A tagged integer or a handle to a big one.
     Int,
     /// 0 or 1.
@@ -148,6 +148,42 @@ fn internal(what: impl Into<String>) -> CodegenError {
     CodegenError::Internal(what.into())
 }
 
+/// The operations that the runtime performs, those of the host's capabilities (`spec/14 §3`) and
+/// of `std.limit` (ADR 0117 rule 9): the module, the capability, the operation and the function
+/// of the runtime. Whether one fails is not here: its declaration says so.
+const HOST_OPERATIONS: [(&str, &str, &str, &str); 14] = [
+    (
+        una_core::LIMIT_MODULE,
+        "Limit",
+        "acquire",
+        "una_rt_limit_acquire",
+    ),
+    (HOST_MODULE, "Console", "print", "una_rt_console_print"),
+    (HOST_MODULE, "Clock", "now", "una_rt_clock_now"),
+    (HOST_MODULE, "Env", "get", "una_rt_env_get"),
+    (HOST_MODULE, "Files", "read", "una_rt_files_read"),
+    (HOST_MODULE, "Files", "write", "una_rt_files_write"),
+    (HOST_MODULE, "Keys", "hmac", "una_rt_keys_hmac"),
+    (HOST_MODULE, "Http", "get", "una_rt_http_get"),
+    (HOST_MODULE, "Http", "post", "una_rt_http_post"),
+    (HOST_MODULE, "Http", "put", "una_rt_http_put"),
+    (HOST_MODULE, "Http", "delete", "una_rt_http_delete"),
+    // ADR 0123 rules 1 to 4: over the run's serve engine (`una_rt::serve`).
+    (HOST_MODULE, "HttpServer", "next", "una_rt_serve_next"),
+    (HOST_MODULE, "HttpServer", "reply", "una_rt_serve_reply"),
+    (HOST_MODULE, "HttpServer", "close", "una_rt_serve_close"),
+];
+
+/// The function of the runtime that performs `op` of `capability`, one of [`HOST_OPERATIONS`].
+fn host_function(capability: &Path, op: &str) -> Option<&'static str> {
+    HOST_OPERATIONS
+        .iter()
+        .find(|(module, name, own, _)| {
+            *module == capability.module && *name == capability.name && *own == op
+        })
+        .map(|(_, _, _, function)| *function)
+}
+
 /// The runtime's code of the collection operation `prim`, its position in its kind's `ALL`, and
 /// whether it gives a new collection built from its receiver (ADR 0119 rule 1).
 fn collection_code(prim: Prim) -> Result<(i64, bool), CodegenError> {
@@ -174,6 +210,68 @@ fn collection_code(prim: Prim) -> Result<(i64, bool), CodegenError> {
         _ => None,
     };
     found.ok_or_else(|| internal(format!("`{}` is no collection operation", prim.as_str())))
+}
+
+/// The number of operands of a collection operation, its receiver included; `None` for any other
+/// primitive. No wildcard over the operations, so a new one is decided here.
+fn collection_operands(prim: Prim) -> Option<usize> {
+    use una_core::{BitSetOp, HashMapOp, HashSetOp, PriorityOp, SeqOp, SetOp};
+    Some(match prim {
+        Prim::Seq(op) => match op {
+            SeqOp::PushFront | SeqOp::PushBack => 2,
+            SeqOp::PopFront
+            | SeqOp::PopBack
+            | SeqOp::PeekFront
+            | SeqOp::PeekBack
+            | SeqOp::Items => 1,
+        },
+        Prim::Set(op) => match op {
+            SetOp::Between => 3,
+            SetOp::Has
+            | SetOp::With
+            | SetOp::Without
+            | SetOp::Union
+            | SetOp::Intersection
+            | SetOp::Difference
+            | SetOp::IsSubset => 2,
+            SetOp::First | SetOp::Last | SetOp::Items => 1,
+        },
+        Prim::HashMap(op) => match op {
+            HashMapOp::With => 3,
+            HashMapOp::Has | HashMapOp::Get | HashMapOp::Without | HashMapOp::SameEntries => 2,
+            HashMapOp::Keys | HashMapOp::Values | HashMapOp::Entries => 1,
+        },
+        Prim::HashSet(op) => match op {
+            HashSetOp::Has
+            | HashSetOp::With
+            | HashSetOp::Without
+            | HashSetOp::Union
+            | HashSetOp::Intersection
+            | HashSetOp::Difference
+            | HashSetOp::IsSubset
+            | HashSetOp::SameItems => 2,
+            HashSetOp::Items => 1,
+        },
+        Prim::Priority(op) => match op {
+            PriorityOp::Push => 3,
+            PriorityOp::Pop
+            | PriorityOp::Peek
+            | PriorityOp::PeekPriority
+            | PriorityOp::PeekRanked
+            | PriorityOp::Items => 1,
+        },
+        Prim::BitSet(op) => match op {
+            BitSetOp::Has
+            | BitSetOp::With
+            | BitSetOp::Without
+            | BitSetOp::Union
+            | BitSetOp::Intersection
+            | BitSetOp::Difference
+            | BitSetOp::IsSubset => 2,
+            BitSetOp::Size | BitSetOp::First | BitSetOp::Last | BitSetOp::Items => 1,
+        },
+        _ => return None,
+    })
 }
 
 /// The kind of a value of type `ty`, or what the backend does not compile yet.
@@ -222,6 +320,20 @@ fn kind(ty: &Type) -> Result<Kind, CodegenError> {
         },
         Type::Fn { .. } => Ok(Kind::Fn),
     }
+}
+
+/// What the word of the result of `body` holds: by its declared type, or a `Bool` for a
+/// predicate, which declares none.
+pub(crate) fn result_kind(body: &Body<'_>) -> Result<Kind, CodegenError> {
+    body.result.as_ref().map_or(Ok(Kind::Bool), kind)
+}
+
+/// Whether a word that holds a `returned` may be bound as a `bound`: the same kind, or either a
+/// type parameter's, which stands for any type of the surface language and so never for a Core
+/// tuple. O(1).
+fn same_word(returned: Kind, bound: Kind) -> bool {
+    let open = |a: Kind, b: Kind| a == Kind::Any && b != Kind::Tuple;
+    returned == bound || open(returned, bound) || open(bound, returned)
 }
 
 /// Whether the prelude function `name` is a constructor or a method of dense values
@@ -773,8 +885,8 @@ struct Returns {
 /// What a call of a package function gives, once its status is checked: one word, or the k
 /// items of a marked function (ADR 0107 rule 6, #1497, R6b), each owned.
 enum Returned {
-    /// The value.
-    Word(Value),
+    /// The value, and what its word holds by the callee's declared result type.
+    Word(Value, Kind),
     /// The items, in the order of the Core result tuple.
     Items(Vec<Value>),
 }
@@ -1492,7 +1604,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         for (position, bind) in arm.binds.iter().enumerate() {
                             if let Some(name) = bind {
                                 let field_ty =
-                                    range::unrefined(&self.field_type(&ty, &arm.ctor, position));
+                                    range::unrefined(&self.field_type(&ty, &arm.ctor, position)?);
                                 kind(&field_ty)?;
                                 let field = match (value, unboxed) {
                                     (Some(value), _) => self.field(value, position)?,
@@ -2508,10 +2620,19 @@ impl<'p> Lowerer<'_, 'p, '_> {
 
     /// The owned word of what a call `returned`, whose result has type `ty`: its value, or, for
     /// the items of a marked function, the tuple of them, where the result is used whole (ADR
-    /// 0107 rule 6, #1497, R6b: a fallback site; the follow-up card #3379 lists them).
+    /// 0107 rule 6, #1497, R6b: a fallback site; the follow-up card #3379 lists them). A word
+    /// of another kind than `ty` is an internal error: no code reads it as what it is not.
     fn returned_word(&mut self, returned: Returned, ty: &Type) -> Result<Value, CodegenError> {
         match returned {
-            Returned::Word(value) => Ok(value),
+            Returned::Word(value, returned) => {
+                let bound = kind(ty)?;
+                if !same_word(returned, bound) {
+                    return Err(internal(format!(
+                        "a call returns a word of kind {returned:?}, bound as {bound:?}"
+                    )));
+                }
+                Ok(value)
+            }
             Returned::Items(items) => {
                 let kinds = tuple_kinds(ty, items.len())?;
                 self.tuple_of(&items, &kinds)
@@ -3478,7 +3599,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
             0
         };
         let captures = self.builder.ins().iconst(types::I64, captures);
-        let status = self.call("una_rt_start_task", &[closure, site, captures])?;
+        // ADR 0117 amendment of 2026-12-24 (D): a task that writes no events.
+        let silent = self.emitter.program.silent_starts.contains(&span);
+        let silent = self.builder.ins().iconst(types::I64, i64::from(silent));
+        let status = self.call("una_rt_start_task", &[closure, site, captures, silent])?;
         self.release(closure, Kind::Fn);
         let stop = self.builder.ins().iconst(types::I64, STOPPED);
         self.check(stop, status, scope, catch);
@@ -3912,7 +4036,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         match called {
             abi::Called::Word { value, status } => {
                 self.check(value, status, scope, catch);
-                Ok(Returned::Word(value))
+                Ok(Returned::Word(value, callee.result))
             }
             abi::Called::Items {
                 tag,
@@ -3932,7 +4056,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     let &[item] = items.as_slice() else {
                         return Err(internal("a raw result of more than one value"));
                     };
-                    return Ok(Returned::Word(self.raw_result_word(item, result)));
+                    let word = self.raw_result_word(item, result);
+                    return Ok(Returned::Word(word, callee.result));
                 }
                 Ok(Returned::Items(items))
             }
@@ -4094,7 +4219,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
         };
         match returned {
             Returned::Items(items) => Ok(items),
-            Returned::Word(_) => Err(internal("a marked function returned one word")),
+            Returned::Word(..) => Err(internal("a marked function returned one word")),
         }
     }
 
@@ -4143,7 +4268,10 @@ impl<'p> Lowerer<'_, 'p, '_> {
         for (position, arg) in args.iter().enumerate() {
             values.push(self.atom(arg, env)?.0);
             let arg_type = self.atom_type(arg, env);
-            let label = labels.get(position).cloned().unwrap_or_else(Label::public);
+            let label = labels
+                .get(position)
+                .cloned()
+                .ok_or_else(|| internal("an argument of an operation without its label"))?;
             shown.push(serde_json::json!({
                 "type": self.emitter.types.of(&arg_type),
                 "redacted": redaction(&label),
@@ -4224,25 +4352,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
         self.builder.switch_to_block(host);
         let limit = capability_path.module == una_core::LIMIT_MODULE;
         if capability_path.module == HOST_MODULE || limit {
-            let (function, fails) = match (capability_path.name.as_str(), op.as_str()) {
-                ("Limit", "acquire") if limit => ("una_rt_limit_acquire", true),
-                _ if limit => return Err(unsupported(format!("`{capability}.{op}`"))),
-                ("Console", "print") => ("una_rt_console_print", false),
-                ("Clock", "now") => ("una_rt_clock_now", false),
-                ("Env", "get") => ("una_rt_env_get", false),
-                ("Files", "read") => ("una_rt_files_read", true),
-                ("Files", "write") => ("una_rt_files_write", true),
-                ("Keys", "hmac") => ("una_rt_keys_hmac", true),
-                ("Http", "get") => ("una_rt_http_get", true),
-                ("Http", "post") => ("una_rt_http_post", true),
-                ("Http", "put") => ("una_rt_http_put", true),
-                ("Http", "delete") => ("una_rt_http_delete", true),
-                // ADR 0123 rules 1 to 4: over the run's serve engine (`una_rt::serve`).
-                ("HttpServer", "next") => ("una_rt_serve_next", true),
-                ("HttpServer", "reply") => ("una_rt_serve_reply", true),
-                ("HttpServer", "close") => ("una_rt_serve_close", false),
-                _ => return Err(unsupported(format!("`{capability}.{op}`"))),
-            };
+            let function = host_function(capability_path, op)
+                .ok_or_else(|| unsupported(format!("`{capability}.{op}`")))?;
             if capability_path.name == "Http" && !limit {
                 self.emitter.http = true;
             }
@@ -4273,7 +4384,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
             } else {
                 self.call(function, &values)?
             };
-            let failed = if fails {
+            // Whether the operation can fail is what its declaration says.
+            let failed = if declared.fails.is_some() {
                 self.call("una_rt_host_failed", &[])?
             } else {
                 self.builder.ins().iconst(types::I64, 0)
@@ -4482,6 +4594,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
                     values.push(self.atom(arg, env)?.0);
                 }
                 let (code, rebuilds) = collection_code(*prim)?;
+                // An operand that is missing would pass as the word 0 below.
+                if collection_operands(*prim) != Some(args.len()) {
+                    return Err(internal(format!(
+                        "`{}` of a collection with {} operands",
+                        prim.as_str(),
+                        args.len()
+                    )));
+                }
                 let moved = match args.split_first() {
                     Some((receiver, others)) if rebuilds && !others.contains(receiver) => {
                         self.moving(receiver, env, scope, catch, rest)
@@ -4553,7 +4673,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         } else {
                             "una_rt_hash_map_op"
                         };
-                        let desc = desc.unwrap_or(zero);
+                        let desc =
+                            desc.ok_or_else(|| internal("a hash table without its key type"))?;
                         self.set(function, &[code, desc, receiver, a, b], *span)
                     }
                     Prim::HashSet(_) => {
@@ -4562,7 +4683,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
                         } else {
                             "una_rt_hash_set_op"
                         };
-                        let desc = desc.unwrap_or(zero);
+                        let desc =
+                            desc.ok_or_else(|| internal("a hash table without its key type"))?;
                         self.set(function, &[code, desc, receiver, a], *span)
                     }
                     // A bit set's precondition aborts at the call, with U8001 (ADR 0119 rule
@@ -5233,8 +5355,16 @@ impl<'p> Lowerer<'_, 'p, '_> {
         }
     }
 
-    /// The type of field `position` of `ctor`, a variant of the kind `ty`.
-    fn field_type(&self, ty: &Type, ctor: &Ctor, position: usize) -> Type {
+    /// The type of field `position` of `ctor`, a variant of the kind `ty`. A field whose type
+    /// neither Core nor the tables below give is an internal error (U8001) that names it.
+    fn field_type(&self, ty: &Type, ctor: &Ctor, position: usize) -> Result<Type, CodegenError> {
+        let missing = || {
+            internal(format!(
+                "no type for field {position} of `{}` of the kind `{}`",
+                ctor.name,
+                ctor.kind.qualified()
+            ))
+        };
         let args: &[Type] = match ty {
             Type::Base {
                 base: Base::Named { args, .. },
@@ -5255,22 +5385,25 @@ impl<'p> Lowerer<'_, 'p, '_> {
             };
             let json = || named("Json", Vec::new());
             match (ctor.kind.name.as_str(), ctor.name.as_str()) {
-                ("Json", "Boolean") => return base(Base::Bool),
-                ("Json", "Number") | ("JsonError", _) => return base(Base::Int),
-                ("Json", "Decimal" | "Str") => return base(Base::Text),
-                ("Json", "Array") => return named("List", vec![json()]),
-                ("Json", "Object") => return named("Map", vec![base(Base::Text), json()]),
+                ("Json", "Boolean") => return Ok(base(Base::Bool)),
+                ("Json", "Number") | ("JsonError", _) => return Ok(base(Base::Int)),
+                ("Json", "Decimal" | "Str") => return Ok(base(Base::Text)),
+                ("Json", "Array") => return Ok(named("List", vec![json()])),
+                ("Json", "Object") => return Ok(named("Map", vec![base(Base::Text), json()])),
                 _ => {}
             }
-            let arg = match (ctor.kind.name.as_str(), ctor.name.as_str()) {
-                ("Option", "Some") | ("Result", "Ok") => args.first(),
-                ("Result", "Err") => args.get(1),
-                // The other kinds of the prelude that Core holds, as `Response` (`spec/24 §1`),
-                // are read from their declarations below.
-                _ => None,
-            };
-            if let Some(arg) = arg {
-                return arg.clone();
+            // The kinds that Core leaves to the engines, from the one table that the verifier
+            // and the interpreter read them by. The other kinds of the prelude that Core holds,
+            // as `Response` (`spec/24 §1`), are read from their declarations below.
+            let held = prelude_variants(&ctor.kind.name)
+                .and_then(|variants| variants.get(ctor.index))
+                .and_then(|(_, fields)| fields.get(position));
+            match held {
+                Some((_, PreludeField::Arg(index))) => {
+                    return args.get(*index).cloned().ok_or_else(missing);
+                }
+                Some((_, PreludeField::Int)) => return Ok(base(Base::Int)),
+                None => {}
             }
         }
         self.emitter
@@ -5291,7 +5424,7 @@ impl<'p> Lowerer<'_, 'p, '_> {
                 }
                 _ => None,
             })
-            .unwrap_or_else(unknown)
+            .ok_or_else(missing)
     }
 
     /// The word that the runtime function `function` makes of the literal `text`.
@@ -5475,7 +5608,14 @@ impl<'p> Lowerer<'_, 'p, '_> {
         args: &[Value],
         site: Value,
     ) -> Result<(Value, Value), CodegenError> {
-        let code = self.call("una_rt_closure_code", &[callee])?;
+        // The runtime compares the word's kind and the lambda's arity where it looks the code up:
+        // a word that is no function of this arity aborts with U8001, and what is called then is
+        // the runtime's refusal, which returns the status of a stop. The code here is the same.
+        // A closure of this arity and of another function type passes: nothing here knows its
+        // types, which the checker answers for.
+        let arity = i64::try_from(args.len()).map_err(crate::internal)?;
+        let arity = self.builder.ins().iconst(types::I64, arity);
+        let code = self.call("una_rt_closure_code", &[callee, arity, site])?;
         let mut signature = self.emitter.module.make_signature();
         for _ in 0..=args.len() {
             signature.params.push(AbiParam::new(types::I64));
@@ -6523,7 +6663,8 @@ impl<'p> Lowerer<'_, 'p, '_> {
             }
             Prim::Not => {
                 let a = operand(first)?.0;
-                Ok(self.builder.ins().bxor_imm_s(a, 1))
+                let flag = not_word(&mut self.builder, a);
+                Ok(self.flag(flag))
             }
             Prim::Eq | Prim::Ne | Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge => {
                 let (a, kind) = operand(first)?;
@@ -8430,139 +8571,151 @@ impl Unboxable {
         }
     }
 
-    /// The uses and bindings of `expr`; `captured` when a closure or a task holds it.
-    fn expr(&mut self, expr: &Expr, captured: bool) {
-        match expr {
-            Expr::Atom { atom, .. } => self.word(atom),
-            Expr::Let {
-                name,
-                ty,
-                value,
-                body,
-                ..
-            } => {
-                self.bind(name);
-                match value.as_ref() {
-                    Bound::Rhs(rhs) => {
-                        let at = matches!(
-                            rhs,
-                            Rhs::Call { function, .. }
-                                if function.module == PRELUDE_MODULE && function.name == "at"
-                        );
-                        if at && !captured && unboxed_kind(&range::unrefined(ty)).is_some() {
-                            self.candidates.insert(name.clone());
+    /// The uses and bindings of `expr`; `captured` when a closure or a task holds it. The chain of
+    /// expressions that the statements of a block make is walked in a loop, so the stack grows
+    /// with the nesting that the source writes, not with the length of a block.
+    fn expr(&mut self, mut expr: &Expr, captured: bool) {
+        loop {
+            match expr {
+                Expr::Atom { atom, .. } => self.word(atom),
+                Expr::Let {
+                    name,
+                    ty,
+                    value,
+                    body,
+                    ..
+                } => {
+                    self.bind(name);
+                    match value.as_ref() {
+                        Bound::Rhs(rhs) => {
+                            let at = matches!(
+                                rhs,
+                                Rhs::Call { function, .. }
+                                    if function.module == PRELUDE_MODULE && function.name == "at"
+                            );
+                            if at && !captured && unboxed_kind(&range::unrefined(ty)).is_some() {
+                                self.candidates.insert(name.clone());
+                            }
+                            self.rhs(rhs, captured);
                         }
-                        self.rhs(rhs, captured);
+                        Bound::Expr(inner) => self.expr(inner, captured),
                     }
-                    Bound::Expr(inner) => self.expr(inner, captured),
+                    expr = body;
+                    continue;
                 }
-                self.expr(body, captured);
-            }
-            Expr::LetTuple {
-                names, value, body, ..
-            } => {
-                for (name, _) in names {
-                    self.bind(name);
-                }
-                self.word(value);
-                self.expr(body, captured);
-            }
-            Expr::Loop {
-                source,
-                var,
-                state,
-                init,
-                body,
-                on_stop,
-                ..
-            } => {
-                self.source(source, captured);
-                self.bind(&var.0);
-                for (name, _) in state {
-                    self.bind(name);
-                }
-                self.words(init);
-                self.expr(body, captured);
-                if let Some(on_stop) = on_stop {
-                    for (name, _) in &on_stop.state {
+                Expr::LetTuple {
+                    names, value, body, ..
+                } => {
+                    for (name, _) in names {
                         self.bind(name);
                     }
-                    self.expr(&on_stop.body, captured);
+                    self.word(value);
+                    expr = body;
+                    continue;
                 }
-            }
-            Expr::Exit { state, .. } => self.words(state),
-            Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
-                for task in tasks {
+                Expr::Loop {
+                    source,
+                    var,
+                    state,
+                    init,
+                    body,
+                    on_stop,
+                    ..
+                } => {
+                    self.source(source, captured);
+                    self.bind(&var.0);
+                    for (name, _) in state {
+                        self.bind(name);
+                    }
+                    self.words(init);
+                    self.expr(body, captured);
+                    if let Some(on_stop) = on_stop {
+                        for (name, _) in &on_stop.state {
+                            self.bind(name);
+                        }
+                        self.expr(&on_stop.body, captured);
+                    }
+                }
+                Expr::Exit { state, .. } => self.words(state),
+                Expr::Together { tasks, .. } | Expr::FirstOf { tasks, .. } => {
+                    for task in tasks {
+                        self.expr(task, true);
+                    }
+                }
+                Expr::TogetherFor {
+                    source, var, task, ..
+                } => {
+                    self.source(source, true);
+                    self.bind(&var.0);
                     self.expr(task, true);
                 }
-            }
-            Expr::TogetherFor {
-                source, var, task, ..
-            } => {
-                self.source(source, true);
-                self.bind(&var.0);
-                self.expr(task, true);
-            }
-            Expr::Tasks { bound, body, .. } => {
-                if let Some((bound, _)) = bound {
-                    self.word(bound);
-                }
-                self.expr(body, true);
-            }
-            Expr::Start { task, rights, .. } => {
-                for name in rights {
-                    self.words.insert(name.clone());
-                }
-                self.expr(task, true);
-            }
-            Expr::Quiet { body, .. } | Expr::Attempt { body, .. } => self.expr(body, captured),
-            Expr::If {
-                cond,
-                then,
-                otherwise,
-            } => {
-                self.word(cond);
-                self.expr(then, captured);
-                self.expr(otherwise, captured);
-            }
-            Expr::Case {
-                scrutinee,
-                arms,
-                otherwise,
-            } => {
-                self.unboxed_use(scrutinee, captured);
-                for arm in arms {
-                    for name in arm.binds.iter().flatten() {
-                        self.bind(name);
+                Expr::Tasks { bound, body, .. } => {
+                    if let Some((bound, _)) = bound {
+                        self.word(bound);
                     }
-                    self.expr(&arm.body, captured);
+                    self.expr(body, true);
                 }
-                if let Some(otherwise) = otherwise {
+                Expr::Start { task, rights, .. } => {
+                    for name in rights {
+                        self.words.insert(name.clone());
+                    }
+                    self.expr(task, true);
+                }
+                Expr::Quiet { body, .. } => {
+                    expr = body;
+                    continue;
+                }
+                Expr::Attempt { body, .. } => self.expr(body, captured),
+                Expr::If {
+                    cond,
+                    then,
+                    otherwise,
+                } => {
+                    self.word(cond);
+                    self.expr(then, captured);
                     self.expr(otherwise, captured);
                 }
-            }
-            Expr::Fail { args, .. } => self.words(args),
-            Expr::Handle {
-                body,
-                error,
-                handler,
-            } => {
-                self.expr(body, captured);
-                self.bind(error);
-                self.expr(handler, captured);
-            }
-            Expr::Within { deadline, body, .. } => {
-                self.word(deadline);
-                self.expr(body, captured);
-            }
-            Expr::With { source, body, .. } => {
-                match source {
-                    Source::Rebind(_) => {}
-                    Source::Handler { args, .. } => self.words(args),
+                Expr::Case {
+                    scrutinee,
+                    arms,
+                    otherwise,
+                } => {
+                    self.unboxed_use(scrutinee, captured);
+                    for arm in arms {
+                        for name in arm.binds.iter().flatten() {
+                            self.bind(name);
+                        }
+                        self.expr(&arm.body, captured);
+                    }
+                    if let Some(otherwise) = otherwise {
+                        self.expr(otherwise, captured);
+                    }
                 }
-                self.expr(body, captured);
+                Expr::Fail { args, .. } => self.words(args),
+                Expr::Handle {
+                    body,
+                    error,
+                    handler,
+                } => {
+                    self.expr(body, captured);
+                    self.bind(error);
+                    self.expr(handler, captured);
+                }
+                Expr::Within { deadline, body, .. } => {
+                    self.word(deadline);
+                    self.expr(body, captured);
+                }
+                Expr::With { source, body, .. } => {
+                    match source {
+                        Source::Rebind(_) => {}
+                        Source::Handler { args, .. } => self.words(args),
+                    }
+                    expr = body;
+                    continue;
+                }
+                Expr::Unreachable { .. } => {}
             }
-            Expr::Unreachable { .. } => {}
+            return;
         }
     }
 
@@ -9230,6 +9383,13 @@ fn nonzero_word(builder: &mut FunctionBuilder<'_>, b: Value) -> Value {
     builder.ins().icmp_imm_s(IntCC::NotEqual, b, 1)
 }
 
+/// `not` of the `Bool` word `a`, as a flag: 1 for the word 0, and 0 for every other word, as a
+/// branch on `a` reads it. The flag is 0 or 1 for any word, so its word is a `Bool` word and
+/// never a handle. One comparison, O(1), no branch.
+fn not_word(builder: &mut FunctionBuilder<'_>, a: Value) -> Value {
+    builder.ins().icmp_imm_s(IntCC::Equal, a, 0)
+}
+
 #[cfg(test)]
 mod tests {
     use una_core::IntType;
@@ -9242,6 +9402,124 @@ mod tests {
             name: name.to_owned(),
             args: Vec::new(),
         })
+    }
+
+    /// The operations that `una-check` declares in edition 0.5 for a package that imports the
+    /// server and `std.limit`, which has every one: the module, the capability, the operation
+    /// and whether it declares `fails`.
+    fn declared_operations() -> Vec<(String, String, String, bool)> {
+        use una_check::{ModuleInput, PackageInput, check_types};
+        let manifest_text = "[package]\nname = \"t\"\nversion = \"0.1.0\"\nedition = \"0.5\"\n";
+        let mut sources = una_syntax::SourceDb::new();
+        let mut interner = una_syntax::Interner::new();
+        let manifest = sources.add("una.toml", manifest_text.as_bytes());
+        let settings = una_project::parse_manifest(manifest_text).0;
+        let text = "module m\n\nimport std.host (HttpServer)\nimport std.limit (Limit)\n";
+        let id = sources.add("src/m.una", text.as_bytes());
+        let keywords = una_syntax::KeywordSet::V0_5;
+        let lexed = una_syntax::lex_in(sources.file(id), id, &mut interner, keywords);
+        let parsed = una_syntax::parse(&lexed, id, &interner);
+        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let checked = check_types(&PackageInput {
+            sources: &sources,
+            interner: &interner,
+            single: false,
+            modules: vec![ModuleInput {
+                id,
+                tree: &parsed.file,
+                broken: false,
+            }],
+            manifest: Some(manifest),
+            settings: &settings,
+            run: None,
+            earlier_errors: false,
+            locks: &[],
+        });
+        let host = checked.program.host.iter().map(|decl| (HOST_MODULE, decl));
+        let limit = checked
+            .program
+            .modules
+            .iter()
+            .filter(|module| module.path == una_core::LIMIT_MODULE)
+            .flat_map(|module| &module.decls)
+            .map(|decl| (una_core::LIMIT_MODULE, decl));
+        let mut found = Vec::new();
+        for (module, decl) in host.chain(limit) {
+            if let Decl::Cap { name, ops } = decl {
+                for op in ops {
+                    // What a failure holds is known wherever one is declared.
+                    assert_eq!(op.fails.is_some(), op.error.is_some(), "{name}.{}", op.name);
+                    found.push((
+                        module.to_owned(),
+                        name.clone(),
+                        op.name.clone(),
+                        op.fails.is_some(),
+                    ));
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    /// The runtime performs each operation that Core declares and no other, and the ones that
+    /// fail are those of the specification (`spec/14 §3`, `spec/24 §1`, `spec/27 §10`, `spec/31
+    /// §1`).
+    #[test]
+    fn the_runtime_performs_exactly_the_operations_that_core_declares() {
+        let declared = declared_operations();
+        let mut performed: Vec<(String, String, String)> = HOST_OPERATIONS
+            .iter()
+            .map(|(module, name, op, _)| {
+                ((*module).to_owned(), (*name).to_owned(), (*op).to_owned())
+            })
+            .collect();
+        performed.sort();
+        let all: Vec<(String, String, String)> = declared
+            .iter()
+            .map(|(module, name, op, _)| (module.clone(), name.clone(), op.clone()))
+            .collect();
+        assert_eq!(performed, all);
+        let total: Vec<String> = declared
+            .iter()
+            .filter(|(_, _, _, fails)| !fails)
+            .map(|(_, name, op, _)| format!("{name}.{op}"))
+            .collect();
+        assert_eq!(
+            total,
+            ["Clock.now", "Console.print", "Env.get", "HttpServer.close"]
+        );
+    }
+
+    /// A word is bound only as its own kind. A type parameter stands for any kind but a tuple,
+    /// which is no type of the surface language (`spec/17 §4`).
+    #[test]
+    fn a_word_is_bound_as_its_own_kind() {
+        let kinds = [
+            Kind::Int,
+            Kind::Bool,
+            Kind::Text,
+            Kind::Unit,
+            Kind::Data,
+            Kind::List,
+            Kind::Map,
+            Kind::Fn,
+            Kind::Hashed,
+            Kind::Right,
+            Kind::F64,
+            Kind::F32,
+            Kind::Tuple,
+            Kind::Dense,
+            Kind::Coll,
+        ];
+        for a in kinds {
+            for b in kinds {
+                assert_eq!(same_word(a, b), a == b, "{a:?} as {b:?}");
+            }
+            assert_eq!(same_word(a, Kind::Any), a != Kind::Tuple, "{a:?}");
+            assert_eq!(same_word(Kind::Any, a), a != Kind::Tuple, "{a:?}");
+        }
+        assert!(same_word(Kind::Any, Kind::Any));
     }
 
     /// The function `(a, b) -> a op b` of [`unchecked_word`], or, with `operands`, the same
@@ -9483,6 +9761,33 @@ mod tests {
             [
                 "iconst.i64 1",
                 "icmp ne v0, v1",
+                "uextend.i64 v2",
+                "return v3"
+            ],
+            "{}",
+            lowered.display()
+        );
+    }
+
+    #[test]
+    fn not_gives_a_bool_word_for_every_word_3528() {
+        // 1 for the word 0 and 0 for any other: the two `Bool` words, tagged integers, handles
+        // and the extreme words. So `not` twice is 0 or 1 too, and agrees with a branch.
+        for word in probe_words(-1, 255) {
+            let answer = folded(word, not_word);
+            assert_eq!(answer, i64::from(word == 0), "word {word}");
+            assert_eq!(
+                folded(answer, not_word),
+                i64::from(word != 0),
+                "word {word}"
+            );
+        }
+        let lowered = word_function(None, false, not_word);
+        assert_eq!(
+            instructions(&lowered),
+            [
+                "iconst.i64 0",
+                "icmp eq v0, v1",
                 "uextend.i64 v2",
                 "return v3"
             ],
@@ -10901,6 +11206,203 @@ mod tests {
                 assert!(message.contains("tuple object"), "{message}");
             }
             other => panic!("a branch ending in a tuple object lowered: {other:?}"),
+        }
+    }
+
+    /// `declassify` binds the declared result of its `via` function, never the Core tuple of
+    /// one with an `edit` parameter (`spec/17 §4`), which U2021 keeps out of a policy. Here the
+    /// tuple reaches the binder, as the items of a marked function and as the word of one whose
+    /// tail is no written tuple: both are internal errors. A `via` without conventions lowers.
+    #[test]
+    fn a_declassify_binds_no_tuple() {
+        let int = || base(Base::Int);
+        let pair = || base(Base::Tuple(vec![int(), int()]));
+        let path = |name: &str| Path {
+            module: "m".to_owned(),
+            name: name.to_owned(),
+        };
+        let released = |via: una_core::Fun| {
+            let body = bind(
+                "r",
+                int(),
+                Rhs::Declassify {
+                    policy: path("p"),
+                    via: path("f"),
+                    arg: var("n"),
+                    arg_span: span(),
+                    span: span(),
+                },
+                returned(var("r")),
+            );
+            let program = package_of(vec![
+                Decl::Fun(Box::new(via)),
+                fun_decl("g", &[("n", int())], int(), body),
+            ]);
+            lowering_of(&program, "g")
+        };
+        let with_edit = |body: Expr| una_core::Fun {
+            params: vec![("a".to_owned(), int())],
+            ..edit_function(1, 2, body)
+        };
+        let items = Rhs::Tuple(vec![var("a"), Atom::Int("7".to_owned())]);
+        let as_items = with_edit(bind("t", pair(), items.clone(), returned(var("t"))));
+        assert_eq!(marked(&as_items), Some(2));
+        let as_word = with_edit(bind(
+            "t",
+            pair(),
+            items,
+            bind("u", pair(), Rhs::Atom(var("t")), returned(var("u"))),
+        ));
+        assert_eq!(marked(&as_word), None);
+        for (via, expected) in [
+            (
+                as_items,
+                "2 results of a call bound to a binder of another type",
+            ),
+            (as_word, "a call returns a word of kind Tuple, bound as Int"),
+        ] {
+            match released(via) {
+                Err(CodegenError::Internal(message)) => {
+                    assert!(message.contains(expected), "{message}");
+                }
+                other => panic!("a tuple was bound as an `Int`: {other:?}"),
+            }
+        }
+        let plain = una_core::Fun {
+            result: int(),
+            edits: 0,
+            ..with_edit(returned(var("a")))
+        };
+        assert!(released(plain).is_ok());
+    }
+
+    /// A binder of a `case` arm whose field has no declared type is an internal error (U8001)
+    /// that names the field; the declared fields beside it lower.
+    #[test]
+    fn a_field_without_a_declared_type_is_an_internal_error() {
+        let kind_at = |name: &str| {
+            base(Base::Named {
+                module: "m".to_owned(),
+                name: name.to_owned(),
+                args: Vec::new(),
+            })
+        };
+        let lowering = |index: usize, binds: Vec<Option<String>>| {
+            let last = binds
+                .iter()
+                .flatten()
+                .next_back()
+                .map_or(Atom::Int("0".to_owned()), |name| var(name));
+            let body = Expr::Case {
+                scrutinee: var("k"),
+                arms: vec![una_core::Arm {
+                    ctor: Ctor {
+                        kind: Path {
+                            module: "m".to_owned(),
+                            name: "Kind".to_owned(),
+                        },
+                        name: "Made".to_owned(),
+                        index,
+                    },
+                    binds,
+                    body: returned(last),
+                }],
+                otherwise: Some(Box::new(returned(Atom::Int("0".to_owned())))),
+            };
+            let data = Decl::Data {
+                name: "Kind".to_owned(),
+                params: Vec::new(),
+                variants: vec![una_core::DataVariant {
+                    name: "Made".to_owned(),
+                    fields: vec![("size".to_owned(), base(Base::Int))],
+                }],
+                record: false,
+            };
+            let program = package_of(vec![
+                data,
+                fun_decl("f", &[("k", kind_at("Kind"))], base(Base::Int), body),
+            ]);
+            lowering_of(&program, "f")
+        };
+        let bound = |name: &str| Some(name.to_owned());
+        assert!(lowering(0, vec![bound("a")]).is_ok());
+        for (index, binds, position) in [
+            (0, vec![bound("a"), bound("b")], 1),
+            (1, vec![bound("a")], 0),
+        ] {
+            match lowering(index, binds) {
+                Err(CodegenError::Internal(message)) => assert!(
+                    message.contains(&format!(
+                        "no type for field {position} of `Made` of the kind `m.Kind`"
+                    )),
+                    "{message}"
+                ),
+                other => panic!("a field without a type lowered: {other:?}"),
+            }
+        }
+    }
+
+    /// An argument of an operation without its static label, which the event would show or
+    /// redact by it (`spec/11 §5`), is an internal error (U8001).
+    #[test]
+    fn an_operation_argument_without_its_label_is_an_internal_error() {
+        let lowering = |labels: Vec<Label>| {
+            let body = bind(
+                "r",
+                base(Base::Int),
+                Rhs::Op {
+                    cap: "k".to_owned(),
+                    capability: "K".to_owned(),
+                    capability_path: Path {
+                        module: "m".to_owned(),
+                        name: "K".to_owned(),
+                    },
+                    op: "op".to_owned(),
+                    args: vec![var("n"), var("n")],
+                    arg_spans: vec![span(); 2],
+                    labels,
+                    outcome: Label::public(),
+                    span: span(),
+                },
+                returned(var("r")),
+            );
+            let n = || ("n".to_owned(), base(Base::Int));
+            let capability = Decl::Cap {
+                name: "K".to_owned(),
+                ops: vec![una_core::CapOp {
+                    name: "op".to_owned(),
+                    params: vec![n(), ("m".to_owned(), base(Base::Int))],
+                    result: base(Base::Int),
+                    fails: None,
+                    error: None,
+                    requires: Vec::new(),
+                    ensures: Vec::new(),
+                    accepts: None,
+                }],
+            };
+            let caller = una_core::Fun {
+                params: vec![n()],
+                result: base(Base::Int),
+                uses: vec![una_core::Use {
+                    cap: "k".to_owned(),
+                    capability: "K".to_owned(),
+                    ops: vec!["op".to_owned()],
+                    gives: Vec::new(),
+                    conds: Vec::new(),
+                }],
+                ..edit_function(0, 0, body)
+            };
+            let program = package_of(vec![capability, Decl::Fun(Box::new(caller))]);
+            lowering_of(&program, "f")
+        };
+        assert!(lowering(vec![Label::public(); 2]).is_ok());
+        for count in [0, 1] {
+            match lowering(vec![Label::public(); count]) {
+                Err(CodegenError::Internal(message)) => {
+                    assert!(message.contains("without its label"), "{message}");
+                }
+                other => panic!("an argument without its label lowered: {other:?}"),
+            }
         }
     }
 

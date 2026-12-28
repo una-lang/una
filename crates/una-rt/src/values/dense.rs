@@ -596,13 +596,14 @@ fn clones_heap(words: impl Iterator<Item = i64>) -> usize {
     words.fold(0_usize, |sum, word| sum.saturating_add(clone_heap(word)))
 }
 
-/// A dimension argument, an `Int` that the callee's precondition keeps at least 0. A
-/// dimension beyond what this machine can index is refused by the memory budget, U6003, as in
-/// the interpreter.
+/// A dimension argument, an `Int` that the callee's precondition keeps at least 0: a negative
+/// one stops at `site` with U8001, before anything is made. A dimension beyond what this
+/// machine can index is refused by the memory budget, U6003. Both as in the interpreter. O(1),
+/// once per length of a constructor or a `reshape`, never per element.
 fn dimension(site: i64, word: i64) -> Option<usize> {
     let n = int_value(word);
     if n.sign() == una_core::bigint::Sign::Minus {
-        return bad();
+        return outside(site, NEGATIVE_LENGTH);
     }
     match usize::try_from(&n) {
         Ok(n) if isize::try_from(n).is_ok() => Some(n),
@@ -864,6 +865,8 @@ fn ensure(site: i64, word: i64, shape: &[usize], method: &str) -> Option<i64> {
 }
 
 /// The messages of the preconditions, the interpreter's (D4).
+const NEGATIVE_LENGTH: &str =
+    "evaluation stopped: a dense value of a negative length, which its precondition excludes";
 const GET_OUTSIDE: &str = "evaluation stopped: `get` at an index outside the dense value, which its precondition excludes";
 const SET_OUTSIDE: &str = "evaluation stopped: `set` at an index outside the dense value, which its precondition excludes";
 const OTHER_RANK: &str = "evaluation stopped: a list literal of another length than the tensor's rank, which the precondition excludes";
@@ -2670,5 +2673,76 @@ mod tests {
         for word in [a, b, c, t] {
             release(word);
         }
+    }
+
+    /// A call of a constructor or a `reshape` with one length, the word it is given.
+    type Call = fn(i64) -> i64;
+
+    /// The value of `call` with the length `n`, and the code and message of its stop, on a
+    /// thread of its own with the state of a task.
+    fn stop_of(call: Call, n: BigInt) -> (i64, Option<(una_diag::Code, String)>) {
+        std::thread::spawn(move || {
+            crate::runtime::install_test_state_as("1".to_owned(), false, String::new());
+            let length = int_word(&n);
+            let value = call(length);
+            release(length);
+            let stopped = crate::runtime::test_stopped();
+            let _ = crate::runtime::leave_task();
+            (value, stopped)
+        })
+        .join()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_length_outside_its_range_stops_at_the_call_of_every_constructor() {
+        // Every caller of `dimension`, at each of its positions: a negative length is U8001, one
+        // past what the machine can index is U6003, and neither makes a value.
+        fn one() -> i64 {
+            int_word(&1.into())
+        }
+        fn listed(length: i64, call: impl FnOnce(i64) -> i64) -> i64 {
+            let shape = list();
+            push(shape, length);
+            let made = call(shape);
+            release(shape);
+            made
+        }
+        let calls: [(&str, Call); 9] = [
+            ("array_filled", |n| array_filled(0, n, one())),
+            ("matrix_filled, rows", |n| matrix_filled(0, n, one(), one())),
+            ("matrix_filled, columns", |n| {
+                matrix_filled(0, one(), n, one())
+            }),
+            ("matrix, rows", |n| matrix(0, n, one(), list())),
+            ("matrix, columns", |n| matrix(0, one(), n, list())),
+            ("tensor", |n| listed(n, |shape| tensor(0, shape, list()))),
+            ("tensor_filled", |n| {
+                listed(n, |shape| tensor_filled(0, shape, one()))
+            }),
+            ("tensor_filled of rank 2", |n| {
+                tensor_filled_of(0, &[one(), n], one())
+            }),
+            ("reshape", |n| {
+                reshape(0, tensor_filled_of(0, &[one()], one()), &[n])
+            }),
+        ];
+        for (name, call) in calls {
+            for n in [BigInt::from(-3), BigInt::from(-(1_i128 << 80))] {
+                assert_eq!(
+                    stop_of(call, n),
+                    (0, Some((una_diag::Code::U8001, NEGATIVE_LENGTH.to_owned()))),
+                    "{name}"
+                );
+            }
+            for n in [BigInt::from(1_u128 << 63), BigInt::from(1_u128 << 80)] {
+                let (value, stopped) = stop_of(call, n);
+                let code = stopped.map(|(code, _)| code);
+                assert_eq!((value, code), (0, Some(una_diag::Code::U6003)), "{name}");
+            }
+        }
+        // A length in its range makes the value and stops nothing.
+        let (_, stopped) = stop_of(|n| array_filled(0, n, one()), 0.into());
+        assert_eq!(stopped, None);
     }
 }

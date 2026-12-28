@@ -421,15 +421,36 @@ struct InformationDoc {
     /// rule 21); absent when there is none, as in every package before edition 0.4.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     timing: Vec<TimingDoc>,
+    /// Each `start` and the `handle` whose task writes no events to a run's trace, with the label
+    /// of the depth floor there (ADR 0117 amendment of 2026-12-24); absent when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    untraced: Vec<TimingDoc>,
 }
 
-/// A site with a deadline and its timing label (ADR 0116 rule 21).
+/// A site with its label: one with a deadline (ADR 0116 rule 21), or a `start` whose task writes
+/// no events.
 #[derive(Serialize)]
 struct TimingDoc {
     construct: &'static str,
     function: String,
     label: String,
     site: SiteDoc,
+}
+
+/// The entries of `sites`, in their order. O(n).
+fn labeled_sites(sites: &[una_check::TimingSite]) -> Vec<TimingDoc> {
+    sites
+        .iter()
+        .map(|site| TimingDoc {
+            construct: site.construct,
+            function: site.function.clone(),
+            label: site.label.to_string(),
+            site: SiteDoc {
+                file: site.location.file.clone(),
+                start: site.location.start,
+            },
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -1092,19 +1113,8 @@ fn build(
         boundary_grants: boundary_grants(&analysis.boundary_grants),
         information: InformationDoc {
             policy_calls,
-            timing: analysis
-                .timing
-                .iter()
-                .map(|site| TimingDoc {
-                    construct: site.construct,
-                    function: site.function.clone(),
-                    label: site.label.to_string(),
-                    site: SiteDoc {
-                        file: site.location.file.clone(),
-                        start: site.location.start,
-                    },
-                })
-                .collect(),
+            timing: labeled_sites(&analysis.timing),
+            untraced: labeled_sites(&analysis.untraced),
         },
         escapes,
         assumptions,
@@ -1658,6 +1668,17 @@ fn human(report: &Report) -> String {
     for site in &report.information.timing {
         line(format!(
             "  timing of {} in {} at {}:{}:{}: {}",
+            site.construct,
+            site.function,
+            site.site.file,
+            site.site.start.line,
+            site.site.start.col,
+            site.label
+        ));
+    }
+    for site in &report.information.untraced {
+        line(format!(
+            "  no trace events: the task of {} in {} at {}:{}:{}: {}",
             site.construct,
             site.function,
             site.site.file,

@@ -1,0 +1,51 @@
+-- test: a call of a generic function in a list literal of a generic function is accepted when the type argument is `public` (spec/27 §8 rule 5)
+-- spec: spec/27 §8
+-- expect: ok
+module order
+
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = step(acc)
+  acc
+
+step(i: Int) -> Int = if i > 5 then 0 else i + 1
+
+pairs[U: Ord](limit: Int) -> List[U]
+=
+  const found: List[U] = []
+  for v in found
+    if v < v
+      const s = spin(limit)
+      unit
+  found
+
+kept[T: Ord](x: T) -> Int
+=
+  const groups: List[List[T]] = [pairs(limit: 5000)]
+  groups.len
+
+passed[T: Ord](x: T) -> Int = counted([pairs(limit: 5000)], x: x)
+
+counted[T](groups: List[List[T]], x: T) -> Int = groups.len
+
+first(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  const n = kept(key)
+  const m = passed(key)
+  @console.print("a")
+
+second() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("b")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: Int = 1
+  tasks at most 2 at once
+    start first(key)
+    start second()

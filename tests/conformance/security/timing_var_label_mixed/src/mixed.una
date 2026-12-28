@@ -1,0 +1,106 @@
+-- test: a `var` that takes the outcome of its own `within` or `first of` beside the one a callee returns has the label of the callee, also in two rounds of a loop, and it is `secret` for `secret` arguments: as a result, in an effect and in a failure; one that returns its own `within` from a branch of a `first of` of another function is refused at its result (ADR 0075 rules 2 and 5, spec/07 §7 rule 8) (also spec/27 §5, §6, §11 rule 4)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/mixed.una:49:3
+-- expect: error U4001 at src/mixed.una:57:7
+-- expect: error U4001 at src/mixed.una:84:44
+-- expect: error U4001 at src/mixed.una:86:41
+-- expect: error U4001 at src/mixed.una:88:44
+-- expect: error U4001 at src/mixed.una:90:44
+-- expect: error U4003 at src/mixed.una:97:7
+-- expect: error U4002 at src/mixed.una:105:7
+module mixed
+
+import std.time (millisecond)
+
+kind Late = Slow | Early
+
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = acc + 1
+  acc
+
+work[T: Ord](x: T, y: T) -> Int
+=
+  const spent = if x < y then spin(100000000) else 0
+  1
+
+handled[T: Ord](x: T, y: T) -> Int
+=
+  const r = work(x, y: y) within 300 * millisecond
+    if error use 0
+  r
+
+--- The outcome of its own `within` counts the one that `handled` returns.
+both[T: Ord](x: T, y: T) -> List[Int]
+=
+  var r = []
+  const m = handled(x, y: y) within 9000 * millisecond
+    if error use 7
+  r = r.append(item: m)
+  r
+
+--- As `handled`, for `raced` alone.
+handled_beside[T: Ord](x: T, y: T) -> Int
+=
+  const r = work(x, y: y) within 300 * millisecond
+    if error use 0
+  r
+
+raced[T: Ord](x: T, y: T) -> List[Int]
+=
+  var r = []
+  const m = first of
+    handled_beside(x, y: y)
+    spin(400000000)
+  r = r.append(item: m)
+  r
+
+call_first[T: Ord](x: T, y: T) -> List[Int]
+=
+  var r = []
+  for i in 0..<2
+    if i == 0
+      r = r.append(item: handled(x, y: y))
+    else
+      const m = work(x, y: y) within 300 * millisecond
+        if error use 0
+      r = r.append(item: m)
+  r
+
+own_first[T: Ord](x: T, y: T) -> List[Int]
+=
+  var r = []
+  for i in 0..<2
+    if i > 0
+      r = r.append(item: handled(x, y: y))
+    else
+      const m = work(x, y: y) within 300 * millisecond
+        if error use 0
+      r = r.append(item: m)
+  r
+
+pub joined(key: secret Int) -> List[Int] = both(key, y: 5)
+
+pub won(key: secret Int) -> List[Int] = raced(key, y: 5)
+
+pub looped(key: secret Int) -> List[Int] = call_first(key, y: 5)
+
+pub turned(key: secret Int) -> List[Int] = own_first(key, y: 5)
+
+pub printed(key: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  for v in both(key, y: 5)
+    if v == 1
+      @console.print("one")
+  unit
+
+pub failed(key: secret Int) -> Int
+  fails Late
+=
+  for v in both(key, y: 5)
+    if v == 1
+      fail Slow
+  0

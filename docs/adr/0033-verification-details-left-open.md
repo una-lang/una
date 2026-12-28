@@ -224,3 +224,21 @@ On the covenant, by hand, not run: with `a = floor`, `ua = 10000`, `b = net` and
 **Not verified at acceptance.**
 - Nothing was run: no `una`, `cargo` or Z3. The covenant's closure and every conformance outcome are hand arguments.
 - That the walker holds each factor's declared type at the point it encodes `i!mul!Int` (decision 3) is not checked. The implementation card checks it first.
+
+## Amendment (2026-12-24, Accepted): where the refinement of a field holds
+
+- Status: Accepted by the Owner on 2026-12-25, decision 212, for every edition. The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
+- Amends: rule 4 (ground facts), for the refinement of a field; two clauses of decision 6 of the amendment of 2026-12-10; and one sentence of rule 6 of ADR 0147. Decision 4 below quotes the three and says what each now means.
+
+**Decision.**
+
+1. In rule 4, "the refinement of a record field applied to the field's term, under the tag of its variant for a sum" reads: "the refinement of a field applied to the field's term, where the field has a value: under the tag of every variant between the field and the binder its term starts from, where the index of every array element in the term is in range, and on the paths that have that binder". In the same way, a term for the stack under the top of another has a value where that stack has an item.
+2. A path has the binders that its own hypotheses name, the binders that all the alternatives of a branch inside it have, and the binders that the paths around it have. The consequent of an implication is a path too, inside the path that has the implication. Every path has the binders in scope where the obligation stands. A fact that holds on every path is asserted once for the query; any other fact is asserted beside the hypotheses of the outermost path that has its binders. A fact with no such path is not part of the query, and neither is a fact about a term of a function whose range of arguments this encoding does not state.
+3. The other ground facts of rule 4, `len ≥ 0` and `0 ≤ tag < n`, and the sign of a product hold for every value of their terms and are unchanged. On a path that has a value of a kind, its refinements hold as before; if no value can meet them, every goal on that path is still proven, since no run reaches it. What is new is only that a refinement is not used where there is no such value.
+4. **The encoding keeps its names.** The rule is the same in every edition. Editions `0.1` to `0.5` stay on `una-smt-1`, and edition `0.6` keeps the version its lock pins. No lock changes. In editions `0.3` to `0.5` the change lands as a soundness fix under ADR 0144, rules 14, 16 and 19. For the refinement of a field, this decision governs over three earlier texts:
+   - Decision 6 of the amendment of 2026-12-10: "packages of editions `0.3` to `0.5` stay on `una-smt-1`, byte for byte". They stay on `una-smt-1`; the text of a query may change by decisions 1 and 2 above, and in nothing else.
+   - The same decision: "So a lock names exactly one encoding, and an auditor or the G6 differential can tell from the lock which facts a proof used." The lock names the encoding, and the release of `una` that made a proof tells which form of this rule it used.
+   - ADR 0147, rule 6: "Editions `0.3` to `0.5` stay on `una-smt-1`, byte for byte." It reads as the first point does.
+5. The key of the proof cache covers the exact text of the query (`spec/12 §9`), and a lock holds no result. So a query whose text changes is solved again, and one whose text stays keeps its answer.
+
+**Cost.** Placing the facts takes O(q · d · log q) for a query of size q whose paths nest d deep, counting a comparison of two terms as one step. A fact is repeated at most once per path that has its term. The logic stays QF_UFLIA, with no quantifier.

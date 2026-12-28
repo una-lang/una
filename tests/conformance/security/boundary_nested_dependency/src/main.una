@@ -1,0 +1,19 @@
+-- test: a call into a dependency written in a lambda given to another grants what its own lambda uses to both, and the one whose need has no `may` line is U3021 (ADR 0093 rules 3, 5 and 18)
+-- spec: spec/30 §3
+-- expect: error U3021 at src/main.una:18:13
+module main
+
+import inner.lib (inner_of)
+import outer.lib (outer_of)
+
+say(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const r = outer_of(1, f: fn(m) -> inner_of(m, f: fn(k) -> say(k)))
+  unit

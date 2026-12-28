@@ -1,0 +1,27 @@
+-- test: the same generic function called only outside the `via`, on what the policy releases: the labels of its arguments say what it gets, so the deadline is accepted (twin of via_generic_shared)
+-- spec: spec/27 §11
+-- expect: ok
+module main
+
+import release (beside, verdict)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+in_time[T](n: T) -> internal Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+pub main() -> Unit
+  uses @http: Http[get]
+=
+  const a = verdict(1)
+  const b = beside([0, 1], x: a, url: "http://127.0.0.1:8080")
+  const s: internal Bool = in_time(1)
+  unit

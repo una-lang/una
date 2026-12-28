@@ -1,0 +1,38 @@
+-- test: a lambda in parentheses, for a parameter whose type writes its own `uses`, is checked where it is written, and an argument after it that raises the depth floor still refuses its `public` print: U4002 at the call and in the lambda (ADR 0117 amendment of 2026-12-24; spec/27 §8 rule 5); the twin `security/task_depth_argument_lambda_typed_public` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:30:13
+-- expect: error U4002 at src/order.una:30:29
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+tell(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+typed(f: fn(Int) -> Int uses @console: Console[print], n: Int) -> Int
+  uses @console: Console[print]
+=
+  f(n)
+
+in_parentheses(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = typed((fn(i) -> tell(i)), n: size(deep(key * 30)))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 1
+  tasks
+    start in_parentheses(key)

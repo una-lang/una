@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use una_core::{Bound, Expr, FieldReads, LastUse, LoopSource, Rhs};
 
-/// Every binder that `expr` introduces, in it and in the lambdas and predicates it makes.
+/// Every binder of a value that `expr` introduces, in it and in the lambdas and predicates it makes.
 fn binders<'e>(expr: &'e Expr, out: &mut BTreeSet<&'e str>) {
     let rhs_binders = |rhs: &'e Rhs, out: &mut BTreeSet<&'e str>| match rhs {
         Rhs::Lambda { params, body, .. } => {
@@ -92,10 +92,8 @@ fn binders<'e>(expr: &'e Expr, out: &mut BTreeSet<&'e str>) {
             binders(body, out);
         }
         Expr::Start { task, .. } | Expr::Quiet { body: task, .. } => binders(task, out),
-        Expr::With { cap, body, .. } => {
-            out.insert(cap.as_str());
-            binders(body, out);
-        }
+        // The name of a capability is not a value's.
+        Expr::With { body, .. } => binders(body, out),
     }
 }
 

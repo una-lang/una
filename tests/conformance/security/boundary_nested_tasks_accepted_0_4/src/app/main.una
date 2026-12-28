@@ -1,0 +1,41 @@
+-- test: nested calls into boundaries that reach no release are accepted in a branch of `first of`, under `within`, in `together` and in a started task (ADR 0093 rule 8)
+-- spec: spec/07 §6
+-- expect: ok
+module app.main
+
+import std.time (millisecond)
+import vendor.inner (inner_id)
+import vendor.outer (outer_of)
+
+two() -> Int = 2
+
+pub in_first_of(n: Int) -> Unit
+=
+  let r = first of
+    outer_of(n, f: fn(m) -> inner_id(2))
+    two()
+  unit
+
+pub in_within(n: Int) -> Unit
+=
+  let r = outer_of(n, f: fn(m) -> inner_id(2)) within 5000 * millisecond
+    if error use 0
+  unit
+
+pub in_together(n: Int) -> Unit
+=
+  together
+    let a = outer_of(n, f: fn(m) -> inner_id(2))
+    let b = two()
+  unit
+
+show(n: Int) -> Unit
+=
+  let r = outer_of(n, f: fn(m) -> inner_id(2))
+  unit
+
+pub in_start() -> Unit
+=
+  tasks
+    start show(1)
+    show(2)

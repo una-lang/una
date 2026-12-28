@@ -16,6 +16,10 @@
 # over 18 minutes even at a fiftieth of its size (#2007), or a test of the stack pointer that
 # measures the stack in use, which Miri neither reads (no assembly) nor lays out as a stack (#3222).
 deadline::tests::a_covering_deadline_on_the_run_s_clock_is_never_before_it_late_in_the_millisecond
+ffi::tests::a_call_of_another_arity_scenario
+ffi::tests::a_call_of_no_function_in_a_stopped_task_scenario
+ffi::tests::a_call_of_no_function_in_a_task_scenario
+ffi::tests::a_call_of_no_function_scenario
 ffi::tests::a_refused_task_aborts_the_run
 ffi::tests::a_refused_task_aborts_the_run_scenario
 ffi::tests::a_replace_of_an_empty_pattern_scenario
@@ -27,6 +31,7 @@ ffi::tests::a_set_outside_the_list_owned_scenario
 ffi::tests::a_slice_before_the_text_scenario
 ffi::tests::a_slice_ending_before_it_starts_scenario
 ffi::tests::a_slice_past_the_text_scenario
+ffi::tests::a_stop_after_a_call_of_no_function_scenario
 ffi::tests::a_text_call_outside_its_precondition_aborts_the_run
 ffi::tests::every_entry_point_takes_any_word_in_a_run
 ffi::tests::i10_a_block_cancelled_near_the_budget_keeps_its_batch_s_events_and_its_cancelled_event

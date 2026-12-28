@@ -1283,11 +1283,11 @@ impl<'a> Checker<'_, 'a, '_> {
         if !self.authority() {
             return;
         }
-        let Some(passed) = passed.map(|p| self.resolve(&p)) else {
+        let Some(passed) = passed.map(|p| self.resolve_unlabeled(&p)) else {
             return;
         };
         let shown = self.show(&passed);
-        match self.ctx.fails.clone().map(|f| self.resolve(&f)) {
+        match self.ctx.fails.clone().map(|f| self.resolve_unlabeled(&f)) {
             Some(declared)
                 if declared == passed || declared == Ty::error() || passed == Ty::error() => {}
             Some(declared) => {
@@ -1436,7 +1436,7 @@ impl<'a> Checker<'_, 'a, '_> {
             .and_then(|id| self.env.functions.get(id))
             .filter(|def| def.fails.is_none() && def.fails_of.is_some())
             .map(|def| def.type_params.len());
-        match self.ctx.fails.clone().map(|f| self.resolve(&f)) {
+        match self.ctx.fails.clone().map(|f| self.resolve_unlabeled(&f)) {
             // The kind of the argument of `fails of p`: the function fails only that way.
             Some(Ty::Param(index)) if Some(index) == hidden && self.own_depth() == 0 => {
                 self.report.error(
@@ -3363,7 +3363,7 @@ pub(crate) fn drive_timing(
     env: &Env<'_>,
     findings: &Findings,
     settings: &Manifest,
-    residue: &super::timing::Residue,
+    residue: &super::residue::Residue,
     report: &mut Report<'_>,
 ) {
     let Some(drive) = &settings.drive else {
@@ -3450,7 +3450,7 @@ pub(crate) fn serve_within(
     env: &Env<'_>,
     findings: &Findings,
     settings: &Manifest,
-    residue: &super::timing::Residue,
+    residue: &super::residue::Residue,
     report: &mut Report<'_>,
 ) {
     let (Some(serve), Some(driver)) = (&settings.serve, env.serve_driver) else {
@@ -3545,7 +3545,7 @@ pub(crate) fn limit_timing(
     env: &Env<'_>,
     findings: &Findings,
     settings: &Manifest,
-    residue: &super::timing::Residue,
+    residue: &super::residue::Residue,
     sources: (&una_syntax::SourceDb, &una_syntax::SourceDb),
     report: &mut Report<'_>,
 ) -> Label {
@@ -3570,6 +3570,21 @@ pub(crate) fn limit_timing(
         sources,
         &internal,
     );
+    // INVARIANT: both join the labels of many functions, so no symbolic label is left in them
+    // ([`super::timing::Outside`]). The `meet` of one with a concrete label would lose both.
+    if !(limits.label.symbols.is_empty() && between.symbols.is_empty())
+        && let Some(site) = findings.http_sites.first()
+    {
+        report.error(
+            Code::U8001,
+            site.span,
+            format!(
+                "internal error: the timing label of the package's requests is `{}` by their callers and `{between}` by the code between them, and holds the label of a type parameter outside its function (`spec/27 §11` rule 4)",
+                limits.label
+            ),
+        );
+        return Label::top(&env.categories);
+    }
     let label = limits.label.meet(&between);
     if label.flows_to(&internal) {
         return label;
@@ -3607,6 +3622,18 @@ pub(crate) fn limit_timing(
     if !inside.is_empty() {
         sites = inside;
     }
+    let vias = super::timing::raised_by_vias(env, findings);
+    let nodes: BTreeMap<Span, Option<super::timing::Caller>> = findings
+        .http_sites
+        .iter()
+        .map(|site| (site.span, site.node))
+        .collect();
+    let beside = |span: Span| {
+        let node = nodes.get(&span).copied().flatten();
+        let why = node.and_then(|node| vias.get(&node));
+        let why = why.map_or_else(String::new, |(_, why)| format!(" ({why})"));
+        format!("tasks that can run beside it{why}")
+    };
     for site in sites {
         // P11 names the code between requests that raised it: in the request's own function
         // when that raised it, else the first source.
@@ -3633,10 +3660,9 @@ pub(crate) fn limit_timing(
             (Some(super::timing::Raiser::Residue(source, label)), _, _) => {
                 (source.clone(), label.clone())
             }
-            (Some(super::timing::Raiser::Beside) | None, _, _) => (
-                "tasks that can run beside it".to_owned(),
-                site.label.clone(),
-            ),
+            (Some(super::timing::Raiser::Beside) | None, _, _) => {
+                (beside(site.span), site.label.clone())
+            }
         };
         let mut diagnostic = report.make(
             Code::U4001,
@@ -3672,7 +3698,7 @@ pub(crate) fn limit_timing(
 pub(crate) fn deadline_timing(
     env: &Env<'_>,
     findings: &Findings,
-    residue: &super::timing::Residue,
+    residue: &super::residue::Residue,
     report: &mut Report<'_>,
 ) -> Vec<(&'static str, String, Span, Label)> {
     if findings.deadline_loops.is_empty() {
@@ -3787,7 +3813,7 @@ pub(crate) fn deadline_timing(
 pub(crate) fn limiter_timing(
     env: &Env<'_>,
     findings: &Findings,
-    residue: &super::timing::Residue,
+    residue: &super::residue::Residue,
     report: &mut Report<'_>,
 ) {
     if findings.limiter_sites.is_empty() {
@@ -3902,7 +3928,7 @@ pub(crate) fn clock_labels(
     env: &Env<'_>,
     findings: &Findings,
     settings: &Manifest,
-    residue: &super::timing::Residue,
+    residue: &super::residue::Residue,
 ) -> BTreeMap<Span, Label> {
     let mut labels: BTreeMap<Span, Label> = BTreeMap::new();
     if findings.clock_sites.is_empty() {
@@ -3912,7 +3938,7 @@ pub(crate) fn clock_labels(
     let concurrency = super::timing::concurrency(env, findings, &graph);
     let sites =
         super::timing::site_labels(env, &graph, &concurrency, residue, &findings.clock_sites);
-    let driver = driver_label(env, &graph, settings);
+    let driver = driver_label(env, &graph, concurrency.outside(), settings);
     for site in sites.sites {
         let label = site.label.join(&driver);
         let label = match labels.get(&site.span) {
@@ -3927,7 +3953,12 @@ pub(crate) fn clock_labels(
 /// In a package with a `[drive]` table, the join of `τ⁰` of the bodies of every ancestor of
 /// `init`, `step` and `on_stop` of the driven module, the three included (ADR 0116 amendment of
 /// 2026-11-09, C1 item 4); `public` without one.
-fn driver_label(env: &Env<'_>, graph: &super::timing::Graph, settings: &Manifest) -> Label {
+fn driver_label(
+    env: &Env<'_>,
+    graph: &super::timing::Graph,
+    outside: &super::timing::Outside,
+    settings: &Manifest,
+) -> Label {
     let Some(drive) = &settings.drive else {
         return Label::public();
     };
@@ -3956,8 +3987,9 @@ fn driver_label(env: &Env<'_>, graph: &super::timing::Graph, settings: &Manifest
     super::timing::ancestor_labels(
         env,
         graph,
+        outside,
         &|_| None,
-        &super::timing::Residue::none(),
+        &super::residue::Residue::none(),
         &sites,
         false,
     )
@@ -3973,7 +4005,7 @@ pub(crate) fn clock_timing(
     env: &Env<'_>,
     findings: &Findings,
     settings: &Manifest,
-    residue: &super::timing::Residue,
+    residue: &super::residue::Residue,
     report: &mut Report<'_>,
 ) -> Vec<(&'static str, String, Span, Label)> {
     let labels = clock_labels(env, findings, settings, residue);
@@ -4037,9 +4069,9 @@ pub(crate) fn clock_timing(
 pub(crate) fn within_labels(
     env: &Env<'_>,
     findings: &Findings,
-) -> (BTreeMap<Span, Label>, super::timing::Residue) {
+) -> (BTreeMap<Span, Label>, super::residue::Residue) {
     if findings.withins.is_empty() && findings.deadline_loops.is_empty() {
-        return (BTreeMap::new(), super::timing::Residue::none());
+        return (BTreeMap::new(), super::residue::Residue::none());
     }
     let concurrency = super::timing::concurrency_of(env, findings);
     let summaries = super::timing::summaries(env, findings);
@@ -4085,7 +4117,7 @@ pub(crate) fn within_labels(
 pub(crate) fn within_timing(
     env: &Env<'_>,
     findings: &Findings,
-    residue: &super::timing::Residue,
+    residue: &super::residue::Residue,
     report: &mut Report<'_>,
 ) -> Vec<(&'static str, String, Span, Label)> {
     if findings.withins.is_empty() {

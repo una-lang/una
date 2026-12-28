@@ -1,0 +1,28 @@
+-- test: a request beside a task that computes on values of the `T` of its function, given `secret` data: U4001 at the request
+-- spec: spec/27 §9
+-- expect: error U4001 at src/rules.una:17:29
+module rules
+
+same[H: Eq](x: H, y: H) -> Unit
+=
+  for i in 0..<20000
+    const f = x == y
+    unit
+
+both[T: Eq](x: T, y: T, url: Text) -> Unit
+  uses @http: Http[get]
+=
+  tasks
+    start same(x, y: y)
+    const outcome = attempt @http.get(url, headers: [], key_name: None)
+    unit
+
+pub go(url: Text, key: secret Int) -> Unit
+  uses @http: Http[get]
+=
+  both(key, y: 5, url: url)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("KEY")

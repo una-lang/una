@@ -1,0 +1,24 @@
+-- A control: the policy takes the request, not the exchange, so this case runs equally before and
+-- after `spec/07 §5` rule 10, with the same bytes and trace as `policy_on_request_key_1`.
+module srv
+
+import release (looked_at)
+import std.host (Exchange, HttpServer, Reply)
+
+--- Gives the policy the request and keeps the reply right: the peer's status and the trace are
+--- those of the twin of this case, whose secret is on the other side of the condition.
+answer(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  const seen = looked_at(exchange.request)
+  @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "{seen}"))
+    if error use unit
+
+pub main() -> Unit
+  uses @server: HttpServer[next, reply, close]
+=
+  const next = attempt @server.next()
+  const done = when next
+    is Ok(exchange) -> answer(exchange)
+    is Err(failure) -> unit
+  @server.close()

@@ -1,0 +1,195 @@
+-- test: a join and a constructor at a kind's invariant argument: each value of a join that no annotation types enters the first one's argument, and a constructor alone is built at the argument that its binder or place gives
+-- spec: spec/12 §3
+-- expect: ok
+module joins
+
+pub kind Pos = Int where it > 0
+
+pub kind Same = Int where 0 < it
+
+pub kind Oops = | Bad
+
+pub kind Cell[T]
+  run: fn(T) -> Int
+
+pub kind Kept[T] = Nothing | Held(run: fn(T) -> Int)
+
+pub kind Both[T]
+  run: fn(T) -> Int
+  other: Cell[T]
+  item: T
+
+pub kind Slot
+  cell: Cell[Pos]
+
+inverse(p: Pos) -> Int = 100 / p
+
+doubled(n: Int) -> Int = n * 2
+
+one(n: Int) -> Int = n
+
+plain(k: Int, c: Cell[Pos]) -> Cell[Pos]
+  fails Oops
+=
+  if k > 100 then c else fail Bad
+
+changed(edit k: Int, c: Cell[Pos]) -> Cell[Pos]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then c else fail Bad
+
+listed(k: Int, c: List[Cell[Pos]]) -> List[Cell[Pos]]
+  fails Oops
+=
+  if k > 100 then c else fail Bad
+
+maybe(edit k: Int, c: Cell[Pos]) -> Option[Cell[Pos]]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then Some(c) else fail Bad
+
+plain_function(k: Int, c: Cell[fn(Pos) -> Int]) -> Cell[fn(Pos) -> Int]
+  fails Oops
+=
+  if k > 100 then c else fail Bad
+
+changed_function(edit k: Int, c: Cell[fn(Pos) -> Int]) -> Cell[fn(Pos) -> Int]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then c else fail Bad
+
+--- Values that join without an annotation.
+pub plain_default(k: Int, g: Cell[Pos], c: Cell[Same]) -> Int
+=
+  const d = plain(k, c: g)
+    if error use c
+  d.run(1)
+
+pub listed_default(k: Int, g: List[Cell[Pos]], c: List[Cell[Same]]) -> Int
+=
+  const d = listed(k, c: g)
+    if error use c
+  d.len
+
+pub empty_default(k: Int, g: List[Cell[Pos]]) -> Int
+=
+  const d = listed(k, c: g)
+    if error use []
+  d.len
+
+pub plain_branches(k: Int, g: Cell[Pos], c: Cell[Same]) -> Int
+=
+  const d = plain(k, c: g)
+    if error use if k > 0 then c else g
+  d.run(1)
+
+pub changed_branches(k: Int, g: Cell[Pos], c: Cell[Same]) -> Int
+=
+  var n = k
+  const d = changed(edit n, c: g)
+    if error use if k > 0 then c else g
+  d.run(1)
+
+pub both_clauses(k: Int, g: Cell[Pos], c: Option[Cell[Same]]) -> Int
+=
+  var n = k
+  const d = maybe(edit n, c: g)
+    if error use c
+    if none use g
+  d.run(1)
+
+pub function_default(k: Int, g: Cell[fn(Pos) -> Int], c: Cell[fn(Same) -> Int]) -> Int
+=
+  const d = plain_function(k, c: g)
+    if error use c
+  d.run(one)
+
+pub changed_function_default(k: Int, g: Cell[fn(Pos) -> Int], c: Cell[fn(Same) -> Int]) -> Int
+=
+  var n = k
+  const d = changed_function(edit n, c: g)
+    if error use c
+  d.run(one)
+
+pub on_one_line(k: Int, g: Cell[Pos], c: Cell[Same]) -> Int
+=
+  const d = if k > 0 then g else c
+  d.run(1)
+
+pub functions_on_one_line(k: Int, g: Cell[fn(Pos) -> Int], c: Cell[fn(Same) -> Int]) -> Int
+=
+  const d = if k > 0 then g else c
+  d.run(one)
+
+pub nested_last(k: Int, g: Cell[Pos], c: Cell[Same]) -> Int
+=
+  const d = if k > 0 then g else if k > 9 then g else c
+  d.run(1)
+
+pub nested_first(k: Int, g: Cell[Pos], c: Cell[Same]) -> Int
+=
+  const d = if k > 0 then if k > 9 then c else g else g
+  d.run(1)
+
+pub nested_lists(k: Int, ps: List[Pos], xs: List[Int]) -> Int
+=
+  const d = if k > 0 then ps else if k > 9 then xs else ps
+  d.len
+
+pub read_at_once(k: Int, g: Cell[Pos], c: Cell[Same]) -> Int = (if k > 0 then g else c).run(1)
+
+pub given_type(k: Int, g: Cell[Pos], c: Cell[Same]) -> Int
+=
+  const d: Cell[Same] = if k > 0 then g else c
+  d.run(1)
+
+--- Constructors at the type that a binder or a place gives.
+pub same_argument() -> Cell[Pos]
+=
+  const c: Cell[Pos] = Cell(run: inverse)
+  c
+
+pub other_words() -> Cell[Same]
+=
+  const c: Cell[Same] = Cell(run: inverse)
+  c
+
+pub no_refinement() -> Cell[Pos]
+=
+  const c: Cell[Pos] = Cell(run: doubled)
+  c
+
+pub in_parentheses() -> Cell[Pos]
+=
+  const c: Cell[Pos] = (Cell(run: inverse))
+  c
+
+pub a_variant() -> Kept[Pos]
+=
+  const c: Kept[Pos] = Held(run: inverse)
+  c
+
+pub no_field() -> Kept[Pos]
+=
+  const c: Kept[Pos] = Nothing
+  c
+
+pub each_field(g: Cell[Same]) -> Both[Pos]
+=
+  const c: Both[Pos] = Both(run: inverse, other: g, item: 3)
+  c
+
+pub a_place() -> Cell[Pos]
+=
+  var c: Cell[Pos] = Cell(run: inverse)
+  c = Cell(run: inverse)
+  c
+
+pub a_field(s: Slot) -> Slot
+=
+  var t = s
+  t.cell = Cell(run: inverse)
+  t

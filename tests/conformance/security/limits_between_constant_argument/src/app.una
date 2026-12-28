@@ -1,0 +1,33 @@
+-- test: between two requests on a grant with limits, a `secret` constant is an argument of a call: refused, as with a function in place of the constant, since a call counts the labels of its arguments
+-- spec: spec/27 §9
+-- expect: error U4001 at src/app.una:25:25
+module app
+
+const held: secret Int = 9000
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+keep(m: secret Int, n: Int) -> Int = n
+
+work(n: Int) -> Int
+=
+  const kept = keep(held, n: n)
+  kept
+
+ask(n: Int) -> Unit
+  uses @http: Http[get]
+=
+  const reply = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  unit
+
+pub main() -> Unit
+  uses @http: Http[get]
+=
+  ask(1)
+  const spent = work(1)
+  ask(2)

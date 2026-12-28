@@ -1,0 +1,31 @@
+-- test: what a built-in's contract says of its result stays known to the verifier when the call runs its function argument under a raised program counter: the lengths of `map`, `filter` and a dense `map` over labeled values, with a named function and a lambda, directly and through a binding (spec/07 §7 rule 9, spec/26 §6 rule 4)
+-- spec: spec/07 §7
+-- expect: ok
+module facts
+
+twice(n: Int) -> Int = n * 2
+
+positive(n: Int) -> Bool = n > 0
+
+pub doubled(xs: secret List[Int]) -> secret List[Int]
+  ensures result.len == xs.len
+=
+  xs.map(each: twice)
+
+pub kept(xs: secret List[Int]) -> secret List[Int]
+  ensures result.len <= xs.len
+=
+  const ys = xs.filter(keep: positive)
+  ys
+
+pub paired(xs: secret List[Int]) -> secret List[Int]
+  ensures result.len == xs.len
+=
+  const ys = xs.map(each: twice)
+  const zs = ys.map(each: fn(n) -> n + 1)
+  zs
+
+pub scaled(a: secret Array[F64]) -> secret Array[F64]
+  ensures result.len == a.len
+=
+  a.map(each: fn(x) -> x * 2.0)

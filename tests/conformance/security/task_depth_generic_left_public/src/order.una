@@ -1,0 +1,28 @@
+-- test: the accepted twin of `security/task_depth_generic_left`: every call of the package gives the type parameter `public` data
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "done"
+module order
+
+below[T: Ord](x: T, low: T, n: Int) -> Unit
+=
+  if n <= 0 or x < low
+    unit
+  else
+    below(x, low: low, n: n - 1)
+
+later[T: Ord](x: T, low: T) -> fn() -> Unit = fn() -> below(x, low: low, n: 20)
+
+work(key: Int, low: Int) -> Unit
+  uses @console: Console[print]
+=
+  const run = later(key, low: low)
+  run()
+  @console.print("done")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: Int = 90
+  tasks
+    start work(key, low: 5)

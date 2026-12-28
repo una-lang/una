@@ -1,0 +1,21 @@
+module srv
+
+import std.host (Reply, Request)
+
+--- Calls itself `i` times.
+deep(i: Int) -> Int
+=
+  if i <= 0
+    0
+  else
+    1 + deep(i: i - 1)
+
+--- Runs too deep in a task of a block for every request: no `internal` data decide it, so each
+--- request's task ends alone with its `aborted` event (`spec/27 §7` rule 4), and the host
+--- answers `500`.
+pub handle(request: internal Request) -> internal Reply
+=
+  together
+    const a = deep(i: 200000)
+    const b = deep(i: 3)
+  Reply(status: 200, headers: [], body: "answered")

@@ -71,12 +71,12 @@ impl Checker<'_, '_, '_> {
 
     /// The magnitude of `ty`, resolved: its number type without its label and its unit.
     pub(crate) fn number_of(&self, ty: &Ty) -> Ty {
-        self.resolve(ty).magnitude().clone()
+        self.resolve_unlabeled(ty).magnitude().clone()
     }
 
     /// The unit of `ty`, resolved.
     pub(crate) fn unit_of(&self, ty: &Ty) -> Option<Unit> {
-        self.resolve(ty).unit().cloned()
+        self.resolve_unlabeled(ty).unit().cloned()
     }
 
     /// The unit of the result of an arithmetic operator from its operands' units, in source

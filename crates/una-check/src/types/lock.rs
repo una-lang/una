@@ -145,6 +145,28 @@ pub(crate) fn resolve<'a>(env: &mut Env<'a>, locks: &'a [Lock], report: &mut Rep
                 );
                 continue;
             }
+            // One condition per operation, as in a header (`spec/05 §9` rule 8): an entry that
+            // writes two is refused whole.
+            let again = super::conditions::conditioned_again(&parsed.cap_type, |op| {
+                env.text(module, op.name)
+            });
+            if let Some(op) = again.first().and_then(|&(_, second)| ops.get(second)) {
+                let once = super::conditions::listed_once(
+                    &parsed.cap_type,
+                    op,
+                    |op| env.text(module, op.name),
+                    |span| clause.text(span),
+                )
+                .map_or_else(String::new, |once| format!(": `{once}`"));
+                report.error(
+                    code,
+                    clause.span,
+                    format!(
+                        "the lock of `{name}` lists `@{binding}.{op}` twice, and it has a condition; list it once{once}"
+                    ),
+                );
+                continue;
+            }
             // ADR 0094 with ADR 0092 rule 8: the labels a lock writes after `gives`. A lock
             // cannot name a category that the package does not declare: such an entry is
             // refused whole, never read as a lock with a lower label.
@@ -200,7 +222,21 @@ pub(crate) fn resolve<'a>(env: &mut Env<'a>, locks: &'a [Lock], report: &mut Rep
                 source: clause,
             });
         }
-        env.locks.insert(id, entries);
+        match env.locks.entry(id) {
+            std::collections::btree_map::Entry::Vacant(locked) => {
+                locked.insert(entries);
+            }
+            // One lock per function: a second would take the place of the first.
+            std::collections::btree_map::Entry::Occupied(_) => report.error(
+                code,
+                lock.key,
+                format!(
+                    "{} locks `{}` twice; write its clauses under one key",
+                    env.manifest_format.section("[contracts]"),
+                    lock.function
+                ),
+            ),
+        }
     }
 }
 
@@ -216,60 +252,67 @@ fn function(env: &Env<'_>, modules: &BTreeMap<String, usize>, qualified: &str) -
     (def.module == module && def.public && def.kind == FnKind::Function).then_some(id)
 }
 
-/// Where the header of the function `def` grants `op` of the binding that `entry` locks: the
-/// operation as it is written, or the whole clause when it lists no operations; the condition
-/// the header writes on it; whether the header lists it by name; and where a condition the
-/// header does not write goes, the end of the operation's `gives` label when it has one, or of
-/// its name (`op gives l where C`, `spec/05 §3`). `None` when the header leaves the operation
-/// out.
-pub(crate) fn header_site<'a>(
+/// Where the header of the function `def` grants `op` of the binding that `entry` locks: each
+/// entry that lists the operation, or the whole clause when it lists no operations; the
+/// condition the header writes there; whether the header lists it by name; and where a condition
+/// the header does not write goes, the end of the operation's `gives` label when it has one, or
+/// of its name (`op gives l where C`, `spec/05 §3`). Empty when the header leaves the operation
+/// out. A header lists an operation once where it has a condition (U1002), and may list it twice
+/// where it has none; each entry is compared with the lock, so that none is passed over.
+pub(crate) fn header_sites<'a>(
     env: &Env<'a>,
     def: &super::env::FnDef<'a>,
     entry: &Entry<'a>,
     op: &str,
-) -> Option<Site<'a>> {
+) -> Vec<Site<'a>> {
     let FnAst::Function(decl) = def.ast else {
-        return None;
+        return Vec::new();
     };
-    let need = def.uses.iter().find(|need| {
-        need.usage.name == entry.binding && need.usage.capability == Some(entry.capability)
-    })?;
-    if !need.usage.ops.iter().any(|granted| granted == op) {
-        return None;
+    let granted = def.uses.iter().any(|need| {
+        need.usage.name == entry.binding
+            && need.usage.capability == Some(entry.capability)
+            && need.usage.ops.iter().any(|granted| granted == op)
+    });
+    if !granted {
+        return Vec::new();
     }
-    let clause = decl.clauses.iter().find_map(|clause| match &clause.kind {
+    let mut sites = Vec::new();
+    for clause in decl.clauses.iter().filter_map(|clause| match &clause.kind {
         ClauseKind::Uses(uses) if env.text(def.module, uses.cap.name) == entry.binding => {
             Some(uses)
         }
         _ => None,
-    })?;
-    let written = clause
-        .cap_type
-        .ops
-        .iter()
-        .zip(&clause.cap_type.conditions)
-        .zip(&clause.cap_type.gives)
-        .find(|((ident, _), _)| env.text(def.module, ident.name) == op);
-    Some(match written {
-        Some(((ident, condition), label)) => {
+    }) {
+        let before = sites.len();
+        let written = clause
+            .cap_type
+            .ops
+            .iter()
+            .zip(&clause.cap_type.conditions)
+            .zip(&clause.cap_type.gives)
+            .filter(|((ident, _), _)| env.text(def.module, ident.name) == op);
+        for ((ident, condition), label) in written {
             let after = label.as_ref().map_or(ident.span, |label| label.span);
-            Site {
+            sites.push(Site {
                 at: ident.span,
                 header: condition.as_ref(),
                 listed: true,
                 insert: Span::at(after.file, after.end),
-            }
+            });
         }
-        None => Site {
-            at: clause.span,
-            header: None,
-            listed: false,
-            insert: Span::at(clause.span.file, clause.span.end),
-        },
-    })
+        if sites.len() == before && clause.cap_type.ops.is_empty() {
+            sites.push(Site {
+                at: clause.span,
+                header: None,
+                listed: false,
+                insert: Span::at(clause.span.file, clause.span.end),
+            });
+        }
+    }
+    sites
 }
 
-/// What [`header_site`] finds of a locked operation in a header.
+/// What [`header_sites`] finds of a locked operation in a header.
 pub(crate) struct Site<'a> {
     /// The operation as the header writes it, or the whole clause when it lists none.
     pub(crate) at: Span,

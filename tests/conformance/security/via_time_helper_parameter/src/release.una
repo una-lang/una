@@ -1,0 +1,12 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+half(n: secret Int) -> secret Int = n / 2
+
+written(k: Int) -> Int = half(k)

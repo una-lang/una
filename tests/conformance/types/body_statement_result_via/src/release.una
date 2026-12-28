@@ -1,0 +1,17 @@
+-- test: the `via` function of a policy whose body ends in a statement has the value `unit`, which its declared result does not take (spec/07 §5, spec/17 §1)
+-- spec: spec/10 §8
+-- expect: error U2001 at src/release.una:16:3
+trusted module release
+
+pub policy key_of
+  from internal Int
+  to Int
+  via counted
+  purpose "a test"
+  owner privacy
+
+counted(t: internal Int) -> Int
+=
+  var v = 0
+  for i in 0..<3
+    v = v + 1

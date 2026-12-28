@@ -1,0 +1,25 @@
+-- test: the task calls a policy without recursion whose `via` reads a file, then a recursion on `public` data, then prints: the depth of the policy call is bounded, so what its `via` can hold does not count, and the print is accepted
+-- spec: spec/27 §8
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+
+deep(n: Int) -> Int = if n <= 0 then 0 else 1 + deep(n - 1)
+
+job() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[read]
+=
+  const t = shown(1)
+  const u = deep(3)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[read]
+=
+  tasks
+    start job()
+  @console.print("end")

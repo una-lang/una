@@ -1,0 +1,49 @@
+-- test: a lambda of a `via` body gives a generic function data that the body holds under a `public` type, and that function runs a part that prints whether it met its deadline beside a part whose work the data decide: the line would show the data outside the result that the policy releases, so the call counts as given the top label (also spec/27 §11 rule 4)
+-- spec: spec/07 §5
+-- expect: error U4001 at src/release.una:20:13
+-- expect: error U4003 at src/release.una:21:18
+-- expect: error U4001 at src/release.una:22:3
+trusted module release
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+clocked() -> Bool
+  uses @console: Console[print]
+=
+  const r = attempt count(3000) within 15 * millisecond
+  @console.print("in time: {r.is_ok()}")
+  r.is_ok()
+
+matched[T: Eq](x: T, y: T) -> Bool
+=
+  const n = if x == y then count(20000) else count(1)
+  n >= 0
+
+check[T: Eq](x: T, y: T) -> Bool
+  uses @console: Console[print]
+=
+  together
+    const a = clocked()
+    const b = matched(x, y: y)
+  a
+
+--- Releases what `decide` finds of the value.
+pub policy verdict
+  from secret Int
+  to List[Bool]
+  via decide
+  purpose "a test of the timing rules"
+  owner privacy
+
+decide(k: secret Int) -> List[Bool]
+  uses @console: Console[print]
+=
+  const j: Int = k * 3 + 1
+  [1].map(each: fn(n) -> check(j, y: 1))

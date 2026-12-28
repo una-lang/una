@@ -1,0 +1,37 @@
+-- test: a policy whose `via` hands the exchange to another policy: both are U4005 at their `from` (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:10:8
+-- expect: error U4005 at src/release.una:21:8
+trusted module release
+
+import std.host (Exchange)
+
+pub policy look
+  from internal Exchange
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: internal Exchange) -> Unit = unit
+
+policy inner
+  from internal Exchange
+  to Int
+  via within_it
+  purpose "a test"
+  owner privacy
+
+within_it(e: internal Exchange) -> Int
+=
+  if key(3) > 2
+    tasks
+      start drop_it(e)
+  0
+
+work(e: internal Exchange) -> Int
+=
+  const n = inner(e)
+  0

@@ -1,0 +1,38 @@
+-- test: the floor of the block holds for its `start`s only: a `public` effect of the block itself between a `start` and the recursion is accepted (ADR 0117 amendment of 2026-12-24, T)
+-- spec: spec/27 §8
+-- expect: ok
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+say(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+
+down(key: internal Int) -> Unit
+=
+  const r = deep(key)
+  unit
+
+noop() -> Unit = unit
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start noop()
+    @console.print("between")
+    down(key)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start worker(key)

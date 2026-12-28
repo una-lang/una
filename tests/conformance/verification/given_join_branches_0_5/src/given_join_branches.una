@@ -1,0 +1,335 @@
+-- test: the value of a call and its `use` default each flow into the given type on their own, with `edit` arguments as without: a default whose refinement is stronger, or weaker and still enough, is accepted, and one that is not enough is refuted (ADR 0103, amendment of 2026-12-20, item 1)
+-- spec: spec/03 §7
+-- expect: error U5001 at src/given_join_branches.una:142:18
+-- expect: error U5001 at src/given_join_branches.una:149:18
+-- expect: error U5001 at src/given_join_branches.una:181:17
+-- expect: error U5001 at src/given_join_branches.una:188:17
+-- expect: error U5001 at src/given_join_branches.una:206:29
+-- expect: error U5001 at src/given_join_branches.una:213:7
+-- expect: error U5001 at src/given_join_branches.una:251:18
+-- expect: error U5001 at src/given_join_branches.una:259:18
+-- expect: error U5001 at src/given_join_branches.una:296:17
+-- expect: error U5001 at src/given_join_branches.una:304:17
+-- expect: error U5001 at src/given_join_branches.una:325:29
+-- expect: error U5001 at src/given_join_branches.una:333:7
+module given_join_branches
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Boom = | Bang
+
+may_lpos(c: Bool, v: List[Pos]) -> List[Pos]
+  fails Boom
+=
+  if c
+    fail Bang
+  v
+
+may_lbig(c: Bool, v: List[Big]) -> List[Big]
+  fails Boom
+=
+  if c
+    fail Bang
+  v
+
+may_fpos(c: Bool, v: fn(Pos) -> Int) -> fn(Pos) -> Int
+  fails Boom
+=
+  if c
+    fail Bang
+  v
+
+may_fbig(c: Bool, v: fn(Big) -> Int) -> fn(Big) -> Int
+  fails Boom
+=
+  if c
+    fail Bang
+  v
+
+find_lpos(c: Bool, v: List[Pos]) -> Option[List[Pos]]
+=
+  if c
+    None
+  else
+    Some(v)
+
+find_lbig(c: Bool, v: List[Big]) -> Option[List[Big]]
+=
+  if c
+    None
+  else
+    Some(v)
+
+may_lpos_edit(edit n: Int, c: Bool, v: List[Pos]) -> List[Pos]
+  fails Boom
+=
+  n = 1
+  if c
+    fail Bang
+  v
+
+may_lbig_edit(edit n: Int, c: Bool, v: List[Big]) -> List[Big]
+  fails Boom
+=
+  n = 1
+  if c
+    fail Bang
+  v
+
+may_fpos_edit(edit n: Int, c: Bool, v: fn(Pos) -> Int) -> fn(Pos) -> Int
+  fails Boom
+=
+  n = 1
+  if c
+    fail Bang
+  v
+
+may_fbig_edit(edit n: Int, c: Bool, v: fn(Big) -> Int) -> fn(Big) -> Int
+  fails Boom
+=
+  n = 1
+  if c
+    fail Bang
+  v
+
+find_lpos_edit(edit n: Int, c: Bool, v: List[Pos]) -> Option[List[Pos]]
+=
+  n = 1
+  if c
+    None
+  else
+    Some(v)
+
+find_lbig_edit(edit n: Int, c: Bool, v: List[Big]) -> Option[List[Big]]
+=
+  n = 1
+  if c
+    None
+  else
+    Some(v)
+
+pub stronger_bound(c: Bool, v: List[Pos], d: List[Big], o: List[Pos]) -> Int
+=
+  const r: List[Pos] = may_lpos(c, v)
+    if error use d
+  1
+
+pub stronger_place(c: Bool, v: List[Pos], d: List[Big], o: List[Pos]) -> Int
+=
+  var r: List[Pos] = o
+  r = may_lpos(c, v)
+    if error use d
+  1
+
+pub weaker_bound(c: Bool, v: List[Big], d: List[Pos], o: List[Pos]) -> Int
+=
+  const r: List[Pos] = may_lbig(c, v)
+    if error use d
+  1
+
+pub weaker_place(c: Bool, v: List[Big], d: List[Pos], o: List[Pos]) -> Int
+=
+  var r: List[Pos] = o
+  r = may_lbig(c, v)
+    if error use d
+  1
+
+pub short_bound_bad(c: Bool, v: List[Pos], d: List[Int], o: List[Pos]) -> Int
+=
+  const r: List[Pos] = may_lpos(c, v)
+    if error use d
+  1
+
+pub short_place_bad(c: Bool, v: List[Pos], d: List[Int], o: List[Pos]) -> Int
+=
+  var r: List[Pos] = o
+  r = may_lpos(c, v)
+    if error use d
+  1
+
+pub none_stronger_bound(c: Bool, v: List[Pos], d: List[Big], o: List[Pos]) -> Int
+=
+  const r: List[Pos] = find_lpos(c, v)
+    if none use d
+  1
+
+pub none_stronger_place(c: Bool, v: List[Pos], d: List[Big], o: List[Pos]) -> Int
+=
+  var r: List[Pos] = o
+  r = find_lpos(c, v)
+    if none use d
+  1
+
+pub none_weaker_bound(c: Bool, v: List[Big], d: List[Pos], o: List[Pos]) -> Int
+=
+  const r: List[Pos] = find_lbig(c, v)
+    if none use d
+  1
+
+pub none_weaker_place(c: Bool, v: List[Big], d: List[Pos], o: List[Pos]) -> Int
+=
+  var r: List[Pos] = o
+  r = find_lbig(c, v)
+    if none use d
+  1
+
+pub none_short_bound_bad(c: Bool, v: List[Big], d: List[Int], o: List[Pos]) -> Int
+=
+  const r: List[Pos] = find_lbig(c, v)
+    if none use d
+  1
+
+pub none_short_place_bad(c: Bool, v: List[Big], d: List[Int], o: List[Pos]) -> Int
+=
+  var r: List[Pos] = o
+  r = find_lbig(c, v)
+    if none use d
+  1
+
+pub fn_wider_bound(c: Bool, v: fn(Big) -> Int, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  const r: fn(Big) -> Int = may_fbig(c, v)
+    if error use d
+  1
+
+pub fn_wider_place(c: Bool, v: fn(Big) -> Int, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  var r: fn(Big) -> Int = o
+  r = may_fbig(c, v)
+    if error use d
+  1
+
+pub fn_short_bound_bad(c: Bool, v: fn(Pos) -> Int, d: fn(Big) -> Int, o: fn(Pos) -> Int) -> Int
+=
+  const r: fn(Pos) -> Int = may_fpos(c, v)
+    if error use d
+  1
+
+pub fn_short_place_bad(c: Bool, v: fn(Pos) -> Int, d: fn(Big) -> Int, o: fn(Pos) -> Int) -> Int
+=
+  var r: fn(Pos) -> Int = o
+  r = may_fpos(c, v)
+    if error use d
+  1
+
+pub stronger_bound_edit(c: Bool, v: List[Pos], d: List[Big], o: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = may_lpos_edit(edit n, c, v)
+    if error use d
+  1
+
+pub stronger_place_edit(c: Bool, v: List[Pos], d: List[Big], o: List[Pos]) -> Int
+=
+  var n = 0
+  var r: List[Pos] = o
+  r = may_lpos_edit(edit n, c, v)
+    if error use d
+  1
+
+pub weaker_bound_edit(c: Bool, v: List[Big], d: List[Pos], o: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = may_lbig_edit(edit n, c, v)
+    if error use d
+  1
+
+pub weaker_place_edit(c: Bool, v: List[Big], d: List[Pos], o: List[Pos]) -> Int
+=
+  var n = 0
+  var r: List[Pos] = o
+  r = may_lbig_edit(edit n, c, v)
+    if error use d
+  1
+
+pub short_bound_edit_bad(c: Bool, v: List[Pos], d: List[Int], o: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = may_lpos_edit(edit n, c, v)
+    if error use d
+  1
+
+pub short_place_edit_bad(c: Bool, v: List[Pos], d: List[Int], o: List[Pos]) -> Int
+=
+  var n = 0
+  var r: List[Pos] = o
+  r = may_lpos_edit(edit n, c, v)
+    if error use d
+  1
+
+pub none_stronger_bound_edit(c: Bool, v: List[Pos], d: List[Big], o: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = find_lpos_edit(edit n, c, v)
+    if none use d
+  1
+
+pub none_stronger_place_edit(c: Bool, v: List[Pos], d: List[Big], o: List[Pos]) -> Int
+=
+  var n = 0
+  var r: List[Pos] = o
+  r = find_lpos_edit(edit n, c, v)
+    if none use d
+  1
+
+pub none_weaker_bound_edit(c: Bool, v: List[Big], d: List[Pos], o: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = find_lbig_edit(edit n, c, v)
+    if none use d
+  1
+
+pub none_weaker_place_edit(c: Bool, v: List[Big], d: List[Pos], o: List[Pos]) -> Int
+=
+  var n = 0
+  var r: List[Pos] = o
+  r = find_lbig_edit(edit n, c, v)
+    if none use d
+  1
+
+pub none_short_bound_edit_bad(c: Bool, v: List[Big], d: List[Int], o: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = find_lbig_edit(edit n, c, v)
+    if none use d
+  1
+
+pub none_short_place_edit_bad(c: Bool, v: List[Big], d: List[Int], o: List[Pos]) -> Int
+=
+  var n = 0
+  var r: List[Pos] = o
+  r = find_lbig_edit(edit n, c, v)
+    if none use d
+  1
+
+pub fn_wider_bound_edit(c: Bool, v: fn(Big) -> Int, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Big) -> Int = may_fbig_edit(edit n, c, v)
+    if error use d
+  1
+
+pub fn_wider_place_edit(c: Bool, v: fn(Big) -> Int, d: fn(Pos) -> Int, o: fn(Big) -> Int) -> Int
+=
+  var n = 0
+  var r: fn(Big) -> Int = o
+  r = may_fbig_edit(edit n, c, v)
+    if error use d
+  1
+
+pub fn_short_bound_edit_bad(c: Bool, v: fn(Pos) -> Int, d: fn(Big) -> Int, o: fn(Pos) -> Int) -> Int
+=
+  var n = 0
+  const r: fn(Pos) -> Int = may_fpos_edit(edit n, c, v)
+    if error use d
+  1
+
+pub fn_short_place_edit_bad(c: Bool, v: fn(Pos) -> Int, d: fn(Big) -> Int, o: fn(Pos) -> Int) -> Int
+=
+  var n = 0
+  var r: fn(Pos) -> Int = o
+  r = may_fpos_edit(edit n, c, v)
+    if error use d
+  1

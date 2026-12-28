@@ -1,0 +1,8 @@
+ita skip_in_assigned_value_accepted_0_4
+  version 0.1.0
+  edition 0.4
+
+run
+  entry m
+  grants
+    console

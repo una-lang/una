@@ -1,0 +1,12 @@
+-- test: a `via` calls a function that makes one request, on a grant with limits, and gives `map` a function by its name: the checker does not follow a function value, so all that the `via` can hold counts as the top label, with `public` data too, and the request is refused
+-- spec: spec/27 §11
+-- expect: error U4001 at src/release.una:15:21
+module app
+
+import release (shown)
+
+pub both(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const b = shown(n)
+  b

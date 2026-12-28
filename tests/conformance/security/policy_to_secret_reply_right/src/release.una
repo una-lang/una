@@ -1,0 +1,24 @@
+-- test: a policy whose `to` is `secret`, so that it releases nothing below it, is U4005 at `from`: the answer to the peer does not pass through `to` (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:9:8
+trusted module release
+
+import std.host (Exchange)
+
+pub policy look
+  from internal Exchange
+  to secret Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: internal Exchange) -> Unit = unit
+
+work(e: internal Exchange) -> secret Int
+=
+  if key(3) > 2
+    tasks
+      start drop_it(e)
+  0

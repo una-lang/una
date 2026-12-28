@@ -1,0 +1,33 @@
+-- test: a function type in an argument that a kind holds inside a function type is compared both ways, directly and under another kind: a `Sink[fn(Int) -> Int]` is no `Sink[fn(Pos) -> Int]`, nor the other way round (ADR 0103 rule 4, ADR 0046 rule 1)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/sinks.una:25:51
+-- expect: error U5001 at src/sinks.una:27:65
+-- expect: error U5001 at src/sinks.una:29:61
+-- expect: error U5001 at src/sinks.una:31:65
+module sinks
+
+pub kind Pos = Int where it > 0
+
+pub kind Sink[T]
+  run: fn(T) -> Int
+
+pub kind Box[T]
+  item: T
+
+pub kind Wrap[T]
+  box: Box[T]
+
+pub kind Hold[T]
+  sink: Sink[T]
+
+used(s: Sink[fn(Pos) -> Int]) -> Int = 1
+
+pub passed(s: Sink[fn(Int) -> Int]) -> Int = used(s)
+
+pub returned(s: Sink[fn(Int) -> Int]) -> Sink[fn(Pos) -> Int] = s
+
+pub held(h: Hold[fn(Int) -> Int]) -> Hold[fn(Pos) -> Int] = h
+
+pub narrowed(s: Sink[fn(Pos) -> Int]) -> Sink[fn(Int) -> Int] = s
+
+-- Also refused before the rule that this case shows: `narrowed`. It is a control.

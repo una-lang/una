@@ -1,0 +1,43 @@
+-- test: the arguments of `Entry(...)` keep the refinements of the types their fields have there, and the entries of a map are read and built again (ADR 0103 rule 3)
+-- spec: spec/12 §3
+-- expect: ok
+module entries
+
+pub kind Pos = Int where it > 0
+
+pub kind Row
+  cell: Entry[Pos, Int]
+
+second(e: Entry[Int, Pos]) -> Int = e.value
+
+pub annotated(s: Int) -> Int
+  requires s > 0
+=
+  let e: Entry[Pos, Int] = Entry(key: s, value: 0)
+  e.key
+
+pub passed(s: Int) -> Int = if s > 0 then second(Entry(key: 1, value: s)) else 0
+
+pub returned(s: Pos) -> Entry[Pos, Int] = Entry(key: s, value: 0)
+
+pub listed(s: Pos) -> List[Entry[Pos, Int]] = [Entry(key: s, value: 0)]
+
+pub optional(s: Pos) -> Option[Entry[Int, Pos]] = Some(Entry(key: 0, value: s))
+
+pub held(s: Pos) -> Row = Row(cell: Entry(key: s, value: 0))
+
+pub plain(s: Int) -> Entry[Int, Int] = Entry(key: s, value: s)
+
+pub swapped(m: Map[Int, Int]) -> List[Entry[Int, Int]]
+=
+  let edit out: List[Entry[Int, Int]] = []
+  for e in m.entries()
+    out = out.append(item: Entry(key: e.value, value: e.key))
+  out
+
+pub keys(m: Map[Pos, Int]) -> List[Pos]
+=
+  let edit out: List[Pos] = []
+  for e in m.entries()
+    out = out.append(item: e.key)
+  out

@@ -1,0 +1,30 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via sends
+  purpose "a test"
+  owner tests
+
+const steps: Int = 3
+
+ask(n: Int) -> Int
+  uses @http: Http[get]
+=
+  const reply = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  1
+
+each(count: Int) -> Int
+  uses @http: Http[get]
+=
+  for i in 0..<count
+    const a = ask(i)
+    unit
+  0
+
+sends(k: Int) -> Int
+  uses @http: Http[get]
+=
+  const count: Int = steps
+  each(count)

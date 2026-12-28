@@ -1,0 +1,49 @@
+-- test: a value derived from a type parameter that a returned function gives to a parameter of its own parameter is at no position that a call raises, so it is U4001 at the return, on each return path and in both orders of a branch (spec/07 §7 rules 2 and 8); the twin `security/function_result_parameter_labels_public` is accepted
+-- spec: spec/07 §7
+-- expect: error U4001 at src/rules.una:16:60
+-- expect: error U4001 at src/rules.una:21:5
+-- expect: error U4001 at src/rules.una:30:5
+-- expect: error U4001 at src/rules.una:35:3
+-- expect: error U4001 at src/rules.una:40:16
+-- expect: error U4001 at src/rules.una:47:19
+-- expect: error U4001 at src/rules.una:49:66
+module rules
+
+give[B](b: B) -> fn(fn(B) -> Int) -> Int = fn(k) -> k(b)
+
+quiet[B](b: B) -> fn(fn(B) -> Int) -> Int = fn(k) -> 7
+
+direct[T: Ord](x: T, y: T) -> fn(fn(Bool) -> Int) -> Int = give(x < y)
+
+giving_first[T: Ord](x: T, y: T, n: Int) -> fn(fn(Bool) -> Int) -> Int
+=
+  if n > 0
+    give(x < y)
+  else
+    quiet(true)
+
+giving_last[T: Ord](x: T, y: T, n: Int) -> fn(fn(Bool) -> Int) -> Int
+=
+  if n > 0
+    quiet(true)
+  else
+    give(x < y)
+
+joined[T: Ord](x: T, y: T, n: Int) -> fn(fn(Bool) -> Int) -> Int
+=
+  const f = if n > 0 then quiet(true) else give(x < y)
+  f
+
+matched[T: Ord](x: T, y: T, n: Option[Int]) -> fn(fn(Bool) -> Int) -> Int
+=
+  when n
+    is None -> give(x < y)
+    is Some(m) -> quiet(true)
+
+matched_last[T: Ord](x: T, y: T, n: Option[Int]) -> fn(fn(Bool) -> Int) -> Int
+=
+  when n
+    is None -> quiet(true)
+    is Some(m) -> give(x < y)
+
+listed[T: Ord](x: T, y: T) -> List[fn(fn(Bool) -> Int) -> Int] = [give(x < y)]

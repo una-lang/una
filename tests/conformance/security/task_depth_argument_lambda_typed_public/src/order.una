@@ -1,0 +1,37 @@
+-- test: the twin of `security/task_depth_argument_lambda_typed` whose later argument raises no depth floor is accepted (spec/27 §8 rule 5)
+-- spec: spec/27 §8
+-- expect: ok
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+tell(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+typed(f: fn(Int) -> Int uses @console: Console[print], n: Int) -> Int
+  uses @console: Console[print]
+=
+  f(n)
+
+in_parentheses(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = typed((fn(i) -> tell(i)), n: size(3))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 1
+  tasks
+    start in_parentheses(key)

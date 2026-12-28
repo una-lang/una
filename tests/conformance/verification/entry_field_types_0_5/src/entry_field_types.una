@@ -1,0 +1,89 @@
+-- test: the key and the value of a map's entry have the types that the entry holds them at, in a loop over `entries()` too: a function read from one is called as it is, and each flow compares with those types (ADR 0103 rules 4 and 6)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/entry_field_types.una:54:24
+-- expect: error U5001 at src/entry_field_types.una:59:23
+-- expect: error U5001 at src/entry_field_types.una:64:29
+-- expect: error U5001 at src/entry_field_types.una:69:24
+-- expect: error U5001 at src/entry_field_types.una:74:23
+-- expect: error U5001 at src/entry_field_types.una:81:9
+-- expect: error U5001 at src/entry_field_types.una:88:9
+module entry_field_types
+
+import std.collections (HashMap)
+
+pub kind Pos = Int where it > 0
+
+pub kind Box[T]
+  item: T
+
+--- A field takes `T`, so an argument of `Sink` compares both ways.
+pub kind Sink[T]
+  take_it: fn(T) -> Int
+
+--- Calls the function of each entry.
+called(m: Map[Text, fn(Int) -> Int]) -> Int
+=
+  var n = 0
+  for e in m.entries()
+    const f = e.value
+    n = f(n)
+  n
+
+called_hash(m: HashMap[Text, fn(Int) -> Int]) -> Int
+=
+  var n = 0
+  for e in m.entries()
+    const f: fn(Int) -> Int = e.value
+    n = f(n)
+  n
+
+called_at_once(e: Entry[Text, fn(Int) -> Int]) -> Int = e.value(1)
+
+value_same(e: Entry[Text, Sink[Pos]]) -> Sink[Pos] = e.value
+
+value_list(e: Entry[Text, List[Pos]]) -> List[Pos] = e.value
+
+value_plain(e: Entry[Text, List[Int]]) -> List[Int] = e.value
+
+value_drop(e: Entry[Text, Box[Pos]]) -> Box[Int] = e.value
+
+key_same(e: Entry[Box[Pos], Int]) -> Box[Pos] = e.key
+
+value_drop_bad(e: Entry[Text, Sink[Pos]]) -> Int
+=
+  const r: Sink[Int] = e.value
+  1
+
+value_add_bad(e: Entry[Text, Box[Int]]) -> Int
+=
+  const r: Box[Pos] = e.value
+  1
+
+value_function_bad(e: Entry[Text, fn(Pos) -> Int]) -> Int
+=
+  const r: fn(Int) -> Int = e.value
+  1
+
+key_drop_bad(e: Entry[Sink[Pos], Int]) -> Int
+=
+  const r: Sink[Int] = e.key
+  1
+
+key_add_bad(e: Entry[Box[Int], Int]) -> Int
+=
+  const r: Box[Pos] = e.key
+  1
+
+each_drop_bad(m: Map[Text, Sink[Pos]], o: Sink[Int]) -> Sink[Int]
+=
+  var r = o
+  for e in m.entries()
+    r = e.value
+  r
+
+each_hash_drop_bad(m: HashMap[Text, Sink[Pos]], o: Sink[Int]) -> Sink[Int]
+=
+  var r = o
+  for e in m.entries()
+    r = e.value
+  r

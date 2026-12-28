@@ -1,0 +1,6 @@
+ita policy_via_operation_fails_reply_right
+  version 0.1.0
+  edition 0.5
+
+trusted
+  release

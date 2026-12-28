@@ -1136,14 +1136,15 @@ impl Engine {
     }
 
     /// The iterations of the `public` counting loops of [`prefix_program`] and
-    /// [`spread_program`] that take this engine about as long as `native` take native code:
-    /// a third, since an iteration takes the interpreter about 0.33 µs on the gate machine
-    /// and native code about 0.1 µs (measured for #1660), so that the set-ups of about 300 ms
-    /// the oracles assume hold in both engines.
-    fn iterations(self, native: u64) -> u64 {
+    /// [`spread_program`] that take this engine about 0.1 µs times `count`, so that the set-ups
+    /// of about 300 ms the oracles assume hold in both engines. An iteration takes the
+    /// interpreter about 0.33 µs on the gate machine (measured for #1660), so a third of
+    /// `count`. It took native code about 0.1 µs until its loops carried their state without a
+    /// heap tuple (#1497, #3353), and takes about 0.015 µs since, so seven times `count`.
+    fn iterations(self, count: u64) -> u64 {
         match self {
-            Engine::Native => native,
-            Engine::Interpreter => native / 3,
+            Engine::Native => count * 7,
+            Engine::Interpreter => count / 3,
         }
     }
 

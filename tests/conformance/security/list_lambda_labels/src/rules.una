@@ -1,0 +1,30 @@
+-- test: a lambda in a list literal, or the value of a `together for`, assumes for its parameters the labels of the expected function type, so a result it derives from values of a type parameter carries that parameter's symbolic label, as for a lambda returned alone (spec/07 §7 rules 2 and 8)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/rules.una:15:66
+-- expect: error U4001 at src/rules.una:17:64
+-- expect: error U4001 at src/rules.una:19:70
+-- expect: error U4001 at src/rules.una:21:77
+-- expect: error U4001 at src/rules.una:23:69
+-- expect: error U4001 at src/rules.una:25:83
+-- expect: error U4001 at src/rules.una:30:17
+module rules
+
+kind Rule[A]
+  holds: fn(A, A) -> Bool
+
+in_a_list[T: Ord](x: T) -> List[fn(T, T) -> Bool] = [fn(a, b) -> a < b]
+
+compared[T: Eq](x: T) -> List[fn(T, T) -> Bool] = [fn(a, b) -> a == b]
+
+nested[T: Ord](x: T) -> List[List[fn(T, T) -> Bool]] = [[fn(p, q) -> p < q]]
+
+in_some[T: Ord](x: T) -> Option[List[fn(T, T) -> Bool]] = Some([fn(c, d) -> c < d])
+
+in_a_kind[T: Ord](x: T) -> List[Rule[T]] = [Rule(holds: fn(g, h) -> g < h)]
+
+branch[T: Ord](x: T) -> List[List[fn(T, T) -> Bool]] = [if true then [fn(i, j) -> i < j] else []]
+
+by_tasks[T: Ord](x: T) -> List[fn(T, T) -> Bool]
+=
+  together for i in 0..<2
+    fn(m, n) -> m < n

@@ -1,0 +1,59 @@
+-- test: the value of a call with an `edit` argument after `if error use` is the result or the default, so a refinement of the declared result is not known of it
+-- spec: spec/12 §3
+-- expect: error U5001 at src/defaults.una:22:3
+-- expect: error U5001 at src/defaults.una:30:3
+-- expect: error U5001 at src/defaults.una:35:16
+-- expect: error U5001 at src/defaults.una:52:27
+-- expect: error U5001 at src/defaults.una:58:3
+module defaults
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+raised(edit k: Int) -> Pos
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then 1 else fail Bad
+
+pub returned(edit k: Int) -> Pos
+=
+  raised(edit k)
+    if error use 0
+
+pub on_error(k: Int) -> Int
+=
+  let edit n = k
+  let r = raised(edit n)
+    if error use 0
+  100 / r
+
+pub on_error_written(k: Int) -> Pos
+=
+  let edit n = k
+  let r: Pos = raised(edit n)
+    if error use 0
+  r
+
+func(edit k: Int) -> fn(Int) -> Int
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then doubled else fail Bad
+
+doubled(n: Int) -> Int = n * 2
+
+inverse(p: Pos) -> Int = 100 / p
+
+pub function_written(k: Int) -> Int
+=
+  let edit n = k
+  let f: fn(Int) -> Int = func(edit n)
+    if error use inverse
+  f(0)
+
+pub function_returned(edit k: Int) -> fn(Int) -> Int
+=
+  func(edit k)
+    if error use inverse

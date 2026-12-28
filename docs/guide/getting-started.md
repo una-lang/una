@@ -46,7 +46,7 @@ If you see those lines, you have everything you need to check, test and run prog
 
 A contract says what a function needs and what it promises. Una proves it for every input, before the program runs.
 
-Make a directory `wordfreq` and write two files in it: `ita.una` names the package and its edition, `0.5`, the newest (a preview), and `src/wordfreq.una` holds the module. Then, in the `wordfreq` directory, run `una ita lock`. It writes the third file, `ita.lock`, which pins the prover's version and settings, so a check that passes on your machine passes on every other. Without it, `una check` stops with U7009 and asks for it. The three files:
+Make a directory `wordfreq` and write two files in it: `ita.una` names the package and its edition, `0.5`, the edition for new code (a preview), and `src/wordfreq.una` holds the module. Then, in the `wordfreq` directory, run `una ita lock`. It writes the third file, `ita.lock`, which pins the prover's version and settings, so a check that passes on your machine passes on every other. Without it, `una check` stops with U7009 and asks for it. The three files:
 
 `ita.una`
 ```una
@@ -210,7 +210,7 @@ curl -fsSL https://raw.githubusercontent.com/una-lang/una/main/install.sh | sh -
 
 ### Which edition to write
 
-`una` serves every edition its `--version` lists. Write new code in edition `0.5`, the newest: the rest of this guide uses it. Editions `0.1` and `0.2` are stable. Editions `0.3`, `0.4`, `0.5` and `0.6` are previews: a later release may change what they accept, and its changelog lists each such change. Edition `0.6` is in development, not released: it has no construct of its own yet. Una plans to retire editions `0.3` and `0.4`, so do not start a package in them.
+`una` serves every edition its `--version` lists. Write new code in edition `0.5`: the rest of this guide uses it. Editions `0.1` and `0.2` are stable. Editions `0.3`, `0.4`, `0.5` and `0.6` are previews: a later release may change what they accept, and its changelog lists each such change. Edition `0.6` is in development and open to try; `0.5` is the more stable of the two. Una plans to retire editions `0.3` and `0.4`, so start new packages in `0.5`.
 
 ### Windows: through WSL 2
 

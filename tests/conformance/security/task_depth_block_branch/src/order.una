@@ -1,0 +1,38 @@
+-- test: the recursion stands in a branch of a `together` in the block: it ends the task that runs the statement all the same, so the `start` before it is U4002 (ADR 0117 amendment of 2026-12-24, T)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:27:11
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+say(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+
+down(key: internal Int) -> Unit
+=
+  const r = deep(key)
+  unit
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start say(1)
+    together
+      const a = deep(key)
+      const b = deep(1)
+    unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start worker(key)

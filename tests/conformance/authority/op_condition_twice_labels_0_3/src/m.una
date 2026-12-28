@@ -1,0 +1,34 @@
+-- test: an operation that a `uses` clause lists twice with a condition and with two labels is refused in a header and in an entry of a lock, as one with the same label is
+-- spec: spec/05 §9
+-- expect: error U7002 at una.toml:8:15
+-- expect: error U1002 at src/m.una:14:57
+-- expect: error U1002 at src/m.una:20:55
+-- expect: error U3023 at src/m.una:26:3
+module m
+
+pub capability Files
+  op owner(n: Int) -> Int
+
+pub header(n: Int) -> secret Int
+  requires n > 10
+  uses @files: Files[owner gives internal where n > 10, owner gives secret where n > 0]
+=
+  @files.owner(n)
+
+pub one_label(n: Int) -> secret Int
+  requires n > 10
+  uses @files: Files[owner gives secret where n > 10, owner where n > 0]
+=
+  @files.owner(n)
+
+pub locked(n: Int) -> secret Int
+  requires n > 10
+  uses @files: Files[owner gives secret where n > 10]
+=
+  @files.owner(n)
+
+pub joined(n: Int) -> secret Int
+  requires n > 10
+  uses @files: Files[owner gives secret where n > 10 and n > 0]
+=
+  @files.owner(n)

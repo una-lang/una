@@ -1,0 +1,8 @@
+ita one_name_value_and_capability
+  version 0.1.0
+  edition 0.5
+
+run
+  entry names
+  grants
+    console

@@ -1,0 +1,8 @@
+module lib
+
+pub low(n: Int) -> Unit
+  uses @console: Console[print where n > 10, print where n > 0]
+=
+  if n > 0
+    @console.print("{n}")
+  unit

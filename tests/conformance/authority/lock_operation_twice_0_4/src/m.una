@@ -1,0 +1,40 @@
+-- test: an entry of a lock that lists an operation twice with a condition is refused whole at the entry, so the header has a binding that no entry names (U3023)
+-- spec: spec/05 §9
+-- expect: error U7008 at ita.una:7:5
+-- expect: error U7008 at ita.una:9:5
+-- expect: error U7008 at ita.una:13:5
+-- expect: error U3023 at src/m.una:15:3
+-- expect: error U3023 at src/m.una:22:3
+-- expect: error U3023 at src/m.una:36:3
+module m
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+pub low(n: Int) -> Unit
+  uses @log: Log[write where n > 10]
+=
+  if n > 10
+    @log.write(n)
+  unit
+
+pub same(n: Int) -> Unit
+  uses @log: Log[write where n > 10]
+=
+  if n > 10
+    @log.write(n)
+  unit
+
+pub plain(n: Int) -> Unit
+  uses @log: Log[write]
+=
+  if n > 0
+    @log.write(n)
+  unit
+
+pub loose(n: Int) -> Unit
+  uses @log: Log[write where n > 0]
+=
+  if n > 0
+    @log.write(n)
+  unit

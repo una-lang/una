@@ -3744,19 +3744,36 @@ fn a_failed_task_cancels_the_tasks_after_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A program whose first task fails only once the second has started: the second writes
-/// `box/started` and then performs operations of a Una handler, `step`, whose body runs `BODY`;
-/// the first polls for the file and then fails. The cancellation of the second task so comes
-/// while it performs its operations (#200).
+/// A program whose first task fails only once the second is where the test needs it (#200,
+/// #3506). The order rests on two files of `box`, never on a wait or a bound that load can
+/// reach: every loop that polls or fills time is far longer than any run.
+///
+/// - The worker, `WORKER`, is `performing()` or `before()`. `performing` performs `STEPS`
+///   operations of a Una handler. The first writes `started` from inside, waits for `failing`
+///   and then runs `BODY`. `before` writes `started` and loops with no operation of the handler.
+/// - The first task waits for `started`, writes `failing` and fails.
+///
+/// So the first operation has begun before the first task fails, and it does not end before the
+/// first task has only its `fail` left.
 const IN_OPERATION: &str = "module opcancel
 
 pub kind Oops = | Bad
+
+kind Wait = | Found
 
 pub capability Work
   op step(n: Int) -> Int
 
 pub handler busy() for Work
-  op step(n) = BODY
+  uses @files: Files[read, write]
+  op step(n) = working(n)
+
+working(n: Int) -> Int
+  uses @files: Files[read, write]
+=
+  let w = attempt @files.write(\"started\", content: \"yes\")
+  let f = attempt wait_for(\"failing\")
+  BODY
 
 churn(n: Int) -> Int
 =
@@ -3767,38 +3784,58 @@ churn(n: Int) -> Int
 
 deep(n: Int) -> Int = if n == 0 then 0 else deep(n - 1) + 1
 
-started() -> Bool
+is_there(name: Text) -> Bool
   uses @files: Files[read]
 =
-  let r = attempt @files.read(\"started\")
+  let r = attempt @files.read(name)
   when r
     is Ok(t) -> true
     is Err(e) -> false
 
-watcher() -> Int
+wait_for(name: Text) -> Int
   uses @files: Files[read]
+  fails Wait
+=
+  for i in 0..<1000000000000
+    let pause = churn(20000)
+    let there = is_there(name)
+    if there
+      fail Found
+  0
+
+watcher() -> Int
+  uses @files: Files[read, write]
   fails Oops
 =
-  let edit seen = false
-  for i in 0..<20000
-    if not seen
-      seen = started()
+  let s = attempt wait_for(\"started\")
+  let w = attempt @files.write(\"failing\", content: \"yes\")
   fail Bad
 
 worker() -> Int
-  uses @files: Files[write]
+  uses @files: Files[read, write]
 =
-  let w = attempt @files.write(\"started\", content: \"yes\")
+  WORKER
+
+performing() -> Int
+  uses @files: Files[read, write]
+=
   let edit total = 0
   for i in 0..<STEPS
     let v = stepped() with @work = busy()
     total = total + v
   total
 
+before() -> Int
+  uses @files: Files[read, write]
+=
+  let w = attempt @files.write(\"started\", content: \"yes\")
+  let n = churn(1000000000000000000)
+  performing()
+
 stepped() -> Int
   uses @work: Work[step]
 =
-  @work.step(20000)
+  @work.step(2000000)
 
 pick() -> Int
   uses @files: Files[read, write]
@@ -3821,16 +3858,22 @@ pub main() -> Unit
   @console.print(shown)
 ";
 
-/// Builds `IN_OPERATION` with `body` as the handler's operation and `steps` operations, runs
-/// it natively with a trace and `args`, then in the interpreter, and returns the native output,
-/// the native trace, and the interpreter's output.
+/// Builds `IN_OPERATION` with `worker` as the second task, `body` as the end of the handler's
+/// operation and `steps` operations, runs it natively with a trace and `args`, then in the
+/// interpreter, and returns the native output, the native trace, and the interpreter's output.
+/// The interpreter runs the tasks in order, so the first one finds the `started` of the native
+/// run and fails, and the second never starts.
 fn in_operation(
     name: &str,
+    worker: &str,
     body: &str,
     steps: &str,
     args: &[&str],
 ) -> (Output, Vec<Value>, Output) {
-    let program = IN_OPERATION.replace("BODY", body).replace("STEPS", steps);
+    let program = IN_OPERATION
+        .replace("WORKER", worker)
+        .replace("BODY", body)
+        .replace("STEPS", steps);
     let dir = package(
         name,
         "\n[run]\nentry = \"opcancel\"\ngrants = [\"console\", \"files:box:read,write\"]\n",
@@ -3855,7 +3898,6 @@ fn in_operation(
         .unwrap();
     let events: Value = serde_json::from_slice(&std::fs::read(&trace).unwrap()).unwrap();
     let events = events.as_array().unwrap().clone();
-    let _ = std::fs::remove_file(dir.join("box/started"));
     let mut run_args = vec!["run", "."];
     run_args.extend(args);
     let interpreted = una(&dir, &run_args);
@@ -3874,11 +3916,13 @@ fn task_events<'a>(events: &'a [Value], task: &str) -> Vec<&'a Value> {
 #[test]
 fn an_operation_in_progress_at_cancellation_completes() {
     // `spec/19 §6` rule 4 and `§7` rule 3 (#200): the second task is cancelled while it performs
-    // an operation of a Una handler, whose body makes calls and loops. The operation completes
-    // with its own outcome; the task performs no operation after it and ends with `cancelled`.
-    // `aborted` belongs to U6003 alone (`§8` rule 4).
+    // operations of a Una handler, whose body makes calls, loops and host operations. Each
+    // operation completes with its own outcome; the task performs none after the cancellation
+    // and ends with `cancelled`. `aborted` belongs to U6003 alone (`§8` rule 4). The first
+    // operation has always begun before the first task fails (#3506).
     for _ in 0..3 {
-        let (native, events, interpreted) = in_operation("opcancel", "churn(n)", "1000000", &[]);
+        let (native, events, interpreted) =
+            in_operation("opcancel", "performing()", "churn(n)", "1000000000", &[]);
         assert_eq!(native.status.code(), Some(0), "{native:?}");
         assert_eq!(String::from_utf8_lossy(&native.stdout), "failed\n");
         // The run is not ordered, so only the status and the output must equal the
@@ -3897,16 +3941,13 @@ fn an_operation_in_progress_at_cancellation_completes() {
             **last,
             serde_json::json!({"seq": last["seq"], "task": "2", "outcome": {"kind": "cancelled"}})
         );
-        // The write, then the operations, each complete with its value: the cancellation took
-        // effect at the poll before the next operation.
-        let (write, steps) = performed.split_first().unwrap();
-        assert_eq!(write["op"], "write", "{worker:?}");
-        assert!(!steps.is_empty(), "{worker:?}");
-        for step in steps {
-            assert_eq!(step["op"], "step", "{worker:?}");
+        // The operations, each complete with its value: the cancellation took effect at the
+        // poll before the next one. The other events are the host operations inside them.
+        assert_eq!(performed[0]["op"], "step", "{worker:?}");
+        for step in performed.iter().filter(|event| event["op"] == "step") {
             assert_eq!(
                 step["outcome"],
-                serde_json::json!({"kind": "ok", "value": "20000"}),
+                serde_json::json!({"kind": "ok", "value": "2000000"}),
                 "{worker:?}"
             );
         }
@@ -3914,12 +3955,34 @@ fn an_operation_in_progress_at_cancellation_completes() {
 }
 
 #[test]
+fn a_task_cancelled_before_its_first_operation_performs_none() {
+    // `spec/19 §6` rule 4 and `§7` rule 3 (#3506): the second task has started, as its write
+    // shows, and loops when the first one fails, so the cancellation takes effect at a loop
+    // iteration. The operation of the Una handler after the loop is never performed.
+    let (native, events, interpreted) = in_operation("opbefore", "before()", "churn(n)", "1", &[]);
+    assert_eq!(native.status.code(), Some(0), "{native:?}");
+    assert_eq!(String::from_utf8_lossy(&native.stdout), "failed\n");
+    assert_eq!(native.status.code(), interpreted.status.code());
+    assert_eq!(native.stdout, interpreted.stdout);
+    let worker = task_events(&events, "2");
+    let (last, performed) = worker.split_last().unwrap();
+    assert_eq!(
+        **last,
+        serde_json::json!({"seq": last["seq"], "task": "2", "outcome": {"kind": "cancelled"}})
+    );
+    assert_eq!(performed.len(), 1, "{worker:?}");
+    assert_eq!(performed[0]["op"], "write", "{worker:?}");
+}
+
+#[test]
 fn the_limits_hold_inside_an_operation_in_progress() {
     // #200: while an operation in progress ignores the cancellation, its body still stops at
     // `--max-depth` (U6003): the operation is `aborted`, by U6003, and the task stops with no
     // `cancelled` event. The block fails with the first task's failure, as in the interpreter.
+    // The other events of the task are the host operations inside the operation (#3506).
     let (native, events, interpreted) = in_operation(
         "opdeep",
+        "performing()",
         "churn(n) + deep(1000)",
         "1",
         &["--max-depth", "200"],
@@ -3929,10 +3992,11 @@ fn the_limits_hold_inside_an_operation_in_progress() {
     assert_eq!(native.status.code(), interpreted.status.code());
     assert_eq!(native.stdout, interpreted.stdout);
     let worker = task_events(&events, "2");
-    let (step, performed) = worker.split_last().unwrap();
-    assert_eq!(performed.len(), 1, "{worker:?}");
-    assert_eq!(performed[0]["op"], "write", "{worker:?}");
+    let (step, inside) = worker.split_first().unwrap();
     assert_eq!(step["op"], "step", "{worker:?}");
+    for event in inside {
+        assert_eq!(event["instance"], "host:Files", "{worker:?}");
+    }
     assert_eq!(
         step["outcome"],
         serde_json::json!({"kind": "aborted"}),
@@ -7656,6 +7720,847 @@ pub main() -> Unit
             serde_json::from_str(&std::fs::read_to_string(&trace).unwrap()).unwrap();
         assert_eq!(aborted(&written), expected, "{name}: {written}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_task_started_under_an_internal_program_counter_that_runs_too_deep_writes_no_event_and_no_line()
+{
+    // ADR 0117 amendment of 2026-12-24 (S): `launch` is called under a branch on `internal` data,
+    // so whether the task that it starts, or one that this task starts, runs at all follows those
+    // data. No data decide how deep that task goes. It ends alone past `--task-depth` with no
+    // `aborted` event and no line on stderr, in both engines. The twin with `public` data keeps
+    // both.
+    let direct = "module launched
+
+far(n: Int) -> Int = if n <= 0 then 0 else 1 + far(n - 1)
+
+sink() -> Unit
+=
+  let r = far(100000)
+  unit
+
+launch() -> Unit
+=
+  tasks
+    start sink()
+
+worker(key: internal Int) -> Unit
+=
+  if key > 0
+    launch()
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let key: internal Int = 1
+  tasks
+    start worker(key)
+  @console.print(\"done\")
+";
+    let through = direct.replace(
+        "launch() -> Unit\n=\n  tasks\n    start sink()\n",
+        "middle() -> Unit\n=\n  tasks\n    start sink()\n\nlaunch() -> Unit\n=\n  tasks\n    start middle()\n",
+    );
+    assert_ne!(direct, through);
+    // The amendment's clause 1 with clause 2: `sink` starts before a recursion that `internal`
+    // data decide, however shallow it is here, so whether it runs to its end follows them.
+    let before = direct
+        .replace(
+            "worker(key: internal Int) -> Unit\n=\n  if key > 0\n    launch()\n",
+            "deep(n: internal Int) -> internal Int = if n <= 0 then 0 else 1 + deep(n - 1)\n\nworker(key: internal Int) -> Unit\n=\n  tasks\n    start sink()\n    let r = deep(key)\n    unit\n",
+        );
+    assert_ne!(direct, before);
+    for (name, program, task, hushed) in [
+        ("launched_before", before.clone(), "s1.1.s1.1", true),
+        (
+            "launched_before_public",
+            before.replace("internal ", ""),
+            "s1.1.s1.1",
+            false,
+        ),
+        ("launched", direct.to_owned(), "s1.1.s1.1", true),
+        (
+            "launched_public",
+            direct.replace("internal ", ""),
+            "s1.1.s1.1",
+            false,
+        ),
+        ("launched_through", through.clone(), "s1.1.s1.1.s1.1", true),
+        (
+            "launched_through_public",
+            through.replace("internal ", ""),
+            "s1.1.s1.1.s1.1",
+            false,
+        ),
+    ] {
+        let dir = within_package(name, "launched", &program);
+        let interpreted = una(&dir, &["--json", "run", ".", "--virtual-time"]);
+        assert_eq!(
+            interpreted.status.code(),
+            Some(0),
+            "{name}: {interpreted:?}"
+        );
+        let document: Value = serde_json::from_slice(&interpreted.stdout).unwrap();
+        assert_eq!(
+            document["output"],
+            serde_json::json!(["done"]),
+            "{name}: {document}"
+        );
+        let expected: Vec<String> = if hushed {
+            Vec::new()
+        } else {
+            vec![task.to_owned()]
+        };
+        // Under the branch the task has no number, so the path is not compared there.
+        let line = "ended alone";
+        assert_eq!(
+            tasks_with(&document["trace"], "aborted"),
+            expected,
+            "{name}: {document}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&interpreted.stderr).contains(line),
+            !hushed,
+            "{name}: {interpreted:?}"
+        );
+        let trace = dir.join("trace.json");
+        let native = Command::new(dir.join(format!("target/una/{name}")))
+            .args(["--virtual-time", "--trace"])
+            .arg(&trace)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(native.status.code(), Some(0), "{name}: {native:?}");
+        assert_eq!(String::from_utf8_lossy(&native.stdout), "done\n", "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&native.stderr).contains(line),
+            !hushed,
+            "{name}: {native:?}"
+        );
+        let written: Value =
+            serde_json::from_str(&std::fs::read_to_string(&trace).unwrap()).unwrap();
+        assert_eq!(
+            tasks_with(&written, "aborted"),
+            expected,
+            "{name}: {written}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A program whose eight started tasks each run too deep in a task of a block when `key` is 90,
+/// and end when it is 0: in the first task of a `together`, in the second, in both, in a nested
+/// `together`, in a `together for`, in a branch of a `first of`, in a `first of` under a
+/// `together`, and in a block whose own recursion no data decide, called where `key` decides.
+const DEEP_IN_A_BLOCK: &str = "module blocks
+
+deep(n: internal Int, i: Int) -> internal Int
+=
+  if i <= 0 or n < 5
+    0
+  else
+    1 + deep(n, i: i - 1)
+
+plain(i: Int) -> Int
+=
+  if i <= 0
+    0
+  else
+    1 + plain(i - 1)
+
+nested(key: internal Int) -> internal Int
+=
+  together
+    const a = deep(key, i: 3)
+    const b = deep(key, i: 200000)
+  a + b
+
+raced(key: internal Int) -> internal Int
+=
+  first of
+    deep(key, i: 200000)
+    deep(key, i: 200000)
+
+both() -> Int
+=
+  together
+    const a = plain(200000)
+    const b = plain(3)
+  a + b
+
+in_first(key: internal Int) -> Unit
+=
+  together
+    const a = deep(key, i: 200000)
+    const b = deep(key, i: 3)
+  unit
+
+in_second(key: internal Int) -> Unit
+=
+  together
+    const a = deep(key, i: 3)
+    const b = deep(key, i: 200000)
+  unit
+
+in_both(key: internal Int) -> Unit
+=
+  together
+    const a = deep(key, i: 200000)
+    const b = deep(key, i: 200000)
+  unit
+
+in_nested(key: internal Int) -> Unit
+=
+  together
+    const a = nested(key)
+    const b = deep(key, i: 3)
+  unit
+
+in_for(key: internal Int) -> Unit
+=
+  const each = together for i in 0..4
+    deep(key, i: 200000)
+  unit
+
+in_race(key: internal Int) -> Unit
+=
+  const won = raced(key)
+  unit
+
+in_nested_race(key: internal Int) -> Unit
+=
+  together
+    const a = raced(key)
+    const b = deep(key, i: 3)
+  unit
+
+under_a_branch(key: internal Int) -> Unit
+=
+  const a = if key < 5 then 0 else both()
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start in_first(key)
+    start in_second(key)
+    start in_both(key)
+    start in_nested(key)
+    start in_for(key)
+    start in_race(key)
+    start in_nested_race(key)
+    start under_a_branch(key)
+  @console.print(\"done\")
+";
+
+/// The tasks whose events in `trace` have the outcome `kind`, sorted.
+fn tasks_with(trace: &Value, kind: &str) -> Vec<String> {
+    let mut tasks: Vec<String> = trace
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["outcome"]["kind"] == kind)
+        .map(|event| event["task"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    tasks.sort();
+    tasks
+}
+
+#[test]
+fn a_task_of_a_block_too_deep_ends_its_started_task_alike_in_both_engines() {
+    // `spec/27 §7` rule 4, ADR 0117 amendment of 2026-12-11 (D): a started task that runs too
+    // deep in a task of a block it runs ends as if it had run too deep itself. Where `internal`
+    // data decide the recursion, it has no `aborted` event and no line on stderr, and the run
+    // writes the trace of the run in which nothing recurses. The `public` twin keeps the event
+    // and the line of each of the eight tasks. In both engines under virtual time, and in
+    // native code on several workers too.
+    let started: Vec<String> = (1..=8).map(|k| format!("s1.{k}")).collect();
+    for hushed in [true, false] {
+        let mut quiet_runs = Vec::new();
+        for key in [0, 90] {
+            let name = format!("blocks_{key}_{}", if hushed { "hushed" } else { "heard" });
+            let mut program = DEEP_IN_A_BLOCK.replace("Int = 90", &format!("Int = {key}"));
+            if !hushed {
+                program = program.replace("internal ", "");
+            }
+            let dir = within_package_of("0.5", &name, "blocks", &program);
+            let interpreted = una(&dir, &["--json", "run", ".", "--virtual-time"]);
+            assert_eq!(
+                interpreted.status.code(),
+                Some(0),
+                "{name}: {interpreted:?}"
+            );
+            let document: Value = serde_json::from_slice(&interpreted.stdout).unwrap();
+            assert_eq!(
+                document["output"],
+                serde_json::json!(["done"]),
+                "{name}: {document}"
+            );
+            let path = dir.join("trace.json");
+            let native = Command::new(dir.join(format!("target/una/{name}")))
+                .args(["--virtual-time", "--trace"])
+                .arg(&path)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert_eq!(native.status.code(), Some(0), "{name}: {native:?}");
+            assert_eq!(String::from_utf8_lossy(&native.stdout), "done\n", "{name}");
+            let written: Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(written, document["trace"], "{name}: native, interpreter");
+            let ended: &[String] = if hushed || key == 0 { &[] } else { &started };
+            assert_eq!(tasks_with(&written, "aborted"), ended, "{name}: {written}");
+            for (engine, stderr) in [
+                ("interpreter", &interpreted.stderr),
+                ("native", &native.stderr),
+            ] {
+                let stderr = String::from_utf8_lossy(stderr);
+                assert_eq!(
+                    stderr.matches("ended alone").count(),
+                    ended.len(),
+                    "{name}: {engine}: {stderr}"
+                );
+            }
+            // On several workers the started tasks end in any order, and the tasks of a block run
+            // at once, so one that ends may stop others that have started. How many had started
+            // depends on the workers, so their `cancelled` events (`spec/19 §7` rule 3) are left
+            // out here: this test holds the started task's own event and line.
+            for _ in 0..3 {
+                let native = Command::new(dir.join(format!("target/una/{name}")))
+                    .arg("--trace")
+                    .arg(&path)
+                    .current_dir(&dir)
+                    .output()
+                    .unwrap();
+                assert_eq!(native.status.code(), Some(0), "{name}: {native:?}");
+                let stderr = String::from_utf8_lossy(&native.stderr);
+                assert_eq!(
+                    stderr.matches("ended alone").count(),
+                    ended.len(),
+                    "{name}: several workers: {stderr}"
+                );
+                let mut at_once: Value =
+                    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                assert_eq!(tasks_with(&at_once, "aborted"), ended, "{name}: {at_once}");
+                at_once
+                    .as_array_mut()
+                    .unwrap()
+                    .retain(|event| event["outcome"]["kind"] != "cancelled");
+                assert_eq!(
+                    at_once.as_array().unwrap().len(),
+                    written.as_array().unwrap().len(),
+                    "{name}: several workers: {at_once}"
+                );
+            }
+            quiet_runs.push(written);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        assert_eq!(quiet_runs[0] == quiet_runs[1], hushed, "{quiet_runs:?}");
+    }
+}
+
+/// A program whose started task runs a `together` with both branches too deep: the first on
+/// `public` data, the second where `internal` data decide the recursion.
+const DEEP_IN_TWO_BRANCHES: &str = "module branches
+
+deep(n: internal Int, i: Int) -> internal Int
+=
+  if i <= 0 or n < 5
+    0
+  else
+    1 + deep(n, i: i - 1)
+
+plain(i: Int) -> Int
+=
+  if i <= 0
+    0
+  else
+    1 + plain(i - 1)
+
+both(key: internal Int) -> Unit
+=
+  together
+    const a = plain(200000)
+    const b = deep(key, i: 200000)
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start both(key)
+  @console.print(\"done\")
+";
+
+#[test]
+fn a_public_end_of_a_block_keeps_its_line_beside_an_internal_one() {
+    // `spec/27 §7` rule 4, ADR 0117 amendment of 2026-12-11 (D): the lowest branch that runs too
+    // deep ends the block (`spec/19 §6` rule 3), so its program counter alone decides whether the
+    // started task has its line. Here it is `public`, and that of the second branch is
+    // `internal`. This holds in every order in which the branches end; the unit test
+    // `the_task_that_decides_a_block_decides_its_note` of `una-rt` holds each order. The
+    // `aborted` event is decided from the labels alone (amendment of 2026-12-24, D): `internal`
+    // data may decide the depth of the second branch, so the task writes none. With `public`
+    // data in both branches it writes one.
+    let lines = |stderr: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(stderr)
+            .lines()
+            .filter(|line| line.contains("ended alone"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let public = DEEP_IN_TWO_BRANCHES.replace("internal Int", "Int");
+    let none: &[&str] = &[];
+    for (name, program, aborted) in [
+        ("two_branches", DEEP_IN_TWO_BRANCHES.to_owned(), none),
+        ("two_public_branches", public, &["s1.1"][..]),
+    ] {
+        let dir = within_package_of("0.5", name, "branches", &program);
+        let interpreted = una(&dir, &["--json", "run", ".", "--virtual-time"]);
+        assert_eq!(
+            interpreted.status.code(),
+            Some(0),
+            "{name}: {interpreted:?}"
+        );
+        let document: Value = serde_json::from_slice(&interpreted.stdout).unwrap();
+        assert_eq!(document["output"], serde_json::json!(["done"]));
+        assert_eq!(
+            tasks_with(&document["trace"], "aborted"),
+            aborted,
+            "{name}: {document}"
+        );
+        let line = lines(&interpreted.stderr);
+        assert_eq!(line.len(), 1, "{name}: {interpreted:?}");
+        let path = dir.join("trace.json");
+        let several = ["--workers", "4"];
+        for time in [&["--virtual-time"][..], &several, &several, &several] {
+            let native = Command::new(dir.join("target/una").join(name))
+                .args(time)
+                .arg("--trace")
+                .arg(&path)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert_eq!(
+                native.status.code(),
+                Some(0),
+                "{name}, {time:?}: {native:?}"
+            );
+            assert_eq!(lines(&native.stderr), line, "{name}, {time:?}: {native:?}");
+            let written: Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(
+                tasks_with(&written, "aborted"),
+                aborted,
+                "{name}, {time:?}: {written}"
+            );
+            if time == ["--virtual-time"] {
+                assert_eq!(written, document["trace"], "{name}: native, interpreter");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// A program whose first `tasks` statement starts six tasks that run too deep when `key` is 90
+/// and end when it is 0: inside an operation, before one, before an installation, beside a task
+/// of a block that performs one, after two tasks they started, and in the tasks of a
+/// `together for`. Its other statements start a task that installs a handler, one that calls a
+/// generic function with `public` data, which a seventh task calls with `key`, and one that uses
+/// only `public` data and `light`, of the capability that `recursing` handles too.
+const SILENT_TASKS: &str = "module silent
+
+capability Duty
+  op go(k: Int) -> Unit
+    accepts internal
+
+capability Chore
+  op go(k: Int) -> Unit
+    accepts internal
+
+deep(n: internal Int, i: Int) -> internal Int
+=
+  if i <= 0 or n < 5
+    0
+  else
+    1 + deep(n, i: i - 1)
+
+handler plain() for Duty
+  op go(k) = unit
+
+handler light() for Chore
+  op go(k) = unit
+
+handler recursing(n: internal Int) for Chore
+  op go(k) =
+    const a = deep(n, i: 200000)
+    unit
+
+perform(k: Int) -> Unit
+  uses @duty: Duty[go]
+=
+  @duty.go(k)
+
+chore(k: Int) -> Unit
+  uses @chore: Chore[go]
+=
+  @chore.go(k)
+
+closed(k: Int) -> Int
+=
+  perform(k) with @duty = plain()
+  k
+
+say(k: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"task {k}\")
+
+times[T: Ord](x: T, low: T, i: Int) -> Unit
+=
+  if i <= 0 or x < low
+    unit
+  else
+    times(x, low: low, i: i - 1)
+
+least() -> internal Int = 5
+
+in_operation(key: internal Int) -> Unit
+=
+  chore(1) with @chore = recursing(key)
+
+before_operation(key: internal Int) -> Unit
+  uses @duty: Duty[go]
+=
+  const a = deep(key, i: 200000)
+  @duty.go(2)
+
+with_duty(key: internal Int) -> Unit
+=
+  before_operation(key) with @duty = plain()
+
+before_install(key: internal Int) -> Unit
+=
+  const a = deep(key, i: 200000)
+  const b = closed(3)
+  unit
+
+beside(key: internal Int) -> Unit
+=
+  together
+    const a = deep(key, i: 200000)
+    const b = closed(4)
+  unit
+
+after_starts(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start say(1)
+    start say(2)
+  const a = deep(key, i: 200000)
+  unit
+
+in_for(key: internal Int) -> Unit
+=
+  const each = together for i in 0..4
+    deep(key, i: 200000)
+  unit
+
+open(k: Int) -> Unit
+=
+  const a = closed(k)
+  unit
+
+beside_deep(k: Int) -> Unit
+=
+  chore(k) with @chore = light()
+
+generic_open(k: Int) -> Unit
+=
+  times(k, low: 5, i: 3)
+  const a = closed(k)
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start in_operation(key)
+    start with_duty(key)
+    start before_install(key)
+    start beside(key)
+    start after_starts(key)
+    start in_for(key)
+    start times(key, low: least(), i: 3)
+  tasks
+    start open(5)
+  tasks
+    start generic_open(6)
+  tasks
+    start beside_deep(7)
+  @console.print(\"done\")
+";
+
+#[test]
+fn a_started_task_whose_depth_internal_data_may_decide_writes_no_events_in_both_engines() {
+    // ADR 0117 amendment of 2026-12-24 (D), `spec/27 §7` rule 4: where the checker marks the
+    // `start`, no event of the task, of the tasks it runs or of those it starts is written, and
+    // its installations take no number, so the trace is the same whether or not it recursed. The
+    // tasks that `public` data decide keep every event, that of a generic function that another
+    // `start` gives `internal` data included, and so does each task of the `public` twin. An
+    // operation counts as run by every handler of its capability (B.1 of the amendment of
+    // 2026-12-11), so `beside_deep` is marked too: `recursing` handles the same one. The output,
+    // and so the order of the tasks a task starts, is that of the twin.
+    let mut outputs = Vec::new();
+    for hushed in [true, false] {
+        let mut traces = Vec::new();
+        for key in [0, 90] {
+            let name = format!("silent_{key}_{}", if hushed { "hushed" } else { "heard" });
+            let mut program = SILENT_TASKS.replace("Int = 90", &format!("Int = {key}"));
+            if !hushed {
+                program = program
+                    .replace("\n    accepts internal", "")
+                    .replace("internal ", "");
+            }
+            let dir = within_package_of("0.5", &name, "silent", &program);
+            let interpreted = una(&dir, &["--json", "run", ".", "--virtual-time"]);
+            assert_eq!(
+                interpreted.status.code(),
+                Some(0),
+                "{name}: {interpreted:?}"
+            );
+            let document: Value = serde_json::from_slice(&interpreted.stdout).unwrap();
+            // The report names each of those `start`s, and no other (`information.untraced`).
+            let reported = una(&dir, &["--json", "report", "."]);
+            assert_eq!(reported.status.code(), Some(0), "{name}: {reported:?}");
+            let report: Value = serde_json::from_slice(&reported.stdout).unwrap();
+            let untraced = &report["information"]["untraced"];
+            let listed: Vec<u64> = untraced
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| {
+                    assert_eq!(entry["construct"], "start", "{name}: {untraced}");
+                    assert_eq!(entry["function"], "silent.main", "{name}: {untraced}");
+                    assert_eq!(entry["label"], "internal", "{name}: {untraced}");
+                    entry["site"]["start"]["line"].as_u64().unwrap()
+                })
+                .collect();
+            let marked: Vec<u64> = (1..)
+                .zip(program.lines())
+                .filter(|(_, line)| {
+                    let deep = line.contains("key") || line.contains("beside_deep");
+                    hushed && line.starts_with("    start ") && deep
+                })
+                .map(|(number, _)| number)
+                .collect();
+            assert_eq!(listed, marked, "{name}: {untraced}");
+            assert_eq!(untraced.is_null(), !hushed, "{name}: {untraced}");
+            let path = dir.join("trace.json");
+            let run = |flags: &[&str]| {
+                let native = Command::new(dir.join(format!("target/una/{name}")))
+                    .args(flags)
+                    .arg("--trace")
+                    .arg(&path)
+                    .current_dir(&dir)
+                    .output()
+                    .unwrap();
+                assert_eq!(native.status.code(), Some(0), "{name}: {native:?}");
+                let trace: Value =
+                    serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+                (native, trace)
+            };
+            let (native, written) = run(&["--virtual-time"]);
+            assert_eq!(written, document["trace"], "{name}: native, interpreter");
+            let lines: Vec<String> = String::from_utf8_lossy(&native.stdout)
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(serde_json::json!(lines), document["output"], "{name}");
+            outputs.push(lines);
+            let tasks: std::collections::BTreeSet<&str> = written
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|event| event["task"].as_str().unwrap_or_default())
+                .collect();
+            for open in ["", "s2.1", "s3.1"] {
+                assert!(tasks.contains(open), "{name}: `{open}`: {written}");
+            }
+            assert_eq!(
+                tasks.iter().any(|task| task.starts_with("s1.")),
+                !hushed,
+                "{name}: {written}"
+            );
+            assert_eq!(tasks.contains("s4.1"), !hushed, "{name}: {written}");
+            if hushed {
+                // On several workers too: only the tasks of the first statement run at once.
+                for _ in 0..3 {
+                    let (native, at_once) = run(&[]);
+                    assert_eq!(at_once, written, "{name}: several workers");
+                    let stderr = String::from_utf8_lossy(&native.stderr);
+                    assert!(!stderr.contains("ended alone"), "{name}: {stderr}");
+                }
+            } else if key == 90 {
+                let ended: Vec<String> = (1..=6).map(|k| format!("s1.{k}")).collect();
+                let mut aborted = tasks_with(&written, "aborted");
+                // The operation that `in_operation` was performing ended `aborted` too.
+                aborted.dedup();
+                assert_eq!(aborted, ended, "{name}: {written}");
+            }
+            traces.push(written);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        assert_eq!(traces[0] == traces[1], hushed, "{traces:?}");
+    }
+    assert!(
+        outputs.windows(2).all(|pair| pair[0] == pair[1]),
+        "{outputs:?}"
+    );
+}
+
+/// A program whose `outer` starts `helper` and then recurses on `key`, run by `main` itself and by
+/// a started task, which runs too deep when `key` is above `--task-depth`.
+const HELPER_BEFORE_DEPTH: &str = "module beside
+
+capability Duty
+  op go(k: Int) -> Unit
+    accepts internal
+
+handler plain() for Duty
+  op go(k) = unit
+
+deep(n: internal Int) -> internal Int = if n <= 0 then 0 else 1 + deep(n - 1)
+
+down(key: internal Int) -> Unit
+=
+  const d = deep(key)
+  unit
+
+helper() -> Unit
+  uses @duty: Duty[go]
+=
+  @duty.go(1)
+
+outer(key: internal Int) -> Unit
+  uses @duty: Duty[go]
+=
+  tasks
+    start helper()
+    down(key)
+
+both(key: internal Int) -> Unit
+=
+  outer(key) with @duty = plain()
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 3
+  both(key)
+  tasks
+    start both(key)
+  @console.print(\"end\")
+";
+
+#[test]
+fn a_task_started_before_an_internal_recursion_writes_no_events_wherever_it_is_started_from() {
+    // ADR 0117, two amendments of 2026-12-24: the recursion in the block of `outer` raises the
+    // depth floor of the `start` before it (B.3), and a `start` under such a floor is marked, so
+    // its task writes no events (D). The mark is of the `start` in the code, so the run of `outer`
+    // by `main` itself loses the event of `helper` too. That is a cost of the rule: the trace is
+    // the same for every key, and the report names the `start`. The `public` twin keeps the event.
+    for hushed in [true, false] {
+        let mut traces = Vec::new();
+        for key in [3, 3000] {
+            let name = format!("beside_{key}_{}", if hushed { "hushed" } else { "heard" });
+            let mut program = HELPER_BEFORE_DEPTH.replace("Int = 3\n", &format!("Int = {key}\n"));
+            if !hushed {
+                program = program
+                    .replace("\n    accepts internal", "")
+                    .replace("internal ", "");
+            }
+            let dir = within_package_of("0.5", &name, "beside", &program);
+            let interpreted = una(&dir, &["--json", "run", ".", "--virtual-time"]);
+            assert_eq!(
+                interpreted.status.code(),
+                Some(0),
+                "{name}: {interpreted:?}"
+            );
+            let document: Value = serde_json::from_slice(&interpreted.stdout).unwrap();
+            assert_eq!(document["output"], serde_json::json!(["end"]), "{name}");
+            let reported = una(&dir, &["--json", "report", "."]);
+            assert_eq!(reported.status.code(), Some(0), "{name}: {reported:?}");
+            let report: Value = serde_json::from_slice(&reported.stdout).unwrap();
+            let untraced = &report["information"]["untraced"];
+            let listed: Vec<(&str, u64)> = untraced
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| {
+                    assert_eq!(entry["construct"], "start", "{name}: {untraced}");
+                    assert_eq!(entry["label"], "internal", "{name}: {untraced}");
+                    (
+                        entry["function"].as_str().unwrap(),
+                        entry["site"]["start"]["line"].as_u64().unwrap(),
+                    )
+                })
+                .collect();
+            let line = |text: &str| {
+                (1..)
+                    .zip(program.lines())
+                    .find(|(_, line)| line.trim() == text)
+                    .map(|(number, _)| number)
+                    .unwrap()
+            };
+            let expected = if hushed {
+                vec![
+                    ("beside.outer", line("start helper()")),
+                    ("beside.main", line("start both(key)")),
+                ]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(listed, expected, "{name}: {untraced}");
+            let path = dir.join("trace.json");
+            let native = Command::new(dir.join(format!("target/una/{name}")))
+                .args(["--virtual-time", "--trace"])
+                .arg(&path)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert_eq!(native.status.code(), Some(0), "{name}: {native:?}");
+            assert_eq!(String::from_utf8_lossy(&native.stdout), "end\n", "{name}");
+            let written: Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(written, document["trace"], "{name}: native, interpreter");
+            for output in [&interpreted, &native] {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(
+                    stderr.contains("ended alone"),
+                    !hushed && key == 3000,
+                    "{name}: {stderr}"
+                );
+            }
+            // `s1.1` is the helper that the run of `outer` by `main` starts, `s2.1.s1.1` that of
+            // the started task.
+            let performed = tasks_with(&written, "ok");
+            let heard: &[&str] = match (hushed, key) {
+                (true, _) => &[""],
+                (false, 3) => &["", "s1.1", "s2.1.s1.1"],
+                (false, _) => &["", "s1.1"],
+            };
+            assert_eq!(performed, heard, "{name}: {written}");
+            traces.push(written);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        assert_eq!(traces[0] == traces[1], hushed, "{traces:?}");
     }
 }
 

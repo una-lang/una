@@ -1,0 +1,138 @@
+-- test: a deadline and a `with` binding of an in-place update have their obligations, as on a call: a deadline of 0 and a handler argument that may divide by zero are refuted, on every collection that has updates
+-- spec: spec/27 §5
+-- expect: error U5001 at src/updates.una:34:39
+-- expect: error U5001 at src/updates.una:41:51
+-- expect: error U5001 at src/updates.una:47:30
+-- expect: error U5001 at src/updates.una:54:42
+-- expect: error U5001 at src/updates.una:60:39
+-- expect: error U5001 at src/updates.una:67:51
+-- expect: error U5001 at src/updates.una:73:30
+-- expect: error U5001 at src/updates.una:80:42
+-- expect: error U5001 at src/updates.una:86:31
+-- expect: error U5001 at src/updates.una:93:43
+-- expect: error U5001 at src/updates.una:99:31
+-- expect: error U5001 at src/updates.una:106:43
+-- expect: error U5001 at src/updates.una:112:44
+-- expect: error U5001 at src/updates.una:119:56
+-- expect: error U5001 at src/updates.una:126:30
+-- expect: error U5001 at src/updates.una:134:42
+module updates
+
+import std.collections (BitSet, HashMap, HashSet, PriorityQueue, Queue, Set, Stack)
+import std.time (millisecond)
+
+capability Seed
+  op get() -> Int
+    accepts public
+
+handler fixed(n: Int) for Seed
+  op get() = n
+
+pub map_within(s: Map[Int, Int]) -> Map[Int, Int]
+=
+  var c = s
+  edit c.set(key: 1, value: 2) within 0 * millisecond
+    if error use unit
+  c
+
+pub map_with(s: Map[Int, Int], n: Int) -> Map[Int, Int]
+=
+  var c = s
+  edit c.set(key: 1, value: 2) with @seed = fixed(10 / n)
+  c
+
+pub set_within(s: Set[Int]) -> Set[Int]
+=
+  var c = s
+  edit c.add(item: 1) within 0 * millisecond
+    if error use unit
+  c
+
+pub set_with(s: Set[Int], n: Int) -> Set[Int]
+=
+  var c = s
+  edit c.add(item: 1) with @seed = fixed(10 / n)
+  c
+
+pub hash_map_within(s: HashMap[Int, Int]) -> HashMap[Int, Int]
+=
+  var c = s
+  edit c.set(key: 1, value: 2) within 0 * millisecond
+    if error use unit
+  c
+
+pub hash_map_with(s: HashMap[Int, Int], n: Int) -> HashMap[Int, Int]
+=
+  var c = s
+  edit c.set(key: 1, value: 2) with @seed = fixed(10 / n)
+  c
+
+pub hash_set_within(s: HashSet[Int]) -> HashSet[Int]
+=
+  var c = s
+  edit c.add(item: 1) within 0 * millisecond
+    if error use unit
+  c
+
+pub hash_set_with(s: HashSet[Int], n: Int) -> HashSet[Int]
+=
+  var c = s
+  edit c.add(item: 1) with @seed = fixed(10 / n)
+  c
+
+pub stack_within(s: Stack[Int]) -> Stack[Int]
+=
+  var c = s
+  edit c.push(item: 1) within 0 * millisecond
+    if error use unit
+  c
+
+pub stack_with(s: Stack[Int], n: Int) -> Stack[Int]
+=
+  var c = s
+  edit c.push(item: 1) with @seed = fixed(10 / n)
+  c
+
+pub queue_within(s: Queue[Int]) -> Queue[Int]
+=
+  var c = s
+  edit c.push(item: 1) within 0 * millisecond
+    if error use unit
+  c
+
+pub queue_with(s: Queue[Int], n: Int) -> Queue[Int]
+=
+  var c = s
+  edit c.push(item: 1) with @seed = fixed(10 / n)
+  c
+
+pub ranked_within(s: PriorityQueue[Int, Int]) -> PriorityQueue[Int, Int]
+=
+  var c = s
+  edit c.push(item: 1, priority: 2) within 0 * millisecond
+    if error use unit
+  c
+
+pub ranked_with(s: PriorityQueue[Int, Int], n: Int) -> PriorityQueue[Int, Int]
+=
+  var c = s
+  edit c.push(item: 1, priority: 2) with @seed = fixed(10 / n)
+  c
+
+pub bits_within(s: BitSet) -> BitSet
+  requires s.size > 1
+=
+  var c = s
+  edit c.add(item: 1) within 0 * millisecond
+    if error use unit
+  c
+
+pub bits_with(s: BitSet, n: Int) -> BitSet
+  requires s.size > 1
+=
+  var c = s
+  edit c.add(item: 1) with @seed = fixed(10 / n)
+  c
+
+-- Also refused before the rule that this case shows: `map_within`, `set_within`, `stack_within` and
+-- `queue_within`. They are controls.

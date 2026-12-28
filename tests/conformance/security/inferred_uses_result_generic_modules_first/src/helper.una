@@ -1,0 +1,17 @@
+module helper
+
+pub capability Seed
+  op get() -> Int
+    accepts public
+
+pub passed[T: Ord](x: T, y: T) -> Int
+  uses @seed: Seed[get]
+=
+  compared(x, y: y)
+
+--- Its `uses` is inferred.
+compared[T: Ord](x: T, y: T) -> Int
+=
+  const n = @seed.get()
+  const both = if x < y then n else n + 1
+  both

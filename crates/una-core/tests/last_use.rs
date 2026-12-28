@@ -492,3 +492,67 @@ fn nothing_is_allocated_that_the_holder_refuses() {
         assert!(index.of("a").read_in(&known) && !index.of("b").read_in(&known));
     }
 }
+
+/// `loop { let t = (s); with s = <source> in unit }`.
+fn installs_in_a_loop(source: Source) -> Expr {
+    let with = Expr::With {
+        cap: "s".to_owned(),
+        source,
+        body: Box::new(Expr::Atom {
+            atom: Atom::Unit,
+            span: span(),
+        }),
+    };
+    Expr::Loop {
+        source: Box::new(LoopSource::Ever { within: None }),
+        var: Box::new(("i".to_owned(), ty())),
+        state: Vec::new(),
+        init: Vec::new(),
+        body: Box::new(bind("t", tuple(&["s"]), with)),
+        on_stop: None,
+        span: span(),
+    }
+}
+
+/// The name that a `with` gives a capability is not one of a value: a loop whose body binds the
+/// capability `s` reads the value `s` of before the loop in every turn.
+#[test]
+fn a_with_binds_nothing_among_the_values() {
+    let handler = |args: Vec<Atom>| Source::Handler {
+        handler: ctor().kind,
+        args,
+        arg_spans: Vec::new(),
+        given: false,
+        span: span(),
+    };
+    for source in [
+        handler(Vec::new()),
+        handler(vec![var("s")]),
+        Source::Rebind("s".to_owned()),
+        Source::Rebind("other".to_owned()),
+    ] {
+        let looped = installs_in_a_loop(source);
+        let body = match &looped {
+            Expr::Loop { body, .. } => Some(body.as_ref()),
+            _ => None,
+        };
+        let body = body.unwrap();
+        let with = match body {
+            Expr::Let { body, .. } => Some(body.as_ref()),
+            _ => None,
+        };
+        let with = with.unwrap();
+        let index = index(&looped);
+        let turn = index.stretch(&looped, body).unwrap();
+        assert!(index.of("s").read_in(body));
+        assert!(!index.of("s").bound_in(turn), "{with:?}");
+        // The binders of values in the same stretch count.
+        assert!(index.of("i").bound_in(turn) && index.of("t").bound_in(turn));
+        // An argument of the handler is a read of the value; the capability it names is not.
+        let reads = matches!(
+            with,
+            Expr::With { source: Source::Handler { args, .. }, .. } if !args.is_empty()
+        );
+        assert_eq!(index.of("s").read_in(with), reads, "{with:?}");
+    }
+}

@@ -126,10 +126,11 @@ impl Running {
             let left = end.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
                 Ok(next) => self.seen.push(next),
-                Err(_) => {
+                Err(why) => {
                     let _ = self.child.kill();
+                    // `Disconnected`: the run closed its output; `Timeout`: it said nothing.
                     panic!(
-                        "{}: the run never printed `{line}`: {:?}",
+                        "{}: the run never printed `{line}` ({why:?}): {:?}",
                         self.what, self.seen
                     );
                 }
@@ -1354,16 +1355,27 @@ fn value_probe(label: &str) -> String {
 }
 
 /// Review 3 of #1678: a `start` in a generic function, whose type parameter `main` instantiates
-/// with `KEY_LABEL Int`; the task recurses through generic functions on the key minus the body's
-/// length. With `generic` false the function that starts the task is not generic.
-fn generic_probe(label: &str, generic: bool) -> String {
-    let header = if generic {
-        "serve_all[T: Integer](key: T) -> Unit"
-    } else {
-        "serve_all(key: internal Int) -> Unit"
+/// with `KEY_LABEL Int`; the task recurses through a generic function on the key minus the body's
+/// length. `serve_all` says whether the function that starts the task is generic, `answer`
+/// whether the task's own function is.
+fn generic_probe(label: &str, serve_all: bool, answer: bool) -> String {
+    let form = |generic: bool| {
+        if generic {
+            ("[T: Integer]", "T")
+        } else {
+            ("", "internal Int")
+        }
     };
+    let ((serve, serve_key), (answer, answer_key)) = (form(serve_all), form(answer));
     GENERIC_PROBE
-        .replace("SERVE_ALL", header)
+        .replace(
+            "SERVE_ALL",
+            &format!("serve_all{serve}(key: {serve_key}) -> Unit"),
+        )
+        .replace(
+            "ANSWER",
+            &format!("answer{answer}(exchange: internal Exchange, key: {answer_key}) -> Unit"),
+        )
         .replace("KEY_LABEL", label)
 }
 
@@ -1378,7 +1390,7 @@ deep[T: Integer](n: T, i: internal Int) -> internal Int
   else
     1 + deep(n, i: i + 1)
 
-answer[T: Integer](exchange: internal Exchange, key: T) -> Unit
+ANSWER
   uses @server: HttpServer[reply]
 =
   let d = deep(key, i: exchange.request.body.len)
@@ -1418,19 +1430,33 @@ fn a_task_whose_depth_depends_on_secret_data_is_refused_before_it_serves() {
         (
             "depth_secret",
             DEPTH_PROBE.replace("DEPTH_LABEL", "secret"),
+            "U4003",
             "31:11",
         ),
-        ("depth_value", value_probe("secret"), "34:11"),
-        ("depth_generic", generic_probe("secret", true), "28:11"),
+        ("depth_value", value_probe("secret"), "U4003", "34:11"),
+        (
+            "depth_generic",
+            generic_probe("secret", true, true),
+            "U4003",
+            "28:11",
+        ),
+        // ADR 0117, amendment of 2026-12-11, B: no effect follows a recursion that data of a type
+        // parameter decide, whatever the callers give; `depth_generic_internal` is the edit.
+        (
+            "depth_generic_effect",
+            generic_probe("internal", false, true),
+            "U4002",
+            "16:3",
+        ),
     ];
-    for (name, program, at) in probes {
-        refused_before_serving(name, &program, at);
+    for (name, program, code, at) in probes {
+        refused_before_serving(name, &program, code, at);
     }
 }
 
-/// Checks that `una run` and `una build` of `program` both refuse it with U4003 at `at` of
+/// Checks that `una run` and `una build` of `program` both refuse it with `code` at `at` of
 /// `src/srv.una`, and that nothing listens on its port.
-fn refused_before_serving(name: &str, program: &str, at: &str) {
+fn refused_before_serving(name: &str, program: &str, code: &str, at: &str) {
     let port = free_port();
     let dir = package(name, port, program, Engine::Interpreter);
     // Neither needs a test flag to serve (`spec/31 §1` rule 10), so neither has one here.
@@ -1446,7 +1472,12 @@ fn refused_before_serving(name: &str, program: &str, at: &str) {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{name} {verb}: {stderr}");
         assert!(
-            stderr.contains("[U4003]") && stderr.contains(&format!("src/srv.una:{at}")),
+            stderr.contains(&format!("[{code}]")) && stderr.contains(&format!("src/srv.una:{at}")),
+            "{name} {verb}: {stderr}"
+        );
+        // A program refused for the effect alone has no fault in its start.
+        assert!(
+            code != "U4002" || !stderr.contains("[U4003]"),
             "{name} {verb}: {stderr}"
         );
         assert!(
@@ -1471,7 +1502,7 @@ fn a_task_whose_depth_depends_on_internal_data_answers_500_past_its_depth() {
         ("depth_value_internal", value_probe("internal"), 5000),
         (
             "depth_generic_internal",
-            generic_probe("internal", false),
+            generic_probe("internal", false, false),
             4000,
         ),
     ];

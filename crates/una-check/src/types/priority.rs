@@ -195,7 +195,9 @@ impl Checker<'_, '_, '_> {
             // at the priority, since the order of the pops would reveal it (IF4). Label
             // premises only where labels are checked: not in a `via` body (`spec/07 §6` rule 6,
             // #384).
-            let place_top = place.top_label().join(&place_priority.every_label(&kinds));
+            let place_top = place
+                .top_label()
+                .join(&place_priority.compared_label(&kinds));
             if let Some((priority_span, priority_ty)) = found.get(1)
                 && self.labels()
             {

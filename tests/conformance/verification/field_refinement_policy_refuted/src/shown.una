@@ -1,0 +1,19 @@
+-- test: the value a policy releases satisfies the refinement of its `from` type on every path: the refinement of a field of the payload of an `Option` says nothing on the path without the payload
+-- spec: spec/07 §5
+-- expect: error U5001 at src/shown.una:16:16
+module shown
+
+import release (Digit, last_digit)
+
+kind Never = Int where it > 0 and it < 0
+
+kind Rec
+  n: Never
+
+narrowed(o: Option[Rec], n: secret Int) -> secret Digit
+=
+  when o
+    is None -> n
+    is Some(v) -> v.n
+
+pub shown(pin: secret Int) -> Int = last_digit(narrowed(None, n: pin))

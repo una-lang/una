@@ -1,0 +1,17 @@
+trusted module release
+
+const pin: secret Int = 5
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+written(k: Int) -> Int
+=
+  var n = 0
+  for i in 0..<2000
+    n = if k + i > pin then n else n + 1
+  n

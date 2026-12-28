@@ -1,0 +1,21 @@
+-- test: the same program as `server_start_depth_via_constant` with a `public` constant: accepted
+-- spec: spec/31 §1
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Exchange, HttpServer, Reply)
+
+answer(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  const t = shown(1)
+  @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "ok"))
+    if error use unit
+
+pub serve_all(exchanges: internal List[Exchange]) -> Unit
+  uses @server: HttpServer[reply]
+=
+  tasks
+    for exchange in exchanges
+      start answer(exchange)

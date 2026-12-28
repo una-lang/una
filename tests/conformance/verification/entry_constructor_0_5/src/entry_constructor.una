@@ -1,0 +1,56 @@
+-- test: `Entry(key:, value:)` proves each field at the entry's arguments, and a read of one has that type (ADR 0103 rules 3 and 6)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/entry_constructor.una:25:61
+-- expect: error U5001 at src/entry_constructor.una:29:49
+-- expect: error U5001 at src/entry_constructor.una:33:73
+-- expect: error U5001 at src/entry_constructor.una:37:72
+-- expect: error U5001 at src/entry_constructor.una:40:57
+-- expect: error U5001 at src/entry_constructor.una:44:42
+-- expect: error U5001 at src/entry_constructor.una:56:44
+module entry_constructor
+
+pub kind Pos = Int where it > 0
+
+--- A field takes `T`, so an argument of `Sink` compares both ways.
+pub kind Sink[T]
+  put: fn(T) -> Int
+
+need(p: Pos) -> Int
+  ensures result > 0
+=
+  p
+
+plain(n: Int) -> Int = n
+
+value_bad(n: Int) -> Entry[Int, Pos] = Entry(key: 1, value: n)
+
+value_ok(n: Pos) -> Entry[Int, Pos] = Entry(key: 1, value: n)
+
+key_bad(n: Int) -> Entry[Pos, Int] = Entry(key: n, value: 1)
+
+key_ok(n: Pos) -> Entry[Pos, Int] = Entry(key: n, value: 1)
+
+list_bad(ns: List[Int]) -> Entry[Int, List[Pos]] = Entry(key: 1, value: ns)
+
+list_ok(ns: List[Pos]) -> Entry[Int, List[Pos]] = Entry(key: 1, value: ns)
+
+sink_bad(s: Sink[Int]) -> Entry[Int, Sink[Pos]] = Entry(key: 1, value: s)
+
+--- The value gives the entry its type, so the whole entry is what does not fit.
+sink_other_bad(s: Sink[Pos]) -> Entry[Int, Sink[Int]] = Entry(key: 1, value: s)
+
+sink_ok(s: Sink[Pos]) -> Entry[Int, Sink[Pos]] = Entry(key: 1, value: s)
+
+fn_bad() -> Entry[Int, fn(Int) -> Int] = Entry(key: 1, value: need)
+
+fn_ok() -> Entry[Int, fn(Pos) -> Int] = Entry(key: 1, value: plain)
+
+--- What an entry holds is read at the entry's own arguments.
+read_ok(e: Entry[Pos, Pos]) -> Int
+  ensures result > 1
+=
+  need(e.key) + need(e.value)
+
+each_ok(m: Map[Int, Pos]) -> List[Int] = map(m.entries(), each: fn(e) -> need(e.value))
+
+read_bad(e: Entry[Int, Int]) -> Int = need(e.value)

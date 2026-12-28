@@ -1,0 +1,25 @@
+-- test: the task calls the policy from a `for` loop of its own code, outside the recursion, and gives the recursion the sum of the values that it releases: no recursion reaches the call, and the `via` has none, so it is accepted
+-- spec: spec/27 §8
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+
+down(n: Int, t: Int) -> Int = if n <= 0 then t else down(n - 1, t: t)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  var sum = 0
+  for i in 0..<3
+    sum = sum + shown(i)
+  const t = down(5, t: sum)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start job()
+  @console.print("end")

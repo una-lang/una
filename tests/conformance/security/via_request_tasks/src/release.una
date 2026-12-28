@@ -1,0 +1,37 @@
+trusted module release
+
+const pin: secret Int = 5
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+does(n: Int) -> Int
+  uses @http: Http[get]
+=
+  tasks
+    start sent(n)
+  0
+
+sent(n: Int) -> Unit
+  uses @http: Http[get]
+=
+  const x = fetch(n)
+  unit
+
+written(n: Int) -> Int
+  uses @http: Http[get]
+=
+  if pin > 5
+    does(1)
+  else
+    0

@@ -1,0 +1,102 @@
+-- test: what the size or the items of a hash set of values of a type parameter `T` decide is treated as what a comparison of them decides: a function value given the size, alone, in an `Option` or in a record, or run for each item, may take it, and the call's result, a function named by `uses of` or `fails of` and its effects carry every label of `T`'s type argument, so with `secret` data the caller's `public` result, a print of the size or of a constant text, and a failure are refused; a function value whose type declares the effect is refused in the generic function (spec/07 §7 rule 8, "Decisions given to functions")
+-- spec: spec/07 §7
+-- expect: error U4002 at src/rules.una:71:3
+-- expect: error U4001 at src/rules.una:73:49
+-- expect: error U4002 at src/rules.una:78:37
+-- expect: error U4003 at src/rules.una:83:38
+-- expect: error U4003 at src/rules.una:88:38
+-- expect: error U4002 at src/rules.una:92:46
+-- expect: error U4001 at src/rules.una:95:47
+-- expect: error U4001 at src/rules.una:97:56
+-- expect: error U4003 at src/rules.una:102:43
+module rules
+
+import std.collections (to_hash_set)
+
+kind Size[N]
+  count: N
+
+kind TooMany = | Repeated
+
+one(n: Option[Int]) -> Int
+  fails TooMany
+=
+  when n
+    is Some(v) -> if v > 1 then fail Repeated else 1
+    is None -> 0
+
+loud(n: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{n}")
+  n
+
+told[T: Eq](x: T, y: T, k: fn(Int) -> Int) -> Int = k(to_hash_set([x, y]).len)
+
+told_running[T: Eq](x: T, y: T, k: fn(Int) -> Int) -> Int
+  uses of k
+=
+  k(to_hash_set([x, y]).len)
+
+told_dropping[T: Eq](x: T, y: T, k: fn(Int) -> Unit) -> Int
+  uses of k
+=
+  k(to_hash_set([x, y]).len)
+  1
+
+told_failing[T: Eq](x: T, y: T, k: fn(Option[Int]) -> Int) -> Int
+  fails of k
+=
+  const n = k(Some(to_hash_set([x, y]).len))
+    if error pass
+  n
+
+told_in_record[T: Eq](x: T, y: T,
+  k: fn(Size[Int]) -> Int
+) -> Int = k(Size(count: to_hash_set([x, y]).len))
+
+told_items[T: Eq](x: T, y: T,
+  k: fn(T) -> Int
+) -> List[Int] = to_hash_set([x, y]).items().map(each: k)
+
+told_items_running[T: Eq](x: T, y: T, k: fn(T) -> Unit) -> Unit
+  uses of k
+=
+  const units = to_hash_set([x, y]).items().map(each: k)
+  unit
+
+told_declared[T: Eq](x: T, y: T, k: fn(Int) -> Unit uses @console: Console[print]) -> Unit
+  uses @console: Console[print]
+=
+  k(to_hash_set([x, y]).len)
+
+pub told_result(x: secret Int, y: Int) -> Int = told(x, y: y, k: fn(n) -> n + 1)
+
+pub printed(x: secret Int, y: Int) -> secret Int
+  uses @console: Console[print]
+=
+  told_running(x, y: y, k: fn(n) -> loud(n))
+
+pub printed_dropping(x: secret Int, y: Int) -> secret Int
+  uses @console: Console[print]
+=
+  told_dropping(x, y: y, k: fn(n) -> @console.print("{n}"))
+
+pub printed_constant(x: secret Int, y: Int) -> secret Int
+  uses @console: Console[print]
+=
+  told_dropping(x, y: y, k: fn(n) -> @console.print("called"))
+
+pub failed(x: secret Int, y: Int) -> Bool
+=
+  const r = attempt told_failing(x, y: y, k: one)
+  r.is_ok()
+
+pub in_record(x: secret Int, y: Int) -> Int = told_in_record(x, y: y, k: fn(s) -> s.count)
+
+pub items_result(x: secret Int, y: Int) -> List[Int] = told_items(x, y: y, k: fn(n) -> 1)
+
+pub items_printed(x: secret Int, y: Int) -> Unit
+  uses @console: Console[print]
+=
+  told_items_running(x, y: y, k: fn(n) -> @console.print("called"))

@@ -1,0 +1,22 @@
+-- test: the policy call stands in a part of a `together` in the started task: refused as in the task itself
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:13:15
+module app
+
+import release (shown)
+import std.host (Console)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  together
+    const a = shown(1)
+    const b = 2 + 3
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start job()
+  @console.print("end")

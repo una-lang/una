@@ -1,0 +1,18 @@
+-- test: a `via` function without conventions changes a local copy, and its policy gives its declared result, for a number and for `Unit`
+-- spec: spec/07 §5
+-- grant: console
+-- expect: ok
+-- expect: run-output "7.5"
+-- expect: run-output "7"
+-- expect: run-output "unit"
+module app.main
+
+import app.keys (done, narrow, ratio)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let hidden: secret Int = 123456
+  @console.print("{ratio(hidden)}")
+  @console.print("{narrow(hidden)}")
+  @console.print("{done(hidden)}")

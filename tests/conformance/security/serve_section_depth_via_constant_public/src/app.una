@@ -1,0 +1,12 @@
+-- test: the same program as `serve_section_depth_via_constant` with a `public` constant: accepted
+-- spec: spec/31 §7
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Reply, Request)
+
+pub handle(request: internal Request) -> internal Reply
+=
+  const t = shown(1)
+  Reply(status: 200, headers: [], body: "ok")

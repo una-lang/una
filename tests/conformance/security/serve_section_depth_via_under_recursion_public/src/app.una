@@ -1,0 +1,14 @@
+-- test: the same program as `serve_section_depth_via_under_recursion` with a `public` constant: accepted
+-- spec: spec/31 §7
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Reply, Request)
+
+down(n: Int) -> Int = if n <= 0 then shown(1) else down(n - 1)
+
+pub handle(request: internal Request) -> internal Reply
+=
+  const t = down(995)
+  Reply(status: 200, headers: [], body: "ok")

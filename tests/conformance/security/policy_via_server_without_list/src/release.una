@@ -1,0 +1,22 @@
+-- test: `uses @server: HttpServer` without a list of operations, in a `via`, permits all of them and is one U4005, at the clause (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:18:3
+trusted module release
+
+import std.host (HttpServer)
+
+pub policy look
+  from Int
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+work(n: Int) -> Int
+  uses @server: HttpServer
+=
+  if key(3) > 2
+    @server.close()
+  0

@@ -1,0 +1,22 @@
+-- test: the same program as `task_depth_via_under_recursion` with a `public` constant: accepted
+-- spec: spec/27 §8
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+
+down(n: Int) -> Int = if n <= 0 then shown(1) else down(n - 1)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  const t = down(995)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start job()
+  @console.print("end")

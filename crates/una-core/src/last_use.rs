@@ -8,9 +8,12 @@
 //!
 //! **Names, not bindings.** The answer is by name: a read of an inner binding named `x` counts as
 //! a read of every `x` around it, in whichever branch, loop or lambda it stands, and a name that
-//! two branches bind is one name. Core binders are unique in a declaration, so this is exact
-//! there; where a name did repeat, the outer binding would only look alive for longer, so that
-//! its value is copied when written, and never given up while something reads it.
+//! two branches bind is one name. The binders of values are unique in a declaration, so this is
+//! exact there. [`NameUses::bound_in`] depends on it: a loop that binds a name anew must bind
+//! the very binding that its body reads.
+//!
+//! **Values, not capabilities.** Only the names of values count. The name that a `with` gives a
+//! capability is one the program chose, and may be that of a value around it.
 //!
 //! **Captures.** A read `a.f` in code that runs in place reads that field alone. In a lambda, a
 //! `checked` predicate or a task, the capture holds all of `a`, so seen from outside of it the
@@ -560,8 +563,9 @@ impl<'e> Pass<'_, 'e, '_> {
                 self.step(Step::Capture(task))?;
                 self.condition(source)
             }
-            Expr::With { cap, source, body } => {
-                self.bind(cap)?;
+            // A `with` binds nothing among the values: a capability lives apart from them
+            // (`spec/11 §2`, `H` and `ρ`), so its name says nothing of a value of that name.
+            Expr::With { source, body, .. } => {
                 if let Source::Handler { args, .. } = source {
                     self.atoms(args)?;
                 }

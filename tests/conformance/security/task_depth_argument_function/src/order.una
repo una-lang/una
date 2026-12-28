@@ -1,0 +1,37 @@
+-- test: a function given to a `uses of` parameter runs after every argument of the call, so its effects stand under the depth floor that a later argument raises, and are U4002 at the function (ADR 0117 amendment of 2026-12-11, B.3; spec/04 §4 rule 5; spec/27 §8 rule 5)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:29:18
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+tell(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+both(f: fn(Int) -> Int, n: Int) -> Int
+  uses of f
+=
+  f(n)
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = both(tell, n: size(deep(key * 3000)))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start worker(key)

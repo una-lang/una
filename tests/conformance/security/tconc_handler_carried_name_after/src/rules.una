@@ -1,0 +1,36 @@
+-- test: the twin of `tconc_handler_carried_name` that calls the second handler after the work, with nothing beside it: accepted
+-- spec: spec/27 §11
+-- expect: ok
+module rules
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+same[T: Eq](x: T, y: T) -> Unit
+=
+  for i in 0..<20000
+    const f = x == y
+    unit
+
+handler timed() for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    const early = @keys.hmac(key_name: "k", data: "early")
+      if error pass
+    const late = @keys.hmac(key_name: "k", data: "late")
+      if error pass
+    const r = attempt count(3000) within 15 * millisecond
+    if r.is_ok() then early else late
+
+handler outer() for Keys
+  uses @keys: Keys[hmac]
+  op hmac(key_name, data) =
+    const a = same(data, y: "x")
+    @keys.hmac(key_name: "k", data: "same")
+      if error pass

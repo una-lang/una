@@ -1,0 +1,45 @@
+-- test: a lambda that prints after a recursion on `public` data, and one that prints and recurses on `public` data, raise no depth floor and are accepted (ADR 0117 amendment of 2026-12-24)
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "1"
+-- expect: run-output "2"
+-- expect: run-output "3"
+-- expect: run-output "1"
+-- expect: run-output "2"
+-- expect: run-output "3"
+module order
+
+deep(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+say(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+one(k: Int, key: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  deep(key)
+
+worker(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  const rows: List[Int] = [1, 2, 3]
+  const d = deep(key)
+  const shown = rows.map(each: fn(k) -> say(k))
+  const again = rows.map(each: fn(k) -> one(k, key: key))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: Int = 1
+  tasks
+    start worker(key)

@@ -1,0 +1,47 @@
+-- test: a release among the arguments of a call into a boundary, in a lambda given to another, is U3024 at the outer call in a branch of `first of`, under `within`, in `together` and in a started task (ADR 0093 rule 8)
+-- spec: spec/07 §6
+-- expect: error U3024 at src/app/main.una:21:5
+-- expect: error U3024 at src/app/main.una:27:13
+-- expect: error U3024 at src/app/main.una:34:15
+-- expect: error U3024 at src/app/main.una:40:13
+module app.main
+
+import app.release (reveal)
+import std.time (millisecond)
+import vendor.inner (inner_id)
+import vendor.outer (outer_of)
+
+local_id(n: Int) -> Int = n
+
+two() -> Int = 2
+
+pub in_first_of(n: Int) -> Unit
+=
+  const r = first of
+    outer_of(n, f: fn(m) -> inner_id(reveal(m)))
+    two()
+  unit
+
+pub in_within(n: Int) -> Unit
+=
+  const r = outer_of(n, f: fn(m) -> inner_id(reveal(m))) within 5000 * millisecond
+    if error use 0
+  unit
+
+pub in_together(n: Int) -> Unit
+=
+  together
+    const a = outer_of(n, f: fn(m) -> inner_id(reveal(m)))
+    const b = two()
+  unit
+
+show(n: Int) -> Unit
+=
+  const r = outer_of(n, f: fn(m) -> inner_id(reveal(m)))
+  unit
+
+pub in_start() -> Unit
+=
+  tasks
+    start show(1)
+    show(2)

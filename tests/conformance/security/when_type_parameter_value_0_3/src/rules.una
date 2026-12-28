@@ -1,0 +1,32 @@
+-- test: a `when` on a value of a type parameter `T` whose value is of type `T`, given to a function of `T`, or of another type, returned: each call gives the label of its type argument: accepted, in edition 0.3
+-- spec: spec/07 §7
+-- expect: ok
+module rules
+
+own[T](x: T, k: fn(T) -> Int) -> Int
+=
+  let r = when x
+    else -> x
+  k(r)
+
+number[T](x: T) -> Int
+=
+  let r = when x
+    else -> 1
+  if r is 1 then 2 else r
+
+other[T, U](x: T, y: U) -> U
+=
+  when x
+    else -> y
+
+several[T](x: T, y: T) -> List[T]
+=
+  when x
+    else -> [x, y]
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let n = own(1, k: fn(v) -> v) + number(2) + other(3, y: 4) + several(5, y: 6).len
+  @console.print("{n}")

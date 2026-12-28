@@ -1,0 +1,25 @@
+-- test: the twin of `inferred_uses_var_labels` that adds the element before it reads has the same error: no label depends on the order of the uses (spec/17 §2 rule 4, ADR 0075)
+-- spec: spec/17 §2
+-- expect: error U4001 at src/rows.una:19:15
+module rows
+
+pub capability Seed
+  op get() -> Int
+    accepts public
+
+last(key: secret Int) -> Int
+=
+  const n = @seed.get()
+  var rows = []
+  var out = 0
+  for i in 0..<2
+    rows = rows.append(item: [if key > 3 then n else n + 1])
+    for row in rows
+      for v in row
+        out = v
+  out
+
+pub shown(key: secret Int) -> Int
+  uses @seed: Seed[get]
+=
+  last(key)

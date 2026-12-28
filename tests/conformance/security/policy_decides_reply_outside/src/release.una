@@ -1,0 +1,24 @@
+-- test: the policy takes the request, releases its decision, and ordinary code replies: accepted, and what the peer reads passes through `to` (twin of policy_via_replies) (rule 10)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module release
+
+import std.host (Exchange, HttpServer, Reply, Request)
+
+pub policy allowed
+  from internal Request
+  to internal Bool
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+work(r: internal Request) -> internal Bool = r.body.len < key(3)
+
+pub answer(x: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  const status = if allowed(x.request) then 200 else 404
+  @server.reply(x.right, reply: Reply(status: status, headers: [], body: ""))
+    if error use unit

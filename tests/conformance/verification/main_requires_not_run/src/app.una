@@ -1,0 +1,9 @@
+-- test: with no `run entry` the host calls no `main`, so a `requires` clause stays its callers'
+-- spec: spec/04 §2, §8
+-- expect: ok
+module app
+
+pub main() -> Unit
+  requires 1 > 2
+=
+  unit

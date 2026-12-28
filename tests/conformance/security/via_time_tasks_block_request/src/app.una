@@ -1,0 +1,38 @@
+-- test: the block of a `tasks` statement that calls a policy and then fails, beside a started task that makes a request: a request that it can leave running counts what the `via` computes, so every deadline of the program has that label, as when a function makes the call (spec/26 §7 rule 5 item 6)
+-- spec: spec/27 §11
+-- expect: error U4001 at src/app.una:38:3
+module app
+
+import release (shown)
+import std.time (millisecond)
+
+pub kind Stop = | Done
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+ask(url: Text) -> Unit
+  uses @http: Http[get]
+=
+  const r = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+stopped(n: Int, url: Text) -> Unit
+  uses @http: Http[get]
+  fails Stop
+=
+  tasks
+    start ask(url)
+    const a = shown(n)
+    fail Done
+
+pub clocked(n: Int, url: Text) -> internal Bool
+  uses @http: Http[get]
+=
+  const s = attempt stopped(n, url: url)
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()

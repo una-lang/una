@@ -1,0 +1,72 @@
+-- test: `map`, `filter`, `first_where` and `fold` may call their lambda again, so it starts under the depth floor that its own calls raise, as the body of a `for` does: a function called there that prints and then recurses on `internal` data is U4002 (ADR 0117 amendment of 2026-12-24)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:40:41
+-- expect: error U4002 at src/order.una:47:43
+-- expect: error U4002 at src/order.una:54:49
+-- expect: error U4002 at src/order.una:61:57
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+one(k: Int, key: internal Int) -> internal Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  deep(key * 3000)
+
+kept(k: Int, key: internal Int) -> Bool
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  const d = deep(key * 3000)
+  k > 9
+
+added(sum: Int, k: Int, key: internal Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  const d = deep(key * 3000)
+  sum + k
+
+mapped(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const rows: List[Int] = [1, 2, 3]
+  const shown = rows.map(each: fn(k) -> one(k, key: key))
+  unit
+
+filtered(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const rows: List[Int] = [1, 2, 3]
+  const some = rows.filter(keep: fn(k) -> kept(k, key: key))
+  unit
+
+found(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const rows: List[Int] = [1, 2, 3]
+  const first = rows.first_where(keep: fn(k) -> kept(k, key: key))
+  unit
+
+folded(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const rows: List[Int] = [1, 2, 3]
+  const sum = rows.fold(initial: 0, step: fn(acc, k) -> added(acc, k: k, key: key))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 1
+  tasks
+    start mapped(key)
+    start filtered(key)
+    start found(key)
+    start folded(key)

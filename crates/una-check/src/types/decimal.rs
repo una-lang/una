@@ -124,7 +124,7 @@ fn method_params(method: &str) -> Option<&'static [&'static str]> {
 impl Checker<'_, '_, '_> {
     /// The scale of `ty`, resolved, when it is a `Decimal[s]` under its label.
     pub(crate) fn decimal_scale(&self, ty: &Ty) -> Option<u8> {
-        match self.resolve(ty).unlabeled() {
+        match self.resolve_unlabeled(ty).unlabeled() {
             Ty::Decimal(scale) => Some(*scale),
             _ => None,
         }
@@ -255,7 +255,7 @@ impl Checker<'_, '_, '_> {
         };
         self.operands.push(first_ty);
         self.operands.push(second_ty.clone());
-        let resolved = self.resolve(&second_ty);
+        let resolved = self.resolve_unlabeled(&second_ty);
         // The units of the operands are compared by the caller (ADR 0120 rule 63).
         let b = match resolved.magnitude() {
             Ty::Decimal(b) => *b,
@@ -386,7 +386,7 @@ impl Checker<'_, '_, '_> {
         };
         let label = self.deep(&found);
         let unit = self.unit_of(&found);
-        match self.resolve(&found).magnitude() {
+        match self.resolve_unlabeled(&found).magnitude() {
             Ty::Decimal(b) => (Some(*b), label, unit),
             Ty::Error(_) | Ty::Never => (None, label, unit),
             other => {
@@ -423,7 +423,7 @@ impl Checker<'_, '_, '_> {
         if self.edition() < Edition::V0_5 {
             return None;
         }
-        let receiver = self.resolve(target);
+        let receiver = self.resolve_unlabeled(target);
         // Only a receiver this method takes has its labels read (#3101).
         let taken = match receiver.magnitude() {
             Ty::Int | Ty::Fixed(_) | Ty::F64 | Ty::F32 => method == "to_decimal",
@@ -743,7 +743,10 @@ impl Checker<'_, '_, '_> {
         let found = self.records.types.get(&value).cloned();
         if let Some(found) = found
             && !self.is_decimal(&found)
-            && !matches!(self.resolve(&found).unlabeled(), Ty::Error(_) | Ty::Never)
+            && !matches!(
+                self.resolve_unlabeled(&found).unlabeled(),
+                Ty::Error(_) | Ty::Never
+            )
         {
             let shown = self.show(&found);
             self.report.error(

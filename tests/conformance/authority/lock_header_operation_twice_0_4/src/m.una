@@ -1,0 +1,54 @@
+-- test: the header of a locked function lists an operation twice with a condition: U1002 at the second entry, whatever the lock says, and also where the locked function calls it or installs a handler that lists one twice
+-- spec: spec/05 §9
+-- expect: error U1002 at src/m.una:12:38
+-- expect: error U1002 at src/m.una:19:37
+-- expect: error U1002 at src/m.una:40:42
+module m
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+pub low(n: Int) -> Unit
+  uses @log: Log[write where n > 10, write where n > 0]
+=
+  if n > 0
+    @log.write(n)
+  unit
+
+pub high(n: Int) -> Unit
+  uses @log: Log[write where n > 0, write where n > 10]
+=
+  if n > 0
+    @log.write(n)
+  unit
+
+pub calls(n: Int) -> Unit
+  uses @log: Log[write where n > 10]
+=
+  low(n)
+
+pub calls_high(n: Int) -> Unit
+  uses @log: Log[write where n > 10]
+=
+  high(n)
+
+pub capability Out
+  op put(n: Int) -> Unit
+    accepts public
+
+handler shown(limit: Int) for Out
+  uses @log: Log[write where limit > 10, write where limit > 0]
+  op put(n) =
+    if limit > 0
+      @log.write(n)
+    unit
+
+put_one() -> Unit
+  uses @out: Out[put]
+=
+  @out.put(1)
+
+pub installs(n: Int) -> Unit
+  uses @log: Log[write where n > 10]
+=
+  put_one() with @out = shown(n)

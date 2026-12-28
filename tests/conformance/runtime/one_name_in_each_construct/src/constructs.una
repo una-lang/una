@@ -1,0 +1,108 @@
+-- test: a value keeps its content where a `with` binds a capability of the value's name in the branch of `first of` that wins and in each branch of one that fails, in each task of a `together for`, in a loop `for until`, and where the `with` binds the capability of that name to itself, in both engines (spec/09 §2, spec/11 §2)
+-- spec: spec/11 §2
+-- grant: console
+-- expect: run-output "first of: [1, 2, 3] [1, 2, 3]"
+-- expect: run-output "a failed first of: [1, 2, 3]"
+-- expect: run-output "together for: [1, 2, 3] [1, 2, 3]"
+-- expect: run-output "for until: [1, 2, 3] [1, 2, 3] [1, 2, 3]"
+-- expect: run-output "to itself: [1, 2, 3] [1, 2, 3] [1, 2, 3]"
+module constructs
+
+kind Refused = | Always
+
+capability Source
+  op get(n: Int) -> Int
+
+handler make() for Source
+  op get(n) = n + 1
+
+next(n: Int) -> Int
+  uses @s: Source[get]
+=
+  @s.get(n)
+
+show(xs: List[Int]) -> Text = "{xs}"
+
+refuse(n: Int) -> Int
+  uses @s: Source[get]
+  fails Refused
+=
+  const m = @s.get(n)
+  if m > 0
+    fail Always
+  m
+
+--- One branch fails before it calls anything, so it reaches no point where the other could
+--- cancel it, and the trace is the same in every run (spec/27 §6 rules 3 and 6).
+in_a_race(s: List[Int]) -> Text
+  fails Refused
+=
+  var out = "first of:"
+  for i in 0..<2
+    const shown = show(s)
+    const m = first of
+      fail Always
+      next(i) with @s = make()
+    out = if m > 0 then "{out} {shown}" else out
+  out
+
+--- Every branch fails, and a failure cancels nothing (spec/27 §6 rule 3).
+in_a_failed_race(s: List[Int]) -> Int
+  fails Refused
+=
+  const shown = show(s)
+  const m = first of
+    refuse(s.len) with @s = make()
+      if error pass
+    refuse(shown.len) with @s = make()
+      if error pass
+  m + s.len
+
+in_each_task(s: List[Int]) -> Text
+=
+  var out = "together for:"
+  for i in 0..<2
+    const shown = show(s)
+    const ms = together for j in 0..<2
+      next(j) with @s = make()
+    out = if ms.len == 2 then "{out} {shown}" else out
+  out
+
+until_done(s: List[Int]) -> Text
+=
+  var out = "for until:"
+  var left: Nat = 3
+  for until left == 0 decreases left
+    if left == 0
+      stop
+    left = left - 1
+    const shown = show(s)
+    const m = next(left) with @s = make()
+    out = if m > 0 then "{out} {shown}" else out
+  out
+
+to_itself(s: List[Int]) -> Text
+  uses @s: Source[get]
+=
+  var out = "to itself:"
+  for i in 0..<3
+    const shown = show(s)
+    const m = next(i) with @s = @s
+    out = if m > 0 then "{out} {shown}" else out
+  out
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const raced = in_a_race([1, 2, 3])
+    if error use "failed"
+  @console.print(raced)
+  const kept = [1, 2, 3]
+  const lost = in_a_failed_race(kept)
+    if error use 0
+  if lost == 0
+    @console.print("a failed first of: {kept}")
+  @console.print(in_each_task([1, 2, 3]))
+  @console.print(until_done([1, 2, 3]))
+  const itself = to_itself([1, 2, 3]) with @s = make()
+  @console.print(itself)

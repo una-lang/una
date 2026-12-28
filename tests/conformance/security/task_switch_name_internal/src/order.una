@@ -1,0 +1,45 @@
+-- test: the accepted twin of `security/task_switch_name`: `internal` data may decide the count of check points
+-- spec: spec/27 §8
+-- expect: ok
+module order
+
+lo() -> internal Int = 5
+
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = step(acc)
+  acc
+
+step(i: Int) -> Int = if i > 5 then 0 else i + 1
+
+mid[T: Ord](x: T, lo: T) -> Unit = held(x, lo: lo)
+
+held[T: Ord](x: T, lo: T) -> Unit
+=
+  if x < lo
+    unit
+  else
+    const s = spin(5000)
+    unit
+
+first(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const g: fn(internal Int, internal Int) -> Unit = mid
+  g(key, lo())
+  @console.print("a")
+
+second() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("b")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks at most 2 at once
+    start first(key)
+    start second()

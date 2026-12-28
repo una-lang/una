@@ -1,0 +1,20 @@
+-- test: the twin of `via_time_start_tasks_block` whose `via` computes on `public` data only: accepted (spec/31 §1 rule 5 item 6)
+-- spec: spec/27 §11
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Exchange)
+
+pub kind Stop = | Done
+
+hold(exchange: internal Exchange) -> Unit = unit
+
+pub respond(exchange: internal Exchange, n: Int) -> Int
+  fails Stop
+=
+  tasks
+    start hold(exchange)
+    const a = shown(n)
+    fail Done
+  1

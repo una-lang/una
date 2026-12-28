@@ -1,0 +1,20 @@
+-- test: the same program as `task_depth_via_constant` with a `public` constant: only `public` data decide the depth, so it is accepted
+-- spec: spec/27 §8
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  const t = shown(1)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start job()
+  @console.print("end")

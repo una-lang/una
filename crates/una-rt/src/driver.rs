@@ -78,10 +78,11 @@ fn server() -> i64 {
 
 /// Runs the driver's `tasks` statement on the run's main task: `answer`, borrowed, is a closure
 /// of the compiled `answer`, of which each started task runs a copy that holds its exchange;
-/// `next` describes the event of `next`, and `site` is the driver's site. 0 when the loop ended
+/// `next` describes the event of `next`, `site` is the driver's site, and with `silent` a
+/// request's task writes no events. 0 when the loop ended
 /// at a host stop and the started tasks drained; 2 when the task stops instead (an abort, the
 /// hard stop).
-pub(crate) fn drive(answer: i64, next: i64, site: i64) -> i64 {
+pub(crate) fn drive(answer: i64, next: i64, site: i64, silent: bool) -> i64 {
     let at = usize::try_from(site).unwrap_or(usize::MAX);
     let Some((code, _)) = values::closure_target(answer) else {
         values::fault();
@@ -120,7 +121,7 @@ pub(crate) fn drive(answer: i64, next: i64, site: i64) -> i64 {
                 let task = values::closure(code, 0);
                 values::push(task, exchange);
                 values::release(exchange);
-                let status = started::start(task, at, 1, ffi::invoke);
+                let status = started::start(task, at, 1, silent, ffi::invoke);
                 values::release(task);
                 if status != 0 {
                     break true;

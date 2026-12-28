@@ -1,0 +1,94 @@
+-- test: a release, or a function value whose code is not known, in a lambda given to a call into a boundary is U3024 at that call wherever the lambda holds it, among the arguments of another such call included; a function value that a call gives to the lambda is not known there either (ADR 0093 rule 8)
+-- spec: spec/07 §6
+-- expect: error U3024 at src/app/main.una:50:38
+-- expect: error U3024 at src/app/main.una:52:37
+-- expect: error U3024 at src/app/main.una:54:42
+-- expect: error U3024 at src/app/main.una:56:36
+-- expect: error U3024 at src/app/main.una:58:42
+-- expect: error U3024 at src/app/main.una:60:40
+-- expect: error U3024 at src/app/main.una:62:45
+-- expect: error U3024 at src/app/main.una:64:42
+-- expect: error U3024 at src/app/main.una:66:38
+-- expect: error U3024 at src/app/main.una:68:39
+-- expect: error U3024 at src/app/main.una:68:63
+-- expect: error U3024 at src/app/main.una:70:64
+-- expect: error U3024 at src/app/main.una:77:18
+-- expect: error U3024 at src/app/main.una:81:3
+-- expect: error U3024 at src/app/main.una:85:25
+-- expect: error U3024 at src/app/main.una:90:40
+-- expect: error U3024 at src/app/main.una:93:15
+module app.main
+
+import app.log (Log)
+import app.release (reveal)
+import vendor.inner (inner_at, inner_gives, inner_id, inner_relay)
+import vendor.outer (outer_at, outer_gives, outer_id, outer_log, outer_of)
+
+kind Refused = | Odd
+
+local_id(n: Int) -> Int = n
+
+local_at(n: secret Int, f: fn(secret Int) -> Int) -> Int = f(n)
+
+keep[T](x: T) -> T = x
+
+opened(n: secret Int) -> Int = reveal(n)
+
+even(n: Int) -> Int
+  fails Refused
+=
+  if n > 0 then fail Odd else n
+
+handler relay(g: fn(Int) -> Int) for Log
+  op write(n) = g(n)
+
+logged(n: Int) -> Int
+  uses @log: Log[write]
+=
+  @log.write(n)
+
+pub argument(n: secret Int) -> Int = outer_at(n, f: fn(m) -> inner_id(reveal(m)))
+
+pub operand(n: secret Int) -> Int = outer_at(n, f: fn(m) -> inner_id(1 + reveal(m)))
+
+pub interpolated(n: secret Int) -> Int = outer_at(n, f: fn(m) -> inner_id("{reveal(m)}".len))
+
+pub branch(n: secret Int) -> Int = outer_at(n, f: fn(m) -> if true then inner_id(reveal(m)) else 0)
+
+pub three_levels(n: secret Int) -> Int = outer_at(n, f: fn(m) -> inner_id(inner_id(reveal(m))))
+
+pub same_twice(n: secret Int) -> Int = outer_at(n, f: fn(m) -> outer_id(reveal(m)))
+
+pub through_generic(n: secret Int) -> Int = outer_at(n, f: fn(m) -> inner_id(keep(reveal(m))))
+
+pub given_before(n: secret Int) -> Int = outer_at(n, f: fn(m) -> inner_id(local_at(m, f: opened)))
+
+pub receiver(n: secret Int) -> Int = outer_at(n, f: fn(m) -> reveal(m).inner_id())
+
+pub in_lambda(n: secret Int) -> Int = outer_at(n, f: fn(m) -> inner_at(m, f: fn(k) -> reveal(k)))
+
+pub captured(n: secret Int, g: fn(secret Int) -> Int) -> Int = outer_at(n,
+  f: fn(m) -> inner_id(g(m))
+)
+
+pub default(n: secret Int) -> Int
+=
+  even(1)
+    if error use outer_at(n, f: fn(m) -> inner_id(reveal(m)))
+
+pub handler_argument(n: secret Int) -> Int
+=
+  outer_log(1) with @log = relay(fn(k) -> inner_id(opened(n)))
+
+pub boundary_handler(n: secret Int) -> Int
+=
+  logged(1) with @log = inner_relay(fn(k) -> outer_id(opened(n)))
+
+-- Refused by choice, like the same lambda with no inner call: while the project declares a policy, the code
+-- of a function value is not known where a lambda receives it. A named function is the accepted form
+-- (`boundary_nested_given_value_accepted`).
+pub given_by_the_call(n: Int) -> Int = outer_gives(n, f: fn(g) -> inner_id(g(n)))
+
+pub given_by_the_inner_call(n: Int) -> Int = outer_of(n,
+  f: fn(m) -> inner_gives(m, f: fn(g) -> g(1))
+)

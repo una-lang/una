@@ -1,0 +1,22 @@
+-- test: the same program as `drive_tick_via_request` where `step` reads `input.at`: the label is that of the whole tick
+-- spec: spec/26 §2
+-- expect: error U4001 at src/app.una:17:34
+-- expect: error U4002 at src/release.una:28:5
+module app
+
+import release (shown)
+import std.drive (Tick)
+
+pub init() -> Int
+  uses @http: Http[get]
+=
+  const key: secret Int = 9
+  const a = shown(key)
+  0
+
+pub step(edit count: Int, input: internal Tick) -> Unit
+  uses @http: Http[get]
+=
+  count = count + 1
+  const told = attempt @http.get("https://api.example.com/{input.at}", headers: [], key_name: None)
+  unit

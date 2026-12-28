@@ -1,0 +1,20 @@
+-- test: a started task calls a policy whose `via` calls itself as many times as a `secret` constant says; a started task that runs past `--task-depth` ends alone, so what decides the depth decides whether its later effects happen
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:12:13
+module app
+
+import release (shown)
+import std.host (Console)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  const t = shown(1)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start job()
+  @console.print("end")

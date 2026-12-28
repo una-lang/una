@@ -188,3 +188,10 @@ The options of §2, §4, §5 and §7 are given in their sections, each with the 
 - A reader of a published release can see what was validated, on which commit, and with which result, without the private record.
 - The release gates, and their tests, refer to the published document of the gate definitions in place of `docs/releases/validation.md`.
 - The gates fail closed when the personal-data pattern is not set, as they do for any gate that cannot run.
+
+## Amendment (2026-12-24): the release page opens with the user's notes
+
+- Status: Accepted (2026-12-25)
+- Issue: #3531
+
+Item 2 of the second amendment of 2026-10-14 says of the validation summary: "It is the release's notes and is also attached to the release as an asset." A release's notes on GitHub are a page with four parts, in this order: the user's notes of the version (`docs/release-notes/`), its `CHANGELOG.md` section (a link to it when the page would pass GitHub's limit of 125,000 characters), the validation summary, whole and unchanged, and a line that says from which commit the archives were built. The summary is still attached to the release as an asset, and the rest of item 2 stands. This amendment concerns v0.6.0 and later.

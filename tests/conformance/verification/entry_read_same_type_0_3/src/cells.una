@@ -1,0 +1,19 @@
+-- test: a value read from an `Entry` at its own type has nothing to prove (ADR 0103 rule 4)
+-- spec: spec/12 §3
+-- expect: ok
+module cells
+
+pub kind Pos = Int where it > 0
+
+pub kind Cell[T]
+  f: fn(T) -> Int
+
+pub from_key(e: Entry[Cell[Int], Int]) -> Int
+=
+  let c: Cell[Int] = e.key
+  c.f(0)
+
+pub from_value(e: Entry[Int, Cell[Int]]) -> Int
+=
+  let c = e.value
+  c.f(0)

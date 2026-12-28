@@ -1,0 +1,65 @@
+-- test: a value is proved at the first binder it flows into, and not again at the next: two binders, a field, a branch of a join and the next value of a loop; each _bad function is refuted once, at the value, and each _ok twin accepted
+-- spec: spec/12 §3
+-- expect: error U5001 at src/kept_types_0_5.una:25:24
+-- expect: error U5001 at src/kept_types_0_5.una:38:13
+-- expect: error U5001 at src/kept_types_0_5.una:44:11
+-- expect: error U5001 at src/kept_types_0_5.una:47:87
+-- expect: error U5001 at src/kept_types_0_5.una:49:98
+-- expect: error U5001 at src/kept_types_0_5.una:57:9
+module kept_types_0_5
+
+pub kind Pos = Int where it > 0
+
+pub kind Bag
+  items: List[Pos]
+
+pub kind Rule
+  run: fn(Int) -> Pos
+
+take_list(v: List[Pos]) -> Int = v.len
+
+take_fn(f: fn(Int) -> Pos) -> Int = f(1)
+
+pub two_binders_bad(xs: List[Int]) -> Int
+=
+  const a: List[Pos] = xs
+  const b: List[Pos] = a
+  take_list(b)
+
+pub two_binders_ok(ps: List[Pos]) -> Int
+=
+  const a: List[Pos] = ps
+  const b: List[Pos] = a
+  take_list(b)
+
+pub field_bad(xs: List[Int], ps: List[Pos]) -> Int
+=
+  var b = Bag(items: ps)
+  b.items = xs
+  take_list(b.items)
+
+pub fn_field_bad(f: fn(Int) -> Int, g: fn(Int) -> Pos) -> Int
+=
+  var r = Rule(run: g)
+  r.run = f
+  take_fn(r.run)
+
+pub join_list_bad(c: Bool, xs: List[Int], ps: List[Pos]) -> Int = take_list(if c then xs else ps)
+
+pub join_fn_bad(c: Bool, f: fn(Int) -> Int, g: fn(Int) -> Pos) -> Int = take_fn(if c then g else f)
+
+pub join_ok(c: Bool, qs: List[Pos], ps: List[Pos]) -> Int = take_list(if c then qs else ps)
+
+pub loop_next_bad(xs: List[Int], ps: List[Pos]) -> Int
+=
+  var q: List[Pos] = ps
+  for i in 0..3
+    q = xs
+  take_list(q)
+
+pub loop_next_ok(ps: List[Pos]) -> Int
+=
+  var q: List[Pos] = ps
+  for i in 0..3
+    q = q.append(item: 1)
+  take_list(q)

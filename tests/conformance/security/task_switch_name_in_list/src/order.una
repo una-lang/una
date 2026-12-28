@@ -1,0 +1,54 @@
+-- test: a list literal gives a generic function named in it, or made by a call in it, a type argument that names the type parameter of the function around it, and it counts with that parameter's own label: a loop that a type argument above `internal` decides is U4002 at the call that gives it (ADR 0117 amendment of 2026-12-24; spec/27 §8 rule 5); the twin `security/task_switch_name_in_list_public` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:37:14
+-- expect: error U4002 at src/order.una:39:14
+module order
+
+lo() -> secret Int = 5
+
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = step(acc)
+  acc
+
+step(i: Int) -> Int = if i > 5 then 0 else i + 1
+
+mid[T: Ord](x: T, lo: T) -> Unit = held(x, lo: lo)
+
+held[T: Ord](x: T, lo: T) -> Unit
+=
+  if x < lo
+    unit
+  else
+    const s = spin(5000)
+    unit
+
+made[T: Ord]() -> fn(T, T) -> Unit = fn(x, lo) -> held(x, lo: lo)
+
+named_in[T: Ord](x: T) -> List[fn(T, T) -> Unit] = [mid]
+
+made_in[T: Ord](x: T) -> List[fn(T, T) -> Unit] = [made()]
+
+first(key: secret Int) -> Unit
+  uses @console: Console[print]
+=
+  for act in named_in(key)
+    act(key, lo())
+  for act in made_in(key)
+    act(key, lo())
+  @console.print("a")
+
+second() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("b")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: secret Int = 1
+  tasks at most 2 at once
+    start first(key)
+    start second()

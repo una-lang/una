@@ -1,0 +1,48 @@
+-- test: the value that a function with an `edit` parameter returns flows into the declared result, as without one: at its function types (ADR 0037 rule 2) and at its nested positions (ADR 0103 rule 4), with nothing left to refute
+-- spec: spec/12 §3
+-- expect: ok
+module results
+
+pub kind Pos = Int where it > 0
+
+inv(n: Pos) -> Int = 100 / n
+
+same(n: Int) -> Int = n
+
+pub takes(edit k: Int) -> fn(Pos) -> Int
+=
+  k = k + 1
+  inv
+
+pub gives(edit k: Int) -> fn(Pos) -> Int
+=
+  k = k + 1
+  same
+
+pub nested(edit k: Int, xs: List[Pos]) -> List[Int]
+=
+  k = k + 1
+  xs
+
+pub listed(edit k: Int, fs: List[fn(Int) -> Int]) -> List[fn(Pos) -> Int]
+=
+  k = k + 1
+  fs
+
+count[T](edit k: Int, xs: List[T]) -> List[T]
+=
+  k = k + xs.len
+  xs
+
+pub generic(xs: List[Pos]) -> List[Pos]
+=
+  let edit k = 0
+  let ys: List[Pos] = count(edit k, xs)
+  ys
+
+pub updated(xs: List[Pos], c: Bool) -> List[Pos]
+=
+  let edit out: List[Pos] = []
+  if c
+    out = xs
+  out

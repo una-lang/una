@@ -277,7 +277,7 @@ impl Checker<'_, '_, '_> {
         if self.start_captures.is_empty() {
             return;
         }
-        let reply = holds_reply(self.env, ty, &|ty: &Ty| self.resolve(ty));
+        let reply = holds_reply(self.env, ty, &|ty: &Ty| self.resolve_unlabeled(ty));
         let function_value = self.holds_function(ty);
         // A capture the engines walk for reply rights: one whose type can hold a right, or a
         // function value in a package where a value can hold one (IF6, rule 4.2).

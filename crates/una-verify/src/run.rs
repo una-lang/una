@@ -90,6 +90,32 @@ pub enum Problem {
         /// The kind's name.
         name: String,
     },
+    /// A call or a handler names a function, an operation or a policy that no declaration of Core
+    /// IR has: a bug of elaboration (U8001). Generation stops rather than leave out what it
+    /// proves.
+    UnresolvedCallee {
+        /// The name, with its module.
+        name: String,
+        /// `function`, `operation` or `policy`.
+        what: &'static str,
+    },
+    /// Core IR gives a value, reads or binds a field whose type was not found: a bug (U8001).
+    /// Generation stops rather than leave out the field's obligations.
+    UntypedField {
+        /// The type of the value that has the field.
+        owner: String,
+        /// The variant, by its position; 0 for a record.
+        variant: usize,
+        /// The field, by its position.
+        index: usize,
+    },
+    /// A form of Core IR and the answers of tier 1 for its values disagree in number: a bug of
+    /// the verifier (U8001). Generation stops rather than leave a value uncompared with the
+    /// type it enters.
+    Unanswered {
+        /// The declaration.
+        declaration: String,
+    },
 }
 
 /// The step budget of every query with an `F64` term, a constant of the encoding
@@ -2103,7 +2129,10 @@ mod missing_values_tests {
                 effect: Some(Effect {
                     operation: "@catalog.set_price".to_owned(),
                     condition: "mode == unit".to_owned(),
-                    at: EffectAt::Lock("update".to_owned()),
+                    at: EffectAt::Lock {
+                        function: "update".to_owned(),
+                        once: true,
+                    },
                     edit: None,
                 }),
             },

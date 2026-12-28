@@ -1,0 +1,21 @@
+-- test: a task started for an exchange calls a policy whose `via` recurses as many times as a `secret` constant says: a request whose task ends alone gets another answer, so the call is refused
+-- spec: spec/31 §1
+-- expect: error U4002 at src/app.una:12:13
+module app
+
+import release (shown)
+import std.host (Exchange, HttpServer, Reply)
+
+answer(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  const t = shown(1)
+  @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "ok"))
+    if error use unit
+
+pub serve_all(exchanges: internal List[Exchange]) -> Unit
+  uses @server: HttpServer[reply]
+=
+  tasks
+    for exchange in exchanges
+      start answer(exchange)

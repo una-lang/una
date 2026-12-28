@@ -1,0 +1,27 @@
+module vendor.inner
+
+import app.log (Log)
+
+pub inner_of(n: Int, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  f(n)
+
+pub inner_at(n: secret Int, f: fn(secret Int) -> Int) -> Int = f(n)
+
+pub inner_id(n: Int) -> Int = n
+
+pub inner_log(n: Int) -> Int
+  uses @log: Log[write]
+=
+  @log.write(n)
+
+pub handler inner_relay(g: fn(Int) -> Int) for Log
+  op write(n) = g(n)
+
+pub inner_loud(n: Int, f: fn(Int) -> Int uses @console: Console[print]) -> Int
+=
+  f(n) with @console = inner_mute()
+
+handler inner_mute() for Console
+  op print(line) = unit

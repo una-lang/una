@@ -1,0 +1,22 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+const pin: secret Int = 3000000
+
+work(n: secret Int) -> secret Int
+=
+  var t: secret Int = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+written(k: Int) -> Int
+=
+  const t = work(pin)
+  k mod 2

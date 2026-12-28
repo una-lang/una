@@ -1,4 +1,4 @@
--- test: the twin of `server_start_depth_generic_start`: the function that starts the task is not generic and its key is `internal`, which the answer accepts, so the `start` is accepted though the task recurses through generic functions (spec/31 §1, ADR 0123 IF6, #1674)
+-- test: the twin of `server_start_depth_generic_start`: the functions that start the task and that reply are not generic and their key is `internal`, which the answer accepts, so the `start` and the reply are accepted though the task recurses through a generic function (spec/31 §1, ADR 0123 IF6, #1674)
 -- spec: spec/31 §1
 -- expect: ok
 module srv
@@ -12,7 +12,7 @@ deep[T: Integer](n: T, i: internal Int) -> internal Int
   else
     1 + deep(n, i: i + 1)
 
-answer[T: Integer](exchange: internal Exchange, key: T) -> Unit
+answer(exchange: internal Exchange, key: internal Int) -> Unit
   uses @server: HttpServer[reply]
 =
   let d = deep(key, i: exchange.request.body.len)

@@ -1,0 +1,63 @@
+-- test: the default of a removal enters the type of its statement at every position, as the default of a call does: a function that asks for more, a list of unproven items, and a kind whose invariant argument is another type or holds another function type
+-- spec: spec/12 §3
+-- expect: error U5001 at src/updates.una:26:29
+-- expect: error U5001 at src/updates.una:32:3
+-- expect: error U5001 at src/updates.una:37:29
+-- expect: error U5001 at src/updates.una:45:17
+-- expect: error U5001 at src/updates.una:51:17
+-- expect: error U5001 at src/updates.una:56:35
+-- expect: error U5001 at src/updates.una:62:3
+module updates
+
+import std.collections (PriorityQueue, Queue, Stack)
+import std.time (millisecond)
+
+pub kind Pos = Int where it > 0
+
+pub kind Cell[T]
+  run: fn(T) -> Int
+
+doubled(n: Int) -> Int = n * 2
+
+inverse(p: Pos) -> Int = 100 / p
+
+pub function_written(edit s: Stack[fn(Int) -> Int]) -> Int
+=
+  const f: fn(Int) -> Int = edit s.pop()
+    if none use inverse
+  f(0)
+
+pub function_returned(edit s: Queue[fn(Int) -> Int]) -> fn(Int) -> Int
+=
+  edit s.pop()
+    if none use inverse
+
+pub function_within(edit s: PriorityQueue[fn(Int) -> Int, Int]) -> Int
+=
+  const f: fn(Int) -> Int = edit s.pop() within 5000 * millisecond
+    if error use None
+    if none use inverse
+  f(0)
+
+pub list_written(edit s: Queue[List[Pos]], ys: List[Int]) -> Int
+=
+  const xs: List[Pos] = edit s.pop()
+    if none use ys
+  xs.len
+
+pub cell_written(edit s: Stack[Cell[Int]], other: Cell[Pos]) -> Int
+=
+  const d: Cell[Int] = edit s.pop()
+    if none use other
+  d.run(0)
+
+pub cell_of_functions(edit s: Stack[Cell[fn(Int) -> Int]], other: Cell[fn(Pos) -> Int]) -> Int
+=
+  const d: Cell[fn(Int) -> Int] = edit s.pop()
+    if none use other
+  d.run(doubled)
+
+pub last(edit s: Queue[Cell[fn(Pos) -> Int]], d: Cell[fn(Int) -> Int]) -> Cell[fn(Pos) -> Int]
+=
+  edit s.pop()
+    if none use d

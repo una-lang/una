@@ -72,3 +72,10 @@ The release workflow stays, for when Actions returns.
 **What does not change.** Rules 1, 2 and 3's archive contents (as ADR 0059 and its amendments read them), and every guarantee and check.
 
 **Cost.** Not applicable: no algorithm and no run-time or check-time work.
+
+## Amendment (2026-12-24): one script prints the publish command
+
+- Status: Accepted (2026-12-25)
+- Issue: #3531
+
+The amendment of 2026-10-02, "local CI and releases", says of `scripts/local-release.sh`: "The script prints the `gh release create` command, and the release notes say that the archives were built locally and from which commit." `scripts/release-publish.sh` prints the command instead, after it has written the release page, so that a release has one command and one page. The page still says that the archives were built locally and from which commit.

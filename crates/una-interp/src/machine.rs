@@ -383,6 +383,8 @@ pub(crate) struct Index<'p> {
     /// 2026-12-11, D): a started task that ends alone with a frame entered at one on its stack,
     /// or at one, writes no `aborted` event and no line on stderr.
     raised: &'p BTreeSet<Span>,
+    /// `Program::silent_starts`.
+    silent: &'p BTreeSet<Span>,
 }
 
 impl<'p> Index<'p> {
@@ -396,6 +398,7 @@ impl<'p> Index<'p> {
             data: BTreeMap::new(),
             tasks: una_core::has_tasks(program),
             raised: &program.raised_calls,
+            silent: &program.silent_starts,
         };
         for module in &program.modules {
             let path = module.path.as_str();
@@ -1058,12 +1061,19 @@ pub(crate) struct Machine<'p, 'w> {
     /// How many of those are not quiet by a timing floor alone, counted the same way: while
     /// one is, an operation appends no event (S-42, #1515, `spec/26 §6` rule 4).
     hushed: u32,
+    /// Whether the task writes no events: it was started at a `start` the checker marked
+    /// (`Program::silent_starts`), or by such a task (ADR 0117 amendment of 2026-12-24, D). It
+    /// is no `quiet` code: its own `start`s are scheduled and counted as ever.
+    silent: bool,
     /// The depths of the task's frames entered at a call under a raised program counter,
     /// innermost last (ADR 0117 amendment of 2026-12-11, D): pushed by [`Machine::enter`] and
     /// popped by [`Machine::leave`], O(1) per call.
     raised_frames: Vec<usize>,
-    /// Whether the task ran too deep with a frame of `raised_frames` on its stack, or at a call
-    /// under a raised program counter: it then ends alone with no `aborted` event and no line
+    /// Whether a task that this one descends from had such a frame on its stack at the `start`
+    /// that led to this one (ADR 0117 amendment of 2026-12-24, S).
+    raised_before: bool,
+    /// Whether the task ran too deep with `raised_before` set, with a frame of `raised_frames`
+    /// on its stack, or at a call under a raised program counter: it then ends alone with no `aborted` event and no line
     /// on stderr (D).
     raised_abort: bool,
     /// The thread's attention word, and its value at the last check point (rule 18).
@@ -1223,7 +1233,9 @@ impl<'p, 'w> Machine<'p, 'w> {
             in_ever: false,
             quiet: 0,
             hushed: 0,
+            silent: false,
             raised_frames: Vec::new(),
+            raised_before: false,
             raised_abort: false,
             word,
             seen: Cell::new(seen),
@@ -1288,9 +1300,11 @@ impl<'p, 'w> Machine<'p, 'w> {
             // A task started under a raised program counter runs under it (`spec/27 §7` rule 3).
             quiet: self.quiet,
             hushed: self.hushed,
+            silent: self.silent,
             // A task's frames start at its `start`: those of the task that started it are not
-            // on its stack (D).
+            // on its stack, and whether one of them hushes its end is kept beside them (S).
             raised_frames: Vec::new(),
+            raised_before: self.raised_before || !self.raised_frames.is_empty(),
             raised_abort: false,
             word: self.word,
             seen: Cell::new(self.seen.get()),
@@ -1547,7 +1561,7 @@ impl<'p, 'w> Machine<'p, 'w> {
         // program counter. O(log n) in the marked calls, and nothing for a program with none.
         let raised = !self.index.raised.is_empty() && self.index.raised.contains(&span);
         if self.depth >= self.max_depth || used > self.stack_budget {
-            self.raised_abort = raised || !self.raised_frames.is_empty();
+            self.raised_abort = raised || self.raised_before || !self.raised_frames.is_empty();
             return Err(Stop::Abort(Abort::Depth {
                 span,
                 limit: self.max_depth,
@@ -1633,9 +1647,18 @@ impl<'p, 'w> Machine<'p, 'w> {
             .any(|scope| scope.cancelled.get())
     }
 
-    /// Holds `event` until it can be written: at once in a streaming task with no operation in
+    /// Whether the task writes no events (`silent`): in a run, not in an example, whose trace
+    /// `expect performed` reads (`spec/08`). O(1).
+    fn no_events(&self) -> bool {
+        self.silent && !self.run.quiet_events.get()
+    }
+
+    /// Holds `event`, unless the task writes none, until it can be written: at once in a streaming task with no operation in
     /// progress and no branch's buffer open (ADR 0117 rule 10).
     fn emit(&mut self, event: Event) {
+        if self.no_events() {
+            return;
+        }
         self.events.push(event);
         self.flush();
     }
@@ -1695,9 +1718,10 @@ impl<'p, 'w> Machine<'p, 'w> {
 
     /// The id of a new instance of the handler `name` installed by `with`. Quiet code counts
     /// none of its installations: their ids read `with:<name>#q`, so whether and how often it
-    /// ran shows in no id (S-41, `spec/26 §6` rule 4). O(log h) for h installed handler names.
+    /// ran shows in no id (S-41, `spec/26 §6` rule 4), and nor does a task that writes no events
+    /// (ADR 0117 amendment of 2026-12-24, D). O(log h) for h installed handler names.
     fn install_id(&mut self, name: &str) -> String {
-        if self.quiet > 0 {
+        if self.quiet > 0 || self.no_events() {
             return crate::concurrency::quiet_install_id(name);
         }
         let count = self.installed(name) + 1;
@@ -2419,6 +2443,12 @@ impl<'p, 'w> Machine<'p, 'w> {
                     // The condition of `for until` is evaluated again before each iteration,
                     // so it is later too, for the body and for the condition itself (#1202).
                     let mark = self.later.len();
+                    // The `on stop` block runs once the iterations end, and its state names are
+                    // binders of its own, so what it reads of the bindings here is what they
+                    // hold now.
+                    if let Some(on_stop) = on_stop {
+                        self.later.push(Later::once(&on_stop.body));
+                    }
                     if let Some(cond) = until {
                         self.later.push(Later {
                             expr: cond,
@@ -3392,6 +3422,7 @@ impl<'p, 'w> Machine<'p, 'w> {
         let k = counts.next(quiet);
         scope.started.set(counts);
         let mut child = self.child(&scope, crate::concurrency::start_name(quiet, k));
+        child.silent |= self.index.silent.contains(&span);
         let bytes = crate::stack_bytes(self.task_depth).unwrap_or(STACK_RESERVE * 2);
         scope.running.set(scope.running.get() + 1);
         self.run.live.set(self.run.live.get() + 1);
@@ -3745,7 +3776,12 @@ impl<'p, 'w> Machine<'p, 'w> {
             }
             Rhs::Declassify { via, arg, span, .. } => {
                 let arg = self.atom(env, arg)?;
-                self.call(via, vec![arg], caps, *span)
+                // The declared result, never a Core tuple (`spec/17 §4`), which no type of the
+                // surface language is.
+                match self.call(via, vec![arg], caps, *span)? {
+                    Value::Tuple(_) => Err(fault("a policy whose result is a tuple")),
+                    value => Ok(value),
+                }
             }
         }
     }
@@ -3893,11 +3929,18 @@ impl<'p, 'w> Machine<'p, 'w> {
         }
     }
 
-    /// A call of a function value.
+    /// A call of a function value. A value that is no function, or a function of another number
+    /// of parameters, is a fault, as in native code (`una-rt`'s `closure_code`): only a compiler
+    /// defect gets there.
     fn apply(&mut self, callee: &Value<'p>, args: Vec<Value<'p>>, span: Span) -> Flow<'p> {
         let Value::Closure(closure) = callee else {
             return Err(fault("a call of a value that is not a function"));
         };
+        if closure.params.len() != args.len() {
+            return Err(fault(
+                "a call of a function value that takes another number of arguments",
+            ));
+        }
         self.enter(span)?;
         let mut env = closure.env.clone();
         env.extend(closure.params.iter().map(|p| p.as_str()).zip(args));
@@ -3949,6 +3992,7 @@ impl<'p, 'w> Machine<'p, 'w> {
         // code, so its operations append no event in any trace; the handler's code runs as
         // before. Natively the runtime starts no event for either (`una_rt::host::event`).
         if (self.hushed > 0 && !self.run.quiet_events.get())
+            || self.no_events()
             || crate::concurrency::is_quiet_install(instance.id())
         {
             return self.serve(&instance, capability, op, args, span);
@@ -3979,7 +4023,9 @@ impl<'p, 'w> Machine<'p, 'w> {
         for (i, value) in args.iter().enumerate() {
             let name = names.get(i).cloned().unwrap_or_else(|| format!("arg{i}"));
             // An argument labeled above `public` is redacted.
-            let label = labels.get(i).cloned().unwrap_or_else(Label::public);
+            let Some(label) = labels.get(i).cloned() else {
+                return Err(fault("an argument of an operation without its label"));
+            };
             // A write that does not fit the budget aborts the run at the operation, before it
             // starts (`spec/11 §7`, #1223).
             let room = |bytes| self.fits(bytes);
@@ -4138,8 +4184,8 @@ impl<'p, 'w> Machine<'p, 'w> {
     fn timeout_event(&mut self) {
         // Quiet code neither observes the deadline nor tells the join it did, so whether the
         // iteration's `timeout` event appears never depends on whether quiet code ran (S-39 L1,
-        // S-42, `spec/26 §6` rule 4).
-        if self.quiet > 0 {
+        // S-42, `spec/26 §6` rule 4), nor on what a task that writes no events did.
+        if self.quiet > 0 || self.no_events() {
             return;
         }
         let Some(deadline) = self.deadline.as_mut() else {
@@ -5802,6 +5848,162 @@ mod tests {
             prim_apply(Prim::Concat, &args),
             Err(Stop::Abort(Abort::Fault { .. }))
         ));
+    }
+
+    #[test]
+    fn a_declassify_of_a_tuple_faults() {
+        // `declassify` gives the declared result of its `via` function, never the Core tuple of
+        // one with an `edit` parameter (`spec/17 §4`), which U2021 keeps out of a policy. The
+        // twin, without the convention, gives its result.
+        let mut sources = una_syntax::SourceDb::new();
+        let span = Span::at(sources.add("a.una", b"module a\n"), 0);
+        let int = || Type::Base {
+            base: Base::Int,
+            refinements: Vec::new(),
+            label: Label::public(),
+        };
+        let pair = Type::Base {
+            base: Base::Tuple(vec![int(), int()]),
+            refinements: Vec::new(),
+            label: Label::public(),
+        };
+        let seven = Expr::Atom {
+            atom: Atom::Int("7".to_owned()),
+            span,
+        };
+        let tuple = Expr::Let {
+            name: "t".to_owned(),
+            ty: pair.clone(),
+            value: Box::new(Bound::Rhs(Rhs::Tuple(vec![
+                Atom::Var("n".to_owned()),
+                Atom::Int("7".to_owned()),
+            ]))),
+            body: Box::new(Expr::Atom {
+                atom: Atom::Var("t".to_owned()),
+                span,
+            }),
+            span,
+            written: false,
+        };
+        let via = |name: &str, edits: usize, result: Type, body: Expr| {
+            Decl::Fun(Box::new(Fun {
+                name: name.to_owned(),
+                type_params: Vec::new(),
+                constraints: Vec::new(),
+                params: vec![("n".to_owned(), int())],
+                result,
+                edits,
+                uses: Vec::new(),
+                uses_of: Vec::new(),
+                locks: Vec::new(),
+                fails: None,
+                error: None,
+                requires: Vec::new(),
+                ensures: Vec::new(),
+                body,
+                span,
+                public: false,
+            }))
+        };
+        let program = Program {
+            modules: vec![una_core::Module {
+                path: "a".to_owned(),
+                decls: vec![
+                    via("with_edit", 1, pair, tuple),
+                    via("plain", 0, int(), seven),
+                ],
+                ..una_core::Module::default()
+            }],
+            ..Program::default()
+        };
+        let declassify = |name: &str| Rhs::Declassify {
+            policy: Path {
+                module: "a".to_owned(),
+                name: "p".to_owned(),
+            },
+            via: Path {
+                module: "a".to_owned(),
+                name: name.to_owned(),
+            },
+            arg: Atom::Int("1".to_owned()),
+            arg_span: span,
+            span,
+        };
+        let (refused, accepted) = (declassify("with_edit"), declassify("plain"));
+        let index = Index::new(&program);
+        let mut world = crate::host::NoWorld;
+        let keys = BTreeMap::new();
+        let mut machine = Machine::new(
+            &index,
+            &mut world,
+            &[],
+            &keys,
+            Limits::depth(8),
+            Clock::real(),
+        );
+        let (env, caps) = (Env::new(), Caps::default());
+        match machine.rhs(&env, &caps, &refused, &int()) {
+            Err(Stop::Abort(Abort::Fault { message, .. })) => {
+                assert!(message.contains("result is a tuple"), "{message}");
+            }
+            _ => panic!("a `declassify` of a tuple did not fault"),
+        }
+        assert!(matches!(
+            machine.rhs(&env, &caps, &accepted, &int()),
+            Ok(value) if is_int(&value, 7)
+        ));
+    }
+
+    #[test]
+    fn an_operation_argument_without_its_label_faults() {
+        // The event of an operation shows or redacts each argument by its static label
+        // (`spec/11 §5`), so one without a label stops the run before the operation starts.
+        let program = Program::default();
+        let index = Index::new(&program);
+        let mut sources = una_syntax::SourceDb::new();
+        let span = Span::at(sources.add("a.una", b"module a\n"), 0);
+        let unit = Type::Base {
+            base: Base::Unit,
+            refinements: Vec::new(),
+            label: Label::public(),
+        };
+        let print = |labels: Vec<Label>| Rhs::Op {
+            cap: "console".to_owned(),
+            capability: "Console".to_owned(),
+            capability_path: Path {
+                module: una_core::HOST_MODULE.to_owned(),
+                name: "Console".to_owned(),
+            },
+            op: "print".to_owned(),
+            args: vec![Atom::Text("a".to_owned())],
+            arg_spans: vec![span],
+            labels,
+            outcome: Label::public(),
+            span,
+        };
+        let (refused, accepted) = (print(Vec::new()), print(vec![Label::public()]));
+        let mut world = crate::host::NoWorld;
+        let keys = BTreeMap::new();
+        let mut machine = Machine::new(
+            &index,
+            &mut world,
+            &[],
+            &keys,
+            Limits::depth(8),
+            Clock::real(),
+        );
+        let console = Instance::Host {
+            id: "host:Console".to_owned(),
+        };
+        let caps: Caps<'_> = Rc::new(BTreeMap::from([("console", Rc::new(console))]));
+        let env = Env::new();
+        match machine.rhs(&env, &caps, &refused, &unit) {
+            Err(Stop::Abort(Abort::Fault { message, .. })) => {
+                assert!(message.contains("without its label"), "{message}");
+            }
+            _ => panic!("an argument without its label did not fault"),
+        }
+        assert!(machine.rhs(&env, &caps, &accepted, &unit).is_ok());
     }
 
     #[test]

@@ -1,0 +1,20 @@
+-- test: the `via` compares with a `secret` constant in a `for` loop of 2000 steps whose body only picks a value: it makes the same calls and the same steps whatever the constant is, so it is accepted
+-- spec: spec/27 §8
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  const t = shown(1)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start job()
+  @console.print("end")

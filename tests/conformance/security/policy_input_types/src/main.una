@@ -1,0 +1,28 @@
+-- test: a policy releases only a value of its `from` type: an unproven element is refuted and a refined one accepted
+-- spec: spec/07 §5
+-- expect: error U5001 at src/main.una:11:3
+module main
+
+import release (Small, show_small)
+
+narrow_bad(edit k: Int, xs: List[secret Int]) -> List[secret Small]
+=
+  k = 1
+  xs
+
+narrow_ok(edit k: Int, xs: List[secret Small]) -> List[secret Small]
+=
+  k = 1
+  xs
+
+pub show_each(xs: List[secret Int], ps: List[secret Small]) -> Int
+=
+  var k = 0
+  const ys = narrow_bad(edit k, xs)
+  const zs = narrow_ok(edit k, xs: ps)
+  var total = 0
+  for y in ys
+    total = total + show_small(y)
+  for z in zs
+    total = total + show_small(z)
+  total + k

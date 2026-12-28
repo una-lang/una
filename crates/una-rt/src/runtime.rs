@@ -1188,11 +1188,18 @@ pub(crate) struct State {
     /// In a task, the abort that stopped it, U6003, U6004 or U6005, which its block reports.
     pub(crate) stopped: Option<(Code, Location, String)>,
     /// How many of the task's frames were entered at a call under a raised program counter
-    /// ([`enter_raised`], ADR 0117 amendment of 2026-12-11, D).
+    /// ([`enter_raised`], ADR 0117 amendment of 2026-12-11, D), those of the tasks that run its
+    /// block or that it descends from included, at the block or the `start` that led to it
+    /// (amendment of 2026-12-24, S).
     raised: usize,
-    /// Whether the task ran too deep while `raised` was above 0: it then ends alone with no
-    /// `aborted` event and no line on stderr (D).
+    /// Whether the task, or a task of a block it runs, ran too deep while `raised` was above 0:
+    /// a started task then ends alone with no `aborted` event and no line on stderr (D).
     pub(crate) raised_stop: bool,
+    /// Whether the task writes no events, so that `trace` is `None`: it was started at a `start`
+    /// the checker marked (`Program::silent_starts`), or runs under such a task (ADR 0117
+    /// amendment of 2026-12-24, D). It is no `quiet` code: its own `start`s are scheduled and
+    /// counted as ever.
+    pub(crate) silent: bool,
     /// Whether the thread's task runs the body of a `for ever`, callees included: its `Http`
     /// operations are interruptible there (ADR 0116 rule 14). A task starts outside one.
     pub(crate) in_ever: bool,
@@ -1278,6 +1285,11 @@ pub(crate) struct TaskTemplate {
     quiet: u32,
     /// Its `hushed` count (S-42).
     pub(crate) hushed: u32,
+    /// Its `raised` count (D): that of the task that runs the block or the `start`, at it
+    /// (amendment of 2026-12-24, S).
+    raised: usize,
+    /// Whether the tasks write no events (`State::silent`).
+    silent: bool,
     /// The holder number of the task's reply rights: the block's task's, and a fresh one for a
     /// started task, set by `start` ([`crate::serve`]).
     pub(crate) serve_task: u64,
@@ -1367,6 +1379,8 @@ impl State {
             streaming: false,
             quiet: self.quiet,
             hushed: self.hushed,
+            raised: self.raised,
+            silent: self.silent,
             serve_task: self.serve_task,
         }
     }
@@ -1392,10 +1406,12 @@ impl State {
     /// What the tasks of the `tasks` statement at `site` start from (`spec/27 §7`): the
     /// template of [`State::for_tasks`], whose tasks write their events as they happen, with
     /// the depth limit of `--task-depth` below the `start`, within the run's, and a stack sized
-    /// from it (ADR 0117 rule 2).
-    pub(crate) fn for_start(&mut self, site: usize) -> TaskTemplate {
+    /// from it (ADR 0117 rule 2). With `silent`, they write no events.
+    pub(crate) fn for_start(&mut self, site: usize, silent: bool) -> TaskTemplate {
         let mut template = self.for_tasks(site);
         template.streaming = true;
+        template.silent |= silent;
+        template.tracing &= !silent;
         let left = template
             .max_depth
             .saturating_sub(template.depth)
@@ -2619,6 +2635,7 @@ pub fn start(args: &[String], meta: &str, entry: impl FnOnce() -> i64 + Send + '
         stopped: None,
         raised: 0,
         raised_stop: false,
+        silent: false,
         in_ever: false,
         quiet: 0,
         hushed: 0,
@@ -3200,7 +3217,10 @@ pub fn enter(site: usize) -> i64 {
         let message = if depth >= state.max_depth || used > state.stack_budget {
             // ADR 0117 amendment of 2026-12-11 (D): a frame entered under a raised program
             // counter, or this call, which [`enter_raised`] counted, hushes the task's end.
-            state.raised_stop = state.raised > 0;
+            // A task that has stopped keeps its first reason, and this with it.
+            if state.stopped.is_none() {
+                state.raised_stop = state.raised > 0;
+            }
             format!(
                 "this call exceeds the maximum call depth of {}",
                 state.max_depth
@@ -3384,7 +3404,10 @@ pub fn operation_end() {
 }
 
 /// An abort with `message` at `location`: in a task, recorded for its block, which the task
-/// stops to reach; in `main`'s thread, the state to end the run with.
+/// stops to reach; in `main`'s thread, the state to end the run with. A task that has stopped
+/// keeps the first reason: what its code does on the way to its end, with the word a stopped
+/// operation gave, says nothing of why it stopped, and a call past the depth must not make a
+/// task that an internal error stopped one that ends alone (`crate::started`).
 fn stop_or_abort(
     cell: &mut Option<State>,
     code: Code,
@@ -3393,13 +3416,13 @@ fn stop_or_abort(
 ) -> Option<(State, Code, Location, String)> {
     match cell {
         Some(state) if !state.path.is_empty() => {
-            state.stopped = Some((code, location, message));
+            state.stopped.get_or_insert((code, location, message));
             None
         }
         // In a run that serves, the root stops as a task does, and ends the run with the abort
         // once its tasks have ended (`crate::serve`).
         Some(state) if crate::serve::defer_abort(code, &location, &message, true) => {
-            state.stopped = Some((code, location, message));
+            state.stopped.get_or_insert((code, location, message));
             None
         }
         _ => take_state(cell).map(|state| (state, code, location, message)),
@@ -3471,8 +3494,9 @@ pub(crate) fn enter_task(template: &TaskTemplate, path: String, entry: Cancel) {
         shielded: template.shielded,
         operations: Vec::new(),
         stopped: None,
-        raised: 0,
+        raised: template.raised,
         raised_stop: false,
+        silent: template.silent,
         in_ever: false,
         quiet: template.quiet,
         hushed: template.hushed,
@@ -3487,13 +3511,15 @@ pub(crate) fn enter_task(template: &TaskTemplate, path: String, entry: Cancel) {
 }
 
 /// What a task reports to its block when its code has ended (ADR 0113 rule 3): its events, the
-/// handlers it installed, its first failed write and the abort that stopped it, taken from its
-/// state, which stays installed for the export of its value.
+/// handlers it installed, its first failed write, the abort that stopped it, and whether it ran
+/// too deep under a raised program counter (D), taken from its state, which stays installed for
+/// the export of its value.
 pub(crate) type Report = (
     Vec<Event>,
     BTreeMap<String, usize>,
     Option<io::Error>,
     Option<(Code, Location, String)>,
+    bool,
 );
 
 /// Takes the report of the task the thread runs out of its state.
@@ -3504,8 +3530,17 @@ pub(crate) fn take_report() -> Option<Report> {
             std::mem::take(&mut state.installs),
             state.failed_write.take(),
             state.stopped.clone(),
+            state.raised_stop,
         )
     })
+}
+
+/// A task of a block ran too deep under a raised program counter, and its abort is about to
+/// stop the task that runs the block: that task ends in turn as if it had run too deep there
+/// itself (`spec/27 §7` rule 4; ADR 0117 amendment of 2026-12-11, D), as in the interpreter,
+/// which runs both on one stack. O(1).
+pub(crate) fn raised_in_block() {
+    with_state(|state| state.raised_stop = true);
 }
 
 /// Consumes a pending raise of the thread's attention word without acting on it, as a check
@@ -3583,6 +3618,7 @@ pub(crate) fn install_test_state_as(path: String, tracing: bool, file: String) {
         stopped: None,
         raised: 0,
         raised_stop: false,
+        silent: false,
         in_ever: false,
         quiet: 0,
         hushed: 0,

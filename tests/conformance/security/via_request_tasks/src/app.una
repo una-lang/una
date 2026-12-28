@@ -1,0 +1,29 @@
+-- test: the same program as `via_request_race_constant` with the request in a started task of a `tasks` statement that the `via` runs: a request that the statement can leave running counts all that the `via` can hold
+-- spec: spec/26 §7
+-- expect: error U4001 at src/app.una:20:3
+module app
+
+import release (shown)
+import std.host (Console)
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+in_time() -> internal Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @http: Http[get]
+=
+  const key: Int = 9
+  const a = shown(key)
+  const ok: internal Bool = in_time()
+  @console.print("done")

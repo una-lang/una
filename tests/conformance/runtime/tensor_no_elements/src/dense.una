@@ -1,0 +1,27 @@
+-- test: a tensor with a length of 0 has no elements on whichever axis the 0 is, also after lengths whose product does not fit a machine word: its sum is 0.0, it renders, it equals its compact copy, and a sum along another axis has no elements
+-- spec: spec/29 §17
+-- grant: console
+-- expect: run-output "first 0.0 tensor(shape: [0, 1099511627776, 1099511627776], elements: [])"
+-- expect: run-output "middle 0.0 tensor(shape: [1099511627776, 0, 1099511627776], elements: [])"
+-- expect: run-output "last 0.0 tensor(shape: [1099511627776, 1099511627776, 0], elements: [])"
+-- expect: run-output "same true true 0"
+-- expect: run-output "axis tensor(shape: [1099511627776, 0], elements: []) 0.0"
+-- expect: run-output "rest tensor(shape: [1099511627776, 1099511627776, 0], elements: []) 0.0"
+module dense
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const first = tensor_filled(shape: [0, 1099511627776, 1099511627776], value: 1.0)
+  @console.print("first {first.sum()} {first}")
+  const middle = first.permute(axes: [1, 0, 2])
+  @console.print("middle {middle.sum()} {middle}")
+  const last = first.permute(axes: [1, 2, 0])
+  @console.print("last {last.sum()} {last}")
+  const seen = last.fold(initial: 0, step: fn(n, x) -> n + 1)
+  @console.print("same {last.compact() == last} {last.all_finite()} {seen}")
+  const along = last.sum(axis: 0)
+  @console.print("axis {along} {along.sum()}")
+  const four = tensor_filled(shape: [0, 1, 1099511627776, 1099511627776], value: 1.0)
+  const rest = four.permute(axes: [1, 2, 3, 0]).sum(axis: 0)
+  @console.print("rest {rest} {rest.sum()}")

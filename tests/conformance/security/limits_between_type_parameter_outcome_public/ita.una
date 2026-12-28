@@ -1,0 +1,8 @@
+ita limits_between_type_parameter_outcome_public
+  version 0.1.0
+  edition 0.5
+
+run
+  grants
+    http "http://127.0.0.1:9" get
+      at most 1 per minute

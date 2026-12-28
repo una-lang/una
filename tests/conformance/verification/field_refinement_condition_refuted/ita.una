@@ -1,0 +1,8 @@
+ita field_refinement_condition_refuted
+  version 0.1.0
+  edition 0.5
+
+run
+  entry gate
+  grants
+    console

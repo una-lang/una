@@ -1,0 +1,84 @@
+-- test: the lambdas given to `uses of` parameters are checked after the other arguments, in the order they are written, and an argument that chooses one with `if` is among them: when its condition, or a branch that makes the function, raises the depth floor, the `public` print of a lambda written before it is U4002, in parentheses and in a lambda inside another too (ADR 0117 amendment of 2026-12-24; spec/04 §4 rule 5; spec/27 §8 rule 5); the twin `security/task_depth_argument_lambda_chosen_public` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:48:26
+-- expect: error U4002 at src/order.una:54:26
+-- expect: error U4002 at src/order.una:60:40
+-- expect: error U4002 at src/order.una:68:26
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+flat(key: internal Int) -> Bool = size(deep(key * 30)) == 0
+
+tell(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+same(k: Int) -> Int = k
+
+next(k: Int) -> Int = k + 1
+
+adder(n: Int) -> fn(Int) -> Int = fn(i: Int) -> i + n
+
+both(f: fn(Int) -> Int, n: Int) -> Int
+  uses of f
+=
+  f(n)
+
+two(f: fn(Int) -> Int, g: fn(Int) -> Int) -> Int
+  uses of f
+  uses of g
+=
+  const a = f(1)
+  const b = g(2)
+  a + b
+
+chosen(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = two(fn(i) -> tell(i), g: if flat(key) then fn(i) -> same(i) else fn(i) -> next(i))
+  unit
+
+in_parentheses(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = two(fn(i) -> tell(i), g: (if flat(key) then fn(i) -> same(i) else fn(i) -> next(i)))
+  unit
+
+nested(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = two(fn(i) -> both(fn(j) -> tell(j), n: i),
+    g: if flat(key) then fn(i) -> same(i) else fn(i) -> next(i)
+  )
+  unit
+
+made(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = two(fn(i) -> tell(i),
+    g: if size(key) > 0 then fn(i) -> same(i) else adder(size(deep(key * 30)))
+  )
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 1
+  tasks
+    start chosen(key)
+  tasks
+    start in_parentheses(key)
+  tasks
+    start nested(key)
+  tasks
+    start made(key)

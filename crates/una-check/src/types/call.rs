@@ -2,6 +2,7 @@
 //! function values, policies and capability operations, field access and method-call syntax
 //!, and constructors (U2009).
 
+use una_core::flow::Variance;
 use una_diag::{Code, Escape, ObligationKind};
 use una_project::Edition;
 use una_syntax::Span;
@@ -10,9 +11,10 @@ use una_syntax::ast::{Arg, Convention, Expr, ExprKind, Ident};
 use super::Report;
 use super::check::{Checker, Role, Site};
 use super::closest;
-use super::crossing::{Granting, Node, Owner};
+use super::crossing::{Node, Owner};
 use super::env::{Entity, FieldDef, FnAst, FnDef, FnKind, ParamDef};
 use super::expr::count;
+use super::granting::Granting;
 use super::label::Label;
 use super::records::Res;
 use super::shared::Flagged as _;
@@ -29,7 +31,7 @@ impl<'a> Checker<'_, 'a, '_> {
     pub(crate) fn field(&mut self, target: &Expr, name: &Ident, span: Span, site: Site) -> Ty {
         let target_ty = self.expr(target, None);
         let field = self.name(name);
-        let resolved = self.resolve(&target_ty);
+        let resolved = self.resolve_unlabeled(&target_ty);
         // `.len` and fields take the target's top label.
         let labeled = self.labeled(&target_ty);
         let top = labeled.top_label();
@@ -280,7 +282,7 @@ impl<'a> Checker<'_, 'a, '_> {
             None => self.expr(target, None),
         };
         let method = self.name(name);
-        let resolved = self.resolve(&target_ty);
+        let resolved = self.resolve_unlabeled(&target_ty);
         // The receiver's labels are read only for a field of that name (#3101).
         let has_field = self
             .record_field(self.shape_labeled(&target_ty).unlabeled(), method)
@@ -291,7 +293,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 self.record_field(labeled.unlabeled(), method)
                     .map(|ty| ty.with_label(&labeled.top_label()))
             })
-            && matches!(self.resolve(&field_ty), Ty::Fn(_))
+            && matches!(self.resolve_unlabeled(&field_ty), Ty::Fn(_))
         {
             self.outside_rl(span, || format!("call of field `{method}`"));
             let ty = self.call_value(
@@ -420,9 +422,10 @@ impl<'a> Checker<'_, 'a, '_> {
                 .insert((una_project::ledger::Construct::MapUpdate, span));
             self.outside_rl(span, || format!("the method `{method}`"));
             self.receiver_marker = Some((marker, target.clone()));
+            let before = self.recorded();
             let ty = self.call_function(id, Some((target.span, target_ty)), args, span, site);
             self.receiver_marker = None;
-            self.update_flows(target.span, args, span);
+            self.update_flows(target.span, args, before);
             return ty;
         }
         // Edition 0.4: `update` on a hash map, the hidden function of `std.collections` (ADR
@@ -433,9 +436,10 @@ impl<'a> Checker<'_, 'a, '_> {
         {
             self.outside_rl(span, || format!("the method `{method}`"));
             self.receiver_marker = Some((marker, target.clone()));
+            let before = self.recorded();
             let ty = self.call_function(id, Some((target.span, target_ty)), args, span, site);
             self.receiver_marker = None;
-            self.update_flows(target.span, args, span);
+            self.update_flows(target.span, args, before);
             return ty;
         }
         match self.env.lower(self.module, method) {
@@ -463,16 +467,24 @@ impl<'a> Checker<'_, 'a, '_> {
         }
     }
 
-    /// The stores of `edit m.update(key:, initial:, change:)` on a map or a hash map at `span`,
+    /// The stores of `edit m.update(key:, initial:, change:)` on a map or a hash map,
     /// for their pending `refinement` obligations (ADR 0119 rules 12 and 18, ADR 0103 rule 3,
-    /// #2814): elaboration binds the initial value at the map's value type, at the call, and
-    /// the `with` stores the result of `change` there, at `change`. The receiver at
-    /// `receiver` has the map's type, recorded when it was checked.
-    fn update_flows(&mut self, receiver: Span, args: &[Arg], span: Span) {
+    /// #2814): elaboration binds the initial value at the map's value type, at `initial`, gives
+    /// `change` a value of that type, at `initial`, and the `with` stores the result of `change`
+    /// there, at `change`. The receiver at `receiver` has the map's type, recorded when it was
+    /// checked. `before` is [`Self::recorded`] before the call: the flow of `change` into the
+    /// hidden function's parameter is none of these, so what the call recorded there goes.
+    /// Linear in what the call recorded.
+    fn update_flows(&mut self, receiver: Span, args: &[Arg], before: (usize, usize)) {
         if self.pass != super::authority::Pass::Check {
             return;
         }
-        let Some(map) = self.records.types.get(&receiver).map(|ty| self.resolve(ty)) else {
+        let Some(map) = self
+            .records
+            .types
+            .get(&receiver)
+            .map(|ty| self.resolve_unlabeled(ty))
+        else {
             return;
         };
         let value = match map.unlabeled() {
@@ -486,24 +498,64 @@ impl<'a> Checker<'_, 'a, '_> {
         let found = |checker: &Self, name: &str| {
             args.iter()
                 .find(|arg| {
-                    arg.label
-                        .as_ref()
-                        .is_some_and(|label| checker.name(label) == name)
+                    // A variable passed under its own name needs no label (`spec/02 §4`).
+                    let written = match (&arg.label, &arg.value.kind) {
+                        (Some(label), _) => Some(label),
+                        (None, ExprKind::Name(variable)) => Some(variable),
+                        (None, _) => None,
+                    };
+                    written.is_some_and(|written| checker.name(written) == name)
                 })
                 .and_then(|arg| {
                     let ty = checker.records.types.get(&arg.value.span)?;
-                    Some((arg.value.span, checker.resolve(ty)))
+                    Some((arg.value.span, checker.resolve_unlabeled(ty)))
                 })
         };
-        if let Some((_, initial)) = found(self, "initial") {
-            self.record_flow(span, &value, &initial);
+        let refined = value.refinements().is_some_and(|own| !own.is_empty());
+        let initial = found(self, "initial");
+        if let Some((at, initial)) = &initial {
+            self.record_flow(*at, &value, initial);
+            if refined {
+                self.obligation(ObligationKind::Refinement, *at, None);
+            }
         }
         if let Some((at, change)) = found(self, "change")
             && let Ty::Fn(change) = change.unlabeled()
         {
+            if let (Some((initial, _)), Some(param)) = (&initial, change.params.first()) {
+                self.record_flow(*initial, param, &value);
+            }
+            // The three flows are all there are: `change` is not itself a value that flows into
+            // the parameter of a function.
+            let flows = &mut self.records.refined_flows;
+            let own = flows.split_off(before.0.min(flows.len()));
+            flows.extend(own.into_iter().filter(|flow| flow.span != at));
+            let sites = &mut self.findings.obligations;
+            let own = sites.split_off(before.1.min(sites.len()));
+            sites.extend(
+                own.into_iter()
+                    .filter(|(kind, span, _)| *kind != ObligationKind::Refinement || *span != at),
+            );
+            if let Some((initial, _)) = initial
+                && !change.refinements.param(0).is_empty()
+            {
+                self.obligation(ObligationKind::Refinement, initial, None);
+            }
             let result = change.result.clone();
             self.record_flow(at, &value, &result);
+            if refined {
+                self.obligation(ObligationKind::Refinement, at, None);
+            }
         }
+    }
+
+    /// How many flows and pending obligations are recorded so far, for a call or a statement
+    /// that replaces some of its own.
+    pub(crate) fn recorded(&self) -> (usize, usize) {
+        (
+            self.records.refined_flows.len(),
+            self.findings.obligations.len(),
+        )
     }
 
     /// Checks arguments that belong to no parameter, for the diagnostics inside them.
@@ -544,6 +596,8 @@ impl<'a> Checker<'_, 'a, '_> {
                     // A parameter that an `of` clause names runs the effects of its argument
                     // (ADR 0062).
                     let own = self.top_of(&ty);
+                    // Its effects run after the arguments, as those of a named call do.
+                    let outer = self.depth_call();
                     // ADR 0123 rule 5: a `uses of` parameter called in a branch (U3033).
                     if self.of_param(name).is_some() {
                         self.branch_server_of_param(name, ident.span);
@@ -557,7 +611,10 @@ impl<'a> Checker<'_, 'a, '_> {
                     if self.uses_of_param(name) {
                         self.every_condition(span);
                     }
-                    return self.call_value(&ty, args, span, &format!("`{name}`"), site, of, index);
+                    let result =
+                        self.call_value(&ty, args, span, &format!("`{name}`"), site, of, index);
+                    self.depth_arguments(outer);
+                    return result;
                 }
                 match self.env.lower(self.module, name) {
                     Some(Entity::Function(id)) => {
@@ -845,13 +902,19 @@ impl<'a> Checker<'_, 'a, '_> {
         if self.pass != super::authority::Pass::Check {
             return;
         }
-        let (expected, found) = (self.resolve(expected), self.resolve(found));
+        let (expected, found) = (
+            self.resolve_unlabeled(expected),
+            self.resolve_unlabeled(found),
+        );
         // ADR 0037 rule 2: a refinement of a function type that the flow does not carry over
         // is a pending `refinement` obligation at the value. A lambda's written parameter types
         // are the lambda's own flow, recorded by [`Checker::lambda`].
         // A join whose expected type is given flows branch by branch, each at its own span
         // (ADR 0103, amendment of 2026-12-20, item 1): none of these is the whole join's.
-        if !param && !self.branch_joins.contains(&span) && refinement_flow(&expected, &found) {
+        if !param
+            && !self.branch_joins.contains(&span)
+            && refinement_flow(&expected, &found, &self.env.kind_labels)
+        {
             self.obligation(ObligationKind::Refinement, span, None);
         }
         let direct = matches!(expected, Ty::Fn(_));
@@ -1071,6 +1134,9 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         self.call_fact(id, span);
         self.via_site(id, span, true);
+        // The call's effects run after its arguments, which may raise the depth floor: those
+        // that pass here are checked again once the arguments are (`depth_arguments` below).
+        let outer = self.depth_call();
         self.call_under_pc(
             span,
             &callee,
@@ -1123,6 +1189,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 self.summary_needs(Owner::Node(Node::Function(via)), &granted, level);
             }
             let result = self.call_policy(id, &def, &callee, receiver, args, span);
+            self.depth_arguments(outer);
             if let Some(boundary) = crossing {
                 let granting = Granting {
                     release: (!trusted_policy).then_some(span),
@@ -1179,8 +1246,7 @@ impl<'a> Checker<'_, 'a, '_> {
         }
         // ADR 0093 rule 5: what the arguments of a call into a boundary grant it.
         if crossing.is_some() {
-            let granting = self.granting_here(span);
-            self.granting.push(granting);
+            self.granting.open(span, self.lambda_depth);
         }
         let has_receiver = receiver.is_some();
         let checked = self.arguments(
@@ -1193,6 +1259,7 @@ impl<'a> Checker<'_, 'a, '_> {
             span,
             def.module,
         );
+        self.depth_arguments(outer);
         // ADR 0116 IF5 item 4 (#1023): a prelude function that applies a function argument
         // runs code known at the call only when every argument that may hold a function is a
         // lambda written at the call for a parameter of function type, which the timing label
@@ -1207,7 +1274,7 @@ impl<'a> Checker<'_, 'a, '_> {
         // bindings, charged once the arguments are typed (#615).
         self.passed_conditions(id, has_receiver, args, span, level);
         if let Some(boundary) = crossing {
-            let granting = self.granting.pop().unwrap_or_default();
+            let granting = self.granting.close();
             self.cross(
                 boundary,
                 &format!("the call of {callee}"),
@@ -1264,6 +1331,18 @@ impl<'a> Checker<'_, 'a, '_> {
         {
             result
         } else {
+            // The place of an `edit` argument fixes its type argument, refinement included, so
+            // the value that such a call gives flows from the type at those arguments, as tier 1
+            // compares it.
+            if self.pass == super::authority::Pass::Check
+                && !synthesizes
+                && def
+                    .params
+                    .iter()
+                    .any(|param| param.convention == Some(Convention::Edit))
+            {
+                self.edit_results.insert(span, result.clone());
+            }
             self.refined_vars_at_base(&result)
         };
         let decided = self.decided_callbacks(&callee, span, &needs, call_fails.is_some(), &checked);
@@ -1271,8 +1350,9 @@ impl<'a> Checker<'_, 'a, '_> {
         // under a raised program counter. Only edition 0.1 raises a call so, and no construct
         // that appends events of its own exists there, so this is defensive (round 4).
         self.quiet_call_site_under(span, id, &decided);
+        self.callback_call(span, id, &def, &checked);
         // `spec/27 §8` rule 5: a check point of the schedule of started tasks (#1684).
-        self.switch_call(span, id, &def, &checked);
+        self.switch_call(span, id, &def, &subst, &checked);
         let result = if prelude_labeled(self.env.prelude, &def)
             || collections_labeled(self.env.collections, &def)
         {
@@ -1401,7 +1481,7 @@ impl<'a> Checker<'_, 'a, '_> {
                 }
                 None => label = label.join(&self.deep(&found)),
             }
-            if matches!(self.resolve(&expected), Ty::Fn(_)) {
+            if matches!(self.resolve_unlabeled(&expected), Ty::Fn(_)) {
                 functions.push((span, found, expected, param));
             }
         }
@@ -1701,7 +1781,7 @@ impl<'a> Checker<'_, 'a, '_> {
         self.depth_mark(span, &Label::public());
         if let (Some(value), Some(found)) = (value, &found) {
             let checked = [(value, found.clone(), expected.clone(), "")];
-            self.switch_call(span, id, def, &checked);
+            self.switch_call(span, id, def, &[], &checked);
         }
         if let (Some(value), Some(from), Some(found)) = (value, &from, found) {
             self.flow(
@@ -2095,8 +2175,10 @@ impl<'a> Checker<'_, 'a, '_> {
             && self.edition() >= Edition::V0_4
         {
             self.clock_site(span);
-            match self.env.clock_timing.get(&span) {
-                Some(label) if !label.is_public() => result.raise_deep(label),
+            match self.env.clock_timing.get(&span).cloned() {
+                Some(label) if !label.is_public() => {
+                    result.raise_deep(&self.own_timing(span, label))
+                }
                 _ => result,
             }
         } else {
@@ -2407,7 +2489,34 @@ impl<'a> Checker<'_, 'a, '_> {
         self.ordered(span, order);
         // Lambdas are checked last, so the other arguments fix the types their parameters
         // take (`spec/03 §7`).
-        for (arg, target) in lambdas_last(args, &targets) {
+        let last: Vec<bool> = args
+            .iter()
+            .zip(&targets)
+            .map(|(arg, target)| {
+                is_lambda(&arg.value)
+                    || (gives_lambda(&arg.value)
+                        && of_callee
+                            .as_ref()
+                            .zip(*target)
+                            .is_some_and(|(of, target)| of.names(target)))
+            })
+            .collect();
+        let last = |index: usize| last.get(index) == Some(&true);
+        let in_order = lambdas_last(args, &targets, last);
+        let waits_from = self.of_pending.len();
+        // An argument checked after those written after it is still evaluated where it is
+        // written, before a `take` in them: the bindings taken there, by its position.
+        let mut taken_there = TakenThere::new(
+            (0..args.len())
+                .filter(|index| {
+                    last(*index) && args.get(*index).is_some_and(|arg| !is_lambda(&arg.value))
+                })
+                .collect(),
+        );
+        for (position, (index, arg, target)) in in_order.iter().copied().enumerate() {
+            if !last(index) {
+                taken_there.before(index, || self.taken_state());
+            }
             let Some(param) = target.and_then(|target| params.get(target)) else {
                 self.expr(&arg.value, None);
                 continue;
@@ -2435,43 +2544,37 @@ impl<'a> Checker<'_, 'a, '_> {
             self.ctx.argument = true;
             self.prelude_argument = module == self.env.prelude;
             let slot = target.and_then(|target| {
-                of_callee
-                    .as_ref()
-                    .and_then(|of| self.of_slot(of, target, &checked, params, span))
+                let of = of_callee.as_ref()?;
+                if !of.names(target) {
+                    return None;
+                }
+                let waiting = in_order.get(position + 1..).unwrap_or_default();
+                self.of_slot(of, target, &checked, waiting, params, span)
             });
-            let of_kind = slot.as_ref().and_then(|slot| slot.kind.clone());
-            let of_uses = slot.as_ref().is_some_and(|slot| slot.uses);
-            let of_fails = slot.as_ref().is_some_and(|slot| slot.fails);
-            let raise = slot.as_ref().map(|slot| slot.raise.clone());
-            let by_result = slot.as_ref().is_some_and(|slot| slot.by_result);
-            let source = slot.as_ref().map(|slot| slot.source.clone());
-            let is_slot = slot.is_some();
-            self.of_argument = slot;
+            self.of_argument = slot.clone();
             // ADR 0093 rules 5 and 8: an argument of a call into a boundary that is a named
             // function grants the boundary what the function uses and runs; a lambda grants
             // what its body does, collected as it is checked.
             let crossing = self.crossing_arguments(span);
             let named = crossing && self.named_function(&arg.value);
             self.granting_direct = named;
+            let taken_now = taken_there.at(index).map(|there| {
+                let now = self.taken_state();
+                self.restore_taken(&there);
+                now
+            });
             let mut found = self.expr_as(&arg.value, Some(&expected), role);
+            if let Some(mut now) = taken_now {
+                self.merge_taken(&mut now);
+                self.restore_taken(&now);
+            }
             self.prelude_argument = false;
-            if is_slot {
+            if let Some(slot) = slot {
                 // Not consumed by a lambda or a parameter passed on: a function value, whose
                 // effects and failures the callee performs at this argument.
                 if self.of_argument.take().is_some() {
                     let named_value = self.named_function(&arg.value);
-                    found = self.of_function_value(
-                        arg.value.span,
-                        &found,
-                        named_value,
-                        of_uses,
-                        of_fails,
-                        of_kind.as_ref(),
-                        &raise.unwrap_or_else(Label::public),
-                        by_result,
-                        &source.unwrap_or(super::effects::OfRaise::Public),
-                        span,
-                    );
+                    found = self.of_function_value(arg.value.span, &found, named_value, &slot);
                 }
             }
             self.granting_direct = false;
@@ -2501,6 +2604,12 @@ impl<'a> Checker<'_, 'a, '_> {
                 self.obligation(ObligationKind::Refinement, arg.value.span, origin);
             }
             checked.push((arg.value.span, found, expected, param.name));
+        }
+        // Every argument that decides the label a callback runs under is checked now, whatever
+        // the order they are written in.
+        let pending = self.of_pending.split_off(waits_from);
+        if let Some(of) = &of_callee {
+            self.settle_pending(of, pending, &checked, params, span);
         }
         // Every argument is typed, so the parameters' types have their final labels: a later
         // argument may raise the label of a type variable that an `edit` place takes back.
@@ -2534,7 +2643,6 @@ impl<'a> Checker<'_, 'a, '_> {
         // and the earlier arguments that are neither lambdas nor `edit` or `take` arguments
         // count here. O(t · n) for t `take` arguments.
         if self.edition() >= Edition::V0_6 {
-            let is_lambda = |expr: &Expr| matches!(expr.kind, ExprKind::Lambda { .. });
             for (index, arg) in args.iter().enumerate() {
                 if arg.marker != Some(Convention::Take) {
                     continue;
@@ -2994,6 +3102,17 @@ impl<'a> Checker<'_, 'a, '_> {
         }
     }
 
+    /// `bare`, the kind's argument `ty` without its top label, as a constructor hints it to a
+    /// literal: with the symbolic labels that a returned value keeps
+    /// ([`Checker::returned_hint`]).
+    fn argument_hint(&self, ty: &Ty, bare: Ty, returned: bool) -> Ty {
+        if self.hints_symbols(returned) {
+            bare.with_label(&self.own_symbols(&ty.top_label()))
+        } else {
+            bare
+        }
+    }
+
     /// Whether `expr` is an integer literal, possibly negated, a constructor application or a
     /// list literal, whose type an expected type decides.
     fn literal_or_constructor(expr: &Expr) -> bool {
@@ -3041,6 +3160,7 @@ impl<'a> Checker<'_, 'a, '_> {
         span: Span,
         labeled: bool,
     ) -> Label {
+        let returned = std::mem::take(&mut self.at_return);
         let Some(def) = self.env.kinds.get(kind) else {
             return Label::public();
         };
@@ -3199,7 +3319,8 @@ impl<'a> Checker<'_, 'a, '_> {
         self.ordered(span, targets.clone());
         let mut flows = Vec::new();
         let mut values = Vec::new();
-        for (arg, target) in lambdas_last(args, &targets) {
+        let last = |index: usize| args.get(index).is_some_and(|arg| is_lambda(&arg.value));
+        for (_, arg, target) in lambdas_last(args, &targets, last) {
             let Some(field) = target.and_then(|target| fields.get(target)) else {
                 self.expr(&arg.value, None);
                 continue;
@@ -3223,9 +3344,12 @@ impl<'a> Checker<'_, 'a, '_> {
                     Ty::Param(param) => hint
                         .get(*param)
                         .filter(|ty| !holds_var(ty))
-                        .map(|ty| ty.unlabeled().clone()),
+                        .map(|ty| self.argument_hint(ty, ty.unlabeled().clone(), returned)),
                     base if holds_param(base) => {
-                        let hint: Vec<Ty> = hint.iter().map(without_top_label).collect();
+                        let hint: Vec<Ty> = hint
+                            .iter()
+                            .map(|ty| self.argument_hint(ty, without_top_label(ty), returned))
+                            .collect();
                         Some(base.substitute(&hint)).filter(|ty| !holds_var(ty))
                     }
                     _ => None,
@@ -3234,6 +3358,7 @@ impl<'a> Checker<'_, 'a, '_> {
             };
             let found = match hinted {
                 Some(hinted) => {
+                    self.at_return = returned;
                     let found = self.expr_as(&arg.value, Some(&hinted), role);
                     self.unify_at(arg.value.span, &expected, &found, role);
                     found
@@ -3777,45 +3902,128 @@ fn fn_problem(expected: &Ty, found: &Ty, flipped: bool) -> Option<(FnProblem, bo
 /// ADR 0037 rule 2: a function type at the same position, directly or under type arguments,
 /// whose parameter carries a refinement that the expected parameter does not (contravariant),
 /// or whose result lacks a refinement of the expected result (covariant). Both are resolved.
-pub(crate) fn refinement_flow(expected: &Ty, found: &Ty) -> bool {
+/// A type argument compares by its variance in `kinds` (ADR 0103 rule 4).
+pub(crate) fn refinement_flow(expected: &Ty, found: &Ty, kinds: &KindLabels) -> bool {
+    refinement_flow_at(expected, found, Variance::Covariant, kinds)
+}
+
+/// [`refinement_flow`] at a position of variance `variance`.
+pub(crate) fn refinement_flow_at(
+    expected: &Ty,
+    found: &Ty,
+    variance: Variance,
+    kinds: &KindLabels,
+) -> bool {
+    una_core::label_counters::flow_step();
+    let same = |e: &Ty, f: &Ty| refinement_flow_at(e, f, variance, kinds);
     match (expected.unlabeled(), found.unlabeled()) {
         (Ty::Fn(e), Ty::Fn(f)) if e.params.len() == f.params.len() => {
-            let lacks = |target: &[Refinement], source: &[Refinement]| {
-                source.iter().any(|refinement| !target.contains(refinement))
+            let lacks = |held: &[Refinement], goals: &[Refinement]| {
+                goals.iter().any(|refinement| !held.contains(refinement))
             };
-            let params = (0..e.params.len()).any(|index| {
-                lacks(e.refinements.param(index), f.refinements.param(index))
+            let flipped = variance.flipped();
+            (0..e.params.len()).any(|index| {
+                flipped
+                    .directions(&f.refinements, &e.refinements)
+                    .any(|(held, goals)| lacks(held.param(index), goals.param(index)))
                     || matches!(
-                        (f.params.get(index), e.params.get(index)),
-                        (Some(target), Some(source)) if refinement_flow(target, source)
+                        (e.params.get(index), f.params.get(index)),
+                        (Some(e), Some(f)) if refinement_flow_at(e, f, flipped, kinds)
                     )
-            });
-            params
-                || lacks(&f.refinements.result, &e.refinements.result)
-                || refinement_flow(&e.result, &f.result)
+            }) || variance
+                .directions(&f.refinements, &e.refinements)
+                .any(|(held, goals)| lacks(&held.result, &goals.result))
+                || same(&e.result, &f.result)
         }
-        (Ty::List(e), Ty::List(f)) | (Ty::Dense(_, e), Ty::Dense(_, f)) => refinement_flow(e, f),
-        (Ty::Map(ek, ev), Ty::Map(fk, fv)) => refinement_flow(ek, fk) || refinement_flow(ev, fv),
+        (Ty::List(e), Ty::List(f)) | (Ty::Dense(_, e), Ty::Dense(_, f)) => same(e, f),
+        (Ty::Map(ek, ev), Ty::Map(fk, fv)) => same(ek, fk) || same(ev, fv),
         (Ty::Kind(i, es), Ty::Kind(j, fs)) if i == j && es.len() == fs.len() => {
-            es.iter().zip(fs).any(|(e, f)| refinement_flow(e, f))
+            es.iter().zip(fs).enumerate().any(|(index, (e, f))| {
+                let inner = if kinds.is_invariant(*i, index) {
+                    Variance::Invariant
+                } else {
+                    variance
+                };
+                refinement_flow_at(e, f, inner, kinds)
+            })
         }
         (Ty::Coll(i, es), Ty::Coll(j, fs)) if i == j && es.len() == fs.len() => {
-            es.iter().zip(fs.iter()).any(|(e, f)| refinement_flow(e, f))
+            es.iter().zip(fs.iter()).any(|(e, f)| same(e, f))
         }
         _ => false,
     }
 }
 
-/// The arguments with their targets, lambdas after the other arguments, each group in source
-/// order.
+/// The arguments with their positions and targets, those that `last` holds of, the lambdas,
+/// after the others, each group in source order.
 fn lambdas_last<'x>(
     args: &'x [Arg],
     targets: &'x [Option<usize>],
-) -> Vec<(&'x Arg, Option<usize>)> {
-    let is_lambda = |arg: &Arg| matches!(arg.value.kind, ExprKind::Lambda { .. });
-    let pairs = args.iter().zip(targets.iter().copied());
-    let (lambdas, others): (Vec<_>, Vec<_>) = pairs.partition(|(arg, _)| is_lambda(arg));
-    others.into_iter().chain(lambdas).collect()
+    last: impl Fn(usize) -> bool,
+) -> Vec<(usize, &'x Arg, Option<usize>)> {
+    let pairs = args.iter().zip(targets.iter().copied()).enumerate();
+    let (lambdas, others): (Vec<_>, Vec<_>) = pairs.partition(|(index, _)| last(*index));
+    others
+        .into_iter()
+        .chain(lambdas)
+        .map(|(index, (arg, target))| (index, arg, target))
+        .collect()
+}
+
+/// The bindings taken where each argument that is checked after those written after it stands.
+struct TakenThere<S> {
+    /// The positions of those arguments, in source order, and how many of them have a state.
+    deferred: Vec<usize>,
+    reached: usize,
+    states: std::collections::BTreeMap<usize, S>,
+}
+
+impl<S> TakenThere<S> {
+    fn new(deferred: Vec<usize>) -> Self {
+        Self {
+            deferred,
+            reached: 0,
+            states: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// Keeps the state that `now` gives for each deferred argument written before the one at
+    /// `index`, which is about to be checked, and returns how many positions it looked at. The
+    /// arguments come in source order, so `n` of them look at O(n) positions in total.
+    fn before(&mut self, index: usize, now: impl Fn() -> S) -> usize {
+        let mut looked = 0;
+        while let Some(earlier) = self.deferred.get(self.reached) {
+            looked += 1;
+            if *earlier >= index {
+                break;
+            }
+            self.states.insert(*earlier, now());
+            self.reached += 1;
+        }
+        looked
+    }
+
+    /// The state kept for the argument at `index`, if an argument after it was checked first.
+    fn at(&mut self, index: usize) -> Option<S> {
+        self.states.remove(&index)
+    }
+}
+
+fn is_lambda(expr: &Expr) -> bool {
+    matches!(expr.kind, ExprKind::Lambda { .. })
+}
+
+/// Whether the value of `expr` is a lambda written in it, in parentheses or in a branch: for an
+/// `of` parameter, its body is checked under the label that the other arguments decide.
+fn gives_lambda(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Lambda { .. } => true,
+        ExprKind::Paren(inner) => gives_lambda(inner),
+        ExprKind::IfLine {
+            then, otherwise, ..
+        } => gives_lambda(then) || gives_lambda(otherwise),
+        _ => false,
+    }
 }
 
 /// "1 is given", "2 are given".
@@ -3834,4 +4042,36 @@ pub(crate) enum Slots<'s, 'a> {
     Params(&'s [ParamDef<'a>]),
     /// The fields of a record or a variant.
     Fields(&'s [FieldDef<'a>]),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TakenThere;
+
+    /// `n` arguments, every second one deferred, look at O(n) positions, and each deferred one
+    /// that another follows has the state of the first argument checked after it.
+    #[test]
+    fn deferred_arguments_cost_linear_work() {
+        for n in [1_000_usize, 10_000] {
+            let mut there = TakenThere::new((0..n).step_by(2).collect());
+            let looked: usize = (0..n)
+                .filter(|index| index % 2 == 1)
+                .map(|index| there.before(index, || index))
+                .sum();
+            assert!(looked <= 2 * n, "{looked} positions for {n} arguments");
+            assert!(
+                (0..n)
+                    .step_by(2)
+                    .all(|index| there.at(index) == Some(index + 1))
+            );
+        }
+    }
+
+    #[test]
+    fn a_last_deferred_argument_has_no_state() {
+        let mut there = TakenThere::new(vec![0, 3]);
+        there.before(1, || 'a');
+        there.before(2, || 'b');
+        assert_eq!((there.at(0), there.at(3)), (Some('a'), None));
+    }
 }

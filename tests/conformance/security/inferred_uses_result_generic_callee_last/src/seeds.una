@@ -1,0 +1,31 @@
+-- test: the twin of `inferred_uses_result_generic` with every function declared before the ones it calls has the same errors (spec/07 §7 rule 8)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/seeds.una:14:3
+-- expect: error U4001 at src/seeds.una:19:3
+module seeds
+
+pub capability Seed
+  op get() -> Int
+    accepts public
+
+pub passed(key: secret Int, y: secret Int) -> Int
+  uses @seed: Seed[get]
+=
+  through(key, y: y)
+
+pub asked(key: secret Int, y: secret Int) -> Int
+  uses @seed: Seed[get]
+=
+  compared(key, y: y)
+
+through[T: Ord](x: T, y: T) -> Int
+=
+  const r = compared(x, y: y)
+  r
+
+--- Compares through values that the operation gives.
+compared[T: Ord](x: T, y: T) -> Int
+=
+  const n = @seed.get()
+  const both = if x < y then n else n + 1
+  both

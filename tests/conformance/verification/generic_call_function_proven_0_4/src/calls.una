@@ -1,0 +1,91 @@
+-- test: a call of a generic function gives its result at the type arguments of the call, so a function that takes fewer numbers flows into one that takes fewer still, in a function with an `edit` parameter as in any other (ADR 0037 rule 2, ADR 0103 rules 4 and 5, edition 0.4)
+-- spec: spec/12 §3
+-- expect: ok
+module calls
+
+pub kind Pos = Int where it > 0
+
+pub kind Big = Int where it > 10
+
+pub kind Oops = | Bad
+
+pub kind Two[A, B]
+  first: A
+  second: fn(B) -> Bool
+
+same[T](x: T) -> T = x
+
+one[T](x: T, y: T) -> T = if true then x else y
+
+pick[T](x: Option[T], y: T) -> T
+=
+  when x
+    is Some(v) -> v
+    is None -> y
+
+raised[T](x: T) -> T
+  fails Oops
+=
+  if true then x else fail Bad
+
+make[T](x: T) -> fn(T) -> Bool = fn(y) -> true
+
+beside[T, U](x: T, y: U, f: Two[fn(Big) -> Int, U]) -> fn(T) -> Bool = make(x)
+
+pub direct(edit n: Int, f: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  n = n + 1
+  same(f)
+
+pub alone(f: fn(Pos) -> Int) -> fn(Big) -> Int = same(f)
+
+pub two(edit n: Int, f: fn(Pos) -> Int, g: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  n = n + 1
+  one(f, y: g)
+
+pub in_an_option(edit n: Int, f: Option[fn(Pos) -> Int], g: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  n = n + 1
+  pick(f, y: g)
+
+pub prelude(edit n: Int, f: Option[fn(Pos) -> Int], g: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  n = n + 1
+  or_else(f, default: g)
+
+pub in_a_list(edit n: Int, fs: List[fn(Pos) -> Int]) -> List[fn(Big) -> Int]
+=
+  n = n + 1
+  same(fs)
+
+pub appended(edit n: Int, fs: List[fn(Pos) -> Int], g: fn(Pos) -> Int) -> List[fn(Big) -> Int]
+=
+  n = n + 1
+  append(fs, item: g)
+
+pub at_the_result(edit n: Int, f: fn(Int) -> Pos) -> fn(Int) -> Int
+=
+  n = n + 1
+  same(f)
+
+pub with_a_default(edit n: Int, f: fn(Pos) -> Int, d: fn(Pos) -> Int) -> fn(Big) -> Int
+=
+  n = n + 1
+  raised(f)
+    if error use d
+
+pub made(edit n: Int, x: Pos) -> fn(Int) -> Bool
+=
+  n = n + 1
+  make(x)
+
+pub made_beside(edit n: Int, x: Pos, f: Two[fn(Pos) -> Int, Text]) -> fn(Int) -> Bool
+=
+  n = n + 1
+  beside(x, y: "a", f: f)
+
+pub made_of_a_function(edit n: Int, f: fn(Int) -> Int) -> fn(fn(Pos) -> Int) -> Bool
+=
+  n = n + 1
+  make(f)

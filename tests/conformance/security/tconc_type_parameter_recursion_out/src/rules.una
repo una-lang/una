@@ -1,0 +1,40 @@
+-- test: a generic function that calls itself with its own `T` beside work on values of it, and in that call calls another function outside every task construct: the work runs beside that function too, and the label of `T` leaves its function there: U4001 at the result of the deadline
+-- spec: spec/27 §11
+-- expect: error U4001 at src/rules.una:18:3
+module rules
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+in_time[T](n: T) -> Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+find[T: Eq](xs: List[T], x: T) -> Unit
+=
+  for i in 0..<2000
+    const f = xs.contains(item: x)
+    unit
+
+near[T: Eq](xs: List[T], x: T, again: Bool) -> Bool
+=
+  if again
+    together
+      const f = find(xs, x: x)
+      const s = near(xs, x: x, again: false)
+    s
+  else
+    in_time(1)
+
+pub main() -> Unit
+=
+  const key: secret Int = 1
+  const s = near([0, 1], x: key, again: true)
+  unit

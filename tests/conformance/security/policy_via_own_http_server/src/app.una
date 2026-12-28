@@ -1,0 +1,5 @@
+module app
+
+import std.host (Exchange)
+
+pub size(x: internal Exchange) -> internal Int = x.request.body.len

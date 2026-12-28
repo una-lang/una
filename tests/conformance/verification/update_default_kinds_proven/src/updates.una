@@ -1,0 +1,65 @@
+-- test: the default of a removal may be a function that asks for less, a list that is proven or whose statement asks for nothing, and a kind whose invariant argument says the same, in the same words or in others
+-- spec: spec/12 §3
+-- expect: ok
+module updates
+
+import std.collections (PriorityQueue, Queue, Stack)
+import std.time (millisecond)
+
+pub kind Same = Int where 0 < it
+
+pub kind Pos = Int where it > 0
+
+pub kind Cell[T]
+  run: fn(T) -> Int
+
+doubled(n: Int) -> Int = n * 2
+
+inverse(p: Pos) -> Int = 100 / p
+
+pub function_written(edit s: Stack[fn(Pos) -> Int]) -> Int
+=
+  const f: fn(Pos) -> Int = edit s.pop()
+    if none use doubled
+  f(1)
+
+pub function_returned(edit s: Queue[fn(Int) -> Int]) -> fn(Int) -> Int
+=
+  edit s.pop()
+    if none use doubled
+
+pub function_within(edit s: PriorityQueue[fn(Pos) -> Int, Int]) -> Int
+=
+  const f: fn(Pos) -> Int = edit s.pop() within 5000 * millisecond
+    if error use None
+    if none use doubled
+  f(1)
+
+pub function_weaker(edit s: Stack[fn(Int) -> Int]) -> Int
+=
+  const f = edit s.pop()
+    if none use inverse
+  f(1)
+
+pub list_written(edit s: Queue[List[Pos]], ys: List[Pos]) -> Int
+=
+  const xs: List[Pos] = edit s.pop()
+    if none use ys
+  xs.len
+
+pub cell_written(edit s: Stack[Cell[Pos]], other: Cell[Same]) -> Int
+=
+  const d: Cell[Pos] = edit s.pop()
+    if none use other
+  d.run(1)
+
+pub cell_of_functions(edit s: Stack[Cell[fn(Pos) -> Int]], other: Cell[fn(Pos) -> Int]) -> Int
+=
+  const d: Cell[fn(Pos) -> Int] = edit s.pop()
+    if none use other
+  d.run(inverse)
+
+pub last(edit s: Queue[Cell[fn(Int) -> Int]], d: Cell[fn(Int) -> Int]) -> Cell[fn(Int) -> Int]
+=
+  edit s.pop()
+    if none use d

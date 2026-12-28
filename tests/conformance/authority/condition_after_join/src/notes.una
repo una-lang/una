@@ -1,0 +1,33 @@
+-- test: a condition on an operation is proven with the facts of the path that reaches it, after a `use` default too: unguarded it is refuted, guarded it is accepted (ADR 0092 rule 3)
+-- spec: spec/05 §3
+-- expect: error U5001 at src/notes.una:23:3
+module notes
+
+pub kind Small = Int where it <= 100
+
+pub kind Boom = | Bang
+
+never(edit k: Int) -> Small
+  ensures result > 1000
+  fails Boom
+=
+  k = 1
+  fail Bang
+
+pub note_bad(n: Int) -> Unit
+  uses @console: Console[print where n <= 100]
+=
+  var k = 0
+  const p = never(edit k)
+    if error use 500
+  @console.print("note {n} {p}")
+
+pub note_ok(n: Int) -> Unit
+  uses @console: Console[print where n <= 100]
+=
+  var k = 0
+  const p = never(edit k)
+    if error use 500
+  if n <= 100
+    @console.print("note {n} {p}")
+  unit

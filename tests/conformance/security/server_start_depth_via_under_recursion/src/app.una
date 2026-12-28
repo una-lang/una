@@ -1,0 +1,23 @@
+-- test: a task started for an exchange calls a policy at the bottom of a recursion of 995 calls, and a `secret` constant decides whether the `via` makes three calls more: refused at the call of the policy
+-- spec: spec/31 §1
+-- expect: error U4002 at src/app.una:9:38
+module app
+
+import release (shown)
+import std.host (Exchange, HttpServer, Reply)
+
+down(n: Int) -> Int = if n <= 0 then shown(1) else down(n - 1)
+
+answer(exchange: internal Exchange) -> Unit
+  uses @server: HttpServer[reply]
+=
+  const t = down(995)
+  @server.reply(to: exchange.right, reply: Reply(status: 200, headers: [], body: "ok"))
+    if error use unit
+
+pub serve_all(exchanges: internal List[Exchange]) -> Unit
+  uses @server: HttpServer[reply]
+=
+  tasks
+    for exchange in exchanges
+      start answer(exchange)

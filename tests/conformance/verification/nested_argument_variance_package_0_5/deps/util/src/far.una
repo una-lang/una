@@ -1,0 +1,12 @@
+module far
+
+pub kind Need[T] = fn(T) -> Int
+
+pub kind Asks[T]
+  need: Need[T]
+
+pub kind Box[T]
+  item: T
+
+pub kind Hold[T]
+  inner: Asks[T]

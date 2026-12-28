@@ -14,16 +14,18 @@
 //!
 //! While a body is checked, [`Checker::switch_site`] records each check point whose program
 //! counter, joined with the effect floor and the label of what decides it, is above `public`,
-//! and [`Checker::switch_call`] each call of a generic function with the labels of its
-//! arguments. Once the package is checked, [`switch_points`] reports those above `internal`,
-//! U4002, when its program can run started tasks, and returns those above `public` but at most
-//! `internal`, the open residual of #1708, for the report's `information.timing` list as
-//! `task switch`. A site above the bound only through a type parameter's label `ℓ_T` is
-//! reported at the calls that instantiate its function with data above the bound instead,
-//! through the generic calls that pass `ℓ_T` on, and at the site itself when its function is
-//! used as a value, whose instances the checker does not follow. A generic call outside every
-//! function, in a handler's operation body, has no caller that instantiates a symbol it
-//! carries: that symbol, the `data*` of `Keys.hmac`, counts as `⊤` there (#2865).
+//! and [`Checker::switch_call`] each call of a generic function, whose labels
+//! [`Checker::settle_gives`] reads once the declaration is typed. Once the package is checked,
+//! [`switch_points`] reports those above `internal`, U4002, when its program can run started
+//! tasks, and returns those above `public` but at most `internal`, the open residual of #1708,
+//! for the report's `information.timing` list as `task switch`. That list also has the
+//! policy calls of [`policy_calls`]. A site above the bound only
+//! through a type parameter's label `ℓ_T` is reported at the calls that instantiate its
+//! function with data above the bound instead, through the generic calls that pass `ℓ_T` on,
+//! and at the site itself when its function is used as a value, whose instances the checker
+//! does not follow. A generic call outside every function, in a handler's operation body, has
+//! no caller that instantiates a symbol it carries: that symbol, the `data*` of `Keys.hmac`,
+//! counts as `⊤` there (#2865).
 //!
 //! O(1) per check point and per call while checking, then O((sites + calls) log n) after the
 //! package for each of the two bounds, one pass over a worklist with ordered sets and maps:
@@ -58,7 +60,8 @@ pub(crate) struct SwitchSite {
     pub(crate) handler: Option<usize>,
 }
 
-/// A call of a generic function, for the sites that its type arguments decide (#1684).
+/// A call of a generic function, for the sites that its type arguments decide (#1684), or such
+/// a function named as a value.
 #[derive(Clone, Debug)]
 pub(crate) struct GenericCall {
     /// The call.
@@ -66,37 +69,93 @@ pub(crate) struct GenericCall {
     /// The function whose body holds it, and the callee.
     pub(crate) caller: Option<usize>,
     pub(crate) callee: usize,
-    /// The program counter joined with the deep labels of the arguments: what the callee's
-    /// type parameters can carry.
+    /// What the callee's type parameters can carry: every label of its type arguments, joined at
+    /// a call with those of its arguments and the program counter.
     pub(crate) label: Label,
 }
 
-/// A call of a generic function whose arguments' types held a variable watched for a lambda
-/// parameter, whose label is computed again once the declaration ends (#3101).
+/// A call of a generic function, or the name of one used as a value, whose label is read once the
+/// declaration ends ([`Checker::settle_gives`]): what its type parameters carry may be known only
+/// by the type that its result flows into, after the call.
 #[derive(Clone, Debug)]
-pub(crate) struct UnsettledSwitchCall {
-    /// Its index in the package's list of generic calls.
-    pub(crate) index: usize,
-    /// The types of its arguments.
-    pub(crate) found: Vec<Ty>,
-    /// The program counter and the floor at the call.
-    pub(crate) base: Label,
+pub(crate) struct UnsettledGive {
+    /// The call or the name, and the function.
+    pub(crate) span: Span,
+    pub(crate) callee: usize,
+    /// Its type arguments, and at a call the types of its arguments.
+    pub(crate) types: Vec<Ty>,
+    /// The program counter joined with the floor at the call; `None` at a name.
+    pub(crate) base: Option<Label>,
+    /// Whether it is a call in an `expect` line ([`Checker::in_expect`]), kept apart
+    /// ([`Findings::expect_calls`]).
+    pub(crate) expect: bool,
 }
 
 impl Checker<'_, '_, '_> {
-    /// Computes again, with the final labels of the declaration's variables, the label of each
-    /// [`UnsettledSwitchCall`] (#3101): every label of its arguments' types, joined with the
-    /// program counter and floor it had. Labels only rise, so it replaces the label computed
-    /// then with one at least as high. O(C × S) for `C` such calls of size `S`.
-    pub(crate) fn settle_switch_calls(&mut self) {
-        for call in std::mem::take(&mut self.unsettled_switch_calls) {
-            let label = call.found.iter().fold(call.base.clone(), |label, found| {
-                label.join(&self.labeled(found).every_label(&self.env.kind_labels))
-            });
-            if let Some(slot) = self.findings.switch_calls.get_mut(call.index) {
-                slot.label = label;
+    /// Records each call of a generic function, and each name of one used as a value, with what
+    /// its type parameters carry: the join of every label of its type arguments and, at a call,
+    /// of its arguments and the program counter (ADR 0117 amendment of 2026-12-24, item 2).
+    ///
+    /// The one place that writes these records, for calls and names alike. It runs once the
+    /// declaration is typed, and seals its variables first, so that none can change after its
+    /// label is read ([`super::unify::Vars::seal`]). A type that still holds an unsolved variable
+    /// has no label to read and counts as `⊤`: the record is never `public` because nothing was
+    /// known. O(G × S) for `G` calls and names with types of size `S`.
+    pub(crate) fn settle_gives(&mut self) {
+        self.vars.seal();
+        for give in std::mem::take(&mut self.unsettled_gives) {
+            let mut label = Label::public();
+            // A program counter may name the label of a variable, as a type does.
+            let base = give.base.as_ref().map(|base| Ty::Bool.with_label(base));
+            for ty in give.types.iter().chain(&base) {
+                label = label.join(&match self.vars.settled(ty) {
+                    // A type parameter of this declaration carries its own symbolic label, also
+                    // where a declared type names it without one.
+                    Some(ty) => self.symbolic(&ty).every_label(&self.env.kind_labels),
+                    None => self.top(),
+                });
+            }
+            if give.base.is_some() && self.current == Some(give.callee) {
+                // A call checked twice counts as one with its own only when it is both times.
+                let own = self.gives_its_own(&give.types);
+                let known = self.findings.own_instances.entry(give.span).or_insert(own);
+                *known &= own;
+            }
+            let call = GenericCall {
+                span: give.span,
+                caller: self.current,
+                callee: give.callee,
+                label,
+            };
+            if give.expect {
+                self.findings.expect_calls.push(call);
+            } else if give.base.is_some() {
+                self.findings.switch_calls.push(call);
+            } else {
+                self.findings.generic_names.push(call);
             }
         }
+    }
+}
+
+impl Checker<'_, '_, '_> {
+    /// Whether `types`, which start with the type arguments of a call of the function being
+    /// checked in its own body, give it its own type parameters, each in its place and with no
+    /// label but its own: then a symbolic label means the same in the call as at it. `false`
+    /// for a type argument that is not known. O(P) for `P` type parameters.
+    fn gives_its_own(&self, types: &[Ty]) -> bool {
+        self.type_params.iter().enumerate().all(|(index, name)| {
+            let Some(ty) = types.get(index).and_then(|ty| self.vars.settled(ty)) else {
+                return false;
+            };
+            let label = ty.top_label();
+            matches!(ty.unlabeled(), Ty::Param(at) if *at == index)
+                && label.concrete().is_public()
+                && label
+                    .symbols
+                    .iter()
+                    .all(|symbol| symbol.trim_end_matches('*') == *name)
+        })
     }
 }
 
@@ -147,15 +206,17 @@ impl Checker<'_, '_, '_> {
     ///   once per element: then the top labels of its arguments decide how many, the deep ones
     ///   for `first_where`, whose predicate decides where it stops;
     /// - a function whose code the label rules do not check, in a standard module other than
-    ///   the prelude, in a dependency not checked with the package, or a policy's `via`, may run any number of check points on its
-    ///   arguments, so their deep labels count;
+    ///   the prelude, in a dependency not checked with the package, or a policy's `via`, may run
+    ///   any number of check points on its arguments, so their deep labels count;
     /// - any other function is a check point at the program counter, and a generic one is
-    ///   recorded with the deep labels of its arguments, which its type parameters carry.
+    ///   recorded with its type arguments and its arguments, whose labels its type parameters
+    ///   carry.
     pub(crate) fn switch_call(
         &mut self,
         span: Span,
         id: usize,
         def: &FnDef<'_>,
+        type_args: &[Ty],
         checked: &[Checked<'_>],
     ) {
         // ADR 0117 amendment of 2026-12-11 (B.1): a call of a standard function that applies a
@@ -168,6 +229,8 @@ impl Checker<'_, '_, '_> {
                 .iter()
                 .filter(|(_, _, param, _)| matches!(param.unlabeled(), super::ty::Ty::Fn(_)))
                 .map(|(span, _, _, _)| {
+                    // A lambda in parentheses is the lambda: the parentheses run nothing.
+                    let span = self.findings.depth_parens.get(span).unwrap_or(span);
                     let text = self.report.text(*span);
                     let named =
                         !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_');
@@ -197,6 +260,11 @@ impl Checker<'_, '_, '_> {
         if !self.labels() {
             // A body no label rule checks, as a `checked` predicate's, counts as `⊤` (M1).
             self.depth_mark_all(&marks, &Label::public());
+            // An `expect` line decides no check point that the rules count, but its arguments
+            // have labels, which say what the test gives to a generic function.
+            if self.in_expect() && !def.type_params.is_empty() {
+                self.give_types(span, id, type_args, checked, true);
+            }
             return;
         }
         let prelude = self
@@ -247,38 +315,45 @@ impl Checker<'_, '_, '_> {
                 format!("whether this call of `{name}` runs")
             });
             if !def.type_params.is_empty() {
-                let mut base = self.ctx.pc.clone();
-                if let Some(floor) = &self.ctx.floor {
-                    base = base.join(floor);
-                }
-                // A type that holds a variable watched for a lambda parameter is not read here:
-                // the label is computed again with the final labels once the declaration ends
-                // ([`Checker::settle_switch_calls`], #3101), which are never lower.
-                let watched = checked
-                    .iter()
-                    .any(|(_, found, _, _)| self.vars.holds_watched(found));
-                let saved = watched.then(|| self.vars.set_mode(super::unify::ReadMode::Off));
-                let label = deep(self, false).join(&base);
-                if let Some(saved) = saved {
-                    self.vars.set_mode(saved);
-                    self.unsettled_switch_calls.push(UnsettledSwitchCall {
-                        index: self.findings.switch_calls.len(),
-                        found: checked
-                            .iter()
-                            .map(|(_, found, _, _)| found.clone())
-                            .collect(),
-                        base,
-                    });
-                }
-                let call = GenericCall {
-                    span,
-                    caller: self.current,
-                    callee: id,
-                    label,
-                };
-                self.findings.switch_calls.push(call);
+                self.give_types(span, id, type_args, checked, false);
             }
         }
+    }
+
+    /// Keeps the call at `span` of the generic function `callee` for [`Checker::settle_gives`].
+    fn give_types(
+        &mut self,
+        span: Span,
+        callee: usize,
+        type_args: &[Ty],
+        checked: &[Checked<'_>],
+        expect: bool,
+    ) {
+        let mut base = self.ctx.pc.clone();
+        if let Some(floor) = &self.ctx.floor {
+            base = base.join(floor);
+        }
+        self.unsettled_gives.push(UnsettledGive {
+            span,
+            callee,
+            types: type_args
+                .iter()
+                .chain(checked.iter().map(|(_, found, _, _)| found))
+                .cloned()
+                .collect(),
+            base: Some(base),
+            expect,
+        });
+    }
+
+    /// Whether the code being checked is an `expect` line of a test, a lambda in it included, in
+    /// pass 2: no label rule holds there, but its bindings and calls have their labels. It is told
+    /// by having no label rules where `std.testing` may be used, which is not that line alone:
+    /// the predicate of a `checked` and the measure of a `for until`, in a test or in the
+    /// operation of any handler, count as one too. Their types keep their labels as well, so a
+    /// call there is recorded with those of its arguments.
+    pub(crate) fn in_expect(&self) -> bool {
+        self.pass == super::authority::Pass::Check && self.ctx.testing && !self.ctx.labels
     }
 }
 
@@ -376,9 +451,16 @@ fn run_reach(env: &Env<'_>, findings: &Findings) -> Vec<bool> {
     ran
 }
 
+/// Every place that gives type arguments to a generic function: its calls, and the names of it
+/// used as a value, whose calls do not know them.
+pub(crate) fn gives(findings: &Findings) -> impl Iterator<Item = &GenericCall> {
+    findings.switch_calls.iter().chain(&findings.generic_names)
+}
+
 /// The functions whose check points a type argument above `bound` can decide: those with a
 /// site above `bound` only through a symbolic label, and, through a worklist over the generic
-/// calls, each generic function that passes a symbolic label to one of them.
+/// calls and the names of generic functions used as values, each generic function that passes a
+/// symbolic label to one of them.
 /// O((sites + calls) log n).
 pub(crate) fn decided_by_type(findings: &Findings, bound: &Label) -> BTreeSet<usize> {
     let mut decided: BTreeSet<usize> = BTreeSet::new();
@@ -393,7 +475,7 @@ pub(crate) fn decided_by_type(findings: &Findings, bound: &Label) -> BTreeSet<us
         }
     }
     let mut callers: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for call in &findings.switch_calls {
+    for call in gives(findings) {
         if !call.label.symbols.is_empty()
             && let Some(caller) = call.caller
         {
@@ -412,14 +494,14 @@ pub(crate) fn decided_by_type(findings: &Findings, bound: &Label) -> BTreeSet<us
 
 /// Where a check point is: the function whose body holds it, or the handler whose operation
 /// body holds it.
-type Holder = (Option<usize>, Option<usize>);
+pub(crate) type Holder = (Option<usize>, Option<usize>);
 
 /// What a found check point holds: how a message names it, its concrete label, and its holder.
 type Found = BTreeMap<Span, (String, Label, Holder)>;
 
 /// The check points whose count data above `bound` can decide: the sites whose label is above
-/// it, and the calls of generic functions that instantiate a site above it only through a
-/// type parameter. O((sites + calls) log n).
+/// it, and the calls and names of generic functions that instantiate a site above it only
+/// through a type parameter. O((sites + calls) log n).
 fn above(env: &Env<'_>, findings: &Findings, bound: &Label) -> Found {
     let decided = decided_by_type(findings, bound);
     // Code that no run of the program reaches, as a private function only a test calls, passes
@@ -450,7 +532,8 @@ fn above(env: &Env<'_>, findings: &Findings, bound: &Label) -> Found {
             )
         });
     }
-    for call in &findings.switch_calls {
+    let named: BTreeSet<Span> = findings.generic_names.iter().map(|n| n.span).collect();
+    for call in gives(findings) {
         if !runs(call.caller) {
             continue;
         }
@@ -469,14 +552,60 @@ fn above(env: &Env<'_>, findings: &Findings, bound: &Label) -> Found {
         }
         let name = env.functions.get(call.callee).map_or("", |def| def.name);
         found.entry(call.span).or_insert_with(|| {
+            // A function named as a value runs wherever that value is called, with the type
+            // arguments it has at the name.
+            let what = if named.contains(&call.span) {
+                format!("what `{name}`, used as a value here, runs, whose type arguments decide how many check points it passes,")
+            } else {
+                format!("what this call of `{name}` runs, whose type arguments decide how many check points it passes,")
+            };
             (
-                format!("what this call of `{name}` runs, whose type arguments decide how many check points it passes,"),
+                what,
                 concrete,
                 (call.caller, None),
             )
         });
     }
     found
+}
+
+/// Adds to `found` each policy call of unbounded depth in code a started task runs whose `via`
+/// can hold `internal` data ([`super::depth`]): the rule on depth counts it at that label.
+/// O(E log n).
+fn policy_calls(env: &Env<'_>, findings: &Findings, found: &mut Found) {
+    if env.depth_held.is_empty() {
+        return;
+    }
+    let ran = run_reach(env, findings);
+    for edge in &findings.graph_edges {
+        let super::timing::Target::Function(policy) = edge.to else {
+            continue;
+        };
+        let Some(label) = env.depth_held.get(&edge.span) else {
+            continue;
+        };
+        if label.is_public() || !label.flows_to(&internal()) {
+            continue;
+        }
+        let (function, handler) = match edge.home {
+            Some(super::timing::Caller::Function(f)) => (Some(f), None),
+            Some(super::timing::Caller::Handler(h)) => (None, Some(h)),
+            _ => (None, None),
+        };
+        if function.is_some_and(|f| !ran.get(f).copied().unwrap_or(true)) {
+            continue;
+        }
+        let name = env.functions.get(policy).map_or("", |def| def.name);
+        found.entry(edge.span).or_insert_with(|| {
+            (
+                format!(
+                    "what this call of `{name}` runs, whose code the label rules do not check,"
+                ),
+                label.clone(),
+                (function, handler),
+            )
+        });
+    }
 }
 
 /// `spec/27 §8` rule 5 after pass 2 (#1684): in a package whose program can run started tasks,
@@ -490,11 +619,14 @@ pub(crate) fn switch_points(
     serves: bool,
     report: &mut Report<'_>,
 ) -> Vec<SwitchEntry> {
-    if findings.switch_sites.is_empty() || !runs_tasks(env, findings, serves) {
+    if (findings.switch_sites.is_empty() && env.depth_held.is_empty())
+        || !runs_tasks(env, findings, serves)
+    {
         return Vec::new();
     }
     let refused = above(env, findings, &internal());
-    let residual = above(env, findings, &Label::public());
+    let mut residual = above(env, findings, &Label::public());
+    policy_calls(env, findings, &mut residual);
     for (span, (what, label, _)) in &refused {
         let mut diagnostic = report.make(
             Code::U4002,
@@ -525,7 +657,7 @@ pub(crate) fn switch_points(
 /// The qualified name of a check point's holder for the report (`spec/13 §6`): `m.f` for a
 /// function, `m.h` for a handler's operation body, and empty outside both, as for the other
 /// constructs of `information.timing`.
-fn holder_name(env: &Env<'_>, (function, handler): Holder) -> String {
+pub(crate) fn holder_name(env: &Env<'_>, (function, handler): Holder) -> String {
     let module = |id: usize| env.modules.get(id).map_or("", |m| m.path.as_str());
     if let Some(def) = function.and_then(|id| env.functions.get(id)) {
         return format!("{}.{}", module(def.module), def.name);

@@ -1,0 +1,81 @@
+-- test: a `var` that takes the outcome of its own `within` beside the one a callee returns gives a `public` result for `public` arguments, which an effect and a failure can depend on (ADR 0075 rules 2 and 5, spec/07 §7 rule 8) (also spec/27 §5)
+-- spec: spec/07 §7
+-- expect: ok
+module mixed
+
+import std.time (millisecond)
+
+kind Late = Slow | Early
+
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = acc + 1
+  acc
+
+work[T: Ord](x: T, y: T) -> Int
+=
+  const spent = if x < y then spin(100000000) else 0
+  1
+
+handled[T: Ord](x: T, y: T) -> Int
+=
+  const r = work(x, y: y) within 300 * millisecond
+    if error use 0
+  r
+
+--- The outcome of its own `within` counts the one that `handled` returns.
+both[T: Ord](x: T, y: T) -> List[Int]
+=
+  var r = []
+  const m = handled(x, y: y) within 9000 * millisecond
+    if error use 7
+  r = r.append(item: m)
+  r
+
+call_first[T: Ord](x: T, y: T) -> List[Int]
+=
+  var r = []
+  for i in 0..<2
+    if i == 0
+      r = r.append(item: handled(x, y: y))
+    else
+      const m = work(x, y: y) within 300 * millisecond
+        if error use 0
+      r = r.append(item: m)
+  r
+
+own_first[T: Ord](x: T, y: T) -> List[Int]
+=
+  var r = []
+  for i in 0..<2
+    if i > 0
+      r = r.append(item: handled(x, y: y))
+    else
+      const m = work(x, y: y) within 300 * millisecond
+        if error use 0
+      r = r.append(item: m)
+  r
+
+pub joined(key: Int) -> List[Int] = both(key, y: 5)
+
+pub looped(key: Int) -> List[Int] = call_first(key, y: 5)
+
+pub turned(key: Int) -> List[Int] = own_first(key, y: 5)
+
+pub printed(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  for v in both(key, y: 5)
+    if v == 1
+      @console.print("one")
+  unit
+
+pub failed(key: Int) -> Int
+  fails Late
+=
+  for v in both(key, y: 5)
+    if v == 1
+      fail Slow
+  0

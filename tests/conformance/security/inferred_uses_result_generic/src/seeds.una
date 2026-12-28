@@ -1,0 +1,31 @@
+-- test: a private generic function whose `uses` is inferred gives its result the labels that it gives with the header written: what a comparison of its type parameters decides is `secret` for `secret` arguments (spec/07 §7 rule 8)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/seeds.una:26:3
+-- expect: error U4001 at src/seeds.una:31:3
+module seeds
+
+pub capability Seed
+  op get() -> Int
+    accepts public
+
+--- Compares through values that the operation gives.
+compared[T: Ord](x: T, y: T) -> Int
+=
+  const n = @seed.get()
+  const both = if x < y then n else n + 1
+  both
+
+through[T: Ord](x: T, y: T) -> Int
+=
+  const r = compared(x, y: y)
+  r
+
+pub asked(key: secret Int, y: secret Int) -> Int
+  uses @seed: Seed[get]
+=
+  compared(key, y: y)
+
+pub passed(key: secret Int, y: secret Int) -> Int
+  uses @seed: Seed[get]
+=
+  through(key, y: y)

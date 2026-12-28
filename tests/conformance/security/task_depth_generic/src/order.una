@@ -1,0 +1,24 @@
+-- test: a recursion that data of a type parameter decide gives the rest of a generic body a depth floor whose label is known only at each call, and no effect runs under it, as none runs under a branch on such data (ADR 0117 amendment of 2026-12-11, B.2 and B.4; spec/07 §7 rule 8; spec/27 §8 rule 5); the twin `security/task_depth_generic_carried` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:17:3
+module order
+
+below[T: Ord](x: T, low: T, n: Int) -> Int
+=
+  if n <= 0 or x < low
+    0
+  else
+    1 + below(x, low: low, n: n - 1)
+
+late[T: Ord](x: T, low: T) -> Unit
+  uses @console: Console[print]
+=
+  const depth = below(x, low: low, n: 200000)
+  @console.print("done")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start late(key, low: 5)

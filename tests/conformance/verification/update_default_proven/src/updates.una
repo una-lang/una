@@ -1,0 +1,50 @@
+-- test: the default of a removal may say less than the items: the value has what both say, and a guard proves the rest
+-- spec: spec/12 §3
+-- expect: ok
+module updates
+
+import std.collections (PriorityQueue, Queue, Stack)
+
+pub kind Pos = Int where it > 0
+
+pub stack_guarded(s: Stack[Pos]) -> Int
+=
+  var c: Stack[Pos] = s
+  const r = edit c.pop()
+    if none use 0
+  if r > 0 then 100 / r else 0
+
+pub stack_plain(s: Stack[List[Pos]], ys: List[Int]) -> Int
+=
+  var c: Stack[List[Pos]] = s
+  const r = edit c.pop()
+    if none use ys
+  r.len
+
+pub queue_guarded(s: Queue[Pos]) -> Int
+=
+  var c: Queue[Pos] = s
+  const r = edit c.pop()
+    if none use 0
+  if r > 0 then 100 / r else 0
+
+pub queue_plain(s: Queue[List[Pos]], ys: List[Int]) -> Int
+=
+  var c: Queue[List[Pos]] = s
+  const r = edit c.pop()
+    if none use ys
+  r.len
+
+pub ranked_guarded(s: PriorityQueue[Pos, Int]) -> Int
+=
+  var c: PriorityQueue[Pos, Int] = s
+  const r = edit c.pop()
+    if none use 0
+  if r > 0 then 100 / r else 0
+
+pub ranked_plain(s: PriorityQueue[List[Pos], Int], ys: List[Int]) -> Int
+=
+  var c: PriorityQueue[List[Pos], Int] = s
+  const r = edit c.pop()
+    if none use ys
+  r.len

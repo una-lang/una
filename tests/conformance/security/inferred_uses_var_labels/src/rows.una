@@ -1,0 +1,25 @@
+-- test: a `var` whose element type rests on an operation has a label variable at every position of that type, also where the function's `uses` is inferred: an element read before the `secret` one is added is `secret` too (spec/17 §2 rule 4, ADR 0075) (also spec/07 §3)
+-- spec: spec/17 §2
+-- expect: error U4001 at src/rows.una:18:15
+module rows
+
+pub capability Seed
+  op get() -> Int
+    accepts public
+
+last(key: secret Int) -> Int
+=
+  const n = @seed.get()
+  var rows = []
+  var out = 0
+  for i in 0..<2
+    for row in rows
+      for v in row
+        out = v
+    rows = rows.append(item: [if key > 3 then n else n + 1])
+  out
+
+pub shown(key: secret Int) -> Int
+  uses @seed: Seed[get]
+=
+  last(key)

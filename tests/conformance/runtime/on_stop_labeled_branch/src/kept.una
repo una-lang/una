@@ -1,0 +1,126 @@
+-- test: a `public` text that only an `on stop` block still reads keeps its value there whether or not a branch on labeled data appended to a labeled binding of the same text: printed, compared, in a guard, under a proven precondition, for two texts and two conditions, and by its length, in both engines; each line comes twice, once for each input (spec/26 §5, spec/07 §1)
+-- spec: spec/26 §5
+-- grant: console
+-- expect: run-output "whole: abc! true"
+-- expect: run-output "whole: abc! true"
+-- expect: run-output "guard: closed"
+-- expect: run-output "guard: closed"
+-- expect: run-output "proved 1, and it is 1"
+-- expect: run-output "proved 1, and it is 1"
+-- expect: run-output "two: abc! xyz?"
+-- expect: run-output "two: abc! xyz?"
+-- expect: run-output "length: 4"
+-- expect: run-output "length: 4"
+module kept
+
+--- Reads the text whole and by a comparison.
+whole(word: Text, n: secret Int) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const kept = "{word}!"
+  var t: secret Text = kept
+  var turns = 0
+  for ever
+    stop when turns == 2
+    turns = turns + 1
+    t = if n > 1 then "{t}y" else t
+  on stop
+    const same = kept == "abc!"
+    @console.print("whole: {kept} {same}")
+
+--- A guard on the text decides what the block does.
+guard(word: Text, n: secret Int) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const kept = "{word}!"
+  var t: secret Text = kept
+  var turns = 0
+  for ever
+    stop when turns == 2
+    turns = turns + 1
+    if n > 1
+      t = "{t}y"
+  on stop
+    if kept == "abc!"
+      @console.print("guard: closed")
+    else
+      @console.print("guard: open")
+
+--- Prints a number that every call proves to be 1.
+one(n: Int) -> Unit
+  requires n == 1
+  uses @console: Console[print]
+=
+  @console.print("proved 1, and it is {n}")
+
+--- The block calls `one` with a number that the text decides.
+proved(word: Text, n: secret Int) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const kept = "{word}!"
+  if kept == "abc!"
+    var t: secret Text = kept
+    var turns = 0
+    for ever
+      stop when turns == 2
+      turns = turns + 1
+      t = if n > 1 then "{t}y" else t
+    on stop
+      one(n: if kept == "abc!" then 1 else 0)
+
+--- Two texts, each appended to under a condition of its own.
+two(word: Text, other: Text, n: secret Int) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const first = "{word}!"
+  const second = "{other}?"
+  var t: secret Text = first
+  var u: secret Text = second
+  var turns = 0
+  for ever
+    stop when turns == 2
+    turns = turns + 1
+    if n > 1
+      t = "{t}y"
+    if n == 1
+      u = "{u}y"
+  on stop
+    @console.print("two: {first} {second}")
+
+--- Reads the length of the text alone, once another text shows that its value is kept.
+length(word: Text, n: secret Int) -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  const kept = "{word}!"
+  const other = "{word}?"
+  var t: secret Text = kept
+  var u: secret Text = other
+  var turns = 0
+  for ever
+    stop when turns == 2
+    turns = turns + 1
+    t = if n > 1 then "{t}y" else t
+    u = if n > 1 then "{u}y" else u
+  on stop
+    const long = if other == "abc?" then kept.len else 0
+    @console.print("length: {long}")
+
+pub main() -> Unit
+  uses @console: Console[print]
+  diverges
+=
+  whole("abc", n: 1)
+  whole("abc", n: 2)
+  guard("abc", n: 1)
+  guard("abc", n: 2)
+  proved("abc", n: 1)
+  proved("abc", n: 2)
+  two("abc", other: "xyz", n: 1)
+  two("abc", other: "xyz", n: 2)
+  length("abc", n: 1)
+  length("abc", n: 2)

@@ -1,0 +1,12 @@
+ita limits_between_constant_drive_after_last
+  version 0.1.0
+  edition 0.5
+
+run
+  grants
+    http "https://api.example.com" get
+      at most 1 per second
+
+drive
+  module app
+  ticks 4

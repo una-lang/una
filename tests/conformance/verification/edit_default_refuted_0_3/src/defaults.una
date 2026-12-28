@@ -1,0 +1,132 @@
+-- test: the value of a call with an `edit` argument after `if error use` or `if none use` is the result or the default, so a refinement of the declared result is not known of it
+-- spec: spec/12 §3
+-- expect: error U5001 at src/defaults.una:33:3
+-- expect: error U5001 at src/defaults.una:41:3
+-- expect: error U5001 at src/defaults.una:46:16
+-- expect: error U5001 at src/defaults.una:55:3
+-- expect: error U5001 at src/defaults.una:60:16
+-- expect: error U5001 at src/defaults.una:77:27
+-- expect: error U5001 at src/defaults.una:83:3
+-- expect: error U5001 at src/defaults.una:111:18
+-- expect: error U5001 at src/defaults.una:117:18
+-- expect: error U5001 at src/defaults.una:125:3
+-- expect: error U5001 at src/defaults.una:131:18
+module defaults
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+raised(edit k: Int) -> Pos
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then 1 else fail Bad
+
+found(edit k: Int) -> Option[Pos]
+=
+  k = k + 1
+  None
+
+pub returned(edit k: Int) -> Pos
+=
+  raised(edit k)
+    if error use 0
+
+pub on_error(k: Int) -> Int
+=
+  let edit n = k
+  let r = raised(edit n)
+    if error use 0
+  100 / r
+
+pub on_error_written(k: Int) -> Pos
+=
+  let edit n = k
+  let r: Pos = raised(edit n)
+    if error use 0
+  r
+
+pub on_none(k: Int) -> Int
+=
+  let edit n = k
+  let r = found(edit n)
+    if none use 0
+  100 / r
+
+pub on_none_written(k: Int) -> Pos
+=
+  let edit n = k
+  let r: Pos = found(edit n)
+    if none use 0
+  r
+
+func(edit k: Int) -> fn(Int) -> Int
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then doubled else fail Bad
+
+doubled(n: Int) -> Int = n * 2
+
+inverse(p: Pos) -> Int = 100 / p
+
+pub function_written(k: Int) -> Int
+=
+  let edit n = k
+  let f: fn(Int) -> Int = func(edit n)
+    if error use inverse
+  f(0)
+
+pub function_returned(edit k: Int) -> fn(Int) -> Int
+=
+  func(edit k)
+    if error use inverse
+
+listed(edit k: Int) -> List[Pos]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then [1] else fail Bad
+
+option(edit k: Int) -> Option[Pos]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then Some(1) else fail Bad
+
+kind Cell[T]
+  f: fn(T) -> Int
+
+cell(edit k: Int) -> Cell[Int]
+  fails Oops
+=
+  k = k + 1
+  if k > 100 then Cell(f: doubled) else fail Bad
+
+pub list_written(k: Int, ys: List[Int]) -> Int
+=
+  let edit n = k
+  let xs: List[Pos] = listed(edit n)
+    if error use ys
+  xs.len
+
+pub list_returned(edit k: Int, ys: List[Int]) -> List[Pos]
+=
+  listed(edit k)
+    if error use ys
+
+pub option_unwrapped(k: Int, y: Option[Int]) -> Int
+=
+  let edit n = k
+  let r = option(edit n)
+    if error use y
+    if none use 1
+  100 / r
+
+pub cell_other(k: Int, c: Cell[Pos]) -> Int
+=
+  let edit n = k
+  let d: Cell[Int] = cell(edit n)
+    if error use c
+  d.f(0)

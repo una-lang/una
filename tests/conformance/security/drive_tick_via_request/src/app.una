@@ -1,0 +1,24 @@
+-- test: `init` calls a policy whose `via` holds a `secret` value and makes a request in a `first of` when the value is large; the request can still run while `step` runs, so how many ticks are missed can depend on the value, and `input` must be `secret`; the race takes that label too, so its own request is refused beside it
+-- spec: spec/26 §2
+-- expect: error U4001 at src/app.una:17:34
+-- expect: error U4002 at src/release.una:28:5
+module app
+
+import release (shown)
+import std.drive (Tick)
+
+pub init() -> Int
+  uses @http: Http[get]
+=
+  const key: secret Int = 9
+  const a = shown(key)
+  0
+
+pub step(edit count: Int, input: internal Tick) -> Unit
+  uses @http: Http[get]
+=
+  count = count + 1
+  const told = attempt @http.get("https://api.example.com/{input.missed}", headers: [],
+    key_name: None
+  )
+  unit

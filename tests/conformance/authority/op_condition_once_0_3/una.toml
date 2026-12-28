@@ -1,0 +1,8 @@
+[package]
+name = "case"
+version = "0.1.0"
+edition = "0.3"
+
+[contracts]
+"m.joined" = ["@log: Log[write where n > 0]"]
+"m.without" = ["@log: Log[write, write]"]

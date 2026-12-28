@@ -50,6 +50,7 @@ the size of the outputs. Programs run in parallel, `jobs` at a time.
 
 import collections
 import concurrent.futures
+import functools
 import hashlib
 import json
 import os
@@ -62,6 +63,7 @@ import time
 
 import internal_error
 import manifest
+import previous_error
 import servers
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -183,9 +185,10 @@ def project(command, doc):
 # Itaoca of its own, which holds only them (`hunt_slice.py`), and `mirrors` the registries
 # ((source, its directory in the program), ...) that this Itaoca lists for `lock-check`. `unrun` is
 # None, or why the gate does not make the `una run` that G6 asks for. `internal` is the place of the
-# U8001 that a conformance case expects (`internal_error.py`), or None.
+# U8001 that a conformance case expects (`internal_error.py`), or None, and `previous` what an entry
+# asks for a case on which the previous release alone ends with one (`previous_error.py`), or None.
 Program = collections.namedtuple("Program", "source path edition revision files commands grants options floors "
-                                 "mirrors unrun internal", defaults=((), None, (), None, None))
+                                 "mirrors unrun internal previous", defaults=((), None, (), None, None, None))
 
 
 def wallclock(doc, command=None):
@@ -284,10 +287,13 @@ def run_command(una, command, directory, grants, options=(), home=None):
     return proc.returncode, text, proc.stderr.decode("utf-8", "replace")
 
 
-def outputs(una, program, work, blobs):
+def outputs(una, program, work, blobs, read=None):
     """Runs every command of a program with one binary in a directory of its own. Returns
     (outputs by command, None), or (None, why) when a wall-clock `unknown` or a time-out remained
-    after one re-run (G6 item 5), or when a command gave no `una` document of its kind."""
+    after one re-run (G6 item 5), or when a command gave no `una` document of its kind. `read` reads
+    the document of a command that may end with exit code 3, given the command, its exit code and
+    its output; by default, that of a case that expects U8001."""
+    read = read or functools.partial(internal_error.document, program.internal)
     for attempt in (1, 2):
         directory = tempfile.mkdtemp(prefix="p-", dir=work)
         try:
@@ -308,7 +314,7 @@ def outputs(una, program, work, blobs):
                 if result is None:
                     unsure = True
                     break
-                doc, problem = internal_error.document(program.internal, command, *result[:2]), None
+                doc, problem = read(command, *result[:2]), None
                 if doc is None:
                     doc, problem = document(command, *result)
                 if problem:
@@ -355,8 +361,18 @@ def first_difference(a, b, path=""):
 
 def compare_program(program, base_una, cand_una, rules, work, blobs):
     """Returns ("same" | "differ" | "incomplete", detail)."""
-    base, base_why = outputs(base_una, program, work, blobs)
-    cand, cand_why = outputs(cand_una, program, work, blobs)
+    if program.previous is not None:
+        why, base, cand = previous_error.judge(
+            program, lambda which, p, read: outputs(base_una if which == "previous" else cand_una, p, work, blobs, read),
+            lambda command, code, text: previous_error.document(
+                program.previous.error, (EXPECTED[command], REJECTION), command, code, text),
+            lambda command, result: normalize(command, result, rules))
+        if why:
+            return "incomplete", why
+        base_why = cand_why = None
+    else:
+        base, base_why = outputs(base_una, program, work, blobs)
+        cand, cand_why = outputs(cand_una, program, work, blobs)
     if base_why or cand_why:
         return "incomplete", "; ".join(f"{n}: {w}" for n, w in (("previous", base_why), ("candidate", cand_why))
                                        if w)
@@ -471,11 +487,17 @@ def packages(tree, prefix, depth, manifest_edition):
     return out
 
 
-def corpus(base, cand, scope, cases, manifest_edition, excluded):
+def corpus(base, cand, scope, cases, manifest_edition, excluded, previous=None):
     """The programs of G6 item 2 read from the two revisions, each once per distinct set of files.
     `excluded` collects the programs, and the parts of the corpus, that the gate cannot compare:
-    (program, why)."""
+    (program, why), and `previous` maps the (case, edition) of an entry that names an internal error
+    of the previous release to its fields (`previous_error.py`)."""
     programs = []
+
+    def program_of(case):
+        commands, grants, options = commands_for("conformance", case.expect)
+        return Program("conformance", "tests/conformance/" + case.path, case.edition, "candidate", case.files,
+                       commands, grants, options)
 
     def add(source, path, versions):
         # versions: [(revision, edition, files, expect, why unread)], at most one per revision
@@ -484,8 +506,11 @@ def corpus(base, cand, scope, cases, manifest_edition, excluded):
             present = [("both",) + present[1][1:]]
         for revision, edition, files, expect, why in present:
             commands, grants, options = commands_for(source, expect)
+            asked = None
+            if source == "conformance" and revision != "base":
+                asked = previous_error.request(previous or {}, path.split("/", 2)[2], base, old, new, program_of)
             programs.append(Program(source, path, edition, revision, files, commands, grants, options,
-                                    unrun=None if path in servers.SERVERS else unrun(expect, why), internal=internal_error.expected(source, expect)))
+                                    unrun=None if path in servers.SERVERS else unrun(expect, why), internal=internal_error.expected(source, expect), previous=asked))
 
     old, new = cases(base), cases(cand)
     for path in sorted(set(old) | set(new)):
@@ -513,16 +538,17 @@ def corpus(base, cand, scope, cases, manifest_edition, excluded):
 
 
 def run_differential(base, cand, scope, cases, manifest_edition, base_una, cand_una, jobs, log,
-                     volatile=VOLATILE, extra=((), {})):
+                     volatile=VOLATILE, extra=((), {}), previous=None):
     """Runs the differential on the corpus of the two revisions and on `extra`, programs made
-    otherwise and the bytes of their files by id (`hunt_slice.py`). Returns (differences,
+    otherwise and the bytes of their files by id (`hunt_slice.py`); `previous` is that of `corpus`.
+    Returns (differences,
     incomplete, counts), where differences and incomplete are lists of (program, detail) and
     counts maps an edition to its number of programs."""
     rules, digest = read_volatile(volatile)
     log.append(f"differential: volatile list {os.path.relpath(volatile, os.path.dirname(os.path.dirname(HERE)))} "
                f"sha256 {digest}, {len(rules)} fields")
     excluded = []
-    programs = corpus(base, cand, scope, cases, manifest_edition, excluded)
+    programs = corpus(base, cand, scope, cases, manifest_edition, excluded, previous)
     log += [f"differential: not run with `una run`: {p.path} ({p.revision}): {p.unrun}" for p in programs if p.unrun]
     serving = {p.path for p in programs if p.unrun}
     for source, _, _ in PACKAGE_SOURCES:

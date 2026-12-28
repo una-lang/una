@@ -1,0 +1,38 @@
+-- test: a function value flows into the declared function type, at its parameters and its result, from a function with `edit` parameters as from any other: each _bad function is refuted and each _ok twin accepted (ADR 0037 rule 2)
+-- spec: spec/17 §4
+-- expect: error U5001 at src/call_flows_functions.una:13:3
+-- expect: error U5001 at src/call_flows_functions.una:23:3
+-- expect: error U5001 at src/call_flows_functions.una:33:3
+module call_flows_functions
+
+pub kind Pos = Int where it > 0
+
+pub param_bad(edit n: Int, g: fn(Pos) -> Int) -> fn(Int) -> Int
+=
+  n = 1
+  g
+
+pub param_ok(edit n: Int, g: fn(Int) -> Int) -> fn(Pos) -> Int
+=
+  n = 1
+  g
+
+pub result_bad(edit n: Int, g: fn(Int) -> Int) -> fn(Int) -> Pos
+=
+  n = 1
+  g
+
+pub result_ok(edit n: Int, g: fn(Int) -> Pos) -> fn(Int) -> Int
+=
+  n = 1
+  g
+
+pub listed_bad(edit n: Int, gs: List[fn(Pos) -> Int]) -> List[fn(Int) -> Int]
+=
+  n = 1
+  gs
+
+pub listed_ok(edit n: Int, gs: List[fn(Int) -> Int]) -> List[fn(Pos) -> Int]
+=
+  n = 1
+  gs

@@ -1,0 +1,164 @@
+-- test: the handling clause of an update that removes an item takes the item, as a call's takes its result: `if none use` gives the item or the default and `if none fail` the item or the failure, on a `Stack`, a `Queue` and a `PriorityQueue`, and the collection keeps its new value
+-- spec: spec/28 §5
+-- grant: console
+-- expect: run-output "stack 6 5 7 len 0"
+-- expect: run-output "queue 5 7 len 0"
+-- expect: run-output "ranked 3 7 len 0"
+-- expect: run-output "failed 9 found 4"
+-- expect: run-output "refined 20 100"
+-- expect: run-output "text b none list 3 0 record 8 0"
+-- expect: run-output "failed queue 9 4 ranked 9 5"
+-- expect: run-output "assigned 8 returned 9 len 0"
+-- expect: run-output "loop 6 3 closure 5 1"
+module updates
+
+import std.collections (PriorityQueue, Queue, Stack, empty_queue, empty_stack, lowest_first)
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Empty
+
+pub kind Point
+  x: Int
+  y: Int
+
+top(s: Stack[Int]) -> Int
+  fails Oops
+=
+  var rest = s
+  const item = edit rest.pop()
+    if none fail Empty
+  if item > 0 then item + rest.len else 0
+
+first(q: Queue[Int]) -> Int
+  fails Oops
+=
+  var rest = q
+  const item = edit rest.pop()
+    if none fail Empty
+  if item > 0 then item + rest.len else 0
+
+lowest(q: PriorityQueue[Int, Int]) -> Int
+  fails Oops
+=
+  var rest = q
+  const item = edit rest.pop()
+    if none fail Empty
+  if item > 0 then item + rest.len else 0
+
+take_one(edit s: Stack[Int]) -> Int
+  fails Oops
+=
+  edit s.pop()
+    if none fail Empty
+
+divided(s: Stack[Pos]) -> Int
+=
+  var rest = s
+  const item = edit rest.pop()
+    if none use 1
+  if item > 0 then 100 / item else 0
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  var s: Stack[Int] = empty_stack()
+  edit s.push(item: 5)
+  edit s.push(item: 6)
+  const a = edit s.pop()
+    if none use 7
+  const b = edit s.pop()
+    if none use 7
+  const c = edit s.pop()
+    if none use 7
+  @console.print("stack {a} {b} {c} len {s.len}")
+  var q: Queue[Int] = empty_queue()
+  edit q.push(item: 5)
+  const d = edit q.pop_back()
+    if none use 7
+  const e = edit q.pop()
+    if none use 7
+  @console.print("queue {d} {e} len {q.len}")
+  var p: PriorityQueue[Int, Int] = lowest_first()
+  edit p.push(item: 3, priority: 1)
+  const f = edit p.pop()
+    if none use 7
+  const g = edit p.pop()
+    if none use 7
+  @console.print("ranked {f} {g} len {p.len}")
+  var one: Stack[Int] = empty_stack()
+  const h = top(one)
+    if error use 9
+  edit one.push(item: 4)
+  const i = top(one)
+    if error use 9
+  @console.print("failed {h} found {i}")
+  var r: Stack[Pos] = empty_stack()
+  const k = divided(r)
+  edit r.push(item: 5)
+  const j = divided(r)
+  @console.print("refined {j} {k}")
+  var ts: Stack[Text] = empty_stack()
+  edit ts.push(item: "b")
+  const t1 = edit ts.pop()
+    if none use "none"
+  const t2 = edit ts.pop()
+    if none use "none"
+  var ls: Queue[List[Int]] = empty_queue()
+  edit ls.push(item: [1, 2, 3])
+  const l1 = edit ls.pop()
+    if none use []
+  const l2 = edit ls.pop()
+    if none use []
+  const origin = Point(x: 0, y: 0)
+  var ps: PriorityQueue[Point, Int] = lowest_first()
+  edit ps.push(item: Point(x: 3, y: 5), priority: 1)
+  const p1 = edit ps.pop()
+    if none use origin
+  const p2 = edit ps.pop()
+    if none use origin
+  const long = if l1 == [1, 2, 3] then l1.len else 9
+  const short = if l2 == [] then l2.len else 9
+  const sum = if p1 == Point(x: 3, y: 5) then p1.x + p1.y else 9
+  const across = if p2 == origin then p2.x else 9
+  @console.print("text {t1} {t2} list {long} {short} record {sum} {across}")
+  var total = 0
+  var turns = 0
+  var work: Stack[Int] = empty_stack()
+  edit work.push(item: 2)
+  edit work.push(item: 4)
+  for turn in 0..<3
+    const w = edit work.pop()
+      if none use 0
+    total = if w < 5 then total + w else total
+    turns = turns + 1
+  var fs: Stack[fn(Int) -> Int] = empty_stack()
+  edit fs.push(item: fn(n) -> n + 1)
+  const f1 = edit fs.pop()
+    if none use fn(n) -> n - 3
+  const f2 = edit fs.pop()
+    if none use fn(n) -> n - 3
+  var last = 0
+  edit work.push(item: 8)
+  last = edit work.pop()
+    if none use 0
+  edit work.push(item: 9)
+  const kept = take_one(edit work)
+    if error use 0
+  var fq: Queue[Int] = empty_queue()
+  const q0 = first(fq)
+    if error use 9
+  edit fq.push(item: 4)
+  const q1 = first(fq)
+    if error use 9
+  var fp: PriorityQueue[Int, Int] = lowest_first()
+  const p3 = lowest(fp)
+    if error use 9
+  edit fp.push(item: 5, priority: 1)
+  const p4 = lowest(fp)
+    if error use 9
+  @console.print("failed queue {q0} {q1} ranked {p3} {p4}")
+  @console.print("assigned {last} returned {kept} len {work.len}")
+  const c1 = if a == 6 then f1(4) else 9
+  const c2 = if b == 5 then f2(4) else 9
+  @console.print("loop {total} {turns} closure {c1} {c2}")

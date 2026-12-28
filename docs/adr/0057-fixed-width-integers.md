@@ -65,3 +65,9 @@ The body of a `reflect` predicate computes integers exactly, as clauses do, and 
 - the verifier, which unfolds the body as `Int` logic, the interpreter and the native backend agree on its value, also where a fixed-width result would leave its type.
 
 The decision keeps a proven `ensures` or `checked` gate that calls the predicate true at run time. `spec/18 §2.4` and `§3.1` state the rule.
+
+## Amendment (2026-12-25)
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 212).
+
+**Where a clause gives a term to a declared fixed-width type**, as an argument or the receiver of a predicate call or as a key or an item that `has` looks for in a collection, the term MUST have that type: a value that already has it (a name, a field, `it`, `result`, `old`, an element of a dense value), or that value through `magnitude()` or `measured()`. A literal and the result of an operator or of `convert()` are `Int`, so they are U2001 there. This holds for measured and refined types as for plain ones. To give a literal, name it as a module constant of the type (from edition `0.5`). To give a computed term to a predicate, declare the parameter `Int`, or `Int of <unit>` for a measured type.

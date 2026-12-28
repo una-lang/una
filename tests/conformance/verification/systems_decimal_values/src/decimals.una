@@ -6,7 +6,7 @@
 -- expect: error U5001 at src/decimals.una:27:3
 module decimals
 
-pub kind Price = Decimal[2] in 0.00..999.99
+pub kind Price = Decimal[2] where it >= 0.00 and it <= 999.99
 
 pub total(price: Price, quantity: Price) -> Decimal[4] = price * quantity
 

@@ -356,7 +356,7 @@ exported! {
     una_rt_field => values::field, (object, index);
     una_rt_take_field => values::take_field, (object, index);
     una_rt_tag => values::tag, (value);
-    una_rt_closure_code => values::closure_code, (value);
+    una_rt_closure_code => closure_code, (value, arity, site);
     una_rt_count => values::count, (list);
     una_rt_list_len => values::list_len, (list);
     una_rt_equal_at => values::equal, (site, a, b);
@@ -860,26 +860,27 @@ pub extern "C" fn una_rt_tasks_begin(bound: i64, bounded: i64, site: i64) -> i64
 }
 
 /// Starts a task for the closure `closure`, which the caller keeps, at the `start` at `site`,
-/// moving to it the reply rights that its first `captures` values reach: 0, or 2 when the task
-/// stops instead (`crate::started::start`).
+/// moving to it the reply rights that its first `captures` values reach; with `silent` 1, a task
+/// that writes no events: 0, or 2 when the task stops instead (`crate::started::start`).
 #[unsafe(no_mangle)]
-pub extern "C" fn una_rt_start_task(closure: i64, site: i64, captures: i64) -> i64 {
+pub extern "C" fn una_rt_start_task(closure: i64, site: i64, captures: i64, silent: i64) -> i64 {
     counted!(una_rt_start_task);
     crate::started::start(
         closure,
         usize::try_from(site).unwrap_or(usize::MAX),
         usize::try_from(captures).unwrap_or(0),
+        silent != 0,
         invoke,
     )
 }
 
 /// Runs the driver of a `serve` section on the run's main task, starting a copy of the borrowed
 /// closure `answer` for each request, with `next` the event of `next` and `site` the driver's
-/// site: 0 after a host stop drained it, or 2 when the task stops (`driver::drive`).
+/// site; with `silent` 1, a request's task writes no events: 0 after a host stop drained it, or 2 when the task stops (`driver::drive`).
 #[unsafe(no_mangle)]
-pub extern "C" fn una_rt_serve_drive(answer: i64, next: i64, site: i64) -> i64 {
+pub extern "C" fn una_rt_serve_drive(answer: i64, next: i64, site: i64, silent: i64) -> i64 {
     counted!(una_rt_serve_drive);
-    driver::drive(answer, next, site)
+    driver::drive(answer, next, site, silent != 0)
 }
 
 /// Answers the borrowed `exchange` of a task of the driver of a `serve` section with what
@@ -948,6 +949,71 @@ pub extern "C" fn una_rt_at_read(xs: i64, index: i64) -> AtRead {
     AtRead { tag, value }
 }
 
+/// The code of the closure `value` when its lambda takes `given` arguments; `None` for a word
+/// that is no closure, a closure without code, or one of another arity. One lookup, O(1).
+fn compiled_lambda(value: i64, given: usize) -> Option<Code> {
+    values::closure_target(value)
+        .filter(|&(code, arity)| arity == given && code != Code::NONE)
+        .map(|(code, _)| code)
+}
+
+/// The address the generated code calls for the function value `value` with `arity` arguments
+/// at the call `site`: its compiled lambda's when it is a closure of that arity. Any other word
+/// aborts with U8001 as in [`invoke`], with the interpreter's message, which ends the run with
+/// exit code 3 (`spec/13 §5`); where only the task stops, the address is [`refused`]'s, so the
+/// generated code calls no address the word gave and passes the stop on, with no test of its
+/// own. Only a compiler defect gets there.
+///
+/// This checks the kind and the arity only. A closure holds no type, so a word that names a
+/// closure of the same arity and of another function type is called: the types of its
+/// parameters and of its result rest on the checker alone.
+///
+/// O(1): the lookup of the closure, with its kind, arity and code compared in place.
+pub(crate) fn closure_code(value: i64, arity: i64, site: i64) -> i64 {
+    match usize::try_from(arity)
+        .ok()
+        .and_then(|given| compiled_lambda(value, given))
+    {
+        Some(code) => code.word(),
+        None => refuse_call(value, site),
+    }
+}
+
+/// The abort of [`closure_code`], and the address of [`refused`].
+#[cold]
+#[inline(never)]
+fn refuse_call(value: i64, site: i64) -> i64 {
+    values::fault();
+    let message = if values::closure_target(value).is_some() {
+        "evaluation stopped: a call of a function value that takes another number of arguments"
+    } else {
+        "evaluation stopped: a call of a value that is not a function"
+    };
+    runtime::abort_at(
+        usize::try_from(site).unwrap_or(usize::MAX),
+        una_diag::Code::U8001,
+        message.to_owned(),
+    );
+    i64::try_from(refused as extern "C" fn() -> Returned as usize).unwrap_or(0)
+}
+
+/// What the generated code calls in place of a word that is no function of its arity: it reads
+/// none of the arguments, which the caller's frame holds under the calling convention of every
+/// target, and returns what a lambda that stopped does, [`STOPPED`] with status 2, which no
+/// `if error` takes for a failure. The task's heap ends with it, so the arguments need no
+/// release.
+#[inline(never)]
+extern "C" fn refused() -> Returned {
+    Returned {
+        value: STOPPED,
+        status: 2,
+    }
+}
+
+/// The word of a stop on the failure path of the generated code (`lower::STOPPED`), which is no
+/// failure's word.
+const STOPPED: i64 = -1;
+
 /// Calls the closure `closure` with `arg` when its lambda takes one, on the thread of a task of
 /// the block at `site` ([`tasks::Invoke`]). The code and its arity are read here, from the
 /// closure, so the call's soundness rests on this module alone (ADR 0058, #424). A word that is
@@ -955,18 +1021,14 @@ pub extern "C" fn una_rt_at_read(xs: i64, index: i64) -> AtRead {
 /// than the call gives is an internal error: nothing is called, and the task aborts with U8001,
 /// which ends the run with exit code 3 (`spec/13 §5`).
 pub(crate) fn invoke(closure: i64, arg: Option<i64>, site: usize) -> (i64, i64) {
-    let given = usize::from(arg.is_some());
-    let code = match values::closure_target(closure) {
-        Some((code, arity)) if code != Code::NONE && arity == given => code,
-        _ => {
-            values::fault();
-            let value = runtime::abort_at(
-                site,
-                una_diag::Code::U8001,
-                "internal error: a task of `together` holds no compiled lambda that takes its arguments".to_owned(),
-            );
-            return (value, 2);
-        }
+    let Some(code) = compiled_lambda(closure, usize::from(arg.is_some())) else {
+        values::fault();
+        let value = runtime::abort_at(
+            site,
+            una_diag::Code::U8001,
+            "internal error: a task of `together` holds no compiled lambda that takes its arguments".to_owned(),
+        );
+        return (value, 2);
     };
     let address = code.word() as usize as *const ();
     let returned = match arg {
@@ -1475,6 +1537,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_call_of_a_word_that_is_no_function_of_its_arity_gets_the_refusal() {
+        // The generated code calls the address it is given: a closure's own code only for a
+        // closure of the call's arity, and the refusal, never 0 or another lambda, otherwise.
+        for (code, arity) in [(none(), 0), (one(), 1)] {
+            let closure = values::closure(code, arity);
+            assert_eq!(super::closure_code(closure, arity, 0), code.word());
+        }
+        let refusal =
+            i64::try_from(super::refused as extern "C" fn() -> Returned as usize).unwrap();
+        let before = values::faults();
+        let words = [
+            // The word of `None`, the integer 2, no object and objects of other kinds.
+            (1, 1),
+            (values::int_word(&2.into()), 1),
+            (0, 1),
+            (i64::MAX - 1, 1),
+            (values::list(), 1),
+            (values::text_word("f".to_owned()), 0),
+            // A closure of another arity, no arity a lambda has, and one without code.
+            (values::closure(none(), 0), 1),
+            (values::closure(one(), 1), 0),
+            (values::closure(one(), 1), 2),
+            (values::closure(one(), 1), -1),
+            (values::closure(Code::NONE, 1), 1),
+        ];
+        for (word, arity) in words {
+            assert_eq!(
+                super::closure_code(word, arity, 0),
+                refusal,
+                "{word} {arity}"
+            );
+        }
+        assert!(values::faults() >= before + 11, "every refusal is a fault");
+        assert_eq!(CALLS.with(Cell::get), 0);
+        let returned = super::refused();
+        assert_eq!((returned.value, returned.status), (-1, 2));
+    }
+
     /// The name of [`a_refused_task_aborts_the_run`]'s scenario, run in a process of its own
     /// since an abort ends the process.
     const SCENARIO: &str = "ffi::tests::a_refused_task_aborts_the_run_scenario";
@@ -1499,7 +1600,28 @@ mod tests {
 
     /// The scenarios of [`a_text_call_outside_its_precondition_aborts_the_run`], each run in a
     /// process of its own since an abort ends the process, with the message each aborts with.
-    const TEXT_SCENARIOS: [(&str, &str); 4] = [
+    const TEXT_SCENARIOS: [(&str, &str); 9] = [
+        (
+            "ffi::tests::a_call_of_no_function_scenario",
+            "a call of a value that is not a function",
+        ),
+        (
+            "ffi::tests::a_call_of_another_arity_scenario",
+            "a call of a function value that takes another number of arguments",
+        ),
+        (
+            "ffi::tests::a_call_of_no_function_in_a_task_scenario",
+            "a call of a value that is not a function",
+        ),
+        // A task keeps the first reason it stopped for, whichever of the two comes first.
+        (
+            "ffi::tests::a_call_of_no_function_in_a_stopped_task_scenario",
+            values::SLICE_OUTSIDE,
+        ),
+        (
+            "ffi::tests::a_stop_after_a_call_of_no_function_scenario",
+            "a call of a value that is not a function",
+        ),
         (
             "ffi::tests::a_slice_before_the_text_scenario",
             values::SLICE_OUTSIDE,
@@ -1517,6 +1639,85 @@ mod tests {
             values::REPLACE_EMPTY,
         ),
     ];
+
+    /// The address of a call of the word `value` makes with one argument, in `main`: the call
+    /// aborts, so the mark never prints.
+    fn call_scenario(value: impl FnOnce() -> i64 + Send + 'static) {
+        runtime::start(&[], SET_META, move || {
+            let code = super::closure_code(value(), 1, 0);
+            eprintln!("{MARK}: the call got {code}");
+            0
+        });
+    }
+
+    #[test]
+    #[ignore = "run by `a_text_call_outside_its_precondition_aborts_the_run`, in a process of its own"]
+    fn a_call_of_no_function_scenario() {
+        call_scenario(|| 1);
+    }
+
+    #[test]
+    #[ignore = "run by `a_text_call_outside_its_precondition_aborts_the_run`, in a process of its own"]
+    fn a_call_of_another_arity_scenario() {
+        call_scenario(|| values::closure(none(), 0));
+    }
+
+    /// A lambda with no parameter that calls a word that is no function: it returns what the
+    /// call gives, as the generated code does.
+    extern "C" fn calls_no_function(_closure: i64) -> Returned {
+        super::closure_code(1, 1, 0);
+        super::refused()
+    }
+
+    /// As [`calls_no_function`], in a task that an operation stopped before.
+    extern "C" fn calls_after_a_stop(_closure: i64) -> Returned {
+        let one = values::int_word(&1.into());
+        let word = values::slice(0, values::text_word(String::new()), one, one);
+        super::closure_code(word, 1, 0);
+        super::refused()
+    }
+
+    /// As [`calls_no_function`], then stopped again by the limit of depth, as the entry of the
+    /// call that follows the check may be.
+    extern "C" fn stops_after_a_call(_closure: i64) -> Returned {
+        super::closure_code(1, 1, 0);
+        runtime::abort_at(0, una_diag::Code::U6003, "too deep".to_owned());
+        super::refused()
+    }
+
+    #[test]
+    #[ignore = "run by `a_text_call_outside_its_precondition_aborts_the_run`, in a process of its own"]
+    fn a_call_of_no_function_in_a_task_scenario() {
+        called_in_a_task(calls_no_function);
+    }
+
+    #[test]
+    #[ignore = "run by `a_text_call_outside_its_precondition_aborts_the_run`, in a process of its own"]
+    fn a_call_of_no_function_in_a_stopped_task_scenario() {
+        called_in_a_task(calls_after_a_stop);
+    }
+
+    #[test]
+    #[ignore = "run by `a_text_call_outside_its_precondition_aborts_the_run`, in a process of its own"]
+    fn a_stop_after_a_call_of_no_function_scenario() {
+        called_in_a_task(stops_after_a_call);
+    }
+
+    /// A block of one task that runs `lambda`, which stops: the block aborts the run, so the
+    /// mark never prints.
+    fn called_in_a_task(lambda: extern "C" fn(i64) -> Returned) {
+        let code = Code(i64::try_from(lambda as usize).unwrap());
+        runtime::start(&[], SET_META, move || {
+            let closures = values::list();
+            let closure = values::closure(code, 0);
+            values::push(closures, closure);
+            values::release(closure);
+            let value = tasks::together(closures, 0);
+            values::release(closures);
+            eprintln!("{MARK}: the block gave {value}");
+            value
+        });
+    }
 
     /// `slice(t, start, end)` of "abc" in a scenario: it aborts, so the mark never prints.
     fn slice_scenario(start: i64, end: i64) {

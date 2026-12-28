@@ -1,0 +1,20 @@
+-- test: the twin of `via_time_declared_parameter` with no deadline beside the call: accepted
+-- spec: spec/27 §11
+-- expect: ok
+module app
+
+import release (shown)
+
+plain(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+pub both(n: Int) -> Int
+=
+  together
+    const a = plain(10)
+    const b = shown(n)
+  a + b

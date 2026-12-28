@@ -40,6 +40,7 @@ mod fixed;
 mod float;
 mod flow;
 mod generic;
+mod granting;
 mod hash;
 mod hoist;
 mod hover;
@@ -54,6 +55,7 @@ mod memory;
 mod priority;
 mod range;
 mod records;
+mod residue;
 mod seq;
 mod server;
 mod set;
@@ -520,6 +522,10 @@ pub struct TypeCheck {
     /// each `task switch`, a check point whose count data above `public`, at most `internal`,
     /// decide in a program that starts tasks (`spec/27 §8` rule 5, #1708).
     pub timing: Vec<TimingSite>,
+    /// The `start`s whose task writes no events, and the `handle` of the `serve` section when a
+    /// request's task writes none, in source order, with the label of the depth floor there
+    /// (ADR 0117 amendment of 2026-12-24, D), for the report's `untraced` list.
+    pub untraced: Vec<TimingSite>,
     /// `L_lim` (ADR 0117 IF4): the timing label of the package's `Http` requests, which a grant
     /// with limits needs at most `internal`; `public` without such a request. `una build`
     /// embeds it, and `una run` checks a limited `--grant` against it (`spec/27 §9` rule 5).
@@ -551,7 +557,8 @@ pub struct DriveUnits {
     pub on_stop: Option<String>,
 }
 
-/// A site with a deadline and its timing label (ADR 0116 IF5, rule 21).
+/// A site that the report's `information` lists with its label: one with a deadline, with its
+/// timing label (ADR 0116 IF5, rule 21), or a `start` whose task writes no events.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TimingSite {
     /// The construct, as `for ever within`.
@@ -560,7 +567,7 @@ pub struct TimingSite {
     pub function: String,
     /// Where it is.
     pub location: Location,
-    /// Its timing label.
+    /// Its label.
     pub label: una_core::Label,
 }
 
@@ -579,6 +586,7 @@ impl Default for TypeCheck {
             program: una_core::Program::default(),
             index: Index::default(),
             timing: Vec::new(),
+            untraced: Vec::new(),
             limit_label: una_core::Label::public(),
             timing_graph: TimingGraph::default(),
             drive_units: None,
@@ -611,6 +619,27 @@ pub fn check_types(package: &PackageInput<'_>) -> TypeCheck {
 /// recorded, and change nothing in it.
 pub fn check_types_with_rejected(package: &PackageInput<'_>) -> (TypeCheck, Vec<Rejected>) {
     check_types_and(package, true)
+}
+
+/// The module whose `main` the host calls (`spec/04 §8`): the run entry of the manifest, or
+/// the module of a single file. `None` for a package without a run entry, whose `main`, if it
+/// has one, only its own functions call.
+fn host_entry(package: &PackageInput<'_>) -> Option<String> {
+    if !package.single {
+        return package
+            .settings
+            .entry
+            .as_ref()
+            .map(|entry| entry.value.clone());
+    }
+    let header = package.modules.first()?.tree.module.as_ref()?;
+    let path: Vec<&str> = header
+        .path
+        .segments
+        .iter()
+        .map(|segment| package.interner.resolve(segment.name))
+        .collect();
+    Some(path.join("."))
 }
 
 fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeCheck, Vec<Rejected>) {
@@ -760,105 +789,29 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     // Pass 1 also records the result summaries of generic functions (ADR 0067); in edition
     // 0.2 they then reach their least fixpoint, below.
     let mut collected = authority::Collected::default();
-    let mut edges = Vec::new();
-    let withins;
-    let clocks;
-    let depths;
-    {
-        let mut scratch = Report::new(package.sources);
-        let mut findings = Findings::default();
-        for module in 0..package.modules.len() {
-            if env.reports(module) {
-                check::module(
-                    &mut env,
-                    &facts,
-                    &mut scratch,
-                    &mut findings,
-                    &mut collected,
-                    authority::Pass::Collect,
-                    module,
-                );
-            }
-        }
-        edges.extend(
-            findings
-                .edges
-                .iter()
-                .map(|(caller, callee, _)| (*caller, *callee)),
-        );
-        // ADR 0116 IF8: the timing floor of a `for ever within` needs the label of its body too.
-        withins = !findings.withins.is_empty() || findings.ever_within;
-        // ADR 0116 amendment of 2026-11-09 (#898): edition 0.4 records its readings of `Clock`.
-        clocks = !findings.clock_sites.is_empty();
-        // ADR 0117 amendment of 2026-12-11 (B): the depth floor of a started task needs the
-        // labels of the check points of the whole package, so pass 2 is probed for it.
-        depths = switch::runs_tasks(&env, &findings, package.settings.serve.is_some());
-        env.opaque_plain = opaque_plain(&env, &findings.edges);
-    }
-    if package.settings.edition >= Edition::V0_2 {
-        summary_fixpoint(&mut env, &facts, package.sources, &edges);
-        // ADR 0075 rule 5: once the summaries are final, pass 1 runs once more over the
-        // declarations, so the label variables of editable bindings count every callee's final
-        // summary. Its diagnostics and what it collects are dropped. Should that change a
-        // solution, the summaries that read it are brought to their fixpoint again, so none
-        // keeps a stale label; solutions only grow, so this ends.
-        // Each round that goes on raises at least one solution, which rises only through the
-        // finitely many labels the package can form; a round past the number of variables and
-        // two more would mean they do not rise, so it is an internal error, not a silent stop
-        // that could keep a stale label.
-        let mut rounds = 0;
-        while env.edit_labels_seen {
-            rounds += 1;
-            // Each round that goes on raises some variable by at least one atom, or records a
-            // variable's shape once; atoms: the four levels above `public`, the categories, and
-            // the symbolic labels the solutions name (ADR 0075 rule 5).
-            let atoms = 4
-                + env.categories.len()
-                + env
-                    .edit_labels
-                    .values()
-                    .flat_map(|label| label.symbols.iter())
-                    .collect::<std::collections::BTreeSet<_>>()
-                    .len();
-            if rounds > env.edit_labels.len() * (atoms + 1) + 2 {
-                let span = env
-                    .edit_labels_changed_name
-                    .as_ref()
-                    .and_then(|name| env.edit_label_spans.get(name).copied())
-                    .or_else(|| env.edit_label_spans.values().next().copied());
-                if let Some(span) = span {
-                    report.error(
-                        Code::U8001,
-                        span,
-                        "internal error: the label variables of this editable binding did not reach a fixpoint (ADR 0075)".to_owned(),
-                    );
-                }
-                break;
-            }
-            env.edit_labels_changed = false;
-            let mut scratch = Report::new(package.sources);
-            let mut findings = Findings::default();
-            let mut collected = authority::Collected::default();
-            for module in 0..package.modules.len() {
-                if env.reports(module) {
-                    check::module(
-                        &mut env,
-                        &facts,
-                        &mut scratch,
-                        &mut findings,
-                        &mut collected,
-                        authority::Pass::Collect,
-                        module,
-                    );
-                }
-            }
-            if !env.edit_labels_changed {
-                break;
-            }
-            summary_fixpoint(&mut env, &facts, package.sources, &edges);
-        }
-    }
+    let mut learned = pass_one(&mut env, &facts, package, &mut collected);
     authority::infer(&mut env, &collected, &mut report);
+    // No label is settled before every header is known: until then an operation of an inferred
+    // reference, and an inferred failure, have an unknown type without labels. So, unless no
+    // header was inferred and pass 1 knew them all, what it left of labels starts afresh from
+    // `public`, and it runs again with the headers. Its diagnostics are dropped as before.
+    if env
+        .functions
+        .iter()
+        .any(|f| (f.infer_uses && !f.uses.is_empty()) || (f.infer_fails && f.fails.is_some()))
+    {
+        env.forget_labels();
+        env.headers_known = true;
+        let mut unused = authority::Collected::default();
+        learned = pass_one(&mut env, &facts, package, &mut unused);
+    }
+    let PassOne {
+        edges,
+        withins,
+        clocks,
+        depths,
+    } = learned;
+    settle_summaries(&mut env, &facts, package, &edges, &mut report);
     // Edition 0.3 (ADR 0100 rule 3): the functions whose inferred failure rests on code in
     // error, once the capabilities of their operations are inferred.
     let in_error = dead::in_error(&env, &collected);
@@ -880,8 +833,30 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     // - the amendment of ADR 0116 of 2026-11-09 (#898, C5): the label `L_clk` of each reading
     //   of `Clock` needs the call graph too, and a labeled reading raises `τ⁰` of the bodies
     //   that compute from it, so of other readings and of `within`s.
+    //
+    // The body of a generic function reads the labels of its `within`s, races and readings, and
+    // they can hold decisions on its own type parameters, `ℓ*_T`, which its result then carries
+    // (`spec/07 §7` rule 8). So a round that raises any of these labels settles the summaries
+    // again under the new ones, and the next probe reads them: the loop ends at a probe that
+    // raises nothing, after a settling under the labels it confirmed. The label variables of
+    // `edit` bindings count what a callee's summary gives, whatever raised it (ADR 0075 rules 2
+    // and 5), and no such label of a site in their own body: a flow that brings one to a
+    // position without an annotation is U4001 in pass 2 (`docs/plan/0117-s2-design.md` §3).
+    //
+    // Nothing else a body's labels rest on is found later: the declared types, the labels of
+    // kinds, the constants' types and the capabilities are lowered before pass 1; the headers
+    // are inferred before the settling; and the depth floors raise only the checks of effects.
+    // Pass 2 confirms it: a body whose result has a label that its summary lacks, or a binding
+    // whose type pass 1 did not learn, is an internal error, never a label too low.
+    //
+    // - It ends: the summaries and the solutions never fall, so what a probe finds never falls,
+    //   and every round but the last raises one of finitely many labels by one of finitely many
+    //   atoms (the levels, the categories and the symbols of the type parameters).
+    // - Its cost: O(P + S) per round that raises a label and O(P) for the last one, with P a
+    //   probe of the package and S `settle_summaries`. A package whose labels stay `public`
+    //   takes one probe and settles once; one without such a site and without `Files.write`
+    //   takes no probe and settles once.
     if withins || clocks || env.files_written {
-        let atoms = 4 + env.categories.len() + 1;
         let mut rounds = 0usize;
         loop {
             rounds += 1;
@@ -904,7 +879,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             let (labels, residue) = if withins {
                 authority::within_labels(&env, &probe)
             } else {
-                (std::collections::BTreeMap::new(), timing::Residue::none())
+                (std::collections::BTreeMap::new(), residue::Residue::none())
             };
             // The readings' labels, joined with what earlier rounds found, as for `within`.
             let clock_labels: std::collections::BTreeMap<Span, label::Label> = if clocks {
@@ -923,7 +898,7 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             } else {
                 std::collections::BTreeMap::new()
             };
-            let clocks_stable = clock_labels == env.clock_timing;
+            let clocks_stable = !raises(&clock_labels, &env.clock_timing);
             env.clock_timing = clock_labels;
             // ADR 0116 P9: what the messages of pass 2 name when `L_res` raises a label.
             env.residue = residue;
@@ -942,14 +917,25 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
                     None => (key, label),
                 })
                 .collect();
-            let stable = joined == env.within_timing && state == env.file_state && clocks_stable;
+            let stable =
+                !raises(&joined, &env.within_timing) && clocks_stable && state == env.file_state;
             env.within_timing = joined;
             env.file_state = state;
-            // Without a `within`, one probe gives the file-state label's least fixpoint, as
-            // before (ADR 0085): what the label raises in pass 2 is below it.
-            if stable || !(withins || clocks) {
+            if stable {
+                env.raised_by_vias = timing::raised_by_vias(&env, &probe);
                 break;
             }
+            // The levels above `public`, the categories and the symbols that the labels name.
+            let atoms = 4
+                + env.categories.len()
+                + 1
+                + env
+                    .within_timing
+                    .values()
+                    .chain(env.clock_timing.values())
+                    .flat_map(|label| label.symbols.iter())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len();
             if rounds > (env.within_timing.len() + env.clock_timing.len() + 1) * atoms + 2 {
                 if let Some(span) = probe
                     .withins
@@ -966,6 +952,8 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
                 }
                 break;
             }
+            env.site_labels_read = true;
+            settle_summaries(&mut env, &facts, package, &edges, &mut report);
         }
     }
     // ADR 0117 amendment of 2026-12-11 (B): the depth floor after each call of code a started
@@ -994,10 +982,17 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         env.file_escaped.clear();
         let found = depth::floors(&env, &probe, package.settings.serve.is_some());
         env.depth_floor = found.floors;
+        env.depth_entry = found.entries;
+        env.depth_held = found.held;
+        env.depth_block = found.blocks;
         // ADR 0117 amendment of 2026-12-11 (C): `D`, which Core IR carries to `una run` and to
         // the executable's description.
         env.task_chain = found.chain;
     }
+    debug_assert!(
+        one_more_round_changes_nothing(&mut env, &facts, package),
+        "pass 2 would read labels that are not settled"
+    );
     let mut findings = Findings::default();
     let mut unused = authority::Collected::default();
     for module in 0..package.modules.len() {
@@ -1149,13 +1144,22 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     // ADR 0123 IF6: the auto-answers of the reply rights each `start` moves.
     server::start_rights(&env, &findings, package.settings, &mut report);
     // ADR 0117 amendment of 2026-12-11 (B): every depth floor that pass 2 finds was read.
-    if depths {
-        depth::confirm(
+    let mut silent_handle = None;
+    if depths
+        && let Some(label) = depth::confirm(
             &env,
             &findings,
             package.settings.serve.is_some(),
             &mut report,
-        );
+        )
+        && let Some(id) = env.serve_handle
+        && let Some(handle) = env.functions.get(id)
+        && let env::FnAst::Function(function) = handle.ast
+    {
+        findings
+            .silent_starts
+            .insert(function.name.span, ((Some(id), None), label));
+        silent_handle = Some(function.name.span);
     }
     // `spec/27 §8` rule 5: the check points that move the schedule of started tasks (#1684);
     // those that data at most `internal` decide go to the report (#1708).
@@ -1188,10 +1192,29 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
     // S-39: the calls and operations under a raised program counter whose running can append
     // events of its own are `quiet` too.
     flow::close_quiet(&env, &mut findings);
-    let (program, gaps) = elab::program(&env, &findings, package.sources, &standard.sources);
+    let (mut program, gaps) = elab::program(&env, &findings, package.sources, &standard.sources);
+    // INVARIANT: the Core IR that `authority::limit_timing` reads labels off is the one that is
+    // verified and run, but for the names of the labeled constants; checked in a debug build for
+    // every package, so by every test that checks one. It costs one more elaboration, and for a
+    // package with such a constant the texts of the two programs.
+    debug_assert!(
+        elab::same_but_labels_on_its_stack(
+            &elab::labeled_program(&env, &findings, package.sources, &standard.sources),
+            &program,
+            &(0..env.constants.len())
+                .filter_map(|id| Some((id, elab::literal_of(&env, &findings, id)?)))
+                .collect(),
+        ),
+        "the names of the constants change the Core IR of the package"
+    );
+    program.entry = host_entry(package);
     // ADR 0103: the pending `refinement` obligations of the flows into refined positions,
     // decided by the rule tier 1 uses (#615).
+    #[cfg(test)]
+    let fieldless = elab::hook::fieldless(&program);
     let kinds = una_core::flow::Kinds::new(&program);
+    #[cfg(test)]
+    let kinds = fieldless.as_ref().map_or(kinds, una_core::flow::Kinds::new);
     let elements = una_core::flow::together_elements(&program);
     let flows = elab::refined_flows(
         &env,
@@ -1201,11 +1224,28 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         &elements,
     );
     let before = findings.obligations.len();
-    for (span, target, source) in flows {
-        if kinds.pending(&source, &target) || nested_fn_pending(&source, &target) {
+    for (span, statement, target, source) in flows {
+        // A `use` default: its nested positions are its own, and its function types flow at its
+        // statement's expression, as tier 1 places them.
+        let sites = match statement {
+            None => [kinds.pending(&source, &target).then_some(span), None],
+            Some(statement) => [
+                kinds.nested_pending(&source, &target).then_some(span),
+                kinds.fn_flow_pending(&source, &target).then_some(statement),
+            ],
+        };
+        for site in sites.into_iter().flatten() {
             findings
                 .obligations
-                .push((ObligationKind::Refinement, span, None));
+                .push((ObligationKind::Refinement, site, None));
+        }
+    }
+    // `spec/12 §3`: the host's call of `main` proves its preconditions, each at its clause.
+    if let Some((_, main)) = program.host_main() {
+        for span in main.requires.iter().filter_map(|clause| clause.span) {
+            findings
+                .obligations
+                .push((ObligationKind::Precondition, span, None));
         }
     }
     if findings.obligations.len() != before {
@@ -1224,6 +1264,17 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             format!(
                 "the Core IR of this declaration nests deeper than {} levels here, counting each nested Core expression: each statement, and each intermediate value an expression computes (a call, an operator, a record, variant or list); split it into helper functions",
                 una_core::depth::MAX_DEPTH
+            ),
+        );
+    }
+    // `spec/09 §1` rule 3: a value's name bound twice in a declaration would make the passes
+    // over Core IR take one binding for the other.
+    for (span, name) in gaps.misbound {
+        report.error(
+            Code::U8001,
+            span,
+            format!(
+                "internal error: the Core IR of this declaration does not bind the value `{name}` exactly once"
             ),
         );
     }
@@ -1250,6 +1301,16 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
             .iter()
             .any(|d| d.severity == Severity::Error);
     if !rejected_already {
+        // The engines and the verifier take the type of a binder or of a result as the type of
+        // its value (`spec/09 §2`): a `unit` under another type would be a value that nothing
+        // built, whose refinements nothing proved.
+        for span in gaps.stray {
+            report.error(
+                Code::U8001,
+                span,
+                "internal error: the Core IR has `unit` here, where its type is another one; the package is rejected".to_owned(),
+            );
+        }
         for (span, what) in gaps.missing {
             report.error(
                 Code::U8001,
@@ -1257,6 +1318,16 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
                 format!(
                     "internal error: this {what} type-checked but did not elaborate to Core IR, so none of its obligations could be verified; the package is rejected"
                 ),
+            );
+        }
+        // ADR 0103 rule 4 compares refinements "as ADR 0046 compares labels", so the two
+        // variances are equal. One that differs would leave a direction of a flow unproved, or
+        // refuse a flow the rule accepts: an internal error, never a silent pass.
+        for (span, what) in differing_variance(&env, &kinds) {
+            report.error(
+                Code::U8001,
+                span,
+                format!("internal error: {what} (ADR 0046); the package is rejected"),
             );
         }
         // A signature whose type is unknown in Core IR, in a package with no error, would be
@@ -1301,7 +1372,22 @@ fn check_types_and(package: &PackageInput<'_>, with_rejected: bool) -> (TypeChec
         Vec::new()
     };
     let timing_graph = timing::recorded_graph(&env, &findings);
+    let untraced = findings
+        .silent_starts
+        .iter()
+        .map(|(span, (holder, label))| TimingSite {
+            construct: if silent_handle == Some(*span) {
+                "handle"
+            } else {
+                "start"
+            },
+            function: switch::holder_name(&env, *holder),
+            location: report.location(*span),
+            label: label.clone(),
+        })
+        .collect();
     let check = TypeCheck {
+        untraced,
         preview_sites: findings.preview_sites.iter().copied().collect(),
         limit_label,
         drive_units,
@@ -1592,9 +1678,28 @@ pub(crate) struct Findings {
     /// The calls of generic functions, with the labels their type arguments can carry, for
     /// the sites of `switch_sites` that only a type parameter decides (#1684).
     pub(crate) switch_calls: Vec<switch::GenericCall>,
+    /// The generic functions named as values, with the labels of the type arguments they get
+    /// there (ADR 0117 amendment of 2026-12-24, item 2).
+    pub(crate) generic_names: Vec<switch::GenericCall>,
+    /// The calls of generic functions in the `expect` lines of tests, for what the package gives
+    /// to a type parameter ([`depth::given`]); no other rule reads them.
+    pub(crate) expect_calls: Vec<switch::GenericCall>,
+    /// The names among `generic_names` that stand where no label rule holds, as in the body of a
+    /// `via`, but not in an `expect` line: a call of the value may take data above what the type
+    /// arguments say.
+    pub(crate) unlabeled_names: std::collections::BTreeSet<Span>,
+    /// The calls of a generic function in its own body, each with whether it gives the function
+    /// its own type parameters, so that a symbolic label means the same in the call
+    /// ([`timing::concurrency`]).
+    pub(crate) own_instances: std::collections::BTreeMap<Span, bool>,
     /// The loops checked, for the depth floor of a started task from a loop's entry (ADR 0117
     /// amendment of 2026-12-11, B.3).
     pub(crate) depth_loops: Vec<depth::DepthLoop>,
+    /// The blocks of the `tasks` statements checked, by the same record, for the depth floor of
+    /// their `start`s (ADR 0117 amendment of 2026-12-24, T).
+    pub(crate) depth_blocks: Vec<depth::DepthLoop>,
+    /// The `start` statements checked: a call in one runs in the task it starts.
+    pub(crate) depth_starts: std::collections::BTreeSet<Span>,
     /// The deep labels of the arguments of each call of a function value, by its span: what
     /// decides the depth of code the checker does not see behind it (B.2).
     pub(crate) depth_inputs: std::collections::BTreeMap<Span, una_core::Label>,
@@ -1603,12 +1708,23 @@ pub(crate) struct Findings {
     /// The function arguments of each call of a standard function that applies them, by the
     /// call's span, which the call goes to in the resolved graph (B.1).
     pub(crate) depth_host_args: std::collections::BTreeMap<Span, Vec<depth::HostArgument>>,
+    /// Each lambda written in parentheses, by the span of the parentheses.
+    pub(crate) depth_parens: std::collections::BTreeMap<Span, Span>,
     /// The calls and loops whose depth floor the checks read (B.3), confirmed after pass 2.
     pub(crate) depth_applied: std::collections::BTreeSet<Span>,
+    /// The arguments of standard functions whose entry floor the checks read (ADR 0117
+    /// amendment of 2026-12-24), confirmed after pass 2.
+    pub(crate) depth_entered: std::collections::BTreeSet<Span>,
+    /// The blocks of `tasks` statements whose floor the checks read (T), confirmed after pass 2.
+    pub(crate) depth_blocked: std::collections::BTreeSet<Span>,
     /// The calls that stand under a program counter above `public`, the depth floor included,
     /// whose frames make a started task that ends alone under them write no `aborted` event
     /// and no line on standard error (ADR 0117 amendment of 2026-12-11, D).
     pub(crate) raised_calls: std::collections::BTreeSet<Span>,
+    /// The `start`s whose task writes no events, by their spans, and the name of `handle` when a
+    /// request's task writes none (ADR 0117 amendment of 2026-12-24, D).
+    /// With the function or handler that holds it, and the label of the floor there.
+    pub(crate) silent_starts: std::collections::BTreeMap<Span, (switch::Holder, label::Label)>,
     /// The functions whose body evaluates a `checked` predicate, in the refinement language,
     /// whose decisions record no check point with its label (#1682).
     pub(crate) unlabeled_checks: std::collections::BTreeSet<usize>,
@@ -1805,74 +1921,44 @@ impl Standard {
     }
 }
 
-/// Whether a value of type `source` flowing into `target` has a function-type obligation at a
-/// function type nested in the same kind's type arguments, as tier 1 decides a function value
-/// stored at a collection's element type (ADR 0037 rule 2, ADR 0103 rule 3, #2814): the two
-/// kinds' arguments pairwise, each a function flow of [`una_core::flow::fn_flow_pending`] or,
-/// through a function type's parameters and result, a nested one again.
-fn nested_fn_pending(source: &una_core::Type, target: &una_core::Type) -> bool {
-    use una_core::flow::refinements;
-    use una_core::{Base, Type};
-    match (source, target) {
-        (
-            Type::Fn {
-                params: from,
-                result: from_result,
-                ..
-            },
-            Type::Fn {
-                params: to,
-                result: to_result,
-                ..
-            },
-        ) if from.len() == to.len() => {
-            from.iter().zip(to).any(|(a, b)| {
-                refinements(a)
-                    .iter()
-                    .any(|goal| !refinements(b).contains(goal))
-                    || nested_fn_pending(b, a)
-            }) || refinements(to_result)
-                .iter()
-                .any(|goal| !refinements(from_result).contains(goal))
-                || nested_fn_pending(from_result, to_result)
+/// The type parameters whose variance in Core ([`una_core::flow::Kinds`]) and for the labels
+/// (ADR 0046) differ, in either direction, each at its kind's declaration. The two are one rule
+/// over two forms of the kinds. The prelude's kinds are included, which Core takes as covariant
+/// by name.
+fn differing_variance(env: &Env<'_>, kinds: &una_core::flow::Kinds<'_>) -> Vec<(Span, String)> {
+    use una_core::flow::Variance;
+    let mut found = Vec::new();
+    for (id, kind) in env.kinds.iter().enumerate() {
+        let module = if kind.module == env.prelude {
+            una_core::PRELUDE_MODULE
+        } else {
+            env.modules.get(kind.module).map_or("", |m| m.path.as_str())
+        };
+        for (index, param) in kind.params.iter().enumerate() {
+            let word = |invariant: bool| if invariant { "invariant" } else { "covariant" };
+            let core = kinds.arg_variance(module, kind.name, index) != Variance::Covariant;
+            let labels = env.kind_labels.is_invariant(id, index);
+            if core != labels {
+                let what = format!(
+                    "the type parameter `{param}` of `{}` is {} in Core IR and {} for labels",
+                    kind.name,
+                    word(core),
+                    word(labels)
+                );
+                found.push((kind.ast.name.span, what));
+            }
         }
-        (
-            Type::Base {
-                base:
-                    Base::Named {
-                        module,
-                        name,
-                        args: from,
-                    },
-                ..
-            },
-            Type::Base {
-                base:
-                    Base::Named {
-                        module: to_module,
-                        name: to_name,
-                        args: to,
-                    },
-                ..
-            },
-        ) if module == to_module && name == to_name && from.len() == to.len() => {
-            from.iter().zip(to).any(|(a, b)| nested_fn_pending(a, b))
-        }
-        _ => false,
     }
+    found
 }
 
 /// Whether `ty` holds, at any depth, the unknown base type that Core IR gives a checker error
 /// type.
 fn unknown_in(ty: &una_core::Type) -> bool {
     match ty {
-        una_core::Type::Base { base, .. } => match base {
-            una_core::Base::Unknown => true,
-            una_core::Base::Named { args, .. } | una_core::Base::Tuple(args) => {
-                args.iter().any(unknown_in)
-            }
-            _ => false,
-        },
+        una_core::Type::Base { base, .. } => {
+            matches!(base, una_core::Base::Unknown) || base.types().iter().any(unknown_in)
+        }
         una_core::Type::Fn { params, result, .. } => {
             params.iter().any(unknown_in) || unknown_in(result)
         }
@@ -1887,6 +1973,187 @@ fn parse_standard(
 ) -> File {
     let lexed = lex_in(sources.file(id), id, interner, keywords);
     parse(&lexed, id, interner).file
+}
+
+/// What pass 1 finds for the rounds after it.
+struct PassOne {
+    /// The calls of each function, caller and callee.
+    edges: Vec<(usize, usize)>,
+    /// Whether the package holds a `within`, a `first of` or a `for ever within`.
+    withins: bool,
+    /// Whether it reads the host's `Clock` (ADR 0116 amendment of 2026-11-09, #898).
+    clocks: bool,
+    /// Whether it runs started tasks (ADR 0117 amendment of 2026-12-11, B).
+    depths: bool,
+}
+
+/// Pass 1 over every module: collects what the inference of headers needs into `collected`, and
+/// starts the result summaries and the label variables of `edit` bindings. Its diagnostics are
+/// dropped.
+fn pass_one(
+    env: &mut Env<'_>,
+    facts: &facts::KindFacts,
+    package: &PackageInput<'_>,
+    collected: &mut authority::Collected,
+) -> PassOne {
+    let mut scratch = Report::new(package.sources);
+    let mut findings = Findings::default();
+    for module in 0..package.modules.len() {
+        if env.reports(module) {
+            check::module(
+                env,
+                facts,
+                &mut scratch,
+                &mut findings,
+                collected,
+                authority::Pass::Collect,
+                module,
+            );
+        }
+    }
+    env.opaque_plain = opaque_plain(env, &findings.edges);
+    PassOne {
+        edges: findings
+            .edges
+            .iter()
+            .map(|(caller, callee, _)| (*caller, *callee))
+            .collect(),
+        // ADR 0116 IF8: the timing floor of a `for ever within` needs the label of its body too.
+        withins: !findings.withins.is_empty() || findings.ever_within,
+        // Edition 0.4 records its readings of `Clock`.
+        clocks: !findings.clock_sites.is_empty(),
+        // The depth floor of a started task needs the labels of the check points of the whole
+        // package, so pass 2 is probed for it.
+        depths: switch::runs_tasks(env, &findings, package.settings.serve.is_some()),
+    }
+}
+
+/// Whether pass 1 over every module, run once more, leaves the summaries, the raises of `of`
+/// parameters, and the shapes and solutions of the label variables as they are: they are then
+/// a fixpoint of the package under the labels that pass 2 reads. For a debug assertion.
+fn one_more_round_changes_nothing(
+    env: &mut Env<'_>,
+    facts: &facts::KindFacts,
+    package: &PackageInput<'_>,
+) -> bool {
+    if package.settings.edition < Edition::V0_2 {
+        return true;
+    }
+    env.edit_labels_changed = false;
+    env.summaries_grew = false;
+    let mut unused = authority::Collected::default();
+    pass_one(env, facts, package, &mut unused);
+    if env.site_labels_read {
+        solve_labels(env, facts, package);
+    }
+    !env.edit_labels_changed && !env.summaries_grew
+}
+
+/// Whether a label of `found` is above the one that the checks read from `used` at its site, where
+/// a site absent is `public`. O(n log n) label comparisons for n sites.
+fn raises(
+    found: &std::collections::BTreeMap<Span, label::Label>,
+    used: &std::collections::BTreeMap<Span, label::Label>,
+) -> bool {
+    found.iter().any(|(site, label)| match used.get(site) {
+        Some(used) => !label.flows_to(used),
+        None => !label.is_public(),
+    })
+}
+
+/// Brings the result summaries of the generic functions and the solutions of the label variables
+/// of editable bindings to their common least fixpoint (ADR 0067 L2, ADR 0075 rule 5), once all
+/// headers are known, and again after each round of the probe of pass 2 that raises the label
+/// of a site. The summaries count the site labels, and the solutions count the summaries but no
+/// site label ([`solve_labels`]); both grow with each other, so the two steps in turn reach the
+/// least pair, whatever the order. Edition 0.1 has neither.
+fn settle_summaries(
+    env: &mut Env<'_>,
+    facts: &facts::KindFacts,
+    package: &PackageInput<'_>,
+    edges: &[(usize, usize)],
+    report: &mut Report<'_>,
+) {
+    if package.settings.edition < Edition::V0_2 {
+        return;
+    }
+    summary_fixpoint(env, facts, package.sources, edges);
+    // ADR 0075 rule 5: once the summaries are final, pass 1 runs once more over the
+    // declarations, so the label variables of editable bindings count every callee's final
+    // summary. Its diagnostics and what it collects are dropped. Should that change a
+    // solution, the summaries that read it are brought to their fixpoint again, so none
+    // keeps a stale label; solutions only grow, so this ends.
+    // Each round that goes on raises at least one solution, which rises only through the
+    // finitely many labels the package can form; a round past the number of variables and
+    // two more would mean they do not rise, so it is an internal error, not a silent stop
+    // that could keep a stale label.
+    let mut rounds = 0;
+    while env.edit_labels_seen {
+        rounds += 1;
+        // Each round that goes on raises some variable by at least one atom, or records a
+        // variable's shape once; atoms: the four levels above `public`, the categories, and
+        // the symbolic labels the solutions name (ADR 0075 rule 5).
+        let atoms = 4
+            + env.categories.len()
+            + env
+                .edit_labels
+                .values()
+                .flat_map(|label| label.symbols.iter())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len();
+        if rounds > env.edit_labels.len() * (atoms + 1) + 2 {
+            let span = env
+                .edit_labels_changed_name
+                .as_ref()
+                .and_then(|name| env.edit_label_spans.get(name).copied())
+                .or_else(|| env.edit_label_spans.values().next().copied());
+            if let Some(span) = span {
+                report.error(
+                    Code::U8001,
+                    span,
+                    "internal error: the label variables of this editable binding did not reach a fixpoint (ADR 0075)".to_owned(),
+                );
+            }
+            break;
+        }
+        env.edit_labels_changed = false;
+        solve_labels(env, facts, package);
+        if !env.edit_labels_changed {
+            break;
+        }
+        summary_fixpoint(env, facts, package.sources, edges);
+    }
+}
+
+/// Pass 1 once more over the package, to solve the label variables of editable bindings under
+/// the summaries as they are (ADR 0075 rule 5), with every site label read as `public`: the
+/// labels of `within`, `first of` and `Clock` readings and the file-state label are set aside
+/// for it, and put back. What it adds to a summary is below what the summary has with them.
+fn solve_labels(env: &mut Env<'_>, facts: &facts::KindFacts, package: &PackageInput<'_>) {
+    let read = std::mem::replace(&mut env.site_labels_read, false);
+    let within_timing = std::mem::take(&mut env.within_timing);
+    let clock_timing = std::mem::take(&mut env.clock_timing);
+    let file_state = std::mem::replace(&mut env.file_state, label::Label::public());
+    let mut scratch = Report::new(package.sources);
+    let mut findings = Findings::default();
+    let mut collected = authority::Collected::default();
+    for module in 0..package.modules.len() {
+        if env.reports(module) {
+            check::module(
+                env,
+                facts,
+                &mut scratch,
+                &mut findings,
+                &mut collected,
+                authority::Pass::Collect,
+                module,
+            );
+        }
+    }
+    env.site_labels_read = read;
+    env.within_timing = within_timing;
+    env.clock_timing = clock_timing;
+    env.file_state = file_state;
 }
 
 /// The least fixpoint of the result summaries of the generic functions (ADR 0067 L2): over
@@ -2816,9 +3083,18 @@ example \"step adds one\"
 
     /// The type check of `text` in `edition`, its codes and the lines they are at.
     fn run(text: &str, edition: Edition) -> (TypeCheck, Vec<(Code, u32)>) {
+        run_files(&[("gaps.una", text, false)], edition, false)
+    }
+
+    /// The same for the modules `files`, each its path, its text and whether it is broken, with
+    /// `earlier_errors`.
+    fn run_files(
+        files: &[(&str, &str, bool)],
+        edition: Edition,
+        earlier_errors: bool,
+    ) -> (TypeCheck, Vec<(Code, u32)>) {
         let mut sources = SourceDb::new();
         let mut interner = Interner::new();
-        let id = sources.add("gaps.una", text.as_bytes());
         let keywords = match edition {
             Edition::V0_1 => KeywordSet::V0_1,
             Edition::V0_2 => KeywordSet::V0_2,
@@ -2826,10 +3102,15 @@ example \"step adds one\"
             Edition::V0_4 => KeywordSet::V0_4,
             Edition::V0_5 | Edition::V0_6 => KeywordSet::V0_5,
         };
-        let lexed = lex_in(sources.file(id), id, &mut interner, keywords);
-        let parsed = parse(&lexed, id, &interner);
-        assert!(lexed.errors.is_empty(), "{:?}", lexed.errors);
-        assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+        let mut trees = Vec::new();
+        for (path, text, broken) in files {
+            let id = sources.add(*path, text.as_bytes());
+            let lexed = lex_in(sources.file(id), id, &mut interner, keywords);
+            let parsed = parse(&lexed, id, &interner);
+            assert!(lexed.errors.is_empty(), "{:?}", lexed.errors);
+            assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+            trees.push((id, parsed.file, *broken));
+        }
         let settings = Manifest {
             edition,
             ..Manifest::default()
@@ -2837,16 +3118,19 @@ example \"step adds one\"
         let input = PackageInput {
             sources: &sources,
             interner: &interner,
-            single: true,
-            modules: vec![ModuleInput {
-                id,
-                tree: &parsed.file,
-                broken: false,
-            }],
+            single: files.len() == 1,
+            modules: trees
+                .iter()
+                .map(|(id, tree, broken)| ModuleInput {
+                    id: *id,
+                    tree,
+                    broken: *broken,
+                })
+                .collect(),
             manifest: None,
             settings: &settings,
             run: None,
-            earlier_errors: false,
+            earlier_errors,
             locks: &[],
         };
         let check = check_types(&input);
@@ -2871,6 +3155,39 @@ example \"step adds one\"
                     .chain(m.examples.iter().map(|e| e.name.clone()))
             })
             .collect()
+    }
+
+    #[test]
+    fn a_parameter_that_core_alone_takes_as_covariant_rejects_the_package() {
+        const SINK: &str = "module gaps
+
+pub kind Sink[T]
+  take_it: fn(T) -> Int
+
+pub same(x: Sink[Int]) -> Sink[Int] = x
+";
+        for edition in Edition::ALL {
+            let (_, codes) = run(SINK, edition);
+            assert_eq!(codes, Vec::new(), "{edition:?}");
+            let broken = Break::fieldless_variance();
+            let (check, codes) = run(SINK, edition);
+            assert_eq!(codes, vec![(Code::U8001, 3)], "{edition:?}");
+            assert!(
+                check.diagnostics.iter().any(|d| d
+                    .message
+                    .contains("the type parameter `T` of `Sink` is covariant in Core IR")),
+                "{edition:?}"
+            );
+            // An error of the package's own is reported alone.
+            let wrong = SINK.replace("-> Sink[Int] = x", "-> Text = x");
+            let (_, codes) = run(&wrong, edition);
+            assert!(!codes.is_empty(), "{edition:?}");
+            assert!(
+                codes.iter().all(|(code, _)| *code != Code::U8001),
+                "{edition:?}: {codes:?}"
+            );
+            drop(broken);
+        }
     }
 
     #[test]
@@ -2949,6 +3266,187 @@ pub keep(n: Small) -> Small = n
             let (check, codes) = run(text, edition);
             assert!(codes.contains(&(Code::U8001, 3)), "{edition:?}: {codes:?}");
             assert!(!names(&check).iter().any(|d| d == "small"));
+        }
+    }
+
+    /// One declaration of each sort whose Core IR has a body, and two handlers: `quiet` has two
+    /// operations, and `ranked` one, so that a binder around its body stands there once.
+    const BODIES: &str = "module gaps
+
+pub const most: Int = 3
+
+pub predicate reflect small(n: Int) -> Bool = n < 100
+
+pub capability Log
+  op write(line: Text) -> Unit
+  op size(line: Text) -> Int
+
+pub handler quiet() for Log
+  op write(line) = unit
+  op size(line) = line.len
+
+pub capability Scale
+  op level(rank: Int) -> Int
+
+pub handler ranked(base: Int) for Scale
+  op level(rank) = rank + base
+
+pub step(n: Int) -> Int = n + 1
+
+test \"step adds one\"
+  do step(1)
+  expect result == 2
+";
+
+    /// The constants, declarations and tests of the module that are in the program.
+    fn kept(check: &TypeCheck) -> usize {
+        let module = check.program.modules.iter().find(|m| m.path == "gaps");
+        module.map_or(0, |m| m.constants.len() + m.decls.len() + m.examples.len())
+    }
+
+    #[test]
+    fn a_value_name_bound_twice_in_any_body_is_an_internal_error_and_left_out() {
+        // What gets the binders, their names, the line of the declaration, and the name reported.
+        // A single binder breaks the rule only with another part of the declaration: a parameter
+        // (`n`), the other operation of the handler (`a` of `quiet`), the handler's own parameter
+        // (`base`) or its operation's (`rank`), and the `result` of an `expect` line.
+        let cases: [(&str, &[&str], u32, &str); 12] = [
+            ("most", &["a", "a"], 3, "a"),
+            ("small", &["a", "a"], 5, "a"),
+            ("small", &["n"], 5, "n"),
+            ("quiet", &["a"], 11, "a"),
+            ("ranked", &["a", "a"], 18, "a"),
+            ("ranked", &["base"], 18, "base"),
+            ("ranked", &["rank"], 18, "rank"),
+            ("step", &["a", "a"], 21, "a"),
+            ("step", &["n"], 21, "n"),
+            ("step adds one", &["a", "a"], 23, "a"),
+            ("expect result == 2", &["a", "a"], 23, "a"),
+            ("expect result == 2", &["result"], 23, "result"),
+        ];
+        for (of, binders, line, reported) in cases {
+            for edition in [Edition::V0_5, Edition::V0_6] {
+                let (whole, codes) = run(BODIES, edition);
+                assert_eq!(codes, Vec::new(), "{edition:?}");
+                assert_eq!(kept(&whole), 8, "{edition:?}: {:?}", names(&whole));
+                let _rebound = Break::rebinding(of, binders);
+                let (check, codes) = run(BODIES, edition);
+                assert_eq!(
+                    codes,
+                    [(Code::U8001, line)],
+                    "{of}, {binders:?}, {edition:?}"
+                );
+                let message = &check.diagnostics.first().expect("the diagnostic").message;
+                let expected = format!("does not bind the value `{reported}` exactly once");
+                assert!(message.contains(&expected), "{of}, {binders:?}: {message}");
+                assert_eq!(kept(&check), 7, "{of}, {binders:?}: {:?}", names(&check));
+            }
+        }
+    }
+
+    #[test]
+    fn binders_that_keep_the_rule_leave_each_body_in_the_program() {
+        // Names of their own, and the binder that nothing reads, twice.
+        let bodies = [
+            "most",
+            "small",
+            "ranked",
+            "step",
+            "step adds one",
+            "expect result == 2",
+        ];
+        for of in bodies {
+            for binders in [&["a", "b"][..], &["_", "_"]] {
+                let _rebound = Break::rebinding(of, binders);
+                let (check, codes) = run(BODIES, Edition::V0_5);
+                assert_eq!(codes, Vec::new(), "{of}, {binders:?}");
+                assert_eq!(kept(&check), 8, "{of}, {binders:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_call_of_a_policy_refused_for_its_via_has_no_core_ir() {
+        // `spec/17 §3` rule 7 and `§4`: the policy is U2021, with the repair of its convention,
+        // and its caller, which has no error of its own, is left out of Core IR without a second
+        // diagnostic. The twin, without the convention, elaborates.
+        let source = |parameter: &str| {
+            format!(
+                "trusted module gaps
+
+pub policy count
+  from secret Int
+  to Int
+  via count_of
+  purpose \"a test\"
+  owner ops
+
+count_of({parameter}: secret Int) -> Int = 7
+
+pub shown(n: secret Int) -> Int = count(n)
+"
+            )
+        };
+        for edition in Edition::ALL {
+            if edition == Edition::V0_1 {
+                continue;
+            }
+            for (parameter, repair) in [
+                (
+                    "edit n",
+                    "declare the parameter without `edit`, and copy it to a local to change it",
+                ),
+                ("take n", "declare the parameter without `take`"),
+            ] {
+                let (check, codes) = run(&source(parameter), edition);
+                assert_eq!(codes, [(Code::U2021, 6)], "`{parameter}` in {edition:?}");
+                let message = &check.diagnostics.first().expect("the diagnostic").message;
+                assert!(message.ends_with(repair), "{message}");
+                assert!(
+                    !names(&check).iter().any(|name| name == "shown"),
+                    "`{parameter}` in {edition:?}: {:?}",
+                    names(&check)
+                );
+            }
+            let (check, codes) = run(&source("n"), edition);
+            assert_eq!(codes, Vec::new(), "{edition:?}");
+            assert!(names(&check).iter().any(|name| name == "shown"));
+        }
+    }
+
+    #[test]
+    fn a_call_of_a_policy_that_no_diagnostic_refuses_is_an_internal_error() {
+        // The module of the policy is broken, so nothing checks the policy. The syntax error,
+        // an earlier one, rejects the package alone; without it, the caller that has no Core IR
+        // is U8001, never an accepted package. The value is `internal`: a call into a module not
+        // checked may run started tasks, so a label above it is U4002 (`spec/27 §8` rule 5).
+        let keys = "trusted module keys
+
+pub policy count
+  from internal Int
+  to Int
+  via count_of
+  purpose \"a test\"
+  owner ops
+
+count_of(edit n: internal Int) -> Int = 7
+";
+        let caller = "module gaps
+
+import keys (count)
+
+pub shown(n: internal Int) -> Int = count(n)
+";
+        let files = [("keys.una", keys, true), ("gaps.una", caller, false)];
+        for edition in Edition::ALL {
+            if edition == Edition::V0_1 {
+                continue;
+            }
+            let (check, codes) = run_files(&files, edition, true);
+            assert_eq!(codes, Vec::new(), "{edition:?}");
+            assert!(!names(&check).iter().any(|name| name == "shown"));
+            let (_, codes) = run_files(&files, edition, false);
+            assert_eq!(codes, [(Code::U8001, 5)], "{edition:?}");
         }
     }
 

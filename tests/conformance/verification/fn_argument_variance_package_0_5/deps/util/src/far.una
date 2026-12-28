@@ -1,0 +1,12 @@
+module far
+
+pub kind Pos = Int where it > 0
+
+pub kind Sink[T]
+  take_it: fn(T) -> Int
+
+pub kind Box[T]
+  item: T
+
+pub kind Wrap[T]
+  inner: Box[T]

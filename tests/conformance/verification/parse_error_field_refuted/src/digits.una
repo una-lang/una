@@ -1,0 +1,10 @@
+-- test: the field of a `ParseError` that an arm binds is any `Int`, and may be 0
+-- spec: spec/12 §3
+-- expect: error U5001 at src/digits.una:9:28
+module digits
+
+pub share(e: ParseError) -> Int
+=
+  when e
+    is NotADigit(at: v) -> 10 / v
+    else -> 1

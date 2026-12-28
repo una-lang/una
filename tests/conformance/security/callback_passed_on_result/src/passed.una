@@ -1,0 +1,23 @@
+-- test: `first_where` stops at the first element its predicate accepts, so a predicate passed on with a labeled result is U4002, as a function value is; one with an unlabeled result is accepted
+-- spec: spec/07 §7
+-- expect: error U4002 at src/passed.una:10:33
+-- expect: error U4002 at src/passed.una:16:29
+module passed
+
+pub first(keep: fn(Int) -> secret Bool, xs: List[Int]) -> Unit
+  uses of keep
+=
+  let r = first_where(xs, keep: keep)
+  unit
+
+pub generic[T](keep: fn(T) -> secret Bool, xs: List[T]) -> Unit
+  uses of keep
+=
+  let r = first_where(keep: keep, xs: xs)
+  unit
+
+pub unlabeled[T](keep: fn(T) -> Bool, xs: List[T]) -> Unit
+  uses of keep
+=
+  let r = first_where(keep: keep, xs: xs)
+  unit

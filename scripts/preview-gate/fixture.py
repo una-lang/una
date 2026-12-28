@@ -191,6 +191,78 @@ class Fixture:
     # Line 9 is inside `f`, line 12 inside `g`, with the four lines that `case` writes first.
     BODY = "module m\n\npub f() -> Int\n=\n  1\n\npub g() -> Int\n=\n  2\n"
 
+    # The manifests of the tag's cases `types/m` and `types/t`: something of each kind that the bound of a
+    # conformance fix compares, in both forms.
+    ITA = """ita m
+  version 0.1.0
+  edition 0.5
+
+sources
+  mine "https://a.example"
+    root "sha256:00"
+
+needs
+  dep from path "../dep"
+    may Console[print]
+
+replace
+  own/kit 1.0.0 with from path "../kit"
+
+trust
+  own/kit 1 modules kit.core
+    may Console[print]
+
+labels
+  Pii
+
+trusted
+  release
+
+escapes
+  checked per module 1
+
+boundaries
+  vendor
+    may Console[print]
+
+contracts
+  m.f
+    @console: Console[print]
+
+run
+  entry m
+  max_memory 9
+  grants
+    http "https://a.example" get
+      at most 5 per second
+    files "data" read
+"""
+    TOML = """[package]
+name = "t"
+version = "0.1.0"
+edition = "0.3"
+
+[labels]
+categories = ["Pii"]
+
+[trusted]
+modules = ["release"]
+
+[escape_budget]
+checked_per_module = 1
+
+[boundaries]
+vendor = ["Console[print]"]
+
+[contracts]
+"m.f" = ["@console: Console[print]"]
+
+[run]
+entry = "m"
+max_memory = 9
+grants = ["http:https://a.example:get"]
+"""
+
     def __init__(self, gate, tmp, served=False):
         self.gate, self.tmp, self.results = gate, tmp, []
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
@@ -231,6 +303,9 @@ class Fixture:
                                           "    serve \"http://127.0.0.1:1\"\n")
             self.write(f"{path}/src/main.una", f"-- key: {name}\nmodule m\n")
             self.write(f"{gate.servers.SCRIPTS}/{name}.jsonl", '{"at": 1, "connection": 1}\n{"at": 2, "connection": 2}\n')
+        for name, manifest, text in (("m", "ita.una", self.ITA), ("t", "una.toml", self.TOML)):
+            self.write(f"{gate.CONFORMANCE}/types/{name}/{manifest}", text)
+            self.write(f"{gate.CONFORMANCE}/types/{name}/src/main.una", f"-- spec: spec/29 §5\n-- expect: ok\n-- key: {name}\nmodule m\n")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "base")
         self.git("tag", "v0.5.7")

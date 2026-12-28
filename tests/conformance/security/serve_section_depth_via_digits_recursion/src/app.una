@@ -1,0 +1,12 @@
+-- test: the same program as `serve_section_depth_via_digits` where the `via` calls a function that recurses from digit to digit and ends at the first that differs: the number of its calls depends on a `secret` constant, so the call of the policy is refused
+-- spec: spec/31 §7
+-- expect: error U4002 at src/app.una:11:21
+module app
+
+import release (opens)
+import std.host (Reply, Request)
+
+pub handle(request: internal Request) -> internal Reply
+=
+  const status = if opens(request.body.len) then 200 else 403
+  Reply(status: status, headers: [], body: "answer")

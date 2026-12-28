@@ -1124,3 +1124,44 @@ pub load(path: Text) -> internal Text
     assert_eq!(used[1], ("H2".to_owned(), vec![]));
     assert_eq!(report["tcb"]["host_capabilities"], json!(["Files"]));
 }
+
+/// Edition 0.2 is stable and accepts a type parameter with the name of a capability. The
+/// report names the capability that the function uses.
+#[test]
+fn authority_under_a_type_parameter_of_the_same_name_is_reported() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("abi-named-capability");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("una.toml"),
+        "[package]\nname = \"named\"\nversion = \"0.1.0\"\nedition = \"0.2\"\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        repository().join("verification.lock"),
+        root.join("verification.lock"),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/named.una"),
+        "module named
+
+pub shown[Console](hint: Console) -> Unit
+  uses @console: Console[print]
+=
+  @console.print(\"shown\")
+",
+    )
+    .unwrap();
+    let output = una(&["--json", "report", root.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert_eq!(
+        json(&output)["authority"],
+        json!([{
+            "function": "named.shown",
+            "public": true,
+            "uses": ["@console: Console[print]"],
+            "inferred": false,
+        }])
+    );
+}

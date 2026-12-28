@@ -3,12 +3,13 @@
 //! operations below are those of main before stage 2b; values are compared by their `Debug`
 //! dump, which shows every label and every refinement (`==` ignores refinements).
 
-use una_core::Level;
+use una_core::{Coll, Level};
 use una_syntax::{FileId, SourceDb, Span};
 
+use super::flow::{Violation, flow_violation};
 use super::label::Label;
 use super::ty::{
-    Flagged, Flags, FnRefinements, FnTy, FnUse, KindLabels, Refinement, Shared, Ty, starred,
+    Dense, Flagged, Flags, FnRefinements, FnTy, FnUse, KindLabels, Refinement, Shared, Ty, starred,
 };
 use super::unify::{Origin, Vars, combine, union_uses};
 
@@ -957,4 +958,220 @@ fn relabeling_a_refined_position_with_a_labeled_result_keeps_both_labels_outside
     assert!(!label_under_refinement(&after), "{after:?}");
     assert_eq!(after.top_label(), outer.join(&secret()), "{after:?}");
     assert!(after.refinements().is_some(), "{after:?}");
+}
+
+#[test]
+fn the_joins_of_the_labels_of_a_type_star_its_symbolic_labels() {
+    // `spec/07 §7` rule 8, "`ℓ_T` only in place": a join labels a value that is not of type
+    // `T`, or a condition, whatever positions its labels come from.
+    let kinds = kinds();
+    let value = || Ty::Param(0).with_label(&Label::symbol("T"));
+    let of = |ty: Ty| (ty.deep_label(&kinds), ty.every_label(&kinds));
+    let starred = Label::symbol("T*");
+    let data = [
+        value(),
+        Ty::Refined(any(), Shared::new(Ty::Param(0))).symbolic(&["T".to_owned()]),
+        Ty::List(Shared::new(value())),
+        Ty::Map(Shared::new(value()), Shared::new(Ty::Int)),
+        Ty::Kind(0, vec![value()].into()),
+        Ty::Coll(una_core::Coll::HashSet, vec![value()].into()),
+    ];
+    for ty in data {
+        let shown = format!("{ty:?}");
+        assert_eq!(of(ty), (starred.clone(), starred.clone()), "{shown}");
+    }
+    let function = Ty::Fn(Shared::new(FnTy {
+        params: vec![value()],
+        result: Ty::Int,
+        uses: Vec::new(),
+        fails: None,
+        refinements: FnRefinements::default(),
+    }));
+    assert_eq!(of(function), (Label::public(), starred));
+}
+
+// ----- the walk of a flow's labels -----
+
+/// The walk of `flow_violation` as its rule reads (ADR 0046 rule 2): the argument of an
+/// invariant parameter is compared in both directions at every level, so the work doubles with
+/// each level.
+fn both_ways(
+    found: &Ty,
+    expected: &Ty,
+    covariant: bool,
+    invariant: bool,
+    top: &Label,
+    kinds: &KindLabels,
+) -> Option<Violation> {
+    if matches!(expected.unlabeled(), Ty::Unit) {
+        return None;
+    }
+    let (from, to) = if covariant {
+        (found.top_label(), expected.top_label())
+    } else {
+        (expected.top_label(), found.top_label())
+    };
+    if !super::flow::below(&from, &to, top) {
+        return Some(Violation {
+            from,
+            to,
+            covariant,
+            invariant,
+        });
+    }
+    let go = |x: &Ty, y: &Ty, covariant| both_ways(x, y, covariant, invariant, top, kinds);
+    match (found.unlabeled(), expected.unlabeled()) {
+        (Ty::List(x), Ty::List(y)) => go(x, y, covariant),
+        (Ty::Dense(i, x), Ty::Dense(j, y)) if i == j => go(x, y, covariant),
+        (Ty::Map(key, value), Ty::Map(other_key, other_value)) => {
+            go(key, other_key, covariant).or_else(|| go(value, other_value, covariant))
+        }
+        (Ty::Coll(i, xs), Ty::Coll(j, ys)) if i == j => xs
+            .iter()
+            .zip(ys.iter())
+            .find_map(|(x, y)| go(x, y, covariant)),
+        (Ty::Kind(i, xs), Ty::Kind(j, ys)) if i == j => {
+            xs.iter().zip(ys).enumerate().find_map(|(index, (x, y))| {
+                go(x, y, covariant).or_else(|| {
+                    if kinds.is_invariant(*i, index) {
+                        both_ways(x, y, !covariant, true, top, kinds)
+                    } else {
+                        None
+                    }
+                })
+            })
+        }
+        (Ty::Fn(f), Ty::Fn(g)) => f
+            .params
+            .iter()
+            .zip(&g.params)
+            .find_map(|(x, y)| go(x, y, !covariant))
+            .or_else(|| go(&f.result, &g.result, covariant)),
+        _ => None,
+    }
+}
+
+/// A function type of one parameter.
+fn function(param: Ty, result: Ty) -> Ty {
+    Ty::Fn(Shared::new(FnTy {
+        params: vec![param],
+        result,
+        uses: Vec::new(),
+        fails: None,
+        refinements: FnRefinements::default(),
+    }))
+}
+
+/// Two types of one shape, `depth` levels deep, that differ in few labels.
+fn two_of_one_shape(random: &mut Random, depth: u32) -> (Ty, Ty) {
+    let (a, b) = if depth == 0 {
+        match random.below(6) {
+            0 => (Ty::Unit, Ty::Unit),
+            _ => (Ty::Int, Ty::Int),
+        }
+    } else {
+        let (x, y) = two_of_one_shape(random, depth - 1);
+        match random.below(14) {
+            0 => (Ty::List(Shared::new(x)), Ty::List(Shared::new(y))),
+            1 => (Ty::Kind(0, vec![x].into()), Ty::Kind(0, vec![y].into())),
+            2 => (function(x, Ty::Int), function(y, Ty::Int)),
+            3 => (function(Ty::Int, x), function(Ty::Int, y)),
+            4 => (
+                Ty::Dense(Dense::Array, Shared::new(x)),
+                Ty::Dense(Dense::Array, Shared::new(y)),
+            ),
+            5 => {
+                let (key, other) = two_of_one_shape(random, random_depth(depth));
+                (
+                    Ty::Map(Shared::new(key), Shared::new(x)),
+                    Ty::Map(Shared::new(other), Shared::new(y)),
+                )
+            }
+            6 => {
+                let (key, other) = two_of_one_shape(random, random_depth(depth));
+                (
+                    Ty::Coll(Coll::HashMap, vec![key, x].into()),
+                    Ty::Coll(Coll::HashMap, vec![other, y].into()),
+                )
+            }
+            _ => {
+                // Kind 1 is invariant in its first parameter and covariant in its second.
+                let (v, w) = two_of_one_shape(random, random_depth(depth));
+                (
+                    Ty::Kind(1, vec![x, v].into()),
+                    Ty::Kind(1, vec![y, w].into()),
+                )
+            }
+        }
+    };
+    match random.below(24) {
+        0 => (a.with_label(&secret()), b),
+        1 => (a, b.with_label(&secret())),
+        2 => (a.with_label(&secret()), b.with_label(&secret())),
+        _ => (a, b),
+    }
+}
+
+/// The depth of the second argument beside one of `depth - 1` levels: small, so that a type
+/// stays small.
+fn random_depth(depth: u32) -> u32 {
+    (depth / 2).saturating_sub(1)
+}
+
+#[test]
+fn a_flow_finds_the_violation_that_comparing_both_ways_at_every_level_finds() {
+    let kinds = kinds();
+    let top = secret();
+    let mut random = Random(0xf10e);
+    let (mut none, mut forward, mut reversed) = (0, 0, 0);
+    for case in 0..6000 {
+        let (found, expected) = two_of_one_shape(&mut random, 7);
+        for covariant in [true, false] {
+            let one = flow_violation(&found, &expected, covariant, &top, &kinds);
+            let two = both_ways(&found, &expected, covariant, false, &top, &kinds);
+            assert_eq!(
+                format!("{one:?}"),
+                format!("{two:?}"),
+                "case {case}: {found:?} into {expected:?}"
+            );
+            match one {
+                None => none += 1,
+                Some(violation) if violation.invariant => reversed += 1,
+                Some(_) => forward += 1,
+            }
+        }
+    }
+    assert!(
+        none > 100 && forward > 100 && reversed > 100,
+        "each answer is met: {none} {forward} {reversed}"
+    );
+}
+
+#[test]
+fn a_flow_between_deeply_nested_invariant_arguments_ends() {
+    // Two comparisons at each level would be 2^64 of them.
+    let kinds = kinds();
+    let nested = |inner: Ty, through: bool| {
+        (0..64).fold(inner, |ty, _| {
+            let ty = if through { function(ty, Ty::Int) } else { ty };
+            Ty::Kind(1, vec![ty, Ty::Int].into())
+        })
+    };
+    let labeled = || Ty::Int.with_label(&secret());
+    let answer = |found: Ty, expected: Ty, through: bool| {
+        flow_violation(
+            &nested(found, through),
+            &nested(expected, through),
+            true,
+            &secret(),
+            &kinds,
+        )
+        .map(|violation| (violation.from, violation.to))
+    };
+    let reveals = Some((secret(), Label::public()));
+    for through in [false, true] {
+        assert_eq!(answer(labeled(), labeled(), through), None);
+        assert_eq!(answer(labeled(), Ty::Int, through), reveals);
+        assert_eq!(answer(Ty::Int, labeled(), through), reveals);
+    }
 }

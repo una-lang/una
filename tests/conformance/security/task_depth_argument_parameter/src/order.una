@@ -1,0 +1,32 @@
+-- test: a call of a `uses of` parameter runs its effects after its arguments, as a named call does, so an argument that is a recursion on `internal` data puts them under its depth floor: U4002 at the parameter (ADR 0117 amendment of 2026-12-11, B.3; spec/04 §4 rule 5; spec/27 §8 rule 5); the twin `security/task_depth_argument_parameter_public` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:24:13
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+say(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+hand(f: fn(Int) -> Int, key: internal Int) -> Unit
+  uses of f
+=
+  const o = f(size(deep(key * 3000)))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start hand(say, key: key)

@@ -1753,3 +1753,20 @@ None at run time. In the checker, the timing summaries carry, beside each node's
 ### Tests
 
 Conformance cases in `tests/conformance/security/`, edition `0.5` unless stated, as listed in the draft for #2866. A test pins the table of item 1. A test of the toolchain (`crates/una-check/tests/interruptible.rs`) checks that every operation whose engine code reads the covering deadline (`deadline::left` in `una-rt`, the `for ever within` deadline in `una-interp`) is in the table, so adding a cut without the amendment fails the build.
+
+## Amendment (2026-12-26): the requests of a policy in `L_res` (#3528)
+
+Status: Accepted (2026-12-26) by the Owner (decision 216). It applies to every edition that has the timing sites of this ADR. It adds to "The label" of P9. It belongs with the amendment of ADR 0117 of the same date, on the depth of a policy call.
+
+P9 takes the labels of a `tasks` statement and of a `first of` from the labels that the checker records in the code they run. In a `via`, outside the lambdas written there, the label rules do not check the code, so these labels may say less than the data that decides a request. Therefore `L_res` also joins all that a policy's `via` can hold (`spec/27 §11` rule 4), when the code that this `via` reaches has:
+
+1. a `tasks` statement whose parts can reach an operation of `Http`, or a `first of` whose branches can, whatever the label;
+2. an operation of `Http` in any other place, when what the `via` can hold does not flow to `internal`. The lookup of a name or a connection can hold a thread of its pool after the request has ended at its deadline (`spec/27 §2` rule 4): where P9 says that a deadline's cut leaves no residue, it speaks of the exchange.
+
+The labels are the declared ones: a policy's `from` counts as it is declared, also when a call gives it less. The message on a timing site that such a policy raises names the policy, its `via` and, when the `from` is declared above `internal`, that declaration with its edit.
+
+`L_res` joins the label of every timing site, as P9 says. In the body of a `via`, a deadline or a race is compared as `spec/07 §5` rule 7 says, without `L_res`; this amendment does not change that rule.
+
+**What changes for programs.** It makes `L_res` stricter, which the terms of the preview leave to an amendment (amendment of 2026-10-19). It is a soundness fix, with an entry of ADR 0121 rule 6. In a program with such a policy, the outcome of a deadline, a race or a tick outside the body of a `via`, and that of a `limiter`, a grant with limits or a reading of `Clock` in a `via` too, is refused where it goes to a place below what the `via` can hold, also when the request does not depend on that data. Outside the body of a `via`, an operation, or a call with effects, under a deadline or in a branch of a `first of` is refused too when it accepts less than that label, U4003 at the operation or U4002 at the call (`spec/27 §5` rule 8 and `§6` rule 8): every request there, when the label is above `internal`. When the code that the `via` reaches calls a function value, or gives a prelude function such as `map` a function that is not a lambda written there, what the `via` can hold counts as the top label (`spec/27 §11` rule 4), so all this holds with `public` data only too; the edit is to call the function itself, or to give `map` a lambda that calls it. The other edits: declare the `from` at the label that the calls give; let the policy release what the request needs, and make the request in the function that calls it; or make the request first, and give the policy its answer.
+
+**Cost.** Passes over the call graph, in the order of what P9 already takes, with a logarithm for its ordered maps.

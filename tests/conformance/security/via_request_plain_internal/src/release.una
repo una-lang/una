@@ -1,0 +1,22 @@
+trusted module release
+
+pub policy shown
+  from internal Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+written(n: internal Int) -> Int
+  uses @http: Http[get]
+=
+  if n > 5
+    fetch(1)
+  else
+    0

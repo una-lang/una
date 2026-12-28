@@ -1,0 +1,23 @@
+-- test: a reading of `Clock` in a private function whose `uses` is written carries the timing label of the code before it (spec/26 §7 rule 5, ADR 0116 amendment of 2026-11-09)
+-- spec: spec/26 §7
+-- expect: ok
+module clock
+
+spin(key: secret Int) -> secret Int
+=
+  var acc: secret Int = 0
+  for i in 0..<key
+    acc = acc + 1
+  acc
+
+after(key: secret Int) -> secret Int
+  uses @clock: Clock[now]
+=
+  const spent = spin(key)
+  const now = @clock.now()
+  now
+
+pub read(key: secret Int) -> secret Int
+  uses @clock: Clock[now]
+=
+  after(key)

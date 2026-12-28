@@ -1,0 +1,9 @@
+-- test: an `ensures` that reads a field of an `Entry` is not proven in edition 0.5
+-- spec: spec/12 §3
+-- expect: error U5001 at src/clause.una:9:3
+module clause
+
+pub build(s: Int) -> Entry[Int, Int]
+  ensures result.key == s
+=
+  Entry(key: s, value: 0)

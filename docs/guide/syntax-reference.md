@@ -1,6 +1,6 @@
 # Una Language Guide: Syntax Reference (edition 0.5)
 
-**Status.** Informative summary of the normative specification in `docs/spec/`, written for packages of edition `0.5`, the newest edition and the default of this guide, a preview under the terms of ADR 0121; the command line (§15) and the diagnostic ranges (§16) are kept current with the toolchain. Edition `0.5` has every construct of editions `0.2` to `0.4`, and binds names with `const` and `var`. Where an older edition differs, the text says so, and [Older editions](#older-editions) maps their words to edition `0.5`. This page covers only some of what editions `0.4` and `0.5` add: see [Tasks and time](tasks-and-time.md), [Serving HTTP](serving-http.md), [Driven programs](driven-programs.md), the package manager in [configure/ita](configure/ita/manifest.md), [collections](../spec/28-collections.md), [numerics](../spec/29-numerics.md) and the guide to [the numeric foundation](language/types/numbers.md). If this guide and `docs/spec/` disagree, the spec wins.
+**Status.** Informative summary of the normative specification in `docs/spec/`, written for packages of edition `0.5`, the edition for new code and the default of this guide, a preview under the terms of ADR 0121; the command line (§15) and the diagnostic ranges (§16) are kept current with the toolchain. Edition `0.5` has every construct of editions `0.2` to `0.4`, and binds names with `const` and `var`. Where an older edition differs, the text says so, and [Older editions](#older-editions) maps their words to edition `0.5`. This page covers only some of what editions `0.4` and `0.5` add: see [Tasks and time](tasks-and-time.md), [Serving HTTP](serving-http.md), [Driven programs](driven-programs.md), the package manager in [configure/ita](configure/ita/manifest.md), [collections](../spec/28-collections.md), [numerics](../spec/29-numerics.md) and the guide to [the numeric foundation](language/types/numbers.md). If this guide and `docs/spec/` disagree, the spec wins.
 
 **Conventions.** Code blocks tagged `una` are whole modules. Each one is checked as the only module of a package of edition `0.5`, with a default `ita.una` and `ita.lock`, unless its first lines name another edition, as `-- edition 0.1` or `-- edition 0.2`, and `una check` accepts it at tier 1 in canonical form. A block whose first line is `-- fails with U####` yields that code and no other. A block preceded by a file path belongs to a package with the files named around it. `crates/una-cli/tests/guide.rs` checks every block. Diagnostic codes use the form `U####` (see §16). Where this guide says "error", the compiler rejects the program with the code shown.
 
@@ -1735,7 +1735,7 @@ hmac_phone(phone: secret[PII] Phone) -> internal Hashed
 
 ### 8.6 What the guarantee covers
 
-Una guarantees **termination-insensitive noninterference up to declassification**. The channels in the model are values, failures, operation arguments and the occurrence of effects. Timing, termination and resource usage are outside the model, and so is the relative order of the effects of concurrent tasks (§5.7); the build report says so.
+Una guarantees **termination-insensitive noninterference up to declassification**. The channels in the model are values, failures, operation arguments and the occurrence of effects. Timing, termination and resource usage are outside the model, and so are the relative order of the effects of concurrent tasks and the point where a canceled task stops (§5.7); the build report lists what the model leaves out.
 
 ---
 
@@ -2572,8 +2572,8 @@ These are planned or deliberately absent. Using a reserved word gives U0103 (§1
 | Quantified laws and property tests | deferred: verification tiers 2 and 3 ([spec/12](../spec/12-verification.md), the maintainers' backlog) |
 | Semantic diff | deferred; in no release yet ([availability](availability.md)) |
 | Cost contracts | a later release, not yet scheduled (the maintainers' backlog) |
-| External state semantics (idempotency, delivery, `observe`), durable effect journal | not in 0.5.7, and no edition plans them yet (ADR 0139, rule 6); `observe` is only a reserved word |
-| Services, data access, infrastructure generation | not in 0.5.7, and no edition plans them yet; edition `0.4` (preview) has HTTP servers only ([spec/31](../spec/31-http-servers.md)) |
+| External state semantics (idempotency, delivery, `observe`), durable effect journal | not in 0.6.0, and no edition plans them yet (ADR 0139, rule 6); `observe` is only a reserved word |
+| Services, data access, infrastructure generation | not in 0.6.0, and no edition plans them yet; edition `0.4` (preview) has HTTP servers only ([spec/31](../spec/31-http-servers.md)) |
 | Exceptions, null, inheritance, operator overloading, macros, implicit conversions, global mutable state, ambient authority | never |
 
 ---

@@ -1,0 +1,13 @@
+-- test: nested calls into boundaries that reach no release are accepted in the body of an opaque predicate, one that a kind's `where` names included (ADR 0093 rule 8)
+-- spec: spec/07 §6
+-- expect: ok
+module app.main
+
+import vendor.inner (inner_id)
+import vendor.outer (outer_at)
+
+predicate opaque shown(n: Int) -> Bool = outer_at(n, f: fn(m) -> inner_id(2)) > 0
+
+predicate opaque shown_in_where(n: Int) -> Bool = n > 0 and outer_at(n, f: fn(m) -> inner_id(2)) > 0
+
+pub kind Shown = Int where shown_in_where(it)

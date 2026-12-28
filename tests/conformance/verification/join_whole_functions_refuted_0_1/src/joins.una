@@ -1,0 +1,66 @@
+-- test: a join of two functions whose own type gives less than its place asks is refused at the join, though each branch gives enough (ADR 0103, amendment of 2026-12-08, edition 0.1)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/joins.una:44:42
+-- expect: error U5001 at src/joins.una:46:50
+-- expect: error U5001 at src/joins.una:48:49
+-- expect: error U5001 at src/joins.una:50:62
+-- expect: error U5001 at src/joins.una:52:49
+-- expect: error U5001 at src/joins.una:56:20
+-- expect: error U5001 at src/joins.una:59:44
+-- expect: error U5001 at src/joins.una:61:52
+-- expect: error U5001 at src/joins.una:66:27
+module joins
+
+pub kind Pos = Int where it > 0
+
+pub kind Ten = Int where it > 9
+
+pub kind Near = Int where it > 1
+
+pub kind Fix
+  run: fn(Pos) -> Pos
+
+pub kind Two
+  one: fn(Pos) -> Pos
+  other: fn(Pos) -> Pos
+
+pub kind Way = Left | Right
+
+pub kind Oops = | Bad
+
+same(p: Pos) -> Pos = p
+
+low(p: Pos) -> Ten = if p > 9 then p else 10
+
+near(p: Near) -> Pos = p - 1
+
+use_it(f: fn(Pos) -> Pos) -> Int = 100 / f(10)
+
+risky_fix(k: Int) -> Fix
+  fails Oops
+=
+  if k > 0 then Fix(run: same) else fail Bad
+
+pub in_a_field(k: Int) -> Fix = Fix(run: if k > 0 then same else low)
+
+pub in_a_field_swapped(k: Int) -> Fix = Fix(run: if k > 0 then low else same)
+
+pub in_a_field_nested(k: Int) -> Fix = Fix(run: if k > 0 then same else if k > 5 then same else low)
+
+pub in_a_second_field(k: Int) -> Two = Two(one: same, other: if k > 0 then same else low)
+
+pub in_an_item(k: Int) -> List[Fix] = [Fix(run: if k > 0 then same else low)]
+
+pub in_a_binding(k: Int) -> Int
+=
+  let d = Fix(run: if k > 0 then same else low)
+  100 / d.run(10)
+
+pub as_an_argument(k: Int) -> Int = use_it(if k > 0 then same else low)
+
+pub as_a_named_argument(k: Int) -> Int = use_it(f: if k > 0 then same else low)
+
+pub in_a_default_field(k: Int) -> Fix
+=
+  risky_fix(k)
+    if error use Fix(run: if k > 5 then same else low)

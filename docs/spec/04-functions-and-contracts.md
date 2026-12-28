@@ -28,7 +28,7 @@ The short form is canonical when there are no clauses and the body is a single-l
 
 | Clause | Meaning | Verification |
 | --- | --- | --- |
-| `requires p` | Precondition over parameters | Obligation at every call site; hypothesis inside the body |
+| `requires p` | Precondition over parameters | Obligation at every call site, the host's call of `main` included (§8); hypothesis inside the body |
 | `ensures q` | Postcondition over parameters and `result` | Obligation on every normal return path; hypothesis for callers after the call |
 | `uses @c: C[ops]` | The function may perform operations `ops` through capability `@c` | Effects of the body MUST be included (U3003) |
 | `fails E` | The function may fail with variants of sum kind `E` | Failures of the body MUST be variants of `E` (U3009) |
@@ -97,5 +97,6 @@ Direct and mutual recursion are allowed. There is no tail-call guarantee in the 
 
 A program's entry point is `pub main() -> Unit` in the module named by `una run`. It MAY declare `uses` over host capabilities (`spec/14 §3`) and a `fails` clause.
 
+- It MAY declare `requires`. The host calls `main` before any code of the program runs, so no caller proves the clause: each is an obligation of the host's call, proven at the clause with no hypothesis (`spec/12 §3`, ADR 0032 amendment of 2026-12-25). A clause that is proven, as `requires 1 < 2`, is accepted; a refuted one is U5001 at the clause, and one that the solver cannot decide is U5002 there. This is the `main` of the run entry, or of a single file. The clauses of any other function named `main` are obligations only of the code that calls it or uses it as a function value.
 - `una run` grants only the capabilities listed in `--grant` flags or `[run] grants` in `una.toml`. A `uses` clause on `main` for a capability not granted is U3012 before execution starts.
 - If `main` fails, the runtime prints the variant name to stderr and exits with code 1. Payload fields are printed only if their labels are `public`.

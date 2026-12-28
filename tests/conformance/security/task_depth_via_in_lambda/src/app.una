@@ -1,0 +1,20 @@
+-- test: the started task calls the policy inside a lambda that it gives to `map`: the lambda runs in the task, so the call is judged as one written in the task
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:12:36
+module app
+
+import release (shown)
+import std.host (Console)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  const t = [1].map(each: fn(x) -> shown(x))
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  tasks
+    start job()
+  @console.print("end")

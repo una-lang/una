@@ -1,0 +1,28 @@
+-- test: the value of a `when` on a value of a type parameter `T` decides which value of `T` a function returns, and depends on no value of `T`: accepted, the call has the labels of its type argument alone, in edition 0.2
+-- spec: spec/07 §7
+-- expect: ok
+module rules
+
+kind Card
+  number: Int
+  code: secret Int
+
+chosen[T](x: T, y: T) -> T
+=
+  let known = when x
+    else -> Some(y)
+  let r = if known is Some then y else x
+  r
+
+kept[T](x: T, y: T) -> T
+=
+  let known = when x
+    else -> Some(y)
+  let edit s = x
+  if known is Some
+    s = y
+  s
+
+pub f(p: secret Int) -> Int = chosen(Card(number: 1, code: p), y: Card(number: 2, code: p)).number
+
+pub g(p: secret Int) -> Int = kept(Card(number: 1, code: p), y: Card(number: 2, code: p)).number

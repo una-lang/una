@@ -1,0 +1,67 @@
+-- test: the value of an `attempt`, bound without a written type, enters what stores it at its own type: a list's items and a map's values compare the function types inside a `Result` too (ADR 0103 rules 3 and 4, ADR 0119 rule 1)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/stored_attempt_values.una:32:3
+-- expect: error U5001 at src/stored_attempt_values.una:42:3
+-- expect: error U5001 at src/stored_attempt_values.una:52:29
+-- expect: error U5001 at src/stored_attempt_values.una:62:29
+module stored_attempt_values
+
+import std.collections (HashMap)
+
+pub kind Pos = Int where it > 0
+
+pub kind Oops = | Bad
+
+--- A field takes `T`, so an argument of `Sink` compares both ways.
+pub kind Sink[T]
+  put: fn(T) -> Int
+
+make_pos(n: Int) -> Sink[Pos]
+  fails Oops
+=
+  if n > 100 then fail Bad else Sink(put: fn(k) -> 100 / k)
+
+make_int(n: Int) -> Sink[Int]
+  fails Oops
+=
+  if n > 100 then fail Bad else Sink(put: fn(k) -> k)
+
+first_bad() -> List[Result[Sink[Int], Oops]]
+=
+  const r = attempt make_pos(1)
+  [r]
+
+first_ok() -> List[Result[Sink[Int], Oops]]
+=
+  const r = attempt make_int(1)
+  [r]
+
+second_bad(s: Result[Sink[Int], Oops]) -> List[Result[Sink[Int], Oops]]
+=
+  const r = attempt make_pos(1)
+  [s, r]
+
+second_ok(s: Result[Sink[Int], Oops]) -> List[Result[Sink[Int], Oops]]
+=
+  const r = attempt make_int(1)
+  [s, r]
+
+map_bad(edit m: Map[Int, Result[Sink[Int], Oops]]) -> Unit
+=
+  const r = attempt make_pos(1)
+  edit m.set(key: 1, value: r)
+
+map_ok(edit m: Map[Int, Result[Sink[Int], Oops]]) -> Unit
+=
+  const r = attempt make_int(1)
+  edit m.set(key: 1, value: r)
+
+hash_bad(edit m: HashMap[Int, Result[Sink[Int], Oops]]) -> Unit
+=
+  const r = attempt make_pos(1)
+  edit m.set(key: 1, value: r)
+
+hash_ok(edit m: HashMap[Int, Result[Sink[Int], Oops]]) -> Unit
+=
+  const r = attempt make_int(1)
+  edit m.set(key: 1, value: r)

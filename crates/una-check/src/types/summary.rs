@@ -8,16 +8,16 @@ use super::authority::Pass;
 use super::check::Checker;
 use super::env::{FnKind, Step, Summary};
 use super::label::Label;
-use super::ty::{FnTy, Shared, Ty};
+use super::ty::{FnTy, Shared, Ty, map_args, map_function, reuse};
 use super::unify::Vars;
 use una_project::Edition;
 
 impl Checker<'_, '_, '_> {
-    /// The generic function whose result summary the body being checked contributes to: in
-    /// the rounds of their least fixpoint, in edition 0.2, a function declared outside the
+    /// The generic function whose result summary the body being checked contributes to, in the
+    /// rounds of their least fixpoint, or confirms, in pass 2: in edition 0.2, a function declared outside the
     /// prelude with type parameters, whose return is `name`.
     fn summarized(&self, name: &str) -> Option<usize> {
-        if self.pass != Pass::Collect || self.edition() < Edition::V0_2 {
+        if self.edition() < Edition::V0_2 {
             return None;
         }
         let id = self.current?;
@@ -41,7 +41,17 @@ impl Checker<'_, '_, '_> {
         let (declared, params) = (def.result.base.clone(), def.type_params.clone());
         let found = self.labeled(found);
         let mut summary = Summary::new();
-        collect(&found, &declared, &params, &mut Vec::new(), &mut summary);
+        // Before edition 0.4 a `when` on a value of `T` leaves `ℓ_T` plain on a value of another
+        // type, which it does not depend on.
+        let placed = self.edition() >= Edition::V0_4;
+        collect(
+            &found,
+            &declared,
+            &params,
+            placed,
+            &mut Vec::new(),
+            &mut summary,
+        );
         self.grow(id, summary);
     }
 
@@ -67,7 +77,7 @@ impl Checker<'_, '_, '_> {
     /// decisions `decided` on its own type parameters (`ℓ*_T`), which its callers' arguments
     /// then run under (ADR 0067 amendment, #234).
     pub(crate) fn raise_of(&mut self, index: usize, decided: &Label) {
-        if self.pass != Pass::Collect || self.edition() < Edition::V0_2 {
+        if self.edition() < Edition::V0_2 {
             return;
         }
         let Some(id) = self.current else {
@@ -85,6 +95,17 @@ impl Checker<'_, '_, '_> {
         if indices.is_empty() {
             return;
         }
+        if self.pass == Pass::Check {
+            // Pass 1 does not check the standard modules, so it records nothing for them.
+            if def.module >= self.env.prelude {
+                return;
+            }
+            let known = self.env.of_raises.get(&(id, index));
+            if !known.is_some_and(|known| indices.is_subset(known)) {
+                self.env.summary_exceeded = true;
+            }
+            return;
+        }
         let known = self.env.of_raises.entry((id, index)).or_default();
         for param in indices {
             if known.insert(param) {
@@ -93,8 +114,21 @@ impl Checker<'_, '_, '_> {
         }
     }
 
-    /// Joins `summary` into the summary of function `id`, noting whether it grew.
+    /// Joins `summary` into the summary of function `id`, noting whether it grew. Pass 2, whose
+    /// callers read the summary already, only notes whether it holds `summary`.
     fn grow(&mut self, id: usize, summary: Summary) {
+        if self.pass == Pass::Check {
+            let known = self.env.summaries.get(&id);
+            let held = summary.iter().all(|(path, params)| {
+                known
+                    .and_then(|known| known.get(path))
+                    .is_some_and(|at| params.is_subset(at))
+            });
+            if !held {
+                self.env.summary_exceeded = true;
+            }
+            return;
+        }
         let known = self.env.summaries.entry(id).or_default();
         for (path, params) in summary {
             let at = known.entry(path).or_default();
@@ -130,7 +164,14 @@ fn own(label: &Label, params: &[&str], inherent: Option<usize>) -> BTreeSet<usiz
 /// `ℓ*_T`, from a decision on `T` values, stands for every label of the type argument and is
 /// recorded (ADR 0067 amendment). The walk stops there, since the type argument's inner
 /// positions come from substitution.
-fn collect(found: &Ty, declared: &Ty, params: &[&str], path: &mut Vec<Step>, out: &mut Summary) {
+fn collect(
+    found: &Ty,
+    declared: &Ty,
+    params: &[&str],
+    placed: bool,
+    path: &mut Vec<Step>,
+    out: &mut Summary,
+) {
     let inherent = match declared.unlabeled() {
         Ty::Param(index) => Some(*index),
         _ => None,
@@ -138,17 +179,21 @@ fn collect(found: &Ty, declared: &Ty, params: &[&str], path: &mut Vec<Step>, out
     // INVARIANT: a plain symbolic label `ℓ_T` labels only a position of type `T`; everywhere
     // else a symbol of the function's type parameters is starred, `ℓ*_T`. `own` drops `ℓ_T` at
     // its own position, which would lose a decision if a rule ever put `ℓ_T` elsewhere (the
-    // formal model's `LTy.InPlace`, #440).
+    // formal model's `LTy.InPlace`, #440). One beside its own `ℓ*_T` says nothing more, and
+    // `own` keeps the starred one. `placed` says that the edition holds to it.
+    let found_top = found.top_label();
     debug_assert!(
-        found.top_label().symbols.iter().all(|symbol| {
-            symbol.starts_with('?')
-                || symbol.ends_with('*')
-                || !params.contains(&symbol.as_ref())
-                || inherent.is_some_and(|index| params.get(index) == Some(&symbol.as_ref()))
-        }),
+        !placed
+            || found_top.symbols.iter().all(|symbol| {
+                symbol.starts_with('?')
+                    || symbol.ends_with('*')
+                    || found_top.symbols.contains(&format!("{symbol}*"))
+                    || !params.contains(&symbol.as_ref())
+                    || inherent.is_some_and(|index| params.get(index) == Some(&symbol.as_ref()))
+            }),
         "a plain symbolic label off its own type parameter (#440)"
     );
-    let at = own(&found.top_label(), params, inherent);
+    let at = own(&found_top, params, inherent);
     let param = inherent.is_some();
     if !at.is_empty() {
         out.entry(path.clone()).or_default().extend(at);
@@ -158,7 +203,7 @@ fn collect(found: &Ty, declared: &Ty, params: &[&str], path: &mut Vec<Step>, out
     }
     let mut step = |step: Step, found: &Ty, declared: &Ty, out: &mut Summary| {
         path.push(step);
-        collect(found, declared, params, path, out);
+        collect(found, declared, params, placed, path, out);
         path.pop();
     };
     match (found.unlabeled(), declared.unlabeled()) {
@@ -184,6 +229,41 @@ fn collect(found: &Ty, declared: &Ty, params: &[&str], path: &mut Vec<Step>, out
         }
         _ => {}
     }
+}
+
+/// The declared result as the callers of the function see it when its body returns a value of
+/// type `found`: each position that a summary has ([`collect`]) also carries the labels that
+/// `found` has there, which each call raises it by ([`raise`]). A function type's parameters
+/// are no such position, so what they hold keeps the declared labels. Where the two shapes
+/// part, `declared` keeps its labels. O(size of the type).
+pub(crate) fn carried(declared: &Ty, found: &Ty) -> Ty {
+    let args = |declared: &Shared<[Ty]>, found: &Shared<[Ty]>| {
+        let mut found = found.iter();
+        map_args(declared, |declared| match found.next() {
+            Some(found) => carried(declared, found),
+            None => declared.clone(),
+        })
+    };
+    let one = |declared: &Shared<Ty>, found: &Ty| reuse(declared, carried(declared, found));
+    let inner = match (declared.unlabeled(), found.unlabeled()) {
+        (Ty::List(declared), Ty::List(found)) => Ty::List(one(declared, found)),
+        (Ty::Dense(dense, declared), Ty::Dense(_, found)) => {
+            Ty::Dense(*dense, one(declared, found))
+        }
+        (Ty::Map(key, value), Ty::Map(found_key, found_value)) => {
+            Ty::Map(one(key, found_key), one(value, found_value))
+        }
+        (Ty::Kind(id, declared), Ty::Kind(_, found)) => Ty::Kind(*id, args(declared, found)),
+        (Ty::Coll(coll, declared), Ty::Coll(_, found)) => Ty::Coll(*coll, args(declared, found)),
+        (Ty::Fn(declared), Ty::Fn(found)) => Ty::Fn(map_function(
+            declared,
+            Ty::clone,
+            |result| carried(result, &found.result),
+            None,
+        )),
+        (other, _) => other.clone(),
+    };
+    declared.relabeled(inner, &declared.top_label().join(&found.top_label()))
 }
 
 /// The result `actual` of a call of a generic function whose declared result is `declared`,

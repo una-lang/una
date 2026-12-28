@@ -1,0 +1,491 @@
+-- test: a value stored in a list or a collection, or read from an entry of a map, compares its own refinements too, where the argument that holds them is in a function type (ADR 0103 rules 3 and 4, ADR 0119 rule 1)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/stored_argument_variance.una:138:52
+-- expect: error U5001 at src/stored_argument_variance.una:142:55
+-- expect: error U5001 at src/stored_argument_variance.una:144:55
+-- expect: error U5001 at src/stored_argument_variance.una:148:55
+-- expect: error U5001 at src/stored_argument_variance.una:150:55
+-- expect: error U5001 at src/stored_argument_variance.una:154:65
+-- expect: error U5001 at src/stored_argument_variance.una:156:65
+-- expect: error U5001 at src/stored_argument_variance.una:160:65
+-- expect: error U5001 at src/stored_argument_variance.una:162:65
+-- expect: error U5001 at src/stored_argument_variance.una:168:68
+-- expect: error U5001 at src/stored_argument_variance.una:172:68
+-- expect: error U5001 at src/stored_argument_variance.una:174:68
+-- expect: error U5001 at src/stored_argument_variance.una:180:67
+-- expect: error U5001 at src/stored_argument_variance.una:184:71
+-- expect: error U5001 at src/stored_argument_variance.una:186:71
+-- expect: error U5001 at src/stored_argument_variance.una:190:71
+-- expect: error U5001 at src/stored_argument_variance.una:192:71
+-- expect: error U5001 at src/stored_argument_variance.una:196:86
+-- expect: error U5001 at src/stored_argument_variance.una:198:86
+-- expect: error U5001 at src/stored_argument_variance.una:202:86
+-- expect: error U5001 at src/stored_argument_variance.una:204:86
+-- expect: error U5001 at src/stored_argument_variance.una:210:90
+-- expect: error U5001 at src/stored_argument_variance.una:214:90
+-- expect: error U5001 at src/stored_argument_variance.una:216:90
+-- expect: error U5001 at src/stored_argument_variance.una:222:66
+-- expect: error U5001 at src/stored_argument_variance.una:226:70
+-- expect: error U5001 at src/stored_argument_variance.una:228:70
+-- expect: error U5001 at src/stored_argument_variance.una:232:70
+-- expect: error U5001 at src/stored_argument_variance.una:234:70
+-- expect: error U5001 at src/stored_argument_variance.una:238:85
+-- expect: error U5001 at src/stored_argument_variance.una:240:85
+-- expect: error U5001 at src/stored_argument_variance.una:244:85
+-- expect: error U5001 at src/stored_argument_variance.una:246:85
+-- expect: error U5001 at src/stored_argument_variance.una:252:89
+-- expect: error U5001 at src/stored_argument_variance.una:256:89
+-- expect: error U5001 at src/stored_argument_variance.una:258:89
+-- expect: error U5001 at src/stored_argument_variance.una:264:59
+-- expect: error U5001 at src/stored_argument_variance.una:268:62
+-- expect: error U5001 at src/stored_argument_variance.una:270:62
+-- expect: error U5001 at src/stored_argument_variance.una:274:62
+-- expect: error U5001 at src/stored_argument_variance.una:276:62
+-- expect: error U5001 at src/stored_argument_variance.una:280:72
+-- expect: error U5001 at src/stored_argument_variance.una:282:72
+-- expect: error U5001 at src/stored_argument_variance.una:286:72
+-- expect: error U5001 at src/stored_argument_variance.una:288:72
+-- expect: error U5001 at src/stored_argument_variance.una:294:75
+-- expect: error U5001 at src/stored_argument_variance.una:298:75
+-- expect: error U5001 at src/stored_argument_variance.una:300:75
+-- expect: error U5001 at src/stored_argument_variance.una:310:31
+-- expect: error U5001 at src/stored_argument_variance.una:318:31
+-- expect: error U5001 at src/stored_argument_variance.una:322:31
+-- expect: error U5001 at src/stored_argument_variance.una:330:31
+-- expect: error U5001 at src/stored_argument_variance.una:334:31
+-- expect: error U5001 at src/stored_argument_variance.una:342:31
+-- expect: error U5001 at src/stored_argument_variance.una:346:31
+-- expect: error U5001 at src/stored_argument_variance.una:354:31
+-- expect: error U5001 at src/stored_argument_variance.una:358:31
+-- expect: error U5001 at src/stored_argument_variance.una:370:31
+-- expect: error U5001 at src/stored_argument_variance.una:378:31
+-- expect: error U5001 at src/stored_argument_variance.una:382:31
+-- expect: error U5001 at src/stored_argument_variance.una:395:21
+-- expect: error U5001 at src/stored_argument_variance.una:405:22
+-- expect: error U5001 at src/stored_argument_variance.una:410:22
+-- expect: error U5001 at src/stored_argument_variance.una:420:22
+-- expect: error U5001 at src/stored_argument_variance.una:425:22
+-- expect: error U5001 at src/stored_argument_variance.una:435:27
+-- expect: error U5001 at src/stored_argument_variance.una:440:27
+-- expect: error U5001 at src/stored_argument_variance.una:450:27
+-- expect: error U5001 at src/stored_argument_variance.una:455:27
+-- expect: error U5001 at src/stored_argument_variance.una:470:28
+-- expect: error U5001 at src/stored_argument_variance.una:480:28
+-- expect: error U5001 at src/stored_argument_variance.una:485:28
+module stored_argument_variance
+
+pub kind Pos = Int where it > 0
+
+pub kind Box[T]
+  item: T
+
+pub kind Wrap[T]
+  inner: Box[T]
+
+pub kind Tree[T] = Leaf(item: T) | Node(kids: List[Tree[T]])
+
+pub kind Left[T] = LeftEnd(item: T) | LeftOn(next: Right[T])
+
+pub kind Right[T] = RightEnd | RightOn(next: Left[T])
+
+--- A field takes `T`, so an argument of `Sink` compares both ways.
+pub kind Sink[T]
+  take_it: fn(T) -> Int
+
+pub kind Give[T]
+  make_it: fn(Int) -> T
+
+pub kind Deep[T]
+  inner: Sink[T]
+
+--- As data and in a function type.
+pub kind Both[T]
+  item: T
+  need: fn(T) -> Int
+
+pub kind Ping[T] = PingEnd | PingOn(next: Pong[T])
+
+pub kind Pong[T] = PongEnd(need: fn(T) -> Int) | PongOn(next: Ping[T])
+
+--- The parameters change places, so the function type reaches both.
+pub kind Swap[A, B] = SwapEnd(need: fn(A) -> Int) | SwapOn(rest: Swap[B, A])
+
+pub kind Turn[A, B] = TurnEnd(item: A) | TurnOn(rest: Turn[B, A])
+
+--- The first parameter is data, the second is in a function type.
+pub kind Split[A, B]
+  item: A
+  need: fn(B) -> Int
+
+pub kind Keep[A, B]
+  inner: Split[A, B]
+
+pub kind Need[T] = fn(T) -> Int
+
+pub kind Asks[T]
+  need: Need[T]
+
+pub kind Hold[T]
+  inner: Asks[T]
+
+pub kind Named[T] = Hold[T]
+
+pub kind Outer[T]
+  inner: Named[T]
+
+list_box0_pos_int(x: Box[Pos]) -> List[Box[Int]] = [x]
+
+list_box0_int_pos(x: Box[Int]) -> List[Box[Pos]] = [x]
+
+list_box0_pos_pos(x: Box[Pos]) -> List[Box[Pos]] = [x]
+
+list_sink0_pos_int(x: Sink[Pos]) -> List[Sink[Int]] = [x]
+
+list_sink0_int_pos(x: Sink[Int]) -> List[Sink[Pos]] = [x]
+
+list_sink0_pos_pos(x: Sink[Pos]) -> List[Sink[Pos]] = [x]
+
+list_give0_pos_int(x: Give[Pos]) -> List[Give[Int]] = [x]
+
+list_give0_int_pos(x: Give[Int]) -> List[Give[Pos]] = [x]
+
+list_give0_pos_pos(x: Give[Pos]) -> List[Give[Pos]] = [x]
+
+list_swap0_pos_int(x: Swap[Pos, Int]) -> List[Swap[Int, Int]] = [x]
+
+list_swap0_int_pos(x: Swap[Int, Int]) -> List[Swap[Pos, Int]] = [x]
+
+list_swap0_pos_pos(x: Swap[Pos, Int]) -> List[Swap[Pos, Int]] = [x]
+
+list_swap1_pos_int(x: Swap[Int, Pos]) -> List[Swap[Int, Int]] = [x]
+
+list_swap1_int_pos(x: Swap[Int, Int]) -> List[Swap[Int, Pos]] = [x]
+
+list_swap1_pos_pos(x: Swap[Int, Pos]) -> List[Swap[Int, Pos]] = [x]
+
+list_split0_pos_int(x: Split[Pos, Int]) -> List[Split[Int, Int]] = [x]
+
+list_split0_int_pos(x: Split[Int, Int]) -> List[Split[Pos, Int]] = [x]
+
+list_split0_pos_pos(x: Split[Pos, Int]) -> List[Split[Pos, Int]] = [x]
+
+list_split1_pos_int(x: Split[Int, Pos]) -> List[Split[Int, Int]] = [x]
+
+list_split1_int_pos(x: Split[Int, Int]) -> List[Split[Int, Pos]] = [x]
+
+list_split1_pos_pos(x: Split[Int, Pos]) -> List[Split[Int, Pos]] = [x]
+
+second_box0_pos_int(x: Box[Pos], y: Box[Int]) -> List[Box[Int]] = [y, x]
+
+second_box0_int_pos(x: Box[Int], y: Box[Pos]) -> List[Box[Pos]] = [y, x]
+
+second_box0_pos_pos(x: Box[Pos], y: Box[Pos]) -> List[Box[Pos]] = [y, x]
+
+second_sink0_pos_int(x: Sink[Pos], y: Sink[Int]) -> List[Sink[Int]] = [y, x]
+
+second_sink0_int_pos(x: Sink[Int], y: Sink[Pos]) -> List[Sink[Pos]] = [y, x]
+
+second_sink0_pos_pos(x: Sink[Pos], y: Sink[Pos]) -> List[Sink[Pos]] = [y, x]
+
+second_give0_pos_int(x: Give[Pos], y: Give[Int]) -> List[Give[Int]] = [y, x]
+
+second_give0_int_pos(x: Give[Int], y: Give[Pos]) -> List[Give[Pos]] = [y, x]
+
+second_give0_pos_pos(x: Give[Pos], y: Give[Pos]) -> List[Give[Pos]] = [y, x]
+
+second_swap0_pos_int(x: Swap[Pos, Int], y: Swap[Int, Int]) -> List[Swap[Int, Int]] = [y, x]
+
+second_swap0_int_pos(x: Swap[Int, Int], y: Swap[Pos, Int]) -> List[Swap[Pos, Int]] = [y, x]
+
+second_swap0_pos_pos(x: Swap[Pos, Int], y: Swap[Pos, Int]) -> List[Swap[Pos, Int]] = [y, x]
+
+second_swap1_pos_int(x: Swap[Int, Pos], y: Swap[Int, Int]) -> List[Swap[Int, Int]] = [y, x]
+
+second_swap1_int_pos(x: Swap[Int, Int], y: Swap[Int, Pos]) -> List[Swap[Int, Pos]] = [y, x]
+
+second_swap1_pos_pos(x: Swap[Int, Pos], y: Swap[Int, Pos]) -> List[Swap[Int, Pos]] = [y, x]
+
+second_split0_pos_int(x: Split[Pos, Int], y: Split[Int, Int]) -> List[Split[Int, Int]] = [y, x]
+
+second_split0_int_pos(x: Split[Int, Int], y: Split[Pos, Int]) -> List[Split[Pos, Int]] = [y, x]
+
+second_split0_pos_pos(x: Split[Pos, Int], y: Split[Pos, Int]) -> List[Split[Pos, Int]] = [y, x]
+
+second_split1_pos_int(x: Split[Int, Pos], y: Split[Int, Int]) -> List[Split[Int, Int]] = [y, x]
+
+second_split1_int_pos(x: Split[Int, Int], y: Split[Int, Pos]) -> List[Split[Int, Pos]] = [y, x]
+
+second_split1_pos_pos(x: Split[Int, Pos], y: Split[Int, Pos]) -> List[Split[Int, Pos]] = [y, x]
+
+first_box0_pos_int(x: Box[Pos], y: Box[Int]) -> List[Box[Int]] = [x, y]
+
+first_box0_int_pos(x: Box[Int], y: Box[Pos]) -> List[Box[Pos]] = [x, y]
+
+first_box0_pos_pos(x: Box[Pos], y: Box[Pos]) -> List[Box[Pos]] = [x, y]
+
+first_sink0_pos_int(x: Sink[Pos], y: Sink[Int]) -> List[Sink[Int]] = [x, y]
+
+first_sink0_int_pos(x: Sink[Int], y: Sink[Pos]) -> List[Sink[Pos]] = [x, y]
+
+first_sink0_pos_pos(x: Sink[Pos], y: Sink[Pos]) -> List[Sink[Pos]] = [x, y]
+
+first_give0_pos_int(x: Give[Pos], y: Give[Int]) -> List[Give[Int]] = [x, y]
+
+first_give0_int_pos(x: Give[Int], y: Give[Pos]) -> List[Give[Pos]] = [x, y]
+
+first_give0_pos_pos(x: Give[Pos], y: Give[Pos]) -> List[Give[Pos]] = [x, y]
+
+first_swap0_pos_int(x: Swap[Pos, Int], y: Swap[Int, Int]) -> List[Swap[Int, Int]] = [x, y]
+
+first_swap0_int_pos(x: Swap[Int, Int], y: Swap[Pos, Int]) -> List[Swap[Pos, Int]] = [x, y]
+
+first_swap0_pos_pos(x: Swap[Pos, Int], y: Swap[Pos, Int]) -> List[Swap[Pos, Int]] = [x, y]
+
+first_swap1_pos_int(x: Swap[Int, Pos], y: Swap[Int, Int]) -> List[Swap[Int, Int]] = [x, y]
+
+first_swap1_int_pos(x: Swap[Int, Int], y: Swap[Int, Pos]) -> List[Swap[Int, Pos]] = [x, y]
+
+first_swap1_pos_pos(x: Swap[Int, Pos], y: Swap[Int, Pos]) -> List[Swap[Int, Pos]] = [x, y]
+
+first_split0_pos_int(x: Split[Pos, Int], y: Split[Int, Int]) -> List[Split[Int, Int]] = [x, y]
+
+first_split0_int_pos(x: Split[Int, Int], y: Split[Pos, Int]) -> List[Split[Pos, Int]] = [x, y]
+
+first_split0_pos_pos(x: Split[Pos, Int], y: Split[Pos, Int]) -> List[Split[Pos, Int]] = [x, y]
+
+first_split1_pos_int(x: Split[Int, Pos], y: Split[Int, Int]) -> List[Split[Int, Int]] = [x, y]
+
+first_split1_int_pos(x: Split[Int, Int], y: Split[Int, Pos]) -> List[Split[Int, Pos]] = [x, y]
+
+first_split1_pos_pos(x: Split[Int, Pos], y: Split[Int, Pos]) -> List[Split[Int, Pos]] = [x, y]
+
+deep_box0_pos_int(x: Box[Pos]) -> List[List[Box[Int]]] = [[x]]
+
+deep_box0_int_pos(x: Box[Int]) -> List[List[Box[Pos]]] = [[x]]
+
+deep_box0_pos_pos(x: Box[Pos]) -> List[List[Box[Pos]]] = [[x]]
+
+deep_sink0_pos_int(x: Sink[Pos]) -> List[List[Sink[Int]]] = [[x]]
+
+deep_sink0_int_pos(x: Sink[Int]) -> List[List[Sink[Pos]]] = [[x]]
+
+deep_sink0_pos_pos(x: Sink[Pos]) -> List[List[Sink[Pos]]] = [[x]]
+
+deep_give0_pos_int(x: Give[Pos]) -> List[List[Give[Int]]] = [[x]]
+
+deep_give0_int_pos(x: Give[Int]) -> List[List[Give[Pos]]] = [[x]]
+
+deep_give0_pos_pos(x: Give[Pos]) -> List[List[Give[Pos]]] = [[x]]
+
+deep_swap0_pos_int(x: Swap[Pos, Int]) -> List[List[Swap[Int, Int]]] = [[x]]
+
+deep_swap0_int_pos(x: Swap[Int, Int]) -> List[List[Swap[Pos, Int]]] = [[x]]
+
+deep_swap0_pos_pos(x: Swap[Pos, Int]) -> List[List[Swap[Pos, Int]]] = [[x]]
+
+deep_swap1_pos_int(x: Swap[Int, Pos]) -> List[List[Swap[Int, Int]]] = [[x]]
+
+deep_swap1_int_pos(x: Swap[Int, Int]) -> List[List[Swap[Int, Pos]]] = [[x]]
+
+deep_swap1_pos_pos(x: Swap[Int, Pos]) -> List[List[Swap[Int, Pos]]] = [[x]]
+
+deep_split0_pos_int(x: Split[Pos, Int]) -> List[List[Split[Int, Int]]] = [[x]]
+
+deep_split0_int_pos(x: Split[Int, Int]) -> List[List[Split[Pos, Int]]] = [[x]]
+
+deep_split0_pos_pos(x: Split[Pos, Int]) -> List[List[Split[Pos, Int]]] = [[x]]
+
+deep_split1_pos_int(x: Split[Int, Pos]) -> List[List[Split[Int, Int]]] = [[x]]
+
+deep_split1_int_pos(x: Split[Int, Int]) -> List[List[Split[Int, Pos]]] = [[x]]
+
+deep_split1_pos_pos(x: Split[Int, Pos]) -> List[List[Split[Int, Pos]]] = [[x]]
+
+map_box0_pos_int(edit m: Map[Text, Box[Int]], x: Box[Pos]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_box0_int_pos(edit m: Map[Text, Box[Pos]], x: Box[Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_box0_pos_pos(edit m: Map[Text, Box[Pos]], x: Box[Pos]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_sink0_pos_int(edit m: Map[Text, Sink[Int]], x: Sink[Pos]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_sink0_int_pos(edit m: Map[Text, Sink[Pos]], x: Sink[Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_sink0_pos_pos(edit m: Map[Text, Sink[Pos]], x: Sink[Pos]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_give0_pos_int(edit m: Map[Text, Give[Int]], x: Give[Pos]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_give0_int_pos(edit m: Map[Text, Give[Pos]], x: Give[Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_give0_pos_pos(edit m: Map[Text, Give[Pos]], x: Give[Pos]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_swap0_pos_int(edit m: Map[Text, Swap[Int, Int]], x: Swap[Pos, Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_swap0_int_pos(edit m: Map[Text, Swap[Pos, Int]], x: Swap[Int, Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_swap0_pos_pos(edit m: Map[Text, Swap[Pos, Int]], x: Swap[Pos, Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_swap1_pos_int(edit m: Map[Text, Swap[Int, Int]], x: Swap[Int, Pos]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_swap1_int_pos(edit m: Map[Text, Swap[Int, Pos]], x: Swap[Int, Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_swap1_pos_pos(edit m: Map[Text, Swap[Int, Pos]], x: Swap[Int, Pos]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_split0_pos_int(edit m: Map[Text, Split[Int, Int]], x: Split[Pos, Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_split0_int_pos(edit m: Map[Text, Split[Pos, Int]], x: Split[Int, Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_split0_pos_pos(edit m: Map[Text, Split[Pos, Int]], x: Split[Pos, Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_split1_pos_int(edit m: Map[Text, Split[Int, Int]], x: Split[Int, Pos]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_split1_int_pos(edit m: Map[Text, Split[Int, Pos]], x: Split[Int, Int]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+map_split1_pos_pos(edit m: Map[Text, Split[Int, Pos]], x: Split[Int, Pos]) -> Unit
+=
+  edit m.set(key: "a", value: x)
+
+entry_box0_pos_int(x: Entry[Text, Box[Pos]]) -> Int
+=
+  let r: Box[Int] = x.value
+  1
+
+entry_box0_int_pos(x: Entry[Text, Box[Int]]) -> Int
+=
+  let r: Box[Pos] = x.value
+  1
+
+entry_box0_pos_pos(x: Entry[Text, Box[Pos]]) -> Int
+=
+  let r: Box[Pos] = x.value
+  1
+
+entry_sink0_pos_int(x: Entry[Text, Sink[Pos]]) -> Int
+=
+  let r: Sink[Int] = x.value
+  1
+
+entry_sink0_int_pos(x: Entry[Text, Sink[Int]]) -> Int
+=
+  let r: Sink[Pos] = x.value
+  1
+
+entry_sink0_pos_pos(x: Entry[Text, Sink[Pos]]) -> Int
+=
+  let r: Sink[Pos] = x.value
+  1
+
+entry_give0_pos_int(x: Entry[Text, Give[Pos]]) -> Int
+=
+  let r: Give[Int] = x.value
+  1
+
+entry_give0_int_pos(x: Entry[Text, Give[Int]]) -> Int
+=
+  let r: Give[Pos] = x.value
+  1
+
+entry_give0_pos_pos(x: Entry[Text, Give[Pos]]) -> Int
+=
+  let r: Give[Pos] = x.value
+  1
+
+entry_swap0_pos_int(x: Entry[Text, Swap[Pos, Int]]) -> Int
+=
+  let r: Swap[Int, Int] = x.value
+  1
+
+entry_swap0_int_pos(x: Entry[Text, Swap[Int, Int]]) -> Int
+=
+  let r: Swap[Pos, Int] = x.value
+  1
+
+entry_swap0_pos_pos(x: Entry[Text, Swap[Pos, Int]]) -> Int
+=
+  let r: Swap[Pos, Int] = x.value
+  1
+
+entry_swap1_pos_int(x: Entry[Text, Swap[Int, Pos]]) -> Int
+=
+  let r: Swap[Int, Int] = x.value
+  1
+
+entry_swap1_int_pos(x: Entry[Text, Swap[Int, Int]]) -> Int
+=
+  let r: Swap[Int, Pos] = x.value
+  1
+
+entry_swap1_pos_pos(x: Entry[Text, Swap[Int, Pos]]) -> Int
+=
+  let r: Swap[Int, Pos] = x.value
+  1
+
+entry_split0_pos_int(x: Entry[Text, Split[Pos, Int]]) -> Int
+=
+  let r: Split[Int, Int] = x.value
+  1
+
+entry_split0_int_pos(x: Entry[Text, Split[Int, Int]]) -> Int
+=
+  let r: Split[Pos, Int] = x.value
+  1
+
+entry_split0_pos_pos(x: Entry[Text, Split[Pos, Int]]) -> Int
+=
+  let r: Split[Pos, Int] = x.value
+  1
+
+entry_split1_pos_int(x: Entry[Text, Split[Int, Pos]]) -> Int
+=
+  let r: Split[Int, Int] = x.value
+  1
+
+entry_split1_int_pos(x: Entry[Text, Split[Int, Int]]) -> Int
+=
+  let r: Split[Int, Pos] = x.value
+  1
+
+entry_split1_pos_pos(x: Entry[Text, Split[Int, Pos]]) -> Int
+=
+  let r: Split[Int, Pos] = x.value
+  1

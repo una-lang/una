@@ -1,0 +1,97 @@
+-- test: `fails` names a sum kind, so a type parameter there is refused, in a declaration, a function type, an alias, a field, a lambda and a binding; a dense type is refused too; a kind beside it is accepted; under a type parameter with the name of a kind, an unhandled failure is refused, and so is the failure as another type
+-- spec: spec/04 §2
+-- expect: error U2002 at src/fails_names.una:22:40
+-- expect: error U2002 at src/fails_names.una:26:32
+-- expect: error U2002 at src/fails_names.una:29:9
+-- expect: error U2002 at src/fails_names.una:33:38
+-- expect: error U2002 at src/fails_names.una:38:39
+-- expect: error U2002 at src/fails_names.una:44:52
+-- expect: error U2002 at src/fails_names.una:46:52
+-- expect: error U2002 at src/fails_names.una:50:39
+-- expect: error U2002 at src/fails_names.una:55:33
+-- expect: error U2002 at src/fails_names.una:59:9
+-- expect: error U3007 at src/fails_names.una:63:65
+-- expect: error U2002 at src/fails_names.una:75:34
+-- expect: error U2002 at src/fails_names.una:78:9
+-- expect: error U2002 at src/fails_names.una:84:11
+-- expect: error U2001 at src/fails_names.una:96:18
+module fails_names
+
+pub kind Bad = Broken | Worse(n: Int)
+
+pub kind Runner[E] = fn() -> Int fails E
+
+pub kind Job[E]
+  hint: E
+  run_it: fn(fn() -> Int fails E) -> Int
+
+pub declared[E](hint: E) -> Int
+  fails E
+=
+  1
+
+pub caught[E](run: fn() -> Int fails E) -> Result[Int, E]
+=
+  const r = attempt run()
+  r
+
+pub handled[E](run: fn() -> Int fails E, hint: E) -> restricted Int
+=
+  const v = run()
+    if error use 0
+  v
+
+pub inner[E](hint: E, run_it: fn(fn() -> Int fails E) -> Int) -> Int = 1
+
+pub given_back[E](hint: E) -> fn(fn() -> Int fails E) -> Int = fn(run) -> 1
+
+pub in_lambda[E](hint: E) -> Int
+=
+  const g = fn(run: fn() -> Int fails E) -> 1
+  2
+
+pub in_binding[E](hint: E, run: fn() -> Int) -> Int
+=
+  const g: fn(fn() -> Int fails E) -> Int = fn(r) -> 1
+  2
+
+shown[E](n: Int) -> Int
+  fails E
+=
+  n
+
+pub hidden[Bad](run: fn() -> Int fails Bad, hint: Bad) -> Int = run()
+
+pub caught_ok(run: fn() -> Int fails Bad) -> Result[Int, Bad]
+=
+  const r = attempt run()
+  r
+
+pub declared_ok[E](hint: E) -> Int
+  fails Bad
+=
+  fail Broken
+
+pub dense(run: fn() -> Int fails Matrix) -> Int = 1
+
+pub dense_declared() -> Int
+  fails Tensor
+=
+  1
+
+pub capability Shop
+  op ask() -> Int
+    fails Lu
+
+shadowed[Bad](hint: Bad) -> Int
+  fails Bad
+=
+  fail Broken
+
+pub shadowed_read() -> Text
+=
+  const r = attempt shadowed("a")
+  const t: Text = when r
+    is Ok(v) -> "ok"
+    is Err(e) -> e
+  t

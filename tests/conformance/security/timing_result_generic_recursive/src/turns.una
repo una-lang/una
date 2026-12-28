@@ -1,0 +1,26 @@
+-- test: two generic functions that call each other take the timing label of a `within` in one of them into the results of both (spec/07 §7 rule 8, spec/27 §5 rule 8) (also spec/27 §5)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/turns.una:24:52
+-- expect: error U4001 at src/turns.una:26:53
+module turns
+
+import std.time (millisecond)
+
+--- `below` and `above` call each other, and the deadline stands in one of them only.
+below[T: Ord](x: T, y: T, n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    above(x, y: y, n: n - 1)
+
+above[T: Ord](x: T, y: T, n: Int) -> Int
+=
+  const least = if x < y then 1 else 2
+  const r = below(x, y: y, n: n) within 300 * millisecond
+    if error use 7
+  r
+
+pub first(key: secret Int, y: secret Int) -> Int = below(key, y: y, n: 9)
+
+pub second(key: secret Int, y: secret Int) -> Int = above(key, y: y, n: 9)

@@ -71,6 +71,13 @@ pub(crate) fn flow_violation(
 
 /// The walk of [`flow_violation`]; `invariant` says whether it is inside the reversed pass of
 /// an invariant kind argument.
+///
+/// The argument of an invariant parameter is compared in the walk's direction, then in the
+/// other. The first of the two passes compares every invariant argument inside it in both
+/// directions already, and the second starts only once the first has found nothing, so the
+/// second leaves those out: they would find nothing again. Each position is compared at most
+/// twice, and the violation found is the one that comparing them again would find first.
+/// Linear in the size of the types.
 fn walk(
     found: &Ty,
     expected: &Ty,
@@ -79,6 +86,7 @@ fn walk(
     top: &Label,
     kinds: &KindLabels,
 ) -> Option<Violation> {
+    una_core::label_counters::flow_step();
     // A `Unit` value has one inhabitant, so it carries no information.
     if matches!(expected.unlabeled(), Ty::Unit) {
         return None;
@@ -109,13 +117,14 @@ fn walk(
             .find_map(|(x, y)| go(x, y, covariant)),
         (Ty::Kind(i, xs), Ty::Kind(j, ys)) if i == j => {
             xs.iter().zip(ys).enumerate().find_map(|(index, (x, y))| {
-                go(x, y, covariant).or_else(|| {
-                    if kinds.is_invariant(*i, index) {
-                        walk(x, y, !covariant, true, top, kinds)
-                    } else {
-                        None
-                    }
-                })
+                if !kinds.is_invariant(*i, index) {
+                    go(x, y, covariant)
+                } else if invariant {
+                    // The pass before this one compared it both ways.
+                    None
+                } else {
+                    go(x, y, covariant).or_else(|| walk(x, y, !covariant, true, top, kinds))
+                }
             })
         }
         (Ty::Fn(f), Ty::Fn(g)) => f
@@ -648,7 +657,7 @@ impl Checker<'_, '_, '_> {
             // after that point, later in the same body included, is refused.
             let assumed = read
                 .assumed
-                .replace_vars(&|var| self.vars.resolve(&Ty::Var(var)));
+                .replace_vars(&|var| self.vars.resolve_unlabeled(&Ty::Var(var)));
             let final_ty = self.labeled(&read.ty);
             let Some((from, to, _)) =
                 violation(&final_ty, &assumed, true, &top, &self.env.kind_labels)
@@ -688,7 +697,7 @@ impl Checker<'_, '_, '_> {
             // had its value's own labels; the variables inside it are compared at their own
             // reads, so they take their final labels here.
             let read_ty = match &read.value {
-                None => self.vars.resolve(&Ty::Var(var)),
+                None => self.vars.resolve_unlabeled(&Ty::Var(var)),
                 Some(value) => self.labeled(value),
             };
             let Some((from, to, _)) =
@@ -1129,11 +1138,12 @@ impl Checker<'_, '_, '_> {
             .map_or_else(|| effect_pc.clone(), |(t, _, _)| effect_pc.join(t));
         // ADR 0117 amendment of 2026-12-11 (B.4): after a call whose depth labeled data decide,
         // whether the callee's effects happen would reveal them.
-        if !symbolic(&effect_pc)
-            && let Some(bound) = self.bound(uses)
-            && self.depth_effect(span, &effect_pc, &bound)
-        {
-            return;
+        // Effects that accept any label (`⊤`) are still not allowed under a symbolic floor.
+        if !symbolic(&effect_pc) {
+            let bound = self.bound(uses).unwrap_or_else(|| self.top());
+            if self.depth_effect(span, &effect_pc, &bound) {
+                return;
+            }
         }
         if effect_pc.is_public() {
             return;
@@ -1279,6 +1289,9 @@ impl Checker<'_, '_, '_> {
             return;
         }
         let Some(accepts) = accepts else {
+            // It accepts any label, but no operation runs under a symbolic depth floor either.
+            let (pc, top) = (self.ctx.pc.clone(), self.top());
+            self.depth_effect(span, &pc, &top);
             return;
         };
         // ADR 0038 D4: in a handler operation body, the effect floor raises the program

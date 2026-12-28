@@ -1,0 +1,15 @@
+-- test: a policy on a `Request` is accepted in a package with a server: a request holds no reply right (twin of policy_from_exchange and policy_via_next_request_only) (rule 10)
+-- spec: spec/07 §5
+-- expect: ok
+trusted module release
+
+import std.host (Request)
+
+pub policy look
+  from internal Request
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+work(r: internal Request) -> Int = r.body.len

@@ -1,0 +1,8 @@
+ita task_depth_block_0_4
+  version 0.1.0
+  edition 0.4
+
+run
+  entry order
+  grants
+    console

@@ -1,0 +1,14 @@
+-- test: the host's call of `main` proves its `requires` clause, with no hypothesis, in edition 0.2
+-- spec: spec/04 §2, §8
+-- expect: error U5001 at src/app.una:11:12
+module app
+
+pub kind Small = Int in 0..5
+
+need(n: Small) -> Int = n
+
+pub main() -> Unit
+  requires 1 > 2
+  uses @console: Console[print]
+=
+  @console.print("{need(900)}")

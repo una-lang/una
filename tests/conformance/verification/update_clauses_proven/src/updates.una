@@ -1,0 +1,127 @@
+-- test: a deadline and a `with` binding of an in-place update are proven as on a call, on every collection that has updates
+-- spec: spec/27 §5
+-- expect: ok
+module updates
+
+import std.collections (BitSet, HashMap, HashSet, PriorityQueue, Queue, Set, Stack)
+import std.time (millisecond)
+
+capability Seed
+  op get() -> Int
+    accepts public
+
+handler fixed(n: Int) for Seed
+  op get() = n
+
+pub map_within(s: Map[Int, Int]) -> Map[Int, Int]
+=
+  var c = s
+  edit c.set(key: 1, value: 2) within 5 * millisecond
+    if error use unit
+  c
+
+pub map_with(s: Map[Int, Int], n: Int) -> Map[Int, Int]
+  requires n > 0
+=
+  var c = s
+  edit c.set(key: 1, value: 2) with @seed = fixed(10 / n)
+  c
+
+pub set_within(s: Set[Int]) -> Set[Int]
+=
+  var c = s
+  edit c.add(item: 1) within 5 * millisecond
+    if error use unit
+  c
+
+pub set_with(s: Set[Int], n: Int) -> Set[Int]
+  requires n > 0
+=
+  var c = s
+  edit c.add(item: 1) with @seed = fixed(10 / n)
+  c
+
+pub hash_map_within(s: HashMap[Int, Int]) -> HashMap[Int, Int]
+=
+  var c = s
+  edit c.set(key: 1, value: 2) within 5 * millisecond
+    if error use unit
+  c
+
+pub hash_map_with(s: HashMap[Int, Int], n: Int) -> HashMap[Int, Int]
+  requires n > 0
+=
+  var c = s
+  edit c.set(key: 1, value: 2) with @seed = fixed(10 / n)
+  c
+
+pub hash_set_within(s: HashSet[Int]) -> HashSet[Int]
+=
+  var c = s
+  edit c.add(item: 1) within 5 * millisecond
+    if error use unit
+  c
+
+pub hash_set_with(s: HashSet[Int], n: Int) -> HashSet[Int]
+  requires n > 0
+=
+  var c = s
+  edit c.add(item: 1) with @seed = fixed(10 / n)
+  c
+
+pub stack_within(s: Stack[Int]) -> Stack[Int]
+=
+  var c = s
+  edit c.push(item: 1) within 5 * millisecond
+    if error use unit
+  c
+
+pub stack_with(s: Stack[Int], n: Int) -> Stack[Int]
+  requires n > 0
+=
+  var c = s
+  edit c.push(item: 1) with @seed = fixed(10 / n)
+  c
+
+pub queue_within(s: Queue[Int]) -> Queue[Int]
+=
+  var c = s
+  edit c.push(item: 1) within 5 * millisecond
+    if error use unit
+  c
+
+pub queue_with(s: Queue[Int], n: Int) -> Queue[Int]
+  requires n > 0
+=
+  var c = s
+  edit c.push(item: 1) with @seed = fixed(10 / n)
+  c
+
+pub ranked_within(s: PriorityQueue[Int, Int]) -> PriorityQueue[Int, Int]
+=
+  var c = s
+  edit c.push(item: 1, priority: 2) within 5 * millisecond
+    if error use unit
+  c
+
+pub ranked_with(s: PriorityQueue[Int, Int], n: Int) -> PriorityQueue[Int, Int]
+  requires n > 0
+=
+  var c = s
+  edit c.push(item: 1, priority: 2) with @seed = fixed(10 / n)
+  c
+
+pub bits_within(s: BitSet) -> BitSet
+  requires s.size > 1
+=
+  var c = s
+  edit c.add(item: 1) within 5 * millisecond
+    if error use unit
+  c
+
+pub bits_with(s: BitSet, n: Int) -> BitSet
+  requires s.size > 1 and n > 0
+=
+  var c = s
+  edit c.add(item: 1) with @seed = fixed(10 / n)
+  c

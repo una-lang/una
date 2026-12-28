@@ -32,10 +32,6 @@ pub(crate) struct KindLabels {
     /// inside a function type, or under an invariant parameter of another kind (ADR 0046
     /// rule 1). The others are covariant.
     invariant: Vec<Vec<bool>>,
-    /// Whether a deep label marks the symbolic labels it joins as deep, `ℓ*_T` (written `T*`),
-    /// apart from the label of a value of `T` itself, `ℓ_T` (ADR 0067 amendment): in edition
-    /// 0.2, where result summaries tell them apart.
-    pub(crate) deep_symbols: bool,
 }
 
 /// `label` with each symbolic label of a type parameter `T` written as `T*`: the join of every
@@ -70,7 +66,6 @@ impl KindLabels {
         let mut labels = KindLabels {
             own: vec![Label::public(); fields.len()],
             invariant: params.iter().map(|count| vec![false; *count]).collect(),
-            deep_symbols: false,
         };
         loop {
             let mut changed = false;
@@ -1088,12 +1083,14 @@ impl Ty {
     /// arguments and the labels that the fields and variant fields of a kind declare,
     /// instantiated and through the kinds they contain (`spec/07 §7` rule 3).
     /// A function type holds its top label only.
+    ///
+    /// The join labels a value computed from this one, or a condition on it, which is not a
+    /// value of the type parameter that a symbolic label in it names, so each one is starred
+    /// here, `ℓ*_T` (`spec/07 §7` rule 8, "`ℓ_T` only in place", in every edition since #354).
+    /// There is no form of the join that leaves `ℓ_T` plain.
     pub(crate) fn deep_label(&self, kinds: &KindLabels) -> Label {
         match self {
-            Ty::Labeled(label, inner) if kinds.deep_symbols => {
-                starred(label).join(&inner.deep_label(kinds))
-            }
-            Ty::Labeled(label, inner) => label.join(&inner.deep_label(kinds)),
+            Ty::Labeled(label, inner) => starred(label).join(&inner.deep_label(kinds)),
             Ty::Refined(_, inner) => inner.deep_label(kinds),
             Ty::List(element) | Ty::Dense(_, element) => element.deep_label(kinds),
             Ty::Map(key, value) => key.deep_label(kinds).join(&value.deep_label(kinds)),
@@ -1136,17 +1133,36 @@ impl Ty {
     /// labels of the parameters, results and failures of its function types. An argument of an
     /// invariant kind parameter counts every label in an operation's sink, since data may flow
     /// both ways there ([`Ty::sent_label`], ADR 0052, which supersedes D-164).
+    ///
+    /// Each symbolic label is starred, as in [`Ty::deep_label`]: the size of a hash set of `T`
+    /// values is labeled `ℓ*_T` (`spec/07 §7` rule 8, ADR 0119 IF2 to IF4), and so is what a
+    /// condition on it decides, at a position of type `T` too.
     pub(crate) fn every_label(&self, kinds: &KindLabels) -> Label {
+        self.every_joined(kinds, starred)
+    }
+
+    /// [`Ty::every_label`] with each symbolic label as it stands, `ℓ_T` plain at a position of
+    /// type `T`. It never labels a value: it is the bound that an item or a key added to a
+    /// table is compared with, which a decided `ℓ*_T` is above, and the part of a raise that no
+    /// caller takes over ([`super::check::Checker::split_decisions`]).
+    pub(crate) fn compared_label(&self, kinds: &KindLabels) -> Label {
+        self.every_joined(kinds, Label::clone)
+    }
+
+    /// The join of `each` of every label of the type. O(size of the type).
+    fn every_joined(&self, kinds: &KindLabels, each: fn(&Label) -> Label) -> Label {
         match self {
-            Ty::Labeled(label, inner) => label.join(&inner.every_label(kinds)),
-            Ty::Refined(_, inner) => inner.every_label(kinds),
-            Ty::List(element) | Ty::Dense(_, element) => element.every_label(kinds),
-            Ty::Map(key, value) => key.every_label(kinds).join(&value.every_label(kinds)),
+            Ty::Labeled(label, inner) => each(label).join(&inner.every_joined(kinds, each)),
+            Ty::Refined(_, inner) => inner.every_joined(kinds, each),
+            Ty::List(element) | Ty::Dense(_, element) => element.every_joined(kinds, each),
+            Ty::Map(key, value) => key
+                .every_joined(kinds, each)
+                .join(&value.every_joined(kinds, each)),
             Ty::Kind(id, args) => args.iter().fold(kinds.own(*id), |label, arg| {
-                label.join(&arg.every_label(kinds))
+                label.join(&arg.every_joined(kinds, each))
             }),
             Ty::Coll(_, args) => args.iter().fold(Label::public(), |label, arg| {
-                label.join(&arg.every_label(kinds))
+                label.join(&arg.every_joined(kinds, each))
             }),
             Ty::Fn(function) => function
                 .params
@@ -1154,7 +1170,7 @@ impl Ty {
                 .chain([&function.result])
                 .chain(function.fails.as_ref())
                 .fold(Label::public(), |label, ty| {
-                    label.join(&ty.every_label(kinds))
+                    label.join(&ty.every_joined(kinds, each))
                 }),
             _ => Label::public(),
         }
@@ -1218,6 +1234,9 @@ impl Ty {
     /// parameters of function parameters. An argument of an invariant kind parameter counts
     /// every label, since data flows both ways there. The contravariant positions, which carry
     /// the handler's data to the caller's function, are compared by the flow of ADR 0050.
+    ///
+    /// It is only compared with a sink's label, never given to a value: the symbolic labels at
+    /// the positions it reads stay as they are, `ℓ_T` where the argument is a value of `T`.
     pub(crate) fn sent_label(&self, positive: bool, kinds: &KindLabels) -> Label {
         let own = if positive {
             self.top_label()

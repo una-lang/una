@@ -1,0 +1,21 @@
+-- test: `fails` names a sum kind without type parameters, in a function type too: a type parameter and an error kind that has one are refused, so no `fails` holds a refined argument
+-- spec: spec/06 §1
+-- expect: error U2002 at src/fails_kind.una:12:36
+-- expect: error U2002 at src/fails_kind.una:17:9
+-- expect: error U2002 at src/fails_kind.una:21:35
+module fails_kind
+
+--- `E` may not stand after `fails`, so no kind has a parameter there, and no argument of
+--- `Taker` can differ in a refinement. Were `fails` to accept one, `Taker[Bad[Pos]]` and
+--- `Taker[Bad[Int]]` would have to be compared here, both ways.
+pub kind Taker[E]
+  take_it: fn(fn(Int) -> Int fails E) -> Int
+
+pub kind Bad[T] = Off(why: T) | On
+
+pub raises(k: Int) -> Int
+  fails Bad
+=
+  if k > 0 then k else fail Off(why: k)
+
+pub takes(f: fn(Int) -> Int fails Bad) -> Int = 1

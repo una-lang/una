@@ -1,0 +1,31 @@
+-- test: the same program as `task_depth_via_under_recursion` where the length of a file, which is `internal`, decides how many calls the `via` makes: the call is accepted, and the `public` print after the recursion is refused, and so is the recursive call, whose reads of the file accept `public` data, as in a program without a policy
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:23:3
+-- expect: error U4002 at src/app.una:16:5
+module app
+
+import release (shown)
+import std.host (Console)
+
+down(n: Int) -> Int
+  uses @files: Files[read]
+=
+  if n <= 0
+    shown(1)
+  else
+    down(n - 1)
+
+job() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[read]
+=
+  const t = down(995)
+  @console.print("after")
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @files: Files[read]
+=
+  tasks
+    start job()
+  @console.print("end")

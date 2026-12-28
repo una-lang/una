@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::Findings;
 use super::check::Checker;
 use super::env::Env;
+use super::residue::Residue;
 use super::ty::{CapId, Ty};
 use una_core::Label;
 
@@ -743,14 +744,7 @@ impl Checker<'_, '_, '_> {
                 continue;
             }
             match unsettled.holder {
-                TimingHolder::Reach(Some(from)) => {
-                    let slot = self
-                        .findings
-                        .reach_labels
-                        .entry(from)
-                        .or_insert_with(Label::public);
-                    *slot = slot.join(&label);
-                }
+                TimingHolder::Reach(Some(from)) => self.raise_reach(from, &label),
                 TimingHolder::Value { current, handler } => {
                     if let Some(current) = current {
                         let body = self.findings.body_labels.entry(current).or_insert(None);
@@ -793,14 +787,19 @@ impl Checker<'_, '_, '_> {
             };
         }
         if let Some(from) = self.caller() {
-            let slot = self
-                .findings
-                .reach_labels
-                .entry(from)
-                .or_insert_with(Label::public);
-            *slot = slot.join(label);
+            self.raise_reach(from, label);
         }
         self.timing_record_at(Event::Bound(label.clone()))
+    }
+
+    /// Joins `label` into what the code of the node `from` can hold. O(log n).
+    fn raise_reach(&mut self, from: Caller, label: &Label) {
+        let slot = self
+            .findings
+            .reach_labels
+            .entry(from)
+            .or_insert_with(Label::public);
+        *slot = slot.join(label);
     }
 
     /// Records that the code being checked installs the handler `handler` at `span`.
@@ -1038,19 +1037,39 @@ impl Checker<'_, '_, '_> {
             Some((label, source)) => format!(
                 "; {source} raise the timing label of every deadline and race to `{label}` at least"
             ),
-            None => String::new(),
+            None => self.beside_clause(None, bound),
         }
     }
 
     /// [`Self::residue_clause`] for a value labeled `value` that flows into `bound`: only when
-    /// `L_res` alone could have raised the value to its label, through a deadline's or a race's
-    /// outcome.
+    /// `L_res` alone, or the work beside this code, could have raised the value to its label,
+    /// through a deadline's or a race's outcome.
     pub(crate) fn residue_clause_for(&self, value: &Label, bound: &Label) -> String {
-        let residue = &self.env.residue.label;
-        if residue.is_public() || !value.flows_to(residue) {
-            return String::new();
+        let residue = self.env.residue.label();
+        if residue.is_public() || !value.flows_to(residue) || residue.flows_to(bound) {
+            return self.beside_clause(Some(value), bound);
         }
         self.residue_clause(bound)
+    }
+
+    /// The clause that names the policy and the `via` that raise the label of the work beside the
+    /// code being checked, when that label is above `bound` and could have raised `value` to its
+    /// label; nothing otherwise. Without it, the author of code that no `via` reaches could not
+    /// know why it is refused ([`raised_by_vias`]).
+    fn beside_clause(&self, value: Option<&Label>, bound: &Label) -> String {
+        let Some((label, why)) = self
+            .caller()
+            .and_then(|caller| self.env.raised_by_vias.get(&caller))
+        else {
+            return String::new();
+        };
+        let raises = value.is_none_or(|value| concrete(value).flows_to(label));
+        if label.flows_to(bound) || !raises {
+            return String::new();
+        }
+        format!(
+            "; tasks that can run beside this code raise the timing label of its deadlines, races and readings of `Clock` to `{label}` at least: {why}"
+        )
     }
 }
 
@@ -1074,8 +1093,10 @@ pub(crate) struct LimitSite {
     /// The request.
     pub(crate) span: una_syntax::Span,
     /// The join of `τ⁰` of the bodies of every ancestor of its function, its function included,
-    /// and `τ_conc` at it.
+    /// and `τ_conc` at it, as the code that holds the site reads it.
     pub(crate) label: Label,
+    /// That label as the rest of the package reads it ([`Outside`]).
+    pub(crate) leaving: Label,
     /// What raised that label above `internal`, when it is.
     pub(crate) raiser: Option<Raiser>,
 }
@@ -1083,7 +1104,8 @@ pub(crate) struct LimitSite {
 /// `L_lim` of the package, and the label of each request (ADR 0117 IF4, ADR 0116 P8, slice T1).
 #[derive(Clone, Debug)]
 pub(crate) struct LimitLabels {
-    /// `L_lim`: the join of the requests' labels; `public` without a request.
+    /// `L_lim`: the join of the requests' labels, each as the rest of the package reads it
+    /// ([`LimitSite::leaving`]); `public` without a request.
     pub(crate) label: Label,
     /// Each request, in the order its checking recorded it.
     pub(crate) sites: Vec<LimitSite>,
@@ -1205,7 +1227,9 @@ fn close<T: Clone>(succ: &[Vec<usize>], local: &[T], join: impl Fn(&T, &T) -> T)
 ///   the handlers it installs, and to `Λ` when it calls a function value; a prelude function
 ///   with a function parameter goes to `Λ` too;
 /// - an operation goes to its capability, a capability to every handler of it, and `Λ` to what
-///   lambdas call and to every function named as a value.
+///   lambdas call and to every function named as a value;
+/// - a call of a policy goes to the policy and to its `via`, and the policy's node has the label
+///   and the reach of `Http` of its `via` (`spec/27 §11` rule 2).
 ///
 /// So the operations of a handler, which a function reaches through an operation of the
 /// handler's capability, are reached from it, and so is what a lambda calls, from every node
@@ -1231,8 +1255,11 @@ pub(crate) struct Graph {
     local: Vec<Label>,
     /// The join of `local` over every node each node reaches by the edges of labels (see
     /// above), itself included: `τ⁰` of what its code can run, without a function's
-    /// parameters.
+    /// parameters. The node of a policy has what its `via`'s node has as well.
     down: Vec<Label>,
+    /// A function value in the code each node reaches by the edges of labels, which makes `down`
+    /// `⊤`: the first in the order of the nodes, for a message.
+    values: Vec<Option<ValueUse>>,
     /// Whether each node can reach an operation of the host's `Http` (ADR 0116 P9).
     http: Vec<bool>,
     /// The number of functions, which are the first nodes.
@@ -1247,7 +1274,56 @@ pub(crate) struct Graph {
     lambda: usize,
 }
 
+/// A function value whose code the checker does not follow where it is used: a call of one, or
+/// one given to a prelude function such as `map`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ValueUse {
+    /// The function or handler of the package whose code uses it.
+    node: usize,
+    /// The prelude function that it is given to, `None` for a call.
+    applied: Option<usize>,
+}
+
+/// How a message names a function value that makes what a `via` can hold unknown.
+#[derive(Clone, Debug)]
+pub(crate) struct ValueWords {
+    /// What the code does with it.
+    pub(crate) why: String,
+    /// The edit.
+    pub(crate) edit: String,
+}
+
 impl Graph {
+    /// The words for the function value that the code of `node` reaches, `None` without one.
+    fn value_words(&self, env: &Env<'_>, node: usize) -> Option<ValueWords> {
+        let used = (*self.values.get(node)?)?;
+        let name = |f: usize| env.functions.get(f).map_or("", |def| def.name);
+        let user = if used.node < self.functions {
+            format!("`{}`", name(used.node))
+        } else {
+            "a handler's operation".to_owned()
+        };
+        Some(match used.applied {
+            None => ValueWords {
+                why: format!(
+                    "{user} calls a function value, whose code the checker does not follow here"
+                ),
+                edit: "call the function itself in place of that value, or give `map`, `filter` or `fold` a lambda that calls it"
+                    .to_owned(),
+            },
+            Some(host) => ValueWords {
+                why: format!(
+                    "{user} gives `{}` a function value, whose code the checker does not follow here",
+                    name(host)
+                ),
+                edit: format!(
+                    "give `{}` a lambda that calls the function itself, as `fn(x) -> f(x)`",
+                    name(host)
+                ),
+            },
+        })
+    }
+
     /// The node of a handler.
     fn handler_node(&self, handler: usize) -> usize {
         self.functions + handler
@@ -1366,12 +1442,13 @@ pub(crate) fn graph(env: &Env<'_>, findings: &Findings) -> Graph {
     let applies = |f: usize| {
         env.functions
             .get(f)
-            .is_some_and(|def| applies_function(env, def))
+            .is_none_or(|def| applies_function(env, def))
     };
     let mut graph = Graph {
         succ: vec![Vec::new(); nodes],
         local: vec![Label::public(); nodes],
         down: Vec::new(),
+        values: Vec::new(),
         http: Vec::new(),
         functions,
         handlers,
@@ -1522,8 +1599,73 @@ pub(crate) fn graph(env: &Env<'_>, findings: &Findings) -> Graph {
         edges.dedup();
     }
     graph.down = close(&labels, &graph.local, |a: &Label, b: &Label| a.join(b));
+    graph.values = close(&labels, &values_local(env, findings, &graph), first_use);
     graph.http = close(&graph.succ, &http_local, |a: &bool, b: &bool| *a || *b);
+    // A call of a policy runs its `via` as well (`spec/27 §11` rule 2). The code that holds the
+    // call has an edge to each; a construct records the policy alone, whose node therefore has
+    // what the `via` reaches. O(P) joins for the `P` policies called.
+    for &(policy, via) in &findings.policy_vias {
+        // A node the graph lacks fails closed.
+        let run = graph.down.get(via).unwrap_or(&top).clone();
+        if let Some(slot) = graph.down.get_mut(policy) {
+            *slot = slot.join(&run);
+        }
+        if graph.http.get(via).copied().unwrap_or(true)
+            && let Some(slot) = graph.http.get_mut(policy)
+        {
+            *slot = true;
+        }
+    }
     graph
+}
+
+/// The first of two uses, `None` when there is neither.
+fn first_use(a: &Option<ValueUse>, b: &Option<ValueUse>) -> Option<ValueUse> {
+    a.iter().chain(b).min().copied()
+}
+
+/// The function value that each function and handler of the package uses itself, where [`graph`]
+/// gives it `⊤` for one. O(V log V), and the size of the handlers' seeds.
+fn values_local(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Vec<Option<ValueUse>> {
+    let mut local: Vec<Option<ValueUse>> = vec![None; graph.succ.len()];
+    let applies = |f: usize| {
+        env.functions
+            .get(f)
+            .is_some_and(|def| applies_function(env, def))
+    };
+    let mut put = |node: usize, applied: Option<usize>| {
+        if let Some(slot) = local.get_mut(node) {
+            *slot = first_use(slot, &Some(ValueUse { node, applied }));
+        }
+    };
+    let own = |f: usize| {
+        env.functions
+            .get(f)
+            .is_some_and(|def| def.module < env.prelude)
+    };
+    for &f in findings.value_callers.iter().filter(|&&f| own(f)) {
+        put(f, None);
+    }
+    for &(f, callee) in &findings.opaque_applies {
+        if own(f) && applies(callee) {
+            put(f, Some(callee));
+        }
+    }
+    for (h, handler) in env.handlers.iter().enumerate() {
+        let Some(seed) = findings.handler_seeds.get(&h) else {
+            continue;
+        };
+        if handler.module >= env.prelude {
+            continue;
+        }
+        if seed.value_call {
+            put(graph.handler_node(h), None);
+        }
+        for &callee in seed.opaque_applies.iter().filter(|&&f| applies(f)) {
+            put(graph.handler_node(h), Some(callee));
+        }
+    }
+    local
 }
 
 /// `τ⁰` of a site from its seed alone, over the graph (ADR 0116 IF5), and whether it can reach
@@ -1540,10 +1682,9 @@ fn seed_label(env: &Env<'_>, graph: &Graph, seed: &TimingSeed) -> (Label, bool) 
     );
     let mut http = false;
     let reach = |node: usize, label: &mut Label, http: &mut bool| {
-        if let Some(down) = graph.down.get(node) {
-            *label = label.join(down);
-        }
-        *http |= graph.http.get(node).copied().unwrap_or(false);
+        // A node the graph lacks fails closed.
+        *label = label.join(graph.down.get(node).unwrap_or(&top));
+        *http |= graph.http.get(node).copied().unwrap_or(true);
     };
     for &callee in &seed.callees {
         if callee < graph.functions {
@@ -1560,9 +1701,7 @@ fn seed_label(env: &Env<'_>, graph: &Graph, seed: &TimingSeed) -> (Label, bool) 
             Some(&node) => reach(node, &mut label, &mut http),
             // An operation no `uses` names: its `ρ`, and its capability's handlers.
             None => {
-                if let Some(rho) = rho(env, *cap, op) {
-                    label = label.join(&rho);
-                }
+                label = label.join(&rho(env, *cap, op).unwrap_or_else(|| top.clone()));
                 http |= is_http(env, *cap);
                 if *cap < graph.capabilities {
                     reach(graph.cap_node(*cap), &mut label, &mut http);
@@ -1580,7 +1719,7 @@ fn seed_label(env: &Env<'_>, graph: &Graph, seed: &TimingSeed) -> (Label, bool) 
     if seed.opaque_applies.iter().any(|&f| {
         env.functions
             .get(f)
-            .is_some_and(|def| applies_function(env, def))
+            .is_none_or(|def| applies_function(env, def))
     }) {
         label = label.join(&top);
     }
@@ -1595,8 +1734,9 @@ fn coarse_labels(env: &Env<'_>, graph: &Graph, frames: &TimingFrames) -> Vec<(La
     let top = Label::top(&env.categories);
     let reached = |node: usize| {
         Some((
-            graph.down.get(node).cloned().unwrap_or_else(Label::public),
-            graph.http.get(node).copied().unwrap_or(false),
+            // A node the graph lacks fails closed.
+            graph.down.get(node).cloned().unwrap_or_else(|| top.clone()),
+            graph.http.get(node).copied().unwrap_or(true),
         ))
     };
     let item = |event: &Event| -> Option<(Label, bool)> {
@@ -1607,7 +1747,8 @@ fn coarse_labels(env: &Env<'_>, graph: &Graph, frames: &TimingFrames) -> Vec<(La
                 Some(&node) => reached(node),
                 // An operation no `uses` names: its `ρ`, and its capability's handlers.
                 None => {
-                    let mut label = rho(env, *cap, op).unwrap_or_else(Label::public);
+                    // An operation its capability does not declare fails closed.
+                    let mut label = rho(env, *cap, op).unwrap_or_else(|| top.clone());
                     let mut http = is_http(env, *cap);
                     if *cap < graph.capabilities
                         && let Some((down, more)) = reached(graph.cap_node(*cap))
@@ -1627,7 +1768,7 @@ fn coarse_labels(env: &Env<'_>, graph: &Graph, frames: &TimingFrames) -> Vec<(La
             Event::Opaque(f) => env
                 .functions
                 .get(*f)
-                .is_some_and(|def| applies_function(env, def))
+                .is_none_or(|def| applies_function(env, def))
                 .then(|| (top.clone(), false)),
             Event::Value(label) => Some((label.clone(), false)),
             _ => None,
@@ -1688,8 +1829,7 @@ pub(crate) struct Reach {
     /// predicate or a body that evaluates a `checked` predicate, or code the checker does not
     /// see (#1682).
     imprecise: Vec<bool>,
-    /// The label of `Λ` with its symbols, when a lambda of the package holds a value whose
-    /// label is a type parameter's.
+    /// `⊤`, when a lambda of the package holds a value whose label is a type parameter's.
     lambda_symbols: Option<Label>,
     /// The number of functions, handlers and capabilities, to name a node.
     functions: usize,
@@ -1879,11 +2019,13 @@ pub(crate) fn start_reaches(env: &Env<'_>, findings: &Findings) -> Reach {
     }
     // `Λ` holds every lambda of the package, whose captures may carry the symbols of the
     // generic function that wrote it: kept apart, since a lambda made outside the task may
-    // reach it (`lambda_symbols`).
+    // reach it (`lambda_symbols`). The `start` that reads it is in any function, where a
+    // symbolic label of the one that wrote the lambda means nothing (`spec/27 §11` rule 4), so it
+    // counts as `⊤`.
     let lambda_symbols = local
         .get(graph.lambda)
         .filter(|label| !label.symbols.is_empty())
-        .cloned();
+        .map(|_| Label::top(&env.categories));
     if let Some(slot) = local.get_mut(graph.lambda) {
         *slot = concrete(slot);
     }
@@ -1963,7 +2105,8 @@ pub(crate) fn start_reaches(env: &Env<'_>, findings: &Findings) -> Reach {
 
 /// The functions whose body holds a call, an operation or a loop that data above `internal`
 /// decide (`spec/27 §8` rule 5), with a concrete label, lambdas written in them included, or a
-/// call of a generic function whose calls a type argument above `internal` decides. O((sites +
+/// call, or a name used as a value, of a generic function whose calls a type argument above
+/// `internal` decides. O((sites +
 /// calls) log n).
 pub(crate) fn decided_functions(findings: &Findings) -> BTreeSet<usize> {
     let internal = Label {
@@ -1979,7 +2122,7 @@ pub(crate) fn decided_functions(findings: &Findings) -> BTreeSet<usize> {
             out.insert(f);
         }
     }
-    for call in &findings.switch_calls {
+    for call in super::switch::gives(findings) {
         if by_type.contains(&call.callee)
             && !call.label.concrete().flows_to(&internal)
             && let Some(f) = call.caller
@@ -2147,47 +2290,6 @@ pub(crate) struct TasksSite {
     pub(crate) frame: TimingFrame,
 }
 
-/// The residue label `L_res` of ADR 0116 P9, with each construct that raises it, as a message
-/// names it. Until the reactor ends an interrupted request with its task (ADR 0117 step 6), a
-/// request whose task is cancelled before its own time-out keeps its helper, its slots and the
-/// cores its exchange spends until its next I/O step, beside whatever code runs later. So every
-/// timing site of the package (C), and `L_lim` (P10), joins it.
-#[derive(Clone, Debug)]
-pub(crate) struct Residue {
-    /// `L_res`: `public` when no construct can leave a request behind.
-    pub(crate) label: Label,
-    /// Each construct whose requests can be left behind, with its label, in source order.
-    pub(crate) sources: Vec<(Label, String)>,
-}
-
-impl Residue {
-    /// No residue: a package with no `tasks` statement and no `first of` that reaches `Http`.
-    pub(crate) fn none() -> Residue {
-        Residue {
-            label: Label::public(),
-            sources: Vec::new(),
-        }
-    }
-
-    /// The first source whose label does not flow to `bound`, for a message.
-    pub(crate) fn culprit(&self, bound: &Label) -> Option<&(Label, String)> {
-        self.sources
-            .iter()
-            .find(|(label, _)| !label.flows_to(bound))
-    }
-
-    /// `timing` with `L_res` joined in, each source after the site's own, so that a message
-    /// names the site's own source first when it is above the bound (ADR 0116 C).
-    pub(crate) fn join_into(&self, mut timing: Timing) -> Timing {
-        if self.label.is_public() {
-            return timing;
-        }
-        timing.label = timing.label.join(&self.label);
-        timing.sources.extend(self.sources.iter().cloned());
-        timing
-    }
-}
-
 /// `L_res` of the package (ADR 0116 P9), as slice 4 of the amendment of 2026-10-25 lands it
 /// (issue #1148), with the precise `τ_conc` of slice 4 of the plan on #1087. It is the join of:
 /// - over every `tasks` statement `T` whose parts can reach an operation of `Http`,
@@ -2202,6 +2304,13 @@ impl Residue {
 /// `conc` of its node joined with `ctx` at it, `⊤` in no node. `L_res` joins no timing label
 /// directly; it reaches one only through the values of item 7, which the probe of pass 2 raises
 /// to their fixpoint with the labels of the sites.
+///
+/// **In code a `via` reaches.** The types there may say less than the data, so these also join
+/// what every `via` function that reaches them can hold ([`via_held`]):
+/// - each such `tasks` statement and each such `first of`, a safeguard: its own label is at least
+///   `internal` already, and above `internal` the next item adds the same;
+/// - each operation of `Http`, when that label does not flow to `internal`. Up to `internal` it
+///   adds nothing: a request alone counts there as one in ordinary code does.
 ///
 /// **Conservative.** It counts every such statement, not only one whose block can fail, since a
 /// cancellation from outside it cancels its tasks too, and every such race. A `within`'s cut
@@ -2226,26 +2335,61 @@ pub(crate) fn residue(
         )
     };
     let mut residue = Residue::none();
-    let mut index: BTreeMap<String, usize> = BTreeMap::new();
-    let outside = outside_constructs(env, graph);
-    let mut add = |label: Label, source: String, residue: &mut Residue| {
-        residue.label = residue.label.join(&label);
-        match index.get(&source) {
-            Some(&at) => {
-                if let Some((joined, _)) = residue.sources.get_mut(at) {
-                    *joined = joined.join(&label);
-                }
-            }
-            None => {
-                index.insert(source.clone(), residue.sources.len());
-                residue.sources.push((label, source));
-            }
-        }
-    };
+    let outside = concurrency.outside();
     // First, so that a message names them first: they are `⊤`.
-    for (label, source) in outside {
-        add(label, source, &mut residue);
+    for (label, source) in outside_constructs(env, graph) {
+        residue.add(outside, None, &label, source);
     }
+    let internal = Label {
+        level: una_syntax::ast::Level::Internal,
+        ..Label::public()
+    };
+    let named = |f: usize| env.functions.get(f).map_or("", |def| def.name);
+    // What the `via` functions that reach a construct can hold, with the first words of its
+    // source: by the node its frame has, and by the function that holds it, for one in a lambda.
+    let held = |frame: TimingFrame, function: Option<usize>| -> Option<Held> {
+        let nodes = [
+            findings.frames.own(frame).node,
+            function.map(Caller::Function),
+        ];
+        nodes
+            .into_iter()
+            .flatten()
+            .filter_map(|caller| graph.node_of(caller))
+            .fold(None, |held, node| {
+                Held::join(&held, &outside.held_at(node).cloned())
+            })
+    };
+    // A caller that gives less than the policy's `from` declares sees no such label at its call,
+    // so the message names the declaration, with its edit.
+    let by_policy = |held: &Held| {
+        let (via, policy) = held.by;
+        let params = env
+            .functions
+            .get(policy)
+            .into_iter()
+            .flat_map(|def| &def.params);
+        let from = params.fold(Label::public(), |label, param| {
+            label.join(&concrete(
+                &param.ty.base.deep_label(env.kind_labels.as_ref()),
+            ))
+        });
+        // A function value comes first: its edit shows what the policy can hold.
+        let declared = if let Some(value) = graph.value_words(env, via) {
+            format!(", which is not known, since {}; {}", value.why, value.edit)
+        } else if from.flows_to(&internal) {
+            String::new()
+        } else {
+            format!(
+                ", its `from` declared `{from}` included, whatever a call gives; declare it at `internal` or without a label when the calls give no more"
+            )
+        };
+        format!(
+            "the requests that the policy `{}` can leave running in its `via` function `{}` (they count at all that the policy can hold{declared})",
+            named(policy),
+            named(via)
+        )
+    };
     // The precise `τ_conc` of the construct's own site (`spec/27 §11`, P9: "the analysis then
     // computes `L_res` with P4's labels").
     let conc = |seed: &TimingSeed| concurrency.tau_conc(seed).unwrap_or_else(Label::public);
@@ -2256,15 +2400,18 @@ pub(crate) fn residue(
         if !http {
             continue;
         }
-        let label = kappa.join(&conc(&findings.frames.own(site.frame)));
-        add(
-            label,
+        residue.add(
+            outside,
+            site.function.map(Caller::Function),
+            &kappa.join(&conc(&findings.frames.own(site.frame))),
             format!(
                 "the requests that the tasks of the `tasks` statement in {} can leave running when they are cancelled",
                 name(site.function)
             ),
-            &mut residue,
         );
+        if let Some(held) = held(site.frame, site.function) {
+            residue.add(outside, None, &held.label, by_policy(&held));
+        }
     }
     let mut races: Vec<&super::within::WithinSite> = findings
         .withins
@@ -2277,15 +2424,26 @@ pub(crate) fn residue(
         if !http {
             continue;
         }
-        let label = t.join(&conc(&findings.frames.own(site.frame)));
-        add(
-            label,
+        residue.add(
+            outside,
+            site.function.map(Caller::Function),
+            &t.join(&conc(&findings.frames.own(site.frame))),
             format!(
                 "the requests that the losing branches of the `first of` in {} can leave running",
                 name(site.function)
             ),
-            &mut residue,
         );
+        if let Some(held) = held(site.frame, site.function) {
+            residue.add(outside, None, &held.label, by_policy(&held));
+        }
+    }
+    for &node in graph.ops.values() {
+        if graph.http.get(node).copied().unwrap_or(true)
+            && let Some(held) = outside.held_at(node)
+            && !held.label.flows_to(&internal)
+        {
+            residue.add(outside, None, &held.label, by_policy(held));
+        }
     }
     residue
 }
@@ -2811,14 +2969,22 @@ pub(crate) fn server_label(
             beside_label(env, concurrency, site)
         }
     };
-    let labels = ancestor_labels(env, graph, &beside, &residue, &sites, false);
+    let labels = ancestor_labels(
+        env,
+        graph,
+        concurrency.outside(),
+        &beside,
+        &residue,
+        &sites,
+        false,
+    );
     let label = internal.join(&labels.label);
     // The site a message names: the first whose label is the highest, else the first.
     let named = labels
         .sites
         .iter()
         .zip(&sites)
-        .find(|(limit, _)| label.flows_to(&limit.label))
+        .find(|(limit, _)| label.flows_to(&limit.leaving))
         .or_else(|| labels.sites.iter().zip(&sites).next())
         .map(|(_, site)| site);
     let driver = named.is_some_and(|site| Some(site.span) == env.serve_driver);
@@ -2834,13 +3000,15 @@ pub(crate) fn server_label(
         None if driver => "the driver of the `serve` section".to_owned(),
         None => "a handler's operation".to_owned(),
     };
-    residue.label = residue.label.join(&label);
-    residue.sources.push((
-        label,
+    // Each site's label has left its own node in the join of `ancestor_labels`.
+    residue.add(
+        concurrency.outside(),
+        None,
+        &label,
         format!(
             "the requests that the serve threads handle after the server operations in {place}"
         ),
-    ));
+    );
     residue
 }
 
@@ -2896,7 +3064,15 @@ pub(crate) fn limit_labels(
     residue: &Residue,
 ) -> LimitLabels {
     let beside = |site: &HttpSite| request_beside_label(env, concurrency, site);
-    ancestor_labels(env, graph, &beside, residue, &findings.http_sites, true)
+    ancestor_labels(
+        env,
+        graph,
+        concurrency.outside(),
+        &beside,
+        residue,
+        &findings.http_sites,
+        true,
+    )
 }
 
 /// The rule of [`limit_labels`] over `sites`: the join of `τ⁰` of the bodies of every ancestor of
@@ -2914,7 +3090,15 @@ pub(crate) fn site_labels(
     sites: &[HttpSite],
 ) -> LimitLabels {
     let beside = |site: &HttpSite| beside_label(env, concurrency, site);
-    ancestor_labels(env, graph, &beside, residue, sites, false)
+    ancestor_labels(
+        env,
+        graph,
+        concurrency.outside(),
+        &beside,
+        residue,
+        sites,
+        false,
+    )
 }
 
 /// The precise `τ_conc` of a site in a function's body (ADR 0116 amendment of 2026-10-25, C,
@@ -2976,10 +3160,12 @@ pub(crate) fn handler_holder(env: &Env<'_>, site: &HttpSite) -> Option<usize> {
 /// IF4) and for `L_srv` (ADR 0123, S4 amendment IF-S1, [`server_label`]), whose sites are the
 /// server's hand-off sites, both with the precise `τ_conc`. With `handler_ops`, a site in a
 /// handler's operation ([`handler_holder`]) takes the ancestors of the handler's node, as a
-/// request does (#2541); without it, `⊤`.
+/// request does (#2541); without it, `⊤`. A symbolic label leaves its function by `outside`
+/// before the labels of the sites are joined (`spec/27 §11` rule 4).
 pub(crate) fn ancestor_labels(
     env: &Env<'_>,
     graph: &Graph,
+    outside: &Outside,
     beside: &dyn Fn(&HttpSite) -> Option<Label>,
     residue: &Residue,
     at: &[HttpSite],
@@ -3149,17 +3335,21 @@ pub(crate) fn ancestor_labels(
             Some(beside) => (own.join(&beside), raiser),
             None => (own, raiser),
         };
-        let site_label = site_label.join(&residue.label);
+        let site_label = site_label.join(residue.label());
         let raiser = raiser.or_else(|| residue_raiser.clone());
-        label = label.join(&site_label);
+        // The join is read outside the code that holds the site: `L_lim` by the whole package,
+        // `L_srv` by every timing site. Only `τ_conc` can hold a symbolic label, one of the node.
+        let leaving = outside.label(site.node, &site_label);
+        label = label.join(&leaving);
         sites.push(LimitSite {
             span: site.span,
             label: site_label,
+            leaving,
             raiser,
         });
     }
     LimitLabels {
-        label: label.join(&residue.label),
+        label: label.join(residue.label()),
         sites,
     }
 }
@@ -3419,8 +3609,17 @@ pub(crate) fn timing_precise(
     host: HostHandlers,
     concurrency: &Concurrency,
 ) -> Timing {
-    timing_with(env, findings, seed, host, concurrency.tau_conc(seed))
+    let mut timing = timing_with(env, findings, seed, host, concurrency.tau_conc(seed));
+    if let Some(why) = concurrency.why(seed.node) {
+        for (_, source) in timing.sources.iter_mut().filter(|(_, s)| s == BESIDE) {
+            *source = format!("{BESIDE} ({why})");
+        }
+    }
+    timing
 }
+
+/// How a message names `τ_conc` at a site.
+const BESIDE: &str = "tasks that can run beside it";
 
 /// `τ⁰` of every function, handler and operation, closed once per package over the graph that
 /// [`timing_with`] searches for each site (ADR 0116 amendment of 2026-10-25, E: summaries
@@ -3602,7 +3801,8 @@ impl Summaries {
             .collect();
         let item = |event: &Event| -> Option<(Label, BTreeSet<(CapId, String)>)> {
             let reached = |node: usize| {
-                let label = self.down.get(node).cloned().unwrap_or_else(Label::public);
+                // A node the graph lacks fails closed.
+                let label = self.down.get(node).cloned().unwrap_or_else(|| top.clone());
                 let ops = self
                     .cut
                     .get(node)
@@ -3619,7 +3819,8 @@ impl Summaries {
                     Some(&node) => reached(node),
                     None => {
                         env.capabilities.get(*cap)?;
-                        let mut label = rho(env, *cap, op).unwrap_or_else(Label::public);
+                        // An operation its capability does not declare fails closed.
+                        let mut label = rho(env, *cap, op).unwrap_or_else(|| top.clone());
                         let mut ops = BTreeSet::new();
                         if listed(env, *cap, op) {
                             ops.insert((*cap, op.clone()));
@@ -3637,7 +3838,7 @@ impl Summaries {
                 Event::Opaque(f) => env
                     .functions
                     .get(*f)
-                    .is_some_and(|def| applies_function(env, def))
+                    .is_none_or(|def| applies_function(env, def))
                     .then(|| (top.clone(), opened.clone())),
                 Event::Value(label) => Some((label.clone(), BTreeSet::new())),
                 _ => None,
@@ -3779,7 +3980,7 @@ pub(crate) fn summaries(env: &Env<'_>, findings: &Findings) -> Summaries {
     let applies = |f: usize| {
         env.functions
             .get(f)
-            .is_some_and(|def| applies_function(env, def))
+            .is_none_or(|def| applies_function(env, def))
     };
     for (f, slot) in local.iter_mut().enumerate().take(functions) {
         if findings.value_callers.contains(&f) {
@@ -4125,7 +4326,7 @@ fn reach_of(
     if let Some(beside) = beside
         && !beside.is_public()
     {
-        sources.push((beside, "tasks that can run beside it".to_owned()));
+        sources.push((beside, BESIDE.to_owned()));
     }
     let label = sources
         .iter()
@@ -4136,6 +4337,282 @@ fn reach_of(
         ops: seen,
     };
     (timing, gather.opens)
+}
+
+/// What a `via` function can hold, joined over those that reach a node, and one of them whose
+/// label is the highest, with its policy, for a message.
+#[derive(Clone, Debug)]
+struct Held {
+    label: Label,
+    /// The `via` function and the policy.
+    by: (usize, usize),
+}
+
+impl Held {
+    /// `a ⊔ b` over `None` as the least element. The policy is that of the higher label, and the
+    /// first one when neither is.
+    fn join(a: &Option<Held>, b: &Option<Held>) -> Option<Held> {
+        match (a, b) {
+            (Some(a), Some(b)) => {
+                let up = (a.label.flows_to(&b.label), b.label.flows_to(&a.label));
+                Some(Held {
+                    label: a.label.join(&b.label),
+                    by: match up {
+                        (true, false) => b.by,
+                        (false, true) => a.by,
+                        _ => a.by.min(b.by),
+                    },
+                })
+            }
+            (Some(one), None) | (None, Some(one)) => Some(one.clone()),
+            (None, None) => None,
+        }
+    }
+}
+
+/// For each node of `graph`, the join of what every `via` function that reaches it can hold,
+/// `None` where none does (`spec/07 §5` rule 3, `spec/27 §11` rule 4).
+///
+/// No label rule checks the body of a `via`, so a type there may say less than the data, and so
+/// may every type in the code that the data go to from there. What enters that code has its true
+/// label where it enters: a constant, the answer of an operation, a value declared in a function
+/// it calls, or the policy's `from`. So a `via` can hold, whatever the types on the way say:
+/// - `down` of its node, the join of the labels of every value that the code it reaches computes,
+///   `⊤` where that code calls a function value;
+/// - every label in the type of its parameter, and in the `from` of every policy that names it,
+///   called or not, since two policies may name one function;
+/// - `⊤` when it reaches a function of a dependency that was not checked with the package.
+///
+/// What another policy releases, and what a `via` wrote through an operation, count by their
+/// types, as in any other code.
+///
+/// The reach is that of [`via_reach`], so `Λ` counts only where a function value from outside can
+/// come in; but where that keeps the first `via` of each node, this joins them all, so a `via`
+/// that another one reaches through its policy takes what that one holds. A function that both a
+/// `via` and other code reach has one label, for both.
+///
+/// The labels are those of the findings that [`super::depth::given`] reads, so they are of one
+/// round, and `graph` reads neither.
+///
+/// O(V log F + E + A log A) for the search, and O(V + E) joins.
+fn via_held(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Vec<Option<Held>> {
+    let nodes = graph.succ.len();
+    let mut seed: Vec<Option<Held>> = vec![None; nodes];
+    if env.vias.is_empty() {
+        return seed;
+    }
+    let reach = via_reach(env, findings);
+    let reached = |node: usize| reach.by_node.get(node).is_some_and(Option::is_some);
+    let apart = |module: usize| module < env.prelude && !env.reports(module);
+    let functions = env.functions.iter().map(|def| def.module).enumerate();
+    let handlers = env.handlers.iter().map(|handler| handler.module);
+    let unseen = functions
+        .chain(
+            handlers
+                .enumerate()
+                .map(|(h, m)| (graph.handler_node(h), m)),
+        )
+        .any(|(node, module)| apart(module) && reached(node));
+    let top = Label::top(&env.categories);
+    let taken = |f: usize| {
+        let params = env.functions.get(f).into_iter().flat_map(|def| &def.params);
+        params.fold(Label::public(), |label, param| {
+            let own = param.ty.base.deep_label(env.kind_labels.as_ref());
+            label.join(&concrete(&own))
+        })
+    };
+    for policy in 0..env.functions.len() {
+        let Some(via) = env.via_of(policy) else {
+            continue;
+        };
+        let down = graph.down.get(via).filter(|_| !unseen).unwrap_or(&top);
+        let held = Held {
+            label: down.join(&taken(via)).join(&taken(policy)),
+            by: (via, policy),
+        };
+        if let Some(slot) = seed.get_mut(via) {
+            *slot = Held::join(slot, &Some(held));
+        }
+    }
+    // The edges of the search, reversed: those of the graph, with `Λ` only where it is opened,
+    // and those of each lambda from the code it is written in.
+    let opened = reached(graph.lambda);
+    let mut pred: Vec<Vec<usize>> = vec![Vec::new(); nodes];
+    let mut add = |from: usize, to: usize| {
+        if (to != graph.lambda || opened)
+            && let Some(edges) = pred.get_mut(to)
+        {
+            edges.push(from);
+        }
+    };
+    for (from, tos) in graph.succ.iter().enumerate() {
+        for &to in tos {
+            add(from, to);
+        }
+    }
+    for edge in &findings.graph_edges {
+        if edge.from != Some(Caller::Lambda) {
+            continue;
+        }
+        let Some(home) = edge.home.and_then(|home| graph.node_of(home)) else {
+            continue;
+        };
+        let to = match &edge.to {
+            Target::Function(f) => (*f < graph.functions).then_some(*f),
+            Target::Lambda => Some(graph.lambda),
+            Target::Op(cap, op) => graph.ops.get(&(*cap, op.clone())).copied(),
+            Target::Install(h) => (*h < graph.handlers).then(|| graph.handler_node(*h)),
+        };
+        if let Some(to) = to {
+            add(home, to);
+        }
+    }
+    close(&pred, &seed, Held::join)
+}
+
+/// For each policy of the package whose `via` is known, what that `via` function can hold
+/// ([`via_held`]): the label of all the data that can decide what a call of the policy does. A
+/// symbolic label counts as `⊤`. With it, the function value that makes it unknown, if any. The
+/// cost of the graph and of [`via_held`].
+pub(crate) fn policies_hold(
+    env: &Env<'_>,
+    findings: &Findings,
+) -> BTreeMap<usize, (Label, Option<ValueWords>)> {
+    if env.vias.is_empty() {
+        return BTreeMap::new();
+    }
+    let graph = graph(env, findings);
+    let held = via_held(env, findings, &graph);
+    (0..env.functions.len())
+        .filter_map(|policy| {
+            let via = env.via_of(policy)?;
+            let label = &held.get(via)?.as_ref()?.label;
+            let label = if super::flow::symbolic(label) {
+                Label::top(&env.categories)
+            } else {
+                label.clone()
+            };
+            Some((policy, (label, graph.value_words(env, via))))
+        })
+        .collect()
+}
+
+/// What a label of concurrent work becomes where it leaves the function that holds the work
+/// (`spec/27 §11` rule 4). Its symbolic labels name that function's type parameters, for the
+/// call of it that runs the work, so no other code may read them: each gives way to every label
+/// that the package gives to those type parameters ([`super::depth::given`]), which is complete
+/// or `⊤`, joined with what a `via` function that reaches the function can hold ([`via_held`]).
+/// Every label that goes into a table over the graph passes here, so no symbolic label is
+/// outside its function after it.
+pub(crate) struct Outside {
+    /// The type parameters of each function, and what the package gives to them.
+    functions: Vec<(Vec<String>, Label)>,
+    /// For each function whose label a `via` raises above what the types at the calls say, how a
+    /// message says so.
+    raised: Vec<Option<String>>,
+    /// What the `via` functions that reach each node of the graph can hold ([`via_held`]).
+    held: Vec<Option<Held>>,
+    /// `⊤`, for a symbolic label that is of no type parameter of the function: that of a
+    /// handler's carried parameter, which may have any label (ADR 0039 rule 3), one in code of no
+    /// function, and any that has come to the wrong one.
+    top: Label,
+}
+
+impl Outside {
+    /// O((V + E) log E) and O(h · E) ([`super::depth::given`]), and the search and the closure of
+    /// [`via_held`].
+    fn of(env: &Env<'_>, findings: &Findings, graph: &Graph) -> Outside {
+        let given = super::depth::given(env, findings);
+        let held = via_held(env, findings, graph);
+        let mut functions = Vec::with_capacity(given.len());
+        let mut raised = Vec::with_capacity(given.len());
+        for ((def, given), held) in env.functions.iter().zip(given).zip(&held) {
+            let names = def.type_params.iter().map(|&name| name.to_owned());
+            let above = held.as_ref().filter(|held| !held.label.flows_to(&given));
+            let label = above.map_or_else(|| given.clone(), |held| given.join(&held.label));
+            let named = |f: usize| env.functions.get(f).map_or("", |def| def.name);
+            raised.push(above.map(|held| {
+                let (via, policy) = held.by;
+                let unknown = graph.value_words(env, via).map_or_else(String::new, |value| {
+                    format!(
+                        "; what it can hold is not known, since {}; {}",
+                        value.why, value.edit
+                    )
+                });
+                format!(
+                    "`{}` counts as working on all that the policy `{}` can hold, since its `via` function `{}` reaches it{unknown}",
+                    def.name,
+                    named(policy),
+                    named(via)
+                )
+            }));
+            functions.push((names.collect(), label));
+        }
+        Outside {
+            functions,
+            raised,
+            held,
+            top: Label::top(&env.categories),
+        }
+    }
+
+    /// What the `via` functions that reach the node `node` of the graph can hold, `None` when
+    /// none reaches it. O(1).
+    fn held_at(&self, node: usize) -> Option<&Held> {
+        self.held.get(node)?.as_ref()
+    }
+
+    /// The function `home` when a `via` raises what `label`, of code written in it, reads as
+    /// outside it; `None` when `label` has no symbolic label, or no `via` does.
+    fn raised_by(&self, home: Option<Caller>, label: &Label) -> Option<usize> {
+        let Some(Caller::Function(f)) = home else {
+            return None;
+        };
+        let symbolic = label.symbols.iter().any(|symbol| !symbol.starts_with('?'));
+        (symbolic && self.why(f).is_some()).then_some(f)
+    }
+
+    /// How a message says that a `via` raises the label of the function `f`.
+    fn why(&self, f: usize) -> Option<&str> {
+        self.raised.get(f)?.as_deref()
+    }
+
+    /// The same for `label` of code written in `home` ([`Self::raised_by`]).
+    pub(crate) fn why_raised(&self, home: Option<Caller>, label: &Label) -> Option<&str> {
+        self.raised_by(home, label).and_then(|f| self.why(f))
+    }
+
+    /// One function, whose type parameter `T` is given `given`.
+    #[cfg(test)]
+    pub(crate) fn of_one(given: Label, top: Label) -> Outside {
+        Outside {
+            functions: vec![(vec!["T".to_owned()], given)],
+            raised: vec![None],
+            held: Vec::new(),
+            top,
+        }
+    }
+
+    /// `label`, of code written in `home`, as the rest of the package reads it. The label of a
+    /// unification variable stays, which flows to no label a program declares. O(n · P) for its
+    /// `n` symbols, which most labels have none of, and the `P` type parameters of `home`.
+    pub(crate) fn label(&self, home: Option<Caller>, label: &Label) -> Label {
+        if label.symbols.is_empty() {
+            return label.clone();
+        }
+        let known = match home {
+            Some(Caller::Function(f)) => self.functions.get(f),
+            _ => None,
+        };
+        let mut left = label.clone();
+        left.symbols.retain(|symbol| symbol.starts_with('?'));
+        for symbol in label.symbols.iter().filter(|s| !s.starts_with('?')) {
+            let name = symbol.trim_end_matches('*');
+            let given = known.filter(|(names, _)| names.iter().any(|own| own == name));
+            left = left.join(given.map_or(&self.top, |(_, given)| given));
+        }
+        left
+    }
 }
 
 /// `a ⊔ b` over `None` as the least element: `None` when no construct counts.
@@ -4172,9 +4649,38 @@ pub(crate) struct Concurrency {
     /// `κ` of the implicit `tasks` statement of a `serve` section's driver (`spec/31 §2` rule
     /// 4), [`driver_kappa`]; `None` in a package without one.
     driver: Option<Label>,
+    /// How a label of one function reads in the rest of the package.
+    outside: Outside,
+    /// For each node, a function whose work raises `conc` there and whose own label a `via`
+    /// raises ([`Outside::why`]), the first by its number.
+    raised: Vec<Option<usize>>,
 }
 
 impl Concurrency {
+    /// How a label of one function reads in the rest of the package.
+    pub(crate) fn outside(&self) -> &Outside {
+        &self.outside
+    }
+
+    /// The node of a caller, when it is one of the graph, as [`Graph::node_of`] finds it.
+    fn node(&self, caller: Caller) -> Option<usize> {
+        match caller {
+            Caller::Function(f) => (f < self.functions).then_some(f),
+            Caller::Handler(h) => (h < self.handlers).then_some(self.functions + h),
+            Caller::Lambda => Some(self.lambda),
+        }
+    }
+
+    /// How a message says that a `via` raises `conc` of `caller`; `None` when none does.
+    fn why(&self, caller: Option<Caller>) -> Option<&str> {
+        let node = caller.and_then(|caller| self.node(caller))?;
+        self.raised
+            .get(node)
+            .copied()
+            .flatten()
+            .and_then(|f| self.outside.why(f))
+    }
+
     /// `ctx` at a place whose innermost construct is `construct`, `None` outside every one, and
     /// `⊤` for an id that names no construct, failing closed.
     pub(crate) fn ctx_at(&self, construct: Option<usize>) -> Option<Label> {
@@ -4229,17 +4735,38 @@ impl Concurrency {
     /// `τ_conc` of a site whose checking recorded `seed` (P4): `conc` of its node joined with
     /// `ctx` at it; `⊤` for a site in no node of the graph; `None` when nothing runs beside it.
     pub(crate) fn tau_conc(&self, seed: &TimingSeed) -> Option<Label> {
-        let node = seed.node.and_then(|caller| match caller {
-            Caller::Function(f) => (f < self.functions).then_some(f),
-            Caller::Handler(h) => (h < self.handlers).then_some(self.functions + h),
-            Caller::Lambda => Some(self.lambda),
-        });
-        let Some(node) = node else {
+        let Some(node) = seed.node.and_then(|caller| self.node(caller)) else {
             return Some(self.top.clone());
         };
         let conc = self.conc.get(node).cloned().flatten();
         join_some(&conc, &self.ctx_at(seed.construct))
     }
+}
+
+/// `conc` of each function, handler and `Λ` that a `via` raises, with how a message says so
+/// ([`Outside::why`]): what the messages of pass 2 name where ordinary code is refused because a
+/// `via` reaches the function whose work runs beside it. The cost of [`concurrency_of`], and
+/// O(1) for a package without a `via`.
+pub(crate) fn raised_by_vias(
+    env: &Env<'_>,
+    findings: &Findings,
+) -> BTreeMap<Caller, (Label, String)> {
+    if env.vias.is_empty() {
+        return BTreeMap::new();
+    }
+    let concurrency = concurrency_of(env, findings);
+    let callers = (0..concurrency.functions)
+        .map(Caller::Function)
+        .chain((0..concurrency.handlers).map(Caller::Handler))
+        .chain([Caller::Lambda]);
+    callers
+        .filter_map(|caller| {
+            let why = concurrency.why(Some(caller))?.to_owned();
+            let node = concurrency.node(caller)?;
+            let label = concurrency.conc.get(node).cloned().flatten()?;
+            Some((caller, (label, why)))
+        })
+        .collect()
 }
 
 /// [`concurrency`] of the package, with its graph built here: O(V + E log E) for the graph.
@@ -4260,6 +4787,11 @@ pub(crate) fn concurrency_of(env: &Env<'_>, findings: &Findings) -> Concurrency 
 ///   capability and its handlers), and `conc(n)` is the join of the seeds of every node that
 ///   reaches `n`, `n` included: one pass of [`close`] over the reversed graph, whose strongly
 ///   connected components share one label (a cycle of calls shares one `conc`). O(V + E) joins.
+/// - **Symbolic labels** do not cross an edge ([`Outside`]): `ctx(s)` seeds the callee as code
+///   outside the caller reads it. The one exception is a call of a function in its own body
+///   that gives it its own type parameters (`Findings::own_instances`): the symbols mean the
+///   same in that call, so they stay in `conc` of the function, and leave it as any other label
+///   of it does, by each of its other edges.
 ///
 /// In all O(V + E + F + size of the seeds) joins, each O(k) for `k` categories. The `within` and
 /// `first of` sites take their `τ_conc` from it ([`timing_precise`], slices 3 and 4 of the plan
@@ -4312,6 +4844,7 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
         ctx.push(outer.map_or_else(|| own.clone(), |outer| outer.join(&own)));
     }
     let nodes = graph.succ.len();
+    let outside = Outside::of(env, findings, graph);
     let mut seed: Vec<Option<Label>> = vec![None; nodes];
     // The driver of a `serve` section is code outside every node whose implicit `tasks`
     // statement starts `handle` in its parts (`spec/31 §2` rule 4): its edge to `handle`, at a
@@ -4322,10 +4855,31 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
     if let (Some(kappa), Some(handle)) = (&driver, env.serve_handle)
         && let Some(slot) = seed.get_mut(handle)
     {
-        *slot = join_some(slot, &Some(kappa.clone()));
+        *slot = join_some(slot, &Some(outside.label(None, kappa)));
     }
+    // The labels around the calls of each function in its own body with its own type
+    // parameters, symbols included, and the functions that call themselves in another way.
+    let mut again: Vec<Option<Label>> = vec![None; nodes];
+    let mut other_self: BTreeSet<usize> = BTreeSet::new();
+    // The functions whose labels a `via` raises, at the nodes that their work seeds.
+    let mut raised: Vec<Option<usize>> = vec![None; nodes];
+    let first = |a: &Option<usize>, b: &Option<usize>| match (*a, *b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
     for edge in &findings.graph_edges {
         una_core::label_counters::pass_step();
+        let itself = match (edge.from, &edge.to) {
+            (Some(Caller::Function(from)), Target::Function(to)) => from == *to,
+            _ => false,
+        };
+        let same = itself && findings.own_instances.get(&edge.span) == Some(&true);
+        if let Target::Function(f) = edge.to
+            && itself
+            && !same
+        {
+            other_self.insert(f);
+        }
         // An id that names no construct counts as `⊤`, failing closed.
         let Some(at) = edge.construct.map(|id| ctx.get(id).unwrap_or(&top)) else {
             continue;
@@ -4336,8 +4890,33 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
             Target::Op(cap, op) => graph.ops.get(&(*cap, op.clone())).copied(),
             Target::Install(h) => (*h < graph.handlers).then(|| graph.handler_node(*h)),
         };
-        if let Some(slot) = to.and_then(|to| seed.get_mut(to)) {
-            *slot = join_some(slot, &Some(at.clone()));
+        if !same && let Some(slot) = to.and_then(|to| raised.get_mut(to)) {
+            *slot = first(slot, &outside.raised_by(edge.home, at));
+        }
+        let (table, at) = if same {
+            (&mut again, at.clone())
+        } else {
+            (&mut seed, outside.label(edge.home, at))
+        };
+        if let Some(slot) = to.and_then(|to| table.get_mut(to)) {
+            *slot = join_some(slot, &Some(at));
+        }
+    }
+    for (f, own) in again.iter().enumerate() {
+        let Some(own) = own else {
+            continue;
+        };
+        let leaving = Some(outside.label(Some(Caller::Function(f)), own));
+        let by = outside.raised_by(Some(Caller::Function(f)), own);
+        for &to in graph.succ.get(f).into_iter().flatten() {
+            if (to != f || other_self.contains(&f))
+                && let Some(slot) = seed.get_mut(to)
+            {
+                *slot = join_some(slot, &leaving);
+                if let Some(slot) = raised.get_mut(to) {
+                    *slot = first(slot, &by);
+                }
+            }
         }
     }
     let mut pred: Vec<Vec<usize>> = vec![Vec::new(); nodes];
@@ -4348,7 +4927,13 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
             }
         }
     }
-    let conc = close(&pred, &seed, join_some);
+    let mut conc = close(&pred, &seed, join_some);
+    if raised.iter().any(Option::is_some) {
+        raised = close(&pred, &raised, first);
+    }
+    for (slot, own) in conc.iter_mut().zip(&again) {
+        *slot = join_some(slot, own);
+    }
     Concurrency {
         kappa,
         ctx,
@@ -4359,6 +4944,8 @@ pub(crate) fn concurrency(env: &Env<'_>, findings: &Findings, graph: &Graph) -> 
         lambda: graph.lambda,
         top,
         driver,
+        outside,
+        raised,
     }
 }
 
@@ -4526,7 +5113,10 @@ pub(crate) fn cancels(env: &Env<'_>, findings: &Findings, bound: &Label) -> Canc
             edge.in_start,
             bound,
         );
-        let at = CancelBy::join(&floor, &around);
+        let at = CancelBy::join(&floor, &around).map(|by| CancelBy {
+            label: cancels.concurrency.outside.label(edge.home, &by.label),
+            ..by
+        });
         if at.is_some()
             && let Some(slot) = seed.get_mut(to)
         {

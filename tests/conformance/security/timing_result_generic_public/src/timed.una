@@ -1,0 +1,85 @@
+-- test: the outcome of a `within` or a `first of` in a generic function is `public` where its caller gives `public` arguments (spec/07 §7 rule 8, spec/27 §5 rule 8, §6 rule 8) (also spec/27 §5, §6)
+-- spec: spec/07 §7
+-- expect: ok
+module timed
+
+import std.time (millisecond)
+
+spin(n: Int) -> Int
+=
+  var acc = 0
+  for i in 0..<n
+    acc = acc + 1
+  acc
+
+--- Work that a comparison of the two values makes long.
+work[T: Ord](x: T, y: T) -> Int
+=
+  const spent = if x < y then spin(100000000) else 0
+  1
+
+handled[T: Ord](x: T, y: T) -> Int
+=
+  const r = work(x, y: y) within 300 * millisecond
+    if error use 0
+  r
+
+attempted[T: Ord](x: T, y: T) -> Bool
+=
+  const r = attempt work(x, y: y) within 300 * millisecond
+  r.is_ok()
+
+raced[T: Ord](x: T, y: T) -> Int
+=
+  const r = first of
+    work(x, y: y)
+    spin(3000000)
+  r
+
+decided[T: Ord](x: T, y: T) -> Int
+=
+  const r = work(x, y: y) within 300 * millisecond
+    if error use 0
+  if r == 0 then 5 else 6
+
+listed[T: Ord](x: T, y: T) -> List[Int]
+=
+  const r = work(x, y: y) within 300 * millisecond
+    if error use 0
+  [r]
+
+--- One value of the type parameter or the other: which one depends on the deadline.
+chosen[T: Eq](x: T, y: T) -> T
+=
+  const r = same(x, y: y) within 300 * millisecond
+    if error use y
+  r
+
+same[T: Eq](x: T, y: T) -> T
+=
+  const spent = if x == y then spin(100000000) else 0
+  x
+
+through[T: Ord](x: T, y: T) -> Int
+=
+  const r = handled(x, y: y)
+  r
+
+pub by_within(key: Int, y: Int) -> Int = handled(key, y: y)
+
+pub by_attempt(key: Int, y: Int) -> Bool = attempted(key, y: y)
+
+pub by_race(key: Int, y: Int) -> Int = raced(key, y: y)
+
+pub by_condition(key: Int, y: Int) -> Int = decided(key, y: y)
+
+pub by_element(key: Int, y: Int) -> List[Int] = listed(key, y: y)
+
+pub by_shape(keys: List[Int], y: List[Int]) -> Int = chosen(keys, y: y).len
+
+pub by_call(key: Int, y: Int) -> Int = through(key, y: y)
+
+pub by_value(key: Int, y: Int) -> Int
+=
+  const f = handled
+  f(key, y)

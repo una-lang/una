@@ -1,0 +1,23 @@
+-- test: a recursion that data of a type parameter decide, in a generic function of a dependency that is named as a value, raises the depth floor of the call that runs it to the label of the type argument at the name (ADR 0117 amendment of 2026-12-24, item 2; spec/27 §8 rule 5)
+-- spec: spec/27 §8
+-- expect: error U4002 at src/main.una:16:3
+module main
+
+import fns.fns (mid)
+
+lo() -> internal Int = 5
+
+run_it(f: fn(internal Int, internal Int) -> Int, key: internal Int) -> Int = f(key, lo())
+
+worker(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const r = run_it(mid, key: key)
+  @console.print("p")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 90
+  tasks
+    start worker(key)

@@ -1,0 +1,21 @@
+-- test: a `via` that takes an exchange with `next` and releases only data of its request is U4005 at the operation too: the reply right is in the body, where no label is checked; take the exchange outside and give the policy the request (twin: policy_from_request) (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:16:28
+trusted module release
+
+import std.host (Exchange, HttpServer, ServeError)
+
+pub policy look
+  from Int
+  to internal Text
+  via work
+  purpose "a test"
+  owner privacy
+
+work(n: Int) -> internal Text
+  uses @server: HttpServer[next]
+  fails ServeError
+=
+  const e = @server.next()
+    if error pass
+  e.request.body

@@ -1,0 +1,40 @@
+-- test: `limits_between_type_parameter_failure` without the type parameter, on `secret` data: the same U4001 and U4002
+-- spec: spec/27 §9
+-- expect: error U4001 at src/rules.una:20:27
+-- expect: error U4002 at src/rules.una:27:5
+module rules
+
+import std.time (millisecond)
+
+pub kind Late = | TooLate
+
+same[H: Eq](x: H, y: H) -> Unit
+=
+  for i in 0..<20000
+    const f = x == y
+    unit
+
+fetch(url: Text) -> Unit
+  uses @http: Http[get]
+=
+  const outcome = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+g(x: secret Int, y: secret Int, n: Int) -> Unit
+  fails Late
+=
+  same(x, y: y) within 15 * millisecond
+    if error fail TooLate
+
+pub go(url: Text, key: secret Int) -> Unit
+  uses @http: Http[get]
+=
+  g(key, y: 5, n: 1)
+    if error use unit
+  fetch(url)
+  fetch(url)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("KEY")

@@ -1,0 +1,36 @@
+-- test: the twin of `tconc_type_parameter_recursion` that calls itself with its own `T`: the label means the same in that call, so the result carries it, and each caller gives its own type argument for it: accepted
+-- spec: spec/27 §11
+-- expect: ok
+module rules
+
+import std.time (millisecond)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+find[T: Eq](xs: List[T], x: T) -> Unit
+=
+  for i in 0..<2000
+    const f = xs.contains(item: x)
+    unit
+
+near[T: Eq](xs: List[T], x: T, again: Bool) -> Bool
+=
+  if again
+    together
+      const f = find(xs, x: x)
+      const s = near(xs, x: x, again: false)
+    s
+  else
+    const r = attempt count(3000) within 15 * millisecond
+    r.is_ok()
+
+pub main() -> Unit
+=
+  const key: secret Int = 1
+  const s = near([0, 1], x: key, again: true)
+  unit

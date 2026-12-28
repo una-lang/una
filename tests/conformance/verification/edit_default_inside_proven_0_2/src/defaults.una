@@ -1,0 +1,70 @@
+-- test: after a call with an `edit` argument, a function inside the default of `if error use` is accepted once it is bound at the type the place asks, with a clause for `None` after it or without one
+-- spec: spec/12 §3
+-- expect: ok
+module defaults
+
+pub kind Pos = Int where it > 0
+
+pub kind Ten = Int where it > 9
+
+pub kind Oops = Bad | Worse
+
+same(p: Pos) -> Pos = p
+
+low(p: Pos) -> Ten = if p > 9 then p else 10
+
+zero(p: Pos) -> Int = p - p
+
+found(edit n: Int) -> Option[fn(Pos) -> Pos]
+  fails Oops
+=
+  n = n + 1
+  if n > 100 then Some(same) else fail Bad
+
+listed(edit n: Int) -> List[fn(Pos) -> Pos]
+  fails Oops
+=
+  n = n + 1
+  if n > 100 then [same] else fail Bad
+
+pub then_a_default(k: Int) -> Int
+=
+  let h: fn(Pos) -> Pos = low
+  let edit n = k
+  let g: fn(Pos) -> Pos = found(edit n)
+    if error use Some(h)
+    if none use low
+  100 / g(10)
+
+pub then_a_failure(k: Int) -> Int
+  fails Oops
+=
+  let h: fn(Pos) -> Pos = low
+  let edit n = k
+  let g: fn(Pos) -> Pos = found(edit n)
+    if error use Some(h)
+    if none fail Worse
+  100 / g(10)
+
+pub returned(edit n: Int) -> fn(Pos) -> Pos
+=
+  let h: fn(Pos) -> Pos = low
+  found(edit n)
+    if error use Some(h)
+    if none use same
+
+pub alone(k: Int) -> Option[fn(Pos) -> Pos]
+=
+  let h: fn(Pos) -> Pos = low
+  let edit n = k
+  let g: Option[fn(Pos) -> Pos] = found(edit n)
+    if error use Some(h)
+  g
+
+pub in_a_list(k: Int) -> List[fn(Pos) -> Pos]
+=
+  let h: fn(Pos) -> Pos = low
+  let edit n = k
+  let g: List[fn(Pos) -> Pos] = listed(edit n)
+    if error use [h]
+  g

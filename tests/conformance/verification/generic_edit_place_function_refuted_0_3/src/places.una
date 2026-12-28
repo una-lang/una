@@ -1,0 +1,20 @@
+-- test: the place of an `edit` argument fixes the type parameter of the call, refinement included, so the function that the call returns takes the numbers of that place: it is accepted where such a function is wanted and, by the rule, refused where one that takes every number is wanted; a place of type `Int` gives that one (ADR 0103 rules 4 and 5, edition 0.3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/places.una:20:3
+module places
+
+pub kind Pos = Int where it > 0
+
+check[T](edit x: T) -> fn(T) -> Bool = fn(y) -> true
+
+pub at_the_place(edit n: Pos) -> fn(Pos) -> Bool
+=
+  check(edit n)
+
+pub of_every_number(edit n: Int) -> fn(Int) -> Bool
+=
+  check(edit n)
+
+pub at_the_base(edit n: Pos) -> fn(Int) -> Bool
+=
+  check(edit n)

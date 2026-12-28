@@ -1,0 +1,254 @@
+-- test: a call with an `edit` argument and a `use` default, as a branch of a block `if` or `when` that updates a binding, flows into the given type with its default on its own: a wrong default, in either branch, is refuted at its own span, and the correct twin is accepted (ADR 0103, amendment of 2026-12-20, item 1)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/join_default_branches_0_5.una:49:20
+-- expect: error U5001 at src/join_default_branches_0_5.una:62:20
+-- expect: error U5001 at src/join_default_branches_0_5.una:83:22
+-- expect: error U5001 at src/join_default_branches_0_5.una:97:22
+-- expect: error U5001 at src/join_default_branches_0_5.una:118:19
+-- expect: error U5001 at src/join_default_branches_0_5.una:131:20
+-- expect: error U5001 at src/join_default_branches_0_5.una:152:22
+-- expect: error U5001 at src/join_default_branches_0_5.una:171:20
+-- expect: error U5001 at src/join_default_branches_0_5.una:194:37
+-- expect: error U5001 at src/join_default_branches_0_5.una:207:20
+-- expect: error U5001 at src/join_default_branches_0_5.una:227:20
+-- expect: error U5001 at src/join_default_branches_0_5.una:241:20
+module join_default_branches_0_5
+
+pub kind Pos = Int where it > 0
+
+pub kind Boom = | Bang
+
+may(edit k: Int, c: Bool, v: List[Pos]) -> List[Pos]
+  fails Boom
+=
+  k = 1
+  if c then v else fail Bang
+
+find(edit k: Int, c: Bool, v: List[Pos]) -> Option[List[Pos]]
+=
+  k = 1
+  if c then Some(v) else None
+
+total(v: List[Pos]) -> Int = v.len
+
+pub updates_ok(c: Bool, qs: List[Pos], ps: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    n = 1
+    qs
+  else
+    ps
+  total(r) + n
+
+pub if_error_default_bad(c: Bool, a: List[Pos], d: List[Int], b: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    may(edit n, c, v: a)
+      if error use d
+  else
+    b
+  total(r) + n
+
+pub if_error_branch_bad(c: Bool, a: List[Pos], d: List[Pos], b: List[Int]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    may(edit n, c, v: a)
+      if error use d
+  else
+    may(edit n, c, v: a)
+      if error use b
+  total(r) + n
+
+pub if_error_ok(c: Bool, a: List[Pos], d: List[Pos], b: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    may(edit n, c, v: a)
+      if error use d
+  else
+    may(edit n, c, v: a)
+      if error use b
+  total(r) + n
+
+pub when_error_default_bad(c: Bool, o: Option[Int], a: List[Pos], d: List[Int], b: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = when o
+    is Some(k) ->
+      n = k
+      may(edit n, c, v: a)
+        if error use d
+    is None -> b
+  total(r) + n
+
+pub when_error_branch_bad(c: Bool, o: Option[Int], a: List[Pos], d: List[Pos], b: List[Int]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = when o
+    is Some(k) ->
+      n = k
+      may(edit n, c, v: a)
+        if error use d
+    is None ->
+      may(edit n, c, v: a)
+        if error use b
+  total(r) + n
+
+pub when_error_ok(c: Bool, o: Option[Int], a: List[Pos], d: List[Pos], b: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = when o
+    is Some(k) ->
+      n = k
+      may(edit n, c, v: a)
+        if error use d
+    is None ->
+      may(edit n, c, v: a)
+        if error use b
+  total(r) + n
+
+pub if_none_default_bad(c: Bool, a: List[Pos], d: List[Int], b: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    find(edit n, c, v: a)
+      if none use d
+  else
+    b
+  total(r) + n
+
+pub if_none_branch_bad(c: Bool, a: List[Pos], d: List[Pos], b: List[Int]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    find(edit n, c, v: a)
+      if none use d
+  else
+    may(edit n, c, v: a)
+      if error use b
+  total(r) + n
+
+pub if_none_ok(c: Bool, a: List[Pos], d: List[Pos], b: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    find(edit n, c, v: a)
+      if none use d
+  else
+    may(edit n, c, v: a)
+      if error use b
+  total(r) + n
+
+pub nested_default_bad(c: Bool, a: List[Pos], d: List[Int], b: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    n = 1
+    if n > 0
+      may(edit n, c, v: a)
+        if error use d
+    else
+      a
+  else
+    b
+  total(r) + n
+
+pub nested_branch_bad(c: Bool, a: List[Pos], d: List[Pos], b: List[Int]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    n = 1
+    if n > 0
+      may(edit n, c, v: a)
+        if error use d
+    else
+      a
+  else
+    may(edit n, c, v: a)
+      if error use b
+  total(r) + n
+
+pub nested_ok(c: Bool, a: List[Pos], d: List[Pos], b: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    n = 1
+    if n > 0
+      may(edit n, c, v: a)
+        if error use d
+    else
+      a
+  else
+    may(edit n, c, v: a)
+      if error use b
+  total(r) + n
+
+pub inner_join_default_bad(c: Bool, a: List[Pos], d: List[Int], b: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    may(edit n, c, v: a)
+      if error use if c then a else d
+  else
+    b
+  total(r) + n
+
+pub inner_join_branch_bad(c: Bool, a: List[Pos], d: List[Pos], b: List[Int]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    may(edit n, c, v: a)
+      if error use if c then a else d
+  else
+    may(edit n, c, v: a)
+      if error use b
+  total(r) + n
+
+pub inner_join_ok(c: Bool, a: List[Pos], d: List[Pos], b: List[Pos]) -> Int
+=
+  var n = 0
+  const r: List[Pos] = if c
+    may(edit n, c, v: a)
+      if error use if c then a else d
+  else
+    may(edit n, c, v: a)
+      if error use b
+  total(r) + n
+
+pub place_default_bad(c: Bool, a: List[Pos], d: List[Int], b: List[Pos]) -> Int
+=
+  var n = 0
+  var r: List[Pos] = a
+  r = if c
+    may(edit n, c, v: a)
+      if error use d
+  else
+    b
+  total(r) + n
+
+pub place_branch_bad(c: Bool, a: List[Pos], d: List[Pos], b: List[Int]) -> Int
+=
+  var n = 0
+  var r: List[Pos] = a
+  r = if c
+    may(edit n, c, v: a)
+      if error use d
+  else
+    may(edit n, c, v: a)
+      if error use b
+  total(r) + n
+
+pub place_ok(c: Bool, a: List[Pos], d: List[Pos], b: List[Pos]) -> Int
+=
+  var n = 0
+  var r: List[Pos] = a
+  r = if c
+    may(edit n, c, v: a)
+      if error use d
+  else
+    may(edit n, c, v: a)
+      if error use b
+  total(r) + n

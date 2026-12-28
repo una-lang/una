@@ -1,0 +1,23 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to secret Text
+  via load
+  purpose "a test"
+  owner tests
+
+deep(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+load(k: Int) -> secret Text
+  uses @files: Files[read]
+=
+  const text = @files.read("data.txt")
+    if error use ""
+  const d = deep(text.len)
+  text

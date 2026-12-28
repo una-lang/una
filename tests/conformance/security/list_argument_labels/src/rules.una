@@ -1,0 +1,11 @@
+-- test: a list literal outside a returned value, and a label that is not the symbolic label of a type parameter, take no label from the expected type, so a lambda there is compared as written (spec/07 §7 rules 1 and 2)
+-- spec: spec/07 §7
+-- expect: error U4001 at src/rules.una:7:56
+-- expect: error U4001 at src/rules.una:11:46
+module rules
+
+declared[T](x: T) -> List[fn(T, secret Int) -> Bool] = [fn(t, a) -> true]
+
+used[U](x: U, fs: List[fn(U) -> Int]) -> Int = fs.len
+
+as_an_argument[T](x: T) -> Int = used(x, fs: [fn(n) -> 1])

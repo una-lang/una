@@ -1,0 +1,28 @@
+-- test: the `start` stands in a function that the `via` calls: the policy is U4005 at `from` all the same (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:9:8
+trusted module release
+
+import std.host (Exchange)
+
+pub policy look
+  from internal Exchange
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+drop_it(e: internal Exchange) -> Unit = unit
+
+given_away(n: Int, e: internal Exchange) -> Unit
+=
+  if n > 2
+    tasks
+      start drop_it(e)
+
+work(e: internal Exchange) -> Int
+=
+  given_away(key(3), e: e)
+  0

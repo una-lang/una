@@ -1,0 +1,18 @@
+-- test: a function value in an `Entry` flows into the type of its field (ADR 0037 rule 2)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/functions.una:16:51
+-- expect: error U5001 at src/functions.una:18:72
+module functions
+
+pub kind Pos = Int where it > 0
+
+same(x: Int) -> Int = x
+
+half(n: Int) -> Int
+  requires n > 0
+=
+  n / 2
+
+pub gives(s: Int) -> Entry[Int, fn(Int) -> Pos] = Entry(key: s, value: same)
+
+pub takes(s: Int) -> Entry[Int, fn(Int) -> Int] = Entry(key: s, value: half)

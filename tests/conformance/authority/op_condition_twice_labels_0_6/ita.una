@@ -1,0 +1,9 @@
+ita case
+  version 0.1.0
+  edition 0.6
+
+contracts
+  m.joined
+    @files: Files[owner gives secret where n > 10]
+  m.locked
+    @files: Files[owner gives internal where n > 10, owner gives secret where n > 0]

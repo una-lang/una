@@ -1,0 +1,31 @@
+-- test: the `public` twin of `security/task_depth_argument`: a recursion that `public` data decide raises no depth floor in the arguments of a call
+-- spec: spec/27 §8
+-- grant: console
+-- expect: run-output "done"
+module order
+
+deep(n: Int) -> Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+report(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  @console.print("done")
+
+worker(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  report(size(deep(key * 3)))
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: Int = 90
+  tasks
+    start worker(key)

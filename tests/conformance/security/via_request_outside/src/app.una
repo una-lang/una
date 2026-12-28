@@ -1,0 +1,51 @@
+-- test: the policy releases whether a request is due `to internal`, and the program makes the request itself in a `first of`: the later deadline is `internal`, and its outcome stays in an `internal` value, so it is accepted
+-- spec: spec/26 §7
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Console)
+import std.time (millisecond)
+
+fetch(n: Int) -> internal Int
+  uses @http: Http[get]
+=
+  const r = attempt @http.get("https://api.example.com/{n}", headers: [], key_name: None)
+  if r.is_ok() then 1 else 0
+
+if_due(due: internal Bool) -> internal Int
+  uses @http: Http[get]
+=
+  if due
+    raced()
+  else
+    0
+
+raced() -> internal Int
+  uses @http: Http[get]
+=
+  first of
+    count(1000)
+    fetch(1)
+
+count(n: Int) -> Int
+=
+  var t = 0
+  for i in 0..<n
+    t = if t > 1000 then 0 else t + 1
+  t
+
+in_time() -> internal Bool
+=
+  const r = attempt count(3000) within 15 * millisecond
+  r.is_ok()
+
+pub main() -> Unit
+  uses @console: Console[print]
+  uses @http: Http[get]
+=
+  const key: secret Int = 9
+  const due = shown(key)
+  const a = if_due(due)
+  const ok: internal Bool = in_time()
+  @console.print("done")

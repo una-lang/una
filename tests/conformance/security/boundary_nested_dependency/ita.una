@@ -1,0 +1,15 @@
+ita case
+  version 0.1.0
+  edition 0.5
+
+needs
+  inner from path "deps/inner"
+    may Console[print]
+    accept name
+  outer from path "deps/outer"
+    accept name
+
+run
+  entry main
+  grants
+    console

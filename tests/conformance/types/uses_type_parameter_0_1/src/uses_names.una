@@ -1,0 +1,108 @@
+-- test: `uses` names a capability, so a type parameter there is refused, in a declaration, a function type, an alias, a field, a lambda and a binding, and so are a record and an alias; a capability beside it is accepted; where a type parameter has the name of a capability, the clause names the capability, and its operations are checked
+-- spec: spec/05 §2
+-- expect: error U3001 at src/uses_names.una:31:46
+-- expect: error U3001 at src/uses_names.una:35:38
+-- expect: error U3001 at src/uses_names.una:43:15
+-- expect: error U3001 at src/uses_names.una:48:15
+-- expect: error U3001 at src/uses_names.una:58:15
+-- expect: error U3001 at src/uses_names.una:62:55
+-- expect: error U3001 at src/uses_names.una:66:58
+-- expect: error U3001 at src/uses_names.una:68:58
+-- expect: error U3001 at src/uses_names.una:72:43
+-- expect: error U3001 at src/uses_names.una:77:37
+-- expect: error U3002 at src/uses_names.una:83:3
+-- expect: error U3001 at src/uses_names.una:86:15
+-- expect: error U3001 at src/uses_names.una:91:15
+module uses_names
+
+pub capability Shop
+  op look() -> Int
+  op buy() -> Int
+
+handler shop() for Shop
+  op look() = 1
+  op buy() = 1000
+
+pub kind Rec
+  n: Int
+
+pub kind Many = List[Int]
+
+pub kind Runner[C] = fn() -> Int uses @shop: C
+
+pub kind Job[C]
+  hint: C
+  run_it: fn(fn() -> Int uses @shop: C) -> Int
+
+buyer() -> Int
+  uses @shop: Shop[buy]
+=
+  @shop.buy()
+
+pub declared[C](hint: C) -> Int
+  uses @shop: C
+=
+  1
+
+through[C](hint: C) -> Int
+  uses @shop: C
+=
+  buyer()
+
+pub looker() -> Int
+  uses @shop: Shop[look]
+=
+  through(1)
+
+pub listed[C](hint: C) -> Int
+  uses @shop: C[buy]
+=
+  buyer()
+
+pub taken[C](hint: C, run_it: fn() -> Int uses @shop: C) -> Int = run_it()
+
+pub no_authority() -> Int = taken(1, run_it: fn() -> buyer())
+
+pub inner[C](hint: C, run_it: fn(fn() -> Int uses @shop: C) -> Int) -> Int = 1
+
+pub given_back[C](hint: C) -> fn(fn() -> Int uses @shop: C) -> Int = fn(run) -> 1
+
+pub in_lambda[C](hint: C) -> Int
+=
+  let g = fn(run: fn() -> Int uses @shop: C) -> 1
+  2
+
+pub in_binding[C](hint: C) -> Int
+=
+  let g: fn(fn() -> Int uses @shop: C) -> Int = fn(r) -> 1
+  2
+
+pub hidden[Shop](hint: Shop) -> Int
+  uses @shop: Shop[look]
+=
+  buyer()
+
+pub record() -> Int
+  uses @shop: Rec
+=
+  1
+
+pub many() -> Int
+  uses @shop: Many
+=
+  1
+
+pub taken_ok(run_it: fn() -> Int uses @shop: Shop[buy]) -> Int
+  uses @shop: Shop[buy]
+=
+  run_it()
+
+pub declared_ok[C](hint: C) -> Int
+  uses @shop: Shop[buy]
+=
+  buyer()
+
+pub hidden_ok[Shop](hint: Shop) -> Int
+  uses @shop: Shop[buy]
+=
+  buyer()

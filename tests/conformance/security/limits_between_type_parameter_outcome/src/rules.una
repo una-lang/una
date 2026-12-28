@@ -1,0 +1,33 @@
+-- test: P11 over the failure of an operation in a generic function, whose label is its `T`'s: whether the caller's two requests are made depends on the `secret` data given to it, so the grant's limits are U4001 at the request
+-- spec: spec/27 §9
+-- expect: error U4001 at src/rules.una:9:27
+module rules
+
+fetch(url: Text) -> Unit
+  uses @http: Http[get]
+=
+  const outcome = attempt @http.get(url, headers: [], key_name: None)
+  unit
+
+g[T: Eq](x: T, y: T) -> Unit
+  uses @keys: Keys[hmac]
+  fails KeyError
+=
+  const word = if x == y then "a" else "b"
+  const d = @keys.hmac(key_name: "k", data: word)
+    if error pass
+  unit
+
+pub go(url: Text, key: secret Int) -> Unit
+  uses @keys: Keys[hmac]
+  uses @http: Http[get]
+=
+  g(key, y: 5)
+    if error use unit
+  fetch(url)
+  fetch(url)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print("KEY")

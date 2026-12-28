@@ -1,0 +1,158 @@
+-- test: in edition 0.3, a field is set to a function whose results are proven, whatever the path to the field; both engines agree
+-- spec: spec/12 §3
+-- grant: console
+-- expect: run-output "direct_listing: 5"
+-- expect: run-output "nested_listing: 5"
+-- expect: run-output "through_edit_listing: 5"
+-- expect: run-output "in_a_loop_listing: 5"
+-- expect: run-output "in_an_if_listing: 5"
+-- expect: run-output "direct_choice: 5"
+-- expect: run-output "nested_choice: 5"
+-- expect: run-output "through_edit_choice: 5"
+-- expect: run-output "in_a_loop_choice: 5"
+-- expect: run-output "in_an_if_choice: 5"
+module fields
+
+kind Positive = Int where it > 0
+
+kind Listing
+  pages: fn(Int) -> List[Positive]
+  count: Int
+
+kind Choice
+  page: fn(Int) -> Option[Positive]
+  count: Int
+
+kind Site
+  listing: Listing
+  choice: Choice
+
+real_pages(n: Int) -> List[Positive] = [7]
+
+real_page(n: Int) -> Option[Positive] = Some(7)
+
+first_listing() -> Listing = Listing(pages: real_pages, count: 1)
+
+first_choice() -> Choice = Choice(page: real_page, count: 1)
+
+other_pages(n: Int) -> List[Positive] = [20]
+
+other_page(n: Int) -> Option[Positive] = Some(20)
+
+direct_listing() -> Int
+=
+  let edit p = first_listing()
+  p.pages = other_pages
+  let r = p.pages(0).first()
+    if none use 1
+  100 / r
+
+nested_listing() -> Int
+=
+  let edit site = Site(listing: first_listing(), choice: first_choice())
+  site.listing.pages = other_pages
+  let p = site.listing
+  let r = p.pages(0).first()
+    if none use 1
+  100 / r
+
+put_listing(edit p: Listing) -> Unit
+=
+  p.pages = other_pages
+
+through_edit_listing() -> Int
+=
+  let edit p = first_listing()
+  put_listing(edit p)
+  let r = p.pages(0).first()
+    if none use 1
+  100 / r
+
+in_a_loop_listing() -> Int
+=
+  let edit p = first_listing()
+  for x in [1, 2]
+    p.pages = other_pages
+  let r = p.pages(0).first()
+    if none use 1
+  100 / r
+
+in_an_if_listing() -> Int
+=
+  let edit p = first_listing()
+  if p.count > 0
+    p.pages = other_pages
+  let r = p.pages(0).first()
+    if none use 1
+  100 / r
+
+direct_choice() -> Int
+=
+  let edit p = first_choice()
+  p.page = other_page
+  let r = p.page(0)
+    if none use 1
+  100 / r
+
+nested_choice() -> Int
+=
+  let edit site = Site(listing: first_listing(), choice: first_choice())
+  site.choice.page = other_page
+  let p = site.choice
+  let r = p.page(0)
+    if none use 1
+  100 / r
+
+put_choice(edit p: Choice) -> Unit
+=
+  p.page = other_page
+
+through_edit_choice() -> Int
+=
+  let edit p = first_choice()
+  put_choice(edit p)
+  let r = p.page(0)
+    if none use 1
+  100 / r
+
+in_a_loop_choice() -> Int
+=
+  let edit p = first_choice()
+  for x in [1, 2]
+    p.page = other_page
+  let r = p.page(0)
+    if none use 1
+  100 / r
+
+in_an_if_choice() -> Int
+=
+  let edit p = first_choice()
+  if p.count > 0
+    p.page = other_page
+  let r = p.page(0)
+    if none use 1
+  100 / r
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  let direct_listing_page = direct_listing()
+  let nested_listing_page = nested_listing()
+  let through_edit_listing_page = through_edit_listing()
+  let in_a_loop_listing_page = in_a_loop_listing()
+  let in_an_if_listing_page = in_an_if_listing()
+  let direct_choice_page = direct_choice()
+  let nested_choice_page = nested_choice()
+  let through_edit_choice_page = through_edit_choice()
+  let in_a_loop_choice_page = in_a_loop_choice()
+  let in_an_if_choice_page = in_an_if_choice()
+  @console.print("direct_listing: {direct_listing_page}")
+  @console.print("nested_listing: {nested_listing_page}")
+  @console.print("through_edit_listing: {through_edit_listing_page}")
+  @console.print("in_a_loop_listing: {in_a_loop_listing_page}")
+  @console.print("in_an_if_listing: {in_an_if_listing_page}")
+  @console.print("direct_choice: {direct_choice_page}")
+  @console.print("nested_choice: {nested_choice_page}")
+  @console.print("through_edit_choice: {through_edit_choice_page}")
+  @console.print("in_a_loop_choice: {in_a_loop_choice_page}")
+  @console.print("in_an_if_choice: {in_an_if_choice_page}")

@@ -1,0 +1,93 @@
+-- test: a value and a capability that a `with` binds may have one name, and are two things: a list and an integer read in each turn of a loop, in an inner loop, and in each task of a `together` keep their value, and a proven `requires` holds in every turn, as they do under a name of their own, in both engines (spec/09 §2, spec/11 §2)
+-- spec: spec/11 §2
+-- grant: console
+-- expect: run-output "loop: [1, 2, 3] [1, 2, 3] [1, 2, 3]"
+-- expect: run-output "loop, apart: [1, 2, 3] [1, 2, 3] [1, 2, 3]"
+-- expect: run-output "inner loop: [1, 2, 3] [1, 2, 3]"
+-- expect: run-output "together: [1, 2, 3] [1, 2, 3] 2"
+-- expect: run-output "together, apart: [1, 2, 3] [1, 2, 3] 2"
+-- expect: run-output "seven: yes yes yes"
+module names
+
+capability Source
+  op get(n: Int) -> Int
+
+handler make() for Source
+  op get(n) = n + 1
+
+next(n: Int) -> Int
+  uses @s: Source[get]
+=
+  @s.get(n)
+
+show(xs: List[Int]) -> Text = "{xs}"
+
+seven(n: Int) -> Text
+  requires n == 7
+=
+  if n == 7 then "yes" else "no"
+
+in_a_loop(s: List[Int]) -> Text
+=
+  var out = "loop:"
+  for i in 0..<3
+    const shown = show(s)
+    const m = next(i) with @s = make()
+    out = if m > 0 then "{out} {shown}" else out
+  out
+
+in_a_loop_apart(xs: List[Int]) -> Text
+=
+  var out = "loop, apart:"
+  for i in 0..<3
+    const shown = show(xs)
+    const m = next(i) with @s = make()
+    out = if m > 0 then "{out} {shown}" else out
+  out
+
+in_an_inner_loop(s: List[Int]) -> Text
+=
+  var out = "inner loop:"
+  for i in 0..<2
+    const shown = show(s)
+    out = "{out} {shown}"
+    for j in 0..<2
+      const m = next(i + j) with @s = make()
+      out = if m > 0 then out else ""
+  out
+
+in_tasks(s: List[Int]) -> Text
+=
+  together
+    const a = show(s)
+    const b = show(s)
+    const c = next(1) with @s = make()
+  "together: {a} {b} {c}"
+
+in_tasks_apart(xs: List[Int]) -> Text
+=
+  together
+    const a = show(xs)
+    const b = show(xs)
+    const c = next(1) with @s = make()
+  "together, apart: {a} {b} {c}"
+
+sevens(s: Int) -> Text
+  requires s == 7
+=
+  var out = "seven:"
+  for i in 0..<3
+    const shown = seven(s)
+    const m = next(i) with @s = make()
+    out = if m > 0 then "{out} {shown}" else out
+  out
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  @console.print(in_a_loop([1, 2, 3]))
+  @console.print(in_a_loop_apart([1, 2, 3]))
+  @console.print(in_an_inner_loop([1, 2, 3]))
+  @console.print(in_tasks([1, 2, 3]))
+  @console.print(in_tasks_apart([1, 2, 3]))
+  @console.print(sevens(7))

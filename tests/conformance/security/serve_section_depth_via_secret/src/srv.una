@@ -1,6 +1,7 @@
--- test: `handle` passes only `internal` data to a policy whose `via` recurses on a `secret` salt it reads itself, so no check point is decided above `internal` where labels are checked (no U4002), yet the depth of each request's task follows the salt and the body's length, and a peer that reads `500` past `--task-depth` against `200` finds the salt: U4003 at the `serve` section's `module` line (spec/31 §7 rule 3 item 8, spec/31 §1 rule 5 item 6, ADR 0123 IF6, #1674)
+-- test: `handle` passes only `internal` data to a policy whose `via` recurses on a `secret` salt it reads itself, so no check point is decided above `internal` where labels are checked, yet the depth of each request's task follows the salt and the body's length, and a peer that reads `500` past `--task-depth` against `200` finds the salt: U4003 at the `serve` section's `module` line (spec/31 §7 rule 3 item 8, spec/31 §1 rule 5 item 6, ADR 0123 IF6, #1674); the call of the policy is U4002, since its `via` can hold `secret` data and recurses (spec/27 §8 rule 5)
 -- spec: spec/31 §7
 -- expect: error U4003 at ita.una:13:10
+-- expect: error U4002 at src/srv.una:12:13
 module srv
 
 import release (shown)

@@ -1,0 +1,17 @@
+trusted module release
+
+pub policy shown
+  from Int
+  to Int
+  via written
+  purpose "a test"
+  owner tests
+
+base() -> secret Int = 5
+
+written(k: Int) -> Int
+=
+  if k > base()
+    0
+  else
+    1 + written(k + 1)

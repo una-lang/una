@@ -1,0 +1,67 @@
+-- test: in a clause a negated or converted value of a measured fixed-width type and a literal in a unit are an Int of the unit, which an Int parameter takes, and compare exactly; a value of the type is taken where the type is declared. What `checked` answers at run time, in both engines, is in the case `units_clause_argument_accepted_0_6`, which `crates/una-cli/tests/units_clause_argument.rs` runs in this edition too
+-- spec: spec/18 §2
+-- expect: ok
+-- expect: test-pass
+module width
+
+pub measure Cent
+
+pub measure Euro = 100 * Cent
+
+predicate reflect small(y: Int of Cent) -> Bool = y.magnitude() < 100
+
+predicate reflect narrow(y: U8 of Cent, n: U8) -> Bool = y.magnitude() < 100 and n < 100
+
+pub minus(x: U8 of Cent) -> U8 of Cent
+  requires small(-x) and -x >= -200 and -(-x) == x and -x in -200..0
+  ensures -result == -x
+=
+  x
+
+pub converted(x: U8 of Euro) -> U8 of Euro
+  requires x >= 1
+  ensures not small(result.convert())
+=
+  x
+
+pub literal(x: U8 of Cent) -> U8 of Cent
+  requires small(-300) and x < 300 and x > -1
+  ensures not small(300)
+=
+  x
+
+pub plain(x: U8 of Cent, n: U8) -> U8 of Cent
+  requires narrow(x, n: x.magnitude()) and narrow(n.measured(), n: n)
+=
+  x
+
+pub bounded(x: U8 of Cent, m: U16 of Cent) -> Int of Cent
+  requires -x < m and x + 300 > m
+  ensures result.magnitude() > -300
+=
+  x.to_int() - m.to_int() + 1.measured()
+
+pub held(m: Map[U8 of Cent, Int], k: U8 of Cent) -> Int
+  requires m.has(key: k)
+=
+  m.len
+
+test "the clauses take the values"
+  do minus(5)
+  expect result == 5
+
+test "a converted value is an Int of its unit"
+  do converted(1)
+  expect result == 1
+
+test "a literal is an Int of its unit"
+  do literal(5)
+  expect result == 5
+
+test "a value of the type"
+  do plain(5, n: 7)
+  expect result == 5
+
+test "a computed term compares exactly"
+  do bounded(5, m: 10)
+  expect result == -4

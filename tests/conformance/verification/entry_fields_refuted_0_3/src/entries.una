@@ -1,0 +1,38 @@
+-- test: each argument of `Entry(...)` is a `refinement` obligation at the type its field has there: at an annotation, an argument, a result, an item of a list, the value of `Some`, a field and an assignment (ADR 0103 rule 3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/entries.una:21:39
+-- expect: error U5001 at src/entries.una:24:57
+-- expect: error U5001 at src/entries.una:26:54
+-- expect: error U5001 at src/entries.una:28:59
+-- expect: error U5001 at src/entries.una:30:77
+-- expect: error U5001 at src/entries.una:32:48
+-- expect: error U5001 at src/entries.una:37:18
+module entries
+
+pub kind Pos = Int where it > 0
+
+pub kind Row
+  cell: Entry[Pos, Int]
+
+second(e: Entry[Int, Pos]) -> Int = e.value
+
+pub annotated(s: Int) -> Int
+=
+  let e: Entry[Pos, Int] = Entry(key: s, value: 0)
+  e.key
+
+pub passed(s: Int) -> Int = second(Entry(key: 1, value: s))
+
+pub returned(s: Int) -> Entry[Pos, Int] = Entry(key: s, value: 0)
+
+pub listed(s: Int) -> List[Entry[Pos, Int]] = [Entry(key: s, value: 0)]
+
+pub optional(s: Int) -> Option[Entry[Int, Pos]] = Some(Entry(key: 0, value: s))
+
+pub held(s: Int) -> Row = Row(cell: Entry(key: s, value: 0))
+
+pub assigned(s: Int) -> Int
+=
+  let edit e: Entry[Pos, Int] = Entry(key: 1, value: 0)
+  e = Entry(key: s, value: 0)
+  e.key

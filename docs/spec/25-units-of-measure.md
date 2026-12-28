@@ -62,7 +62,7 @@ unit_term    = upper_ident | "(" unit_expr ")" | integer_literal ;
 ## 6. Clauses
 
 1. In a clause, a measured type reads as its integer type (`spec/18 §2`), and the unit rules of §3 still apply.
-2. `magnitude()`, `measured()` and `convert()` are terms of the refinement language (`spec/03 §3`): the first two the identity on the magnitude, `convert()` the multiplication by its literal ratio.
+2. `magnitude()`, `measured()` and `convert()` are terms of the refinement language (`spec/03 §3`): the first two the identity on the magnitude, `convert()` the multiplication by its literal ratio. In a clause, a literal in a unit and the result of unary `-` and of `convert()` on a fixed-width magnitude are `Int` of that unit, as the results of the other operators are.
 3. A unit error in a lock condition of `[contracts]` is U7002 at its entry (`spec/13 §7`).
 
 ## 7. Erasure

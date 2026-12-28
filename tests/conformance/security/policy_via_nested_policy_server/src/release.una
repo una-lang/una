@@ -1,0 +1,32 @@
+-- test: an operation of `HttpServer` that comes in through another policy: the inner policy is U4005 at the operation, and the outer one where its inferred `uses` arises, at the call (rule 10)
+-- spec: spec/07 §5
+-- expect: error U4005 at src/release.una:18:23
+-- expect: error U4005 at src/release.una:28:28
+trusted module release
+
+import std.host (HttpServer)
+
+pub policy look
+  from Int
+  to Int
+  via work
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = n
+
+work(n: Int) -> Int = other(n)
+
+pub policy other
+  from Int
+  to Int
+  via shut
+  purpose "a test"
+  owner privacy
+
+shut(n: Int) -> Int
+  uses @server: HttpServer[close]
+=
+  if key(3) > 2
+    @server.close()
+  0

@@ -1,0 +1,23 @@
+--- Releases a constant. Its `via` starts a task only when a `secret` is above 2, and the task
+--- takes the request, which holds no reply right (`spec/07 §5` rule 10).
+trusted module release
+
+import std.host (Request)
+
+pub policy looked_at
+  from internal Request
+  to Int
+  via look
+  purpose "a test"
+  owner privacy
+
+key(n: Int) -> secret Int = 3
+
+drop_it(r: internal Request) -> Unit = unit
+
+look(r: internal Request) -> Int
+=
+  if key(1) > 2
+    tasks
+      start drop_it(r)
+  0

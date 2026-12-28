@@ -1,0 +1,13 @@
+ita case
+  version 0.1.0
+  edition 0.5
+
+trusted
+  app.release
+
+boundaries
+  vendor.inner
+    may Console[print]
+    may Log[write]
+  vendor.outer
+    may Log[write]

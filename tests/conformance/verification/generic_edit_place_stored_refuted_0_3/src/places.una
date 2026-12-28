@@ -1,0 +1,18 @@
+-- test: a generic function that stores an argument in the place of an `edit` argument is called at the type of that place, so beside a place of a kind above zero a value of that kind is accepted and a number that is not of it is refused (ADR 0103 rule 5, edition 0.3)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/places.una:18:13
+module places
+
+pub kind Pos = Int where it > 0
+
+keep[T](edit x: T, y: T) -> Unit
+=
+  x = y
+
+pub stored(edit n: Pos, m: Pos) -> Unit
+=
+  keep(edit n, y: m)
+
+pub stored_zero(edit n: Pos) -> Unit
+=
+  keep(edit n, y: 0)

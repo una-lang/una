@@ -1,0 +1,73 @@
+-- test: an operation that a `uses` clause lists twice where one entry has a condition is U1002 at the later entry, in a function and in a handler, and a binding written in two clauses is U1002 at the second, in a function type too
+-- spec: spec/05 §9
+-- expect: error U1002 at src/m.una:19:38
+-- expect: error U1002 at src/m.una:26:37
+-- expect: error U1002 at src/m.una:33:25
+-- expect: error U1002 at src/m.una:40:37
+-- expect: error U1002 at src/m.una:47:37
+-- expect: error U1002 at src/m.una:54:32
+-- expect: error U1002 at src/m.una:54:60
+-- expect: error U1002 at src/m.una:62:8
+-- expect: error U1002 at src/m.una:66:57
+-- expect: error U1002 at src/m.una:72:44
+module m
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+pub strict_first(n: Int) -> Unit
+  uses @log: Log[write where n > 10, write where n > 0]
+=
+  if n > 0
+    @log.write(n)
+  unit
+
+pub strict_last(n: Int) -> Unit
+  uses @log: Log[write where n > 0, write where n > 10]
+=
+  if n > 10
+    @log.write(n)
+  unit
+
+pub without_first(n: Int) -> Unit
+  uses @log: Log[write, write where n > 0]
+=
+  if n > 0
+    @log.write(n)
+  unit
+
+pub without_last(n: Int) -> Unit
+  uses @log: Log[write where n > 0, write]
+=
+  if n > 0
+    @log.write(n)
+  unit
+
+pub same(n: Int) -> Unit
+  uses @log: Log[write where n > 0, write where n > 0]
+=
+  if n > 0
+    @log.write(n)
+  unit
+
+pub three(n: Int) -> Unit
+  uses @log: Log[write, write, write where n > 0 or n < 0, write where n > 10]
+=
+  if n > 10
+    @log.write(n)
+  unit
+
+pub two_clauses(n: Int) -> Unit
+  uses @log: Log[write where n > 10]
+  uses @log: Log[write where n > 0]
+=
+  unit
+
+pub apply(f: fn(Int) -> Unit uses @log: Log[write] uses @log: Log[write], n: Int) -> Unit
+  uses @log: Log[write]
+=
+  f(n)
+
+handler above(limit: Int) for Log
+  uses @inner: Log[write where limit > 10, write where limit > 0]
+  op write(n) = unit

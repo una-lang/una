@@ -1,0 +1,32 @@
+-- test: the twin of `via_time_start_together` whose `via` computes on `public` data only: accepted (spec/31 §1 rule 5 item 6)
+-- spec: spec/27 §11
+-- expect: ok
+module app
+
+import release (shown)
+import std.host (Exchange)
+
+pub kind Stop = | Done
+
+stops() -> Int
+  fails Stop
+=
+  fail Done
+
+hold(exchange: internal Exchange) -> Unit = unit
+
+guarded(exchange: internal Exchange) -> Int
+=
+  tasks
+    start hold(exchange)
+  1
+
+pub respond(exchange: internal Exchange, n: Int) -> Int
+  fails Stop
+=
+  together
+    const a = shown(n)
+    const b = stops()
+      if error pass
+    const c = guarded(exchange)
+  a + b + c

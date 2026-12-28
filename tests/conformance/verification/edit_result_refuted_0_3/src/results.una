@@ -1,0 +1,60 @@
+-- test: the value that a function with an `edit` parameter returns flows into the declared result, as without one: at its function types (ADR 0037 rule 2) and at its nested positions (ADR 0103 rule 4)
+-- spec: spec/12 §3
+-- expect: error U5001 at src/results.una:22:3
+-- expect: error U5001 at src/results.una:27:3
+-- expect: error U5001 at src/results.una:33:3
+-- expect: error U5001 at src/results.una:38:3
+-- expect: error U5001 at src/results.una:43:3
+-- expect: error U5001 at src/results.una:48:3
+-- expect: error U5001 at src/results.una:53:3
+-- expect: error U5001 at src/results.una:58:17
+module results
+
+pub kind Pos = Int where it > 0
+
+inv(n: Pos) -> Int = 100 / n
+
+same(n: Int) -> Int = n
+
+pub kept(edit k: Int, g: fn(Pos) -> Int) -> fn(Int) -> Int
+=
+  k = k + 1
+  g
+
+pub kept_list(edit k: Int, gs: List[fn(Pos) -> Int]) -> List[fn(Int) -> Int]
+=
+  k = k + 1
+  gs
+
+pub two(edit k: Int, edit j: Int, g: fn(Int) -> Int) -> fn(Int) -> Pos
+=
+  k = k + 1
+  j = j + 1
+  g
+
+pub takes(edit k: Int) -> fn(Int) -> Int
+=
+  k = k + 1
+  inv
+
+pub gives(edit k: Int) -> fn(Int) -> Pos
+=
+  k = k + 1
+  same
+
+pub nested(edit k: Int, xs: List[Int]) -> List[Pos]
+=
+  k = k + 1
+  xs
+
+pub listed(edit k: Int, fs: List[fn(Pos) -> Int]) -> List[fn(Int) -> Int]
+=
+  k = k + 1
+  fs
+
+pub branch(edit k: Int, xs: List[Int], ys: List[Pos]) -> List[Pos]
+=
+  k = k + 1
+  if k > 0 then xs else ys
+
+-- Also refused before the rule that this case shows: `takes` and `gives`. They are controls.

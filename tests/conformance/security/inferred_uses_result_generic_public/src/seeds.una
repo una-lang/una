@@ -1,0 +1,30 @@
+-- test: a private generic function whose `uses` is inferred gives a `public` result for `public` arguments (spec/07 §7 rule 8)
+-- spec: spec/07 §7
+-- expect: ok
+module seeds
+
+pub capability Seed
+  op get() -> Int
+    accepts public
+
+--- Compares through values that the operation gives.
+compared[T: Ord](x: T, y: T) -> Int
+=
+  const n = @seed.get()
+  const both = if x < y then n else n + 1
+  both
+
+through[T: Ord](x: T, y: T) -> Int
+=
+  const r = compared(x, y: y)
+  r
+
+pub asked(key: Int, y: Int) -> Int
+  uses @seed: Seed[get]
+=
+  compared(key, y: y)
+
+pub passed(key: Int, y: Int) -> Int
+  uses @seed: Seed[get]
+=
+  through(key, y: y)

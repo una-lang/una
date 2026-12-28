@@ -1,0 +1,90 @@
+-- test: the value of a body that ends in a statement is `unit`, so a declared result of another type is U2001 at the statement: an assignment, an `if` without `else`, each loop, `tasks`, a branch and an arm (spec/17 §1, ADR 0116 rule 5, ADR 0117 rule 7)
+-- spec: spec/10 §8
+-- expect: error U2001 at src/results.una:21:3
+-- expect: error U2001 at src/results.una:26:3
+-- expect: error U2001 at src/results.una:32:3
+-- expect: error U2001 at src/results.una:38:3
+-- expect: error U2001 at src/results.una:45:3
+-- expect: error U2001 at src/results.una:53:3
+-- expect: error U2001 at src/results.una:60:3
+-- expect: error U2001 at src/results.una:67:5
+-- expect: error U2001 at src/results.una:77:5
+-- expect: error U2001 at src/results.una:85:7
+-- expect: error U2001 at src/results.una:90:3
+module results
+
+noted(n: Int) -> Unit = unit
+
+pub assigned(n: Int) -> Int
+=
+  var v = 1
+  v = n
+
+pub chosen(n: Int) -> List[Int]
+=
+  var v = 1
+  if n > 1
+    v = 2
+
+pub visited(n: Int) -> secret Int
+=
+  var v = 1
+  for i in 0..<n
+    v = v + i
+
+pub counted(n: Int) -> Option[Int]
+=
+  var v = 0
+  for until v >= 3 decreases 3 - v
+    v = v + 1
+
+pub served(n: Int) -> Int
+  diverges
+=
+  var v = 0
+  for ever
+    stop when v > n
+    v = v + 1
+
+pub closed(n: Int) -> Int
+  diverges
+=
+  var v = 0
+  for ever
+    v = v + 1
+  on stop
+    v = 0
+
+pub started(n: Int) -> fn(Int) -> Int
+=
+  tasks
+    start noted(1)
+
+pub branched(n: Int) -> Int
+=
+  var v = 1
+  if n > 1
+    v = 2
+  else
+    3
+
+pub otherwise(n: Int) -> Int
+=
+  var v = 1
+  if n > 1
+    3
+  else
+    v = 2
+
+pub matched(n: Option[Int]) -> Int
+=
+  var v = 1
+  when n
+    is Some(x) -> x
+    is None ->
+      v = 2
+
+pub kept[T](x: T) -> T
+=
+  var v = x
+  v = x

@@ -1,0 +1,68 @@
+-- test: a join of functions of one type flows into its place, and a binding or a result with a type takes each branch on its own (ADR 0103, amendment of 2026-12-08, edition 0.1)
+-- spec: spec/12 §3
+-- expect: ok
+module joins
+
+pub kind Pos = Int where it > 0
+
+pub kind Ten = Int where it > 9
+
+pub kind Near = Int where it > 1
+
+pub kind Fix
+  run: fn(Pos) -> Pos
+
+pub kind Two
+  one: fn(Pos) -> Pos
+  other: fn(Pos) -> Pos
+
+pub kind Way = Left | Right
+
+pub kind Oops = | Bad
+
+same(p: Pos) -> Pos = p
+
+low(p: Pos) -> Ten = if p > 9 then p else 10
+
+near(p: Near) -> Pos = p - 1
+
+use_it(f: fn(Pos) -> Pos) -> Int = 100 / f(10)
+
+maybe(k: Int) -> Option[fn(Pos) -> Pos] = if k > 0 then Some(same) else None
+
+risky(k: Int) -> fn(Pos) -> Pos
+  fails Oops
+=
+  if k > 0 then same else fail Bad
+
+pub one_type_in_a_field(k: Int) -> Fix = Fix(run: if k > 0 then same else same)
+
+pub both_give_more(k: Int) -> Fix = Fix(run: if k > 0 then low else low)
+
+pub one_type_as_an_argument(k: Int) -> Int = use_it(if k > 0 then same else same)
+
+pub returned(k: Int) -> fn(Pos) -> Pos = if k > 0 then same else low
+
+pub bound_with_a_type(k: Int) -> Int
+=
+  let g: fn(Pos) -> Pos = if k > 0 then same else low
+  use_it(g)
+
+pub by_a_when(w: Way) -> Int
+=
+  let g: fn(Pos) -> Pos = when w
+    is Left -> same
+    is Right -> low
+  use_it(g)
+
+pub by_an_option(k: Int) -> Int
+=
+  let g: fn(Pos) -> Pos = maybe(k)
+    if none use low
+  use_it(g)
+
+pub by_a_failure(k: Int) -> Int
+=
+  let g: fn(Pos) -> Pos = risky(k)
+    if error use low
+  use_it(g)

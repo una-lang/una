@@ -1,0 +1,10 @@
+module lib
+
+pub outer_of(n: Int, f: fn(Int) -> Int) -> Int
+  uses of f
+=
+  f(n)
+
+pub outer_sec(n: secret Int, f: fn(secret Int) -> Int) -> Int = f(n)
+
+pub outer_id(n: Int) -> Int = n

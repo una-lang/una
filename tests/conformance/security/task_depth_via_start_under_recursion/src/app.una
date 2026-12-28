@@ -1,0 +1,28 @@
+-- test: a recursion of the root task starts, at its bottom, a task that calls the policy: a recursion reaches the code that makes the call, so it is refused
+-- spec: spec/27 §8
+-- expect: error U4002 at src/app.una:12:13
+module app
+
+import release (shown)
+import std.host (Console)
+
+job() -> Unit
+  uses @console: Console[print]
+=
+  const t = shown(1)
+  @console.print("after")
+
+down(n: Int) -> Unit
+  uses @console: Console[print]
+=
+  if n <= 0
+    tasks
+      start job()
+  else
+    down(n - 1)
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  down(9975)
+  @console.print("end")

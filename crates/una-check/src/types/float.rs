@@ -141,12 +141,12 @@ impl Checker<'_, '_, '_> {
 
     /// Whether `ty`, resolved, is `F64` under its label.
     pub(crate) fn is_f64(&self, ty: &Ty) -> bool {
-        matches!(self.resolve(ty).unlabeled(), Ty::F64)
+        matches!(self.resolve_unlabeled(ty).unlabeled(), Ty::F64)
     }
 
     /// Whether `ty`, resolved, is `F32` under its label and refinement.
     pub(crate) fn is_f32(&self, ty: &Ty) -> bool {
-        matches!(self.resolve(ty).unlabeled(), Ty::F32)
+        matches!(self.resolve_unlabeled(ty).unlabeled(), Ty::F32)
     }
 
     /// The name of the float type of `a`, or else of `b`, measured or not: `F32` when either
@@ -161,7 +161,7 @@ impl Checker<'_, '_, '_> {
 
     /// Whether `ty`, resolved, is `F64` or `F32`.
     pub(crate) fn is_float(&self, ty: &Ty) -> bool {
-        matches!(self.resolve(ty).unlabeled(), Ty::F64 | Ty::F32)
+        matches!(self.resolve_unlabeled(ty).unlabeled(), Ty::F64 | Ty::F32)
     }
 
     /// The repair of a comparison of an `F64` with an `F32` that `same` reported since `mark`:
@@ -174,7 +174,10 @@ impl Checker<'_, '_, '_> {
         left_ty: &Ty,
         right_ty: &Ty,
     ) {
-        let (l, r) = (self.resolve(left_ty), self.resolve(right_ty));
+        let (l, r) = (
+            self.resolve_unlabeled(left_ty),
+            self.resolve_unlabeled(right_ty),
+        );
         let method = match (l.unlabeled(), r.unlabeled()) {
             (Ty::F64, Ty::F32) => "to_f64",
             (Ty::F32, Ty::F64) => "to_f32",
@@ -353,7 +356,7 @@ impl Checker<'_, '_, '_> {
             return None;
         }
         let edition_0_5 = self.edition() >= Edition::V0_5;
-        let receiver = self.resolve(target);
+        let receiver = self.resolve_unlabeled(target);
         // Only a number receiver has its labels read here (#3101).
         if !matches!(
             receiver.magnitude(),

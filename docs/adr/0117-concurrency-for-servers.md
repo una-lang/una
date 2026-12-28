@@ -859,3 +859,62 @@ Status: Accepted 2026-12-11 by the Owner (decision 86, item 1), parts B, C and D
 **Editions.** Every edition that has `tasks`, as a soundness fix with a rule 6 entry of ADR 0121: the floor refuses programs that were accepted.
 
 **Cost.** Rule B: the resolved graph with its hubs, O((V + E) log(V + E)) for its ordered maps and sorts, its strongly connected components, O(V + E), with O(1) label joins in the order of the components for `δ` and `δ_out`, one more probe of pass 2 in a package that runs started tasks, and O(k · n + L log k) for the loops: each of the k floored calls once for each of the at most n loops around it, among L loops. Rule C: one longest-path pass, O(V + E). Rule D: O(1) per call in both engines.
+
+## Amendment (2026-12-24): a task whose depth labeled data may decide writes no events
+
+- Status: Accepted by the Owner on 2026-12-26, decision 216; the accepted text above is unchanged.
+- Issue: #3528.
+
+This amendment adds to section D of the amendment of 2026-12-11. It applies to every edition that has `tasks`, as a soundness fix with a rule 6 entry of ADR 0121.
+
+**Rule.** When the depth floor (B.2, B.3) after the expression of a `start` is above `public`, the started task writes no events to a run's trace, whatever it does and however it ends. Nor do the tasks of the blocks it runs, nor the tasks it starts. For the tasks of the blocks it runs, this is an exception to ADR 0065 C6 item 3. A handler instance that one of them installs is `with:<handler>#q` and takes no number. The same holds for the task that the driver of a `serve` section starts for each request, when the floor after a call of `handle` is above `public`.
+
+**It is decided before the run.** The checker reads the floor of the calls of this `start`, the floor that holds at the `start` included, and marks the `start` in Core IR. The floor joins labels, never values. What another caller gives to the same generic function does not count here. The calls resolve as in B.1: an operation counts as run by every handler of its capability in the package, and a call of a function value by every function value. A label of a type parameter, and a body that no label rule checks, count as above `public`.
+
+**It is not quiet code.** The mark changes no count, path, bound or order: a task that such a task starts has its number and its turn as before. What the program does, prints and returns does not change. The trace of an example keeps these events, since its data come from its source (ADR 0078).
+
+**The line on standard error** keeps the rule of section D, which this amendment does not change.
+
+**Why.** A run's trace is treated as a sink that accepts `public` (`spec/07 §4`), and what a started task does after a call, or whether it ends, can follow the data that decide the call's depth.
+
+**What gets less visible.** A task keeps its events when every task that it descends from keeps its own and the depth floor after its `start`'s expression is `public`: nothing that B.1 counts for its calls recurses on data above `public`, and the floor that holds at its `start` (B.3) is `public`. The others lose all of theirs, those before the call included, also when the task itself uses only `public` data: one decision per task, taken before the task starts, so no event shows how far it went.
+
+**What does not change.** No program is refused or accepted because of this rule.
+
+**Cost.** One lookup at each `start` in the checker, O(log n), and one flag per task in each engine, O(1) per event and per installation.
+
+## Amendment (2026-12-24): the tasks that a started task leaves behind
+
+- Status: Accepted by the Owner on 2026-12-26, decision 216, for every edition that has `tasks`; the accepted text above is unchanged.
+- Issue: #3528.
+
+This amendment adds to B.3 and to section D of the amendment of 2026-12-11.
+
+1. **The `start`s of a `tasks` block (B.3).** In the code a started task runs, an unbounded call that stands in the block of a `tasks` statement, outside every started expression, raises its floor for each `start` of that statement, those before the call included, since a task that ends alone in the call cancels the tasks the statement started. The calls are those that B.1 counts, a policy call included. A call in a part of a `together`, `together for` or `first of` in the block, or in the block of a `tasks` statement within it, counts, since it ends the same task. A call in a lambda counts where the lambda is written, as for a loop, whichever task runs it. The rest of the block keeps the floor that B.3 gives it. By this clause, a call inside a started expression, its arguments included, raises no floor for another `start`: it runs in the task it starts, whose end cancels no sibling. What B.3 says of a loop around the `start`s stays. The call of each started expression whose floor this clause raises counts as entered under that floor (section D). The diagnostic is that of B.5.
+
+2. **The end of a task that a labeled call started (section D).** The count of the frames entered under a raised program counter starts, in a started task, from that of the task that starts it, at the `start`. So "no frame on the task's stack" reads: nor on the stack of a task that it descends from, at the `start` that led to it. Otherwise the task ends alone with no event and no line.
+
+3. **An exception to ADR 0065 C5 item 3.** Whether a started task is canceled because a task that it descends from ended alone is in the model (`spec/07 §1`, `spec/19 §3` rule 3). How far it got when it is canceled stays outside.
+
+**Why.** Whether a task ends alone in a recursion that labeled data decide must change no `public` effect of a task that descends from it. Whether a `start` runs at all is such data too, so the line and the event of a task that it starts would show them.
+
+**Editions.** Clause 1 is a soundness fix that refuses programs that were accepted, with a rule 6 entry of ADR 0121. Clause 2 refuses and accepts the same programs as before.
+
+**Cost.** Clause 1: one pass over the floored calls and the `start`s of each block, O(L log n + k · d) for L statements, n floored calls and `start`s, k of them in blocks, and d blocks around one of them. Clause 2: O(1) for each `start`.
+
+## Amendment (2026-12-26): the depth of a policy call (#3528)
+
+Status: Accepted (2026-12-26) by the Owner (decision 216). It applies to every edition that has `tasks`. It adds to part B of the amendment of 2026-12-11. It belongs with the amendment of ADR 0116 of the same date, on the requests of a policy.
+
+The amendment of 2026-12-11 (B) takes the depth label of a call from the check points that the label rules record. In a `via`, outside the lambdas written there, those rules do not check the code, so its labels may say less than its data. Therefore, for the call of a policy in the code a started task or `handle` runs, the argument of a call that `start` runs included, when no chain of calls bounds the depth of the call:
+
+1. if what the policy's `via` can hold (`spec/27 §11` rule 4) does not flow to `internal`, the call is U4002;
+2. otherwise the depth label of the call, and of the code that makes it, also joins all that the `via` can hold, and part B applies.
+
+No chain of calls bounds the depth of the call when the code that the `via` reaches holds a cycle of the call graph or code that the checker does not see; when a cycle of the call graph or code that the checker does not see reaches the code that makes the call; or when the call, or code that the `via` reaches, lies on a chain of calls, counted from the start of the task, that is longer than the default `--task-depth` (part C). For a call whose depth a chain bounds, this amendment changes nothing.
+
+**What changes for programs.** It is a soundness fix, stricter, with an entry of ADR 0121 rule 6. In the code a started task or `handle` runs, a call of a policy whose depth no chain of calls bounds is refused when the `via` can hold data that does not flow to `internal`, also when that data does not decide the depth; and a `public` effect after such a call is refused when the `via` can hold `internal` data. When the code that the `via` reaches calls a parameter of a function type by the name of that parameter, the call is refused with `public` data and no recursion too, since that is code the checker does not see (part B.1) and what the `via` can hold then counts as the top label (`spec/27 §11` rule 4); the edit is to call the function itself, or to give `map`, `filter` or `fold` a lambda that calls it. The other edits: in place of a recursion in the `via`, a fixed number of steps over a `public` range whose body only picks values; the call from a `for` loop in the task's own code, outside the recursion that reaches it; or the call on a line of its own before the first `start`.
+
+**Cost.** Passes over the call graph, in the order of part B: O((V + E) log(V + E)).
+
+The accepted text above does not change.

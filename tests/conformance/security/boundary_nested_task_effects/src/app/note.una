@@ -1,0 +1,5 @@
+module app.note
+
+pub capability Note
+  op add(n: Int) -> Int
+    accepts restricted

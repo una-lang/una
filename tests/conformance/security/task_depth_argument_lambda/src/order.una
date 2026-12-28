@@ -1,0 +1,61 @@
+-- test: a lambda given to a call runs after every argument of the call, so its effects stand under the depth floor that an argument written after it raises: its `public` print is U4002 in a lambda given to a `uses of` parameter, in the `step` of a `fold` and in a lambda inside another (ADR 0117 amendment of 2026-12-24; spec/04 §4 rule 5; spec/27 §8 rule 5); the twin `security/task_depth_argument_lambda_public` is accepted
+-- spec: spec/27 §8
+-- expect: error U4002 at src/order.una:37:27
+-- expect: error U4002 at src/order.una:43:49
+-- expect: error U4002 at src/order.una:49:41
+module order
+
+deep(n: internal Int) -> internal Int
+=
+  if n <= 0
+    0
+  else
+    1 + deep(n - 1)
+
+size(n: internal Int) -> Int = 0
+
+tell(k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  k
+
+added(total: Int, k: Int) -> Int
+  uses @console: Console[print]
+=
+  @console.print("{k}")
+  total + k
+
+both(f: fn(Int) -> Int, n: Int) -> Int
+  uses of f
+=
+  f(n)
+
+once(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = both(fn(i) -> tell(i), n: size(deep(key * 30)))
+  unit
+
+folded(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const sum = [1, 2].fold(step: fn(total, k) -> added(total, k: k), initial: size(deep(key * 30)))
+  unit
+
+nested(key: internal Int) -> Unit
+  uses @console: Console[print]
+=
+  const k = both(fn(i) -> both(fn(j) -> tell(j), n: i), n: size(deep(key * 30)))
+  unit
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: internal Int = 1
+  tasks
+    start once(key)
+  tasks
+    start folded(key)
+  tasks
+    start nested(key)

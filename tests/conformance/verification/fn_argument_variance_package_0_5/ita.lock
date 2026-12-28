@@ -1,0 +1,14 @@
+lock 2
+
+solver
+  encoding "una-smt-1"
+  name "z3"
+  version "5.1.0"
+  logic "QF_UFLIA"
+  steps 5000000
+  seed 0
+
+package util 0.1.0
+  from path "deps/util"
+  digest "sha256:fb7206dac1f67ba0c373b7eb4ae2cf10aa6bc39cac65df9f1ff55704503e56cb"
+  uses ""

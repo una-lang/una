@@ -1,0 +1,12 @@
+-- test: the `handle` of a `serve` section calls a policy whose `via` recurses as many times as a `secret` constant says: a request whose task ends alone gets another answer, so the call is refused
+-- spec: spec/31 §7
+-- expect: error U4002 at src/app.una:11:13
+module app
+
+import release (shown)
+import std.host (Reply, Request)
+
+pub handle(request: internal Request) -> internal Reply
+=
+  const t = shown(1)
+  Reply(status: 200, headers: [], body: "ok")

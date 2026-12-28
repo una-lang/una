@@ -77,3 +77,23 @@ The result binder's label is part of `L_out` although the kind of an outcome doe
 - Consumers of trace outcomes must accept the kind `redacted`: the equivalence tests of both engines do, `una test`'s `expect performed` counts a redacted outcome as completed (examples are not redacted anyway), and external readers (the hunt's oracle, `docs/security/tcb.md` item 5, and the una-bench readers) need adjusting.
 - Complexity: O(1) per operation site at check time (one label recorded), O(1) per event at run time (one test of a static level), O(S) space for S operation sites. No dynamic label tracking.
 - The F1 importer reads operation nodes field by field and ignores `outcome`, which is sound: F1 has no trace rendering, and the key can only hide what the trace shows.
+
+## Amendment (2026-12-25, Accepted): the host's call of `main` proves its `requires` clauses
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 214), for editions `0.1` to `0.6`. The accepted text of this record above this amendment is unchanged; this amendment governs where the two differ.
+- Amends: rule 10 (entry and startup), which does not speak of the `requires` clauses of `main`.
+- Issue: #3528.
+
+**Decision.**
+
+1. The `main` that the host starts MAY have `requires` clauses. It is the `pub main() -> Unit` of the module that rule 10 names: the run entry of the package, or the module of a single file.
+2. The host's call of that `main` is a call as any other: it proves each `requires` clause. The host calls `main` before any code of the program runs, so each clause is a `precondition` obligation, at the clause, with no hypothesis. No clause is a hypothesis of another.
+3. A clause that is proven is accepted. A refuted one is U5001 at the clause, and one that the solver cannot decide is U5002 there. `una check` reports it, and `una run`, `una build` and `una test` then start and build nothing, as for any other obligation.
+4. The clauses of `main` stay hypotheses of its body. Code of the program that calls `main`, or uses it as a function value, proves them there, as before. The clauses of a function named `main` that the host does not start are obligations only of the code that calls it or uses it as a value.
+5. The rule is the same in editions `0.1` to `0.6`. It is a soundness fix, stricter: `spec/13 §7` and ADR 0121 rule 17 allow it in every edition, the stable `0.1` and `0.2` included; see also ADR 0121 rule 5 and ADR 0144 rule 14.
+
+**Why `main` differs from the functions of `drive` and `serve`.** Those take no `requires` clause at all (U7008; ADR 0116 and ADR 0123, amendments of 2026-12-01), so that their shapes stay exact. `main` could declare one in every edition, the stable ones included. It takes no parameter, so its clauses speak only of literals, module constants and what is computed from them, and the host's call can be held to them as any other call. A program whose clauses are proven keeps working in every edition.
+
+**Migration.** Where a clause of `main` is refused, remove it, and test the condition in the body of `main` where the program needs it. No syntax changes, and no lock file needs an update.
+
+**Cost.** One obligation for each `requires` clause of one function.

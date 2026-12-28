@@ -1,0 +1,14 @@
+-- test: a policy whose `to` is a function type and whose `via` has an `edit` parameter is refused for each: U4005 at `to` and U2021 at `via`
+-- spec: spec/17 §3
+-- expect: error U4005 at src/app/keys.una:9:6
+-- expect: error U2021 at src/app/keys.una:10:7
+trusted module app.keys
+
+pub policy adder
+  from secret Int
+  to fn(Int) -> Int
+  via adder_of
+  purpose "a test"
+  owner ops
+
+adder_of(edit n: secret Int) -> fn(Int) -> Int = fn(x) -> x + 1

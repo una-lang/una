@@ -1,0 +1,87 @@
+-- test: `via` names a function outside a call, so one with an `edit` or a `take` parameter is U2021 there, whatever its result type
+-- spec: spec/17 §3
+-- expect: error U2021 at src/app/keys.una:20:7
+-- expect: error U2021 at src/app/keys.una:27:7
+-- expect: error U2021 at src/app/keys.una:34:7
+-- expect: error U2021 at src/app/keys.una:41:7
+-- expect: error U2021 at src/app/keys.una:48:7
+-- expect: error U2021 at src/app/keys.una:55:7
+-- expect: error U2021 at src/app/keys.una:62:7
+-- expect: error U2021 at src/app/keys.una:69:7
+trusted module app.keys
+
+pub kind Shown
+  count: Int
+  name: Text
+
+pub policy count
+  from secret Int
+  to Int
+  via count_of
+  purpose "a test"
+  owner ops
+
+pub policy flag
+  from secret Int
+  to Bool
+  via flag_of
+  purpose "a test"
+  owner ops
+
+pub policy name
+  from secret Int
+  to Text
+  via name_of
+  purpose "a test"
+  owner ops
+
+pub policy items
+  from secret Int
+  to List[Int]
+  via items_of
+  purpose "a test"
+  owner ops
+
+pub policy names
+  from secret Int
+  to List[Text]
+  via names_of
+  purpose "a test"
+  owner ops
+
+pub policy maybe
+  from secret Int
+  to Option[Int]
+  via maybe_of
+  purpose "a test"
+  owner ops
+
+pub policy shown
+  from secret Int
+  to Shown
+  via shown_of
+  purpose "a test"
+  owner ops
+
+pub policy taken
+  from secret Int
+  to Int
+  via taken_of
+  purpose "a test"
+  owner ops
+
+count_of(edit n: secret Int) -> Int = 7
+
+flag_of(edit n: secret Int) -> Bool = false
+
+name_of(edit n: secret Int) -> Text = "seven"
+
+items_of(edit n: secret Int) -> List[Int] = [7]
+
+names_of(edit n: secret Int) -> List[Text] = ["seven"]
+
+maybe_of(edit n: secret Int) -> Option[Int] = Some(7)
+
+shown_of(edit n: secret Int) -> Shown = Shown(count: 7, name: "seven")
+
+taken_of(take n: secret Int) -> Int = 7

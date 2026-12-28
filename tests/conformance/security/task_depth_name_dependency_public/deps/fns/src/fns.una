@@ -1,0 +1,30 @@
+module fns
+
+down[T: Ord](x: T, lo: T, n: Int) -> Int
+=
+  if n <= 0 or x < lo
+    0
+  else
+    1 + down(x, lo: lo, n: n - 1)
+
+pub mid[T: Ord](x: T, lo: T) -> Int
+=
+  const d = down(x, lo: lo, n: 200000)
+  0
+
+pub one1[T: Ord](x: T) -> Int
+=
+  const d = small(x, n: 200000)
+  0
+
+pub stp[T: Ord](acc: Int, x: T) -> Int
+=
+  const d = small(x, n: 200000)
+  acc
+
+small[T: Ord](x: T, n: Int) -> Int
+=
+  if n <= 0 or "{x}" == "0"
+    0
+  else
+    1 + small(x, n: n - 1)

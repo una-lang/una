@@ -349,10 +349,10 @@ pub enum Edition {
     /// `0.4`, collections (ADR 0119, `spec/28`) and the numeric foundation (ADR 0120,
     /// `spec/29` but `F64`), which ADR 0139 rule 6 moves here from edition `0.4`.
     V0_5,
-    /// Edition `0.6`, a preview in development and not released (ADR 0121, as ADR 0139
-    /// extends it; Owner decision 181, #3462): every construct of edition `0.5`, and the
-    /// constructs that target `0.6` as they land. It opens with none, so it accepts and rejects
-    /// what edition `0.5` does, with the same results.
+    /// Edition `0.6`, a preview in development (ADR 0121, as ADR 0139 extends it; Owner
+    /// decision 181, #3462): every construct of edition `0.5`, and the constructs that target
+    /// `0.6` as they land. It has none yet. It accepts and rejects what edition `0.5` does, but
+    /// for the rules that `spec/13 §7` lists.
     V0_6,
 }
 

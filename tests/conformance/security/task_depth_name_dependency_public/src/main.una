@@ -1,0 +1,23 @@
+-- test: the accepted twin of `security/task_depth_name_dependency`: the type arguments are `public`
+-- spec: spec/27 §8
+-- expect: ok
+module main
+
+import fns.fns (mid)
+
+lo() -> Int = 5
+
+run_it(f: fn(Int, Int) -> Int, key: Int) -> Int = f(key, lo())
+
+worker(key: Int) -> Unit
+  uses @console: Console[print]
+=
+  const r = run_it(mid, key: key)
+  @console.print("p")
+
+pub main() -> Unit
+  uses @console: Console[print]
+=
+  const key: Int = 90
+  tasks
+    start worker(key)

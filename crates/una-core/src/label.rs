@@ -316,8 +316,9 @@ impl FromIterator<String> for Names {
 
 /// Counts allocations for the scaling tests of ADR 0077: the sets and names of [`Names`], the
 /// type nodes of the checker, the steps of its timing labels, of its inference of operation
-/// labels and of its linear package passes. Only with the feature `counters`, which tests enable; a release build counts
-/// nothing. The counts never reach any output.
+/// labels, of its linear package passes and of the comparisons of two types. Only with the
+/// feature `counters`, which tests enable; a release build counts nothing. The counts never
+/// reach any output.
 pub mod counters {
     #[cfg(feature = "counters")]
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -336,6 +337,8 @@ pub mod counters {
     static PASSES: AtomicUsize = AtomicUsize::new(0);
     #[cfg(feature = "counters")]
     static FRAMES: AtomicUsize = AtomicUsize::new(0);
+    #[cfg(feature = "counters")]
+    static FLOWS: AtomicUsize = AtomicUsize::new(0);
 
     /// A set was made.
     #[inline]
@@ -418,8 +421,9 @@ pub mod counters {
     /// boundary, an edge followed by the summary of installations (ADR 0093 rules 8 and 15),
     /// a site or a resolution examined while judging dead failure handling (ADR 0100), and a
     /// successor followed by the closure over the strongly connected components of the timing
-    /// graph, an edge of its search for the nearest raising ancestor, and a request labeled for
-    /// `L_lim` (ADR 0117 IF4).
+    /// graph, an edge of its search for the nearest raising ancestor, a request labeled for
+    /// `L_lim` (ADR 0117 IF4), and an effect that a lambda hands to the call that takes it (the
+    /// depth floor of ADR 0117).
     #[inline]
     pub fn pass_step() {
         #[cfg(feature = "counters")]
@@ -454,6 +458,26 @@ pub mod counters {
         #[cfg(feature = "counters")]
         {
             FRAMES.load(Ordering::Relaxed)
+        }
+        #[cfg(not(feature = "counters"))]
+        {
+            0
+        }
+    }
+
+    /// A step of a comparison of the two types of a flow, in the checker or in tier 1: a pair of
+    /// positions taken, for their labels, their refinements or their function types.
+    #[inline]
+    pub fn flow_step() {
+        #[cfg(feature = "counters")]
+        FLOWS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The flow steps taken so far in this process; always 0 without the feature `counters`.
+    pub fn flow_steps() -> usize {
+        #[cfg(feature = "counters")]
+        {
+            FLOWS.load(Ordering::Relaxed)
         }
         #[cfg(not(feature = "counters"))]
         {

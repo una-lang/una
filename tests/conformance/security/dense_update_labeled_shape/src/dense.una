@@ -1,0 +1,35 @@
+-- test: the `update` of an array, a matrix and a tensor takes a `public` shape: a receiver whose own label is `secret`, so whose shape is, is refused at the call for each of the three, and one of `secret` elements with a `public` shape is accepted
+-- spec: spec/29 §17
+-- expect: error U4001 at src/dense.una:22:8
+-- expect: error U4001 at src/dense.una:28:8
+-- expect: error U4001 at src/dense.una:34:8
+module dense
+
+raised(x: F64) -> F64 = x + 1.0
+
+raised_secret(x: secret F64) -> secret F64 = x + 1.0
+
+--- The elements are labeled and the shape is not.
+pub elements(a: Array[secret F64]) -> Array[secret F64]
+=
+  var b = a
+  edit b.update(each: raised_secret)
+  b
+
+pub of_array(a: secret Array[F64]) -> secret Array[F64]
+=
+  var b = a
+  edit b.update(each: raised)
+  b
+
+pub of_matrix(m: secret Matrix[F64]) -> secret Matrix[F64]
+=
+  var b = m
+  edit b.update(each: raised)
+  b
+
+pub of_tensor(t: secret Tensor[F64]) -> secret Tensor[F64]
+=
+  var b = t
+  edit b.update(each: raised)
+  b

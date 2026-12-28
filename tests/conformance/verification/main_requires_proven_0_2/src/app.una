@@ -1,0 +1,16 @@
+-- test: a `main` whose `requires` clause holds by itself is accepted and runs in edition 0.2
+-- spec: spec/04 §2, §8
+-- grant: console
+-- expect: ok
+-- expect: run-output "3"
+module app
+
+pub kind Small = Int in 0..5
+
+need(n: Small) -> Int = n
+
+pub main() -> Unit
+  requires 1 < 2
+  uses @console: Console[print]
+=
+  @console.print("{need(3)}")

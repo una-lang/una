@@ -112,12 +112,77 @@ impl Checker<'_, '_, '_> {
         matches!(self.ctx.rl, Rl::Clause | Rl::Reflect)
     }
 
+    /// `ty` as a clause reads the result of an operation or a literal: `Int` in place of a
+    /// fixed-width type, its unit and its label kept (`spec/18 §2` rule 4, `spec/25 §6` rule
+    /// 1). Outside a clause, and for any other type, `ty` itself.
+    pub(crate) fn clause_magnitude(&self, ty: Ty) -> Ty {
+        if !self.in_clause() {
+            return ty;
+        }
+        let resolved = self.resolve_unlabeled(&ty);
+        if !matches!(resolved.magnitude(), Ty::Fixed(_)) {
+            return ty;
+        }
+        let label = resolved.top_label();
+        Ty::Int.in_unit(resolved.unit()).with_label(&label)
+    }
+
+    /// The type of `expr`, checked as `ty`, where it stands: in a clause, only an expression
+    /// that hands on a value which already has a fixed-width type keeps that type
+    /// ([`Self::hands_on_a_value`]), and every other one is an `Int` ([`Self::clause_magnitude`]).
+    /// Every expression passes here, so whatever computes it, a term that can leave the range of
+    /// a type is never taken where that type is declared: at a parameter, a receiver or a key.
+    /// O(1) outside clauses.
+    pub(crate) fn clause_type(&self, expr: &Expr, ty: Ty) -> Ty {
+        if !self.in_clause() || self.hands_on_a_value(&expr.kind) {
+            return ty;
+        }
+        self.clause_magnitude(ty)
+    }
+
+    /// Whether an expression of `kind`, in a clause, is a value that exists already, or that
+    /// value seen with another unit or none: a name, a field, `it`, `result`, `old`, an element,
+    /// `magnitude()` and `measured()`. Its type is proven of it where it was made. Parentheses
+    /// and branches have the type their parts were given here. Every form is listed: a new one
+    /// has to be decided, and a method is a computation unless it is named here.
+    fn hands_on_a_value(&self, kind: &ExprKind) -> bool {
+        match kind {
+            ExprKind::Paren(_)
+            | ExprKind::IfLine { .. }
+            | ExprKind::Name(_)
+            | ExprKind::UpperName(_)
+            | ExprKind::Field { .. }
+            | ExprKind::Old(_)
+            | ExprKind::Result
+            | ExprKind::It
+            | ExprKind::Error => true,
+            ExprKind::MethodCall { name, args, .. } => match self.name(name) {
+                "magnitude" | "measured" => args.is_empty(),
+                "get" => true,
+                _ => false,
+            },
+            ExprKind::Literal(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Call { .. }
+            | ExprKind::CapOp { .. }
+            | ExprKind::CapRef(_)
+            | ExprKind::List(_)
+            | ExprKind::Lambda { .. }
+            | ExprKind::Checked { .. }
+            | ExprKind::Attempt { .. }
+            | ExprKind::Fail(_)
+            | ExprKind::Is { .. }
+            | ExprKind::In { .. } => false,
+        }
+    }
+
     /// The fixed-width type that `expected` resolves to now, outside clauses.
     pub(crate) fn expected_fixed(&self, expected: Option<&Ty>) -> Option<IntType> {
         if self.in_clause() {
             return None;
         }
-        match self.resolve(expected?) {
+        match self.resolve_unlabeled(expected?) {
             Ty::Fixed(int) => Some(int),
             _ => None,
         }
@@ -138,8 +203,9 @@ impl Checker<'_, '_, '_> {
         if let Some(Ty::Measured(unit, magnitude)) = expected.map(|e| self.vars.peel(e)) {
             self.int_literal_type(negative, digits, span, Some(&magnitude));
             // The expected type's magnitude, built by `Ty::measured`, holds no label. Where it
-            // is not an integer type, the literal was U2001 (ADR 0114 rule 2.6).
-            return Ty::Measured(unit, magnitude);
+            // is not an integer type, the literal was U2001 (ADR 0114 rule 2.6). In a clause a
+            // literal is an `Int` of the unit (`spec/18 §2` rule 4, `spec/25 §6` rule 1).
+            return self.clause_magnitude(Ty::Measured(unit, magnitude));
         }
         // ADR 0120 rule 12: an integer literal never takes a decimal type.
         if let Some(scale) = expected.and_then(|e| self.decimal_scale(e)) {
@@ -201,7 +267,7 @@ impl Checker<'_, '_, '_> {
         if self.exact_integers() {
             return;
         }
-        if matches!(self.resolve(ty).magnitude(), Ty::Fixed(_)) {
+        if matches!(self.resolve_unlabeled(ty).magnitude(), Ty::Fixed(_)) {
             self.obligation(ObligationKind::Overflow, span, None);
         }
     }
@@ -252,7 +318,10 @@ impl Checker<'_, '_, '_> {
         if self.exact_integers() {
             return;
         }
-        let int = matches!(self.resolve(ty).magnitude(), Ty::Int | Ty::Decimal(_));
+        let int = matches!(
+            self.resolve_unlabeled(ty).magnitude(),
+            Ty::Int | Ty::Decimal(_)
+        );
         if int && self.int_word() {
             self.obligation(ObligationKind::Overflow, span, None);
         } else {
@@ -297,12 +366,12 @@ impl Checker<'_, '_, '_> {
         // A built-in integer method on a measured receiver (ADR 0104 rule 3). Any other name
         // resolves as on any value, so a function of the package called in method form keeps
         // working.
-        if matches!(self.resolve(target).unlabeled(), Ty::Measured(_, magnitude) if is_integer(magnitude))
+        if matches!(self.resolve_unlabeled(target).unlabeled(), Ty::Measured(_, magnitude) if is_integer(magnitude))
             && (convert_target(method).is_some() || FixedOp::from_name(method).is_some())
         {
             return Some(self.measured_int_method(target, method, args, span));
         }
-        let receiver = self.resolve(target);
+        let receiver = self.resolve_unlabeled(target);
         let convert = convert_target(method);
         let op = FixedOp::from_name(method);
         // `x.to_int()` on a type parameter needs `Integer` (`spec/20 §1`, `§3` rule 2).
@@ -407,7 +476,7 @@ impl Checker<'_, '_, '_> {
     fn unit_method(&mut self, target: &Ty, method: &str, span: Span, expected: Option<&Ty>) -> Ty {
         use super::units::Unit;
         let label = self.deep(target);
-        let receiver = self.resolve(target);
+        let receiver = self.resolve_unlabeled(target);
         // A receiver whose type already failed reports nothing more.
         if matches!(receiver.unlabeled(), Ty::Error(_) | Ty::Never) {
             self.resolved(span, Res::UnitMethod { ratio: 1 });
@@ -501,7 +570,10 @@ impl Checker<'_, '_, '_> {
                     }
                     (Some(source), Some(target_unit)) => match source.ratio_to(&target_unit) {
                         Some(k) if fits_ratio(&magnitude, k) => {
-                            (measured(target_unit, magnitude.clone()), k)
+                            // A product: in a clause it is an `Int` of the unit (`spec/18 §2`
+                            // rule 4, `spec/25 §6` rule 2).
+                            let product = measured(target_unit, magnitude.clone());
+                            (self.clause_magnitude(product), k)
                         }
                         Some(k) => {
                             self.report.error(
@@ -739,7 +811,7 @@ impl Checker<'_, '_, '_> {
     /// unit and keep it, `mul` multiplies the units, shifts keep it with a unitless amount, and
     /// every other method needs a unitless receiver (U2028).
     fn measured_int_method(&mut self, target: &Ty, method: &str, args: &[Arg], span: Span) -> Ty {
-        let receiver = self.resolve(target);
+        let receiver = self.resolve_unlabeled(target);
         let (Some(unit), magnitude) = (receiver.unit().cloned(), receiver.magnitude().clone())
         else {
             return Ty::error();
@@ -830,7 +902,7 @@ impl Checker<'_, '_, '_> {
                 if let Some(arg) = arg {
                     let found = self.infer(&arg.value, Some(&magnitude));
                     label = label.join(&self.deep(&found));
-                    let found = self.resolve(&found);
+                    let found = self.resolve_unlabeled(&found);
                     self.unify_at(
                         arg.value.span,
                         &magnitude,

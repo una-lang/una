@@ -1,0 +1,31 @@
+-- test: a dense type is a type, not a value, in a constant that nothing uses, a list, a body, a binding, an argument and a lambda; the type itself is accepted where a type is written; a type that is not dense is no value either
+-- spec: spec/29 §17
+-- expect: error U2001 at src/dense_values.una:12:25
+-- expect: error U2001 at src/dense_values.una:14:33
+-- expect: error U2001 at src/dense_values.una:16:23
+-- expect: error U2001 at src/dense_values.una:20:13
+-- expect: error U2001 at src/dense_values.una:23:29
+-- expect: error U2001 at src/dense_values.una:27:46
+-- expect: error U2001 at src/dense_values.una:31:22
+module dense_values
+
+pub const unused: Int = Matrix
+
+pub const many: List[Int] = [1, Tensor]
+
+pub direct() -> Int = Lu
+
+pub bound() -> Int
+=
+  const m = Matrix
+  1
+
+pub passed() -> Int = taken(Tensor)
+
+taken(n: Int) -> Int = n
+
+pub in_lambda() -> fn(Int) -> Int = fn(n) -> Lu
+
+pub zero(m: Matrix[F64]) -> Int = 0
+
+pub other() -> Int = Text

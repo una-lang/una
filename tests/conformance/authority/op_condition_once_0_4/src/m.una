@@ -1,0 +1,30 @@
+-- test: an operation listed once with its conditions joined by `and` is held to both, in the body and for a caller, and one that a clause lists twice without a condition is accepted as before
+-- spec: spec/05 §9
+-- expect: ok
+module m
+
+pub capability Log
+  op write(n: Int) -> Unit
+
+pub joined(n: Int) -> Unit
+  uses @log: Log[write where n > 10 and n > 0]
+=
+  if n > 10
+    @log.write(n)
+  unit
+
+pub calls(n: Int) -> Unit
+  uses @log: Log[write where n > 0]
+=
+  joined(n)
+
+pub without(n: Int) -> Unit
+  uses @log: Log[write, write]
+=
+  if n > 0
+    @log.write(n)
+  unit
+
+handler above(limit: Int) for Log
+  uses @inner: Log[write where limit > 10 and limit > 0]
+  op write(n) = unit
