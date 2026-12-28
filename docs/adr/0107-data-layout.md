@@ -613,3 +613,12 @@ Rule 12's steps keep their content, and each stays its own pull request with the
 - For this, a list of words takes with rule 2 what rule 5 gives it: its fixed layout id, and the storage header with its length and its capacity.
 - The read runs rule 2's checks and rule 5's bounds check, in their order. An item that is a handle is read by the runtime, as today.
 - Step C for packed lists still comes after rule 5. The rest of the order is unchanged.
+
+## Amendment (2026-12-25): rule 6, "On a failure", and lent arguments (#3387)
+
+- Status: Accepted by the Owner on 2026-12-25 (decision 214). The accepted text of this record above this amendment is unchanged; where the two differ, this amendment governs.
+- Issue: #3387.
+
+1. *Old:* "Before it returns a failure, the callee releases everything it owns, including an owned `edit` argument it took over, as today's lowering releases its owned values on a failure path." *New:* the same sentence, followed by "The arguments of a call that lends one (ADR 0072, amendment for #3387) are not among them: the callee has not taken any at a point where it can still fail or be canceled, and the caller still holds them."
+2. *Old:* "since an argument moves only when the caller never reads it again, including on its failure path (`spec/16 §4` rule 7)." *New:* "since an argument moves only when the caller never reads it again, including on its failure path (`spec/16 §4` rule 7), and a lent argument is taken only where no failure can follow."
+3. *Added at the end:* "An abort after the callee took an argument of a call that lends one has a failure tag of its own, on which the caller stops and reads and releases nothing."
